@@ -200,7 +200,13 @@ async def test_no_write_transaction_is_open_while_the_agent_streams(db_conn, ten
     monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
     probe = WriterProbe().install(monkeypatch)
     adapter = ObservingAdapter(probe)
-    app = build_fastapi_app(adapters={"observing": adapter}, db=db_conn)
+    # `extensions={}` matters: the probe patches `Database.write_sync` on the CLASS, so it counts
+    # every writer in the process, while the invariant below is about THIS TURN's writers. Left to
+    # discover, the installed set boots rb2-connections, whose lifespan sweeps expired CSRF state
+    # immediately at startup — one short `awrite` on a worker thread that can land exactly on the
+    # observation point below. That made this test fail ~3 runs in 4 in the full suite and pass
+    # alone, purely on thread-pool timing. Nothing here is under test but the serve turn path.
+    app = build_fastapi_app(adapters={"observing": adapter}, db=db_conn, extensions={})
 
     async with app.router.lifespan_context(app):
         await _run_turn(app, "conv-solo", "observing")
@@ -227,7 +233,8 @@ async def test_a_second_conversation_commits_while_the_first_agent_streams(db_co
     park = asyncio.Event()
     parked = ObservingAdapter(probe, park=park)
     free = ObservingAdapter(probe)
-    app = build_fastapi_app(adapters={"parked": parked, "free": free}, db=db_conn)
+    # Same reason as above: no unrelated extension background writers while the probe is armed.
+    app = build_fastapi_app(adapters={"parked": parked, "free": free}, db=db_conn, extensions={})
 
     async with app.router.lifespan_context(app):
         a = asyncio.create_task(_run_turn(app, "conv-a", "parked"))

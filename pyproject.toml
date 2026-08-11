@@ -17,6 +17,7 @@ dependencies = [
     "rb2-adapters-openai",
     "rb2-otel",
     "rb2-feedback",
+    "rb2-settings",
     "rb2-bugreports",
     "rb2-analytics",
 ]
@@ -35,6 +36,7 @@ rb2-adapters-claude = { workspace = true }
 rb2-adapters-openai = { workspace = true }
 rb2-otel = { workspace = true }
 rb2-feedback = { workspace = true }
+rb2-settings = { workspace = true }
 rb2-bugreports = { workspace = true }
 rb2-analytics = { workspace = true }
 

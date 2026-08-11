@@ -56,8 +56,8 @@ from rb2.serve.events import (
 from rb2.serve.registration import (
     AgentFunction,
     AgentRegistration,
+    settings_for,
     user_context_from,
-    user_settings,
 )
 
 from .compaction import compact_input_items, is_context_limit_error
@@ -294,7 +294,7 @@ class OpenAIFunctionAdapter:
             agui_history=list(run_input.messages or []),
             agent_history=prior,
             user_context=user_context_from(ctx),
-            settings=user_settings(run_input),
+            settings=settings_for(ctx),
         )
 
         mapper = OpenAIAguiMapper()

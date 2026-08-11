@@ -1,0 +1,57 @@
+"""redb store for a user's settings answers. This extension owns ``settings/user_settings``.
+
+Keyed by **(tenant_id, user_id)** — a preference, not conversation content. That is the whole
+storage decision: ragbits v1 round-tripped these values through the client on every request, so the
+client's browser was their scope and v1 never had to name one. Server-side state has to, and per
+user is what matches v1's behaviour — the same answers apply to every conversation.
+
+The consequence worth stating: there is deliberately **no** ``on_erase`` hook. Erasing a
+conversation must not silently reset a user's preferences; they were never part of that
+conversation's content. (Contrast ``rb2-feedback``, whose rows *are* conversation content and go
+with the replay they rated.)
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from rb2.history.tables import now_utc
+from rb2.db import Database, ModuleHandle, ReadView, Schema, TableSpec, WriteView
+
+SETTINGS_MODULE = ModuleHandle("settings")
+
+# (tenant_id, user_id) -> {values, updated_at}
+SETTINGS = SETTINGS_MODULE.table("user_settings")
+
+SCHEMA = Schema(version=1, tables=[TableSpec(SETTINGS.name)])
+
+
+def load_values(view: ReadView, tenant_id: str, user_id: str) -> dict[str, Any]:
+    """This user's stored answers, or ``{}`` when they have never saved any."""
+    row = view.get(SETTINGS, (tenant_id, user_id))
+    values = row.get("values") if row else None
+    return dict(values) if isinstance(values, dict) else {}
+
+
+def save_values(txn: WriteView, tenant_id: str, user_id: str, values: dict[str, Any]) -> None:
+    """Replace this user's answers wholesale.
+
+    Whole-document replace rather than a merge: the panel always submits the complete form, and a
+    merge would make a cleared field indistinguishable from an omitted one — there would then be no
+    way to unset anything.
+    """
+    txn.put(SETTINGS, (tenant_id, user_id), {"values": dict(values), "updated_at": now_utc()})
+
+
+class SettingsStore:
+    """Takes the app's :class:`rb2.db.Database`; the ``a*`` methods are the async surface the
+    routes and the turn hook use."""
+
+    def __init__(self, db: Database) -> None:
+        self.db = db
+
+    async def aload(self, tenant_id: str, user_id: str) -> dict[str, Any]:
+        return await self.db.aread(lambda view: load_values(view, tenant_id, user_id))
+
+    async def asave(self, tenant_id: str, user_id: str, values: dict[str, Any]) -> None:
+        await self.db.awrite(lambda txn: save_values(txn, tenant_id, user_id, values))

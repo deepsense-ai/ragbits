@@ -25,6 +25,7 @@ members = [
     "rb2-db",
     "rb2-feedback",
     "rb2-otel",
+    "rb2-settings",
 ]
 
 [[package]]
@@ -645,7 +646,7 @@ name = "exceptiongroup"
 version = "1.3.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "typing-extensions", marker = "python_full_version < '3.11'" },
+    { name = "typing-extensions" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/50/79/66800aadf48771f6b62f7eb014e352e5d06856655206165d775e675a02c9/exceptiongroup-1.3.1.tar.gz", hash = "sha256:8b412432c6055b0b7d14c310000ae93352ed6754f70fa8f7c34141f91c4e3219", size = 30371, upload-time = "2025-11-21T23:01:54.787Z" }
 wheels = [
@@ -1837,6 +1838,7 @@ dependencies = [
     { name = "rb2-db" },
     { name = "rb2-feedback" },
     { name = "rb2-otel" },
+    { name = "rb2-settings" },
 ]
 
 [package.dev-dependencies]
@@ -1866,6 +1868,7 @@ requires-dist = [
     { name = "rb2-db", editable = "crates/rb2-db" },
     { name = "rb2-feedback", editable = "packages/rb2-feedback" },
     { name = "rb2-otel", editable = "packages/rb2-otel" },
+    { name = "rb2-settings", editable = "packages/rb2-settings" },
 ]
 
 [package.metadata.requires-dev]
@@ -2258,6 +2261,25 @@ requires-dist = [
     { name = "opentelemetry-exporter-otlp-proto-http", specifier = ">=1.27" },
     { name = "opentelemetry-sdk", specifier = ">=1.27" },
     { name = "rb2", editable = "packages/rb2" },
+]
+
+[[package]]
+name = "rb2-settings"
+version = "0.1.0"
+source = { editable = "packages/rb2-settings" }
+dependencies = [
+    { name = "fastapi" },
+    { name = "rb2" },
+    { name = "rb2-auth" },
+    { name = "rb2-db" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "fastapi", specifier = ">=0.115" },
+    { name = "rb2", editable = "packages/rb2" },
+    { name = "rb2-auth", editable = "packages/rb2-auth" },
+    { name = "rb2-db", editable = "crates/rb2-db" },
 ]
 
 [[package]]

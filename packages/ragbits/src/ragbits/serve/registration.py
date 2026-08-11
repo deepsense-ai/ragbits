@@ -178,3 +178,32 @@ def user_settings(run_input: RunAgentInput) -> dict:
     forwarded = run_input.forwarded_props if isinstance(run_input.forwarded_props, dict) else {}
     settings = forwarded.get("user_settings") or forwarded.get("settings")
     return settings if isinstance(settings, dict) else {}
+
+
+#: Where the ``rb2-settings`` extension leaves the caller's stored answers (its ``before_turn``
+#: hook, under the documented ``ctx.extras[<extension id>]`` convention). Named here rather than
+#: there so the two halves of the contract cannot drift, and so this module reads a constant rather
+#: than a loose string.
+SETTINGS_EXTRA_KEY = "settings"
+
+
+def settings_for(ctx: TurnContext) -> dict:
+    """This turn's user settings: what the user saved, overlaid with anything the client sent.
+
+    The merge itself belongs to the ``rb2-settings`` extension, not here, because only that side
+    holds the declared form — and both halves have to be validated against it. Core cannot import an
+    optional extension to do that, so this reads what the extension published and nothing more. The
+    precedence is unchanged and still the contract: stored values are the base (they apply to an API
+    caller that sends none, which a browser panel could never do for them), and a forwarded value
+    wins for the run that carries it (a v1-shaped client round-trips settings per request).
+
+    The fallback is deliberately *raw*: with no settings extension installed there is no declared
+    form to validate against, so passing the client's values through unchanged is the honest answer
+    and matches what v1 itself did. The distinction only holds because the extension's ``before_turn``
+    cannot fail to publish — see ``rb2.settings._SettingsHooks.before_turn``.
+    """
+    published = ctx.extras.get(SETTINGS_EXTRA_KEY)
+    if isinstance(published, dict):
+        values = published.get("values")
+        return values if isinstance(values, dict) else {}
+    return user_settings(ctx.run_input)

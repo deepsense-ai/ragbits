@@ -1,0 +1,17 @@
+{
+    "name": "@ragbits-ext/feedback",
+    "version": "0.1.0",
+    "private": true,
+    "type": "module",
+    "description": "Frontend plugin of the rb2-settings serve extension — compiled into the app bundle by `ragbits-ui build`.",
+    "exports": {
+        ".": "./src/index.tsx"
+    },
+    "peerDependencies": {
+        "@ragbits/agui": "*",
+        "@ragbits/agui-react": "*",
+        "@ragbits/chat": "*",
+        "react": "^19.1.0",
+        "react-dom": "^19.1.0"
+    }
+}

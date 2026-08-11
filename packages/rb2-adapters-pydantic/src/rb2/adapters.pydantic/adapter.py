@@ -45,7 +45,7 @@ from rb2.serve.events import (
     usage_by_model_from_calls,
     usage_event,
 )
-from rb2.serve.registration import AgentFunction, AgentRegistration, user_context_from, user_settings
+from rb2.serve.registration import AgentFunction, AgentRegistration, settings_for, user_context_from
 
 from .compaction import compact_history, is_context_limit_message
 from .runner import _llm_calls, _usage_dict
@@ -280,7 +280,7 @@ class PydanticFunctionAdapter:
             agui_history=list(run_input.messages or []),
             agent_history=history,
             user_context=user_context_from(ctx),
-            settings=user_settings(run_input),
+            settings=settings_for(ctx),
         )
 
         async def on_complete(result: AgentRunResult) -> AsyncIterator[BaseEvent]:
