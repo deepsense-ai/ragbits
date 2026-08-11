@@ -13,6 +13,9 @@
     /* HeroUI light: background/foreground + zinc "default" scale */
     --agui-bg: #ffffff;
     --agui-surface: #ffffff;
+    /* Page and surface are both white here, so recessed panels (code blocks, JSON views, table
+       headers) need a third tone of their own — without it they had no visible fill at all. */
+    --agui-surface-sunken: #f4f4f5; /* default-100 */
     --agui-ink: #11181c;
     --agui-ink-muted: #71717a; /* default-500 */
     --agui-ink-faint: #a1a1aa; /* default-400 */
@@ -46,12 +49,17 @@
     /* HeroUI dark: pure-black background, inverted zinc scale */
     --agui-bg: #000000;
     --agui-surface: #18181b; /* content1 */
+    --agui-surface-sunken: #27272a; /* default-100 dark */
     --agui-ink: #ecedee;
     --agui-ink-muted: #a1a1aa;
     --agui-ink-faint: #71717a;
     --agui-line: rgba(255, 255, 255, 0.15);
 
     --agui-accent: #006fee;
+    /* Unchanged from the light half, and stated rather than inherited: the accent keeps the same
+       brightness in both, and white on #006FEE is 4.7:1 — so the pairing still holds. A theme that
+       moved the accent lighter here would have to move this too. */
+    --agui-accent-contrast: #ffffff;
     --agui-alert: #f31260;
     --agui-alert-bg: rgba(49, 4, 19, 0.6); /* danger-900-ish */
 

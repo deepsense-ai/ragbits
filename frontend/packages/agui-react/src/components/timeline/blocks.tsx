@@ -35,6 +35,7 @@ import {
 } from '../../registry'
 import { hostnameLabel, safeHref } from '../../url'
 import { useSmoothText } from '../../useSmoothText'
+import { Icon, type IconName } from '../Icon'
 import { JsonView, tryFormatJson } from '../JsonView'
 import { Markdown } from '../Markdown'
 
@@ -122,7 +123,7 @@ export function ReasoningBlock({ item }: { item: ReasoningItem }) {
             >
                 <Eyebrow text="reasoning" category="reasoning" />
                 <span aria-hidden className="agui-reasoning-chevron">
-                    ▶
+                    <Icon name="chevron-right" />
                 </span>
             </button>
             {open ? (
@@ -152,7 +153,7 @@ export function ToolCallBlock({ item }: { item: ToolItem }) {
         <details className="agui-tool" data-live={running || undefined}>
             <summary className="agui-tool-summary">
                 <span aria-hidden className="agui-tool-chevron">
-                    ▶
+                    <Icon name="chevron-right" />
                 </span>
                 <code className="agui-tool-name">{item.name}</code>
                 <span className="agui-tool-phase">
@@ -176,11 +177,12 @@ export function ToolCallBlock({ item }: { item: ToolItem }) {
     )
 }
 
-const TASK_GLYPH: Record<string, string> = {
-    completed: '●',
-    in_progress: '◐',
-    failed: '✕',
-    pending: '○',
+/** The mark against a plan task or a subagent row. Keyed by the same status vocabulary both use. */
+const TASK_GLYPH: Record<string, IconName> = {
+    completed: 'circle-done',
+    in_progress: 'circle-running',
+    failed: 'circle-failed',
+    pending: 'circle-pending',
 }
 
 export function PlanBlock({ item }: { item: PlanItem }) {
@@ -204,7 +206,9 @@ export function PlanBlock({ item }: { item: PlanItem }) {
                                 className="agui-plan-glyph"
                                 data-status={status}
                             >
-                                {TASK_GLYPH[status] ?? TASK_GLYPH.pending}
+                                <Icon
+                                    name={TASK_GLYPH[status] ?? TASK_GLYPH.pending}
+                                />
                             </span>
                             <span className="agui-plan-desc">
                                 {task.description ?? task.id}
@@ -276,7 +280,7 @@ function SubagentRowView({ row }: { row: SubagentRow }) {
                 className="agui-subagent-glyph"
                 data-status={status}
             >
-                {TASK_GLYPH[status] ?? TASK_GLYPH.pending}
+                <Icon name={TASK_GLYPH[status] ?? TASK_GLYPH.pending} />
             </span>
             <span className="agui-subagent-label">{row.label ?? row.id}</span>
             {row.summary && (
@@ -298,7 +302,7 @@ function SubagentRowView({ row }: { row: SubagentRow }) {
             <details className="agui-subagent-disclosure">
                 <summary className="agui-subagent-head">
                     <span aria-hidden className="agui-subagent-chevron">
-                        ▶
+                        <Icon name="chevron-right" />
                     </span>
                     {head}
                 </summary>

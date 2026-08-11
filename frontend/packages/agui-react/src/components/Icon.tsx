@@ -1,0 +1,170 @@
+/**
+ * UI icons — the glyphs on chrome controls (header actions, sidebar row actions,
+ * plugin buttons), as opposed to `timeline/icons.tsx`, whose set names AG-UI event
+ * categories.
+ *
+ * Inline SVG paths rather than an icon package: this library is embedded into host
+ * pages, and neither a runtime fetch (iconify) nor a multi-hundred-kilobyte sprite
+ * is a reasonable thing to impose on one. A dozen 24×24 stroke paths cost nothing
+ * and tree-shake with the component that names them.
+ *
+ * Sizing and color come from CSS — the svg is `1em` square and `currentColor`, so
+ * `.agui-button .agui-icon` (or any other rule) governs. Always decorative:
+ * `aria-hidden` is unconditional, so every icon-only control must carry its own
+ * `aria-label`.
+ */
+
+const PATHS = {
+    /** Sidebar / history toggle. */
+    'panel-left': (
+        <>
+            <rect x="3" y="3" width="18" height="18" rx="2" />
+            <path d="M9 3v18" />
+        </>
+    ),
+    /** Theme cycling — a disc half-filled, the conventional "contrast" mark. */
+    contrast: (
+        <>
+            <circle cx="12" cy="12" r="9" />
+            <path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor" stroke="none" />
+        </>
+    ),
+    /** Start a new conversation. */
+    compose: (
+        <>
+            <path d="M11 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5" />
+            <path d="M18.5 2.5a2.12 2.12 0 0 1 3 3L12 15l-4 1 1-4z" />
+        </>
+    ),
+    plus: (
+        <>
+            <path d="M12 5v14" />
+            <path d="M5 12h14" />
+        </>
+    ),
+    x: (
+        <>
+            <path d="M18 6 6 18" />
+            <path d="m6 6 12 12" />
+        </>
+    ),
+    'log-out': (
+        <>
+            <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+            <path d="m16 17 5-5-5-5" />
+            <path d="M21 12H9" />
+        </>
+    ),
+    share: (
+        <>
+            <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8" />
+            <path d="m16 6-4-4-4 4" />
+            <path d="M12 2v13" />
+        </>
+    ),
+    pencil: (
+        <>
+            <path d="M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5z" />
+            <path d="m15 5 4 4" />
+        </>
+    ),
+    trash: (
+        <>
+            <path d="M3 6h18" />
+            <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
+            <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+        </>
+    ),
+    /** Connections / integrations. */
+    plug: (
+        <>
+            <path d="M12 22v-5" />
+            <path d="M9 8V2" />
+            <path d="M15 8V2" />
+            <path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8z" />
+        </>
+    ),
+    bug: (
+        <>
+            <path d="M8 2h8" />
+            <path d="M9 6h6a3 3 0 0 1 3 3v5a6 6 0 0 1-12 0V9a3 3 0 0 1 3-3z" />
+            <path d="M3 11h3" />
+            <path d="M18 11h3" />
+            <path d="M3 19h3.5" />
+            <path d="M17.5 19H21" />
+        </>
+    ),
+    refresh: (
+        <>
+            <path d="M3 12a9 9 0 0 1 15-6.7L21 8" />
+            <path d="M21 3v5h-5" />
+            <path d="M21 12a9 9 0 0 1-15 6.7L3 16" />
+            <path d="M3 21v-5h5" />
+        </>
+    ),
+    'arrow-down': (
+        <>
+            <path d="M12 5v14" />
+            <path d="m19 12-7 7-7-7" />
+        </>
+    ),
+    /** Send. */
+    'arrow-up': (
+        <>
+            <path d="M12 19V5" />
+            <path d="m5 12 7-7 7 7" />
+        </>
+    ),
+    /** Stop a run in progress — filled, so it reads as a state and not another outline glyph. */
+    stop: <rect x="6" y="6" width="12" height="12" rx="1.5" fill="currentColor" />,
+    /** Disclosure. Rotated by CSS when the section it heads is open. */
+    'chevron-right': <path d="m9 18 6-6-6-6" />,
+
+    /* Task / subagent status. One family, so a plan reads as a single column of marks rather than
+       four unrelated symbols — which is what the `● ◐ ✕ ○` text glyphs looked like, and those also
+       rendered at different weights depending on the platform's fallback font. */
+    'circle-pending': <circle cx="12" cy="12" r="9" />,
+    'circle-running': (
+        <>
+            <circle cx="12" cy="12" r="9" />
+            <path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor" stroke="none" />
+        </>
+    ),
+    'circle-done': (
+        <>
+            <circle cx="12" cy="12" r="9" />
+            <path d="m8.5 12 2.5 2.5 4.5-5" />
+        </>
+    ),
+    'circle-failed': (
+        <>
+            <circle cx="12" cy="12" r="9" />
+            <path d="m9 9 6 6" />
+            <path d="m15 9-6 6" />
+        </>
+    ),
+    paperclip: (
+        <path d="M21.4 11.05 12.25 20.2a6 6 0 0 1-8.49-8.49l9.2-9.19a4 4 0 0 1 5.65 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
+    ),
+} as const
+
+export type IconName = keyof typeof PATHS
+
+export function Icon({ name }: { name: IconName }) {
+    return (
+        <svg
+            aria-hidden
+            className="agui-icon"
+            viewBox="0 0 24 24"
+            width="1em"
+            height="1em"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+        >
+            {PATHS[name]}
+        </svg>
+    )
+}

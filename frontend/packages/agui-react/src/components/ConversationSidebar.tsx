@@ -18,6 +18,7 @@
  * all visuals in styles/base.css, overridable by themes.
  */
 import { useEffect, useState } from 'react'
+import { Icon } from './Icon'
 import {
     HistoryApiError,
     MAX_TITLE_LENGTH,
@@ -240,7 +241,7 @@ export function ConversationSidebar({
                         )
                     }
                 >
-                    ⤴
+                    <Icon name="share" />
                 </button>
             )}
             {onRenamed && editingId !== conversation.conversationId && (
@@ -250,7 +251,7 @@ export function ConversationSidebar({
                     aria-label={`Rename ${conversation.title ?? conversation.conversationId}`}
                     onClick={() => startEditing(conversation)}
                 >
-                    ✎
+                    <Icon name="pencil" />
                 </button>
             )}
             {onDeleted && editingId !== conversation.conversationId && (
@@ -270,9 +271,11 @@ export function ConversationSidebar({
                         void handleDelete(conversation.conversationId)
                     }
                 >
-                    {confirmingId === conversation.conversationId
-                        ? 'sure?'
-                        : '×'}
+                    {confirmingId === conversation.conversationId ? (
+                        'sure?'
+                    ) : (
+                        <Icon name="trash" />
+                    )}
                 </button>
             )}
         </li>

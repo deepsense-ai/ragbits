@@ -1,0 +1,172 @@
+/*
+ * The "deepsense" theme — the product look: violet accent, near-black ink, sharp
+ * corners, geometric sans.
+ *
+ * Five anchor colors, everything else derived from them:
+ *
+ *   #17171E  ink on light / page on dark      #6E40FF  accent on light
+ *   #FFFFFF  page on light / ink on dark      #8673FE  accent on dark
+ *
+ * Two accents rather than one because a single violet cannot serve both ends:
+ * #6E40FF carries white text at 5.5:1 but is too dark to read against #17171E,
+ * and #8673FE is the reverse — light enough on the dark page (5.0:1), too light
+ * to hold white text (3.6:1). So the dark half also flips `--agui-accent-contrast`
+ * to the near-black: an accent button in dark mode is dark-on-violet.
+ *
+ * Corners are 2/4/6px. That sharpness is doing most of the work of making this
+ * read as a tool rather than a toy — resist rounding it back up.
+ *
+ * Usage: import after base.css, then set `data-agui-theme="deepsense"` on the widget
+ * root (ChatWidget does this from the server's theme config). Dark mode follows
+ * the same convention as every other theme: a `dark` class on that element or an
+ * ancestor, which the `deepsense-dark` theme name selects.
+ */
+
+[data-agui-theme='deepsense'] {
+    --agui-bg: #ffffff;
+    --agui-surface: #ffffff;
+    --agui-surface-sunken: #f6f6fa;
+    --agui-ink: #17171e;
+    --agui-ink-muted: #55555f; /* 7.3:1 on white */
+    --agui-ink-faint: #78788a; /* 4.3:1 — metadata tier, still legible at 11px */
+    --agui-line: #e7e7ee;
+
+    --agui-accent: #6e40ff;
+    --agui-accent-contrast: #ffffff;
+    --agui-accent-soft: #f0ebff;
+    --agui-alert: #dc2626;
+    --agui-alert-bg: #feecec;
+    --agui-success: #16a34a;
+    --agui-warning: #d97706;
+
+    /* Event-family hues. `text` is the accent by convention (it is the primary
+       content stream); the other five are pulled clear of violet so none of them
+       can be mistaken for it — which is why reasoning is cyan here rather than the
+       purple it is in the other themes. */
+    --agui-cat-lifecycle: #78788a;
+    --agui-cat-text: #6e40ff;
+    --agui-cat-reasoning: #0891b2;
+    --agui-cat-tool: #c2410c;
+    --agui-cat-state: #15803d;
+    --agui-cat-custom: #db2777;
+
+    /* Outfit is loaded by the *app*, not by this library — an embeddable widget must
+       not inject a webfont into someone else's page. A host that wants the intended
+       face self-hosts it (e.g. via `@fontsource/outfit`); one that skips the import
+       falls through to the system sans and the theme still holds together. */
+    --agui-font-sans:
+        'Outfit', system-ui, -apple-system, 'Segoe UI', sans-serif;
+    --agui-font-mono: ui-monospace, 'SFMono-Regular', Menlo, monospace;
+
+    --agui-radius-sm: 2px;
+    --agui-radius: 4px;
+    --agui-radius-lg: 6px;
+
+    /* theme-private: the user-message bubble fill (see the overrides below) */
+    --agui-ro-bubble: #f3f3f7;
+}
+
+.dark[data-agui-theme='deepsense'],
+.dark [data-agui-theme='deepsense'] {
+    --agui-bg: #17171e;
+    --agui-surface: #1e1e29; /* raised: cards, panels */
+    --agui-surface-sunken: #262633; /* the composer — lighter than the page here */
+    --agui-ink: #ffffff;
+    --agui-ink-muted: #a9a9bc; /* 7.8:1 on #17171E */
+    --agui-ink-faint: #7a7a8f; /* 4.3:1 */
+    --agui-line: #2e2e3c;
+
+    --agui-accent: #8673fe;
+    --agui-accent-contrast: #17171e; /* dark-on-violet — see the header note */
+    --agui-accent-soft: #2a2350;
+    --agui-alert: #f87171;
+    --agui-alert-bg: #3a1618;
+    --agui-success: #4ade80;
+    --agui-warning: #fb923c;
+
+    --agui-cat-lifecycle: #8e8ea0;
+    --agui-cat-text: #8673fe;
+    --agui-cat-reasoning: #22d3ee;
+    --agui-cat-tool: #fb923c;
+    --agui-cat-state: #4ade80;
+    --agui-cat-custom: #f472b6;
+
+    --agui-ro-bubble: #262633;
+}
+
+/* --------------------------------------------------------------------------
+ * Component overrides
+ *
+ * Token swaps alone leave the timeline in the base theme's terminal idiom — a
+ * mono `❯`-prefixed user turn running full width. These few rules move it to the
+ * chat idiom the rest of the product is being built toward. Anatomy changes
+ * (button variants, the composer shell, the sidebar frame) are NOT here; they
+ * belong to the components themselves.
+ * ------------------------------------------------------------------------ */
+
+/* User turns: a right-aligned bubble in the sans face, capped so a long
+   paste doesn't stretch edge to edge. */
+[data-agui-theme='deepsense'] .agui-user {
+    margin-left: auto;
+    width: fit-content;
+    max-width: 75%;
+    border-radius: var(--agui-radius-lg);
+    background: var(--agui-ro-bubble);
+    padding: 0.625rem 0.875rem;
+}
+[data-agui-theme='deepsense'] .agui-user-text {
+    font-family: var(--agui-font-sans);
+    font-size: 15px;
+    line-height: 1.5rem;
+    font-weight: 400;
+}
+[data-agui-theme='deepsense'] .agui-user-marker {
+    display: none;
+}
+
+/* Assistant copy: same measure, tighter leading than the console default. */
+[data-agui-theme='deepsense'] .agui-text {
+    line-height: 1.65rem;
+}
+
+/* Block labels ("reasoning", "reference", "connections") in the sans face. They keep the
+   uppercase micro-label shape — it still names the event family — but the mono face was the
+   loudest remaining piece of the console idiom, on a label that appears above nearly every block. */
+[data-agui-theme='deepsense'] .agui-eyebrow {
+    font-family: var(--agui-font-sans);
+    font-size: 0.6875rem;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+}
+
+/* Tool-call confirmations ask for a decision: the warning hue, not the custom-event pink the
+   base theme inherits from its category scale. */
+[data-agui-theme='deepsense'] .agui-confirmation {
+    border-color: color-mix(in srgb, var(--agui-warning) 40%, transparent);
+}
+
+/* Suggestion chips: bordered rectangles on the shared radius, not pills. */
+[data-agui-theme='deepsense'] .agui-chip {
+    border-radius: var(--agui-radius);
+    padding: 0.375rem 0.75rem;
+}
+[data-agui-theme='deepsense'] .agui-chip:not(:disabled):hover {
+    border-color: var(--agui-accent);
+    background: var(--agui-accent-soft);
+    color: var(--agui-accent);
+}
+
+/* Primary actions carry the accent instead of the ink block. */
+[data-agui-theme='deepsense'] .agui-button-primary,
+[data-agui-theme='deepsense'] .agui-button[data-variant='solid'],
+[data-agui-theme='deepsense'] .agui-note-submit {
+    background: var(--agui-accent);
+    color: var(--agui-accent-contrast);
+}
+
+/* A lit thumb / selected category reads as a filled accent chip. */
+[data-agui-theme='deepsense'] .agui-action[aria-pressed='true'],
+[data-agui-theme='deepsense'] .agui-note-category[aria-pressed='true'] {
+    background: var(--agui-accent-soft);
+    border-color: color-mix(in srgb, var(--agui-accent) 45%, transparent);
+}

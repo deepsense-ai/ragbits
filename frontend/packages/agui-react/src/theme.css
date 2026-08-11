@@ -15,13 +15,18 @@
 @theme inline {
     --color-paper: var(--agui-bg);
     --color-surface: var(--agui-surface);
+    --color-surface-sunken: var(--agui-surface-sunken);
     --color-ink: var(--agui-ink);
     --color-ink-muted: var(--agui-ink-muted);
     --color-ink-faint: var(--agui-ink-faint);
     --color-line: var(--agui-line);
 
     --color-accent: var(--agui-accent);
+    --color-accent-contrast: var(--agui-accent-contrast);
+    --color-accent-soft: var(--agui-accent-soft);
     --color-alert: var(--agui-alert);
+    --color-success: var(--agui-success);
+    --color-warning: var(--agui-warning);
 
     --color-cat-lifecycle: var(--agui-cat-lifecycle);
     --color-cat-text: var(--agui-cat-text);
@@ -33,6 +38,10 @@
     --font-sans: var(--agui-font-sans);
     --font-mono: var(--agui-font-mono);
     --font-serif: 'IBM Plex Serif', Georgia, 'Times New Roman', serif;
+
+    --radius-agui-sm: var(--agui-radius-sm);
+    --radius-agui: var(--agui-radius);
+    --radius-agui-lg: var(--agui-radius-lg);
 
     /* Keyframes live in styles/base.css. */
     --animate-caret: agui-caret 1.1s steps(2, start) infinite;

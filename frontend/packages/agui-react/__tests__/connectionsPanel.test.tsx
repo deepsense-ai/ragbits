@@ -186,6 +186,10 @@ describe('ConnectionsPanel non-connectable connections', () => {
         render(<ConnectionsPanel client={client} />)
 
         expect(await screen.findByText('Available')).toBeInTheDocument()
-        expect(screen.queryByRole('button')).not.toBeInTheDocument()
+        // Anchored, not /connect/i: the panel's own section header is a disclosure button named
+        // "connections", which that pattern would match. What must not exist is the *action*.
+        expect(
+            screen.queryByRole('button', { name: /^(Connect|Disconnect)$/ })
+        ).not.toBeInTheDocument()
     })
 })

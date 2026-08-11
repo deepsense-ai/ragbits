@@ -16,6 +16,14 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ConnectionStatus, ConnectionsClient } from '@ragbits/agui'
+import { Icon } from './Icon'
+
+/** What the row's dot says. `unconfigured` is a connection the app declared but the operator never
+ *  finished wiring up — the user cannot act on it, which is why it is not simply "disconnected". */
+function statusOf(connection: ConnectionStatus): 'connected' | 'disconnected' | 'unconfigured' {
+    if (connection.connected) return 'connected'
+    return connection.connectable ? 'disconnected' : 'unconfigured'
+}
 
 export interface ConnectionsPanelProps {
     client: ConnectionsClient
@@ -35,6 +43,11 @@ export function ConnectionsPanel({ client, refreshKey }: ConnectionsPanelProps) 
     const [connections, setConnections] = useState<ConnectionStatus[]>([])
     const [error, setError] = useState<string | null>(null)
     const [pending, setPending] = useState<string | null>(null)
+    // Sharing the bar with the conversation list means competing for its height; folding the
+    // section away is how a user gives that height back. Deliberately not persisted — the rail
+    // itself is already an explicit open/close, and a second remembered state confuses which one
+    // is hiding the panel.
+    const [collapsed, setCollapsed] = useState(false)
     const cleanupRef = useRef<(() => void) | null>(null)
 
     const refetch = useCallback(() => {
@@ -148,58 +161,95 @@ export function ConnectionsPanel({ client, refreshKey }: ConnectionsPanelProps) 
 
     return (
         <nav className="agui-connections" aria-label="Connections">
-            <div className="agui-connections-header">
+            <button
+                type="button"
+                className="agui-connections-header"
+                aria-expanded={!collapsed}
+                onClick={() => setCollapsed((current) => !current)}
+            >
+                <span
+                    className="agui-connections-chevron"
+                    aria-hidden
+                    data-open={!collapsed || undefined}
+                >
+                    <Icon name="chevron-right" />
+                </span>
                 <span className="agui-eyebrow">connections</span>
-            </div>
-            {error !== null && <p className="agui-connections-error">{error}</p>}
-            {error === null && connections.length === 0 && (
-                <p className="agui-connections-empty">No connections available.</p>
+            </button>
+            {!collapsed && (
+                <>
+                    {error !== null && (
+                        <p className="agui-connections-error">{error}</p>
+                    )}
+                    {error === null && connections.length === 0 && (
+                        <p className="agui-connections-empty">
+                            No connections available.
+                        </p>
+                    )}
+                    <ul className="agui-connections-list">
+                        {connections.map((connection) => (
+                            <li
+                                key={connection.id}
+                                className="agui-connections-item"
+                            >
+                                {/* Status at a glance, before the label is even read: live,
+                                    available but not linked, or declared-but-unconfigured. */}
+                                <span
+                                    className="agui-connections-dot"
+                                    data-state={statusOf(connection)}
+                                    aria-hidden
+                                />
+                                <div className="agui-connections-item-text">
+                                    <span className="agui-connections-item-title">
+                                        {connection.displayName}
+                                    </span>
+                                    {connection.description && (
+                                        <span className="agui-connections-item-desc">
+                                            {connection.description}
+                                        </span>
+                                    )}
+                                </div>
+                                {connection.connectable ? (
+                                    <button
+                                        type="button"
+                                        className="agui-connections-action"
+                                        data-connected={
+                                            connection.connected || undefined
+                                        }
+                                        disabled={pending === connection.id}
+                                        onClick={() =>
+                                            connection.connected
+                                                ? void disconnect(connection.id)
+                                                : void connect(connection.id)
+                                        }
+                                    >
+                                        {pending === connection.id
+                                            ? 'connecting…'
+                                            : connection.connected
+                                              ? 'Disconnect'
+                                              : 'Connect'}
+                                    </button>
+                                ) : (
+                                    /* No consent flow to run: this connection is authenticated by
+                                       server-side configuration, and its authorize/disconnect
+                                       routes 404. Rendering a button here would offer the user an
+                                       action the API refuses. */
+                                    <span
+                                        className="agui-connections-status"
+                                        data-connected={
+                                            connection.connected || undefined
+                                        }
+                                    >
+                                        {connection.connected
+                                            ? 'Available'
+                                            : 'Not configured'}
+                                    </span>
+                                )}
+                            </li>
+                        ))}
+                    </ul>
+                </>
             )}
-            <ul className="agui-connections-list">
-                {connections.map((connection) => (
-                    <li key={connection.id} className="agui-connections-item">
-                        <div className="agui-connections-item-text">
-                            <span className="agui-connections-item-title">
-                                {connection.displayName}
-                            </span>
-                            {connection.description && (
-                                <span className="agui-connections-item-desc">
-                                    {connection.description}
-                                </span>
-                            )}
-                        </div>
-                        {connection.connectable ? (
-                            <button
-                                type="button"
-                                className="agui-connections-action"
-                                data-connected={connection.connected || undefined}
-                                disabled={pending === connection.id}
-                                onClick={() =>
-                                    connection.connected
-                                        ? void disconnect(connection.id)
-                                        : void connect(connection.id)
-                                }
-                            >
-                                {pending === connection.id
-                                    ? 'connecting…'
-                                    : connection.connected
-                                      ? 'Disconnect'
-                                      : 'Connect'}
-                            </button>
-                        ) : (
-                            /* No consent flow to run: this connection is authenticated by server-side
-                               configuration, and its authorize/disconnect routes 404. Rendering a
-                               button here would offer the user an action the API refuses. */
-                            <span
-                                className="agui-connections-status"
-                                data-connected={connection.connected || undefined}
-                            >
-                                {connection.connected ? 'Available' : 'Not configured'}
-                            </span>
-                        )}
-                    </li>
-                ))}
-            </ul>
         </nav>
     )
 }
