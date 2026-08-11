@@ -78,6 +78,9 @@ declared connection: the popup-based OAuth2 flow (see
 [OAuth 2.0 connections](oauth2-connections.md)) runs against the browser's own cookie session,
 which the embedded and popup variants don't carry.
 
+The panel is a section at the foot of the widget's sidebar rail, below the conversation list —
+the one sidebar toggle in the header opens both, and there is no separate connections toggle.
+
 ## Decisions behind this
 
 - **ADR 0006 — Connections are resolver-shaped: two protocols, one generic router.** The full

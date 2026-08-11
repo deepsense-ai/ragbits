@@ -66,12 +66,12 @@ user saw — the property the whole history system protects (see
 | `apiUrl`, `authHeaders` | Where the API lives and the bearer headers (embedded mode) to spread into your own fetches. |
 | `store`, `uiConfig`, `featureConfig` | The conversation store, the parsed config, and your own `features[name]` slice. |
 | `variant`, `readOnly`, `sharedWithMe`, `openedConversation` | The state that gates affordances — e.g. keep owner-only UI off shared conversations. |
-| `slots.headerActions`, `slots.sidebar` | Portal targets: buttons in the header's action row; an `<aside>` beside the conversation. `null` while the slot isn't mounted — a portal into `null` renders nothing. |
+| `slots.headerActions`, `slots.sidebar` | Portal targets: buttons in the header's action row; a section at the foot of the sidebar rail, under the conversation list (render a plain element, not an `<aside>` — the rail owns the column). `null` while the slot isn't mounted — a portal into `null` renders nothing. |
 | `setFeedback` | Thread a per-message thumbs seam (`FeedbackApi` + ratings maps) into the core timeline. Single-slot: last setter wins. |
 | `onAuthError` | Route a 401 from your own calls into the widget's session-expired flow. |
 
 Overlays (modals) need no slot — render them directly; the plugin subtree is scoped to the
 widget root, so a modal covers the widget, never the host page. The bundled extensions are the
 reference implementations: `packages/rb2-bugreports/src/rb2.bugreports/ui` (header button +
-modal), `rb2-connections` (header toggle + sidebar panel), `rb2-feedback` (state-only,
+modal), `rb2-connections` (a section in the sidebar rail), `rb2-feedback` (state-only,
 `setFeedback`).

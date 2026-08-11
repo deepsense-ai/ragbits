@@ -12,7 +12,7 @@ the conversation itself — feature UI (thumbs, bug reports, connections) arrive
 | | `variant="full"` (default) | `variant="embedded"` |
 | --- | --- | --- |
 | Sizing | Fills the viewport (`h-dvh`) | Fills whatever box the host gives it (`h-full`) |
-| Chrome | Header with thread id, opt-in history sidebar, theme switcher, protocol footer | Compact header, history as an overlay panel, no protocol chrome |
+| Chrome | Header with thread id, opt-in sidebar rail (conversations + plugin sections), theme switcher, protocol footer | Compact header, history as an overlay panel, no protocol chrome |
 | Auth | Cookie session; `SignInGate` when the server has OAuth2 configured | `token` prop only — the widget never runs a login flow |
 | Share links | Picks `?share=<token>` off its own URL | Never reads the host's URL; the host passes `shareToken` |
 
@@ -29,7 +29,7 @@ state into it.
 | `token` | Embed token for the embedded case — see [embedded-widget tokens](../authentication-and-isolation/embedded-widget-tokens.md). Sent as `Authorization: Bearer` on every request; also bypasses the sign-in gate. |
 | `variant` | `full` (default) or `embedded`. |
 | `title`, `subtitle`, `showHeader` | Header branding; defaults to the ragbits console wordmark. |
-| `theme` | Force a theme (e.g. `ragbits-dark`); otherwise the server default from `/api/config`. |
+| `theme` | Force a theme (e.g. `deepsense-dark`); otherwise the server default from `/api/config`. |
 | `themeSwitcher` | Offer the theme-cycling button. Default: only in the full variant. |
 | `shareToken` | A conversation share token to open on mount — the embedded variant's entry point into sharing (the full variant ignores it and reads its own URL). |
 | `onClose` | Renders an ✕ in the header — for dismissible hosts like the popup. |

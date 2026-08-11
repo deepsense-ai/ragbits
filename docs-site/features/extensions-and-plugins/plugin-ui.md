@@ -55,8 +55,8 @@ widget itself owns only the conversation:
 | `store`, `uiConfig` | The chat store and the normalized UI config. |
 | `readOnly`, `sharedWithMe` | Gate affordances: a shared conversation must not offer owner-only actions. |
 | `openedConversation` | The conversation last opened from history — a fresh object per open, carrying the raw replay for seeding plugin state (e.g. stored ratings). |
-| `slots.headerActions` | Portal target in the header's button row (the bug-report button, the connections toggle live here). |
-| `slots.sidebar` | Portal target beside the conversation — render an `<aside>` into it (the connections panel). |
+| `slots.headerActions` | Portal target in the header's button row (the bug-report button lives here). |
+| `slots.sidebar` | Portal target at the foot of the sidebar rail, beneath the conversation list (the connections panel). Render a plain element — the rail owns the column, its border and its scrolling. Null unless the full variant's rail is mounted and open. |
 | `setFeedback` | Threads a per-message thumbs seam (`FeedbackApi` + ratings maps) into the core timeline. Single-slot; `undefined` clears it. |
 | `onAuthError` | Route a rejected credential (401) into the widget's auth-expiry flow. |
 
