@@ -27,9 +27,11 @@ their access exposed to every other visitor.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from html import escape as html_escape
+from typing import Any
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -39,7 +41,7 @@ from rb2.auth.config import allowed_origins, auth_disabled, validate_return_to
 from rb2.auth.dependency import get_principal
 from rb2.auth.types import Principal
 
-from .base import Connectable, ConnectionSpec
+from .base import Connectable, ConnectionSpec, GrantRefused
 from .store import ConnectionGrantStore
 
 logger = logging.getLogger(__name__)
@@ -75,7 +77,25 @@ def _connection_or_404(request: Request, connection_id: str) -> ConnectionSpec:
 
 
 def _scope_key(spec: ConnectionSpec, principal: Principal) -> str:
-    return spec.resolver.scope_key_for(user_id=principal.user_id, tenant_id=principal.tenant_key)
+    """The grant key this caller's connections live under, refused when there isn't one.
+
+    A grant is *private user credential*, and ``scope_key`` is the only thing separating one user's
+    from another's. ``Principal.user_id`` is typed ``str`` but is not guaranteed non-empty: an embed
+    token is minted from whatever ``user_id`` the host sends (``EmbedTokenRequest`` sets no minimum
+    length), so a host embedding the widget for anonymous visitors can mint ``user_id=""`` for all
+    of them — and ``tenant_key`` falls back to ``user_id``, so a tenant-scoped resolver is no safer.
+    Every such visitor would then share one grant row: whoever completed a real consent screen would
+    have their access read, and deletable, by everyone else.
+
+    Refusing is the only sane answer — a per-user credential needs a user, and there is no fallback
+    scope that would not be someone else's. The same rule, for the same reason, guards the turn path
+    in ``tools._credential_for`` (which degrades to "not connected" rather than raising, because a
+    turn is not a request) and ``rb2.settings.router._identified``.
+    """
+    key = spec.resolver.scope_key_for(user_id=principal.user_id, tenant_id=principal.tenant_key)
+    if not key:
+        raise HTTPException(status_code=401, detail="connections need an identified user")
+    return key
 
 
 # ------------------------------------------------------------------
@@ -124,40 +144,53 @@ async def list_connections(request: Request, principal: Principal = Depends(get_
 
     It is nearly free while a token is valid — ``resolve`` hands the stored one back by a dict read —
     and only makes a token round trip once it has expired, which is precisely the case a grant-exists
-    check gets wrong. Two honest costs follow from that, and they are the reason this endpoint is not a
-    pure read: the refreshed token is **persisted** (so a healthy connection heals itself here rather
-    than on the next turn), and with several *expired* connections this makes several **sequential**
-    provider round trips before responding. Both are bounded by the number of declared connections.
+    check gets wrong. One honest cost follows from that, and it is the reason this endpoint is not a
+    pure read: the refreshed token is **persisted**, so a healthy connection heals itself here rather
+    than on the next turn.
+
+    The connections are probed **concurrently**. Sequentially, an app declaring one connection per
+    capability (four Google ones is the shape that prompted this) paid four provider round trips
+    end-to-end on every panel load where the tokens had expired — and the panel polls. They are
+    independent reads of independent grants, so the fan-out is bounded by the declared catalog and
+    the latency is one round trip instead of N.
     """
     catalog = _catalog(request)
     store = ConnectionGrantStore(request.app.state.db)
-    statuses: list[ConnectionStatus] = []
-    for spec in catalog.values():
-        scope_key = _scope_key(spec, principal)
-        connectable = isinstance(spec.resolver, Connectable)
+    # Raised, not gathered: an unidentified caller is a 401 for the whole request, not a per-
+    # connection degradation — and it must not be swallowed by the per-connection guard below.
+    scope_keys = {spec.id: _scope_key(spec, principal) for spec in catalog.values()}
+
+    async def _connected(spec: ConnectionSpec) -> bool:
+        scope_key = scope_keys[spec.id]
         try:
             # A non-interactive resolver (e.g. a static API key) has no grant row at all — it is
             # asked with `None` and answers from its own configuration.
-            grant = await store.get_grant(scope_key, spec.id) if connectable else None
+            grant = await store.get_grant(scope_key, spec.id) if isinstance(spec.resolver, Connectable) else None
             credential = await spec.resolver.resolve(grant, store=store, scope_key=scope_key, connection_id=spec.id)
-            connected = credential is not None
+            return credential is not None
         except Exception:
             # Reading this one grant can fail for reasons the caller never asked about — e.g. it
             # was encrypted with a since-rotated/removed RAGBITS_CONNECTION_ENCRYPTION_KEY (see
             # ConnectionGrantStore._decode). That must degrade this one connection to
-            # "disconnected," never take down the whole list for every other connection.
+            # "disconnected," never take down the whole list for every other connection — which is
+            # also why this returns rather than letting `gather` cancel its siblings.
             logger.exception("Could not determine connected status for %s (%s)", spec.id, scope_key)
-            connected = False
-        statuses.append(
+            return False
+
+    specs = list(catalog.values())
+    connected = await asyncio.gather(*(_connected(spec) for spec in specs))
+    return ConnectionsListResponse(
+        connections=[
             ConnectionStatus(
                 id=spec.id,
                 display_name=spec.display_name,
                 description=spec.description,
-                connected=connected,
-                connectable=connectable,
+                connected=is_connected,
+                connectable=isinstance(spec.resolver, Connectable),
             )
-        )
-    return ConnectionsListResponse(connections=statuses)
+            for spec, is_connected in zip(specs, connected, strict=True)
+        ]
+    )
 
 
 @router.get("/{connection_id}/authorize", response_model=ConnectionAuthorizeResponse)
@@ -226,6 +259,20 @@ async def connection_callback(
         scope_key, connection_id, return_to = consumed
         origin = _safe_post_origin(return_to)
 
+        if not scope_key:
+            # Defence in depth on the one route that *writes* a grant. `_scope_key` refuses an
+            # unidentified caller at authorize time, so no empty-scope state row can be minted any
+            # more and the 10-minute TTL clears any that predate this — but a grant written under a
+            # scope nobody can be told apart by is the failure this whole guard exists to prevent,
+            # and refusing it here costs two lines.
+            logger.error("Connection callback carried an empty scope_key (connection=%s) — refused", connection_id)
+            return _popup_result_response(
+                connection_id=connection_id,
+                ok=False,
+                origin=origin,
+                reason="This connection could not be linked to your account. Please sign in and try again.",
+            )
+
         spec = _catalog(request).get(connection_id)
         if spec is None or not isinstance(spec.resolver, Connectable):
             # Connection was undeclared/reconfigured between authorize and callback.
@@ -239,6 +286,13 @@ async def connection_callback(
         ok = await spec.resolver.handle_callback(
             code=code, error=error, scope_key=scope_key, connection_id=connection_id, store=store
         )
+    except GrantRefused as refused:
+        # The provider answered, and the answer is still not something to store — a consent screen
+        # the user narrowed, most often. The resolver wrote this message for the user, so it is
+        # rendered verbatim rather than folded into the generic "declined or rejected" below: the
+        # whole point is telling them *which* permission is missing so the retry works.
+        logger.info("Connection %s refused a grant: %s", connection_id, refused)
+        return _popup_result_response(connection_id=connection_id, ok=False, origin=origin, reason=str(refused))
     except Exception:
         # Any unexpected failure (a transient DB error, a malformed provider response) still renders a
         # graceful page instead of a raw framework error — every anticipated failure above already
@@ -289,6 +343,25 @@ def _safe_post_origin(return_to: str | None) -> str | None:
     return origin if origin in allowed_origins() else None
 
 
+def _script_literal(value: Any) -> str:
+    """JSON, safe to inline inside a ``<script>`` block.
+
+    ``json.dumps`` escapes for a JSON *document*, not for an HTML one: it passes ``<`` through
+    verbatim, so a string containing ``</script>`` closes the tag it is sitting in and everything
+    after it is markup. The ``<p>`` body below is ``html_escape``d; this half was not.
+
+    Nothing routed here is attacker-controlled *today* — every ``reason`` is a literal or a
+    :class:`~rb2.connections.base.GrantRefused` message built from the app's own declared scopes.
+    But ``GrantRefused`` is a public seam that explicitly invites a resolver to write prose for the
+    user, and a third-party resolver folding a provider's error body into that message is all it
+    takes. Escaping at the one place that renders it is cheaper than trusting every future resolver.
+
+    ``\\u2028``/``\\u2029`` are line terminators in JavaScript but not in JSON — legal inside a JSON
+    string, and a syntax error once inlined as source.
+    """
+    return json.dumps(value).replace("<", "\\u003c").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
+
+
 def _popup_result_response(
     *, connection_id: str | None, ok: bool, origin: str | None, reason: str | None = None
 ) -> HTMLResponse:
@@ -301,10 +374,10 @@ def _popup_result_response(
     is one the user can simply retry. The opener is still notified either way, so the panel refreshes.
     """
     if origin is not None:
-        message = json.dumps(
+        message = _script_literal(
             {"type": "ragbits:connection-result", "connectionId": connection_id, "ok": ok, "reason": reason}
         )
-        post = f"window.opener && window.opener.postMessage({message}, {json.dumps(origin)});"
+        post = f"window.opener && window.opener.postMessage({message}, {_script_literal(origin)});"
     else:
         post = ""
     close = "window.close();" if ok else ""

@@ -44,7 +44,37 @@ GRANTS = CONNECTIONS_MODULE.table("grants")
 # otherwise expired after `_STATE_TTL_MINUTES` and swept by `cleanup_expired`.
 OAUTH_STATES = CONNECTIONS_MODULE.table("oauth_states")
 
-SCHEMA = Schema(version=1, tables=[TableSpec(t.name) for t in (GRANTS, OAUTH_STATES)])
+
+def _upgrade(view: WriteView, from_version: int) -> None:
+    """v1 → v2: drop every grant, because v1's keys cannot be translated into v2's.
+
+    v1 keyed a user-scoped grant on the bare ``user_id``; v2 keys it on ``(tenant, user_id)``
+    (:meth:`OAuth2Resolver.scope_key_for`) because a bare ``user_id`` is host-supplied on the embed
+    path and therefore collides across tenants. Re-keying an existing row would require knowing
+    which tenant it belonged to — and the row records only the ``scope_key``, so that information
+    does not exist. It is not a hard migration, it is an undefined one, and the rows it would have
+    to guess at are precisely the ambiguous ones the change exists to eliminate.
+
+    Deleting rather than orphaning: left in place they are unreachable under the v2 key *and* they
+    still hold live credential material that nothing can read, refresh or revoke. A token nobody can
+    reach is not harmless, it is untracked. Every user reconnects once, which works cleanly because
+    ``begin_authorize`` forces fresh consent whenever a grant cannot be resolved.
+    """
+    dropped = 0
+    for key, _ in view.prefix(GRANTS):
+        view.delete(GRANTS, key)
+        dropped += 1
+    logger.warning(
+        "connections schema v%d → v2: deleted %d connection grant(s). v1 keyed a per-user grant on "
+        "the bare user_id, which is host-supplied for embed tokens and so collides across tenants; "
+        "v2 keys it on (tenant, user_id) and the old rows cannot be attributed to a tenant. Every "
+        "user must reconnect once — the Connect button forces fresh consent.",
+        from_version,
+        dropped,
+    )
+
+
+SCHEMA = Schema(version=2, tables=[TableSpec(t.name) for t in (GRANTS, OAUTH_STATES)], upgrade=_upgrade)
 
 _STATE_TTL_MINUTES = 10  # matches AuthSessionStore's login-state TTL
 
@@ -105,6 +135,18 @@ class ConnectionGrantStore:
         return await self.db.aread(lambda view: self._get_grant_in(view, scope_key, connection_id))
 
     async def list_grants(self, scope_key: str) -> list[ConnectionGrant]:
+        """Every grant held for one scope.
+
+        Raises on an empty ``scope_key`` rather than answering: this is a **prefix** scan, so an
+        empty key matches every grant in the table — every user's, across every connection. Answering
+        "here they all are" to a caller that failed to identify anyone is the one outcome this must
+        never have, and returning ``[]`` would hide the caller's bug instead of naming it.
+
+        (An empty scope reaches the request path only via an embed token minted with ``user_id=""`` —
+        refused there by ``router._scope_key``; this is the same rule for ragbits's own callers.)
+        """
+        if not scope_key:
+            raise ValueError("list_grants needs a real scope_key: an empty one prefix-matches every grant in the table")
         return await self.db.aread(lambda view: self._list_grants_in(view, scope_key))
 
     async def upsert_grant(

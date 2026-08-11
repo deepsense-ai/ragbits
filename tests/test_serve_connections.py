@@ -9,10 +9,12 @@ isolation by key uniqueness, no cleanup needed (the db file dies with the sessio
 from __future__ import annotations
 
 import asyncio
+import inspect
+import logging
 import types
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Literal
+from typing import Literal, get_type_hints
 
 import httpx
 import pytest
@@ -29,9 +31,12 @@ from rb2.connections import (
     OAuth2ProviderConfig,
     OAuth2Resolver,
     StaticApiKeyResolver,
+    connection_credential,
 )
 from rb2.core.principal import Principal
+from rb2.serve.app import _popup_result_response
 from rb2.connections.store import GRANTS, OAUTH_STATES
+from rb2.connections.tools import _credential_for, describe_tools, resolve_connected_tools
 
 _EMBED_SECRET = "test-connections-secret"
 
@@ -142,6 +147,11 @@ async def test_list_grants(db_conn, conn_user):
         )
     grants = await store.list_grants(conn_user)
     assert {g.connection_id for g in grants} == {"google-calendar", "google-drive"}
+
+    # An empty scope is a PREFIX matching every grant in the table — every user's. Refused rather
+    # than answered, so a caller that failed to identify anyone hears about its bug.
+    with pytest.raises(ValueError, match="real scope_key"):
+        await store.list_grants("")
 
 
 async def test_oauth_state_consumed_exactly_once(db_conn, conn_user):
@@ -547,6 +557,11 @@ async def test_fake_resolver_full_roundtrip_through_store(db_conn, conn_user):
 # --- /api/connections routes, end to end ------------------------------------------------------
 
 
+#: The scope the `conn_client` app's connection declares. Named so the fixture's resolver and the
+#: grants seeded against it cannot drift apart — `resolve` compares the two.
+_CONN_CLIENT_SCOPE = "https://www.googleapis.com/auth/calendar.events"
+
+
 @pytest.fixture
 def conn_client(monkeypatch, tenant, db_conn):
     """App + client with one declared connection, Google creds, and embed-token auth enabled."""
@@ -562,7 +577,7 @@ def conn_client(monkeypatch, tenant, db_conn):
             id="google-calendar",
             display_name="Google Calendar",
             description="calendar events",
-            resolver=_resolver(["https://www.googleapis.com/auth/calendar.events"]),
+            resolver=_resolver([_CONN_CLIENT_SCOPE]),
         )
     }
     app = build_fastapi_app(adapters={}, db=db_conn, extensions={"connections": _catalog_extension(catalog)})
@@ -586,12 +601,22 @@ def _seed_grant(
     *,
     refresh_token: str = "r",
     expires_in_hours: int = 1,
+    scopes: list[str] | None = None,
 ) -> None:
+    """A stored grant for the `conn_client` app's one connection.
+
+    Seeded with that connection's declared scopes by default, because `resolve` refuses a grant that
+    no longer covers them — a fixture writing some other scope reads as "the app widened its scopes
+    since this was granted", and every test through this helper would get Disconnected.
+    """
+
     async def _run():
         await ConnectionGrantStore(db_conn).upsert_grant(
-            scope_key=user_id,
+            scope_key=_scope_of(user_id, user_id),
             connection_id=connection_id,
-            credential_data=_credential_data(access_token="t", refresh_token=refresh_token),
+            credential_data=_credential_data(
+                access_token="t", refresh_token=refresh_token, scopes=scopes or [_CONN_CLIENT_SCOPE]
+            ),
             expires_at=_future(hours=expires_in_hours),
         )
 
@@ -615,6 +640,67 @@ def test_list_connections_reports_status(conn_client, db_conn, conn_user):
     _seed_grant(db_conn, conn_user)
     connected = conn_client.get("/api/connections", headers=_bearer(conn_user)).json()["connections"]
     assert connected[0]["connected"] is True
+
+
+class _Rendezvous:
+    """Releases only once ``n`` callers have arrived — so "these ran concurrently" is testable
+    without a sleep race. The ``Event`` is built on first arrival, inside the app's own loop."""
+
+    def __init__(self, n: int) -> None:
+        self.n = n
+        self.arrived = 0
+        self.event: asyncio.Event | None = None
+
+    async def arrive(self) -> None:
+        if self.event is None:
+            self.event = asyncio.Event()
+        self.arrived += 1
+        if self.arrived >= self.n:
+            self.event.set()
+        await asyncio.wait_for(self.event.wait(), timeout=2)
+
+
+class _RendezvousResolver:
+    """Answers "connected" only if a sibling connection is being probed at the same moment."""
+
+    def __init__(self, rendezvous: _Rendezvous) -> None:
+        self._rendezvous = rendezvous
+
+    def scope_key_for(self, *, user_id: str, tenant_id: str) -> str:
+        return user_id
+
+    async def resolve(self, grant, *, store, scope_key, connection_id) -> str | None:
+        await self._rendezvous.arrive()
+        return "token"
+
+
+def test_list_connections_probes_its_connections_concurrently(monkeypatch, tenant, db_conn, conn_user):
+    """An app declaring one connection per capability (four Google ones is the shape that prompted
+    this) paid four provider round trips end-to-end on every panel load where the tokens had
+    expired — and the panel polls. The probes are independent reads of independent grants.
+
+    Both resolvers block until the other arrives, so a sequential loop cannot get past the first:
+    it times out, degrades that connection to Disconnected, and the assertion below fails.
+    """
+    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
+    monkeypatch.setenv("EMBED_SIGNING_SECRET", _EMBED_SECRET)
+    monkeypatch.setenv("BASE_URL", "http://localhost:8100")
+    monkeypatch.delenv("RAGBITS_AUTH_DISABLED", raising=False)
+    rendezvous = _Rendezvous(2)
+    catalog = {
+        f"c{i}": ConnectionSpec(
+            id=f"c{i}", display_name=f"C{i}", description=None, resolver=_RendezvousResolver(rendezvous)
+        )
+        for i in (1, 2)
+    }
+    app = build_fastapi_app(adapters={}, db=db_conn, extensions={"connections": _catalog_extension(catalog)})
+
+    with TestClient(app) as client:
+        body = client.get("/api/connections", headers=_bearer(conn_user)).json()["connections"]
+
+    assert [c["connected"] for c in body] == [True, True]
+    # Order still follows the declared catalog — `gather` preserves it, and the widget renders in it.
+    assert [c["id"] for c in body] == ["c1", "c2"]
 
 
 def test_list_connections_reports_a_revoked_grant_as_disconnected(conn_client, db_conn, conn_user):
@@ -649,10 +735,10 @@ def test_list_connections_degrades_undecryptable_grant_instead_of_500(conn_clien
     whole /api/connections list for every other connection too."""
     _seed_grant(db_conn, conn_user)
     with db_conn.write_sync() as txn:
-        row = txn.get(GRANTS, (conn_user, "google-calendar"))
+        row = txn.get(GRANTS, (_scope_of(conn_user, conn_user), "google-calendar"))
         assert row is not None
         row["credential_data"] = "enc:not-a-valid-fernet-token"
-        txn.put(GRANTS, (conn_user, "google-calendar"), row)
+        txn.put(GRANTS, (_scope_of(conn_user, conn_user), "google-calendar"), row)
     resp = conn_client.get("/api/connections", headers=_bearer(conn_user))
     assert resp.status_code == 200
     assert resp.json()["connections"][0]["connected"] is False
@@ -719,13 +805,134 @@ def test_authorize_callback_grants_and_lists_connected(conn_client, db_conn, con
         assert "window.close()" in callback.text
         assert "ragbits:connection-result" in callback.text
 
-    grant = asyncio.run(ConnectionGrantStore(db_conn).get_grant(conn_user, "google-calendar"))
+    grant = asyncio.run(ConnectionGrantStore(db_conn).get_grant(_scope_of(conn_user, conn_user), "google-calendar"))
     assert grant is not None
     assert grant.credential_data["access_token"] == "granted-access-token"
     assert grant.credential_data["refresh_token"] == "granted-refresh-token"
 
     listed = conn_client.get("/api/connections", headers=_bearer(conn_user)).json()["connections"]
     assert listed[0]["connected"] is True
+
+
+# --- a consent screen the user narrowed ---------------------------------------------------------
+#
+# Google lets a user untick individual permissions and still approve. Storing that credential is the
+# failure: the panel reports connected, every tool on the class is published to the model, and each
+# one 403s at call time with nothing anywhere explaining why.
+
+
+def _callback_with_granted_scope(conn_client, conn_user, scope: str | None):
+    """Run a full authorize -> callback round trip whose token reports ``scope`` (None = omitted)."""
+    payload = {
+        "access_token": "granted-access-token",
+        "refresh_token": "granted-refresh-token",
+        "expires_in": 3600,
+        "token_type": "Bearer",
+    }
+    if scope is not None:
+        payload["scope"] = scope
+    with respx.mock(assert_all_called=False) as respx_mock:
+        respx_mock.post("https://oauth2.googleapis.com/token").mock(return_value=httpx.Response(200, json=payload))
+        authorize = conn_client.get(
+            "/api/connections/google-calendar/authorize",
+            params={"return_to": "http://localhost:5173/"},
+            headers=_bearer(conn_user),
+        )
+        state = authorize.json()["state"]
+        return conn_client.get(f"/api/connections/callback?code=fake-code&state={state}")
+
+
+def test_a_partial_grant_is_refused_and_names_the_missing_scope(conn_client, db_conn, conn_user):
+    """The connection asks for calendar.events; the user approved only a narrower read scope."""
+    callback = _callback_with_granted_scope(conn_client, conn_user, "https://www.googleapis.com/auth/calendar.readonly")
+
+    assert callback.status_code == 200
+    assert "calendar.events" in callback.text  # the popup says WHICH permission is missing
+    assert "window.close()" not in callback.text  # a failure stays open so the user can read it
+    # ...and nothing was stored, so the panel cannot report this as connected
+    assert (
+        asyncio.run(ConnectionGrantStore(db_conn).get_grant(_scope_of(conn_user, conn_user), "google-calendar")) is None
+    )
+
+
+def test_a_superset_grant_still_connects(conn_client, db_conn, conn_user):
+    """`include_granted_scopes=true` returns previously-granted scopes too — a superset is normal."""
+    callback = _callback_with_granted_scope(
+        conn_client,
+        conn_user,
+        "https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/drive.readonly",
+    )
+
+    assert "window.close()" in callback.text
+    assert (
+        asyncio.run(ConnectionGrantStore(db_conn).get_grant(_scope_of(conn_user, conn_user), "google-calendar"))
+        is not None
+    )
+
+
+def test_a_provider_that_reports_no_scopes_still_connects(conn_client, db_conn, conn_user):
+    """Not every provider echoes `scope`. Reading an absent list as "granted nothing" would refuse
+    every working connection on those providers — the check applies only when granted is known."""
+    callback = _callback_with_granted_scope(conn_client, conn_user, None)
+
+    assert "window.close()" in callback.text
+    assert (
+        asyncio.run(ConnectionGrantStore(db_conn).get_grant(_scope_of(conn_user, conn_user), "google-calendar"))
+        is not None
+    )
+
+
+def test_a_provider_that_reports_no_scopes_records_none_rather_than_the_declared_ones(conn_client, db_conn, conn_user):
+    """Storing `self._scopes` here would record "the user granted everything this app declares" on
+    the word of a provider that said nothing — and `resolve`'s scope check would then read that
+    invention back as fact and pass forever, which is the 403-with-no-explanation it exists to
+    catch. `None` is the honest answer, and degrades identically because `_missing_scopes` already
+    treats unreported as "cannot tell"."""
+    _callback_with_granted_scope(conn_client, conn_user, None)
+
+    grant = asyncio.run(ConnectionGrantStore(db_conn).get_grant(_scope_of(conn_user, conn_user), "google-calendar"))
+    assert grant is not None
+    assert grant.credential_data["scopes"] is None
+    # ...and the connection is still usable, which is the whole reason unreported stays permissive.
+    assert conn_client.get("/api/connections", headers=_bearer(conn_user)).json()["connections"][0]["connected"] is True
+
+
+def test_reconnecting_a_scope_short_grant_forces_a_fresh_consent_screen(conn_client, db_conn, conn_user):
+    """The recovery path `resolve`'s scope check depends on.
+
+    A grant that no longer covers the declared scopes reads as Disconnected, and Connect is the route
+    back the panel offers — but the row is still there, still holding a refresh token. Keyed only on
+    "is there a refresh token", the reconnect would ask for the same scopes with no `prompt`, leaving
+    it to the provider whether the user is ever re-prompted; one that answered from its existing
+    consent would return the same short token, `_require_granted_scopes` would refuse it again, and
+    Connect would be a button that can only ever fail.
+    """
+    _seed_grant(db_conn, conn_user, refresh_token="have-refresh", scopes=["https://www.googleapis.com/auth/other"])
+
+    resp = conn_client.get("/api/connections/google-calendar/authorize", headers=_bearer(conn_user))
+
+    assert resp.status_code == 200
+    assert "prompt=consent" in resp.json()["authorize_url"]
+
+
+def test_the_popup_cannot_be_made_to_close_its_own_script_tag(conn_client, conn_user):
+    """`json.dumps` escapes for a JSON document, not an HTML one: it passes `<` through, so a string
+    containing `</script>` would close the tag it is inlined in and everything after it is markup.
+
+    Nothing reaches this with attacker-controlled text today — but `GrantRefused` is a public seam
+    that invites a resolver to write prose for the user, and a third-party resolver folding a
+    provider's error body into that message is all it takes.
+    """
+    hostile = "no drive access </script><img src=x onerror=alert(1)>"
+
+    html = _popup_result_response(
+        connection_id="google-calendar", ok=False, origin="http://localhost:5173", reason=hostile
+    ).body.decode()
+
+    assert "</script><img" not in html  # neither in the postMessage payload...
+    assert "<img" not in html  # ...nor in the escaped <p> body
+    assert "\\u003c/script>" in html  # the payload still carries the text, inertly
+    assert "alert(1)" in html  # ...and it is not silently truncated either
 
 
 def test_callback_access_denied_writes_no_grant(conn_client, db_conn, conn_user):
@@ -739,7 +946,7 @@ def test_callback_access_denied_writes_no_grant(conn_client, db_conn, conn_user)
     callback = conn_client.get(f"/api/connections/callback?error=access_denied&state={state}")
     assert callback.status_code == 200  # renders the close page, never a 5xx
 
-    assert _grant_rows_for(db_conn, conn_user) == []
+    assert _grant_rows_for(db_conn, _scope_of(conn_user, conn_user)) == []
 
 
 def test_callback_invalid_state_explains_itself_without_writing_a_grant(conn_client, db_conn, conn_user):
@@ -750,7 +957,7 @@ def test_callback_invalid_state_explains_itself_without_writing_a_grant(conn_cli
     assert callback.status_code == 200
     assert "window.close()" not in callback.text  # a failure does NOT auto-close
     assert "expired or was already used" in callback.text
-    assert _grant_rows_for(db_conn, conn_user) == []
+    assert _grant_rows_for(db_conn, _scope_of(conn_user, conn_user)) == []
 
 
 def test_disconnect_removes_grant(conn_client, db_conn, conn_user):
@@ -822,6 +1029,17 @@ class _FakeCalendarTools:
         ...
 
 
+def _scope_of(user_id: str, tenant_id: str = "t") -> str:
+    """The grant key a resolver will look this identity up under.
+
+    Asked of the resolver rather than spelled out, so a fixture cannot drift from the production
+    key format — which is exactly what let the tenant-collision bug sit unnoticed: every test
+    seeded and read the same bare `user_id`, so no test could tell a tenant-qualified key from an
+    unqualified one.
+    """
+    return _resolver().scope_key_for(user_id=user_id, tenant_id=tenant_id)
+
+
 def _user_context(user_id: str) -> UserContext:
     return UserContext(tenant_id="t", conversation_id="c", user_id=user_id)
 
@@ -852,7 +1070,7 @@ async def test_pydantic_exposes_public_async_methods(db_conn, conn_user, google_
     from rb2.adapters.pydantic import build_connection_tools
 
     await ConnectionGrantStore(db_conn).upsert_grant(
-        scope_key=conn_user,
+        scope_key=_scope_of(conn_user),
         connection_id="google-calendar",
         credential_data=_credential_data(access_token="live-token"),
         expires_at=_future(hours=1),
@@ -868,7 +1086,7 @@ async def test_pydantic_refreshes_expired_token(db_conn, conn_user, google_creds
 
     store = ConnectionGrantStore(db_conn)
     await store.upsert_grant(
-        scope_key=conn_user,
+        scope_key=_scope_of(conn_user),
         connection_id="google-calendar",
         credential_data=_credential_data(access_token="stale-token", refresh_token="refresh-1"),
         expires_at=_future(hours=-1),  # expired -> must refresh
@@ -879,7 +1097,7 @@ async def test_pydantic_refreshes_expired_token(db_conn, conn_user, google_creds
         )
         toolsets = await build_connection_tools(_app_with_fake_tools(db_conn), _user_context(conn_user))
     assert len(toolsets) == 1
-    refreshed = await store.get_grant(conn_user, "google-calendar")
+    refreshed = await store.get_grant(_scope_of(conn_user), "google-calendar")
     assert refreshed is not None
     assert refreshed.credential_data["access_token"] == "fresh-token"
     assert refreshed.credential_data["refresh_token"] == "refresh-1"  # preserved
@@ -890,7 +1108,7 @@ async def test_pydantic_skips_when_refresh_fails(db_conn, conn_user, google_cred
     from rb2.adapters.pydantic import build_connection_tools
 
     await ConnectionGrantStore(db_conn).upsert_grant(
-        scope_key=conn_user,
+        scope_key=_scope_of(conn_user),
         connection_id="google-calendar",
         credential_data=_credential_data(access_token="stale-token", refresh_token="revoked-refresh"),
         expires_at=_future(hours=-1),
@@ -941,7 +1159,7 @@ async def test_pydantic_isolates_a_broken_connection(db_conn, conn_user, google_
     store = ConnectionGrantStore(db_conn)
     for connection_id in ("broken", "working"):
         await store.upsert_grant(
-            scope_key=conn_user,
+            scope_key=_scope_of(conn_user),
             connection_id=connection_id,
             credential_data=_credential_data(),
             expires_at=_future(hours=1),
@@ -991,7 +1209,7 @@ async def test_openai_wraps_methods_as_function_tools(db_conn, conn_user, google
     from rb2.adapters.openai import build_connection_tools
 
     await ConnectionGrantStore(db_conn).upsert_grant(
-        scope_key=conn_user,
+        scope_key=_scope_of(conn_user),
         connection_id="google-calendar",
         credential_data=_credential_data(access_token="live-token"),
         expires_at=_future(hours=1),
@@ -1019,7 +1237,7 @@ async def test_openai_connection_tools_do_not_collide_across_connections(db_conn
         conns.add(connection_id, display_name=connection_id, resolver=_resolver())
         conns.tools(connection_id)(_FakeCalendarTools)
         await store.upsert_grant(
-            scope_key=conn_user,
+            scope_key=_scope_of(conn_user),
             connection_id=connection_id,
             credential_data=_credential_data(access_token="live-token"),
             expires_at=_future(hours=1),
@@ -1046,7 +1264,7 @@ async def test_claude_wraps_methods_as_namespaced_mcp_tools(db_conn, conn_user, 
     from rb2.adapters.claude import build_connection_tools
 
     await ConnectionGrantStore(db_conn).upsert_grant(
-        scope_key=conn_user,
+        scope_key=_scope_of(conn_user),
         connection_id="google-calendar",
         credential_data=_credential_data(access_token="live-token"),
         expires_at=_future(hours=1),
@@ -1065,7 +1283,7 @@ async def test_claude_tool_handler_returns_is_error_on_bad_args():
 
     instance = _FakeCalendarTools("tok")
     described = next(s for s in describe_tools(_FakeCalendarTools, "google-calendar") if s.method_name == "do_thing")
-    sdk_tool, _ = _as_sdk_tool(ToolSpec(**vars(described), handler=instance.do_thing))
+    sdk_tool, _ = _as_sdk_tool(ToolSpec(**vars(described), handler=instance.do_thing, raw_handler=instance.do_thing))
 
     assert await sdk_tool.handler({"x": "hi"}) == {"content": [{"type": "text", "text": "hi"}]}
 
@@ -1120,7 +1338,7 @@ async def test_claude_empty_allowed_tools_stays_empty_when_a_connection_attaches
     from rb2.adapters.claude import ClaudeAgentAdapter, build_connection_tools
 
     await ConnectionGrantStore(db_conn).upsert_grant(
-        scope_key=conn_user,
+        scope_key=_scope_of(conn_user),
         connection_id="google-calendar",
         credential_data=_credential_data(access_token="live-token"),
         expires_at=_future(hours=1),
@@ -1189,7 +1407,7 @@ async def test_same_tool_class_surfaces_through_every_adapter(surface, db_conn, 
     """One connection, one tool class, resolved once in core — and its ``do_thing`` method surfaces as
     a callable tool through each SDK's renderer. The executable proof of the whole exercise."""
     await ConnectionGrantStore(db_conn).upsert_grant(
-        scope_key=conn_user,
+        scope_key=_scope_of(conn_user),
         connection_id="google-calendar",
         credential_data=_credential_data(access_token="live-token"),
         expires_at=_future(hours=1),
@@ -1245,7 +1463,7 @@ async def test_every_shape_core_accepts_can_be_rendered_by_every_adapter(db_conn
     app.add("google-calendar", display_name="Cal", resolver=_resolver())
     app.tools("google-calendar")(_EveryShapeTools)
     await ConnectionGrantStore(db_conn).upsert_grant(
-        scope_key=conn_user,
+        scope_key=_scope_of(conn_user),
         connection_id="google-calendar",
         credential_data=_credential_data(access_token="live-token"),
         expires_at=_future(hours=1),
@@ -1275,7 +1493,7 @@ async def test_claude_tools_carry_the_argument_descriptions(db_conn, conn_user, 
     app.add("google-calendar", display_name="Cal", resolver=_resolver())
     app.tools("google-calendar")(_EveryShapeTools)
     await ConnectionGrantStore(db_conn).upsert_grant(
-        scope_key=conn_user,
+        scope_key=_scope_of(conn_user),
         connection_id="google-calendar",
         credential_data=_credential_data(access_token="live-token"),
         expires_at=_future(hours=1),
@@ -1307,7 +1525,7 @@ async def test_a_resolver_that_raises_does_not_take_down_the_other_connections(d
     app.add("google-calendar", display_name="Cal", resolver=_resolver())
     app.tools("google-calendar")(_FakeCalendarTools)
     await ConnectionGrantStore(db_conn).upsert_grant(
-        scope_key=conn_user,
+        scope_key=_scope_of(conn_user),
         connection_id="google-calendar",
         credential_data=_credential_data(access_token="live-token"),
         expires_at=_future(hours=1),
@@ -1331,7 +1549,7 @@ async def _app_with_two_colliding_connections(db_conn, conn_user):
         app.add(connection_id, display_name=connection_id, resolver=_resolver())
         app.tools(connection_id)(_FakeCalendarTools)
         await store.upsert_grant(
-            scope_key=conn_user,
+            scope_key=_scope_of(conn_user),
             connection_id=connection_id,
             credential_data=_credential_data(access_token="live-token"),
             expires_at=_future(hours=1),
@@ -1427,4 +1645,620 @@ def test_callback_unexpected_failure_closes_gracefully(conn_client, db_conn, con
     assert callback.status_code == 200
     assert "Something went wrong" in callback.text  # a graceful page, never a raw 500 in the popup
 
-    assert _grant_rows_for(db_conn, conn_user) == []
+    assert _grant_rows_for(db_conn, _scope_of(conn_user, conn_user)) == []
+
+
+# --- connection_credential: the credential seam for an app bringing its own client ----------------
+#
+# `resolve_connected_tools` only visits connections that registered a tool class, so an application
+# whose own pre-existing client already knows how to call the provider had no way to reach the token
+# it just made the user grant. These cover the escape hatch that fixes that.
+
+
+def _catalog_without_tools(db, resolver=None):
+    """A declared connection with NO tool class — the case `resolve_connected_tools` cannot serve.
+
+    `resolver` overrides the default (scopes `["s"]`) for the tests that need the app's declared
+    scopes to differ from what a grant recorded.
+    """
+    conns = connections_catalog()
+    conns.add(
+        "google-calendar",
+        display_name="Google Calendar",
+        resolver=resolver or _resolver(),
+        credential_only=True,
+    )
+    conns._db = db  # the app lifespan normally captures app.state.db; no lifespan here
+    return conns
+
+
+async def test_connection_credential_returns_the_granted_token(db_conn, conn_user, google_creds):
+    await ConnectionGrantStore(db_conn).upsert_grant(
+        scope_key=_scope_of(conn_user),
+        connection_id="google-calendar",
+        credential_data=_credential_data(access_token="live-token"),
+        expires_at=_future(hours=1),
+    )
+
+    token = await connection_credential(_catalog_without_tools(db_conn), "google-calendar", _user_context(conn_user))
+
+    assert token == "live-token"
+
+
+async def test_connection_credential_refreshes_an_expired_grant(db_conn, conn_user, google_creds, monkeypatch):
+    """The stale token must never be handed out — `resolve` refreshes and persists first."""
+    await ConnectionGrantStore(db_conn).upsert_grant(
+        scope_key=_scope_of(conn_user),
+        connection_id="google-calendar",
+        credential_data=_credential_data(access_token="stale", refresh_token="refresh-me"),
+        expires_at=_future(hours=-1),
+    )
+
+    async def _refreshed(self, form: dict) -> NormalizedToken:
+        assert form["grant_type"] == "refresh_token"
+        return NormalizedToken(
+            access_token="fresh-token", refresh_token=None, token_type="Bearer", expires_in=3600, scopes=["s"]
+        )
+
+    monkeypatch.setattr(OAuth2Resolver, "_request_token", _refreshed)
+
+    token = await connection_credential(_catalog_without_tools(db_conn), "google-calendar", _user_context(conn_user))
+
+    assert token == "fresh-token"
+
+
+# --- scope drift after consent --------------------------------------------------------------------
+#
+# `handle_callback` validates the consent screen, but a grant stops covering the declared scopes in
+# two ways that never pass through it. Both end where the consent guard's own docstring says it must
+# not: a panel reporting connected over tools that 403 with nothing explaining why.
+
+
+async def test_a_grant_missing_a_newly_declared_scope_reads_as_disconnected(db_conn, conn_user, google_creds):
+    """The app widened its declared scopes in a redeploy. Every existing grant is now short, and
+    nothing will ever re-prompt for it — the token still works, for less than the tools need."""
+    await ConnectionGrantStore(db_conn).upsert_grant(
+        scope_key=_scope_of(conn_user),
+        connection_id="google-calendar",
+        credential_data=_credential_data(access_token="live-token", scopes=["s"]),
+        expires_at=_future(hours=1),
+    )
+    catalog = _catalog_without_tools(db_conn, resolver=_resolver(["s", "newly-declared"]))
+
+    assert await connection_credential(catalog, "google-calendar", _user_context(conn_user)) is None
+
+
+def _oauth2_records(caplog, level: int) -> list:
+    """Only this module's records: `caplog` captures every logger, and the store's own
+    "no encryption key" warning would otherwise be counted as one of ours."""
+    return [r for r in caplog.records if r.name == "rb2.connections.oauth2" and r.levelno == level]
+
+
+async def _seed_short_grant(db_conn, scope_key: str, scopes: list[str]) -> None:
+    await ConnectionGrantStore(db_conn).upsert_grant(
+        scope_key=_scope_of(scope_key),
+        connection_id="google-calendar",
+        credential_data=_credential_data(access_token="live-token", scopes=scopes),
+        expires_at=_future(hours=1),
+    )
+
+
+async def test_a_scope_shortfall_is_warned_about_once_not_on_every_poll(db_conn, conn_user, google_creds, caplog):
+    """`resolve` is on the polling path — the panel asks every few seconds and every turn asks again.
+
+    Logged unconditionally, this was ~7 WARNINGs a minute for ONE affected user, forever, until they
+    reconnected; mid-migration that is every user at once and it buries every real warning. Found by
+    running a real app, not by a test, because every test here asserts the return value and none asserted
+    the log volume.
+    """
+    await _seed_short_grant(db_conn, conn_user, ["s"])
+    catalog = _catalog_without_tools(db_conn, resolver=_resolver(["s", "newly-declared"]))
+
+    with caplog.at_level(logging.DEBUG, logger="rb2.connections.oauth2"):
+        results = [await connection_credential(catalog, "google-calendar", _user_context(conn_user)) for _ in range(3)]
+
+    assert results == [None, None, None]  # behaviour is unchanged — only the log volume is
+    warnings = _oauth2_records(caplog, logging.WARNING)
+    assert len(warnings) == 1, f"expected one WARNING for three polls, got {len(warnings)}"
+    assert "newly-declared" in warnings[0].getMessage()
+    # the per-user detail is demoted, not lost — every call still leaves a DEBUG carrying the scope
+    debugs = [r for r in _oauth2_records(caplog, logging.DEBUG) if conn_user in r.getMessage()]
+    assert len(debugs) == 3
+
+
+async def test_a_second_user_hitting_the_same_shortfall_is_not_warned_about_again(
+    db_conn, conn_user, google_creds, caplog
+):
+    """The whole point: the actionable fact is about the app's configuration, and it reads the same
+    for the first user and the ten-thousandth. Keying the flag on the user instead would both repeat
+    the warning per user and grow the set with nothing bounding it."""
+    other_user = f"{conn_user}-second"
+    await _seed_short_grant(db_conn, conn_user, ["s"])
+    await _seed_short_grant(db_conn, other_user, ["s"])
+    catalog = _catalog_without_tools(db_conn, resolver=_resolver(["s", "newly-declared"]))
+
+    with caplog.at_level(logging.DEBUG, logger="rb2.connections.oauth2"):
+        await connection_credential(catalog, "google-calendar", _user_context(conn_user))
+        await connection_credential(catalog, "google-calendar", _user_context(other_user))
+
+    assert len(_oauth2_records(caplog, logging.WARNING)) == 1
+    # ...and both users are still individually visible at DEBUG
+    assert any(conn_user in r.getMessage() for r in _oauth2_records(caplog, logging.DEBUG))
+    assert any(other_user in r.getMessage() for r in _oauth2_records(caplog, logging.DEBUG))
+
+
+async def test_a_different_missing_scope_set_is_still_warned_about(db_conn, conn_user, google_creds, caplog):
+    """The flag must silence repetition, never a genuinely new problem: a second connection drifting
+    on a different scope is a different fact about the configuration and has to be said."""
+    await _seed_short_grant(db_conn, conn_user, ["s"])
+    resolver = _resolver(["s", "first-scope"])
+    with caplog.at_level(logging.WARNING, logger="rb2.connections.oauth2"):
+        await connection_credential(
+            _catalog_without_tools(db_conn, resolver=resolver), "google-calendar", _user_context(conn_user)
+        )
+        # the same resolver, now declaring something else as well — a new shortfall, not a repeat
+        resolver._scopes = ["s", "first-scope", "second-scope"]
+        await connection_credential(
+            _catalog_without_tools(db_conn, resolver=resolver), "google-calendar", _user_context(conn_user)
+        )
+
+    warnings = [r.getMessage() for r in _oauth2_records(caplog, logging.WARNING)]
+    assert len(warnings) == 2
+    assert "second-scope" in warnings[1]
+
+
+async def test_a_grant_whose_scopes_are_not_a_list_still_resolves(db_conn, conn_user, google_creds):
+    """`credential_data` is whatever JSON the row holds, and a bare `str` iterates as *characters* —
+    so a scalar `"s"` would subtract letters from the declared set and report everything missing,
+    disconnecting every user at once. Anything that is not a list of strings is unreported."""
+    await ConnectionGrantStore(db_conn).upsert_grant(
+        scope_key=_scope_of(conn_user),
+        connection_id="google-calendar",
+        credential_data={"access_token": "live-token", "refresh_token": "r", "scopes": "s"},
+        expires_at=_future(hours=1),
+    )
+
+    token = await connection_credential(_catalog_without_tools(db_conn), "google-calendar", _user_context(conn_user))
+
+    assert token == "live-token"
+
+
+async def test_a_grant_covering_more_than_is_declared_still_resolves(db_conn, conn_user, google_creds):
+    """A superset is the normal case, not drift: `include_granted_scopes=true` returns
+    previously-granted scopes too."""
+    await ConnectionGrantStore(db_conn).upsert_grant(
+        scope_key=_scope_of(conn_user),
+        connection_id="google-calendar",
+        credential_data=_credential_data(access_token="live-token", scopes=["s", "extra"]),
+        expires_at=_future(hours=1),
+    )
+
+    token = await connection_credential(_catalog_without_tools(db_conn), "google-calendar", _user_context(conn_user))
+
+    assert token == "live-token"
+
+
+async def test_a_grant_that_recorded_no_scopes_still_resolves(db_conn, conn_user, google_creds):
+    """Rows predate this package storing scopes, and providers exist that never echo them. Reading
+    "no scope list" as "granted nothing" would disconnect every one of them — far worse than the
+    drift being guarded, so an absent list means nothing is missing."""
+    await ConnectionGrantStore(db_conn).upsert_grant(
+        scope_key=_scope_of(conn_user),
+        connection_id="google-calendar",
+        credential_data={"access_token": "live-token", "refresh_token": "r", "token_type": "Bearer"},
+        expires_at=_future(hours=1),
+    )
+
+    token = await connection_credential(_catalog_without_tools(db_conn), "google-calendar", _user_context(conn_user))
+
+    assert token == "live-token"
+
+
+async def test_a_refresh_that_comes_back_narrowed_reads_as_disconnected(db_conn, conn_user, google_creds, monkeypatch):
+    """Access narrowed at the provider after consent: the refresh still succeeds, for less. The
+    stored grant is left as it was, so the next attempt reaches the same answer rather than a
+    half-written one, and the user's route back is Connect."""
+    store = ConnectionGrantStore(db_conn)
+    await store.upsert_grant(
+        scope_key=_scope_of(conn_user),
+        connection_id="google-calendar",
+        credential_data=_credential_data(access_token="stale", refresh_token="refresh-me", scopes=["s"]),
+        expires_at=_future(hours=-1),
+    )
+
+    async def _narrowed(self, form: dict) -> NormalizedToken:
+        return NormalizedToken(
+            access_token="fresh-token",
+            refresh_token=None,
+            token_type="Bearer",
+            expires_in=3600,
+            scopes=["something-else"],
+        )
+
+    monkeypatch.setattr(OAuth2Resolver, "_request_token", _narrowed)
+
+    assert (
+        await connection_credential(_catalog_without_tools(db_conn), "google-calendar", _user_context(conn_user))
+        is None
+    )
+    grant = await store.get_grant(_scope_of(conn_user), "google-calendar")
+    assert grant is not None
+    assert grant.credential_data["access_token"] == "stale"  # untouched
+
+
+async def test_a_refresh_records_the_scopes_the_provider_reported(db_conn, conn_user, google_creds, monkeypatch):
+    """The provider's answer is the newer one about the same grant, so it replaces the stored list
+    rather than perpetuating it — otherwise the record drifts from reality with every refresh."""
+    store = ConnectionGrantStore(db_conn)
+    await store.upsert_grant(
+        scope_key=_scope_of(conn_user),
+        connection_id="google-calendar",
+        credential_data=_credential_data(access_token="stale", refresh_token="refresh-me", scopes=["s"]),
+        expires_at=_future(hours=-1),
+    )
+
+    async def _widened(self, form: dict) -> NormalizedToken:
+        return NormalizedToken(
+            access_token="fresh-token", refresh_token=None, token_type="Bearer", expires_in=3600, scopes=["s", "extra"]
+        )
+
+    monkeypatch.setattr(OAuth2Resolver, "_request_token", _widened)
+
+    assert await connection_credential(_catalog_without_tools(db_conn), "google-calendar", _user_context(conn_user))
+    grant = await store.get_grant(_scope_of(conn_user), "google-calendar")
+    assert grant is not None
+    assert grant.credential_data["scopes"] == ["s", "extra"]
+
+
+@pytest.mark.parametrize(
+    ("connection_id", "with_identity"),
+    [
+        ("never-declared", True),  # not in the catalog at all
+        ("google-calendar", False),  # no identity -> not a scope, so never a lookup key
+    ],
+)
+async def test_connection_credential_degrades_to_none(db_conn, conn_user, connection_id, with_identity):
+    context = _user_context(conn_user) if with_identity else None
+
+    assert await connection_credential(_catalog_without_tools(db_conn), connection_id, context) is None
+
+
+async def test_connection_credential_is_none_when_not_connected(db_conn, conn_user, google_creds):
+    """Declared, identified, but never granted — "not connected right now", not an error."""
+    assert (
+        await connection_credential(_catalog_without_tools(db_conn), "google-calendar", _user_context(conn_user))
+        is None
+    )
+
+
+async def test_connection_credential_never_raises_a_resolver_bug(db_conn, conn_user, google_creds, monkeypatch):
+    """A third-party resolver's failure must degrade the one connection, not the caller's request."""
+    await ConnectionGrantStore(db_conn).upsert_grant(
+        scope_key=_scope_of(conn_user),
+        connection_id="google-calendar",
+        credential_data=_credential_data(),
+        expires_at=_future(hours=1),
+    )
+
+    def _boom(self, **kwargs):
+        raise RuntimeError("resolver exploded")
+
+    monkeypatch.setattr(OAuth2Resolver, "scope_key_for", _boom)
+
+    assert (
+        await connection_credential(_catalog_without_tools(db_conn), "google-calendar", _user_context(conn_user))
+        is None
+    )
+
+
+async def test_connection_credential_survives_a_catalog_with_no_database(conn_user, google_creds):
+    """`database()` raises until the app lifespan captures it. This seam promises it never raises —
+    an app's own client calls it mid-request, where an exception takes out an unrelated turn."""
+    catalog = connections_catalog()
+    catalog.add("google-calendar", display_name="Google Calendar", resolver=_resolver(), credential_only=True)
+
+    assert await connection_credential(catalog, "google-calendar", _user_context(conn_user)) is None
+
+
+# --- the "connecting this unlocks nothing" boot guard -----------------------------
+#
+# Declaring a connection with nothing to consume it is legal but almost never intended: the user
+# completes a real consent screen, the panel says "connected", and the agent gains nothing. Every
+# visible signal reports success, which is what made it survive so long unnoticed.
+
+
+def _configure_one(*, with_tools: bool = False, credential_only: bool = False) -> None:
+    """Declare one connection and run the boot-time `configure` an app gets from `RagbitsApp.fastapi()`."""
+    ext = connections_catalog()
+    ext.add("google-calendar", display_name="Google Calendar", resolver=_resolver(), credential_only=credential_only)
+    if with_tools:
+        ext.tools("google-calendar")(_FakeCalendarTools)
+    ext.configure(object())
+
+
+def test_a_connection_nothing_consumes_warns_at_boot(caplog, google_creds):
+    with caplog.at_level(logging.WARNING, logger="rb2.connections"):
+        _configure_one()
+
+    assert "google-calendar" in caplog.text
+    assert "unlock nothing" in caplog.text
+
+
+def test_a_credential_only_connection_is_silent(caplog, google_creds):
+    """The app said it reads the credential itself — that is a consumer, just not one we can see."""
+    with caplog.at_level(logging.WARNING, logger="rb2.connections"):
+        _configure_one(credential_only=True)
+
+    assert "unlock nothing" not in caplog.text
+
+
+def test_a_connection_with_tools_is_silent(caplog, google_creds):
+    with caplog.at_level(logging.WARNING, logger="rb2.connections"):
+        _configure_one(with_tools=True)
+
+    assert "unlock nothing" not in caplog.text
+
+
+def test_tools_for_an_undeclared_connection_is_still_a_boot_error(google_creds):
+    """The guard must not weaken the existing check in the opposite direction."""
+    ext = connections_catalog()
+    ext.tools("never-declared")(_FakeCalendarTools)
+
+    with pytest.raises(ValueError, match="undeclared connection"):
+        ext.configure(object())
+
+
+# --- a tool that raises is a tool failure, not a turn failure --------------------------------------
+#
+# Only two of the four SDKs convert a tool exception into a tool result on their own: OpenAI's does,
+# Claude's edge hand-rolls it, and Pydantic AI + ragbits do neither. So the boundary lives in core,
+# at the one place a handler is bound — an edge cannot forget what it never had to remember.
+
+
+class _ExplodingTools:
+    def __init__(self, access_token: str) -> None:
+        self.token = access_token
+
+    async def do_thing(self, x: str) -> str:
+        """A tool that fails the way a real one does."""
+        raise RuntimeError("401 Unauthorized for https://api.example.test/v1?key=SUPER-SECRET")
+
+    async def be_cancelled(self, x: str) -> str:
+        """A tool interrupted by the client going away."""
+        raise asyncio.CancelledError
+
+
+async def _one_tool(db_conn, conn_user, cls, method: str):
+    conns = connections_catalog()
+    conns._db = db_conn
+    conns.add("google-calendar", display_name="Cal", resolver=_resolver())
+    conns.tools("google-calendar")(cls)
+    await ConnectionGrantStore(db_conn).upsert_grant(
+        scope_key=_scope_of(conn_user),
+        connection_id="google-calendar",
+        credential_data=_credential_data(access_token="live-token"),
+        expires_at=_future(hours=1),
+    )
+    resolved = await resolve_connected_tools(conns, _user_context(conn_user))
+    return next(spec for spec in resolved[0].specs if spec.method_name == method)
+
+
+async def test_a_tool_that_raises_returns_a_tool_error(db_conn, conn_user, google_creds):
+    spec = await _one_tool(db_conn, conn_user, _ExplodingTools, "do_thing")
+
+    result = await spec.handler(x="hi")
+
+    # the model is told the tool failed, and the turn is not torn down
+    assert "google-calendar__do_thing" in result
+    assert "RuntimeError" in result
+    # ...but never the exception's text: an httpx message carries the URL, query string and keys
+    assert "SUPER-SECRET" not in result
+    assert "api.example.test" not in result
+
+
+async def test_a_cancelled_tool_still_cancels_the_turn(db_conn, conn_user, google_creds):
+    """`CancelledError` is a BaseException, so the guard must not swallow a client disconnect."""
+    spec = await _one_tool(db_conn, conn_user, _ExplodingTools, "be_cancelled")
+
+    with pytest.raises(asyncio.CancelledError):
+        await spec.handler(x="hi")
+
+
+async def test_the_guard_preserves_what_the_sdks_infer_schemas_from(db_conn, conn_user, google_creds):
+    """The Pydantic AI and OpenAI edges build each tool's schema from the handler *object* — they
+    never read `ToolSpec.parameters`. A wrapper that lost the signature would publish a tool with no
+    arguments on both, silently. This is the one way this change could break them."""
+    spec = await _one_tool(db_conn, conn_user, _FakeCalendarTools, "do_thing")
+    raw = _FakeCalendarTools("live-token").do_thing
+
+    assert spec.handler.__name__ == raw.__name__
+    assert spec.handler.__doc__ == raw.__doc__
+    # `__wrapped__` is what carries this: `signature` follows it to the original method, which is
+    # also why a tool class using PEP 563 resolves its hints against ITS module's globals, not
+    # core's. Sever the link and both edges fall back to the wrapper's own `(*args, **kwargs)`.
+    assert inspect.signature(spec.handler) == inspect.signature(raw)
+    # Compared through `__func__`: `raw` is bound to a different instance than the spec's handler
+    # is, so neither `is` nor `==` holds on the bound methods themselves.
+    assert spec.handler.__wrapped__.__func__ is _FakeCalendarTools.do_thing
+    # every PARAMETER hint survives — that is what the two edges build their schema from
+    params = {name: hint for name, hint in get_type_hints(raw).items() if name != "return"}
+    assert {name: hint for name, hint in get_type_hints(spec.handler).items() if name != "return"} == params
+    # and core's own schema, which the Claude edge reads verbatim, is untouched
+    assert spec.parameters == describe_tools(_FakeCalendarTools, "google-calendar")[0].parameters
+
+
+async def test_a_guarded_tool_answers_a_failure_with_a_string(db_conn, conn_user, google_creds):
+    """A tool declaring `list[dict]` still answers a failure with a string.
+
+    The guard does NOT try to hide the declared return type to match: `inspect.signature` follows
+    `__wrapped__` and reports it regardless, so the only honest statement is that no edge reads a
+    return type to build an input schema. Pinned here so a future attempt to "fix" the mismatch by
+    dropping `__wrapped__` fails the test above instead of quietly costing both edges their schemas.
+    """
+    spec = await _one_tool(db_conn, conn_user, _ExplodingTools, "do_thing")
+
+    assert isinstance(await spec.handler(x="hi"), str)
+    assert inspect.signature(spec.handler).return_annotation is not inspect.Signature.empty
+
+
+# --- one tenant cannot read another's grant ---------------------------------------------------------
+#
+# `EmbedTokenRequest.user_id` is whatever the host app sends — it constrains nothing — so two tenants
+# embedding the widget can each mint `user_id="alice"`. Keyed on the bare user id, the second
+# tenant's alice read, refreshed and could delete the first tenant's Google access token. The tenant
+# has to be part of the key itself; a check anywhere else leaves the key ambiguous, and the key is
+# what the store looks rows up by.
+
+
+async def test_two_tenants_sharing_a_user_id_do_not_share_a_grant(db_conn, google_creds):
+    """The collision the key format exists to prevent, driven through the public entry point."""
+    shared_user = f"alice_{uuid.uuid4().hex[:8]}"
+    catalog = _catalog_without_tools(db_conn)
+    await ConnectionGrantStore(db_conn).upsert_grant(
+        scope_key=_scope_of(shared_user, "tenant-a"),
+        connection_id="google-calendar",
+        credential_data=_credential_data(access_token="tenant-a-secret"),
+        expires_at=_future(hours=1),
+    )
+
+    a = UserContext(tenant_id="tenant-a", conversation_id="c", user_id=shared_user)
+    b = UserContext(tenant_id="tenant-b", conversation_id="c", user_id=shared_user)
+
+    assert await connection_credential(catalog, "google-calendar", a) == "tenant-a-secret"
+    assert await connection_credential(catalog, "google-calendar", b) is None  # the whole point
+
+
+def test_a_user_scoped_key_is_qualified_by_the_tenant():
+    """Unit-level, so the property is pinned even if no caller happens to exercise it."""
+    resolver = _resolver()
+
+    assert resolver.scope_key_for(user_id="alice", tenant_id="tenant-a") != resolver.scope_key_for(
+        user_id="alice", tenant_id="tenant-b"
+    )
+    assert resolver.scope_key_for(user_id="alice", tenant_id="t") == resolver.scope_key_for(
+        user_id="alice", tenant_id="t"
+    )
+    # Neither half can be crafted to forge the other's key. The host supplies BOTH on the embed
+    # path, so a plain separator would be forgeable — ("a|b", "alice") and ("a", "b|alice") collapse
+    # to one string. Length-prefixing the tenant keeps the split unambiguous for any content.
+    for separator in ("\x00", ":", "|", "/"):
+        assert resolver.scope_key_for(user_id="alice", tenant_id=f"a{separator}b") != resolver.scope_key_for(
+            user_id=f"b{separator}alice", tenant_id="a"
+        )
+    # half an identity is not an identity — both callers already treat "" as "not connected"
+    assert resolver.scope_key_for(user_id="", tenant_id="t") == ""
+    assert resolver.scope_key_for(user_id="alice", tenant_id="") == ""
+
+
+def test_a_tenant_scoped_connection_is_unchanged_by_the_qualification():
+    """A tenant-scoped grant is already shared by everyone in the tenant — the user id must stay out
+    of its key, or every member would get their own copy of what is meant to be one credential."""
+    resolver = _resolver(scope_kind="tenant")
+
+    assert resolver.scope_key_for(user_id="alice", tenant_id="acme") == "acme"
+    assert resolver.scope_key_for(user_id="bob", tenant_id="acme") == "acme"
+
+
+async def test_the_v2_upgrade_drops_grants_it_cannot_attribute_to_a_tenant(db_conn, caplog):
+    """v1 keyed a per-user grant on the bare user id, and the row records no tenant — so there is no
+    correct re-key, only a guess. They are deleted rather than orphaned: left in place they are
+    unreachable *and* still hold live credential material nothing can revoke."""
+    from rb2.connections.store import _upgrade
+
+    await ConnectionGrantStore(db_conn).upsert_grant(
+        scope_key="legacy-bare-user-id",
+        connection_id="google-calendar",
+        credential_data=_credential_data(access_token="orphaned"),
+        expires_at=_future(hours=1),
+    )
+
+    with caplog.at_level(logging.WARNING, logger="rb2.connections.store"):
+        with db_conn.write_sync() as view:
+            _upgrade(view, 1)
+
+    assert _grant_rows_for(db_conn, "legacy-bare-user-id") == []
+    assert "reconnect" in caplog.text
+
+
+# --- an unidentified caller has no scope -----------------------------------------------------------
+#
+# `Principal.user_id` is not guaranteed non-empty: `EmbedTokenRequest` sets no minimum length, so a
+# host embedding the widget for anonymous visitors can mint user_id="" for every one of them (and
+# tenant_key falls back to user_id, so a tenant-scoped resolver is no safer). Every such visitor
+# would share ONE grant row — whoever completed a real consent screen would have their access read,
+# and deleted, by everyone else.
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("get", "/api/connections"),
+        ("get", "/api/connections/google-calendar/authorize"),
+        ("delete", "/api/connections/google-calendar"),
+    ],
+)
+def test_an_unidentified_caller_is_refused_by_every_connections_route(conn_client, method, path):
+    response = getattr(conn_client, method)(path, headers=_bearer(""))
+
+    assert response.status_code == 401
+    assert "identified user" in response.json()["detail"]
+
+
+def test_an_unidentified_caller_cannot_read_another_users_grant(conn_client, db_conn, conn_user):
+    """The concrete leak: a real grant exists, and the anonymous visitor must not see it as theirs."""
+    _seed_grant(db_conn, conn_user)
+
+    assert conn_client.get("/api/connections", headers=_bearer(conn_user)).json()["connections"][0]["connected"] is True
+    assert conn_client.get("/api/connections", headers=_bearer("")).status_code == 401
+
+
+async def test_both_halves_refuse_an_unidentified_caller(conn_client, db_conn, conn_user, google_creds):
+    """The router and the turn path must agree, and are asserted together on purpose.
+
+    They already disagreed once: `tools._credential_for` refused an empty scope from the beginning
+    while the router happily used it as a lookup key, so the panel reported another visitor's
+    connection as yours while the tools stayed locked — which reads as the *old* "connecting unlocks
+    nothing" bug rather than as a leak, and would have survived a long time.
+
+    Pinning both in one test, rather than extracting a shared guard, is deliberate: the three call
+    sites want three different outcomes (401 here, None on a turn, ValueError in the store), so what
+    could be shared is a one-line predicate. What was missing was never an abstraction — it was a
+    test that names the two paths in the same breath.
+    """
+    # Seeded with `await` rather than `_seed_grant`, which wraps asyncio.run() for the sync tests.
+    await ConnectionGrantStore(db_conn).upsert_grant(
+        scope_key=_scope_of(conn_user),
+        connection_id="google-calendar",
+        credential_data=_credential_data(),
+        expires_at=_future(hours=1),
+    )
+    catalog = _catalog_without_tools(db_conn)
+    spec = catalog.connections()["google-calendar"]
+
+    # the request path refuses...
+    assert conn_client.get("/api/connections", headers=_bearer("")).status_code == 401
+    # ...and so does the turn path, for the same identity
+    credential = await _credential_for(
+        spec,
+        connection_id="google-calendar",
+        user_context=_user_context(""),
+        store=ConnectionGrantStore(db_conn),
+    )
+    assert credential is None
+
+
+# --- an app whose connections are optional ---------------------------------------------------------
+#
+# An app declares its connections only when their provider is configured, and holds `None` otherwise
+# (`if GOOGLE_CONFIGURED: conns = connections()`). Every agent still calls the builder on every turn,
+# so `None` has to mean "no tools", not a crash mid-turn — and all four adapter edges funnel here, so
+# raising made the absence of an OPTIONAL capability break the whole turn on every SDK at once.
+
+
+async def test_no_catalog_at_all_resolves_to_no_tools(conn_user):
+    assert await resolve_connected_tools(None, _user_context(conn_user)) == []
+
+
+async def test_no_catalog_reads_no_credential_either(conn_user):
+    """The sibling already answered None here; the two take the same argument and must agree."""
+    assert await connection_credential(None, "google-calendar", _user_context(conn_user)) is None

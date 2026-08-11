@@ -24,6 +24,15 @@ whatever builds tools for its agents::
     ClaudeAgentAdapter(..., connections=conns)       # class adapters take it explicitly
     build_connection_tools(conns, user_context)      # function-path agents pass it the same way
 
+An app whose own client already knows how to call the provider (typically one ported from an earlier
+framework) skips ``tools`` and reads the credential directly instead::
+
+    conns.add("google-drive", display_name="Google Drive", resolver=..., credential_only=True)
+    token = await connection_credential(conns, "google-drive", rb2.current_context())
+
+``credential_only=True`` is what tells the boot check that connection *is* consumed; without it, a
+connection with no tools is reported at startup as a Connect button that unlocks nothing.
+
 Passing the catalog explicitly replaces the old ``needs_connections`` back-injection of the whole
 ``RagbitsApp`` into class adapters: the two methods the tool builder ever calls —
 ``connections()`` and ``connection_tool_classes()`` — live on this object, and nothing else
@@ -45,7 +54,15 @@ from rb2.serve.extensions import Extension
 if TYPE_CHECKING:
     from rb2.db import Database
 
-from .base import Connectable, ConnectionGrant, ConnectionSpec, CredentialResolver, Validatable
+from .base import (
+    Connectable,
+    ConnectionCatalog,
+    ConnectionGrant,
+    ConnectionSpec,
+    CredentialResolver,
+    GrantRefused,
+    Validatable,
+)
 from .oauth2 import GOOGLE, NormalizedToken, OAuth2ProviderConfig, OAuth2Resolver
 from .static_key import StaticApiKeyResolver
 from .store import SCHEMA, ConnectionGrantStore
@@ -53,6 +70,7 @@ from .tools import (
     ConnectedTool,
     ToolDescriptor,
     ToolSpec,
+    connection_credential,
     describe_tools,
     resolve_connected_tools,
     validation_errors,
@@ -102,6 +120,7 @@ class ConnectionsExtension(Extension):
         display_name: str,
         resolver: CredentialResolver,
         description: str | None = None,
+        credential_only: bool = False,
     ) -> ConnectionsExtension:
         """Declare an optional capability a signed-in user (or their tenant) can opt into later
         from the widget.
@@ -115,6 +134,10 @@ class ConnectionsExtension(Extension):
 
         ``connection_id`` is a stable key (e.g. ``"google-calendar"``) used in URLs and grant
         rows. Attach the tools a connection unlocks with :meth:`tools`.
+
+        Pass ``credential_only=True`` when the app reads the credential itself with
+        :func:`connection_credential` instead of registering tools — otherwise :meth:`_configure`
+        warns at boot that connecting this does nothing, which is the whole point of that check.
         """
         if connection_id in self._specs:
             raise ValueError(f"connection {connection_id!r} is already declared")
@@ -123,6 +146,7 @@ class ConnectionsExtension(Extension):
             display_name=display_name,
             description=description,
             resolver=resolver,
+            credential_only=credential_only,
         )
         return self
 
@@ -180,6 +204,31 @@ class ConnectionsExtension(Extension):
                     spec.resolver.validate()
                 except Exception as exc:
                     raise ValueError(f"connection {connection_id!r} failed validation: {exc}") from exc
+            self._warn_if_nothing_consumes(spec)
+
+    def _warn_if_nothing_consumes(self, spec: ConnectionSpec) -> None:
+        """Name a connection whose Connect button cannot do anything.
+
+        Declaring a connection and never registering tools for it is legal — an app may read the
+        credential itself with :func:`connection_credential` — but the two cases are
+        indistinguishable from here, and the second is a silent no-op of the worst kind: the user
+        completes a real consent screen, the panel says "connected", and the agent gains nothing.
+        Every visible signal reports success, which is why ``credential_only`` has to be *said*
+        rather than inferred.
+
+        A warning, not an error, and once at boot (mirroring ``tools._warn_about_skipped``): an app
+        mid-development may legitimately declare a connection before wiring its tools.
+        """
+        if spec.credential_only or spec.id in self._tool_classes:
+            return
+        logger.warning(
+            "connection %r is declared but nothing consumes it: no tool class is registered and it is "
+            "not marked credential_only. Connecting it will complete an OAuth flow and unlock nothing. "
+            "Register tools with conns.tools(%r)(YourTools), or pass credential_only=True if the app "
+            "reads the credential itself via connection_credential().",
+            spec.id,
+            spec.id,
+        )
 
     @asynccontextmanager
     async def _lifespan(self, app: Any):
@@ -237,11 +286,13 @@ __all__ = [
     "GOOGLE",
     "Connectable",
     "ConnectedTool",
+    "ConnectionCatalog",
     "ConnectionGrant",
     "ConnectionGrantStore",
     "ConnectionSpec",
     "ConnectionsExtension",
     "CredentialResolver",
+    "GrantRefused",
     "NormalizedToken",
     "OAuth2ProviderConfig",
     "OAuth2Resolver",
@@ -249,6 +300,7 @@ __all__ = [
     "ToolDescriptor",
     "ToolSpec",
     "Validatable",
+    "connection_credential",
     "connections",
     "describe_tools",
     "extension",

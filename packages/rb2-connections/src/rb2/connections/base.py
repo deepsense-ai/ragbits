@@ -20,6 +20,8 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 if TYPE_CHECKING:
+    from rb2.db import Database
+
     from .store import ConnectionGrantStore
 
 
@@ -40,6 +42,20 @@ class ConnectionGrant:
         """Whether this grant's credential is at/past its expiry and must be refreshed before use.
         A ``None`` ``expires_at`` (a resolver kind with no expiry concept) is never expired."""
         return self.expires_at is not None and datetime.now(timezone.utc) >= self.expires_at
+
+
+class GrantRefused(Exception):
+    """A callback that completed but must not become a grant — carrying a reason for the user.
+
+    Raised from ``Connectable.handle_callback`` when the provider answered successfully and the
+    answer is still not something to store: the commonest case is a consent screen where the user
+    unticked a scope, so the credential would be written, reported connected, and then fail every
+    call it was granted for.
+
+    An exception rather than a fourth ``handle_callback`` return value: the protocol's ``bool`` stays
+    a bool, every existing resolver keeps satisfying it unchanged, and the router already renders
+    structured failures into the popup. ``str(exc)`` is shown to the user, so write it for them.
+    """
 
 
 @runtime_checkable
@@ -128,9 +144,38 @@ class ConnectionSpec:
     ``id`` is the stable key used in URLs and grant rows (e.g. ``"google-calendar"``); ``resolver``
     is what actually knows how to get (and, if applicable, obtain) a credential for it — see
     ``CredentialResolver``/``Connectable`` above.
+
+    ``credential_only`` is the app saying "this connection hands a credential to code I wrote"
+    (via ``connection_credential``) rather than unlocking tools this framework builds. It exists
+    purely so the boot check can tell that apart from a connection nobody consumes at all — the
+    two look identical from here, and the second is a Connect button that cannot do anything.
     """
 
     id: str
     display_name: str
     resolver: CredentialResolver
     description: str | None = field(default=None)
+    credential_only: bool = field(default=False)
+
+
+class ConnectionCatalog(Protocol):
+    """The whole of what an app's connection catalog owes the turn path (``tools.py``).
+
+    Written down as a protocol because the catalog crosses a package boundary — every adapter's
+    ``build_connection_tools`` forwards one, and an app can hand in its own object — so "anything
+    with these three methods" is the real contract, not "a :class:`ConnectionsExtension`". Naming it
+    also keeps that contract from growing by accident: the turn path may reach for these three
+    methods and nothing else, which is what stopped the old back-injection of the whole ``RagbitsApp``.
+    """
+
+    def connections(self) -> dict[str, ConnectionSpec]:
+        """Every declared connection, keyed by the id used in URLs, grant rows and tool names."""
+        ...
+
+    def connection_tool_classes(self) -> dict[str, type]:
+        """The tool class registered for each connection that has one — connection id -> class."""
+        ...
+
+    def database(self) -> Database:
+        """The app's database, for the grant store. Raises if the app lifespan has not started."""
+        ...

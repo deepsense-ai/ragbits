@@ -40,14 +40,26 @@ def _as_sdk_tool(spec: ToolSpec) -> tuple[SdkMcpTool, str]:
     straight through, which the SDK accepts verbatim as the tool's input schema.
     """
     tool_name = spec.name
+    # `raw_handler` is None only for a spec core did not build (it is optional so that adding it
+    # stayed additive for out-of-tree constructions). Falling back to the guarded `handler` keeps
+    # such a spec working — it just answers a failure with core's error string instead of reaching
+    # the `except` below, so the model loses `is_error` and gains a sentence. Never a hard failure.
+    handler = spec.raw_handler or spec.handler
 
     async def _run(args: dict) -> dict:
         # The model controls args: a hallucinated/malformed call (wrong or missing kwargs) or an
         # unhandled error inside the tool must come back as a tool error the model can react to, never
-        # an exception that breaks the Claude turn. Pydantic AI / OpenAI get this from their SDKs; the
-        # raw MCP handler does not, so we convert it here (matching the SDK's ``is_error`` pattern).
+        # an exception that breaks the Claude turn.
+        #
+        # **`raw_handler`, deliberately, not `handler`.** Core's `_guarded` already turns a raising
+        # tool into a plain error *string*, which is the right default for the SDKs that would
+        # otherwise tear the turn down — but it would also mean nothing ever reaches the `except`
+        # below, and Claude would lose the one thing it has that the others don't: `is_error`, a flag
+        # the model reads rather than a sentence it has to interpret. Taking the raw handler is what
+        # makes this block live code; it owes the same guarantees `_guarded` gives, and honours them
+        # below (nothing propagates, only the exception type is surfaced).
         try:
-            result = await spec.handler(**args)
+            result = await handler(**args)
         except Exception as exc:
             logger.exception("Connection tool %s failed", tool_name)
             # The tool result rides back into the model context and the visible TOOL_CALL_RESULT, so
