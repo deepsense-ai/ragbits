@@ -1,6 +1,7 @@
 @import 'tailwindcss';
 @import '../../../packages/agui-react/src/theme.css';
 @import '../../../packages/agui-react/src/styles/themes/ragbits.css';
+@import '../../../packages/agui-react/src/styles/themes/deepsense.css';
 @source '../../../packages/agui-react/src';
 @source '../../../packages/chat/src';
 @import './plugins.gen.css';

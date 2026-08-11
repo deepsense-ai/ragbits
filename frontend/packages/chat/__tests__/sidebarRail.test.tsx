@@ -1,0 +1,170 @@
+/**
+ * The sidebar rail: conversations and plugin sections share ONE bordered column.
+ *
+ * Before this, the widget rendered its history `<aside>` and then a slot next to it into which a
+ * plugin portalled a second `<aside>` — with both open the app showed two 16rem bordered columns
+ * side by side. What's guarded here is that there is exactly one, that the conversation list and
+ * the plugin section land in their respective halves of it, and that the whole thing lives or dies
+ * by the single header toggle.
+ */
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { createPortal } from 'react-dom'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ChatWidget } from '../src/ChatWidget'
+import type { ChatPlugin } from '../src/plugins'
+
+// jsdom implements no scrolling; the follow-the-stream effect calls scrollTo on mount.
+Element.prototype.scrollTo = () => {}
+
+const AGUI_URL = 'http://api.test/agui'
+const SIDEBAR_PREF_KEY = 'agui.sidebar'
+const stored = new Map<string, string>()
+const storage = {
+    getItem: (key: string) => stored.get(key) ?? null,
+    setItem: (key: string, value: string) => stored.set(key, value),
+    removeItem: (key: string) => stored.delete(key),
+    clear: () => stored.clear(),
+}
+
+const json = (body: unknown) =>
+    new Response(JSON.stringify(body), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+    })
+
+function stubFetch() {
+    vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL) => {
+            const url = input.toString()
+            if (url.endsWith('/api/config')) return json({})
+            if (url.includes('/api/conversations')) {
+                return json({
+                    conversations: [
+                        { conversation_id: 'c1', title: 'Tokyo trip', owned: true },
+                    ],
+                })
+            }
+            throw new Error(`unexpected fetch: ${url}`)
+        })
+    )
+}
+
+/** jsdom ships no `matchMedia`; the widget reads it to decide whether the rail fits. */
+function stubViewport(wide: boolean) {
+    vi.stubGlobal(
+        'matchMedia',
+        vi.fn(() => ({
+            matches: wide,
+            addEventListener: () => {},
+            removeEventListener: () => {},
+        }))
+    )
+}
+
+/** Counts how often a plugin was handed a live slot — i.e. how often it would have done work. */
+const mounted = vi.fn()
+
+/** Stands in for the connections plugin: portals a bare section into the rail's slot. */
+const sectionPlugin: ChatPlugin = {
+    name: 'rail-probe',
+    Ui: ({ ctx }) => {
+        if (!ctx.slots.sidebar) return null
+        mounted()
+        return createPortal(<p>a plugin section</p>, ctx.slots.sidebar)
+    },
+}
+
+const renderWidget = () =>
+    render(
+        <ChatWidget
+            url={AGUI_URL}
+            token="embed-token"
+            variant="full"
+            plugins={[sectionPlugin]}
+        />
+    )
+
+beforeEach(() => {
+    vi.stubGlobal('localStorage', storage)
+    localStorage.setItem(SIDEBAR_PREF_KEY, '1')
+    mounted.mockClear()
+    stubViewport(true)
+    stubFetch()
+})
+
+afterEach(() => {
+    cleanup()
+    localStorage.clear()
+    vi.unstubAllGlobals()
+})
+
+describe('sidebar rail', () => {
+    it('puts conversations and the plugin section in one column', async () => {
+        const { container } = renderWidget()
+
+        await screen.findByText('a plugin section')
+        await screen.findByText('Tokyo trip')
+
+        const rails = container.querySelectorAll('.agui-rail')
+        expect(rails).toHaveLength(1)
+
+        // Each half holds what it should — the plugin below the conversations, not beside them.
+        const rail = rails[0]
+        expect(rail.querySelector('.agui-rail-main')).toContainElement(
+            screen.getByText('Tokyo trip')
+        )
+        expect(rail.querySelector('.agui-rail-foot')).toContainElement(
+            screen.getByText('a plugin section')
+        )
+    })
+
+    it('takes the plugin section with it when the bar is closed', async () => {
+        renderWidget()
+        await screen.findByText('a plugin section')
+
+        // One toggle governs the whole bar; the plugin no longer has a second one of its own.
+        screen.getByRole('button', { name: 'Toggle sidebar' }).click()
+
+        await waitFor(() =>
+            expect(screen.queryByText('a plugin section')).not.toBeInTheDocument()
+        )
+        expect(screen.queryByText('Tokyo trip')).not.toBeInTheDocument()
+    })
+
+    it('does not mount the rail — or its plugins — on a narrow viewport', async () => {
+        // The rail used to be hidden with `display: none`, which still mounted the sections
+        // inside it: a connections panel that mounts fetches, so a phone paid for an
+        // authenticated round-trip to populate a column it could never show.
+        stubViewport(false)
+        const { container } = renderWidget()
+
+        await waitFor(() =>
+            expect(fetch).toHaveBeenCalledWith(
+                expect.stringContaining('/api/config'),
+                expect.anything()
+            )
+        )
+        expect(container.querySelector('.agui-rail')).toBeNull()
+        expect(mounted).not.toHaveBeenCalled()
+        // And the toggle is withheld rather than shown doing nothing.
+        expect(
+            screen.queryByRole('button', { name: 'Toggle sidebar' })
+        ).not.toBeInTheDocument()
+    })
+
+    it('renders no rail at all in the embedded variant', async () => {
+        const { container } = render(
+            <ChatWidget
+                url={AGUI_URL}
+                token="embed-token"
+                variant="embedded"
+                plugins={[sectionPlugin]}
+            />
+        )
+        await waitFor(() =>
+            expect(container.querySelector('.agui-rail')).toBeNull()
+        )
+        expect(screen.queryByText('a plugin section')).not.toBeInTheDocument()
+    })
+})

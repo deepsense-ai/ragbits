@@ -50,7 +50,10 @@ export function ChatPopup({
                 aria-label={open ? 'Close chat' : label}
                 aria-expanded={open}
                 onClick={() => setOpen((o) => !o)}
-                className={`fixed bottom-4 z-50 flex size-13 items-center justify-center rounded-full bg-accent text-white shadow-lg transition-transform hover:scale-105 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${corner.launcher}`}
+                // `text-accent-contrast`, not `text-white`: a theme is free to pick a light accent
+                // (ragbits's dark half does), and white on it fails contrast — the token is the half
+                // of the pair that's guaranteed to read.
+                className={`fixed bottom-4 z-50 flex size-13 items-center justify-center rounded-full bg-accent text-accent-contrast shadow-lg transition-transform hover:scale-105 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${corner.launcher}`}
             >
                 {open ? (
                     <svg

@@ -96,7 +96,8 @@ function SignedOut({ apiUrl }: { apiUrl: string }) {
             <button
                 type="button"
                 onClick={() => void signIn()}
-                className="rounded-full border border-line bg-surface px-4 py-2 text-sm font-medium text-ink hover:border-accent hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                className="agui-button"
+                data-variant="solid"
             >
                 Sign in with Google
             </button>

@@ -113,7 +113,9 @@ export function ReloadPrompt({
                 type="button"
                 onClick={() => void reload()}
                 disabled={reloading}
-                className="shrink-0 rounded-md border border-line px-2.5 py-1 font-medium text-ink hover:border-accent hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-60"
+                className="agui-button shrink-0"
+                data-variant="bordered"
+                data-size="sm"
             >
                 {reloading ? 'Reloading…' : 'Reload conversation'}
             </button>

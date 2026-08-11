@@ -29,16 +29,13 @@ export function EmptyState({
         ? starters
         : TRIGGERABLE.map((scenario) => scenario.prompt)
 
+    // Centred rather than flush-left: with nothing else on screen, a left-aligned block reads as
+    // the top of a document. The starters stay centred with it so the whole thing is one target.
     return (
-        <div className="flex flex-1 flex-col justify-center py-6">
-            {!compact && (
-                <p className="font-mono text-xs tracking-[0.08em] text-ink-faint uppercase">
-                    POST /agui · text/event-stream
-                </p>
-            )}
+        <div className="flex flex-1 flex-col items-center justify-center py-6 text-center">
             <h1
-                className={`mt-3 max-w-md font-serif leading-snug font-semibold text-balance ${
-                    compact ? 'text-[21px]' : 'text-[28px]'
+                className={`max-w-md font-serif leading-snug font-semibold text-balance ${
+                    compact ? 'text-[22px]' : 'text-[30px]'
                 }`}
             >
                 {title}
@@ -50,13 +47,15 @@ export function EmptyState({
             >
                 {message}
             </p>
-            <div className="mt-5 flex max-w-lg flex-wrap gap-2">
+            {/* The same chips the follow-up suggestions use — one shape for "a prompt you can
+                click", whether it opens the conversation or continues it. */}
+            <div className="agui-chips mt-6 max-w-lg justify-center">
                 {prompts.map((prompt) => (
                     <button
                         key={prompt}
                         type="button"
                         onClick={() => onPick(prompt)}
-                        className="rounded-full border border-line bg-surface px-3.5 py-1.5 text-[13px] text-ink-muted hover:border-accent hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                        className="agui-chip"
                     >
                         {prompt}
                     </button>

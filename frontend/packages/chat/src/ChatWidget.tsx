@@ -5,13 +5,17 @@
  *
  *   - `variant="full"` (default): a standalone app — fills the viewport
  *     (`h-dvh`), wide reading column, header with thread id, an opt-in
- *     conversation-history sidebar, the theme switcher, and the protocol
- *     footer line.
+ *     sidebar rail, the theme switcher, and the protocol footer line.
  *
  *   - `variant="embedded"`: fills whatever box the host gives it (`h-full`) —
- *     a sidebar panel, a popup, a dashboard card. Compact header, no history
- *     sidebar, no protocol chrome. The host owns the sizing; the widget owns
- *     everything inside.
+ *     a sidebar panel, a popup, a dashboard card. Compact header, history as
+ *     an overlay panel rather than a rail, no protocol chrome. The host owns
+ *     the sizing; the widget owns everything inside.
+ *
+ * The rail is ONE column: the conversation list fills it and plugin sections
+ * (the connections panel) pin beneath, so a single header toggle governs the
+ * whole thing. Plugins portal a plain element into `slots.sidebar`; the rail
+ * owns the column, its border and its scrolling.
  *
  * Both variants scroll their own container (never `window`) and theme their
  * own subtree (never `document.documentElement`), so any number of widgets
@@ -38,8 +42,10 @@ import {
     ConversationSidebar,
     ConversationView,
     FollowupChips,
+    Icon,
     UsageLine,
     useChatSelector,
+    useMediaQuery,
     type AguiRenderers,
 } from '@ragbits/agui-react'
 import { ShareModal } from './components/ShareModal'
@@ -81,7 +87,7 @@ export interface ChatWidgetProps {
     title?: string
     subtitle?: string
     showHeader?: boolean
-    /** Force a theme (e.g. "ragbits-dark"); otherwise the server default. */
+    /** Force a theme (e.g. "deepsense-dark"); otherwise the server default. */
     theme?: string
     /** Offer the theme-cycling button. Default: only in the full variant. */
     themeSwitcher?: boolean
@@ -141,6 +147,11 @@ export interface ChatWidgetProps {
 
 const SIDEBAR_PREF_KEY = 'agui.sidebar'
 
+/** Where the rail stops fitting beside the conversation. The single definition of the breakpoint:
+ *  the widget gates the rail's *mount* on it rather than letting CSS hide a mounted column, so a
+ *  narrow viewport does no work for a panel it will never show. */
+const RAIL_MIN_WIDTH = '(min-width: 1024px)'
+
 /** `localStorage` throws (`SecurityError`) inside a sandboxed iframe without `allow-same-origin`;
  *  a preference read/write must degrade to "no preference" rather than crash the widget on mount. */
 const safeStorage = {
@@ -185,7 +196,7 @@ const NO_PLUGINS: ChatPlugin[] = []
 /** Themability: tokens + theme stylesheets, switched via attributes on the
  *  widget root. The server's `/api/config` decides which themes the
  *  switcher offers. */
-const FALLBACK_THEMES = ['default', 'ragbits', 'ragbits-dark']
+const FALLBACK_THEMES = ['deepsense', 'deepsense-dark', 'default']
 
 /** Mounts one active plugin's shell UI with its own slice of the context (its feature config).
  *  A component (not a map body) so the `Ui` subtree gets a stable identity per plugin name. */
@@ -262,7 +273,9 @@ export function ChatWidget({
 
     const [store, setStore] = useState(() => newStore())
     const [uiConfig, setUiConfig] = useState<UiConfig>(EMPTY_UI_CONFIG)
-    const [theme, setTheme] = useState(forcedTheme ?? 'default')
+    // Until /api/config lands its `defaultTheme`, render in the product look rather than the
+    // console one — otherwise every load flashes a different palette for a frame.
+    const [theme, setTheme] = useState(forcedTheme ?? 'deepsense')
     // Until /api/config resolves, we don't yet know whether the full variant should be
     // auth-gated — hold a loading state rather than risk flashing the unauthenticated chat chrome.
     const [configReady, setConfigReady] = useState(false)
@@ -690,6 +703,10 @@ function Chat({
 
     const streaming = connection === 'streaming'
     const compact = variant === 'embedded'
+    // Gates the rail's mount, not just its visibility: a rail hidden with `display: none` still
+    // mounts the plugin sections inside it, and a mounted connections panel fetches
+    // `/api/connections` — an authenticated round-trip for a column a phone will never show.
+    const wideEnoughForRail = useMediaQuery(RAIL_MIN_WIDTH)
 
     // Watched here rather than inside the banner: the compact variant swaps the whole timeline out
     // for the history panel, and a divergence must not be forgotten just because the user glanced
@@ -827,24 +844,29 @@ function Chat({
 
     const content = (
         <>
-            {showHistory && !compact && (
-                <aside className="hidden h-full w-64 shrink-0 overflow-y-auto border-r border-line px-4 py-4 lg:block">
-                    <ConversationSidebar
-                        client={historyClient}
-                        activeId={threadId}
-                        refreshKey={`${threadId ?? ''}:${streaming}`}
-                        onSelect={onOpenConversation}
-                        onNew={onNewConversation}
-                        onDeleted={handleDeleted}
-                        onRenamed={noopOnRenamed}
-                        onShare={onShare}
-                    />
+            {/* One bar, not two columns: conversations fill it and plugin sections (the
+                connections panel) pin to its foot, so a single toggle governs the whole thing.
+                Visibility is CSS, not a `hidden` utility — `.agui-rail` sets `display` from
+                unlayered CSS, which outranks Tailwind's layered utilities. */}
+            {showHistory && !compact && wideEnoughForRail && (
+                <aside className="agui-rail" aria-label="Sidebar">
+                    <div className="agui-rail-main">
+                        <ConversationSidebar
+                            client={historyClient}
+                            activeId={threadId}
+                            refreshKey={`${threadId ?? ''}:${streaming}`}
+                            onSelect={onOpenConversation}
+                            onNew={onNewConversation}
+                            onDeleted={handleDeleted}
+                            onRenamed={noopOnRenamed}
+                            onShare={onShare}
+                        />
+                    </div>
+                    {/* Plugins portal a bare section in. Stays collapsed (`:empty`) until one
+                        does, so an app with no sidebar plugins shows no stray divider. */}
+                    <div ref={setSidebarSlot} className="agui-rail-foot" />
                 </aside>
             )}
-
-            {/* Plugin sidebar slot: plugins portal their own <aside> in (e.g. the connections
-                panel). `contents` so portaled children join this flex row directly. */}
-            <div ref={setSidebarSlot} className="contents" />
 
             <div className="flex h-full min-w-0 flex-1 flex-col">
                 {showHeader && (
@@ -862,7 +884,12 @@ function Chat({
                             if (compact && showHistory) onToggleHistory?.()
                         }}
                         historyOpen={showHistory}
-                        onToggleHistory={onToggleHistory}
+                        // Offered only where it does something: the compact variant swaps the
+                        // whole timeline for its history panel at any width, the full variant
+                        // needs room for the rail beside the conversation.
+                        onToggleHistory={
+                            compact || wideEnoughForRail ? onToggleHistory : undefined
+                        }
                         theme={theme}
                         onCycleTheme={onCycleTheme}
                         onClose={onClose}
@@ -937,9 +964,13 @@ function Chat({
                             <button
                                 type="button"
                                 onClick={() => forceFollow('smooth')}
-                                className="rounded-full border border-line bg-surface px-3.5 py-1.5 text-xs font-medium text-ink-muted shadow-sm hover:border-accent hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                                className="agui-button"
+                                data-variant="bordered"
+                                data-size="sm"
+                                data-floating
                             >
-                                ↓ Scroll to bottom
+                                <Icon name="arrow-down" />
+                                Scroll to bottom
                                 {newBlocks > 0 &&
                                     ` · ${newBlocks} new block${newBlocks === 1 ? '' : 's'}`}
                             </button>

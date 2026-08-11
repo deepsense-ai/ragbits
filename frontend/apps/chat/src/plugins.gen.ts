@@ -8,7 +8,8 @@ import { registerChatPlugin } from '@ragbits/chat'
 import bugreports from '../../../../packages/rb2-bugreports/src/rb2.bugreports/ui/src/index'
 import connections from '../../../../packages/rb2-connections/src/rb2.connections/ui/src/index'
 import feedback from '../../../../packages/rb2-feedback/src/rb2.feedback/ui/src/index'
+import settings from '../../../../packages/rb2-settings/src/rb2.settings/ui/src/index'
 
-for (const plugin of [bugreports, connections, feedback]) {
+for (const plugin of [bugreports, connections, feedback, settings]) {
     registerChatPlugin(plugin)
 }

@@ -14,6 +14,11 @@
  * The instances are independent — each owns its store, conversation, theme,
  * and scroll. Nothing leaks onto the page.
  */
+// A host page is what loads fonts — the widget library never injects one. This demo plays that
+// part: it self-hosts the `deepsense` theme's Outfit alongside the Plex faces the other themes use.
+import '@fontsource/outfit/400.css'
+import '@fontsource/outfit/500.css'
+import '@fontsource/outfit/600.css'
 import '@fontsource/ibm-plex-sans/400.css'
 import '@fontsource/ibm-plex-sans/500.css'
 import '@fontsource/ibm-plex-sans/600.css'

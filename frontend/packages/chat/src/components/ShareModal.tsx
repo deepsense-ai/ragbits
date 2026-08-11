@@ -18,6 +18,7 @@ import {
     type HistoryClient,
     type SharePermission,
 } from '@ragbits/agui'
+import { Icon } from '@ragbits/agui-react'
 
 const FOCUSABLE =
     'button:not(:disabled), [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
@@ -305,9 +306,12 @@ export function ShareModal({
                         type="button"
                         onClick={onClose}
                         aria-label="Close"
-                        className="rounded-md px-1.5 py-1 text-sm leading-none text-ink-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                        className="agui-button"
+                        data-variant="light"
+                        data-size="sm"
+                        data-icon-only
                     >
-                        ✕
+                        <Icon name="x" />
                     </button>
                 </div>
 
@@ -335,7 +339,9 @@ export function ShareModal({
                         type="button"
                         onClick={() => void invite()}
                         disabled={!emailValid || busy}
-                        className="rounded-md bg-ink px-3 py-1.5 text-xs font-medium text-paper hover:opacity-85 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                        className="agui-button"
+                        data-variant="solid"
+                        data-size="sm"
                     >
                         Invite
                     </button>
@@ -365,7 +371,9 @@ export function ShareModal({
                             type="button"
                             onClick={() => void createOrCopyLink()}
                             disabled={busy}
-                            className="rounded-md border border-line bg-surface px-3 py-1.5 text-xs font-medium text-ink-muted hover:border-ink-faint hover:text-ink disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                            className="agui-button"
+                            data-variant="bordered"
+                            data-size="sm"
                         >
                             {copied === 'org-link'
                                 ? 'Copied'
@@ -378,7 +386,10 @@ export function ShareModal({
                                 type="button"
                                 onClick={() => void revokeLink()}
                                 aria-label="Revoke the shareable link"
-                                className="rounded-md border border-line bg-surface px-2 py-1.5 text-xs font-medium text-ink-muted hover:border-alert hover:text-alert focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                                className="agui-button"
+                                data-variant="bordered"
+                                data-size="sm"
+                                data-tone="danger"
                             >
                                 Revoke link
                             </button>
@@ -426,7 +437,10 @@ export function ShareModal({
                                             type="button"
                                             onClick={() => void revokeGrant(s.granteeUserId)}
                                             aria-label={`Revoke access for ${who}`}
-                                            className="rounded px-1.5 py-0.5 text-xs text-ink-muted hover:text-alert focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                                            className="agui-button"
+                                            data-variant="light"
+                                            data-size="sm"
+                                            data-tone="danger"
                                         >
                                             Remove
                                         </button>
@@ -450,7 +464,10 @@ export function ShareModal({
                                     type="button"
                                     onClick={() => void cancelPending(p.email)}
                                     aria-label={`Cancel the invite for ${p.email}`}
-                                    className="shrink-0 rounded px-1.5 py-0.5 text-xs text-ink-muted hover:text-alert focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                                    className="agui-button shrink-0"
+                                    data-variant="light"
+                                    data-size="sm"
+                                    data-tone="danger"
                                 >
                                     Cancel
                                 </button>

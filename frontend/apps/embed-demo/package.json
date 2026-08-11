@@ -12,6 +12,7 @@
     "@fontsource/ibm-plex-mono": "^5.2.5",
     "@fontsource/ibm-plex-sans": "^5.2.5",
     "@fontsource/ibm-plex-serif": "^5.2.5",
+    "@fontsource/outfit": "^5.3.0",
     "@ragbits/agui": "*",
     "@ragbits/agui-react": "*",
     "@ragbits/chat": "*",

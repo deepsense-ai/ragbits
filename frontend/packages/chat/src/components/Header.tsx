@@ -1,4 +1,5 @@
 import type { ConversationStatus } from '@ragbits/agui'
+import { Icon } from '@ragbits/agui-react'
 
 const STATUS: Record<
     ConversationStatus | 'streaming',
@@ -68,70 +69,84 @@ export function Header({
                         </span>
                     )}
                 </p>
-                <div className="ml-auto flex shrink-0 items-center gap-3">
+                {/* Two clusters: the read-only state of the conversation, then the controls.
+                    Icon buttons sit on a tight gap so they read as one toolbar rather than a
+                    row of separate widgets; the mr-1 keeps them off the status text. */}
+                <div className="ml-auto flex shrink-0 items-center gap-1">
                     {!compact && threadId && (
                         <code
-                            className="hidden max-w-40 truncate font-mono text-[11px] text-ink-faint sm:block"
+                            className="mr-1 hidden max-w-40 truncate font-mono text-[11px] text-ink-faint sm:block"
                             title={`thread ${threadId}`}
                         >
                             {threadId}
                         </code>
                     )}
-                    <span className="flex items-center gap-1.5 text-xs text-ink-muted">
+                    <span className="mr-1 flex items-center gap-1.5 text-xs text-ink-muted">
                         <span
                             aria-hidden
                             className={`size-1.5 rounded-full ${state.dot}`}
                         />
                         {state.label}
                     </span>
+                    {/* No responsive hiding here any more: the widget decides whether this does
+                        anything at a given width and simply withholds the callback, so the
+                        breakpoint has one definition (ChatWidget's RAIL_MIN_WIDTH). */}
                     {onToggleHistory && (
                         <button
                             type="button"
                             onClick={onToggleHistory}
                             aria-pressed={historyOpen}
-                            title="Toggle conversation history"
-                            className={`rounded-md border px-2.5 py-1 font-mono text-[11px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
-                                // The full variant's history is an aside that only fits large
-                                // screens; the compact panel replaces the conversation, so its
-                                // toggle is always reachable.
-                                compact ? '' : 'hidden lg:block'
-                            } ${
-                                historyOpen
-                                    ? 'border-accent/60 bg-surface text-accent'
-                                    : 'border-line bg-surface text-ink-muted hover:border-ink-faint hover:text-ink'
-                            }`}
+                            aria-label="Toggle sidebar"
+                            title="Sidebar — conversations and connections"
+                            className="agui-button"
+                            data-variant="light"
+                            data-icon-only
                         >
-                            history
+                            <Icon name="panel-left" />
                         </button>
                     )}
                     {onCycleTheme && (
                         <button
                             type="button"
                             onClick={onCycleTheme}
-                            title="Cycle theme"
-                            className="rounded-md border border-line bg-surface px-2.5 py-1 font-mono text-[11px] text-ink-muted hover:border-ink-faint hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                            aria-label={`Cycle theme (current: ${theme})`}
+                            // The cycle runs through however many themes the server offers, so the
+                            // glyph names the control rather than the next state — a sun/moon pair
+                            // would promise a binary toggle this isn't.
+                            title={`Theme: ${theme}`}
+                            className="agui-button"
+                            data-variant="light"
+                            data-icon-only
                         >
-                            theme: {theme}
+                            <Icon name="contrast" />
                         </button>
                     )}
-                    {/* Plugin header actions land here (portals) — connections toggle,
-                        report button, whatever the enabled extensions bring. */}
+                    {/* Plugin header actions land here (portals) — the bug-report button,
+                        whatever else the enabled extensions bring. Connections is NOT one of
+                        them any more: it lives in the sidebar rail, under the toggle above. */}
                     <span ref={actionsSlotRef} className="contents" />
                     <button
                         type="button"
                         onClick={onNewConversation}
-                        className="rounded-md border border-line bg-surface px-2.5 py-1 text-xs font-medium text-ink-muted hover:border-ink-faint hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                        aria-label="New chat"
+                        title="New chat"
+                        className="agui-button"
+                        data-variant="bordered"
+                        data-icon-only
                     >
-                        New chat
+                        <Icon name="compose" />
                     </button>
                     {onSignOut && (
                         <button
                             type="button"
                             onClick={onSignOut}
+                            aria-label="Sign out"
                             title="Sign out"
-                            className="rounded-md border border-line bg-surface px-2.5 py-1 font-mono text-[11px] text-ink-muted hover:border-ink-faint hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                            className="agui-button"
+                            data-variant="light"
+                            data-icon-only
                         >
-                            sign out
+                            <Icon name="log-out" />
                         </button>
                     )}
                     {onClose && (
@@ -139,9 +154,12 @@ export function Header({
                             type="button"
                             onClick={onClose}
                             aria-label="Close chat"
-                            className="rounded-md px-1.5 py-1 text-sm leading-none text-ink-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                            title="Close"
+                            className="agui-button"
+                            data-variant="light"
+                            data-icon-only
                         >
-                            ✕
+                            <Icon name="x" />
                         </button>
                     )}
                 </div>

@@ -58,8 +58,19 @@ export interface ChatPluginUiContext {
     /** The open conversation belongs to someone else — owner-only affordances stay off. */
     sharedWithMe: boolean
     openedConversation: OpenedConversation | null
-    /** Portal targets. `headerActions` sits in the header's button row; `sidebar` is a flex row
-     *  beside the conversation (render an `<aside>` into it). Null while the slot isn't mounted. */
+    /**
+     * Portal targets. `headerActions` sits in the header's button row.
+     *
+     * `sidebar` is a section at the FOOT of the widget's one sidebar rail, beneath the
+     * conversation list — render a plain element into it, not an `<aside>`. The rail owns the
+     * column, its border and its scrolling; a plugin that draws its own panel chrome produces a
+     * second bordered column beside the first, which is what this replaced.
+     *
+     * Both are null while the slot isn't mounted, and a portal into null renders nothing. That is
+     * the ordinary state for `sidebar`: the rail only exists in the full variant, at ≥1024px, and
+     * while the user has it open — so mounting into it is also what scopes a plugin's fetches to
+     * "the user can actually see this".
+     */
     slots: {
         headerActions: HTMLElement | null
         sidebar: HTMLElement | null

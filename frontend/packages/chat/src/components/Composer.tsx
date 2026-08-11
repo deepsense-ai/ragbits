@@ -1,5 +1,6 @@
-import { useRef, useState } from 'react'
+import { useRef, useState, type DragEvent } from 'react'
 import type { UserAttachment } from '@ragbits/agui'
+import { Icon } from '@ragbits/agui-react'
 
 /** Uploads ride the request body as base64, so keep them small. */
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024
@@ -87,6 +88,34 @@ export function Composer({
         setAttachments((current) => current.filter((_, i) => i !== index))
     }
 
+    // Drag-and-drop, but only where the server actually accepts uploads. Without `allowUploads`
+    // nothing here fires, so a dropped file falls through to the browser's own handling (open it)
+    // rather than being swallowed by a composer that would then silently discard it.
+    const [dragging, setDragging] = useState(false)
+
+    const hasFiles = (event: DragEvent) =>
+        Array.from(event.dataTransfer.types).includes('Files')
+
+    const onDragOver = (event: DragEvent<HTMLFormElement>) => {
+        if (!allowUploads || !hasFiles(event)) return
+        event.preventDefault() // required, or the drop event never fires
+        setDragging(true)
+    }
+
+    const onDragLeave = (event: DragEvent<HTMLFormElement>) => {
+        // Dragging across a child fires dragleave on the parent; only a leave that actually exits
+        // the form should clear the highlight.
+        if (event.currentTarget.contains(event.relatedTarget as Node | null)) return
+        setDragging(false)
+    }
+
+    const onDrop = (event: DragEvent<HTMLFormElement>) => {
+        if (!allowUploads || !hasFiles(event)) return
+        event.preventDefault()
+        setDragging(false)
+        void addFiles(event.dataTransfer.files)
+    }
+
     return (
         <div className="space-y-1.5">
             {attachments.length > 0 && (
@@ -94,17 +123,17 @@ export function Composer({
                     {attachments.map((att, index) => (
                         <li
                             key={`${att.name}-${index}`}
-                            className="inline-flex items-center gap-1 rounded border border-line bg-surface px-2 py-0.5 text-xs text-ink-muted"
+                            className="rounded-agui inline-flex items-center gap-1.5 border border-line bg-surface px-2 py-1 text-xs text-ink-muted"
                         >
-                            <span aria-hidden>📎</span>
+                            <Icon name="paperclip" />
                             <span className="max-w-40 truncate">{att.name}</span>
                             <button
                                 type="button"
                                 aria-label={`Remove ${att.name}`}
                                 onClick={() => removeAttachment(index)}
-                                className="text-ink-faint hover:text-alert"
+                                className="flex items-center text-ink-faint hover:text-alert"
                             >
-                                ✕
+                                <Icon name="x" />
                             </button>
                         </li>
                     ))}
@@ -112,11 +141,18 @@ export function Composer({
             )}
             {error && <p className="text-xs text-alert">{error}</p>}
             <form
-                className="flex items-end gap-2 rounded-lg border border-line bg-surface p-2 shadow-sm focus-within:border-accent/60"
+                className={`flex items-end gap-1.5 rounded-agui-lg border p-1.5 transition-colors ${
+                    dragging
+                        ? 'border-accent bg-accent-soft'
+                        : 'border-line bg-surface-sunken focus-within:border-accent/60'
+                }`}
                 onSubmit={(event) => {
                     event.preventDefault()
                     send()
                 }}
+                onDragOver={onDragOver}
+                onDragLeave={onDragLeave}
+                onDrop={onDrop}
             >
                 {allowUploads && (
                     <>
@@ -132,25 +168,22 @@ export function Composer({
                             aria-label="Attach files"
                             title="Attach files"
                             onClick={() => fileInputRef.current?.click()}
-                            className="pb-1 pl-1 text-[15px] text-ink-faint select-none hover:text-accent"
+                            className="agui-button"
+                            data-variant="light"
+                            data-icon-only
+                            data-round
                         >
-                            📎
+                            <Icon name="paperclip" />
                         </button>
                     </>
                 )}
-                <span
-                    aria-hidden
-                    className="pb-1.5 pl-1 font-mono text-[15px] text-accent select-none"
-                >
-                    ❯
-                </span>
                 <textarea
                     ref={textareaRef}
                     value={text}
                     rows={1}
                     placeholder={placeholder}
                     aria-label="Message the agent"
-                    className="max-h-40 min-h-7 flex-1 resize-none bg-transparent py-1 font-mono text-[14px] leading-6 outline-none placeholder:text-ink-faint"
+                    className="max-h-40 min-h-8 flex-1 resize-none bg-transparent px-2 py-1.5 text-[15px] leading-6 outline-none placeholder:text-ink-faint"
                     onChange={(event) => {
                         setText(event.target.value)
                         const el = event.target
@@ -164,21 +197,35 @@ export function Composer({
                         }
                     }}
                 />
+                {/* One key in one place: send while idle, stop while streaming. The accessible
+                    name carries the verb the glyph implies, so nothing is lost by dropping the
+                    visible label. */}
                 {streaming ? (
                     <button
                         type="button"
                         onClick={onStop}
-                        className="rounded-md border border-line px-3 py-1.5 text-sm font-medium text-ink-muted hover:border-alert hover:text-alert focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                        aria-label="Stop"
+                        title="Stop generating"
+                        className="agui-button"
+                        data-variant="bordered"
+                        data-tone="danger"
+                        data-icon-only
+                        data-round
                     >
-                        Stop
+                        <Icon name="stop" />
                     </button>
                 ) : (
                     <button
                         type="submit"
                         disabled={!canSend}
-                        className="rounded-md bg-ink px-3.5 py-1.5 text-sm font-medium text-surface hover:bg-ink/85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-40"
+                        aria-label="Send"
+                        title="Send"
+                        className="agui-button"
+                        data-variant="solid"
+                        data-icon-only
+                        data-round
                     >
-                        Send
+                        <Icon name="arrow-up" />
                     </button>
                 )}
             </form>
