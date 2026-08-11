@@ -1,0 +1,235 @@
+"""Foundation tests for rb2-db: key codec ordering, views, namespaces, schema versions.
+
+These are the properties every store rewrite leans on; they run with no external services.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import random
+import stat
+import string
+
+import pytest
+from rb2.db import (
+    Database,
+    DatabaseLockedError,
+    ModuleHandle,
+    NamespaceViolationError,
+    Schema,
+    SchemaVersionError,
+    TableSpec,
+    apply_schemas,
+    pack_key,
+    prefix_range,
+    unpack_key,
+)
+
+CORE = ModuleHandle("core")
+OTHER = ModuleHandle("feedback")
+
+
+@pytest.fixture()
+def db(tmp_path):
+    return Database.open(tmp_path / "test.redb")
+
+
+# -- key codec ---------------------------------------------------------------------------------
+
+
+def _random_part(rng: random.Random):
+    kind = rng.choice(["int", "str", "bytes"])
+    if kind == "int":
+        return rng.randint(-(2**62), 2**62)
+    if kind == "str":
+        return "".join(rng.choice(string.printable) for _ in range(rng.randint(0, 12)))
+    return bytes(rng.randbytes(rng.randint(0, 12)))
+
+
+def test_pack_key_round_trips():
+    rng = random.Random(7)
+    for _ in range(500):
+        parts = tuple(_random_part(rng) for _ in range(rng.randint(1, 4)))
+        assert unpack_key(pack_key(*parts)) == parts
+
+
+def test_pack_key_preserves_order_within_type():
+    rng = random.Random(11)
+    for kind in ("int", "str", "bytes"):
+        vals = []
+        for _ in range(200):
+            while True:
+                v = _random_part(rng)
+                if type(v).__name__.startswith(kind[:3]):
+                    break
+            vals.append(v)
+        by_tuple = sorted(("t", v, 3) for v in vals)
+        by_bytes = sorted((("t", v, 3) for v in vals), key=lambda p: pack_key(*p))
+        assert by_bytes == by_tuple
+
+
+def test_pack_key_embedded_nul_ordering():
+    # The escape must keep "a" < "a\x00b" < "ab" (tuple order == byte order).
+    parts = ["a", "a\x00b", "ab", "a\x00", ""]
+    assert sorted(parts) == [p for p in sorted(parts, key=lambda s: pack_key(s))]
+
+
+def test_prefix_range_covers_exactly_the_prefix():
+    lo, hi = prefix_range("tenant", "conv")
+    inside = pack_key("tenant", "conv", 5)
+    outside = pack_key("tenant", "convz")
+    assert lo <= inside < hi
+    assert not (lo <= outside < hi)
+
+
+def test_pack_key_rejects_bool_and_range():
+    with pytest.raises(TypeError):
+        pack_key(True)
+    with pytest.raises(ValueError):
+        pack_key(2**63)
+
+
+# -- database views ----------------------------------------------------------------------------
+
+
+def test_put_get_prefix_last(db):
+    t = CORE.table("events")
+    with db.write_sync("core") as txn:
+        for seq in range(5):
+            txn.put(t, ("t1", "c1", seq), {"n": seq})
+        txn.put(t, ("t1", "c2", 0), {"n": 99})
+    with db.read() as view:
+        assert view.get(t, ("t1", "c1", 3)) == {"n": 3}
+        rows = view.prefix(t, "t1", "c1")
+        assert [k[2] for k, _ in rows] == [0, 1, 2, 3, 4]
+        key, row = view.last(t, "t1", "c1")
+        assert key[2] == 4 and row == {"n": 4}
+        assert view.prefix(t, "t1", "c1", reverse=True, limit=2)[0][0][2] == 4
+
+
+def test_missing_table_reads_as_empty(db):
+    with db.read() as view:
+        assert view.get("core/nope", ("k",)) is None
+        assert view.prefix("core/nope", "k") == []
+
+
+def test_abort_on_exception(db):
+    t = CORE.table("rows")
+    with pytest.raises(RuntimeError, match="boom"):
+        with db.write_sync("core") as txn:
+            txn.put(t, ("k",), {"v": 1})
+            raise RuntimeError("boom")
+    with db.read() as view:
+        assert view.get(t, ("k",)) is None
+
+
+def test_namespace_enforcement(db):
+    with db.write_sync("feedback") as txn:
+        txn.put(OTHER.table("ratings"), ("t1", "c1", "m1"), {"rating": "up"})
+        with pytest.raises(NamespaceViolationError):
+            txn.put(CORE.table("conversations"), ("t1", "c1"), {})
+        with pytest.raises(NamespaceViolationError):
+            txn.delete_prefix(CORE.table("conversations"), "t1")
+        # reads of foreign tables are allowed
+        assert txn.get(CORE.table("conversations"), ("t1", "c1")) is None
+
+
+def test_scoped_view_shares_the_transaction(db):
+    with db.write_sync("core") as txn:
+        txn.put(CORE.table("conversations"), ("t1", "c1"), {"status": "active"})
+        hook_view = txn.scoped("feedback")
+        assert hook_view.get(CORE.table("conversations"), ("t1", "c1")) == {"status": "active"}
+        hook_view.put(OTHER.table("ratings"), ("t1", "c1", "m1"), {"rating": "up"})
+        with pytest.raises(NamespaceViolationError):
+            hook_view.put(CORE.table("conversations"), ("t1", "c2"), {})
+    with db.read() as view:
+        assert view.get(OTHER.table("ratings"), ("t1", "c1", "m1")) == {"rating": "up"}
+
+
+def test_delete_prefix_counts(db):
+    t = CORE.table("rows")
+    with db.write_sync("core") as txn:
+        for i in range(4):
+            txn.put(t, ("a", i), {})
+        txn.put(t, ("b", 0), {})
+    with db.write_sync("core") as txn:
+        assert txn.delete_prefix(t, "a") == 4
+    with db.read() as view:
+        assert view.prefix(t, "a") == []
+        assert len(view.prefix(t, "b")) == 1
+
+
+async def test_awrite_and_aread(db):
+    t = CORE.table("rows")
+    await db.awrite(lambda txn: txn.put(t, ("k",), {"v": 1}), "core")
+    assert await db.aread(lambda view: view.get(t, ("k",))) == {"v": 1}
+
+
+def test_second_process_open_fails(db, tmp_path):
+    with pytest.raises(DatabaseLockedError):
+        Database.open(tmp_path / "test.redb")
+
+
+# -- at-rest access control --------------------------------------------------------------------
+# With no database *server* in front of it, this one file's POSIX mode is the whole of its access
+# control: it holds every conversation, message, agent-memory payload and blob for the server.
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
+def test_a_new_database_file_and_its_directory_are_owner_only(tmp_path):
+    path = tmp_path / "state" / "ragbits.redb"
+    db = Database.open(path)
+    with db.write_sync("core") as txn:  # prove redb really adopted the pre-created empty file
+        txn.put(CORE.table("rows"), ("k",), {"v": 1})
+    with db.read() as view:
+        assert view.get(CORE.table("rows"), ("k",)) == {"v": 1}
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
+def test_an_already_readable_database_file_is_tightened_on_open(tmp_path, caplog):
+    path = tmp_path / "loose.redb"
+    Database.open(path)  # dropped: releases the file lock so it can be reopened below
+    os.chmod(path, 0o644)  # as a pre-permissions build (or a loose umask) would have left it
+    with caplog.at_level(logging.WARNING, logger="rb2.db"):
+        Database.open(path)
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert any("tightened" in r.message for r in caplog.records), "tightening must not be silent"
+
+
+# -- schema versioning -------------------------------------------------------------------------
+
+
+def test_apply_schemas_fresh_and_current(db):
+    schemas = {"core": Schema(version=1, tables=[TableSpec("conversations")])}
+    assert apply_schemas(db, schemas) == {"core": "initialized at v1"}
+    assert apply_schemas(db, schemas) == {"core": "current (v1)"}
+
+
+def test_apply_schemas_upgrade_runs_and_stamps(db):
+    apply_schemas(db, {"feedback": Schema(version=1, tables=[TableSpec("ratings")])})
+    t = OTHER.table("ratings")
+    with db.write_sync("feedback") as txn:
+        txn.put(t, ("t1", "c1", "m1"), {"rating": "up"})
+
+    def upgrade(view, from_version):
+        assert from_version == 1
+        for key, row in view.prefix(t):
+            row["schema"] = "v2"
+            view.put(t, key, row)
+
+    result = apply_schemas(db, {"feedback": Schema(version=2, tables=[TableSpec("ratings")], upgrade=upgrade)})
+    assert result == {"feedback": "upgraded v1 -> v2"}
+    with db.read() as view:
+        assert view.get(t, ("t1", "c1", "m1")) == {"rating": "up", "schema": "v2"}
+
+
+def test_apply_schemas_refuses_downgrade_and_missing_upgrade(db):
+    apply_schemas(db, {"core": Schema(version=3, tables=[])})
+    with pytest.raises(SchemaVersionError, match="newer"):
+        apply_schemas(db, {"core": Schema(version=2, tables=[])})
+    apply_schemas(db, {"auth": Schema(version=1, tables=[])})
+    with pytest.raises(SchemaVersionError, match="no upgrade path"):
+        apply_schemas(db, {"auth": Schema(version=2, tables=[])})

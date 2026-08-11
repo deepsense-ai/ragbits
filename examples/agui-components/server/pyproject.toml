@@ -1,0 +1,14 @@
+[project]
+name = "agui-demo-server"
+version = "0.1.0"
+description = "A standalone AG-UI demo server that drives the React frontend"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "ag-ui-protocol==0.1.19",
+    "fastapi>=0.110",
+    "uvicorn[standard]>=0.29",
+]
+
+[tool.uv]
+package = false

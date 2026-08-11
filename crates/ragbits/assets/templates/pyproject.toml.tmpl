@@ -1,0 +1,20 @@
+[project]
+name = "{{name}}"
+version = "0.1.0"
+description = "A ragbits agent"
+requires-python = ">=3.10"
+dependencies = [
+    "rb2",
+    "rb2-adapters-{{adapter_slug}}",
+]
+
+# The agent is a script directory, not an installable package.
+[tool.uv]
+package = false
+
+# Dev builds point at a ragbits checkout; swap for published versions once the packages release.
+[tool.uv.sources]
+ragbits = { path = "{{ragbits_repo}}/packages/ragbits", editable = true }
+rb2-auth = { path = "{{ragbits_repo}}/packages/rb2-auth", editable = true }
+rb2-annotations = { path = "{{ragbits_repo}}/packages/rb2-annotations", editable = true }
+rb2-adapters-{{adapter_slug}} = { path = "{{ragbits_repo}}/packages/ragbits-adapters-{{adapter_slug}}", editable = true }

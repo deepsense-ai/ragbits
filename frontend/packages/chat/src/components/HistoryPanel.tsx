@@ -1,0 +1,82 @@
+/**
+ * HistoryPanel — conversation history for the embedded variants.
+ *
+ * The same self-contained ConversationSidebar the full app renders in its aside, dressed as a
+ * widget-height panel that replaces the conversation area while browsing. Opening a conversation
+ * is asynchronous (the replay loads from the server): the panel closes only after the load
+ * succeeded — a slow load keeps it open (marked busy), a failed load keeps it open and shows the
+ * error, so a selection can never strand the user on the previous chat. Deleting keeps the panel
+ * open (clearing several chats in a row is the common case); starting a new chat closes it.
+ */
+import { useState } from 'react'
+import type { HistoryClient } from '@ragbits/agui'
+import { ConversationSidebar } from '@ragbits/agui-react'
+
+export function HistoryPanel({
+    client,
+    activeId,
+    refreshKey,
+    onOpen,
+    onNew,
+    onDeleted,
+    onRenamed,
+    onShare,
+    onDone,
+}: {
+    client: HistoryClient
+    activeId: string | null
+    refreshKey?: string
+    /** Loads the picked conversation; the panel closes only once this resolves. */
+    onOpen: (conversationId: string) => Promise<void> | void
+    onNew: () => void
+    onDeleted: (conversationId: string) => void
+    /** Enables the per-row rename action (opt-in, like in the sidebar). Renaming, like
+     *  deleting, keeps the panel open. */
+    onRenamed?: (conversationId: string, title: string) => void
+    /** Enables the per-row share action on owned conversations (opt-in). */
+    onShare?: (conversationId: string, title: string | null) => void
+    onDone: () => void
+}) {
+    const [opening, setOpening] = useState(false)
+    const [error, setError] = useState<string | null>(null)
+
+    const handleSelect = async (conversationId: string) => {
+        if (opening) return // one load at a time; a second tap must not race the first
+        setOpening(true)
+        setError(null)
+        try {
+            await onOpen(conversationId)
+            onDone()
+        } catch (err: unknown) {
+            setError(err instanceof Error ? err.message : String(err))
+        } finally {
+            setOpening(false)
+        }
+    }
+
+    return (
+        <div
+            className="agui-history-panel min-h-0 flex-1 overflow-y-auto px-4 py-4"
+            aria-busy={opening || undefined}
+        >
+            {error !== null && (
+                <p className="agui-sidebar-error">
+                    Could not open the conversation: {error}
+                </p>
+            )}
+            <ConversationSidebar
+                client={client}
+                activeId={activeId}
+                refreshKey={refreshKey}
+                onSelect={(id) => void handleSelect(id)}
+                onNew={() => {
+                    onNew()
+                    onDone()
+                }}
+                onDeleted={onDeleted}
+                onRenamed={onRenamed}
+                onShare={onShare}
+            />
+        </div>
+    )
+}

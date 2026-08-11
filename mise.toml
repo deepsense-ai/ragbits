@@ -1,0 +1,248 @@
+[env]
+_.python.venv = '.venv'
+_.file = { path = ".env", redact = true }
+_.path = ["{{config_root}}/bin", "{{config_root}}/target/release", "{{config_root}}/target/debug"]
+
+[tools]
+python = "3.13"
+node = "22"
+uv = "latest"
+
+[tasks.examples]
+description = "Pick an example to run"
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+options=(pydantic-travel openai-travel claude-travel agent-artifacts product-review newsletter-research classification classification-per-message agui-components embedded-chat)
+PS3="Run example: "
+select opt in "${options[@]}"; do
+  if [[ -n "${opt:-}" ]]; then
+    exec mise run "examples:$opt"
+  fi
+done
+"""
+
+[tasks.test]
+description = "Run the full Python integration suite (embedded database — no services needed)"
+run = "uv run pytest -q"
+
+[tasks."test:unit"]
+description = "Run fast unit/contract tests"
+run = "uv run pytest tests/test_core_isolation.py tests/test_annotations_optional.py tests/test_serve_extensions.py -q"
+
+[tasks."test:frontend"]
+description = "Typecheck, test, and build every frontend app"
+dir = "frontend"
+run = "npm run typecheck && npm test && npm run build"
+
+[tasks."test:launcher"]
+description = "Format-check, lint, and test the Rust launcher"
+run = "cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace"
+
+[tasks.check]
+description = "Run repository lint and formatting checks"
+run = "uv run ruff check . && uv run ruff format --check ."
+
+[tasks."test:core"]
+description = "Prove core stands alone: the SDK/adapter import-isolation guarantee"
+run = "uv run pytest tests/test_core_isolation.py tests/test_annotations_optional.py -q"
+
+[tasks."db:dev"]
+description = "Rebuild the rb2-db native extension into the venv after Rust changes"
+run = "uv sync --reinstall-package rb2-db"
+
+[tasks."ragbits:build"]
+description = "Build the ragbits launcher binary"
+run = "cargo build --release -p ragbits"
+
+[tasks."ragbits:dev"]
+description = "Run the launcher with repo-local config/state (RAGBITS_HOME=.ragbits)"
+run = "RAGBITS_HOME={{config_root}}/.ragbits cargo run -p ragbits --"
+
+[tasks."ragbits:demo"]
+description = "Register two example projects with the launcher and serve them (travel :8100, trip-concierge :8102, launcher :8000)"
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+export RAGBITS_HOME={{config_root}}/.ragbits
+cargo build -p ragbits
+./target/debug/ragbits list | grep -q '^travel ' || \
+  ./target/debug/ragbits add --name travel --path examples/pydantic_travel --port 8100
+# Two projects make the analytics project picker exercise the database boundary explicitly.
+./target/debug/ragbits list | grep -q '^trip-concierge ' || \
+  ./target/debug/ragbits add --name trip-concierge --path examples/trip_concierge --port 8102
+exec ./target/debug/ragbits up
+"""
+
+[tasks.docs]
+description = "Serve the docs site (landing, capabilities, design, decision guide)"
+run = "python -m http.server 8200 --directory docs"
+
+[tasks."langfuse:up"]
+description = "Start the self-hosted Langfuse stack (OTLP backend for rb2-otel); UI on :3000"
+# --env-file: the compose file lives under docker/, so compose would otherwise look for docker/.env
+# instead of the repo-root .env that holds LANGFUSE_* secrets.
+run = "docker compose --env-file .env -f docker/langfuse.compose.yml up -d"
+
+[tasks."langfuse:down"]
+description = "Stop the Langfuse stack (add -v manually to drop its volumes)"
+run = "docker compose --env-file .env -f docker/langfuse.compose.yml down"
+
+[tasks."analytics:seed"]
+description = "Write synthetic annotated conversations with spend into a scratch database"
+# A scratch file, not the server's: redb allows one process per database file, so seeding the live
+# one while a server holds it fails with DatabaseLockedError.
+run = """
+set -euo pipefail
+DB="${RAGBITS_DB_PATH:-/tmp/rb2-analytics.redb}"
+rm -f "$DB"
+uv run python -m rb2.analytics --db "$DB" seed \
+  --tenant "${RAGBITS_TENANT_ID:-demo-tenant}" \
+  --conversations "${CONVERSATIONS:-400}" --days "${DAYS:-45}" \
+  --agent "${ANALYTICS_SEED_AGENT:-classifier}"
+"""
+
+[tasks."analytics:dashboard"]
+description = "Seed conversations, build the dashboard, and serve it from the launcher on :8000"
+# The dashboard is a launcher-served page, not a chat plugin: it is an operator surface, and it reads
+# every registered agent through the launcher's own proxy.
+#
+# RAGBITS_DB_PATH is exported so the supervised project inherits it and opens the seeded file rather
+# than its own state dir. The analytics route itself is launcher-only and reads every tenant.
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+export RAGBITS_HOME="${RAGBITS_HOME:-{{config_root}}/.ragbits}"
+export RAGBITS_DB_PATH="${RAGBITS_DB_PATH:-/tmp/rb2-analytics.redb}"
+export RAGBITS_TENANT_ID="${RAGBITS_TENANT_ID:-demo-tenant}"
+export ANALYTICS_SEED_AGENT="${ANALYTICS_SEED_AGENT:-classifier}"
+export RAGBITS_AUTH_DISABLED=1
+mise run analytics:seed
+(cd frontend && npm install --no-audit --no-fund && npm run build --workspace=apps/analytics)
+cargo build -p ragbits
+./target/debug/ragbits list 2>/dev/null | grep -q '^classify ' || \
+  ./target/debug/ragbits add --name classify --path examples/classification --port 8110
+echo "dashboard: http://127.0.0.1:8000/ragbits/analytics/"
+exec ./target/debug/ragbits up
+"""
+
+[tasks."examples:pydantic-travel"]
+description = "Run the Pydantic AI travel agent: AG-UI server + chat frontend"
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+uv run examples/pydantic_travel/server.py &
+server_pid=$!
+trap 'kill "$server_pid" 2>/dev/null' EXIT
+cd frontend && npm run dev:chat
+"""
+
+[tasks."examples:openai-travel"]
+description = "Run the OpenAI Agents SDK travel agent: AG-UI server + chat frontend"
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+uv run examples/openai_travel/server.py &
+server_pid=$!
+trap 'kill "$server_pid" 2>/dev/null' EXIT
+cd frontend && npm run dev:chat
+"""
+
+[tasks."examples:claude-travel"]
+description = "Run the Claude Agent SDK travel agent: AG-UI server + chat frontend"
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+uv run examples/claude_travel/server.py &
+server_pid=$!
+trap 'kill "$server_pid" 2>/dev/null' EXIT
+cd frontend && npm run dev:chat
+"""
+
+[tasks."examples:newsletter-research"]
+description = "Run the newsletter research pipeline: AG-UI server + chat frontend"
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+uv run examples/newsletter_research/server.py &
+server_pid=$!
+trap 'kill "$server_pid" 2>/dev/null' EXIT
+cd frontend && npm run dev:chat
+"""
+
+[tasks."examples:agent-artifacts"]
+description = "Run the artifact-I/O agent: upload files in, download produced files out (AG-UI server + chat frontend)"
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+uv run examples/agent_artifacts/server.py &
+server_pid=$!
+trap 'kill "$server_pid" 2>/dev/null' EXIT
+cd frontend && npm run dev:chat
+"""
+
+[tasks."examples:product-review"]
+description = "Run the product-review aggregator: AG-UI server + chat frontend"
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+uv run examples/product_review/server.py &
+server_pid=$!
+trap 'kill "$server_pid" 2>/dev/null' EXIT
+cd frontend && npm run dev:chat
+"""
+
+[tasks."examples:classification"]
+description = "Run the intent classifier with write-time annotations: AG-UI server + chat frontend"
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+uv run examples/classification/server.py &
+server_pid=$!
+trap 'kill "$server_pid" 2>/dev/null' EXIT
+cd frontend && npm run dev:chat
+"""
+
+[tasks."examples:classification-per-message"]
+description = "Run the per-message intent classifier with write-time annotations: AG-UI server + chat frontend"
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+uv run examples/classification_per_message/server.py &
+server_pid=$!
+trap 'kill "$server_pid" 2>/dev/null' EXIT
+cd frontend && npm run dev:chat
+"""
+
+[tasks."examples:trip-concierge"]
+description = "Run the trip-concierge master example (every framework feature on one Pydantic AI agent): one server, API + built chat UI"
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+# One consolidated server: the built chat UI is served same-origin with the API
+# (app.set_frontend), so the OAuth2 session cookie and every fetch share one host.
+(cd frontend && npm install --no-audit --no-fund && npm run build --workspace=apps/chat)
+uv run examples/trip_concierge/server.py
+"""
+
+[tasks."examples:embedded-chat"]
+description = "Run the embedded-chat demo: AG-UI mock server + host app embedding the chat (sidebar + popup)"
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+(cd examples/agui-components/server && uv run uvicorn server:app --reload --port 8100) &
+server_pid=$!
+trap 'kill "$server_pid" 2>/dev/null' EXIT
+cd frontend && npm run dev:embed
+"""
+
+[tasks."examples:agui-components"]
+description = "Run the AG-UI components demo: FastAPI mock server + event-browser frontend"
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+(cd examples/agui-components/server && uv run uvicorn server:app --reload --port 8100) &
+server_pid=$!
+trap 'kill "$server_pid" 2>/dev/null' EXIT
+cd frontend && npm run dev:browser
+"""

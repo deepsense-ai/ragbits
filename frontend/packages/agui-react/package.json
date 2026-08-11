@@ -1,0 +1,23 @@
+{
+  "name": "@ragbits/agui-react",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Pure React components and hooks for rendering AG-UI event logs.",
+  "main": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./theme.css": "./src/theme.css",
+    "./base.css": "./src/styles/base.css",
+    "./themes/ragbits.css": "./src/styles/themes/ragbits.css"
+  },
+  "dependencies": {
+    "@ragbits/agui": "*",
+    "dompurify": "^3.4.11",
+    "marked": "^18.0.5"
+  },
+  "peerDependencies": {
+    "react": "^18.0.0 || ^19.0.0",
+    "react-dom": "^18.0.0 || ^19.0.0"
+  }
+}

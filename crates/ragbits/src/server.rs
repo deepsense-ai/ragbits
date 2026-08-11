@@ -1,0 +1,114 @@
+//! The launcher server: admin surface + reverse proxy, supervising registered agents.
+
+use std::sync::Arc;
+
+use anyhow::{Context, Result};
+use axum::routing::{any, get, post};
+use axum::Router;
+use tokio::sync::RwLock;
+use tracing::{info, warn};
+
+use crate::config::Config;
+use crate::proxy::{self, HttpClient};
+use crate::supervisor::Supervisor;
+use crate::{admin, analytics, brand};
+
+#[derive(Clone)]
+pub struct AppState {
+    /// The live registry: submissions through the admin API mutate it (and persist it), so it is
+    /// no longer a boot-time snapshot. Handlers take a short read lock and clone what they need.
+    pub config: Arc<RwLock<Config>>,
+    /// The port this server bound at boot — fixed for the process lifetime, so it lives outside
+    /// the lock.
+    pub server_port: u16,
+    pub supervisor: Arc<Supervisor>,
+    pub client: HttpClient,
+    /// When `up` started; the home page reports it as uptime.
+    pub started: std::time::Instant,
+}
+
+/// `ragbits up`: start autostart agents, serve admin + proxy, tear every child down on ctrl-c or
+/// SIGTERM. The foreground of `ragbits up` and the child of `ragbits up --daemon` are the same code
+/// path — the daemon variant only detaches the process (see `daemon`), it does not change what
+/// runs.
+pub async fn up(config: Config) -> Result<()> {
+    let client = proxy::http_client();
+    let supervisor = Supervisor::new(client.clone());
+    let server_port = config.server.port;
+    let autostart: Vec<(String, crate::config::AgentRecord)> = config
+        .agents
+        .iter()
+        .filter(|(_, record)| record.autostart)
+        .map(|(name, record)| (name.clone(), record.clone()))
+        .collect();
+    let state = AppState {
+        config: Arc::new(RwLock::new(config)),
+        server_port,
+        supervisor: supervisor.clone(),
+        client,
+        started: std::time::Instant::now(),
+    };
+
+    for (name, record) in &autostart {
+        match supervisor.start(name, record).await {
+            Ok(()) => {
+                if let Err(err) = supervisor.await_healthy(name, record).await {
+                    warn!(agent = %name, "not healthy: {err:#}");
+                } else {
+                    // The launcher route, not the upstream — a unix-socket agent has no port of
+                    // its own to browse to.
+                    info!(agent = %name, "chat at {}", crate::config::chat_url(name, record, server_port));
+                }
+            }
+            Err(err) => warn!(agent = %name, "failed to start: {err:#}"),
+        }
+    }
+
+    let router = Router::new()
+        // The launcher's own home page lives at the root; agents are one path segment deep, so
+        // the routes never collide. `/admin` stays as an alias for muscle memory.
+        .route("/", get(admin::dashboard))
+        .route("/health", get(|| async { "ok\n" }))
+        .route("/admin", get(|| async { axum::response::Redirect::permanent("/") }))
+        .route("/ragbits/api/agents", get(admin::list_agents).post(admin::submit_agent))
+        .route("/ragbits/api/overview", get(admin::overview))
+        .route("/ragbits/api/agents/{name}", get(admin::agent_details))
+        .route("/ragbits/api/agents/{name}/start", post(admin::start_agent))
+        .route("/ragbits/api/agents/{name}/stop", post(admin::stop_agent))
+        .route("/ragbits/api/agents/{name}/logs", get(admin::agent_logs))
+        // The analytics dashboard, under /ragbits/ so it can never shadow an agent name.
+        .merge(analytics::routes())
+        // Everything else is an agent route: /{agent} and /{agent}/{*rest}.
+        .route("/{agent}", any(proxy::proxy_to_agent))
+        .route("/{agent}/", any(proxy::proxy_to_agent))
+        .route("/{agent}/{*rest}", any(proxy::proxy_to_agent))
+        .with_state(state.clone());
+
+    let port = server_port;
+    // 127.0.0.1 only: the admin surface is unauthenticated by design (local dev tool). A
+    // non-local bind must grow auth first.
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await.with_context(|| {
+        format!("binding 127.0.0.1:{port} (is another {} running?)", brand::BRAND)
+    })?;
+    info!("{} serving on http://127.0.0.1:{port}", brand::BRAND_DISPLAY);
+
+    axum::serve(listener, router)
+        .with_graceful_shutdown(async {
+            // SIGTERM alongside ctrl-c: `ragbits down` (and any service manager) stops the daemon
+            // with SIGTERM, and that path must run the same agent teardown — a launcher exit that
+            // leaks agent process groups violates the cancellation rule.
+            let mut term =
+                tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+                    .expect("installing a SIGTERM handler");
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = term.recv() => {}
+            }
+            info!("shutting down — stopping agents");
+        })
+        .await?;
+    // After the listener winds down, tear every agent's process group down (cancellation rule:
+    // launcher exit never leaks agent processes).
+    supervisor.stop_all().await;
+    Ok(())
+}

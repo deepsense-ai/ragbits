@@ -1,0 +1,18 @@
+[project]
+name = "rb2-annotations"
+version = "0.1.0"
+description = "Host-agnostic write-time annotation contract for ragbits — imports as rb2.annotations"
+readme = "README.md"
+requires-python = ">=3.10"
+# Deliberately dependency-free: this is a pure contract (Annotator, TurnText, the label
+# validation/merge semantics, and the AnnotationStore seam) over the stdlib only. Persistence and
+# the classified text are injected by the host, so another host (e.g. internal-rag) installs this
+# package alone — without ragbits, its serving layer, or its embedded database.
+dependencies = []
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/rb2.annotations"]

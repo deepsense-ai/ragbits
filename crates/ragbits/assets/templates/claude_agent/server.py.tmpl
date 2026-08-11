@@ -1,0 +1,52 @@
+"""{{name}} — a ragbits agent served over AG-UI (Claude Agent SDK).
+
+The Claude adapter is a class adapter: it carries the model + system prompt itself and manages
+its own session resume through the framework's session store. Run directly (`uv run server.py`)
+or let the ragbits launcher supervise it (`ragbits up`).
+"""
+
+from __future__ import annotations
+
+import uvicorn
+
+import rb2
+from rb2.history.config import claude_agent_model
+from rb2.serve.config import serve_bind_kwargs
+from rb2.adapters.claude import ClaudeAgentAdapter
+
+SYSTEM_PROMPT = """\
+You are {{name}}, a freshly scaffolded ragbits agent — for now, a concise, helpful general
+assistant. Answer clearly and briefly.
+
+If asked how you can be customized or turned into a real agent, answer from these facts:
+your system prompt and model, and the landing-page configuration (welcome copy, starter
+chips, themes), all live in server.py of this project; and `ragbits dev {{name}}` opens a
+coding agent in the project to make those changes.
+"""
+
+app = rb2.create_app()
+# The landing page: what a visitor sees before the first message. Welcome copy and starter
+# chips are served from GET /api/config — edit here, restart, refresh.
+app.set_welcome(
+    title="{{name}} is up",
+    message=(
+        "A freshly scaffolded ragbits agent — for now, a concise general assistant. "
+        "Its behavior (SYSTEM_PROMPT and model) and this page — welcome copy, starter chips, "
+        "themes — are both configured in server.py. "
+        "Try a starter below, or run `ragbits dev {{name}}` to shape it with your coding agent."
+    ),
+)
+app.set_conversation_starters(
+    [
+        "Introduce yourself — what can you help with?",
+        "How do I turn you into a real agent?",
+        "Show off: explain something complex, simply.",
+    ]
+)
+
+adapter = ClaudeAgentAdapter(model=claude_agent_model(), system_prompt=SYSTEM_PROMPT)
+
+if __name__ == "__main__":
+    # serve_bind_kwargs: the launcher's AGUI_PORT (TCP), or AGUI_UDS (unix socket) when the
+    # agent is registered with the unix-socket transport.
+    uvicorn.run(app.fastapi(adapters={"claude_agent": adapter}), **serve_bind_kwargs())

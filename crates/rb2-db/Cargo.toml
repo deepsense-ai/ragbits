@@ -1,0 +1,20 @@
+[package]
+name = "rb2-db"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "ragbits_db_native"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+# Enabled by maturin (see pyproject.toml). Off by default so `cargo test` can link a plain
+# test binary against libpython instead of building an extension module.
+extension-module = ["pyo3/extension-module"]
+
+[dependencies]
+pyo3 = { version = "0.24", features = ["abi3-py310"] }
+redb = "2"
+
+[dev-dependencies]
+tempfile = "3"

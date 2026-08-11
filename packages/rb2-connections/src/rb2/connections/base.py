@@ -1,0 +1,136 @@
+"""The connections framework's entire extension surface: two small ``Protocol``s.
+
+A connection is a capability an app declares on the extension's catalog
+(``connections().add(connection_id, resolver=...)``). The router (``router.py``) and the
+per-turn tool builder (``tools.py`` — SDK-agnostic, shared by every adapter) never ask
+"what kind of connection is this" — they only ever call
+``CredentialResolver.resolve()`` and, if the resolver also implements ``Connectable``,
+``begin_authorize``/``handle_callback``. A new provider (Slack, ...) or an entirely new credential
+shape (a static API key, a service-account file, ...) is one new class implementing one or both
+protocols — never an edit to the router, the tool builder, or the grant
+store. Mirrors the existing ``AgentAdapter`` protocol (``rb2.serve.agents.base``) and the
+``_FRAMEWORK_MODULES`` registry (``rb2.serve.registration``): one seam, one implementation per
+kind, registered by the app author, not hardcoded in core.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
+
+if TYPE_CHECKING:
+    from .store import ConnectionGrantStore
+
+
+@dataclass
+class ConnectionGrant:
+    """One scope's stored credential for one connection — ``credential_data`` is opaque to
+    everything except the resolver that wrote it (see ``store.py``)."""
+
+    scope_key: str
+    connection_id: str
+    credential_data: dict[str, Any]
+    expires_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+
+    @property
+    def is_expired(self) -> bool:
+        """Whether this grant's credential is at/past its expiry and must be refreshed before use.
+        A ``None`` ``expires_at`` (a resolver kind with no expiry concept) is never expired."""
+        return self.expires_at is not None and datetime.now(timezone.utc) >= self.expires_at
+
+
+@runtime_checkable
+class CredentialResolver(Protocol):
+    """Turns a stored grant (or its absence) into a usable credential string.
+
+    Implementations own the shape of ``credential_data`` and ``scope_key`` entirely — the router and
+    the tool builder never inspect either, they just pass them through.
+    """
+
+    def scope_key_for(self, *, user_id: str, tenant_id: str) -> str:
+        """Which identity a grant belongs to for this resolver — ``user_id`` for a per-user
+        resolver (e.g. Google Calendar: my calendar, my grant), ``tenant_id`` for a per-workspace one
+        (e.g. a Slack bot token shared by everyone on that tenant). Resolvers with no real per-scope
+        grant (a static key) can return either; it's never looked at."""
+        ...
+
+    async def resolve(
+        self,
+        grant: ConnectionGrant | None,
+        *,
+        store: ConnectionGrantStore,
+        scope_key: str,
+        connection_id: str,
+    ) -> str | None:
+        """A ready-to-use credential string, refreshing and persisting via ``store`` first if the
+        grant needs it. ``None`` means not connected / not usable right now (revoked, expired with no
+        refresh token, a static key that isn't configured) — callers must degrade gracefully, never
+        raise."""
+        ...
+
+
+@runtime_checkable
+class Connectable(Protocol):
+    """Resolvers that need a user-facing consent round trip implement this too.
+
+    ``isinstance(resolver, Connectable)`` is how the router decides whether an authorize/callback
+    route — and a "Connect" button in the widget — exists for this connection at all. A resolver with
+    no interactive step (a static API key) simply doesn't implement it.
+    """
+
+    async def begin_authorize(
+        self,
+        *,
+        scope_key: str,
+        connection_id: str,
+        store: ConnectionGrantStore,
+    ) -> tuple[str, str]:
+        """Return ``(authorize_url, csrf_state)``. ``store`` is handed in so a resolver can look at
+        any existing grant (e.g. to decide whether to force a fresh consent screen); persisting the
+        CSRF state row itself (state/scope_key/connection_id/return_to) is the router's job — this
+        method never sees ``return_to``, it has no bearing on the provider's URL."""
+        ...
+
+    async def handle_callback(
+        self,
+        *,
+        code: str | None,
+        error: str | None,
+        scope_key: str,
+        connection_id: str,
+        store: ConnectionGrantStore,
+    ) -> bool:
+        """Exchange the code and persist the resulting grant via ``store`` itself — the
+        ``credential_data`` shape is this resolver's own business. Returns whether it succeeded."""
+        ...
+
+
+@runtime_checkable
+class Validatable(Protocol):
+    """Resolvers that can detect their own misconfiguration (e.g. a missing client secret)
+    implement this too, so ``RagbitsApp.fastapi()`` can fail at server boot instead of at the first
+    user click. Optional — a resolver with nothing meaningful to check at boot time (e.g.
+    ``StaticApiKeyResolver``, whose env var may legitimately be set *after* the server starts)
+    simply doesn't implement it."""
+
+    def validate(self) -> None:
+        """Raise if this resolver is misconfigured. Called once, at build time."""
+        ...
+
+
+@dataclass(frozen=True)
+class ConnectionSpec:
+    """A connection an app declares via the catalog's ``add(...)``.
+
+    ``id`` is the stable key used in URLs and grant rows (e.g. ``"google-calendar"``); ``resolver``
+    is what actually knows how to get (and, if applicable, obtain) a credential for it — see
+    ``CredentialResolver``/``Connectable`` above.
+    """
+
+    id: str
+    display_name: str
+    resolver: CredentialResolver
+    description: str | None = field(default=None)

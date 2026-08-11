@@ -1,0 +1,62 @@
+"""The ``/api/feedback`` routes, moved verbatim from the core server when feedback became an
+extension. Identity comes from the ``Principal`` dependency; the database is the app's one
+embedded :class:`rb2.db.Database` (``app.state.db``)."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from rb2.auth.config import auth_disabled
+from rb2.auth.dependency import get_principal
+from rb2.auth.types import Principal
+
+from . import FeedbackRequest
+from .store import FeedbackStore
+
+router = APIRouter()
+
+
+@router.post("/api/feedback")
+async def api_feedback(body: FeedbackRequest, request: Request, principal: Principal = Depends(get_principal)) -> dict:
+    """Record the user's thumbs up/down on one assistant message (idempotent — re-voting
+    overwrites). Sending ``category``/``comment`` writes them (a null clears); omitting them rates
+    the message and leaves any note the user already wrote alone — see ``FeedbackRequest``.
+
+    404 when the conversation isn't this tenant's, or isn't this caller's — and only then."""
+    recorded = await FeedbackStore(request.app.state.db).aupsert_feedback(
+        principal.tenant_key,
+        body.conversation_id,
+        body.message_id,
+        user_id=principal.user_id,
+        rating=body.rating,
+        category=body.category,
+        comment=body.comment,
+        apply_detail=body.detail_provided,
+        allow_null_owner=auth_disabled(),
+    )
+    if not recorded:
+        raise HTTPException(status_code=404, detail="unknown conversation")
+    return {"status": "ok"}
+
+
+@router.delete("/api/feedback", status_code=204)
+async def api_clear_feedback(
+    conversation_id: str,
+    message_id: str,
+    request: Request,
+    principal: Principal = Depends(get_principal),
+) -> None:
+    """Un-vote. The ids ride in the QUERY STRING, not the path: a conversation id is whatever the
+    client sent as ``threadId`` and may legally contain a ``/``, which no path segment will match —
+    a rating you can set but never clear is worse than a slightly longer URL.
+
+    Idempotent by design: clearing a rating that was never there — or isn't this caller's
+    conversation — is a 204, not a 404 or 403; the caller's intent (``no rating on this message``)
+    is satisfied either way, and a non-owner's request must not even reveal whether a rating
+    exists."""
+    await FeedbackStore(request.app.state.db).adelete_feedback(
+        principal.tenant_key,
+        conversation_id,
+        message_id,
+        principal.user_id,
+        allow_null_owner=auth_disabled(),
+    )

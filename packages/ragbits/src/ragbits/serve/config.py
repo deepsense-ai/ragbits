@@ -1,0 +1,132 @@
+"""Serve-layer configuration. DSN/tenant/model resolution is reused from ``history.config``."""
+
+from __future__ import annotations
+
+import logging
+import os
+from pathlib import Path
+
+from rb2.history.config import load_env
+
+logger = logging.getLogger("serve")
+
+# Hard cap on a POST /agui request body. Sized for the attachment budget it must admit:
+# MAX_TOTAL_ATTACHMENT_BYTES (25 MB) rides the body as base64 (~4/3×) plus JSON framing.
+DEFAULT_MAX_REQUEST_BYTES = 40 * 1024 * 1024
+
+# How long a share addressed to an email with no account yet waits to be claimed. Bounded because an
+# address that never signs in — a typo, or someone outside the Workspace — would otherwise leave a row
+# and a "waiting for first sign-in" entry in the owner's panel forever. Longer than the 7 days the
+# email-bound invite *links* this replaces used: a pending share is not a credential in flight, it is
+# an intention waiting on someone else's first login.
+DEFAULT_PENDING_SHARE_TTL_DAYS = 30
+
+
+def _int_env(name: str, default: int, *, minimum: int) -> int:
+    """An integer env override, or ``default`` — with a WARNING when the value is malformed or below
+    ``minimum``, so an operator's typo doesn't silently configure something else entirely."""
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    try:
+        value = int(raw)
+        if value < minimum:
+            raise ValueError
+        return value
+    except ValueError:
+        logger.warning("ignoring malformed %s=%r (need an integer >= %d); using %d", name, raw, minimum, default)
+        return default
+
+
+def max_request_bytes() -> int:
+    """The largest POST /agui body the server will read (``RAGBITS_MAX_REQUEST_BYTES``)."""
+    load_env()
+    return _int_env("RAGBITS_MAX_REQUEST_BYTES", DEFAULT_MAX_REQUEST_BYTES, minimum=1)
+
+
+def pending_share_ttl_days() -> int:
+    """Days a pending share waits for its address to sign in (``RAGBITS_PENDING_SHARE_TTL_DAYS``)."""
+    load_env()
+    return _int_env("RAGBITS_PENDING_SHARE_TTL_DAYS", DEFAULT_PENDING_SHARE_TTL_DAYS, minimum=1)
+
+
+def default_agent() -> str:
+    """Which agent adapter handles a run when the request doesn't pick one (``forwardedProps.agent``).
+
+    ``AGUI_AGENT`` wins; otherwise the first ``init_agent`` registration; otherwise the demo default.
+    """
+    load_env()
+    configured = os.getenv("AGUI_AGENT")
+    if configured:
+        return configured
+    from .registration import registered_agents
+
+    registered = registered_agents()
+    if registered:
+        return next(iter(registered))
+    return "pydantic_ai"
+
+
+def default_frontend_dir() -> Path | None:
+    """A built chat UI handed down by the environment (``RAGBITS_FRONTEND_DIST``, set by the
+    launcher when it starts an agent). Used only when the app never called ``set_frontend``.
+    A path with no ``index.html`` is ignored with a WARNING rather than failing boot — the
+    variable is injected, not written by the app author, so a stale build must not take the
+    API surface down with it."""
+    load_env()
+    raw = os.getenv("RAGBITS_FRONTEND_DIST")
+    if not raw:
+        return None
+    dist = Path(raw)
+    if not (dist / "index.html").is_file():
+        logger.warning("ignoring RAGBITS_FRONTEND_DIST=%r — no index.html there (unbuilt frontend?)", raw)
+        return None
+    return dist
+
+
+def serve_host() -> str:
+    load_env()
+    return os.getenv("AGUI_HOST", "127.0.0.1")
+
+
+def serve_port() -> int:
+    load_env()
+    return int(os.getenv("AGUI_PORT", "8100"))
+
+
+def serve_uds() -> str | None:
+    """Unix socket path to bind instead of a TCP port (``AGUI_UDS``, set by the launcher for
+    agents registered with the unix-socket transport). ``None`` means bind host/port."""
+    load_env()
+    return os.getenv("AGUI_UDS") or None
+
+
+def serve_bind_kwargs(host: str | None = None, port: int | None = None, uds: str | None = None) -> dict[str, str | int]:
+    """The uvicorn bind arguments for this environment: ``{"uds": ...}`` when a unix socket is
+    requested (explicitly or via ``AGUI_UDS``), else ``{"host": ..., "port": ...}``. Explicit
+    arguments win over the environment; an explicit socket wins over host/port."""
+    if uds or (host is None and port is None and serve_uds()):
+        return {"uds": uds or serve_uds()}  # type: ignore[dict-item]
+    return {"host": host or serve_host(), "port": port or serve_port()}
+
+
+def allowed_origins() -> list[str]:
+    """CORS origins allowed to send credentials (cookies) to this server.
+
+    Comma-separated; wildcard (``*``) is rejected by browsers together with ``allow_credentials=True``,
+    so this must be an explicit list once auth is live — the default covers every dev server this
+    repo ships (the chat app on :5173 and the embed demo on :5175), so the demos work against a
+    real server out of the box. A rejected preflight is invisible to the page (the widget simply
+    never gets an answer), which is why the default errs on inclusive.
+    """
+    load_env()
+    raw = os.getenv("AGUI_ALLOWED_ORIGINS", "http://localhost:5173,http://localhost:5175")
+    return [origin.strip() for origin in raw.split(",") if origin.strip()]
+
+
+def cors_origins_defaulted() -> bool:
+    """Whether the CORS allowlist is the built-in localhost dev default (``AGUI_ALLOWED_ORIGINS``
+    unset). A production deployment that leaves it unset credential-allows dev origins — the caller
+    warns loudly, mirroring the ``BASE_URL``/``RAGBITS_AUTH_DISABLED`` warnings."""
+    load_env()
+    return os.getenv("AGUI_ALLOWED_ORIGINS") is None

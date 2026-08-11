@@ -1,0 +1,13 @@
+export {
+    ChatWidget,
+    type ChatWidgetProps,
+    type ChatWidgetVariant,
+} from './ChatWidget'
+export { ChatPopup, type ChatPopupProps } from './ChatPopup'
+export {
+    registerChatPlugin,
+    type ChatPlugin,
+    type ChatPluginUiContext,
+    type FeedbackContribution,
+    type OpenedConversation,
+} from './plugins'

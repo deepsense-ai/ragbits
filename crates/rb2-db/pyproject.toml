@@ -1,0 +1,15 @@
+[project]
+name = "rb2-db"
+version = "0.1.0"
+description = "Embedded storage for ragbits agent servers: a redb file with module-namespaced tables"
+requires-python = ">=3.10"
+dependencies = ["msgpack>=1"]
+
+[build-system]
+requires = ["maturin>=1.7,<2"]
+build-backend = "maturin"
+
+[tool.maturin]
+module-name = "rb2.db._native"
+python-source = "python"
+features = ["extension-module"]

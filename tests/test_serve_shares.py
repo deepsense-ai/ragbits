@@ -1,0 +1,1328 @@
+"""Conversation sharing (@nb/task/0013, reshaped by @nb/adr/0022): the ``ConversationShareStore``
+grant/link/pending logic and the ``/api/conversations/{id}/…`` + ``/api/share-links/{token}`` routes.
+
+Runs against the shared embedded database (``db_conn`` fixture). Three layers of test:
+
+* **Store level** — the access algebra itself: how owner, per-person grant and org link combine into
+  one permission, and the pending-share claim.
+* **HTTP with embed tokens** — routing, ownership 404s, the auth-disabled 503, and the end-to-end
+  "recipient can read (and reply in) a shared conversation, and stops when revoked" behaviour, driven
+  with real embed-token auth like ``test_serve_connections.py`` (sharing is 503'd under
+  ``RAGBITS_AUTH_DISABLED``, so the dev-principal shortcut ``test_serve_api.py`` uses is unavailable).
+* **HTTP with an email-bearing principal** — embed tokens deliberately carry no email, so the
+  claim-on-sign-in flow is driven through a ``get_principal`` dependency override, which is the only
+  way to present a *verified* address to the routes.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import timedelta
+
+import pytest
+from ag_ui.core import (
+    RunFinishedEvent,
+    RunStartedEvent,
+    TextMessageContentEvent,
+    TextMessageEndEvent,
+    TextMessageStartEvent,
+)
+from fastapi.testclient import TestClient
+from rb2.history import aggregate
+from rb2.history.blobs import RedbBlobStore, record_blob_refs
+from rb2.history.tables import (
+    AGUI_EVENTS,
+    CONVERSATION_SHARES,
+    CONVERSATIONS,
+    LLM_CALLS,
+    PENDING_SHARES,
+    SHARE_LINK_LIVE,
+    SHARE_LINKS,
+    SHARE_LINKS_BY_CONV,
+    TURNS,
+    now_utc,
+)
+from rb2.serve.app import build_fastapi_app
+from rb2.serve.store import AguiStore, ConversationShareStore, Permission
+from rb2.auth import Principal
+from rb2.auth.dependency import get_principal
+from rb2.connections import connections
+from rb2.auth.session_store import AuthSessionStore
+from rb2.auth.tables import USERS, USERS_BY_EMAIL
+
+_EMBED_SECRET = "test-shares-secret"
+
+
+# --- store-level fixtures/helpers ----------------------------------------------------------------
+
+
+def _make_conv(db_conn, tenant: str, conversation_id: str, owner: str | None) -> None:
+    # Identity is set on first insert only (the old ON CONFLICT DO NOTHING); each test's tenant is
+    # fresh, so this is always the first insert.
+    AguiStore(db_conn, sdk="stub").ensure_conversation(tenant, conversation_id, user_id=owner)
+
+
+def _perm(store, tenant, conversation_id, user, *, owner=False) -> Permission:
+    return store.effective_permission(tenant, conversation_id, user, is_owner=owner)
+
+
+def _live_link_count(db_conn, tenant: str, conversation_id: str) -> int:
+    """Live (unrevoked) org-link rows for a conversation — replaces the old
+    ``WHERE revoked_at IS NULL`` count over ``conversation_share_links``."""
+    with db_conn.read() as view:
+        count = 0
+        for key, _ in view.prefix(SHARE_LINKS_BY_CONV, tenant, conversation_id):
+            row = view.get(SHARE_LINKS, (key[2],))
+            if row is not None and row.get("revoked_at") is None:
+                count += 1
+        return count
+
+
+def _expire_pending_shares(db_conn, tenant: str) -> None:
+    """Age every pending share of the tenant past its TTL (the old ``UPDATE … SET expires_at``)."""
+    with db_conn.write_sync("core") as txn:
+        for key, row in txn.prefix(PENDING_SHARES, tenant):
+            row["expires_at"] = now_utc() - timedelta(days=1)
+            txn.put(PENDING_SHARES, key, row)
+
+
+# --- the access algebra: owner OR grant OR org link, highest wins --------------------------------
+
+
+def test_effective_permission_combines_the_three_sources(db_conn, tenant):
+    """The one decision every read and write path defers to. An owner always writes; a grantee gets
+    exactly what they were given; a live org link gives its permission to everyone in the tenant;
+    someone with none of the three gets nothing."""
+    store = ConversationShareStore(db_conn)
+    _make_conv(db_conn, tenant, "c1", owner="alice")
+
+    assert _perm(store, tenant, "c1", "alice", owner=True) is Permission.WRITE
+    assert _perm(store, tenant, "c1", "stranger") is Permission.NONE
+
+    store.create_share(tenant, "c1", "bob", granted_by="alice", permission=Permission.READ)
+    assert _perm(store, tenant, "c1", "bob") is Permission.READ
+
+    store.create_share(tenant, "c1", "carol", granted_by="alice", permission=Permission.WRITE)
+    assert _perm(store, tenant, "c1", "carol") is Permission.WRITE
+
+    # The org link reaches everyone in the tenant, including someone with no grant of their own.
+    store.upsert_org_link(tenant, "c1", created_by="alice", permission=Permission.READ)
+    assert _perm(store, tenant, "c1", "stranger") is Permission.READ
+
+
+def test_effective_permission_takes_the_highest_of_several_sources(db_conn, tenant):
+    """Someone can hold a read grant *and* be covered by a write link. Reaching a conversation two
+    ways must not be worse than reaching it one way."""
+    store = ConversationShareStore(db_conn)
+    _make_conv(db_conn, tenant, "c1", owner="alice")
+    store.create_share(tenant, "c1", "bob", granted_by="alice", permission=Permission.READ)
+    store.upsert_org_link(tenant, "c1", created_by="alice", permission=Permission.WRITE)
+    assert _perm(store, tenant, "c1", "bob") is Permission.WRITE
+
+    # …and the reverse pairing resolves the same way.
+    _make_conv(db_conn, tenant, "c2", owner="alice")
+    store.create_share(tenant, "c2", "bob", granted_by="alice", permission=Permission.WRITE)
+    store.upsert_org_link(tenant, "c2", created_by="alice", permission=Permission.READ)
+    assert _perm(store, tenant, "c2", "bob") is Permission.WRITE
+
+
+def test_an_org_link_does_not_reach_another_tenant(db_conn, tenant, tenant2):
+    """The link's audience *is* its tenant — there is no separate audience check to forget, but that
+    also means the tenant scoping had better be in the lookup."""
+    store = ConversationShareStore(db_conn)
+    _make_conv(db_conn, tenant, "c1", owner="alice")
+    store.upsert_org_link(tenant, "c1", created_by="alice", permission=Permission.WRITE)
+
+    assert _perm(store, tenant2, "c1", "outsider") is Permission.NONE
+    assert store.resolve_link(store.get_org_link(tenant, "c1", "alice")["token"], tenant2) is None
+
+
+def test_an_unrecognised_stored_permission_degrades_to_read(db_conn, tenant):
+    """The stored permission is an open set with no constraint, so a value from a future (or buggy)
+    writer must never read as WRITE."""
+    store = ConversationShareStore(db_conn)
+    _make_conv(db_conn, tenant, "c1", owner="alice")
+    store.create_share(tenant, "c1", "bob", granted_by="alice", permission=Permission.WRITE)
+    with db_conn.write_sync("core") as txn:
+        row = txn.get(CONVERSATION_SHARES, (tenant, "c1", "bob"))
+        row["permission"] = "superuser"
+        txn.put(CONVERSATION_SHARES, (tenant, "c1", "bob"), row)
+    assert _perm(store, tenant, "c1", "bob") is Permission.READ
+
+
+# --- ConversationShareStore: grants --------------------------------------------------------------
+
+
+def test_create_share_is_owner_only_and_idempotent(db_conn, tenant):
+    store = ConversationShareStore(db_conn)
+    _make_conv(db_conn, tenant, "c1", owner="alice")
+
+    # A non-owner cannot grant — the owned-conversation check yields False (route 404s).
+    assert store.create_share(tenant, "c1", "carol", granted_by="mallory") is False
+    assert _perm(store, tenant, "c1", "carol") is Permission.NONE
+
+    # The owner can, and re-granting is a clean no-op success.
+    assert store.create_share(tenant, "c1", "bob", granted_by="alice") is True
+    assert store.create_share(tenant, "c1", "bob", granted_by="alice") is True
+    assert _perm(store, tenant, "c1", "bob") is Permission.READ
+
+
+def test_reinviting_someone_upgrades_their_permission_without_re_badging(db_conn, tenant):
+    """ "Invite them again as an editor" is how a permission is raised, and it must not reset the
+    seen stamp — a permission change is not a new share to notify about."""
+    store = ConversationShareStore(db_conn)
+    _make_conv(db_conn, tenant, "c1", owner="alice")
+    store.create_share(tenant, "c1", "bob", granted_by="alice", permission=Permission.READ)
+    store.mark_share_seen(tenant, "c1", "bob")
+
+    store.create_share(tenant, "c1", "bob", granted_by="alice", permission=Permission.WRITE)
+    assert _perm(store, tenant, "c1", "bob") is Permission.WRITE
+    assert store.list_shared_with(tenant, "bob")[0]["seen_at"] is not None
+
+
+def test_update_share_permission_is_owner_scoped_and_never_creates_a_grant(db_conn, tenant):
+    store = ConversationShareStore(db_conn)
+    _make_conv(db_conn, tenant, "c1", owner="alice")
+    store.create_share(tenant, "c1", "bob", granted_by="alice", permission=Permission.READ)
+
+    assert store.update_share_permission(tenant, "c1", "bob", "mallory", Permission.WRITE) is False
+    assert _perm(store, tenant, "c1", "bob") is Permission.READ
+
+    assert store.update_share_permission(tenant, "c1", "bob", "alice", Permission.WRITE) is True
+    assert _perm(store, tenant, "c1", "bob") is Permission.WRITE
+
+    # Nobody was invited, so there is nothing to re-permission — this must not become a back door
+    # that grants access without going through create_share's ownership check.
+    assert store.update_share_permission(tenant, "c1", "never-invited", "alice", Permission.WRITE) is False
+    assert _perm(store, tenant, "c1", "never-invited") is Permission.NONE
+
+
+def test_delete_share_is_owner_scoped(db_conn, tenant):
+    store = ConversationShareStore(db_conn)
+    _make_conv(db_conn, tenant, "c1", owner="alice")
+    store.create_share(tenant, "c1", "bob", granted_by="alice")
+
+    # Someone who isn't the granter revokes nothing.
+    assert store.delete_share(tenant, "c1", "bob", owner_user_id="mallory") is False
+    assert _perm(store, tenant, "c1", "bob") is Permission.READ
+
+    assert store.delete_share(tenant, "c1", "bob", owner_user_id="alice") is True
+    assert _perm(store, tenant, "c1", "bob") is Permission.NONE
+
+
+def test_mark_share_seen_records_first_contact_only(db_conn, tenant):
+    store = ConversationShareStore(db_conn)
+    _make_conv(db_conn, tenant, "c1", owner="alice")
+    store.create_share(tenant, "c1", "bob", granted_by="alice")
+    assert store.list_shared_with(tenant, "bob")[0]["seen_at"] is None
+
+    store.mark_share_seen(tenant, "c1", "bob")
+    first = store.list_shared_with(tenant, "bob")[0]["seen_at"]
+    assert first is not None
+
+    store.mark_share_seen(tenant, "c1", "bob")
+    assert store.list_shared_with(tenant, "bob")[0]["seen_at"] == first  # not re-stamped
+
+    # A no-op for someone with no grant row — nothing was addressed to them to mark.
+    store.mark_share_seen(tenant, "c1", "nobody")
+
+
+def test_list_shares_is_owner_scoped(db_conn, tenant):
+    store = ConversationShareStore(db_conn)
+    _make_conv(db_conn, tenant, "c1", owner="alice")
+    store.create_share(tenant, "c1", "bob", granted_by="alice")
+
+    assert [g["grantee_user_id"] for g in store.list_shares(tenant, "c1", owner_user_id="alice")] == ["bob"]
+    # A non-owner sees nothing (can't distinguish "not yours" from "yours but empty" — the route
+    # 404s a non-owner before calling this).
+    assert store.list_shares(tenant, "c1", owner_user_id="mallory") == []
+
+
+# --- "shared with you": the union of grants and org links ---------------------------------------
+
+
+def test_list_shared_with_lists_personal_grants_not_org_links(db_conn, tenant):
+    """The sidebar is the list of conversations someone handed *to me*. An org link is reachable by
+    anyone in the tenant holding the URL, so listing it here would push every link-shared
+    conversation at every member of the organization unasked — which is not what the share modal
+    promises ("anyone in your organization *with the link*"), and under embed tokens the tenant is
+    whatever the host chose. The link still resolves for anyone who has it; see @nb/adr/0022."""
+    store = ConversationShareStore(db_conn)
+    _make_conv(db_conn, tenant, "granted", owner="alice")
+    _make_conv(db_conn, tenant, "linked", owner="alice")
+    _make_conv(db_conn, tenant, "private", owner="alice")
+    _make_conv(db_conn, tenant, "bobs-own", owner="bob")
+    store.create_share(tenant, "granted", "bob", granted_by="alice")
+    store.upsert_org_link(tenant, "linked", created_by="alice", permission=Permission.WRITE)
+
+    rows = {r["conversation_id"]: r for r in store.list_shared_with(tenant, "bob")}
+    # Alice's unshared conversation stays invisible, bob's own is not "shared with" him, and the
+    # link-only conversation is reachable by URL without being advertised in his sidebar.
+    assert set(rows) == {"granted"}
+    assert rows["granted"]["permission"] == "read" and rows["granted"]["via_grant"] is True
+    assert rows["granted"]["shared_by"] == "alice"
+
+    # The link is still a live grant — it is only the discoverability that is withheld.
+    assert store.effective_permission(tenant, "linked", "bob", is_owner=False).can_write
+
+
+def test_list_shared_with_collapses_a_double_reach_to_one_row(db_conn, tenant):
+    """A grant plus a link on the same conversation is one sidebar row, at the higher permission —
+    and still badgeable, because the personal grant is what the badge is about."""
+    store = ConversationShareStore(db_conn)
+    _make_conv(db_conn, tenant, "c1", owner="alice")
+    store.create_share(tenant, "c1", "bob", granted_by="alice", permission=Permission.READ)
+    store.upsert_org_link(tenant, "c1", created_by="alice", permission=Permission.WRITE)
+
+    rows = store.list_shared_with(tenant, "bob")
+    assert len(rows) == 1
+    assert rows[0]["permission"] == "write"
+    assert rows[0]["via_grant"] is True
+    assert rows[0]["seen_at"] is None
+
+    # Once opened, the link row's NULL must not resurrect the badge.
+    store.mark_share_seen(tenant, "c1", "bob")
+    assert store.list_shared_with(tenant, "bob")[0]["seen_at"] is not None
+
+
+# --- the org link: the row IS the grant ----------------------------------------------------------
+
+
+def test_concurrent_mints_cannot_leave_a_second_live_link(db_conn, tenant):
+    """The owner's panel renders one token, so a second live row would be an org-wide grant they can
+    neither see nor revoke. "At most one live link" is structural now — ``share_link_live`` is keyed
+    by the conversation and the database has ONE exclusive writer — so two racing mints (a
+    double-clicked "Create link", two open tabs) serialize: whichever lands second re-permissions the
+    first one's row instead of inserting a second."""
+    import threading
+
+    _make_conv(db_conn, tenant, "c1", owner="alice")
+    barrier, minted = threading.Barrier(2), []
+
+    def mint() -> None:
+        barrier.wait(timeout=10)
+        minted.append(ConversationShareStore(db_conn).upsert_org_link(tenant, "c1", "alice", Permission.READ))
+
+    threads = [threading.Thread(target=mint) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=20)
+
+    assert _live_link_count(db_conn, tenant, "c1") == 1
+    # Both callers were handed the surviving token, so neither is holding a URL that quietly works
+    # while being invisible to the owner.
+    assert {m["token"] for m in minted} == {
+        ConversationShareStore(db_conn).get_org_link(tenant, "c1", "alice")["token"]
+    }
+
+
+def test_org_link_is_owner_only_and_single(db_conn, tenant):
+    store = ConversationShareStore(db_conn)
+    _make_conv(db_conn, tenant, "c1", owner="alice")
+
+    assert store.upsert_org_link(tenant, "c1", created_by="mallory", permission=Permission.READ) is None
+
+    first = store.upsert_org_link(tenant, "c1", created_by="alice", permission=Permission.READ)
+    assert first is not None and first["permission"] is Permission.READ
+    assert _live_link_count(db_conn, tenant, "c1") == 1
+
+
+def test_re_permissioning_the_link_keeps_its_token(db_conn, tenant):
+    """The token is a URL people have already pasted somewhere. Switching read↔write must not
+    invalidate every copy of it — rotating is a separate, explicit revoke-then-create."""
+    store = ConversationShareStore(db_conn)
+    _make_conv(db_conn, tenant, "c1", owner="alice")
+
+    first = store.upsert_org_link(tenant, "c1", created_by="alice", permission=Permission.READ)
+    second = store.upsert_org_link(tenant, "c1", created_by="alice", permission=Permission.WRITE)
+    assert second["token"] == first["token"]
+    assert _perm(store, tenant, "c1", "anyone") is Permission.WRITE
+
+
+def test_revoking_the_link_withdraws_access_from_everyone_at_once(db_conn, tenant):
+    """The headline behaviour change from the redemption era: there are no per-redeemer grants left
+    behind, so one revoke is the whole story."""
+    store = ConversationShareStore(db_conn)
+    _make_conv(db_conn, tenant, "c1", owner="alice")
+    link = store.upsert_org_link(tenant, "c1", created_by="alice", permission=Permission.READ)
+    assert _perm(store, tenant, "c1", "bob") is Permission.READ
+    assert _perm(store, tenant, "c1", "carol") is Permission.READ
+
+    assert store.revoke_link(tenant, "c1", link["token"], owner_user_id="alice") is True
+    assert _perm(store, tenant, "c1", "bob") is Permission.NONE
+    assert _perm(store, tenant, "c1", "carol") is Permission.NONE
+    assert store.resolve_link(link["token"], tenant) is None
+
+
+def test_revoking_the_link_leaves_personal_grants_alone(db_conn, tenant):
+    store = ConversationShareStore(db_conn)
+    _make_conv(db_conn, tenant, "c1", owner="alice")
+    link = store.upsert_org_link(tenant, "c1", created_by="alice", permission=Permission.READ)
+    store.create_share(tenant, "c1", "bob", granted_by="alice", permission=Permission.WRITE)
+
+    store.revoke_link(tenant, "c1", link["token"], owner_user_id="alice")
+    assert _perm(store, tenant, "c1", "bob") is Permission.WRITE  # given per person, revoked per person
+    assert _perm(store, tenant, "c1", "carol") is Permission.NONE
+
+
+def test_revoke_link_is_owner_scoped(db_conn, tenant):
+    store = ConversationShareStore(db_conn)
+    _make_conv(db_conn, tenant, "c1", owner="alice")
+    link = store.upsert_org_link(tenant, "c1", created_by="alice", permission=Permission.READ)
+    assert store.revoke_link(tenant, "c1", link["token"], owner_user_id="mallory") is False
+    assert _perm(store, tenant, "c1", "bob") is Permission.READ
+
+
+# --- pending shares: an address with no account yet ----------------------------------------------
+
+
+def test_pending_share_is_claimed_on_the_addresss_first_sign_in(db_conn, tenant):
+    store = ConversationShareStore(db_conn)
+    _make_conv(db_conn, tenant, "c1", owner="alice")
+    assert store.upsert_pending_share(tenant, "c1", "New@Acme.com", "alice", Permission.WRITE) is True
+
+    # Nothing is granted while it is merely pending — the read path never consults the table.
+    assert _perm(store, tenant, "c1", "google_new") is Permission.NONE
+
+    assert store.claim_pending_shares(tenant, "google_new", "new@acme.com") == 1
+    assert _perm(store, tenant, "c1", "google_new") is Permission.WRITE
+    # Claimed rows are consumed, so a second sign-in is a no-op rather than a re-grant.
+    assert store.claim_pending_shares(tenant, "google_new", "new@acme.com") == 0
+    assert store.list_pending_shares(tenant, "c1", "alice") == []
+
+
+def test_pending_share_matching_is_case_insensitive_and_owner_scoped(db_conn, tenant):
+    store = ConversationShareStore(db_conn)
+    _make_conv(db_conn, tenant, "c1", owner="alice")
+    assert store.upsert_pending_share(tenant, "c1", "x@acme.com", "mallory", Permission.READ) is False
+
+    store.upsert_pending_share(tenant, "c1", "  MiXeD@Acme.COM ", "alice", Permission.READ)
+    assert [p["email"] for p in store.list_pending_shares(tenant, "c1", "alice")] == ["mixed@acme.com"]
+    assert store.claim_pending_shares(tenant, "google_m", "MIXED@ACME.com") == 1
+
+
+def test_reinviting_a_pending_address_updates_it_in_place(db_conn, tenant):
+    store = ConversationShareStore(db_conn)
+    _make_conv(db_conn, tenant, "c1", owner="alice")
+    store.upsert_pending_share(tenant, "c1", "new@acme.com", "alice", Permission.READ)
+    store.upsert_pending_share(tenant, "c1", "new@acme.com", "alice", Permission.WRITE)
+
+    pending = store.list_pending_shares(tenant, "c1", "alice")
+    assert len(pending) == 1 and pending[0]["permission"] == "write"
+
+
+def test_an_expired_pending_share_is_neither_claimable_nor_shown_as_waiting(db_conn, tenant):
+    """A pending share bounds its own wait (@nb/task/0055 review): the email-bound invite links it
+    replaced expired, and an address that never signs in would otherwise sit in the owner's panel as
+    "waiting for first sign-in" forever."""
+    store = ConversationShareStore(db_conn)
+    _make_conv(db_conn, tenant, "c1", owner="alice")
+    store.upsert_pending_share(tenant, "c1", "slow@acme.com", "alice", Permission.WRITE)
+    assert len(store.list_pending_shares(tenant, "c1", "alice")) == 1
+
+    _expire_pending_shares(db_conn, tenant)  # age it past its TTL
+
+    assert store.list_pending_shares(tenant, "c1", "alice") == []  # not shown as still waiting
+    assert store.claim_pending_shares(tenant, "google_slow", "slow@acme.com") == 0
+    assert _perm(store, tenant, "c1", "google_slow") is Permission.NONE
+    # The dead row is swept by the claim, so a stale address stops accumulating rows.
+    with db_conn.read() as view:
+        assert view.prefix(PENDING_SHARES, tenant) == []
+
+
+def test_re_inviting_a_pending_address_restarts_its_clock(db_conn, tenant):
+    store = ConversationShareStore(db_conn)
+    _make_conv(db_conn, tenant, "c1", owner="alice")
+    store.upsert_pending_share(tenant, "c1", "slow@acme.com", "alice", Permission.READ)
+    _expire_pending_shares(db_conn, tenant)
+    assert store.list_pending_shares(tenant, "c1", "alice") == []
+
+    store.upsert_pending_share(tenant, "c1", "slow@acme.com", "alice", Permission.WRITE)
+    pending = store.list_pending_shares(tenant, "c1", "alice")
+    assert len(pending) == 1 and pending[0]["permission"] == "write"
+    assert store.claim_pending_shares(tenant, "google_slow", "slow@acme.com") == 1
+
+
+def test_cancelling_a_pending_share_is_owner_scoped_and_idempotent(db_conn, tenant):
+    store = ConversationShareStore(db_conn)
+    _make_conv(db_conn, tenant, "c1", owner="alice")
+    store.upsert_pending_share(tenant, "c1", "new@acme.com", "alice", Permission.READ)
+
+    assert store.delete_pending_share(tenant, "c1", "new@acme.com", "mallory") is False
+    assert store.delete_pending_share(tenant, "c1", "NEW@acme.com", "alice") is True
+    assert store.delete_pending_share(tenant, "c1", "new@acme.com", "alice") is False
+    assert store.claim_pending_shares(tenant, "google_new", "new@acme.com") == 0
+
+
+def test_claiming_never_grants_on_an_erased_conversation_or_to_its_owner(db_conn, tenant):
+    """Erasure sweeps pending rows, but a row surviving a race must not resurrect as a grant on a
+    gravestone — nor make the owner a grantee of their own conversation."""
+    store = ConversationShareStore(db_conn)
+    _make_conv(db_conn, tenant, "dead", owner="alice")
+    _make_conv(db_conn, tenant, "mine", owner="google_new")
+    store.upsert_pending_share(tenant, "dead", "new@acme.com", "alice", Permission.READ)
+    store.upsert_pending_share(tenant, "mine", "new@acme.com", "google_new", Permission.READ)
+    with db_conn.write_sync("core") as txn:  # simulate the gravestone the race leaves behind
+        row = txn.get(CONVERSATIONS, (tenant, "dead"))
+        row["status"] = "deleted"
+        txn.put(CONVERSATIONS, (tenant, "dead"), row)
+
+    assert store.claim_pending_shares(tenant, "google_new", "new@acme.com") == 0
+    assert _perm(store, tenant, "dead", "google_new") is Permission.NONE
+    # Both pending rows are swept either way — neither will ever become claimable.
+    assert store.list_pending_shares(tenant, "mine", "google_new") == []
+
+
+def test_claiming_leaves_an_existing_grant_alone(db_conn, tenant):
+    """A pending row and a real grant can coexist if the address was invited before *and* after the
+    person signed in. The claim must not downgrade what they already hold."""
+    store = ConversationShareStore(db_conn)
+    _make_conv(db_conn, tenant, "c1", owner="alice")
+    store.create_share(tenant, "c1", "google_new", granted_by="alice", permission=Permission.WRITE)
+    store.upsert_pending_share(tenant, "c1", "new@acme.com", "alice", Permission.READ)
+
+    store.claim_pending_shares(tenant, "google_new", "new@acme.com")
+    assert _perm(store, tenant, "c1", "google_new") is Permission.WRITE
+
+
+def test_claiming_an_empty_or_blank_address_does_nothing(db_conn, tenant):
+    assert ConversationShareStore(db_conn).claim_pending_shares(tenant, "u", "   ") == 0
+
+
+# --- blobs ---------------------------------------------------------------------------------------
+
+
+def test_blob_is_shared_through_a_grant_or_an_org_link(db_conn, tenant):
+    store = ConversationShareStore(db_conn)
+    _make_conv(db_conn, tenant, "c1", owner="alice")
+    ref = RedbBlobStore(db_conn).put(b"artifact", "text/plain", tenant_id=tenant)
+    with db_conn.write_sync("core") as txn:  # the server's own materialization point: link=True
+        record_blob_refs(txn, tenant, "c1", [ref], link=True)
+
+    assert store.blob_is_shared_with(tenant, ref, "bob") is False
+    store.create_share(tenant, "c1", "bob", granted_by="alice")
+    assert store.blob_is_shared_with(tenant, ref, "bob") is True
+
+    # And someone with no grant reaches it once the org link is open, matching the transcript.
+    assert store.blob_is_shared_with(tenant, ref, "carol") is False
+    link = store.upsert_org_link(tenant, "c1", created_by="alice", permission=Permission.READ)
+    assert store.blob_is_shared_with(tenant, ref, "carol") is True
+    store.revoke_link(tenant, "c1", link["token"], owner_user_id="alice")
+    assert store.blob_is_shared_with(tenant, ref, "carol") is False
+
+
+# --- the per-conversation turn gate --------------------------------------------------------------
+
+
+def test_only_one_turn_at_a_time_may_run_in_a_conversation(tenant):
+    """With more than one possible author, two turns can race over the same agent memory. The gate is
+    non-blocking, so the second caller is refused rather than queued behind an arbitrarily long run.
+    (Replaces the Postgres advisory lock: one process owns the database file, so an in-process set
+    is the whole mechanism — released explicitly by the producer's ``finally``, never stranded.)"""
+    from rb2.serve.app import _ActiveTurns
+
+    turns = _ActiveTurns()
+    assert turns.try_acquire(tenant, "c1") is True
+    assert turns.try_acquire(tenant, "c1") is False
+    # A different conversation in the same tenant is unaffected — the gate is per conversation.
+    assert turns.try_acquire(tenant, "c2") is True
+
+    turns.release(tenant, "c1")
+    assert turns.try_acquire(tenant, "c1") is True
+    turns.release(tenant, "never-claimed")  # releasing an unclaimed key is a harmless no-op
+
+
+# --- HTTP fixtures -------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def stub_adapter():
+    class StubAdapter:
+        sdk = "stub"
+
+        def stream(self, ctx):
+            return self._gen(ctx)
+
+        async def _gen(self, ctx):
+            yield RunStartedEvent(thread_id=ctx.run_input.thread_id, run_id=ctx.run_input.run_id)
+            yield TextMessageStartEvent(message_id="m1", role="assistant")
+            yield TextMessageContentEvent(message_id="m1", delta="hi")
+            yield TextMessageEndEvent(message_id="m1")
+            ctx.new_memory = b"[]"
+            ctx.usage = {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}
+            ctx.provider, ctx.model = "stub", "stub-1"
+            yield RunFinishedEvent(thread_id=ctx.run_input.thread_id, run_id=ctx.run_input.run_id)
+
+    return StubAdapter()
+
+
+@pytest.fixture
+def share_client(db_conn, tenant, monkeypatch, stub_adapter):
+    """Real embed-token auth (sharing 503s under RAGBITS_AUTH_DISABLED). Every caller carries a bearer
+    minted by :func:`_bearer` naming its user and tenant."""
+    monkeypatch.setenv("EMBED_SIGNING_SECRET", _EMBED_SECRET)
+    monkeypatch.delenv("RAGBITS_AUTH_DISABLED", raising=False)
+    app = build_fastapi_app(adapters={"stub": stub_adapter}, db=db_conn)
+    with TestClient(app) as client:
+        yield client
+
+
+@pytest.fixture
+def email_client(db_conn, tenant, monkeypatch, stub_adapter):
+    """A client whose principal carries a *verified* email, which embed tokens deliberately never do.
+
+    Yields ``(client, as_user)``; call ``as_user(user_id, email=…, verified=…)`` to choose who the
+    next requests are. Overriding ``get_principal`` is the only way to reach the claim-on-sign-in
+    path from a route test — the dependency itself is covered by the auth package's own tests.
+    """
+    monkeypatch.delenv("RAGBITS_AUTH_DISABLED", raising=False)
+    app = build_fastapi_app(adapters={"stub": stub_adapter}, db=db_conn)
+    current: dict[str, Principal] = {}
+
+    def as_user(user_id: str, *, email: str | None = None, verified: bool = True) -> None:
+        current["p"] = Principal(user_id=user_id, tenant_key=tenant, email=email, email_verified=verified)
+
+    as_user("alice", email="alice@acme.com")
+    app.dependency_overrides[get_principal] = lambda: current["p"]
+    with TestClient(app) as client:
+        yield client, as_user
+
+
+def _bearer(user_id: str, tenant: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {mint_embed_token(user_id=user_id, tenant_key=tenant, secret=_EMBED_SECRET)}"}
+
+
+def _run(thread_id: str, text: str = "hello") -> dict:
+    return {
+        "threadId": thread_id,
+        "runId": "run-1",
+        "messages": [{"id": "u1", "role": "user", "content": text}],
+        "tools": [],
+        "context": [],
+        "state": None,
+        "forwardedProps": {"agent": "stub"},
+    }
+
+
+_SEEDED_USER_IDS: set[str] = set()
+
+
+def _seed_user(
+    db_conn, user_id: str, email: str, tenant: str, name: str | None = None, *, email_verified: bool = True
+) -> None:
+    """Insert a signed-in-user directory row so an invite-by-email can resolve it. Tracked for
+    teardown by the autouse fixture below — ``auth/users`` is not tenant-scoped, so the per-test
+    tenant isolation doesn't reach it. ``email_verified`` defaults True (the common signed-in case);
+    only a *verified* row is a resolvable invitee, so pass False to exercise the fallback."""
+    with db_conn.write_sync("auth") as txn:
+        # The store's own upsert body (index maintenance included) inside one test transaction.
+        AuthSessionStore._upsert_user_in(
+            txn, user_id, email, name or user_id, None, None, "google", tenant, email_verified
+        )
+    _SEEDED_USER_IDS.add(user_id)
+
+
+@pytest.fixture(autouse=True)
+def _cleanup_seeded_users(db_conn):
+    _SEEDED_USER_IDS.clear()
+    yield
+    with db_conn.write_sync("auth") as txn:
+        for uid in _SEEDED_USER_IDS:
+            row = txn.get(USERS, (uid,))
+            if row is not None:
+                txn.delete(USERS, (uid,))
+                if row.get("email"):
+                    txn.delete(USERS_BY_EMAIL, (row["email"].strip().lower(), uid))
+    _SEEDED_USER_IDS.clear()
+
+
+def _sse_types(text: str) -> list[str]:
+    return [
+        json.loads(line[len("data: ") :]).get("type", "") for line in text.splitlines() if line.startswith("data: ")
+    ]
+
+
+def _sse_events(text: str) -> list[dict]:
+    return [json.loads(line[len("data: ") :]) for line in text.splitlines() if line.startswith("data: ")]
+
+
+def _grant(db_conn, tenant, conversation_id="c1", grantee="bob", owner="alice", permission=Permission.READ):
+    ConversationShareStore(db_conn).create_share(
+        tenant, conversation_id, grantee, granted_by=owner, permission=permission
+    )
+
+
+def _events_count(db_conn, tenant, conversation_id="c1") -> int:
+    with db_conn.read() as view:
+        return len(view.prefix(AGUI_EVENTS, tenant, conversation_id))
+
+
+# --- HTTP: invites -------------------------------------------------------------------------------
+
+
+def test_sharing_is_503_under_auth_disabled(db_conn, tenant, monkeypatch, stub_adapter):
+    monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
+    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
+    app = build_fastapi_app(adapters={"stub": stub_adapter}, db=db_conn)
+    with TestClient(app) as client:
+        assert client.post("/api/conversations/c/invites", json={"email": "x@y.com"}).status_code == 503
+        assert client.get("/api/share-links/tok").status_code == 503
+
+
+def test_invite_known_user_grants_immediately_and_recipient_can_read(share_client, db_conn, tenant):
+    _seed_user(db_conn, "bob", "bob@acme.com", tenant)
+    share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
+
+    # Before sharing, bob can't see it.
+    assert share_client.get("/api/conversations/c1", headers=_bearer("bob", tenant)).status_code == 404
+
+    resp = share_client.post(
+        "/api/conversations/c1/invites", json={"email": "bob@acme.com"}, headers=_bearer("alice", tenant)
+    )
+    assert resp.status_code == 200
+    assert resp.json() == {"status": "granted", "grantee_user_id": "bob", "permission": "read"}
+
+    # Now bob reads it, marked not-owned, read-only, and with no feedback (ratings stay the owner's).
+    got = share_client.get("/api/conversations/c1", headers=_bearer("bob", tenant))
+    assert got.status_code == 200
+    assert got.json()["owned"] is False
+    assert got.json()["permission"] == "read"
+    assert got.json()["feedback"] == {}
+
+    # And it shows up in bob's list as shared-by-alice, while alice sees it as owned.
+    bob_list = share_client.get("/api/conversations", headers=_bearer("bob", tenant)).json()["conversations"]
+    assert len(bob_list) == 1
+    assert bob_list[0]["conversation_id"] == "c1"
+    assert bob_list[0]["owned"] is False
+    assert bob_list[0]["shared_by"] == "alice"
+    alice_list = share_client.get("/api/conversations", headers=_bearer("alice", tenant)).json()["conversations"]
+    assert alice_list[0]["owned"] is True and alice_list[0]["shared_by"] is None
+    assert alice_list[0]["permission"] == "write" and alice_list[0]["unseen"] is False
+
+
+def test_invite_unknown_email_parks_a_pending_share_and_returns_no_token(share_client, tenant):
+    """The point of the reshape: an owner is never handed a credential to relay, so there is nothing
+    in the response that could be forwarded to the wrong person."""
+    share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
+    resp = share_client.post(
+        "/api/conversations/c1/invites",
+        json={"email": "Newcomer@Acme.com", "permission": "write"},
+        headers=_bearer("alice", tenant),
+    )
+    assert resp.status_code == 200
+    # `outside_org` is advisory and True here only because the `tenant` fixture is a synthetic id
+    # rather than a Workspace domain; see test_invite_flags_an_address_that_can_never_join_this_org.
+    assert resp.json() == {
+        "status": "pending",
+        "email": "newcomer@acme.com",
+        "permission": "write",
+        "outside_org": True,
+    }
+    assert "token" not in resp.text
+
+    listing = share_client.get("/api/conversations/c1/shares", headers=_bearer("alice", tenant)).json()
+    assert listing["pending"] == [
+        {"email": "newcomer@acme.com", "permission": "write", "created_at": listing["pending"][0]["created_at"]}
+    ]
+
+
+def test_invite_flags_an_address_that_can_never_join_this_org(share_client, tenant):
+    """A pending share is only ever claimed by someone whose derived tenant matches, so an address at
+    another domain waits forever. Advisory, not a refusal — Workspace domain aliases make a hard
+    reject wrong — but the owner has to be told, or the invite just sits at "waiting" forever."""
+    share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
+    # The `tenant` fixture is a synthetic id, not a domain: a personal-account tenant nobody else can
+    # ever sign in under, which is the strongest form of the dead end.
+    resp = share_client.post(
+        "/api/conversations/c1/invites", json={"email": "outsider@elsewhere.com"}, headers=_bearer("alice", tenant)
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["status"] == "pending" and body["outside_org"] is True
+    # Still parked, not refused.
+    listing = share_client.get("/api/conversations/c1/shares", headers=_bearer("alice", tenant)).json()
+    assert [p["email"] for p in listing["pending"]] == ["outsider@elsewhere.com"]
+
+
+def test_outside_org_is_false_for_an_address_in_the_owners_domain():
+    """A Workspace tenant key *is* the hd domain, so a colleague at that domain is reachable."""
+    from rb2.serve.shares import _outside_org
+
+    assert _outside_org("acme.com", "bob@acme.com") is False
+    assert _outside_org("acme.com", "BOB@Acme.COM") is False
+    assert _outside_org("acme.com", "bob@other.com") is True
+    # A personal account: the tenant key is a synthetic user id, so nobody else can ever join it.
+    assert _outside_org("google_10763", "bob@acme.com") is True
+
+
+def test_invite_known_but_unverified_user_parks_a_pending_share(share_client, db_conn, tenant):
+    """A directory row exists, but its email is unverified — not a resolvable invitee, so the share
+    waits instead of granting. It lands only once they sign in with a *verified* copy of the address."""
+    _seed_user(db_conn, "bob", "bob@acme.com", tenant, email_verified=False)
+    share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
+    resp = share_client.post(
+        "/api/conversations/c1/invites", json={"email": "bob@acme.com"}, headers=_bearer("alice", tenant)
+    )
+    assert resp.status_code == 200 and resp.json()["status"] == "pending"
+    assert share_client.get("/api/conversations/c1", headers=_bearer("bob", tenant)).status_code == 404
+
+
+def test_invite_known_user_with_unconfirmed_tenant_parks_a_pending_share(share_client, db_conn, tenant):
+    """A directory row from before tenant tracking (no tenant_key) can't be granted directly — the
+    invite parks instead, and self-heals once they sign in again."""
+    _seed_user(db_conn, "old-timer", "old@acme.com", tenant)
+    with db_conn.write_sync("auth") as txn:  # simulate a pre-tenant_key row
+        row = txn.get(USERS, ("old-timer",))
+        row["tenant_key"] = None
+        txn.put(USERS, ("old-timer",), row)
+    share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
+
+    resp = share_client.post(
+        "/api/conversations/c1/invites", json={"email": "old@acme.com"}, headers=_bearer("alice", tenant)
+    )
+    assert resp.status_code == 200 and resp.json()["status"] == "pending"
+
+
+def test_invite_other_tenant_user_is_refused(share_client, db_conn, tenant, tenant2):
+    _seed_user(db_conn, "outsider", "out@other.com", tenant2)
+    share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
+    resp = share_client.post(
+        "/api/conversations/c1/invites", json={"email": "out@other.com"}, headers=_bearer("alice", tenant)
+    )
+    assert resp.status_code == 400
+
+
+def test_invite_with_a_malformed_email_is_rejected(share_client, tenant):
+    share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
+    resp = share_client.post(
+        "/api/conversations/c1/invites", json={"email": "not-an-email"}, headers=_bearer("alice", tenant)
+    )
+    assert resp.status_code == 400
+
+
+def test_invite_with_an_oversized_email_is_rejected(share_client, tenant):
+    # Past the RFC 5321 length cap — rejected at the model boundary (422) before the regex runs.
+    share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
+    huge = "a" * 320 + "@acme.com"
+    resp = share_client.post("/api/conversations/c1/invites", json={"email": huge}, headers=_bearer("alice", tenant))
+    assert resp.status_code == 422
+
+
+def test_invite_with_an_unknown_permission_is_rejected(share_client, tenant):
+    """The wire vocabulary is closed even though the stored field is open: a client sending something
+    else is a bug worth a 422, not a value to store and silently degrade later."""
+    share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
+    resp = share_client.post(
+        "/api/conversations/c1/invites",
+        json={"email": "bob@acme.com", "permission": "admin"},
+        headers=_bearer("alice", tenant),
+    )
+    assert resp.status_code == 422
+
+
+def test_inviting_yourself_to_a_conversation_you_do_not_own_404s(share_client, db_conn, tenant):
+    """A non-owner's invite must read as 404 like every other non-owner action — including the
+    self-invite corner, which must not short-circuit into a fake 'granted' before the ownership
+    check has run."""
+    _seed_user(db_conn, "mallory", "mallory@acme.com", tenant)
+    share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
+
+    resp = share_client.post(
+        "/api/conversations/c1/invites", json={"email": "mallory@acme.com"}, headers=_bearer("mallory", tenant)
+    )
+    assert resp.status_code == 404
+
+
+def test_non_owner_cannot_invite_or_list_or_mint(share_client, tenant):
+    share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
+    mallory = _bearer("mallory", tenant)
+    invite = share_client.post("/api/conversations/c1/invites", json={"email": "x@acme.com"}, headers=mallory)
+    assert invite.status_code == 404
+    assert share_client.get("/api/conversations/c1/shares", headers=mallory).status_code == 404
+    link = share_client.post("/api/conversations/c1/share-links", json={"permission": "read"}, headers=mallory)
+    assert link.status_code == 404
+
+
+# --- HTTP: managing existing access --------------------------------------------------------------
+
+
+def test_owner_can_change_a_grantees_permission(share_client, db_conn, tenant):
+    share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
+    _grant(db_conn, tenant)
+    assert (
+        share_client.patch(
+            "/api/conversations/c1/shares/bob", json={"permission": "write"}, headers=_bearer("alice", tenant)
+        ).status_code
+        == 204
+    )
+    assert share_client.get("/api/conversations/c1", headers=_bearer("bob", tenant)).json()["permission"] == "write"
+
+    # A non-owner, and a grantee who doesn't exist, both read as 404.
+    assert (
+        share_client.patch(
+            "/api/conversations/c1/shares/bob", json={"permission": "read"}, headers=_bearer("mallory", tenant)
+        ).status_code
+        == 404
+    )
+    assert (
+        share_client.patch(
+            "/api/conversations/c1/shares/nobody", json={"permission": "read"}, headers=_bearer("alice", tenant)
+        ).status_code
+        == 404
+    )
+
+
+def test_owner_can_cancel_a_pending_invite(share_client, db_conn, tenant):
+    share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
+    share_client.post("/api/conversations/c1/invites", json={"email": "new@acme.com"}, headers=_bearer("alice", tenant))
+    assert (
+        share_client.delete(
+            "/api/conversations/c1/pending-shares/new@acme.com", headers=_bearer("alice", tenant)
+        ).status_code
+        == 204
+    )
+    listing = share_client.get("/api/conversations/c1/shares", headers=_bearer("alice", tenant)).json()
+    assert listing["pending"] == []
+    # Idempotent, and a non-owner's attempt is a silent no-op that reveals nothing.
+    assert (
+        share_client.delete(
+            "/api/conversations/c1/pending-shares/new@acme.com", headers=_bearer("mallory", tenant)
+        ).status_code
+        == 204
+    )
+
+
+def test_shares_listing_shows_grantees_pending_and_the_link(share_client, db_conn, tenant):
+    _seed_user(db_conn, "bob", "bob@acme.com", tenant)
+    share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
+    share_client.post(
+        "/api/conversations/c1/invites",
+        json={"email": "bob@acme.com", "permission": "write"},
+        headers=_bearer("alice", tenant),
+    )
+    share_client.post("/api/conversations/c1/invites", json={"email": "new@acme.com"}, headers=_bearer("alice", tenant))
+    share_client.post(
+        "/api/conversations/c1/share-links", json={"permission": "read"}, headers=_bearer("alice", tenant)
+    )
+
+    listing = share_client.get("/api/conversations/c1/shares", headers=_bearer("alice", tenant)).json()
+    assert [s["grantee_user_id"] for s in listing["shares"]] == ["bob"]
+    assert listing["shares"][0]["email"] == "bob@acme.com"
+    assert listing["shares"][0]["permission"] == "write"
+    assert [p["email"] for p in listing["pending"]] == ["new@acme.com"]
+    assert listing["link"]["permission"] == "read" and listing["link"]["token"]
+
+
+def test_revoking_a_grant_locks_the_grantee_out(share_client, db_conn, tenant):
+    share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
+    _grant(db_conn, tenant)
+    assert share_client.get("/api/conversations/c1", headers=_bearer("bob", tenant)).status_code == 200
+    assert share_client.delete("/api/conversations/c1/shares/bob", headers=_bearer("alice", tenant)).status_code == 204
+    assert share_client.get("/api/conversations/c1", headers=_bearer("bob", tenant)).status_code == 404
+
+
+# --- HTTP: the org link --------------------------------------------------------------------------
+
+
+def test_org_link_grants_the_whole_tenant_without_any_redemption(share_client, tenant):
+    share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
+    token = share_client.post(
+        "/api/conversations/c1/share-links", json={"permission": "read"}, headers=_bearer("alice", tenant)
+    ).json()["token"]
+
+    for user in ("bob", "carol"):
+        # Resolving the URL's token only says *what* to open; the read itself is what admits them.
+        resolved = share_client.get(f"/api/share-links/{token}", headers=_bearer(user, tenant))
+        assert resolved.status_code == 200 and resolved.json()["conversation_id"] == "c1"
+        got = share_client.get("/api/conversations/c1", headers=_bearer(user, tenant))
+        assert got.status_code == 200 and got.json()["permission"] == "read"
+
+    # Nobody accrued a grant row — the link is the only thing holding this open.
+    listing = share_client.get("/api/conversations/c1/shares", headers=_bearer("alice", tenant)).json()
+    assert listing["shares"] == []
+
+
+def test_revoking_the_org_link_locks_everyone_out_at_once(share_client, tenant):
+    share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
+    token = share_client.post(
+        "/api/conversations/c1/share-links", json={"permission": "read"}, headers=_bearer("alice", tenant)
+    ).json()["token"]
+    assert share_client.get("/api/conversations/c1", headers=_bearer("bob", tenant)).status_code == 200
+
+    assert (
+        share_client.delete(f"/api/conversations/c1/share-links/{token}", headers=_bearer("alice", tenant)).status_code
+        == 204
+    )
+    assert share_client.get("/api/conversations/c1", headers=_bearer("bob", tenant)).status_code == 404
+    assert share_client.get(f"/api/share-links/{token}", headers=_bearer("bob", tenant)).status_code == 404
+
+
+def test_org_link_does_not_cross_tenants(share_client, tenant, tenant2):
+    share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
+    token = share_client.post(
+        "/api/conversations/c1/share-links", json={"permission": "read"}, headers=_bearer("alice", tenant)
+    ).json()["token"]
+    assert share_client.get(f"/api/share-links/{token}", headers=_bearer("outsider", tenant2)).status_code == 404
+    assert share_client.get("/api/conversations/c1", headers=_bearer("outsider", tenant2)).status_code == 404
+
+
+def test_resolving_an_unknown_token_404s(share_client, tenant):
+    assert share_client.get("/api/share-links/does-not-exist", headers=_bearer("bob", tenant)).status_code == 404
+
+
+# --- HTTP: what write access does, and does not, grant -------------------------------------------
+
+
+def test_write_grantee_can_continue_the_shared_conversation(share_client, db_conn, tenant):
+    """The whole point of a write share: bob's turn appends to alice's conversation, not to a copy."""
+    share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
+    _grant(db_conn, tenant, permission=Permission.WRITE)
+    before = _events_count(db_conn, tenant)
+
+    response = share_client.post("/agui", json=_run("c1", "my turn"), headers=_bearer("bob", tenant))
+    assert "RUN_ERROR" not in _sse_types(response.text)
+    assert "RUN_FINISHED" in _sse_types(response.text)
+    assert _events_count(db_conn, tenant) > before
+
+    # Both turns are in the one shared transcript, which is what the owner now sees too.
+    replay = share_client.get("/api/conversations/c1", headers=_bearer("alice", tenant)).json()
+    assert [t["user"]["content"] for t in replay["turns"]] == ["hello", "my turn"]
+
+
+def test_a_write_grantees_turn_records_who_wrote_it(share_client, db_conn, tenant):
+    """With more than one author, an unattributed transcript would credit every turn to whoever is
+    reading. The owner's own turns stay unattributed — absent means "the owner"."""
+    _seed_user(db_conn, "bob", "bob@acme.com", tenant, name="Bob Chen")
+    share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
+    _grant(db_conn, tenant, permission=Permission.WRITE)
+    share_client.post("/agui", json=_run("c1", "my turn"), headers=_bearer("bob", tenant))
+
+    turns = share_client.get("/api/conversations/c1", headers=_bearer("alice", tenant)).json()["turns"]
+    assert "author_user_id" not in turns[0]["user"]
+    assert turns[1]["user"]["author_user_id"] == "bob"
+    assert turns[1]["user"]["author_name"] == "Bob Chen"
+
+
+def test_a_write_grantees_spend_is_billed_to_them_not_the_owner(share_client, db_conn, tenant):
+    """The billing half of attribution (@nb/task/0055). Unlike the transcript author — which is
+    omitted for the owner, since absent means "the owner" there — every serve turn records its
+    writer, so "cost by actor" is a plain grouping that survives the conversation being erased
+    out from under it."""
+    share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
+    _grant(db_conn, tenant, permission=Permission.WRITE)
+    share_client.post("/agui", json=_run("c1", "my turn"), headers=_bearer("bob", tenant))
+
+    with db_conn.read() as view:
+        turn_rows = view.prefix(TURNS, tenant, "c1")
+        assert [(key[2], row.get("actor_user_id")) for key, row in turn_rows] == [(0, "alice"), (1, "bob")]
+        # Ownership is untouched by who wrote a turn — that separation is the point.
+        assert view.get(CONVERSATIONS, (tenant, "c1"))["user_id"] == "alice"
+
+
+def test_cost_by_actor_attributes_spend_per_writer_without_duplicating_any_of_it(share_client, db_conn, tenant):
+    """``cost_by_actor`` resolves a call's actor from the FIRST ``turns`` row of its turn_index (the
+    old view's correlated scalar subquery) rather than a join, precisely so it cannot fan out. A join
+    matching two ``turns`` rows for one turn_index would silently double every reported dollar — the
+    worst possible failure in a cost report — so pin both that the split is right and that the totals
+    are exactly what ``llm_calls`` holds."""
+    share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
+    _grant(db_conn, tenant, permission=Permission.WRITE)
+    share_client.post("/agui", json=_run("c1", "my turn"), headers=_bearer("bob", tenant))
+
+    # The stub adapter reports no per-call usage, so seed one priced call per turn — the cost grain
+    # is llm_calls, and without rows there the fan-out guard below would pass vacuously.
+    with db_conn.write_sync("core") as txn:
+        for turn_index, tokens in ((0, 100), (1, 300)):
+            txn.put(
+                LLM_CALLS,
+                (tenant, "c1", turn_index, 0),
+                {
+                    "sdk": "stub",
+                    "provider": "openai",
+                    "model": "gpt-4o-mini",
+                    "input_tokens": tokens,
+                    "output_tokens": 0,
+                    "created_at": now_utc(),
+                },
+            )
+
+    split = {row["actor_user_id"]: row for row in aggregate.cost_by_actor(db_conn, tenant)}
+    assert set(split) == {"alice", "bob"}
+    assert split["alice"]["input_tokens"] == 100
+    assert split["bob"]["input_tokens"] == 300  # the grantee's spend is the grantee's, not the owner's
+    assert split["bob"]["cost_usd"] > split["alice"]["cost_usd"] > 0  # priced from the seeded model
+
+    with db_conn.read() as view:
+        calls = view.prefix(LLM_CALLS, tenant)
+    base = (len(calls), sum(row.get("input_tokens", 0) for _, row in calls))
+    priced = (sum(r["calls"] for r in split.values()), sum(r["input_tokens"] for r in split.values()))
+    assert priced == base == (2, 400)
+
+
+def test_a_grant_revoked_during_the_run_stops_the_turn_landing(share_client, db_conn, tenant):
+    """The write gate runs at stream START and the turn persists minutes later, so without a re-check
+    under the turn lock an owner who revokes mid-stream still gets the message — one the writer can no
+    longer even see. `_persist_turn` re-asks `effective_permission` inside `store.turn()` and drops
+    the turn instead."""
+    from ag_ui.core import RunAgentInput
+    from rb2.serve.agents.base import TurnContext
+    from rb2.serve.app import _persist_turn
+    from rb2.auth import Principal
+
+    share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
+    _grant(db_conn, tenant, permission=Permission.WRITE)
+    before = _events_count(db_conn, tenant)
+
+    # Exactly the state at the end of an in-flight run bob was authorized to start.
+    ctx = TurnContext(
+        tenant_id=tenant,
+        conversation_id="c1",
+        run_input=RunAgentInput(
+            thread_id="c1", run_id="r1", messages=[], tools=[], context=[], state=None, forwarded_props={}
+        ),
+        principal=Principal(user_id="bob", tenant_key=tenant),
+        owner_user_id="alice",
+    )
+    ConversationShareStore(db_conn).delete_share(tenant, "c1", "bob", "alice")
+
+    dropped = _persist_turn(
+        db_conn, "stub", "r1", ctx, [{"type": "TEXT_MESSAGE_CONTENT"}], {"input_tokens": 1}, "hi", "active", None
+    )
+    assert dropped is None  # None => no annotation is scheduled either
+    assert _events_count(db_conn, tenant) == before
+    with db_conn.read() as view:  # and nothing was billed to him either
+        assert not any(row.get("actor_user_id") == "bob" for _, row in view.prefix(TURNS, tenant, "c1"))
+
+
+def test_a_still_valid_grant_persists_normally(share_client, db_conn, tenant):
+    """The mirror of the test above: the re-check must not become a way to drop legitimate turns."""
+    share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
+    _grant(db_conn, tenant, permission=Permission.WRITE)
+    before = _events_count(db_conn, tenant)
+
+    response = share_client.post("/agui", json=_run("c1", "still allowed"), headers=_bearer("bob", tenant))
+    assert "RUN_ERROR" not in _sse_types(response.text)
+    assert _events_count(db_conn, tenant) > before
+
+
+def test_read_grantee_cannot_continue_the_shared_conversation(share_client, db_conn, tenant):
+    """Read-only means the composer path is closed: a grantee POSTing to /agui with the shared
+    thread id must get a refusal (RUN_ERROR), and nothing may be appended to the owner's log."""
+    share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
+    _grant(db_conn, tenant)
+    before = _events_count(db_conn, tenant)
+
+    response = share_client.post("/agui", json=_run("c1", "let me in"), headers=_bearer("bob", tenant))
+    assert "RUN_ERROR" in _sse_types(response.text)
+    assert _events_count(db_conn, tenant) == before  # the owner's log is untouched
+
+
+def test_a_read_only_org_link_does_not_open_the_write_path(share_client, tenant):
+    share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
+    share_client.post(
+        "/api/conversations/c1/share-links", json={"permission": "read"}, headers=_bearer("alice", tenant)
+    )
+    response = share_client.post("/agui", json=_run("c1", "let me in"), headers=_bearer("bob", tenant))
+    assert "RUN_ERROR" in _sse_types(response.text)
+
+
+def test_a_write_org_link_opens_the_write_path(share_client, tenant):
+    share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
+    share_client.post(
+        "/api/conversations/c1/share-links", json={"permission": "write"}, headers=_bearer("alice", tenant)
+    )
+    response = share_client.post("/agui", json=_run("c1", "my turn"), headers=_bearer("bob", tenant))
+    assert "RUN_ERROR" not in _sse_types(response.text)
+
+
+def test_a_stranger_still_cannot_hijack_a_thread_id(share_client, tenant):
+    share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
+    response = share_client.post("/agui", json=_run("c1", "mine now"), headers=_bearer("mallory", tenant))
+    errors = [e for e in _sse_events(response.text) if e.get("type") == "RUN_ERROR"]
+    assert errors and errors[0]["code"] == "not_found"
+
+
+def test_write_grantee_still_cannot_rename_or_delete_the_shared_conversation(share_client, db_conn, tenant):
+    """Write means "converse", not "administer" — the owner-only surfaces stay owner-only even for
+    someone who may reply."""
+    share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
+    _grant(db_conn, tenant, permission=Permission.WRITE)
+
+    assert (
+        share_client.patch(
+            "/api/conversations/c1", json={"title": "hijacked"}, headers=_bearer("bob", tenant)
+        ).status_code
+        == 404
+    )
+    assert share_client.delete("/api/conversations/c1", headers=_bearer("bob", tenant)).status_code == 404
+    assert share_client.get("/api/conversations/c1", headers=_bearer("alice", tenant)).status_code == 200
+
+
+def test_write_grantee_still_cannot_manage_sharing(share_client, db_conn, tenant):
+    share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
+    _grant(db_conn, tenant, permission=Permission.WRITE)
+    bob = _bearer("bob", tenant)
+
+    assert share_client.get("/api/conversations/c1/shares", headers=bob).status_code == 404
+    assert (
+        share_client.post("/api/conversations/c1/invites", json={"email": "x@acme.com"}, headers=bob).status_code == 404
+    )
+    assert (
+        share_client.post("/api/conversations/c1/share-links", json={"permission": "write"}, headers=bob).status_code
+        == 404
+    )
+
+
+def test_write_grantee_still_cannot_rate_or_clear_ratings(share_client, db_conn, tenant):
+    from rb2.feedback.store import FEEDBACK
+
+    share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
+    _grant(db_conn, tenant, permission=Permission.WRITE)
+    # The owner rates their reply; the grantee then tries to rate and to un-rate.
+    rated = share_client.post(
+        "/api/feedback",
+        json={"conversation_id": "c1", "message_id": "m1", "rating": "up"},
+        headers=_bearer("alice", tenant),
+    )
+    assert rated.status_code == 200
+
+    assert (
+        share_client.post(
+            "/api/feedback",
+            json={"conversation_id": "c1", "message_id": "m1", "rating": "down"},
+            headers=_bearer("bob", tenant),
+        ).status_code
+        == 404
+    )
+    # Un-rating is idempotent-204 by contract, but it must not touch the owner's rating.
+    share_client.delete("/api/feedback?conversation_id=c1&message_id=m1", headers=_bearer("bob", tenant))
+    with db_conn.read() as view:
+        ratings = [row["rating"] for _, row in view.prefix(FEEDBACK, tenant, "c1")]
+    assert ratings == ["up"]  # alice's thumb survived bob's attempts
+
+
+# --- HTTP: the unseen badge ----------------------------------------------------------------------
+
+
+def test_a_new_share_is_badged_until_the_recipient_opens_it(share_client, db_conn, tenant):
+    share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
+    _grant(db_conn, tenant)
+
+    row = share_client.get("/api/conversations", headers=_bearer("bob", tenant)).json()["conversations"][0]
+    assert row["unseen"] is True
+
+    share_client.get("/api/conversations/c1", headers=_bearer("bob", tenant))
+    row = share_client.get("/api/conversations", headers=_bearer("bob", tenant)).json()["conversations"][0]
+    assert row["unseen"] is False
+
+
+def test_an_org_linked_conversation_does_not_appear_in_another_members_sidebar(share_client, tenant):
+    """An org-wide door is a standing affordance, not something addressed to anyone. Listing it
+    would put the conversation in every tenant member's sidebar the moment any link is minted —
+    including people who were never given the URL. Bob reaches it by following the link, not by
+    finding it (@nb/adr/0022)."""
+    share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
+    share_client.post(
+        "/api/conversations/c1/share-links", json={"permission": "read"}, headers=_bearer("alice", tenant)
+    )
+    rows = share_client.get("/api/conversations", headers=_bearer("bob", tenant)).json()["conversations"]
+    assert rows == []
+
+    # ...but the link itself still opens it for him.
+    assert share_client.get("/api/conversations/c1", headers=_bearer("bob", tenant)).status_code == 200
+
+
+# --- HTTP: blobs, erasure, display names ---------------------------------------------------------
+
+
+def test_recipient_can_download_a_shared_conversations_blob(share_client, db_conn, tenant):
+    share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
+    ref = RedbBlobStore(db_conn).put(b"shared artifact", "text/plain", tenant_id=tenant)
+    with db_conn.write_sync("core") as txn:
+        record_blob_refs(txn, tenant, "c1", [ref], link=True)
+    blob_id = ref.removeprefix("blob://")
+
+    # A stranger can't; the recipient can once granted.
+    assert share_client.get(f"/blobs/{blob_id}", headers=_bearer("bob", tenant)).status_code == 404
+    _grant(db_conn, tenant)
+    got = share_client.get(f"/blobs/{blob_id}", headers=_bearer("bob", tenant))
+    assert got.status_code == 200 and got.content == b"shared artifact"
+
+
+def test_erasing_a_conversation_drops_its_shares_links_and_pending_invites(share_client, db_conn, tenant):
+    share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
+    store = ConversationShareStore(db_conn)
+    store.create_share(tenant, "c1", "bob", granted_by="alice")
+    link = store.upsert_org_link(tenant, "c1", created_by="alice", permission=Permission.READ)
+    store.upsert_pending_share(tenant, "c1", "new@acme.com", "alice", Permission.READ)
+
+    assert share_client.delete("/api/conversations/c1", headers=_bearer("alice", tenant)).status_code == 204
+    with db_conn.read() as view:
+        assert view.prefix(CONVERSATION_SHARES, tenant, "c1") == []
+        assert view.prefix(PENDING_SHARES, tenant, "c1") == []
+        assert view.prefix(SHARE_LINKS_BY_CONV, tenant, "c1") == []
+        assert view.get(SHARE_LINK_LIVE, (tenant, "c1")) is None
+        # The token row itself is gone too — not merely unindexed, or the capability would live on.
+        assert view.get(SHARE_LINKS, (link["token"],)) is None
+
+
+def test_shared_by_shows_the_sharers_display_name(share_client, db_conn, tenant):
+    """The grantee's sidebar says who shared it in human terms — the directory name (or email), never
+    the raw user id, which falls back only for sharers the directory has never seen."""
+    _seed_user(db_conn, "alice", "alice@acme.com", tenant, name="Alice Kowalska")
+    _seed_user(db_conn, "bob", "bob@acme.com", tenant)
+    share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
+    share_client.post("/api/conversations/c1/invites", json={"email": "bob@acme.com"}, headers=_bearer("alice", tenant))
+
+    bob_list = share_client.get("/api/conversations", headers=_bearer("bob", tenant)).json()["conversations"]
+    assert bob_list[0]["shared_by"] == "Alice Kowalska"
+
+
+# --- HTTP with a verified email: the claim-on-sign-in flow ---------------------------------------
+
+
+def test_a_pending_share_lands_the_first_time_the_invitee_signs_in(email_client, db_conn, tenant):
+    """End to end, the flow the reshape exists for: alice invites an address nobody has signed in
+    with, nothing is mailed, and the conversation is simply *there* when that person arrives."""
+    client, as_user = email_client
+    client.post("/agui", json=_run("c1"))
+    invited = client.post("/api/conversations/c1/invites", json={"email": "new@acme.com", "permission": "write"}).json()
+    assert invited["status"] == "pending"
+
+    as_user("google_new", email="new@acme.com")
+    rows = client.get("/api/conversations").json()["conversations"]
+    assert [r["conversation_id"] for r in rows] == ["c1"]
+    assert rows[0]["owned"] is False and rows[0]["permission"] == "write" and rows[0]["unseen"] is True
+
+    # And the pending row is consumed, so the owner's panel no longer shows them as waiting.
+    as_user("alice", email="alice@acme.com")
+    assert client.get("/api/conversations/c1/shares").json()["pending"] == []
+
+
+def test_a_deep_link_claims_a_pending_share_before_the_list_ever_loads(email_client, tenant):
+    """Opening a conversation directly must work on first click — the claim runs on the single-
+    conversation read too, not only on the sidebar refresh."""
+    client, as_user = email_client
+    client.post("/agui", json=_run("c1"))
+    client.post("/api/conversations/c1/invites", json={"email": "new@acme.com"})
+
+    as_user("google_new", email="new@acme.com")
+    got = client.get("/api/conversations/c1")
+    assert got.status_code == 200 and got.json()["permission"] == "read"
+
+
+def test_an_unverified_email_never_claims_a_pending_share(email_client, tenant):
+    """The one check standing between "invite by email" and "claim anyone's invite": an address the
+    principal has not proven must not widen access, however it was asserted."""
+    client, as_user = email_client
+    client.post("/agui", json=_run("c1"))
+    client.post("/api/conversations/c1/invites", json={"email": "new@acme.com"})
+
+    as_user("impostor", email="new@acme.com", verified=False)
+    assert client.get("/api/conversations").json()["conversations"] == []
+    assert client.get("/api/conversations/c1").status_code == 404
+
+    # The pending share is still intact for its real recipient.
+    as_user("google_new", email="new@acme.com", verified=True)
+    assert client.get("/api/conversations/c1").status_code == 200

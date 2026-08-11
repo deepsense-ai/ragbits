@@ -1,0 +1,53 @@
+"""{{name}} — a ragbits agent served over AG-UI (Pydantic AI).
+
+Run it directly (`uv run server.py`) or let the ragbits launcher supervise it (`ragbits up`).
+The launcher hands the bind address in via AGUI_PORT (or AGUI_UDS for the unix-socket transport); standalone it defaults to 8100.
+"""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from typing import Any
+
+import rb2
+from agent import agent
+from pydantic_ai import AgentRunResultEvent
+from pydantic_ai.messages import AgentStreamEvent, ModelMessage
+
+app = rb2.create_app()
+# The landing page: what a visitor sees before the first message. Welcome copy and starter
+# chips are served from GET /api/config — edit here, restart, refresh.
+app.set_welcome(
+    title="{{name}} is up",
+    message=(
+        "A freshly scaffolded ragbits agent — for now, a concise general assistant. "
+        "Its behavior (instructions, tools, structured output) lives in agent.py; "
+        "this page — welcome copy, starter chips, themes — is configured in server.py. "
+        "Try a starter below, or run `ragbits dev {{name}}` to shape it with your coding agent."
+    ),
+)
+app.set_conversation_starters(
+    [
+        "Introduce yourself — what can you help with?",
+        "How do I turn you into a real agent?",
+        "Show off: explain something complex, simply.",
+    ]
+)
+
+
+@app.agent(name="{{name}}")
+async def {{fn_name}}(
+    user_input: str,
+    agui_history: list[Any],
+    agent_history: list[ModelMessage],
+    user_context: rb2.UserContext,
+    settings: dict,
+) -> AsyncIterator[AgentStreamEvent | AgentRunResultEvent]:
+    """One turn, as a native Pydantic AI event stream — the adapter does the AG-UI translation."""
+    async with agent.run_stream_events(user_input, message_history=agent_history) as events:
+        async for event in events:
+            yield event
+
+
+if __name__ == "__main__":
+    app.run()

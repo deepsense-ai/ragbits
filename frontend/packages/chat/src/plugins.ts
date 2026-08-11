@@ -1,0 +1,145 @@
+/**
+ * Widget plugins: one unit per extension id that can extend three seams of the
+ * widget — the fold (an `EventPlugin` the store runs ahead of the built-in
+ * fold), the rendering (`AguiRenderers` for what it folds), and the shell
+ * (`Ui`, a component mounted inside the widget that portals into its slots).
+ * Every half is optional.
+ *
+ * A plugin's `name` IS the serve extension's id: the server derives
+ * `/api/config`'s `ui.plugins` from the installed extensions that ship UI, and
+ * the deploy-time build (`ragbits-ui build`) compiles exactly those into the
+ * bundle — so the names here are generated wiring, not a hand-kept registry.
+ * A host can additionally register its own (`registerChatPlugin`) or pass
+ * implementations to `<ChatWidget plugins>` to enable them unconditionally.
+ */
+import type { ComponentType } from 'react'
+import type {
+    ChatStore,
+    ConversationReplay,
+    EventPlugin,
+    UiConfig,
+} from '@ragbits/agui'
+import type { MessageFeedback } from '@ragbits/agui'
+import type { AguiRenderers, FeedbackApi } from '@ragbits/agui-react'
+
+/** What a plugin threads into the core timeline's per-message feedback seam (thumbs).
+ *  The api object stays identity-stable per conversation; the maps travel separately so rating
+ *  one message re-renders one row (see agui-react's FeedbackApi). */
+export interface FeedbackContribution {
+    api: FeedbackApi
+    ratings: ReadonlyMap<string, MessageFeedback>
+    pendingRatings: ReadonlySet<string>
+}
+
+/** A conversation opened from history — a fresh object per open, so effects keyed on its
+ *  identity re-fire when the same conversation is re-opened. `null` = a fresh chat. */
+export interface OpenedConversation {
+    id: string
+    replay: ConversationReplay
+}
+
+/**
+ * What the widget hands a plugin's `Ui` component. Everything a plugin needs
+ * to wire its feature: where the API lives, its own feature config, the
+ * conversation state that gates affordances, and the slots it may portal into.
+ */
+export interface ChatPluginUiContext {
+    /** API origin (`/api/*` lives here). */
+    apiUrl: string
+    /** Bearer-token headers in embedded mode; spread into plugin fetches. */
+    authHeaders?: Record<string, string>
+    variant: 'full' | 'embedded'
+    store: ChatStore
+    uiConfig: UiConfig
+    /** This extension's `/api/config` `features[name]` payload; `undefined` = feature off. */
+    featureConfig: unknown
+    /** The open conversation may be read but not continued (a read-only share). */
+    readOnly: boolean
+    /** The open conversation belongs to someone else — owner-only affordances stay off. */
+    sharedWithMe: boolean
+    openedConversation: OpenedConversation | null
+    /** Portal targets. `headerActions` sits in the header's button row; `sidebar` is a flex row
+     *  beside the conversation (render an `<aside>` into it). Null while the slot isn't mounted. */
+    slots: {
+        headerActions: HTMLElement | null
+        sidebar: HTMLElement | null
+    }
+    /** Thread a per-message feedback UI (thumbs) into the core timeline; `undefined` clears it.
+     *  Single-slot by nature — the last plugin to set it wins. */
+    setFeedback: (contribution: FeedbackContribution | undefined) => void
+    /** Route a rejected credential (HTTP 401) into the widget's auth-expiry flow. */
+    onAuthError: () => void
+}
+
+export interface ChatPlugin {
+    /** The serve extension's id — the name `/api/config`'s `ui.plugins` enables this plugin by. */
+    name: string
+    /** Fold side: builds the store's EventPlugin (a fresh one per store). */
+    events?: () => EventPlugin
+    /** Render side: blocks / per-CUSTOM-name renderers merged into the AguiProvider. */
+    renderers?: AguiRenderers
+    /** Shell side: mounted inside the widget root while the plugin is active; portals into
+     *  `ctx.slots` for placed UI, or renders overlays (modals) directly. */
+    Ui?: ComponentType<{ ctx: ChatPluginUiContext }>
+}
+
+const REGISTRY = new Map<string, ChatPlugin>()
+const WARNED_UNKNOWN_NAMES = new Set<string>()
+
+/** Make a plugin resolvable by the server's `ui.plugins` names. Last registration per name wins. */
+export function registerChatPlugin(plugin: ChatPlugin): void {
+    REGISTRY.set(plugin.name, plugin)
+}
+
+/**
+ * The plugins in force for the server's `ui.plugins` list. Unknown names keep
+ * the visible fallback and warn once — the boot-time manifest check server-side
+ * makes this a should-never-happen, not a supported path. Host `extra` plugins
+ * are always on and win name collisions.
+ */
+export function activeChatPlugins(
+    names: readonly string[],
+    extra: ChatPlugin[] = []
+): ChatPlugin[] {
+    const extraNames = new Set(extra.map((plugin) => plugin.name))
+    const named = names
+        .map((name) => {
+            const plugin = REGISTRY.get(name)
+            if (
+                plugin === undefined &&
+                !extraNames.has(name) &&
+                !WARNED_UNKNOWN_NAMES.has(name)
+            ) {
+                WARNED_UNKNOWN_NAMES.add(name)
+                console.warn(
+                    `[ragbits] server enabled unknown chat plugin "${name}"; ` +
+                        'this frontend bundle was not built with it (ragbits-ui build)'
+                )
+            }
+            return plugin
+        })
+        .filter((plugin): plugin is ChatPlugin => plugin !== undefined)
+        .filter((plugin) => !extraNames.has(plugin.name))
+    return [...named, ...extra]
+}
+
+/** The fold half: fresh EventPlugins for a new store. */
+export function eventPluginsOf(plugins: ChatPlugin[]): EventPlugin[] {
+    return plugins
+        .map((plugin) => plugin.events?.())
+        .filter((plugin): plugin is EventPlugin => plugin !== undefined)
+}
+
+/** The render half, merged for the AguiProvider — per key, a later plugin wins. */
+export function renderersOf(plugins: ChatPlugin[]): AguiRenderers | undefined {
+    const merged: AguiRenderers = {}
+    for (const plugin of plugins) {
+        if (plugin.renderers?.blocks) {
+            merged.blocks = { ...merged.blocks, ...plugin.renderers.blocks }
+        }
+        if (plugin.renderers?.custom) {
+            merged.custom = { ...merged.custom, ...plugin.renderers.custom }
+        }
+    }
+    return merged.blocks || merged.custom ? merged : undefined
+}

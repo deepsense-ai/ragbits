@@ -1,0 +1,592 @@
+/**
+ * HistoryClient — the server-side conversation API.
+ *
+ * Wraps the endpoints the unified AG-UI server exposes around a conversation:
+ *
+ *   GET    /api/conversations          → the tenant's conversations, latest first
+ *   GET    /api/conversations/{id}     → turn-grouped AG-UI event replay + the ratings already given
+ *   PATCH  /api/conversations/{id}     → rename the conversation
+ *   DELETE /api/conversations/{id}     → erase the conversation completely
+ *   POST   /api/feedback               → rate one assistant message (idempotent: re-voting overwrites)
+ *   DELETE /api/feedback?…             → un-rate it
+ *   POST   /api/bug-reports            → file a bug report, with or without a conversation attached
+ *
+ * `load()` flattens the turn-grouped replay back into the flat `LogEntry[]` the fold consumes: each
+ * turn's `user` payload becomes a local USER_MESSAGE entry, followed by that turn's wire events.
+ * `store.loadLog((await load(id)).entries)` reconstructs the whole conversation.
+ *
+ * One client, not three: the base URL, the auth headers and `credentials: 'include'` are the same
+ * for every one of these calls, and a second fetch wrapper would only duplicate them.
+ */
+import type { AguiEvent } from './events'
+import { newId } from './input'
+import type { LogEntry, UserAttachment } from './reducer'
+
+/**
+ * Server-side cap on a conversation title (rename and auto-title alike) — must track
+ * `MAX_TITLE_LENGTH` in `packages/ragbits/src/rb2/serve/app.py`. No shared schema exists
+ * between the Python server and this TS client, so this is a documented, not enforced, coupling;
+ * within the frontend itself it's the one real constant instead of a duplicated literal.
+ */
+export const MAX_TITLE_LENGTH = 80
+
+/** Thrown by `HistoryClient` methods that need the caller to branch on the HTTP status
+ *  (e.g. treating a 404 differently from a validation failure), not just see a message. */
+export class HistoryApiError extends Error {
+    readonly status: number
+
+    constructor(status: number, message: string) {
+        super(message)
+        this.name = 'HistoryApiError'
+        this.status = status
+    }
+}
+
+/** What the caller may do with a conversation: view it, or view and reply. Mirrors the server's
+ *  `Permission` (@nb/adr/0022); the owner is always `write`. */
+export type SharePermission = 'read' | 'write'
+
+export interface ConversationSummary {
+    conversationId: string
+    title: string | null
+    sdk: string | null
+    status: string | null
+    createdAt: string | null
+    updatedAt: string | null
+    /** Whether the caller owns this conversation. `false` => shared with them. */
+    owned: boolean
+    /** The owner's display name when this conversation is shared with the caller; `null` when they own it. */
+    sharedBy: string | null
+    /** `write` => the caller may reply in it, not just read it. */
+    permission: SharePermission
+    /** A share addressed to this caller personally that they have never opened — badge it as new.
+     *  Always `false` for their own conversations and for ones merely reachable via the org link. */
+    unseen: boolean
+}
+
+/** One person a conversation is shared with, as the owner's share panel needs them. */
+export interface ShareGrant {
+    granteeUserId: string
+    /** Display name / email where the directory knows them; `null` => show the raw id. */
+    name: string | null
+    email: string | null
+    permission: SharePermission
+}
+
+/** A share addressed to an email that has not signed in yet — it converts to a real grant on that
+ *  address's first verified sign-in. Nothing was mailed; there is no token and nothing to relay. */
+export interface PendingShare {
+    email: string
+    permission: SharePermission
+}
+
+/** The conversation's org link: anyone in the owner's organization who opens it gets access at
+ *  `permission`, with no redemption step. Revoking it withdraws that from everyone at once. */
+export interface OrgShareLink {
+    token: string
+    permission: SharePermission
+}
+
+/** The owner's view of who and what can reach a conversation. */
+export interface ConversationShares {
+    shares: ShareGrant[]
+    pending: PendingShare[]
+    /** The live org link, or `null` if none has been minted. */
+    link: OrgShareLink | null
+}
+
+/** The result of inviting an email: granted now if they have an account, otherwise parked until
+ *  they first sign in. Never a token — nothing about this flow is handed back to the sender. */
+export type InviteResult =
+    | { status: 'granted'; granteeUserId: string | null; permission: SharePermission }
+    | {
+          status: 'pending'
+          email: string
+          permission: SharePermission
+          /** The address looks unable to ever join this organization, so the share would wait
+           *  forever. Advisory — Workspace domain aliases make this a warning, not a refusal. */
+          outsideOrg: boolean
+      }
+
+export type Rating = 'up' | 'down'
+
+/** What the user said about one assistant message. */
+export interface MessageFeedback {
+    rating: Rating
+    /** Why (a category the server offered in `/api/config`); null when they didn't say. */
+    category: string | null
+    comment: string | null
+}
+
+/** The optional extras a rating can carry — a dislike is useful on its own, so both are optional. */
+export interface FeedbackDetail {
+    category?: string | null
+    comment?: string | null
+}
+
+export interface BugReport {
+    /** `bug` or `feedback` (a feature idea) — the header report's fork. */
+    kind: string
+    description: string
+    conversationId?: string | null
+    /** Consent for a reviewer to read this conversation's log — NOT a copy of it. */
+    includeConversation?: boolean
+    diagnostics?: Record<string, string | undefined>
+}
+
+/** A conversation, as the widget needs it: the foldable log plus the thumbs already given on it.
+ *  `owned` is `false` when the conversation was shared with the caller — that gates the owner-only
+ *  affordances (rename, delete, feedback). `permission` gates the composer: a `read` share renders
+ *  the transcript alone, a `write` share lets the recipient reply into the same conversation. */
+export interface ConversationReplay {
+    entries: LogEntry[]
+    feedback: Map<string, MessageFeedback>
+    owned: boolean
+    permission: SharePermission
+}
+
+interface ConversationRow {
+    conversation_id?: string
+    title?: string | null
+    sdk?: string | null
+    status?: string | null
+    created_at?: string | null
+    updated_at?: string | null
+    owned?: boolean
+    shared_by?: string | null
+    permission?: string | null
+    unseen?: boolean
+}
+
+interface ReplayAttachment {
+    name?: string
+    mimeType?: string
+    url?: string
+    kind?: string
+}
+
+interface ReplayTurn {
+    turn_index?: number
+    user?: {
+        message_id?: string
+        content?: string
+        attachments?: ReplayAttachment[]
+        author_user_id?: string
+        author_name?: string
+    } | null
+    events?: AguiEvent[]
+}
+
+interface FeedbackRow {
+    rating?: string
+    category?: string | null
+    comment?: string | null
+}
+
+/** A server-sent permission, narrowed to the two the UI acts on.
+ *
+ *  Anything unrecognised degrades to the least privilege that still explains why the row came back —
+ *  never `write`, which would render a composer whose posts the server refuses. A server predating
+ *  permissions sends nothing at all, so `owned` supplies the answer it would have given. */
+function toPermission(raw: string | null | undefined, owned: boolean): SharePermission {
+    if (raw === 'write' || raw === 'read') return raw
+    return owned ? 'write' : 'read'
+}
+
+/** The multimodal part-kinds the composer/reducer understand; anything else is shown as a file. */
+const ATTACHMENT_KINDS = ['image', 'audio', 'video', 'document'] as const
+
+function toUserAttachment(att: ReplayAttachment): UserAttachment {
+    const kind = ATTACHMENT_KINDS.find((k) => k === att.kind) ?? 'document'
+    return {
+        name: att.name ?? 'attachment',
+        mimeType: att.mimeType ?? 'application/octet-stream',
+        kind,
+        ...(att.url ? { url: att.url } : {}),
+    }
+}
+
+export interface HistoryClientConfig {
+    /** API origin, e.g. `http://localhost:8100` (no trailing `/api`). */
+    baseUrl: string
+    headers?: Record<string, string>
+}
+
+export class HistoryClient {
+    private readonly baseUrl: string
+    private readonly headers: Record<string, string>
+
+    constructor(config: HistoryClientConfig) {
+        this.baseUrl = config.baseUrl.replace(/\/$/, '')
+        this.headers = config.headers ?? {}
+    }
+
+    /** The caller's conversations, latest first: their own plus any shared with them (`owned:false`). */
+    async list(): Promise<ConversationSummary[]> {
+        const payload = (await this.get('/api/conversations')) as {
+            conversations?: ConversationRow[]
+        }
+        return (payload.conversations ?? []).map((row) => ({
+            conversationId: row.conversation_id ?? '',
+            title: row.title ?? null,
+            sdk: row.sdk ?? null,
+            status: row.status ?? null,
+            createdAt: row.created_at ?? null,
+            updatedAt: row.updated_at ?? null,
+            // A server that predates sharing omits these; default to owned so nothing regresses.
+            owned: row.owned ?? true,
+            sharedBy: row.shared_by ?? null,
+            permission: toPermission(row.permission, row.owned ?? true),
+            unseen: row.unseen ?? false,
+        }))
+    }
+
+    /** One conversation's replay: a foldable log, plus the ratings to re-light its thumbs. */
+    async load(conversationId: string): Promise<ConversationReplay> {
+        const payload = (await this.get(
+            `/api/conversations/${encodeURIComponent(conversationId)}`
+        )) as {
+            turns?: ReplayTurn[]
+            feedback?: Record<string, FeedbackRow>
+            owned?: boolean
+            permission?: string | null
+        }
+
+        const entries: LogEntry[] = []
+        for (const turn of payload.turns ?? []) {
+            if (turn.user?.content !== undefined) {
+                const attachments = (turn.user.attachments ?? []).map(
+                    toUserAttachment
+                )
+                entries.push({
+                    type: 'USER_MESSAGE',
+                    id: turn.user.message_id ?? newId(),
+                    content: turn.user.content,
+                    ...(attachments.length ? { attachments } : {}),
+                    // Only turns written by someone other than the owner carry an author, so an
+                    // unattributed turn stays unattributed rather than being labelled with a guess.
+                    ...(turn.user.author_name
+                        ? { authorName: turn.user.author_name }
+                        : {}),
+                })
+            }
+            entries.push(...(turn.events ?? []))
+        }
+
+        const feedback = new Map<string, MessageFeedback>()
+        for (const [messageId, row] of Object.entries(payload.feedback ?? {})) {
+            if (row.rating === 'up' || row.rating === 'down') {
+                feedback.set(messageId, {
+                    rating: row.rating,
+                    category: row.category ?? null,
+                    comment: row.comment ?? null,
+                })
+            }
+        }
+        const owned = payload.owned ?? true
+        return { entries, feedback, owned, permission: toPermission(payload.permission, owned) }
+    }
+
+    /**
+     * Rate one assistant message. Idempotent — re-rating overwrites rather than stacking.
+     *
+     * A 404 surfaces immediately. This used to retry once, because the server wrote a conversation's
+     * row only after the stream ended and a thumb clicked the instant a first reply landed could
+     * arrive before the conversation existed. The row is now written at turn start (@nb/task/0020),
+     * so that window is gone and every remaining 404 means the conversation genuinely isn't the
+     * caller's — waiting 700ms to fail cannot turn that into a save.
+     */
+    async rate(
+        conversationId: string,
+        messageId: string,
+        rating: Rating,
+        detail?: FeedbackDetail
+    ): Promise<void> {
+        // Omitting category/comment entirely is meaningful: it tells the server to set the rating
+        // and LEAVE ANY EXISTING NOTE ALONE. Sending them (even as null) overwrites. That is what
+        // makes a bare thumb press safe to fire while a note save is already in flight — the two
+        // writes commute, so their arrival order stops mattering.
+        const body = {
+            conversation_id: conversationId,
+            message_id: messageId,
+            rating,
+            ...(detail === undefined
+                ? {}
+                : {
+                      category: detail.category ?? null,
+                      comment: detail.comment ?? null,
+                  }),
+        }
+        await this.expectOk(await this.send('POST', '/api/feedback', body), 'POST /api/feedback')
+    }
+
+    /**
+     * Un-rate a message. Idempotent: clearing a rating that isn't there still succeeds.
+     *
+     * The ids go in the query string rather than the path — a conversation id is whatever the host
+     * passed as `threadId` and may contain a `/`, which no path segment would match.
+     */
+    async clearRating(conversationId: string, messageId: string): Promise<void> {
+        const query = new URLSearchParams({
+            conversation_id: conversationId,
+            message_id: messageId,
+        })
+        const path = `/api/feedback?${query}`
+        await this.expectOk(await this.send('DELETE', path), 'DELETE /api/feedback')
+    }
+
+    /** File a bug report. `conversationId` is optional — not every bug happens inside a conversation. */
+    async reportBug(report: BugReport): Promise<{ id: number }> {
+        const response = await this.send('POST', '/api/bug-reports', {
+            kind: report.kind,
+            description: report.description,
+            conversation_id: report.conversationId ?? null,
+            include_conversation: report.includeConversation ?? false,
+            diagnostics: report.diagnostics ?? null,
+        })
+        await this.expectOk(response, 'POST /api/bug-reports')
+        return (await response.json()) as { id: number }
+    }
+
+    /**
+     * Rename one conversation server-side. Unlike `delete`, a 404 here is a real error
+     * (there's no "already gone == success" equivalence for a rename) and is thrown like
+     * any other failure. Resolves with the server-stored (stripped) title.
+     */
+    async rename(conversationId: string, title: string): Promise<{ title: string }> {
+        const path = `/api/conversations/${encodeURIComponent(conversationId)}`
+        const response = await fetch(`${this.baseUrl}${path}`, {
+            method: 'PATCH',
+            credentials: 'include',
+            headers: { ...this.headers, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ title }),
+        })
+        if (!response.ok) {
+            // FastAPI's HTTPException(detail=...) is the server's actual reason (e.g. "title
+            // must be at most 80 characters") — surface it instead of a bare status code. Falls
+            // back to a generic message when the body isn't JSON (e.g. an empty 500 body).
+            const body = (await response.json().catch(() => null)) as { detail?: string } | null
+            throw new HistoryApiError(
+                response.status,
+                body?.detail ?? `PATCH ${path} failed: HTTP ${response.status}`
+            )
+        }
+        const payload = (await response.json()) as { title?: string }
+        return { title: payload.title ?? title }
+    }
+
+    /**
+     * Erase one conversation server-side (both histories, annotations, registry row —
+     * see the erasure entry in the domain glossary). Resolves once it is gone; a 404
+     * counts as gone (a repeated delete must not surface as an error).
+     */
+    async delete(conversationId: string): Promise<void> {
+        const path = `/api/conversations/${encodeURIComponent(conversationId)}`
+        const response = await fetch(`${this.baseUrl}${path}`, {
+            method: 'DELETE',
+            credentials: 'include',
+            headers: this.headers,
+        })
+        if (!response.ok && response.status !== 404) {
+            throw new Error(`DELETE ${path} failed: HTTP ${response.status}`)
+        }
+    }
+
+    // --- sharing (@nb/task/0013, @nb/adr/0022): owner management + opening a shared link ----------
+
+    /** Who and what can reach this conversation (owner only): grantees, addresses still waiting for
+     *  a first sign-in, and the org link if one is live. */
+    async listShares(conversationId: string): Promise<ConversationShares> {
+        const payload = (await this.get(
+            `/api/conversations/${encodeURIComponent(conversationId)}/shares`
+        )) as {
+            shares?: {
+                grantee_user_id?: string
+                name?: string | null
+                email?: string | null
+                permission?: string | null
+            }[]
+            pending?: { email?: string; permission?: string | null }[]
+            link?: { token?: string; permission?: string | null } | null
+        }
+        return {
+            shares: (payload.shares ?? []).map((s) => ({
+                granteeUserId: s.grantee_user_id ?? '',
+                name: s.name ?? null,
+                email: s.email ?? null,
+                permission: toPermission(s.permission, false),
+            })),
+            pending: (payload.pending ?? []).map((p) => ({
+                email: p.email ?? '',
+                permission: toPermission(p.permission, false),
+            })),
+            link: payload.link
+                ? {
+                      token: payload.link.token ?? '',
+                      permission: toPermission(payload.link.permission, false),
+                  }
+                : null,
+        }
+    }
+
+    /**
+     * Invite a collaborator by email at `read` or `write`. A known same-tenant user is granted
+     * immediately (`{status:'granted'}`); one who has never signed in is parked until they do
+     * (`{status:'pending'}`). Either way nothing is mailed and no token comes back — there is
+     * nothing for the sender to relay. A cross-tenant address throws `HistoryApiError` (400)
+     * carrying the server's reason.
+     */
+    async invite(
+        conversationId: string,
+        email: string,
+        permission: SharePermission = 'read'
+    ): Promise<InviteResult> {
+        const path = `/api/conversations/${encodeURIComponent(conversationId)}/invites`
+        const payload = (await this.postJsonOrThrow(path, { email, permission })) as {
+            status?: string
+            email?: string
+            grantee_user_id?: string | null
+            permission?: string | null
+            outside_org?: boolean
+        }
+        const granted = toPermission(payload.permission, false)
+        return payload.status === 'pending'
+            ? {
+                  status: 'pending',
+                  email: payload.email ?? email,
+                  permission: granted,
+                  outsideOrg: payload.outside_org ?? false,
+              }
+            : { status: 'granted', granteeUserId: payload.grantee_user_id ?? null, permission: granted }
+    }
+
+    /** Move an existing grantee between read and can-reply. 404s if they hold no grant. */
+    async setSharePermission(
+        conversationId: string,
+        granteeUserId: string,
+        permission: SharePermission
+    ): Promise<void> {
+        const path = `/api/conversations/${encodeURIComponent(
+            conversationId
+        )}/shares/${encodeURIComponent(granteeUserId)}`
+        await this.expectOk(await this.send('PATCH', path, { permission }), `PATCH ${path}`)
+    }
+
+    /** Revoke a grantee's access. Idempotent — a 404/204 both mean "they no longer have access". */
+    async revokeShare(conversationId: string, granteeUserId: string): Promise<void> {
+        const path = `/api/conversations/${encodeURIComponent(
+            conversationId
+        )}/shares/${encodeURIComponent(granteeUserId)}`
+        const response = await this.send('DELETE', path)
+        if (!response.ok && response.status !== 404) {
+            throw new Error(`DELETE ${path} failed: HTTP ${response.status}`)
+        }
+    }
+
+    /** Withdraw an invite still waiting for its recipient's first sign-in. Idempotent. */
+    async cancelPendingShare(conversationId: string, email: string): Promise<void> {
+        const path = `/api/conversations/${encodeURIComponent(
+            conversationId
+        )}/pending-shares/${encodeURIComponent(email)}`
+        const response = await this.send('DELETE', path)
+        if (!response.ok && response.status !== 404) {
+            throw new Error(`DELETE ${path} failed: HTTP ${response.status}`)
+        }
+    }
+
+    /** Mint the conversation's org link, or re-permission the one it already has. The token is kept
+     *  across a read↔write change, so a URL already circulating keeps working; the caller builds the
+     *  URL from its own origin. */
+    async createShareLink(
+        conversationId: string,
+        permission: SharePermission = 'read'
+    ): Promise<OrgShareLink> {
+        const path = `/api/conversations/${encodeURIComponent(conversationId)}/share-links`
+        const payload = (await this.postJsonOrThrow(path, { permission })) as {
+            token?: string
+            permission?: string | null
+        }
+        return { token: payload.token ?? '', permission: toPermission(payload.permission, false) }
+    }
+
+    /** Revoke the org link (idempotent). Because the link *is* the grant, this withdraws it from
+     *  everyone reaching the conversation through it; per-person grants are unaffected. */
+    async revokeShareLink(conversationId: string, token: string): Promise<void> {
+        const path = `/api/conversations/${encodeURIComponent(
+            conversationId
+        )}/share-links/${encodeURIComponent(token)}`
+        const response = await this.send('DELETE', path)
+        if (!response.ok && response.status !== 404) {
+            throw new Error(`DELETE ${path} failed: HTTP ${response.status}`)
+        }
+    }
+
+    /**
+     * Resolve a shared URL's token to the conversation it opens. Grants nothing on its own — the
+     * subsequent `load()` is what admits the caller, via the same live link. A 404 (unknown, revoked,
+     * or another organization's) throws `HistoryApiError`, as does the 401 that means "sign in first",
+     * which the widget distinguishes so it can keep the token across the OAuth round-trip.
+     */
+    async resolveShareLink(token: string): Promise<{ conversationId: string }> {
+        const payload = (await this.get(`/api/share-links/${encodeURIComponent(token)}`)) as {
+            conversation_id?: string
+        }
+        return { conversationId: payload.conversation_id ?? '' }
+    }
+
+    /** GET that surfaces the status (and FastAPI's `detail`) as a `HistoryApiError` — callers here
+     *  branch on 401 vs 404, which a bare `Error` can't express. */
+    private async get(path: string): Promise<unknown> {
+        const response = await fetch(`${this.baseUrl}${path}`, {
+            credentials: 'include',
+            headers: this.headers,
+        })
+        if (!response.ok) {
+            const detail = (await response.json().catch(() => null)) as { detail?: string } | null
+            throw new HistoryApiError(
+                response.status,
+                detail?.detail ?? `GET ${path} failed: HTTP ${response.status}`
+            )
+        }
+        return response.json()
+    }
+
+    private send(
+        method: 'POST' | 'PATCH' | 'DELETE',
+        path: string,
+        body?: unknown
+    ): Promise<Response> {
+        return fetch(`${this.baseUrl}${path}`, {
+            method,
+            credentials: 'include',
+            headers:
+                body === undefined
+                    ? this.headers
+                    : { ...this.headers, 'Content-Type': 'application/json' },
+            body: body === undefined ? undefined : JSON.stringify(body),
+        })
+    }
+
+    private async expectOk(response: Response, what: string): Promise<void> {
+        if (!response.ok) {
+            throw new Error(`${what} failed: HTTP ${response.status}`)
+        }
+    }
+
+    /**
+     * POST that surfaces FastAPI's `HTTPException(detail=…)` as a `HistoryApiError` (like `rename`),
+     * so the sharing flows can show the server's actual reason — the invited email, the wrong org,
+     * an expired link — rather than a bare status code. Returns the parsed JSON body.
+     */
+    private async postJsonOrThrow(path: string, body: unknown): Promise<unknown> {
+        const response = await this.send('POST', path, body)
+        if (!response.ok) {
+            const detail = (await response.json().catch(() => null)) as { detail?: string } | null
+            throw new HistoryApiError(
+                response.status,
+                detail?.detail ?? `POST ${path} failed: HTTP ${response.status}`
+            )
+        }
+        return response.json()
+    }
+}

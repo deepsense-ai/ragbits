@@ -1,0 +1,1167 @@
+/**
+ * The pure fold: `Conversation = foldLog(entries)`.
+ *
+ * A conversation is a pure function of its log. The log is AG-UI events as
+ * received from the wire, plus three local entry types the client itself
+ * appends (`USER_MESSAGE`, `CONFIRMATION_RESPONSE`, `RUN_CANCELLED`) so that
+ * user actions are part of the same replayable record.
+ *
+ * Every update is an immutable path-copy: only the changed timeline item and
+ * the containers above it get new identities, so memoized item components
+ * skip re-rendering untouched blocks.
+ */
+import type {
+    ActivityDeltaEvent,
+    ActivitySnapshotEvent,
+    AguiContentPart,
+    AguiEvent,
+    AguiMessage,
+    AnnotationsPayload,
+    ArtifactPayload,
+    CustomEvent,
+    EscalationPayload,
+    FollowupMessagesPayload,
+    ImagePayload,
+    MessagesSnapshotEvent,
+    ModelUsage,
+    PlanTask,
+    ReferencePayload,
+    RunFinishedEvent,
+    RunInterrupt,
+    SubagentRow,
+    UsagePayload,
+} from './events'
+import { RAGBITS_CUSTOM } from './events'
+import { applyJsonPatch } from './jsonPatch'
+
+// ---------------------------------------------------------------------------
+// Local log entries (client-originated; never sent on the wire)
+// ---------------------------------------------------------------------------
+
+/**
+ * A file the user attached to a message. Carries inline base64 `data` when just sent (so the run
+ * input can embed the bytes for the model); carries a `/blobs/{id}` `url` when restored from server
+ * history (the bytes are dehydrated to the blob store — @nb/domain Blob). Only `name`/`mimeType`
+ * are needed to render the chip.
+ */
+export interface UserAttachment {
+    name: string
+    mimeType: string
+    /** Multimodal part type: `image` for images, else `document`. */
+    kind: 'image' | 'audio' | 'video' | 'document'
+    data?: string
+    url?: string
+}
+
+export interface UserMessageEntry {
+    type: 'USER_MESSAGE'
+    id: string
+    content: string
+    attachments?: UserAttachment[]
+    /** Who wrote this turn, when it wasn't the conversation's owner — a conversation shared with
+     *  write access has more than one possible author (@nb/adr/0022). Absent means the owner, which
+     *  is also how every turn recorded before write sharing reads. */
+    authorName?: string
+}
+
+export interface ConfirmationResponseEntry {
+    type: 'CONFIRMATION_RESPONSE'
+    confirmationId: string
+    confirmed: boolean
+}
+
+/** Appended when the user aborts a streaming run. */
+export interface RunCancelledEntry {
+    type: 'RUN_CANCELLED'
+}
+
+export type LocalEntry =
+    | UserMessageEntry
+    | ConfirmationResponseEntry
+    | RunCancelledEntry
+
+export type LogEntry = AguiEvent | LocalEntry
+
+// ---------------------------------------------------------------------------
+// Timeline items — the view model the fold produces
+// ---------------------------------------------------------------------------
+
+export interface UserItem {
+    kind: 'user'
+    key: string
+    id: string
+    text: string
+    attachments?: UserAttachment[]
+    /** Who wrote this turn, when it wasn't the conversation's owner (@nb/adr/0022). Absent means
+     *  the owner — which is also how every turn recorded before write sharing reads. */
+    authorName?: string
+}
+
+export interface TextItem {
+    kind: 'text'
+    key: string
+    messageId: string
+    text: string
+    streaming: boolean
+}
+
+export interface ReasoningItem {
+    kind: 'reasoning'
+    key: string
+    messageId: string
+    text: string
+    streaming: boolean
+}
+
+export type ToolPhase = 'streaming-args' | 'executing' | 'complete'
+
+export interface ToolItem {
+    kind: 'tool'
+    key: string
+    toolCallId: string
+    name: string
+    args: string
+    result: string | null
+    phase: ToolPhase
+}
+
+export interface PlanItem {
+    kind: 'plan'
+    key: string
+    activityId: string
+    tasks: PlanTask[]
+    /** Fold-internal: raw tool-call args accumulated by planToolPlugin. */
+    source?: string
+}
+
+/**
+ * A multi-agent fan-out's live progress card, folded from ACTIVITY_SNAPSHOT/DELTA with
+ * activityType "SUBAGENTS" (parallel to the PLAN special-case). Rows flip status and gain
+ * findings in place as each subagent runs.
+ */
+export interface SubagentsItem {
+    kind: 'subagents'
+    key: string
+    activityId: string
+    rows: SubagentRow[]
+}
+
+export interface ActivityItem {
+    kind: 'activity'
+    key: string
+    activityId: string
+    activityType: string
+    content: unknown
+}
+
+export interface ImageItem {
+    kind: 'image'
+    key: string
+    id: string
+    url: string
+}
+
+export interface ArtifactItem {
+    kind: 'artifact'
+    key: string
+    id: string
+    name: string
+    mimeType: string
+    url: string
+}
+
+export interface ReferenceItem {
+    kind: 'reference'
+    key: string
+    title: string
+    content: string
+    url: string | null
+}
+
+/** Write-time classification labels for the turn, folded from a `ragbits.annotations` event. */
+export interface AnnotationsItem {
+    kind: 'annotations'
+    key: string
+    annotations: Record<string, string[]>
+}
+
+export type ConfirmationDecision = 'pending' | 'confirmed' | 'declined'
+
+export interface ConfirmationItem {
+    kind: 'confirmation'
+    key: string
+    confirmationId: string
+    toolName: string
+    description: string
+    args: Record<string, unknown>
+    decision: ConfirmationDecision
+}
+
+export interface EscalationItem {
+    kind: 'escalation'
+    key: string
+    reason: string
+    queue: string | null
+    skill: string | null
+    priority: string | null
+    summary: string | null
+}
+
+export interface ErrorItem {
+    kind: 'error'
+    key: string
+    message: string
+    code: string | null
+}
+
+export interface StepItem {
+    kind: 'step'
+    key: string
+    stepName: string
+    status: 'started' | 'finished'
+}
+
+/**
+ * An application-defined item produced by an EventPlugin (or synthesized by
+ * the renderer registry from an unknown CUSTOM event). `name` is the CUSTOM
+ * event name; `data` is whatever the plugin folded out of the payload.
+ */
+export interface CustomItem {
+    kind: 'custom'
+    key: string
+    name: string
+    data: unknown
+}
+
+/** Fallback: any event the fold has no richer shape for stays visible as-is. */
+export interface EventItem {
+    kind: 'event'
+    key: string
+    event: AguiEvent
+}
+
+export type TimelineItem =
+    | UserItem
+    | TextItem
+    | ReasoningItem
+    | ToolItem
+    | PlanItem
+    | SubagentsItem
+    | ActivityItem
+    | ImageItem
+    | ArtifactItem
+    | ReferenceItem
+    | AnnotationsItem
+    | ConfirmationItem
+    | EscalationItem
+    | ErrorItem
+    | StepItem
+    | CustomItem
+    | EventItem
+
+// ---------------------------------------------------------------------------
+// Conversation
+// ---------------------------------------------------------------------------
+
+export type ConversationStatus =
+    | 'idle'
+    | 'running'
+    | 'awaiting-confirmation'
+    | 'error'
+
+export interface Conversation {
+    threadId: string | null
+    runId: string | null
+    status: ConversationStatus
+    items: TimelineItem[]
+    /** Index from item key to position in `items` (fold-internal, but harmless to read). */
+    byKey: Record<string, number>
+    /** Latest AG-UI shared state (STATE_SNAPSHOT / STATE_DELTA). */
+    state: Record<string, unknown> | null
+    /** Latest `ragbits.usage` payload, keyed by model name. */
+    usage: Record<string, ModelUsage> | null
+    /** Latest `ragbits.followup_messages` suggestions (cleared when a run starts). */
+    followups: string[]
+    /** Conversation title from `ragbits.conversation_summary`. */
+    title: string | null
+    error: string | null
+}
+
+export function emptyConversation(): Conversation {
+    return {
+        threadId: null,
+        runId: null,
+        status: 'idle',
+        items: [],
+        byKey: {},
+        state: null,
+        usage: null,
+        followups: [],
+        title: null,
+        error: null,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Extensibility — plugins fold events the core doesn't know about
+// ---------------------------------------------------------------------------
+
+/**
+ * A plugin folds an event the core reducer has no (or the wrong) shape for.
+ * Match either a CUSTOM event `name` (the recommended AG-UI extension point:
+ * `CUSTOM { name: "myapp.chart", value: {...} }`) or any event via `matches`.
+ * Plugins run before the built-in fold, so they can also override built-ins.
+ *
+ * `reduce` must stay pure. Use the exported helpers (`appendTimelineItem`,
+ * `upsertTimelineItem`, `sequenceKey`) to keep updates immutable, e.g.:
+ *
+ *   const chartPlugin: EventPlugin = {
+ *       name: 'myapp.chart',
+ *       reduce: (conv, event) =>
+ *           appendTimelineItem(conv, {
+ *               kind: 'custom',
+ *               key: sequenceKey(conv, 'chart'),
+ *               name: 'myapp.chart',
+ *               data: (event as CustomEvent).value,
+ *           }),
+ *   }
+ */
+export interface EventPlugin {
+    /** CUSTOM event name this plugin folds (e.g. "myapp.chart"). */
+    name?: string
+    /** Alternatively, match arbitrary wire events (new/unknown types). */
+    matches?: (event: AguiEvent) => boolean
+    /** Fold the matched event into the conversation. */
+    reduce: (conv: Conversation, event: AguiEvent) => Conversation
+}
+
+const LOCAL_ENTRY_TYPES = new Set([
+    'USER_MESSAGE',
+    'CONFIRMATION_RESPONSE',
+    'RUN_CANCELLED',
+])
+
+function pluginFor(
+    plugins: readonly EventPlugin[] | undefined,
+    entry: LogEntry
+): EventPlugin | undefined {
+    if (!plugins || plugins.length === 0) return undefined
+    if (LOCAL_ENTRY_TYPES.has(entry.type)) return undefined
+    const event = entry as AguiEvent
+    return plugins.find(
+        (plugin) =>
+            (plugin.name !== undefined &&
+                event.type === 'CUSTOM' &&
+                (event as CustomEvent).name === plugin.name) ||
+            (plugin.matches !== undefined && plugin.matches(event))
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Immutable helpers
+// ---------------------------------------------------------------------------
+
+function appendItem(conv: Conversation, item: TimelineItem): Conversation {
+    return {
+        ...conv,
+        items: [...conv.items, item],
+        byKey: { ...conv.byKey, [item.key]: conv.items.length },
+    }
+}
+
+function replaceItem(
+    conv: Conversation,
+    index: number,
+    item: TimelineItem
+): Conversation {
+    const items = [...conv.items]
+    items[index] = item
+    return { ...conv, items }
+}
+
+/** Update the item at `key` if present; otherwise append `create()`. */
+function upsertItem<T extends TimelineItem>(
+    conv: Conversation,
+    key: string,
+    create: () => T,
+    update: (item: T) => T
+): Conversation {
+    const index = conv.byKey[key]
+    if (index === undefined) return appendItem(conv, update(create()))
+    return replaceItem(conv, index, update(conv.items[index] as T))
+}
+
+/** Update the item at `key` if present; no-op otherwise. */
+function patchItem<T extends TimelineItem>(
+    conv: Conversation,
+    key: string,
+    update: (item: T) => T
+): Conversation {
+    const index = conv.byKey[key]
+    if (index === undefined) return conv
+    return replaceItem(conv, index, update(conv.items[index] as T))
+}
+
+/** Key for otherwise-unkeyed appended items; unique within one conversation. */
+function seqKey(conv: Conversation, prefix: string): string {
+    return `${prefix}:${conv.items.length}`
+}
+
+// Public aliases for plugin authors — the same immutable primitives the core
+// fold is built from.
+export const appendTimelineItem = appendItem
+export const upsertTimelineItem = upsertItem
+export const patchTimelineItem = patchItem
+export const sequenceKey = seqKey
+
+function fallback(conv: Conversation, event: AguiEvent): Conversation {
+    return appendItem(conv, {
+        kind: 'event',
+        key: seqKey(conv, 'event'),
+        event,
+    })
+}
+
+/** Close all still-streaming items (end of run, error, cancel). */
+function finalizeStreaming(conv: Conversation): Conversation {
+    let changed = false
+    const items = conv.items.map((item): TimelineItem => {
+        if (
+            (item.kind === 'text' || item.kind === 'reasoning') &&
+            item.streaming
+        ) {
+            changed = true
+            return { ...item, streaming: false }
+        }
+        if (item.kind === 'tool' && item.phase !== 'complete') {
+            changed = true
+            return { ...item, phase: 'complete' }
+        }
+        return item
+    })
+    return changed ? { ...conv, items } : conv
+}
+
+function hasPendingConfirmation(conv: Conversation): boolean {
+    return conv.items.some(
+        (item) => item.kind === 'confirmation' && item.decision === 'pending'
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Keys
+// ---------------------------------------------------------------------------
+
+const textKey = (messageId: string) => `text:${messageId}`
+const toolKey = (toolCallId: string) => `tool:${toolCallId}`
+const planKey = (activityId: string) => `plan:${activityId}`
+const subagentsKey = (activityId: string) => `subagents:${activityId}`
+const confirmationKey = (id: string) => `confirm:${id}`
+
+/** THINKING_* events carry no messageId; fall back to a per-run reasoning key. */
+function reasoningKey(conv: Conversation, messageId?: string): string {
+    return `reasoning:${messageId ?? `run-${conv.runId ?? 'unstarted'}`}`
+}
+
+// ---------------------------------------------------------------------------
+// The fold
+// ---------------------------------------------------------------------------
+
+export function foldLog(
+    entries: readonly LogEntry[],
+    base?: Conversation,
+    plugins?: readonly EventPlugin[]
+): Conversation {
+    return entries.reduce(
+        (conv, entry) => reduceEntry(conv, entry, plugins),
+        base ?? emptyConversation()
+    )
+}
+
+export function reduceEntry(
+    conv: Conversation,
+    entry: LogEntry,
+    plugins?: readonly EventPlugin[]
+): Conversation {
+    const plugin = pluginFor(plugins, entry)
+    if (plugin) return plugin.reduce(conv, entry as AguiEvent)
+
+    switch (entry.type) {
+        // ----- local entries -------------------------------------------------
+        case 'USER_MESSAGE':
+            return appendItem(
+                { ...conv, followups: [], error: null },
+                {
+                    kind: 'user',
+                    key: `user:${entry.id}`,
+                    id: entry.id,
+                    text: entry.content,
+                    ...(entry.attachments?.length
+                        ? { attachments: entry.attachments }
+                        : {}),
+                    ...(entry.authorName
+                        ? { authorName: entry.authorName }
+                        : {}),
+                }
+            )
+
+        case 'CONFIRMATION_RESPONSE': {
+            const next = patchItem<ConfirmationItem>(
+                conv,
+                confirmationKey(entry.confirmationId),
+                (item) => ({
+                    ...item,
+                    decision: entry.confirmed ? 'confirmed' : 'declined',
+                })
+            )
+            return {
+                ...next,
+                status: next.status === 'awaiting-confirmation' && !hasPendingConfirmation(next)
+                    ? 'idle'
+                    : next.status,
+            }
+        }
+
+        case 'RUN_CANCELLED':
+            return { ...finalizeStreaming(conv), status: 'idle' }
+
+        // ----- lifecycle ------------------------------------------------------
+        case 'RUN_STARTED':
+            return {
+                ...conv,
+                threadId: entry.threadId ?? conv.threadId,
+                runId: entry.runId ?? conv.runId,
+                status: 'running',
+                followups: [],
+                error: null,
+            }
+
+        case 'RUN_FINISHED': {
+            let next = finalizeStreaming(conv)
+            for (const interrupt of interruptsOf(entry)) {
+                next = applyInterrupt(next, interrupt)
+            }
+            return {
+                ...next,
+                status: hasPendingConfirmation(next)
+                    ? 'awaiting-confirmation'
+                    : 'idle',
+            }
+        }
+
+        case 'RUN_ERROR': {
+            const message = entry.message ?? 'Agent run failed'
+            return {
+                ...appendItem(finalizeStreaming(conv), {
+                    kind: 'error',
+                    key: seqKey(conv, 'error'),
+                    message,
+                    code: entry.code ?? null,
+                }),
+                status: 'error',
+                error: message,
+            }
+        }
+
+        case 'STEP_STARTED':
+        case 'STEP_FINISHED': {
+            const stepName = entry.stepName ?? 'step'
+            const status = entry.type === 'STEP_STARTED' ? 'started' : 'finished'
+            return upsertItem<StepItem>(
+                conv,
+                `step:${stepName}`,
+                () => ({
+                    kind: 'step',
+                    key: `step:${stepName}`,
+                    stepName,
+                    status,
+                }),
+                (item) => ({ ...item, status })
+            )
+        }
+
+        // ----- text -----------------------------------------------------------
+        case 'TEXT_MESSAGE_START': {
+            const messageId = entry.messageId ?? seqKey(conv, 'msg')
+            return appendItem(conv, {
+                kind: 'text',
+                key: textKey(messageId),
+                messageId,
+                text: '',
+                streaming: true,
+            })
+        }
+
+        case 'TEXT_MESSAGE_CONTENT':
+        case 'TEXT_MESSAGE_CHUNK': {
+            const delta = entry.delta ?? ''
+            const messageId = entry.messageId ?? lastTextMessageId(conv)
+            if (messageId === null) {
+                return delta === '' ? conv : fallback(conv, entry)
+            }
+            return upsertItem<TextItem>(
+                conv,
+                textKey(messageId),
+                () => ({
+                    kind: 'text',
+                    key: textKey(messageId),
+                    messageId,
+                    text: '',
+                    streaming: true,
+                }),
+                (item) => ({ ...item, text: item.text + delta })
+            )
+        }
+
+        case 'TEXT_MESSAGE_END': {
+            const messageId = entry.messageId ?? lastTextMessageId(conv)
+            if (messageId === null) return conv
+            return patchItem<TextItem>(conv, textKey(messageId), (item) => ({
+                ...item,
+                streaming: false,
+            }))
+        }
+
+        // ----- reasoning --------------------------------------------------------
+        case 'REASONING_START':
+        case 'REASONING_MESSAGE_START':
+        case 'THINKING_START':
+        case 'THINKING_TEXT_MESSAGE_START': {
+            const messageId =
+                'messageId' in entry ? entry.messageId : undefined
+            const key = reasoningKey(conv, messageId)
+            return upsertItem<ReasoningItem>(
+                conv,
+                key,
+                () => ({
+                    kind: 'reasoning',
+                    key,
+                    messageId: messageId ?? key,
+                    text: '',
+                    streaming: true,
+                }),
+                (item) => ({ ...item, streaming: true })
+            )
+        }
+
+        case 'REASONING_MESSAGE_CONTENT':
+        case 'THINKING_TEXT_MESSAGE_CONTENT': {
+            const messageId =
+                'messageId' in entry ? entry.messageId : undefined
+            const key = reasoningKey(conv, messageId)
+            const delta = entry.delta ?? ''
+            return upsertItem<ReasoningItem>(
+                conv,
+                key,
+                () => ({
+                    kind: 'reasoning',
+                    key,
+                    messageId: messageId ?? key,
+                    text: '',
+                    streaming: true,
+                }),
+                (item) => ({ ...item, text: item.text + delta })
+            )
+        }
+
+        case 'REASONING_MESSAGE_END':
+        case 'REASONING_END':
+        case 'THINKING_END':
+        case 'THINKING_TEXT_MESSAGE_END': {
+            const messageId =
+                'messageId' in entry ? entry.messageId : undefined
+            return patchItem<ReasoningItem>(
+                conv,
+                reasoningKey(conv, messageId),
+                (item) => ({ ...item, streaming: false })
+            )
+        }
+
+        // ----- tool calls -------------------------------------------------------
+        case 'TOOL_CALL_START': {
+            const toolCallId = entry.toolCallId ?? seqKey(conv, 'tc')
+            return appendItem(conv, {
+                kind: 'tool',
+                key: toolKey(toolCallId),
+                toolCallId,
+                name: entry.toolCallName ?? 'tool',
+                args: '',
+                result: null,
+                phase: 'streaming-args',
+            })
+        }
+
+        case 'TOOL_CALL_ARGS': {
+            if (!entry.toolCallId) return fallback(conv, entry)
+            const delta = entry.delta ?? ''
+            return upsertItem<ToolItem>(
+                conv,
+                toolKey(entry.toolCallId),
+                () => ({
+                    kind: 'tool',
+                    key: toolKey(entry.toolCallId!),
+                    toolCallId: entry.toolCallId!,
+                    name: 'tool',
+                    args: '',
+                    result: null,
+                    phase: 'streaming-args',
+                }),
+                (item) => ({ ...item, args: item.args + delta })
+            )
+        }
+
+        case 'TOOL_CALL_END': {
+            if (!entry.toolCallId) return conv
+            return patchItem<ToolItem>(
+                conv,
+                toolKey(entry.toolCallId),
+                (item) => ({ ...item, phase: 'executing' })
+            )
+        }
+
+        case 'TOOL_CALL_RESULT': {
+            if (!entry.toolCallId) return fallback(conv, entry)
+            return upsertItem<ToolItem>(
+                conv,
+                toolKey(entry.toolCallId),
+                () => ({
+                    kind: 'tool',
+                    key: toolKey(entry.toolCallId!),
+                    toolCallId: entry.toolCallId!,
+                    name: 'tool',
+                    args: '',
+                    result: null,
+                    phase: 'complete',
+                }),
+                (item) => ({
+                    ...item,
+                    result: entry.content ?? null,
+                    phase: 'complete',
+                })
+            )
+        }
+
+        // ----- activity & state --------------------------------------------------
+        case 'ACTIVITY_SNAPSHOT':
+            return applyActivitySnapshot(conv, entry)
+
+        case 'ACTIVITY_DELTA':
+            return applyActivityDelta(conv, entry)
+
+        case 'STATE_SNAPSHOT':
+            return { ...conv, state: entry.snapshot ?? {} }
+
+        case 'STATE_DELTA': {
+            try {
+                const state = applyJsonPatch(
+                    conv.state ?? {},
+                    entry.delta ?? []
+                ) as Record<string, unknown>
+                return { ...conv, state }
+            } catch {
+                return fallback(conv, entry)
+            }
+        }
+
+        case 'MESSAGES_SNAPSHOT':
+            return applyMessagesSnapshot(conv, entry)
+
+        // ----- custom --------------------------------------------------------------
+        case 'CUSTOM':
+            return applyCustom(conv, entry)
+
+        default:
+            // RAW and anything the protocol adds later: visible, never dropped.
+            return fallback(conv, entry as AguiEvent)
+    }
+}
+
+function lastTextMessageId(conv: Conversation): string | null {
+    for (let i = conv.items.length - 1; i >= 0; i--) {
+        const item = conv.items[i]
+        if (item.kind === 'text') return item.messageId
+    }
+    return null
+}
+
+function interruptsOf(event: RunFinishedEvent): RunInterrupt[] {
+    if (event.outcome?.type !== 'interrupt') return []
+    return event.outcome.interrupts ?? []
+}
+
+function applyInterrupt(
+    conv: Conversation,
+    interrupt: RunInterrupt
+): Conversation {
+    const meta = interrupt.metadata ?? {}
+    if (interrupt.reason === 'escalation') {
+        const payload = meta as EscalationPayload
+        return appendItem(conv, {
+            kind: 'escalation',
+            key: seqKey(conv, 'escalation'),
+            reason: payload.reason ?? interrupt.message ?? 'escalation',
+            queue: payload.target?.queue ?? null,
+            skill: payload.target?.skill ?? null,
+            priority: payload.priority ?? null,
+            summary: payload.summary ?? null,
+        })
+    }
+    // Any other interrupt is a tool-confirmation request.
+    const confirmationId = interrupt.id ?? interrupt.toolCallId ?? ''
+    return appendItem(conv, {
+        kind: 'confirmation',
+        key: confirmationKey(confirmationId),
+        confirmationId,
+        toolName: String(meta.tool_name ?? 'unknown_tool'),
+        description: String(meta.tool_description ?? interrupt.message ?? ''),
+        args: (meta.arguments as Record<string, unknown>) ?? {},
+        decision: 'pending',
+    })
+}
+
+function applyActivitySnapshot(
+    conv: Conversation,
+    event: ActivitySnapshotEvent
+): Conversation {
+    const activityType = event.activityType ?? 'ACTIVITY'
+    const activityId = event.messageId ?? activityType
+    if (activityType === 'PLAN' && event.content?.tasks) {
+        const tasks = event.content.tasks
+        return upsertItem<PlanItem>(
+            conv,
+            planKey(activityId),
+            () => ({
+                kind: 'plan',
+                key: planKey(activityId),
+                activityId,
+                tasks,
+            }),
+            (item) => ({ ...item, tasks })
+        )
+    }
+    if (activityType === 'SUBAGENTS' && event.content?.subagents) {
+        const rows = event.content.subagents
+        return upsertItem<SubagentsItem>(
+            conv,
+            subagentsKey(activityId),
+            () => ({
+                kind: 'subagents',
+                key: subagentsKey(activityId),
+                activityId,
+                rows,
+            }),
+            (item) => ({ ...item, rows })
+        )
+    }
+    const key = `activity:${activityId}`
+    return upsertItem<ActivityItem>(
+        conv,
+        key,
+        () => ({
+            kind: 'activity',
+            key,
+            activityId,
+            activityType,
+            content: event.content ?? null,
+        }),
+        (item) => ({ ...item, content: event.content ?? null })
+    )
+}
+
+function applyActivityDelta(
+    conv: Conversation,
+    event: ActivityDeltaEvent
+): Conversation {
+    const activityId = event.messageId ?? event.activityType ?? null
+    if (activityId === null || !event.patch) return fallback(conv, event)
+    const planIndex = conv.byKey[planKey(activityId)]
+    const subagentsIndex = conv.byKey[subagentsKey(activityId)]
+    const activityIndex = conv.byKey[`activity:${activityId}`]
+    try {
+        if (planIndex !== undefined) {
+            const item = conv.items[planIndex] as PlanItem
+            const patched = applyJsonPatch({ tasks: item.tasks }, event.patch) as {
+                tasks?: PlanTask[]
+            }
+            return replaceItem(conv, planIndex, {
+                ...item,
+                tasks: patched.tasks ?? [],
+            })
+        }
+        if (subagentsIndex !== undefined) {
+            const item = conv.items[subagentsIndex] as SubagentsItem
+            const patched = applyJsonPatch(
+                { subagents: item.rows },
+                event.patch
+            ) as { subagents?: SubagentRow[] }
+            return replaceItem(conv, subagentsIndex, {
+                ...item,
+                rows: patched.subagents ?? [],
+            })
+        }
+        if (activityIndex !== undefined) {
+            const item = conv.items[activityIndex] as ActivityItem
+            return replaceItem(conv, activityIndex, {
+                ...item,
+                content: applyJsonPatch(item.content ?? {}, event.patch),
+            })
+        }
+    } catch {
+        // fall through to the visible fallback
+    }
+    return fallback(conv, event)
+}
+
+/**
+ * MESSAGES_SNAPSHOT is the server's canonical chat history (used for replay /
+ * restore): it rebuilds the message timeline, dropping items that messages
+ * subsume (text, user, tool) and keeping everything else in place.
+ */
+function applyMessagesSnapshot(
+    conv: Conversation,
+    event: MessagesSnapshotEvent
+): Conversation {
+    const kept = conv.items.filter(
+        (item) =>
+            item.kind !== 'user' && item.kind !== 'text' && item.kind !== 'tool'
+    )
+    const rebuilt: TimelineItem[] = []
+    for (const message of event.messages ?? []) {
+        rebuilt.push(...itemsOfMessage(message, rebuilt.length))
+    }
+    const items = [...rebuilt, ...kept]
+    const byKey: Record<string, number> = {}
+    items.forEach((item, index) => {
+        byKey[item.key] = index
+    })
+    return { ...conv, items, byKey }
+}
+
+function itemsOfMessage(message: AguiMessage, seq: number): TimelineItem[] {
+    const id = message.id ?? `snapshot-${seq}`
+    const content = typeof message.content === 'string' ? message.content : ''
+    switch (message.role) {
+        case 'user':
+            return [{ kind: 'user', key: `user:${id}`, id, text: content }]
+        case 'assistant': {
+            const items: TimelineItem[] = []
+            if (content) {
+                items.push({
+                    kind: 'text',
+                    key: textKey(id),
+                    messageId: id,
+                    text: content,
+                    streaming: false,
+                })
+            }
+            for (const call of message.toolCalls ?? []) {
+                const toolCallId = call.id ?? `${id}-tool`
+                items.push({
+                    kind: 'tool',
+                    key: toolKey(toolCallId),
+                    toolCallId,
+                    name: call.function?.name ?? 'tool',
+                    args: call.function?.arguments ?? '',
+                    result: null,
+                    phase: 'complete',
+                })
+            }
+            return items
+        }
+        case 'tool': {
+            // A tool result message: no standalone item (folded into the call
+            // by key when present), but keep it visible if the call is unknown.
+            return message.toolCallId
+                ? []
+                : [
+                      {
+                          kind: 'event',
+                          key: `event:snapshot-${seq}`,
+                          event: {
+                              type: 'MESSAGES_SNAPSHOT',
+                              messages: [message],
+                          },
+                      },
+                  ]
+        }
+        default:
+            return [] // system/developer messages are not rendered
+    }
+}
+
+function applyCustom(conv: Conversation, event: CustomEvent): Conversation {
+    const value = (event.value ?? {}) as Record<string, unknown>
+    switch (event.name) {
+        case RAGBITS_CUSTOM.reference: {
+            const payload = value as ReferencePayload
+            return appendItem(conv, {
+                kind: 'reference',
+                key: seqKey(conv, 'ref'),
+                title: payload.title ?? 'Reference',
+                content: payload.content ?? '',
+                url: payload.url ?? null,
+            })
+        }
+
+        case RAGBITS_CUSTOM.usage: {
+            const payload = value as UsagePayload
+            return { ...conv, usage: payload.usage ?? null }
+        }
+
+        case RAGBITS_CUSTOM.followupMessages: {
+            const payload = value as FollowupMessagesPayload
+            return { ...conv, followups: payload.messages ?? [] }
+        }
+
+        case RAGBITS_CUSTOM.conversationSummary: {
+            const summary = (value as { summary?: unknown }).summary
+            return typeof summary === 'string'
+                ? { ...conv, title: summary }
+                : fallback(conv, event)
+        }
+
+        case RAGBITS_CUSTOM.image: {
+            const payload = value as ImagePayload
+            if (!payload.url) return fallback(conv, event)
+            return appendItem(conv, {
+                kind: 'image',
+                key: seqKey(conv, 'img'),
+                id: payload.id ?? seqKey(conv, 'img'),
+                url: payload.url,
+            })
+        }
+
+        case RAGBITS_CUSTOM.artifact: {
+            const payload = value as ArtifactPayload
+            if (!payload.url) return fallback(conv, event)
+            const key = seqKey(conv, 'artifact')
+            return appendItem(conv, {
+                kind: 'artifact',
+                key,
+                id: payload.id ?? key,
+                name: payload.name ?? 'artifact',
+                mimeType: payload.mimeType ?? 'application/octet-stream',
+                url: payload.url,
+            })
+        }
+
+        case RAGBITS_CUSTOM.annotations: {
+            const payload = value as AnnotationsPayload
+            const annotations = payload.annotations ?? {}
+            if (Object.keys(annotations).length === 0) return fallback(conv, event)
+            return appendItem(conv, {
+                kind: 'annotations',
+                key: seqKey(conv, 'annot'),
+                annotations,
+            })
+        }
+
+        default:
+            // Unknown custom events stay visible as labeled cards. Register an
+            // EventPlugin to fold application-specific names into richer items.
+            return fallback(conv, event)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Derived helpers
+// ---------------------------------------------------------------------------
+
+/**
+ * A user message's wire `content`: plain text, or multimodal parts when files are attached. The
+ * inline base64 `data` (just-sent) or `/blobs/{id}` `url` (replayed) rides along so the trailing
+ * message carries the bytes/reference the backend needs (@nb/adr/0004, @nb/adr/0005).
+ */
+function userContent(
+    text: string,
+    attachments?: UserAttachment[]
+): string | AguiContentPart[] {
+    if (!attachments?.length) return text
+    const parts: AguiContentPart[] = [{ type: 'text', text }]
+    for (const att of attachments) {
+        const source =
+            att.data !== undefined
+                ? { type: 'data' as const, value: att.data, mimeType: att.mimeType }
+                : { type: 'url' as const, value: att.url ?? '', mimeType: att.mimeType }
+        parts.push({ type: att.kind, source, metadata: { name: att.name } })
+    }
+    return parts
+}
+
+/** Chat history for the next RunAgentInput, derived from the conversation. */
+export function messagesOfConversation(conv: Conversation): AguiMessage[] {
+    // Attachment bytes ride only the trailing user message: the backend consumes uploads from that
+    // message alone (@nb/adr/0005), so carrying the (base64) data on earlier messages would resend
+    // every prior upload on every turn for nothing. Send earlier user messages as plain text.
+    let lastUserIndex = -1
+    for (let i = 0; i < conv.items.length; i++) {
+        if (conv.items[i].kind === 'user') lastUserIndex = i
+    }
+    const messages: AguiMessage[] = []
+    for (let i = 0; i < conv.items.length; i++) {
+        const item = conv.items[i]
+        if (item.kind === 'user') {
+            const attachments = i === lastUserIndex ? item.attachments : undefined
+            messages.push({
+                id: item.id,
+                role: 'user',
+                content: userContent(item.text, attachments),
+            })
+        } else if (item.kind === 'text' && item.text) {
+            messages.push({
+                id: item.messageId,
+                role: 'assistant',
+                content: item.text,
+            })
+        }
+    }
+    return messages
+}
+
+/** Pending confirmations (the ones the user still has to answer). */
+export function pendingConfirmations(conv: Conversation): ConfirmationItem[] {
+    return conv.items.filter(
+        (item): item is ConfirmationItem =>
+            item.kind === 'confirmation' && item.decision === 'pending'
+    )
+}
+
+/**
+ * Merge adjacent streaming deltas that target the same item so a whole flush
+ * batch reduces in O(items) instead of O(deltas). Pure; the canonical log
+ * keeps the original un-coalesced entries.
+ */
+export function coalesceEntries(entries: readonly LogEntry[]): LogEntry[] {
+    const out: LogEntry[] = []
+    for (const entry of entries) {
+        const prev = out[out.length - 1]
+        if (
+            prev !== undefined &&
+            entry.type === prev.type &&
+            'delta' in entry &&
+            'delta' in prev &&
+            (entry.type === 'TEXT_MESSAGE_CONTENT' ||
+                entry.type === 'REASONING_MESSAGE_CONTENT' ||
+                entry.type === 'THINKING_TEXT_MESSAGE_CONTENT' ||
+                entry.type === 'TOOL_CALL_ARGS') &&
+            sameTarget(prev, entry)
+        ) {
+            out[out.length - 1] = {
+                ...prev,
+                delta: (prev.delta ?? '') + (entry.delta ?? ''),
+            } as LogEntry
+            continue
+        }
+        out.push(entry)
+    }
+    return out
+}
+
+function sameTarget(a: LogEntry, b: LogEntry): boolean {
+    const ids = (entry: LogEntry) =>
+        entry as { messageId?: string; toolCallId?: string }
+    return (
+        ids(a).messageId === ids(b).messageId &&
+        ids(a).toolCallId === ids(b).toolCallId
+    )
+}

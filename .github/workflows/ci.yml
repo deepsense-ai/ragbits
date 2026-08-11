@@ -1,0 +1,120 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      # uv sync builds the rb2-db wheel (crates/rb2-db) from source.
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: Set up Python
+        run: uv python install 3.10
+
+      - name: Install dependencies
+        run: uv sync --group dev
+
+      - name: Ruff lint
+        run: uv run ruff check .
+
+      - name: Ruff format check
+        run: uv run ruff format --check .
+
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The workspace targets >=3.10; run the low and a current version so a
+        # 3.11/3.12-only breakage surfaces in CI rather than for users.
+        python-version: ['3.10', '3.12', '3.13']
+
+    steps:
+      - uses: actions/checkout@v5
+
+      # The storage layer is an embedded database behind a Rust (PyO3) extension —
+      # `uv sync` builds the rb2-db wheel from crates/rb2-db, so tests need no
+      # external database service at all.
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: Set up Python
+        run: uv python install ${{ matrix.python-version }}
+
+      - name: Install dependencies
+        run: uv sync --group dev
+
+      - name: Run tests
+        run: >-
+          uv run pytest
+          --cov=packages/ragbits/src
+          --cov=packages/rb2-auth/src
+          --cov=packages/rb2-otel/src
+          --cov=packages/rb2-adapters-claude/src
+          --cov=packages/rb2-adapters-openai/src
+          --cov=packages/rb2-adapters-pydantic/src
+          --cov=packages/rb2-annotations/src
+          --cov=packages/rb2-bugreports/src
+          --cov=packages/rb2-connections/src
+          --cov=packages/rb2-feedback/src
+          --cov-fail-under=80
+          tests/
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Test
+        run: npm test
+
+      - name: Build composed frontend
+        run: npm run build
+
+  launcher:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Check formatting
+        run: cargo fmt --all --check
+
+      - name: Lint
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test --workspace

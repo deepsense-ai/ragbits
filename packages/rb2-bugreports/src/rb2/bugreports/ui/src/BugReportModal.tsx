@@ -1,0 +1,241 @@
+/**
+ * BugReportModal — the header "Report" button's modal: file a bug, or share a feature idea, about
+ * anything you can't flag from a chat message (a broken page, a connection, an idea). Message-level
+ * quality complaints live on the thumbs-down, not here.
+ *
+ * "Share this conversation" sends CONSENT, not a transcript. The event log already is the
+ * conversation and the report points at it; copying it into the report would duplicate the source
+ * of truth and outlive any later purge of the original.
+ *
+ * Focus is trapped while open and returned to whatever opened it on close — a modal you can tab out
+ * of behind the backdrop is a modal a keyboard user cannot finish.
+ */
+import { useEffect, useId, useRef, useState } from 'react'
+
+const KIND_LABELS: Record<string, string> = {
+    bug: '🐞 Bug',
+    feedback: '💡 Feedback',
+}
+
+const label = (kind: string) => KIND_LABELS[kind] ?? kind
+
+export interface BugReportDraft {
+    /** The conversation open when the modal was launched; null → a report about the app itself. */
+    conversationId: string | null
+    /** The run in flight when the modal opened. Snapshotted here, not re-read at submit: by the time
+     *  the user finishes typing, the store may have moved on to a different run. */
+    runId: string | null
+}
+
+const FOCUSABLE =
+    'button:not(:disabled), [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+
+export function BugReportModal({
+    draft,
+    kinds,
+    onSubmit,
+    onClose,
+}: {
+    draft: BugReportDraft
+    kinds: string[]
+    onSubmit: (report: {
+        kind: string
+        description: string
+        includeConversation: boolean
+    }) => Promise<void>
+    onClose: () => void
+}) {
+    // The server owns the vocabulary, but bug/feedback are fixed and few — fall back so the toggle
+    // always renders, even against an older server that sends no kinds.
+    const options = kinds.length ? kinds : ['bug', 'feedback']
+    const [kind, setKind] = useState(options[0])
+    const [description, setDescription] = useState('')
+    const [includeConversation, setIncludeConversation] = useState(
+        draft.conversationId !== null
+    )
+    const [submitting, setSubmitting] = useState(false)
+    const [sent, setSent] = useState(false)
+    const [error, setError] = useState<string | null>(null)
+
+    const dialogRef = useRef<HTMLDivElement>(null)
+    const textRef = useRef<HTMLTextAreaElement>(null)
+    const titleId = useId()
+
+    // Acknowledge the report before closing. Someone who took the trouble to write one deserves to
+    // know it landed — a modal that just vanishes reads exactly like a modal that lost it.
+    useEffect(() => {
+        if (!sent) return
+        const timer = setTimeout(onClose, 2200)
+        return () => clearTimeout(timer)
+    }, [sent, onClose])
+
+    useEffect(() => {
+        const opener = document.activeElement as HTMLElement | null
+        textRef.current?.focus()
+        return () => opener?.focus?.()
+    }, [])
+
+    // Esc closes; Tab cycles inside the dialog instead of escaping to the page behind it.
+    useEffect(() => {
+        const onKeyDown = (event: KeyboardEvent) => {
+            if (event.key === 'Escape') {
+                event.stopPropagation()
+                onClose()
+                return
+            }
+            if (event.key !== 'Tab' || !dialogRef.current) return
+            const focusable = Array.from(
+                dialogRef.current.querySelectorAll<HTMLElement>(FOCUSABLE)
+            )
+            if (focusable.length === 0) return
+            const first = focusable[0]
+            const last = focusable[focusable.length - 1]
+            if (event.shiftKey && document.activeElement === first) {
+                event.preventDefault()
+                last.focus()
+            } else if (!event.shiftKey && document.activeElement === last) {
+                event.preventDefault()
+                first.focus()
+            }
+        }
+        document.addEventListener('keydown', onKeyDown, true)
+        return () => document.removeEventListener('keydown', onKeyDown, true)
+    }, [onClose])
+
+    const submit = async () => {
+        const text = description.trim()
+        if (!text || submitting) return
+        setSubmitting(true)
+        setError(null)
+        try {
+            await onSubmit({
+                kind,
+                description: text,
+                includeConversation,
+            })
+            setSent(true)
+        } catch {
+            // Keep the modal open with the text intact — a report that silently vanished is worse
+            // than one that says it failed, and retyping it is the last thing an annoyed user wants.
+            setError("Couldn't send that. Try again in a moment.")
+            setSubmitting(false)
+        }
+    }
+
+    return (
+        <div
+            className="absolute inset-0 z-20 flex items-center justify-center bg-ink/30 p-4"
+            onClick={(event) => {
+                if (event.target === event.currentTarget) onClose()
+            }}
+        >
+            <div
+                ref={dialogRef}
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby={titleId}
+                className="w-full max-w-lg rounded-lg border border-line bg-paper p-5 shadow-lg"
+            >
+                <div className="flex items-start justify-between gap-3">
+                    <h2 id={titleId} className="text-sm font-semibold">
+                        {sent ? 'Report sent' : 'Report a bug or share feedback'}
+                    </h2>
+                    <button
+                        type="button"
+                        onClick={onClose}
+                        aria-label="Close"
+                        className="rounded-md px-1.5 py-1 text-sm leading-none text-ink-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                    >
+                        ✕
+                    </button>
+                </div>
+
+                {sent ? (
+                    <p role="status" className="mt-3 text-sm text-ink-muted">
+                        Thanks — the team can see it now.
+                    </p>
+                ) : (
+                    <>
+                        <div className="mt-4 flex flex-wrap gap-1.5">
+                            {options.map((option) => (
+                                <button
+                                    key={option}
+                                    type="button"
+                                    aria-pressed={kind === option}
+                                    onClick={() => setKind(option)}
+                                    className={`rounded-full border px-2.5 py-0.5 text-xs ${
+                                        kind === option
+                                            ? 'border-accent bg-accent/10 text-accent'
+                                            : 'border-line text-ink-muted hover:border-ink-faint hover:text-ink'
+                                    }`}
+                                >
+                                    {label(option)}
+                                </button>
+                            ))}
+                        </div>
+
+                        <textarea
+                            ref={textRef}
+                            rows={5}
+                            maxLength={10000}
+                            value={description}
+                            onChange={(event) =>
+                                setDescription(event.target.value)
+                            }
+                            placeholder={
+                                kind === 'feedback'
+                                    ? 'What would you like to see?'
+                                    : 'What happened? What did you expect instead?'
+                            }
+                            className="mt-3 w-full resize-y rounded-md border border-line bg-surface px-3 py-2 text-sm text-ink placeholder:text-ink-faint focus-visible:outline-2 focus-visible:outline-offset-[-1px] focus-visible:outline-accent"
+                        />
+
+                        {draft.conversationId && (
+                            <label className="mt-3 flex items-start gap-2 text-xs text-ink-muted">
+                                <input
+                                    type="checkbox"
+                                    checked={includeConversation}
+                                    onChange={(event) =>
+                                        setIncludeConversation(
+                                            event.target.checked
+                                        )
+                                    }
+                                    className="mt-0.5"
+                                />
+                                <span>
+                                    Let the team read this conversation. It helps
+                                    a lot — without it they only see your
+                                    description.
+                                </span>
+                            </label>
+                        )}
+
+                        {error && (
+                            <p role="alert" className="mt-3 text-xs text-alert">
+                                {error}
+                            </p>
+                        )}
+
+                        <div className="mt-4 flex justify-end gap-2">
+                            <button
+                                type="button"
+                                onClick={onClose}
+                                className="rounded-md border border-line bg-surface px-3 py-1.5 text-xs font-medium text-ink-muted hover:border-ink-faint hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type="button"
+                                onClick={submit}
+                                disabled={!description.trim() || submitting}
+                                className="rounded-md bg-ink px-3 py-1.5 text-xs font-medium text-paper hover:opacity-85 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                            >
+                                {submitting ? 'Sending…' : 'Send report'}
+                            </button>
+                        </div>
+                    </>
+                )}
+            </div>
+        </div>
+    )
+}

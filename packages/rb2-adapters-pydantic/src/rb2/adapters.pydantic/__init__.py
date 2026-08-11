@@ -1,0 +1,21 @@
+"""Pydantic AI adapter for the ragbits AG-UI serving layer.
+
+Installed as its own distribution (``rb2-adapters-pydantic``) so the core serving layer never
+imports the SDK; ``rb2.serve.registration`` resolves this module for ``framework="pydantic_ai"``.
+"""
+
+from .adapter import (
+    PydanticAgentAdapter,
+    PydanticFunctionAdapter,
+    build_adapter,
+    build_pydantic_adapter,
+)
+from .connected_tools import build_connection_tools
+
+__all__ = [
+    "PydanticAgentAdapter",
+    "PydanticFunctionAdapter",
+    "build_adapter",
+    "build_connection_tools",
+    "build_pydantic_adapter",
+]

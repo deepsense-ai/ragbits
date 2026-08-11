@@ -1,0 +1,14 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["vite/client", "@testing-library/jest-dom"]
+  },
+  "include": [
+    "packages/*/src/**/*",
+    "packages/*/__tests__/**/*",
+    "apps/*/src/**/*",
+    "apps/*/vite.config.ts",
+    "vitest.config.ts",
+    "vitest.setup.ts"
+  ]
+}

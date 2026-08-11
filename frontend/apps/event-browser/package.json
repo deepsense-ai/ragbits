@@ -1,0 +1,20 @@
+{
+  "name": "event-browser",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 5174",
+    "build": "vite build",
+    "preview": "vite preview --port 5174"
+  },
+  "dependencies": {
+    "@fontsource/ibm-plex-mono": "^5.2.5",
+    "@fontsource/ibm-plex-sans": "^5.2.5",
+    "@fontsource/ibm-plex-serif": "^5.2.5",
+    "@ragbits/agui": "*",
+    "@ragbits/agui-react": "*",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  }
+}

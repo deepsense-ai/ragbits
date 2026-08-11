@@ -1,0 +1,1472 @@
+"""End-to-end API tests: POST /agui streams SSE *and* records; history endpoints replay.
+
+Runs on the shared embedded ``db_conn`` fixture. The agent is a stub adapter — canned AG-UI events
+plus TurnContext outputs — so the whole pipeline (stream → event log → usage → journal memory →
+replay) is exercised without any SDK or network.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import hashlib
+import json
+import time
+
+import pytest
+from ag_ui.core import (
+    RunFinishedEvent,
+    RunStartedEvent,
+    TextMessageContentEvent,
+    TextMessageEndEvent,
+    TextMessageStartEvent,
+)
+from fastapi.testclient import TestClient
+from rb2.history.tables import (
+    AGUI_EVENTS,
+    CONVERSATIONS,
+    LLM_CALLS,
+    MEMORY_JOURNAL,
+    TURNS,
+    now_utc,
+)
+from rb2.serve.app import build_fastapi_app
+from rb2.bugreports.store import REPORTS
+from rb2.serve.app import build_fastapi_app
+
+
+class StubAdapter:
+    sdk = "stub"
+
+    def __init__(self, fail: bool = False) -> None:
+        self.fail = fail
+        self.seen_memory: list[bytes | None] = []
+
+    def stream(self, ctx):
+        return self._gen(ctx)
+
+    async def _gen(self, ctx):
+        self.seen_memory.append(ctx.memory)
+        yield RunStartedEvent(thread_id=ctx.run_input.thread_id, run_id=ctx.run_input.run_id)
+        yield TextMessageStartEvent(message_id="m1", role="assistant")
+        yield TextMessageContentEvent(message_id="m1", delta="hello")
+        if self.fail:
+            raise RuntimeError("stub exploded")
+        yield TextMessageEndEvent(message_id="m1")
+        ctx.new_memory = json.dumps([{"turn": len(self.seen_memory)}]).encode()
+        ctx.usage = {"input_tokens": 7, "output_tokens": 3, "total_tokens": 10}
+        ctx.llm_calls = [{"provider": "stub", "model": "stub-1", "input_tokens": 7, "output_tokens": 3}]
+        ctx.provider, ctx.model = "stub", "stub-1"
+        yield RunFinishedEvent(thread_id=ctx.run_input.thread_id, run_id=ctx.run_input.run_id)
+
+
+class EraseMidStreamAdapter(StubAdapter):
+    """From its second turn on, erases its own conversation mid-stream — the DELETE-while-the-
+    agent-is-answering race, deterministically."""
+
+    sdk = "eraser"
+
+    def __init__(self, db) -> None:
+        super().__init__()
+        self.db = db
+
+    async def _gen(self, ctx):
+        if ctx.memory is not None:  # an existing conversation: the user hits delete mid-run
+            from rb2.history.retention import erase_conversation
+
+            erase_conversation(self.db, ctx.tenant_id, ctx.conversation_id)
+        async for event in super()._gen(ctx):
+            yield event
+
+
+@pytest.fixture
+def client(db_conn, tenant, monkeypatch):
+    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
+    # No auth configured for this stub-adapter suite: exercise the pipeline via the explicit dev
+    # escape hatch (get_principal then resolves the dev principal's tenant from RAGBITS_TENANT_ID).
+    monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
+    app = build_fastapi_app(
+        adapters={"stub": StubAdapter(), "boom": StubAdapter(fail=True), "eraser": EraseMidStreamAdapter(db_conn)},
+        db=db_conn,
+    )
+    with TestClient(app) as test_client:
+        yield test_client
+
+
+def _run_payload(thread_id: str, text: str, agent: str = "stub", run_id: str = "run-1") -> dict:
+    return {
+        "threadId": thread_id,
+        "runId": run_id,
+        "messages": [{"id": "u1", "role": "user", "content": text}],
+        "tools": [],
+        "context": [],
+        "state": None,
+        "forwardedProps": {"agent": agent},
+    }
+
+
+def _upload_payload(thread_id: str, text: str, data: bytes, run_id: str = "run-1") -> dict:
+    """A run payload whose trailing user message carries one inline (data-source) attachment."""
+    payload = _run_payload(thread_id, text, run_id=run_id)
+    payload["messages"][-1]["content"] = [
+        {"type": "text", "text": text},
+        {
+            "type": "image",
+            "source": {"type": "data", "value": base64.b64encode(data).decode(), "mimeType": "image/png"},
+            "metadata": {"name": "upload.png"},
+        },
+    ]
+    return payload
+
+
+def _sse_events(text: str) -> list[dict]:
+    return [json.loads(line[len("data: ") :]) for line in text.splitlines() if line.startswith("data: ")]
+
+
+def _turn_rows(db_conn, tenant: str, conversation_id: str) -> list[dict]:
+    with db_conn.read() as view:
+        return [row for _, row in view.prefix(TURNS, tenant, conversation_id)]
+
+
+def _feedback_rows(db_conn, tenant: str, conversation_id: str) -> list[dict]:
+    with db_conn.read() as view:
+        return [row for _, row in view.prefix(FEEDBACK, tenant, conversation_id)]
+
+
+def _journal_rows(db_conn, tenant: str, conversation_id: str) -> list[dict]:
+    with db_conn.read() as view:
+        return [row for _, row in view.prefix(MEMORY_JOURNAL, tenant, conversation_id)]
+
+
+def test_agui_streams_sse_and_records_everything(client, db_conn, tenant):
+    response = client.post("/agui", json=_run_payload("conv-1", "What's the weather in Warsaw?"))
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+
+    events = _sse_events(response.text)
+    types = [e["type"] for e in events]
+    assert types == ["RUN_STARTED", "TEXT_MESSAGE_START", "TEXT_MESSAGE_CONTENT", "TEXT_MESSAGE_END", "RUN_FINISHED"]
+    # the log-only user-message event is stored but never streamed
+    assert not any(e.get("name") == "ragbits.user_message" for e in events)
+
+    # conversation list — a conversation you started is your own (@nb/task/0013)
+    listed = client.get("/api/conversations").json()["conversations"]
+    assert [c["conversation_id"] for c in listed] == ["conv-1"]
+    assert listed[0]["title"] == "What's the weather in Warsaw?"
+    assert listed[0]["sdk"] == "stub"
+    assert listed[0]["owned"] is True and listed[0]["shared_by"] is None
+
+    # replay: same events, turn-grouped, plus the user message; owned by the caller
+    replay = client.get("/api/conversations/conv-1").json()
+    assert replay["owned"] is True
+    assert len(replay["turns"]) == 1
+    turn = replay["turns"][0]
+    assert turn["user"] == {"message_id": "u1", "content": "What's the weather in Warsaw?"}
+    assert [e["type"] for e in turn["events"]] == types
+
+    # usage + llm_calls + journal memory landed
+    (turn_row,) = _turn_rows(db_conn, tenant, "conv-1")
+    assert turn_row["status"] == "ok" and turn_row["input_tokens"] == 7 and turn_row["sdk"] == "stub"
+    with db_conn.read() as view:
+        calls = [row for _, row in view.prefix(LLM_CALLS, tenant, "conv-1")]
+    assert [c["model"] for c in calls] == ["stub-1"]
+    assert [r["kind"] for r in _journal_rows(db_conn, tenant, "conv-1")] == ["entry"]
+
+
+def test_second_turn_gets_stored_memory_and_keeps_sdk(client):
+    client.post("/agui", json=_run_payload("conv-2", "first"))
+    # second turn asks for a different adapter — the conversation's registered SDK must win
+    client.post("/agui", json=_run_payload("conv-2", "second", agent="boom", run_id="run-2"))
+
+    replay = client.get("/api/conversations/conv-2").json()
+    assert replay["sdk"] == "stub"
+    assert [t["user"]["content"] for t in replay["turns"]] == ["first", "second"]
+
+    adapter = client.app.state.adapters["stub"]
+    assert adapter.seen_memory[0] is None  # first turn: no memory yet
+    assert json.loads(adapter.seen_memory[1]) == [{"turn": 1}]  # second turn: stored journal loaded
+
+
+def test_failed_run_emits_run_error_and_records_error_turn(client, db_conn, tenant):
+    response = client.post("/agui", json=_run_payload("conv-err", "hi", agent="boom"))
+    events = _sse_events(response.text)
+    assert events[-1]["type"] == "RUN_ERROR"
+    assert "stub exploded" in events[-1]["message"]
+
+    (row,) = _turn_rows(db_conn, tenant, "conv-err")
+    # The persisted error is the exception class only — a stable code for metrics. The full text
+    # lives in the server log and the client's RUN_ERROR, never in a billing row that tombstone-mode
+    # erasure preserves.
+    assert row["status"] == "error" and row["error"] == "RuntimeError"
+
+    # the partial stream + RUN_ERROR are still the user-visible record
+    replay = client.get("/api/conversations/conv-err").json()
+    assert replay["status"] == "error"
+    assert [e["type"] for e in replay["turns"][0]["events"]][-1] == "RUN_ERROR"
+
+
+def test_rerun_without_new_user_input_does_not_duplicate_history(client, db_conn, tenant):
+    """A re-post whose trailing entry is the assistant's reply carries no new input — the old
+    user message must not be logged again (nor re-fed to the agent). See @nb/adr/0005."""
+    client.post("/agui", json=_run_payload("conv-d", "hello"))
+
+    replayed = _run_payload("conv-d", "hello", run_id="run-2")
+    replayed["messages"].append({"id": "a1", "role": "assistant", "content": "hi there"})
+    client.post("/agui", json=replayed)
+
+    replay = client.get("/api/conversations/conv-d").json()
+    users = [t["user"] for t in replay["turns"] if t["user"]]
+    assert len(users) == 1  # the answered message shows once, not once per re-post
+
+
+def _user_turns(client, conversation_id: str) -> list[dict]:
+    replay = client.get(f"/api/conversations/{conversation_id}").json()
+    return [turn["user"] for turn in replay["turns"] if turn["user"]]
+
+
+# The `resume` array the widget posts to answer a tool confirmation — see
+# `ChatStore.respondToConfirmation` in frontend/packages/agui/src/store.ts.
+_CONFIRMATION_RESUME = [{"interruptId": "conf-1", "status": "resolved", "payload": {"approved": True}}]
+
+
+@pytest.mark.parametrize("preamble", [None, "This action needs your approval:"])
+def test_resume_after_a_confirmation_carries_no_new_user_input(client, preamble):
+    """Both real interrupt-resume wire shapes (@nb/adr/0022, verified against `ChatStore`).
+
+    The widget answers a confirmation by re-posting the conversation plus a `resume` entry; the
+    user typed nothing new. `messagesOfConversation` emits only user and assistant-text items —
+    a confirmation and a tool call become no message at all — so what sits trailing depends
+    entirely on whether the agent streamed a preamble before interrupting:
+
+      - preamble:   [user, assistant] — trailing-only alone already reads this as replay;
+      - tool-first: [user]            — the already-answered message is trailing, and
+                                        trailing-only alone would read it as NEW input.
+
+    Both must record no second user message: the resume flag decides, not the position.
+    """
+    conversation_id = f"conv-resume-{'pre' if preamble else 'toolfirst'}"
+    client.post("/agui", json=_run_payload(conversation_id, "delete the file"))
+
+    resumed = _run_payload(conversation_id, "delete the file", run_id="run-2")
+    if preamble:
+        resumed["messages"].append({"id": "a1", "role": "assistant", "content": preamble})
+    resumed["resume"] = _CONFIRMATION_RESUME
+    client.post("/agui", json=resumed)
+
+    assert len(_user_turns(client, conversation_id)) == 1
+
+
+def test_resume_still_records_the_turn_and_advances_memory(client):
+    """A resume run carries no new input but is still a real turn: it runs on stored memory and
+    persists its own events and memory (@nb/adr/0005 — no-new-input is not an error)."""
+    client.post("/agui", json=_run_payload("conv-resume-turn", "delete the file"))
+    resumed = _run_payload("conv-resume-turn", "delete the file", run_id="run-2")
+    resumed["resume"] = _CONFIRMATION_RESUME
+    response = client.post("/agui", json=resumed)
+
+    assert [e["type"] for e in _sse_events(response.text)][-1] == "RUN_FINISHED"
+    replay = client.get("/api/conversations/conv-resume-turn").json()
+    assert len(replay["turns"]) == 2  # the resume is its own recorded turn...
+    assert replay["turns"][1]["user"] is None  # ...with no user message of its own
+    adapter = client.app.state.adapters["stub"]
+    assert json.loads(adapter.seen_memory[1]) == [{"turn": 1}]  # ran on the first turn's memory
+
+
+def test_retry_after_cancelling_a_run_is_new_input(client):
+    """Cancel-then-retry: the widget's stop() appends only a local RUN_CANCELLED entry (no
+    message), so a retry re-posts with the user's message trailing and no `resume`. That is new
+    input by both halves of the rule — a cancelled turn deliberately does not advance memory
+    (@nb/adr/0013), so the message must reach the agent again rather than be dropped as replay."""
+    client.post("/agui", json=_run_payload("conv-cancel", "first"))
+
+    retried = _run_payload("conv-cancel", "first", run_id="run-2")
+    retried["messages"] = [
+        {"id": "u1", "role": "user", "content": "first"},
+        {"id": "a1", "role": "assistant", "content": "hi"},
+        {"id": "u2", "role": "user", "content": "second"},
+    ]
+    client.post("/agui", json=retried)
+
+    assert [t["content"] for t in _user_turns(client, "conv-cancel")] == ["first", "second"]
+
+
+def test_context_limit_failure_reports_readably_and_persists_compacted_memory(db_conn, tenant, monkeypatch):
+    """The autocompact floor (@nb/adr/0015): when an adapter gives up on a context-window
+    rejection, the client gets a user-facing RUN_ERROR with code=context_limit — and the
+    compacted memory the adapter left in ctx.new_memory is persisted despite the error turn,
+    so the user's next message runs against the shortened history."""
+    from rb2.serve.agents.base import ContextWindowExceededError
+
+    class GivesUpAdapter(StubAdapter):
+        sdk = "limited"
+
+        async def _gen(self, ctx):
+            yield RunStartedEvent(thread_id=ctx.run_input.thread_id, run_id=ctx.run_input.run_id)
+            ctx.new_memory = json.dumps(["compacted history"]).encode()
+            raise ContextWindowExceededError("The conversation grew too long — please send your message again.")
+
+    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
+    monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
+    app = build_fastapi_app(adapters={"limited": GivesUpAdapter()}, db=db_conn)
+    with TestClient(app) as limited_client:
+        response = limited_client.post("/agui", json=_run_payload("conv-limit", "hi", agent="limited"))
+        events = _sse_events(response.text)
+        assert events[-1]["type"] == "RUN_ERROR"
+        assert events[-1]["code"] == "context_limit"
+        assert events[-1]["message"] == "The conversation grew too long — please send your message again."
+
+    with db_conn.read() as view:
+        assert view.get(CONVERSATIONS, (tenant, "conv-limit"))["status"] == "error"
+    from rb2.history.memory_journal import MemoryJournalStore
+
+    materialized, _ = MemoryJournalStore(db_conn).materialize(tenant, "conv-limit")
+    assert json.loads(materialized) == ["compacted history"]  # survived the failed turn
+
+
+def test_config_flags_and_health(client):
+    config = client.get("/api/config").json()
+    assert config["conversation_history"] is True
+    assert client.get("/health").json() == {"status": "ok"}
+    # The widget renders the reason/bug vocabularies the server sends rather than a second copy of
+    # its own — so the server has to actually send them.
+    feedback = config["features"]["feedback"]
+    assert feedback["like"]["enabled"] is True
+    assert "incorrect" in feedback["categories"]
+    bugreports = config["features"]["bugreports"]
+    assert bugreports["enabled"] is True
+    assert set(bugreports["kinds"]) == {"bug", "feedback"}
+
+
+def test_unknown_conversation_404s(client):
+    assert client.get("/api/conversations/nope").status_code == 404
+
+
+def test_current_context_is_readable_from_inside_a_turn(db_conn, tenant, monkeypatch):
+    """rb2.current_context(): a bring-your-own-agent tool has no argument carrying the turn's
+    identity, so the app installs it ambiently around the adapter stream — any code the turn runs
+    (here: the adapter body standing in for tool code) can read who/where it is running for."""
+    import rb2
+
+    seen: list = []
+
+    class NosyAdapter(StubAdapter):
+        sdk = "nosy"
+
+        async def _gen(self, ctx):
+            seen.append(rb2.current_context())
+            async for event in super()._gen(ctx):
+                yield event
+
+    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
+    monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
+    monkeypatch.setenv("RAGBITS_USER_ID", "alice")
+    app = build_fastapi_app(adapters={"nosy": NosyAdapter()}, db=db_conn)
+    with TestClient(app) as nosy_client:
+        nosy_client.post("/agui", json=_run_payload("conv-ctx", "hi", agent="nosy"))
+
+    assert len(seen) == 1 and seen[0] is not None
+    assert seen[0].conversation_id == "conv-ctx"
+    assert seen[0].tenant_id == tenant
+    assert seen[0].user_id == "alice"
+    assert rb2.current_context() is None  # reset once the turn is over
+
+
+# --- feedback: rating one message ------------------------------------------------------------------
+
+
+def _rate(client, conversation_id: str, message_id: str, rating: str, **extra):
+    body = {"conversation_id": conversation_id, "message_id": message_id, "rating": rating, **extra}
+    return client.post("/api/feedback", json=body)
+
+
+def _unrate(client, conversation_id: str, message_id: str):
+    return client.delete("/api/feedback", params={"conversation_id": conversation_id, "message_id": message_id})
+
+
+def test_rating_upserts_replays_and_clears(client, db_conn, tenant):
+    client.post("/agui", json=_run_payload("conv-f", "hello"))
+
+    assert _rate(client, "conv-f", "m1", "up").status_code == 200
+    assert client.get("/api/conversations/conv-f").json()["feedback"] == {
+        "m1": {"rating": "up", "category": None, "comment": None}
+    }
+
+    # Changing your mind overwrites the vote — it does not stack a second row behind it.
+    assert _rate(client, "conv-f", "m1", "down", category="incorrect", comment="  wrong city  ").status_code == 200
+    replay = client.get("/api/conversations/conv-f").json()
+    assert replay["feedback"] == {"m1": {"rating": "down", "category": "incorrect", "comment": "wrong city"}}
+    with db_conn.read() as view:
+        assert len(view.prefix(FEEDBACK, tenant)) == 1
+
+    # Un-voting is idempotent: the second DELETE still leaves the caller in the state they asked for.
+    assert _unrate(client, "conv-f", "m1").status_code == 204
+    assert _unrate(client, "conv-f", "m1").status_code == 204
+    assert client.get("/api/conversations/conv-f").json()["feedback"] == {}
+
+
+def test_rating_only_write_keeps_the_note_the_user_wrote(client):
+    """The rating and the note are two writes, and they can be in flight at once (press 👎, then
+    immediately save the note). HTTP gives no ordering guarantee, so if a bare rating clobbered the
+    note, the press landing *second* would silently delete text the user just typed.
+
+    Omitting category/comment therefore means "leave them alone"; sending them (even as null) means
+    "overwrite". That makes the two writes commute, and the arrival order stops mattering.
+    """
+    client.post("/agui", json=_run_payload("conv-n", "hello"))
+    assert _rate(client, "conv-n", "m1", "down", category="incorrect", comment="Warsaw is in Poland").status_code == 200
+
+    # A bare thumb press — the exact shape the widget sends on a click — must not eat the note.
+    assert _rate(client, "conv-n", "m1", "up").status_code == 200
+    assert client.get("/api/conversations/conv-n").json()["feedback"] == {
+        "m1": {"rating": "up", "category": "incorrect", "comment": "Warsaw is in Poland"}
+    }
+
+    # Explicit nulls (the note form saved with its fields cleared) DO clear it.
+    assert _rate(client, "conv-n", "m1", "down", category=None, comment=None).status_code == 200
+    assert client.get("/api/conversations/conv-n").json()["feedback"] == {
+        "m1": {"rating": "down", "category": None, "comment": None}
+    }
+
+
+def test_a_conversation_id_containing_a_slash_can_be_rated_and_un_rated(client, db_conn, tenant):
+    """`conversation_id` is whatever the host sent as `threadId` — the server never constrains its
+    shape. When the un-rate route carried the id as a path segment, an id with a `/` could be rated
+    but never cleared: a permanently lit thumb the user could not turn off. Both ids now ride in the
+    body / query string, so neither write is at the mercy of the id's spelling.
+
+    (The live widget reaches this case through its own store, not through replay: `GET
+    /api/conversations/{id}` still takes the id as a path segment and cannot address such a
+    conversation at all — a pre-existing limitation of the history API, not this route's to fix.)
+    """
+    conversation_id = "tenant/acme/conv-1"
+    client.post("/agui", json=_run_payload(conversation_id, "hello"))
+
+    assert _rate(client, conversation_id, "m1", "up").status_code == 200
+    assert [r["rating"] for r in _feedback_rows(db_conn, tenant, conversation_id)] == ["up"]
+
+    assert _unrate(client, conversation_id, "m1").status_code == 204
+    assert _feedback_rows(db_conn, tenant, conversation_id) == []
+
+
+def test_rating_records_the_principal_not_the_body(client, db_conn, tenant):
+    """Identity comes from the Principal. A body that tries to name its own tenant/user is rejected
+    outright (extra="forbid") rather than quietly ignored."""
+    client.post("/agui", json=_run_payload("conv-p", "hello"))
+
+    smuggled = _rate(client, "conv-p", "m1", "up", tenant_id="somebody-else", user_id="root")
+    assert smuggled.status_code == 422
+
+    assert _rate(client, "conv-p", "m1", "up").status_code == 200
+    # The row landed under the caller's tenant (the key prefix) and the dev principal's user id.
+    (row,) = _feedback_rows(db_conn, tenant, "conv-p")
+    assert row["user_id"] == "dev"
+
+
+def test_rating_rejects_unknown_and_foreign_conversations(client, tenant2, monkeypatch):
+    assert _rate(client, "no-such-conv", "m1", "up").status_code == 404
+
+    client.post("/agui", json=_run_payload("conv-mine", "hello"))
+    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant2)  # same widget, different tenant behind it
+    assert _rate(client, "conv-mine", "m1", "up").status_code == 404
+
+
+def test_rating_is_scoped_to_the_callers_user(client, monkeypatch):
+    """@nb/task/0035: a rating route must check ownership, not just tenant+existence."""
+    monkeypatch.setenv("RAGBITS_USER_ID", "alice")
+    client.post("/agui", json=_run_payload("conv-mine", "hello"))
+
+    monkeypatch.setenv("RAGBITS_USER_ID", "bob")
+    assert _rate(client, "conv-mine", "m1", "up").status_code == 404
+
+    monkeypatch.setenv("RAGBITS_USER_ID", "alice")
+    assert _rate(client, "conv-mine", "m1", "up").status_code == 200
+
+
+def test_unrate_is_scoped_to_the_callers_user(client, db_conn, monkeypatch, tenant):
+    """Clearing someone else's rating must stay a no-op 204 (idempotent-by-design), not actually
+    delete the real owner's rating."""
+    monkeypatch.setenv("RAGBITS_USER_ID", "alice")
+    client.post("/agui", json=_run_payload("conv-mine", "hello"))
+    assert _rate(client, "conv-mine", "m1", "up").status_code == 200
+
+    monkeypatch.setenv("RAGBITS_USER_ID", "bob")
+    assert _unrate(client, "conv-mine", "m1").status_code == 204  # no-op, not an error
+
+    (row,) = _feedback_rows(db_conn, tenant, "conv-mine")
+    assert row["rating"] == "up"  # alice's rating survived bob's attempt
+
+    monkeypatch.setenv("RAGBITS_USER_ID", "alice")
+    assert _unrate(client, "conv-mine", "m1").status_code == 204
+    assert client.get("/api/conversations/conv-mine").json()["feedback"] == {}
+
+
+def test_rating_rejects_a_rating_that_is_not_a_rating(client):
+    client.post("/agui", json=_run_payload("conv-v", "hello"))
+    assert _rate(client, "conv-v", "m1", "sideways").status_code == 422
+    assert _rate(client, "conv-v", "m1", "down", category="not-a-category").status_code == 422
+    assert _rate(client, "conv-v", "m1", "down", comment="x" * 4_001).status_code == 422
+
+
+def test_rating_accepts_a_message_the_log_has_not_caught_up_with(client):
+    """Events are only persisted once the stream ends, so a thumb clicked the instant a reply lands
+    can beat its own message into the DB. That must not 404 — the conversation is what we verify."""
+    client.post("/agui", json=_run_payload("conv-race", "hello"))
+    assert _rate(client, "conv-race", "m-not-yet-in-the-log", "up").status_code == 200
+
+
+# --- feedback: filing a bug report -----------------------------------------------------------------
+
+
+def _report_row(db_conn, tenant: str, report_id: int) -> dict | None:
+    with db_conn.read() as view:
+        return view.get(REPORTS, (tenant, report_id))
+
+
+def test_bug_report_without_a_conversation(client, db_conn, tenant):
+    """The complaint a user files when nothing works — there is no conversation to attach."""
+    response = client.post(
+        "/api/bug-reports",
+        json={"kind": "bug", "description": "the widget never opens"},
+    )
+    assert response.status_code == 201
+    report_id = response.json()["id"]
+
+    # Found under the caller's tenant (the key prefix is the old row's tenant_id column).
+    row = _report_row(db_conn, tenant, report_id)
+    assert row is not None
+    assert row["kind"] == "bug"
+    assert row["conversation_id"] is None
+    assert row["status"] == "new"
+    assert row["include_conversation"] is False  # nothing to attach, so no consent to record
+
+
+def test_bug_report_attaches_a_conversation_and_scrubs_diagnostics(client, db_conn, tenant):
+    client.post("/agui", json=_run_payload("conv-b", "hello"))
+    response = client.post(
+        "/api/bug-reports",
+        json={
+            "kind": "bug",
+            "description": "it invented a city",
+            "conversation_id": "conv-b",
+            "include_conversation": True,
+            "diagnostics": {
+                "run_id": "run-1",
+                "url": "https://app.example.com/chat?session_token=hunter2#frag",
+                "user_agent": "Firefox",
+                "session_cookie": "leak-me",  # not on the allowlist
+            },
+        },
+    )
+    assert response.status_code == 201
+
+    row = _report_row(db_conn, tenant, response.json()["id"])
+    assert row["include_conversation"] is True
+    assert row["conversation_id"] == "conv-b"
+    # The query string carried a token and the client sent a key we never asked for: neither is
+    # stored, because a human opens this record later.
+    assert row["diagnostics"] == {
+        "run_id": "run-1",
+        "url": "https://app.example.com/chat",
+        "user_agent": "Firefox",
+    }
+
+
+def test_bug_report_cannot_attach_someone_elses_conversation(client, tenant2, monkeypatch):
+    """`include_conversation` is a grant to read that transcript — so the id must be checked, or a
+    user could get a reviewer to open a stranger's conversation."""
+    client.post("/agui", json=_run_payload("conv-secret", "my private question"))
+    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant2)
+
+    response = client.post(
+        "/api/bug-reports",
+        json={
+            "kind": "bug",
+            "description": "look at this",
+            "conversation_id": "conv-secret",
+            "include_conversation": True,
+        },
+    )
+    assert response.status_code == 404
+
+
+def test_bug_report_cannot_attach_a_same_tenant_strangers_conversation(client, monkeypatch):
+    """@nb/task/0035: the same protection, one level down from tenant — a same-tenant stranger's
+    conversation must be rejected too, not just a cross-tenant one."""
+    monkeypatch.setenv("RAGBITS_USER_ID", "alice")
+    client.post("/agui", json=_run_payload("conv-secret", "my private question"))
+
+    monkeypatch.setenv("RAGBITS_USER_ID", "bob")
+    response = client.post(
+        "/api/bug-reports",
+        json={"kind": "bug", "description": "look at this", "conversation_id": "conv-secret"},
+    )
+    assert response.status_code == 404
+
+    monkeypatch.setenv("RAGBITS_USER_ID", "alice")
+    response = client.post(
+        "/api/bug-reports",
+        json={"kind": "bug", "description": "look at this", "conversation_id": "conv-secret"},
+    )
+    assert response.status_code == 201
+
+
+def test_bug_report_kind_is_bug_or_feedback(client, db_conn, tenant):
+    """`kind` forks the report; a feature idea files as `feedback`, and anything else is rejected."""
+    assert client.post("/api/bug-reports", json={"kind": "feedback", "description": "add export"}).status_code == 201
+    with db_conn.read() as view:
+        (last,) = view.prefix(REPORTS, tenant, reverse=True, limit=1)
+    assert last[1]["kind"] == "feedback"
+
+    # An unknown kind is a validation error, not a silently-stored row.
+    assert client.post("/api/bug-reports", json={"kind": "rant", "description": "x"}).status_code == 422
+    # `kind` defaults to bug when omitted.
+    assert client.post("/api/bug-reports", json={"description": "no kind given"}).status_code == 201
+
+
+def test_bug_report_rejects_empty_text_and_throttles_floods(client, monkeypatch):
+    assert client.post("/api/bug-reports", json={"description": "   "}).status_code == 422
+
+    monkeypatch.setenv("RAGBITS_BUG_REPORTS_PER_HOUR", "2")
+    for _ in range(2):
+        assert client.post("/api/bug-reports", json={"description": "again"}).status_code == 201
+    throttled = client.post("/api/bug-reports", json={"description": "and again"})
+    assert throttled.status_code == 429
+    assert throttled.headers["Retry-After"] == "3600"
+
+
+# --- cancel propagation: client disconnect tears the agent down (@nb/adr/0006) ---------------------
+
+
+class ForeverAdapter:
+    """Streams indefinitely (like a real agent mid-generation) and records its own teardown.
+
+    ``teardown_completed`` only flips true if the generator's ``finally`` await runs to completion —
+    the exact await Starlette's anyio cancellation would otherwise interrupt, leaving a real SDK's
+    subprocess alive. See @nb/adr/0006.
+    """
+
+    sdk = "forever"
+
+    def __init__(self) -> None:
+        self.torn_down = False
+        self.teardown_completed = False
+
+    def stream(self, ctx):
+        return self._gen(ctx)
+
+    async def _gen(self, ctx):
+        yield RunStartedEvent(thread_id=ctx.run_input.thread_id, run_id=ctx.run_input.run_id)
+        yield TextMessageStartEvent(message_id="m1", role="assistant")
+        try:
+            while True:
+                yield TextMessageContentEvent(message_id="m1", delta="tick")
+                await asyncio.sleep(0.02)
+        finally:
+            self.torn_down = True
+            await asyncio.sleep(0.02)  # emulate an awaiting teardown (e.g. terminating a subprocess)
+            self.teardown_completed = True
+
+
+def _agui_scope() -> dict:
+    return {
+        "type": "http",
+        "asgi": {"version": "3.0", "spec_version": "2.3"},  # matches uvicorn -> Starlette's cancel path
+        "http_version": "1.1",
+        "method": "POST",
+        "path": "/agui",
+        "raw_path": b"/agui",
+        "query_string": b"",
+        "scheme": "http",
+        "server": ("test", 80),
+        "client": ("test", 12345),
+        "headers": [(b"content-type", b"application/json"), (b"host", b"test")],
+    }
+
+
+async def _post_agui_then_disconnect(app, payload: dict, *, deadline: float = 5.0) -> list[bytes]:
+    """Drive one POST /agui through the ASGI interface, then disconnect mid-stream.
+
+    Returns the SSE body chunks the client received before disconnecting — one per yielded frame.
+    """
+    body = json.dumps(payload).encode()
+    scope = _agui_scope()
+    disconnect = asyncio.Event()
+    chunks: list[bytes] = []
+    body_read = False
+
+    async def receive():
+        nonlocal body_read
+        if not body_read:
+            body_read = True
+            return {"type": "http.request", "body": body, "more_body": False}
+        await disconnect.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        if message["type"] == "http.response.body" and message.get("body"):
+            chunks.append(message["body"])
+
+    task = asyncio.ensure_future(app(scope, receive, send))
+    for _ in range(int(deadline / 0.01)):  # wait until the stream is clearly mid-flight
+        if any(b"tick" in c for c in chunks):
+            break
+        await asyncio.sleep(0.01)
+    assert any(b"tick" in c for c in chunks), "stream never started"
+    disconnect.set()
+    await asyncio.wait_for(task, timeout=deadline)
+    return chunks
+
+
+async def _wait_for(predicate, *, deadline: float = 5.0) -> bool:
+    for _ in range(int(deadline / 0.02)):
+        if predicate():
+            return True
+        await asyncio.sleep(0.02)
+    return False
+
+
+async def test_client_disconnect_cancels_run_and_records_cancelled(db_conn, tenant, monkeypatch):
+    """Stop → disconnect must tear the agent down (its awaiting teardown completes) and record the
+    interrupted turn as ``cancelled`` — not run to completion server-side. See @nb/adr/0006."""
+    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
+    monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
+    adapter = ForeverAdapter()
+    app = build_fastapi_app(adapters={"forever": adapter}, db=db_conn)
+
+    async with app.router.lifespan_context(app):
+        await _post_agui_then_disconnect(app, _run_payload("conv-x", "stream forever", agent="forever"))
+        # The producer finishes teardown + persist off the response's call stack, just after the
+        # response returns; wait for it.
+        assert await _wait_for(lambda: adapter.teardown_completed), "SDK teardown did not complete"
+
+        def _status():
+            return _conv_row(db_conn, tenant, "conv-x")
+
+        assert await _wait_for(lambda: _status() is not None and _status()["status"] == "cancelled")
+
+    assert _status()["status"] == "cancelled"
+    # a cancelled turn does not advance conversation memory
+    assert _journal_rows(db_conn, tenant, "conv-x") == []
+
+    assert [r["status"] for r in _turn_rows(db_conn, tenant, "conv-x")] == ["cancelled"]
+
+    # The partial stream is recorded (user message + started content), with no RUN_FINISHED.
+    replay_events = _run_and_load_events(db_conn, tenant, "conv-x")
+    types = [e["type"] for e in replay_events]
+    assert "RUN_STARTED" in types and "RUN_FINISHED" not in types
+
+
+def _run_and_load_events(db_conn, tenant: str, conversation_id: str) -> list[dict]:
+    with db_conn.read() as view:
+        return [row["event"] for _, row in view.prefix(AGUI_EVENTS, tenant, conversation_id)]
+
+
+class BurstAdapter:
+    """Emits a fixed burst of content frames with no awaits between them, then streams forever.
+
+    With a small stream queue the burst outruns a mid-stream disconnect, so frames pile up in the
+    bounded queue — the exact backlog that must NOT be persisted (the client never saw it).
+    """
+
+    sdk = "burst"
+
+    def __init__(self, burst: int = 20) -> None:
+        self.burst = burst
+        self.teardown_completed = False
+
+    def stream(self, ctx):
+        return self._gen(ctx)
+
+    async def _gen(self, ctx):
+        yield RunStartedEvent(thread_id=ctx.run_input.thread_id, run_id=ctx.run_input.run_id)
+        yield TextMessageStartEvent(message_id="m1", role="assistant")
+        try:
+            for _ in range(self.burst):
+                yield TextMessageContentEvent(message_id="m1", delta="tick")  # no await: fills the queue
+            while True:
+                await asyncio.sleep(0.02)
+                yield TextMessageContentEvent(message_id="m1", delta="tick")
+        finally:
+            self.teardown_completed = True
+
+
+async def _post_agui_receive_until_then_disconnect(app, payload: dict, marker: bytes, *, deadline: float = 5.0):
+    """Drive one POST /agui, wait until a frame containing ``marker`` is received, then disconnect."""
+    body = json.dumps(payload).encode()
+    scope = _agui_scope()
+    disconnect = asyncio.Event()
+    chunks: list[bytes] = []
+    body_read = False
+
+    async def receive():
+        nonlocal body_read
+        if not body_read:
+            body_read = True
+            return {"type": "http.request", "body": body, "more_body": False}
+        await disconnect.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        if message["type"] == "http.response.body" and message.get("body"):
+            chunks.append(message["body"])
+
+    task = asyncio.ensure_future(app(scope, receive, send))
+    for _ in range(int(deadline / 0.01)):
+        if any(marker in c for c in chunks):
+            break
+        await asyncio.sleep(0.01)
+    assert any(marker in c for c in chunks), f"never received {marker!r}"
+    disconnect.set()
+    await asyncio.wait_for(task, timeout=deadline)
+    return chunks
+
+
+async def _post_agui_stall_then_disconnect(app, payload: dict, *, stall_after: int, deadline: float = 5.0):
+    """Drive one POST /agui, let the client accept ``stall_after`` frames then stop draining (so the
+    bounded stream queue backs up behind it), and finally disconnect. Returns the received chunks."""
+    body = json.dumps(payload).encode()
+    scope = _agui_scope()
+    disconnect = asyncio.Event()
+    gate = asyncio.Event()  # never set: the stalled client blocks here until the disconnect cancels it
+    stalled = asyncio.Event()
+    chunks: list[bytes] = []
+    body_read = False
+
+    async def receive():
+        nonlocal body_read
+        if not body_read:
+            body_read = True
+            return {"type": "http.request", "body": body, "more_body": False}
+        await disconnect.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        if message["type"] == "http.response.body" and message.get("body"):
+            if len(chunks) >= stall_after:
+                # Block *before* appending, so a frame the stalled client never accepted is neither
+                # counted here nor delivery-confirmed on the relay side — the two stay in lockstep.
+                stalled.set()
+                await gate.wait()
+            chunks.append(message["body"])
+
+    task = asyncio.ensure_future(app(scope, receive, send))
+    await asyncio.wait_for(stalled.wait(), timeout=deadline)
+    await asyncio.sleep(0.1)  # let the producer fill the bounded queue behind the stalled client
+    disconnect.set()
+    await asyncio.wait_for(task, timeout=deadline)
+    return chunks
+
+
+def _conv_row(db_conn, tenant: str, conversation_id: str):
+    with db_conn.read() as view:
+        return view.get(CONVERSATIONS, (tenant, conversation_id))
+
+
+def _turn_count(db_conn, tenant: str, conversation_id: str) -> int:
+    """Committed turns — written only inside ``_persist_turn``'s transaction, so a count of 1 is
+    proof the persist worker ran to completion (unlike the conversation row, which exists from
+    turn start)."""
+    return len(_turn_rows(db_conn, tenant, conversation_id))
+
+
+async def test_cancelled_turn_persists_only_delivered_frames(db_conn, tenant, monkeypatch):
+    """A disconnect must persist only the frames the relay actually yielded — never the queue
+    backlog the client never saw (the event log's 'what the user saw' invariant)."""
+    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
+    monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
+    monkeypatch.setattr("rb2.serve.app._STREAM_QUEUE_MAXSIZE", 4)  # tiny queue => backlog on disconnect
+    adapter = BurstAdapter(burst=20)
+    app = build_fastapi_app(adapters={"burst": adapter}, db=db_conn)
+
+    async with app.router.lifespan_context(app):
+        # Accept 3 frames (RUN_STARTED, TextMessageStart, one tick) then stall; the 20-frame burst
+        # piles up in the 4-slot queue behind the stalled client before we disconnect.
+        chunks = await _post_agui_stall_then_disconnect(
+            app, _run_payload("conv-trunc", "burst", agent="burst"), stall_after=3
+        )
+        assert await _wait_for(lambda: _conv_row(db_conn, tenant, "conv-trunc") is not None)
+        assert await _wait_for(lambda: _conv_row(db_conn, tenant, "conv-trunc")["status"] == "cancelled")
+
+    persisted = _run_and_load_events(db_conn, tenant, "conv-trunc")
+    delivered = [c for c in chunks if b"data:" in c]  # one SSE frame per body chunk
+    assert len(delivered) == 3
+    # Log-only user message (never streamed) + exactly the 3 frames the client saw. Without
+    # truncation the queue backlog (far more than 3 of the 20 burst frames) would be persisted too.
+    assert len(persisted) == 1 + len(delivered)
+
+
+async def test_disconnect_during_persist_still_records_the_turn(db_conn, tenant, monkeypatch):
+    """A disconnect that lands while the persistence worker is running must not abandon it: the turn
+    is recorded in full and its connection is closed only after the worker finishes."""
+    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
+    monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
+
+    import rb2.serve.app as app_module
+
+    original_persist = app_module._persist_turn
+
+    def slow_persist(*args, **kwargs):
+        time.sleep(0.3)  # widen the window so the disconnect lands mid-persist
+        return original_persist(*args, **kwargs)
+
+    monkeypatch.setattr(app_module, "_persist_turn", slow_persist)
+    app = build_fastapi_app(adapters={"stub": StubAdapter()}, db=db_conn)
+
+    async with app.router.lifespan_context(app):
+        # The stub streams to completion (RUN_FINISHED), then the producer enters the slow persist;
+        # disconnecting right after RUN_FINISHED cancels the task while that worker is in flight.
+        await _post_agui_receive_until_then_disconnect(
+            app, _run_payload("conv-persist", "hi", agent="stub"), marker=b"RUN_FINISHED"
+        )
+        # Wait on the turn's own usage row, not on the conversation row: since @nb/task/0020 the
+        # registry row is written at turn start, so its presence — and its default 'active' status —
+        # say nothing about whether the shielded persist worker ever finished. The `turns` row is
+        # written only inside that worker's transaction, so it is the honest barrier here.
+        assert await _wait_for(lambda: _turn_count(db_conn, tenant, "conv-persist") == 1)
+
+    row = _conv_row(db_conn, tenant, "conv-persist")
+    assert row["status"] == "active"  # the completed run is recorded, not lost to the disconnect
+    # the persist worker ran to completion (memory advanced)
+    assert len(_journal_rows(db_conn, tenant, "conv-persist")) == 1
+
+    types = [e["type"] for e in _run_and_load_events(db_conn, tenant, "conv-persist")]
+    assert "RUN_STARTED" in types and "RUN_FINISHED" in types
+
+
+def test_blob_download_forces_attachment(client, db_conn, tenant):
+    from rb2.history.blobs import RedbBlobStore
+    from rb2.serve.store import AguiStore
+
+    # A blob is only downloadable through a conversation that references it (@nb/task/0034) — link
+    # it to the dev principal's own conversation before downloading.
+    client.post("/agui", json=_run_payload("conv-blob", "hi"))
+    data = b"# report\n\nhi"
+    ref = RedbBlobStore(db_conn).put(data, "text/markdown", tenant_id=tenant)
+    AguiStore(db_conn, sdk="stub").link_blobs(tenant, "conv-blob", [ref])
+
+    resp = client.get(f"/blobs/{ref.removeprefix('blob://')}")
+    assert resp.status_code == 200
+    assert resp.content == data
+    assert resp.headers["content-type"].startswith("text/markdown")
+    # A client/agent-supplied media type must never render inline on this cookie-auth origin.
+    assert resp.headers["content-disposition"] == "attachment"
+    assert resp.headers["x-content-type-options"] == "nosniff"
+    assert client.get("/blobs/deadbeef").status_code == 404
+
+
+def test_blob_download_is_tenant_scoped(client, db_conn, tenant2):
+    from rb2.history.blobs import RedbBlobStore
+
+    # A blob owned by another tenant is invisible to this client's tenant — 404, not 200.
+    ref = RedbBlobStore(db_conn).put(b"secret", "text/plain", tenant_id=tenant2)
+    assert client.get(f"/blobs/{ref.removeprefix('blob://')}").status_code == 404
+
+
+def test_delete_conversation_erases_it_end_to_end(client, db_conn, tenant):
+    client.post("/agui", json=_run_payload("conv-del", "remember me"))
+    assert client.get("/api/conversations/conv-del").status_code == 200
+
+    assert client.delete("/api/conversations/conv-del").status_code == 204
+
+    assert client.get("/api/conversations/conv-del").status_code == 404
+    assert client.get("/api/conversations").json()["conversations"] == []
+    assert client.delete("/api/conversations/conv-del").status_code == 404  # second delete: gone is gone
+    # default policy tombstones the usage rows instead of dropping them
+    with db_conn.read() as view:
+        turn_keys = [key for key, _ in view.prefix(TURNS, tenant)]
+    assert [key[1].startswith("deleted:") for key in turn_keys] == [True]
+
+
+def test_erase_landing_mid_run_cannot_be_resurrected_by_the_late_persist(client, db_conn, tenant):
+    """The user deletes the conversation while the agent is still answering: the stream finishes
+    for the client, but the turn's persistence is dropped — the erased conversation stays gone
+    instead of being recreated by the post-stream persist."""
+    client.post("/agui", json=_run_payload("conv-race", "first", agent="eraser"))
+    assert client.get("/api/conversations/conv-race").status_code == 200
+
+    response = client.post("/agui", json=_run_payload("conv-race", "second", agent="eraser", run_id="run-2"))
+    assert response.status_code == 200  # the in-flight stream itself completes normally
+
+    assert client.get("/api/conversations/conv-race").status_code == 404
+    assert client.get("/api/conversations").json()["conversations"] == []
+    assert _run_and_load_events(db_conn, tenant, "conv-race") == []  # nothing persisted after the erase
+    assert _conv_row(db_conn, tenant, "conv-race")["status"] == "deleted"  # the gravestone held
+
+
+def test_delete_is_scoped_to_the_callers_tenant(client, monkeypatch, tenant):
+    client.post("/agui", json=_run_payload("conv-mine", "hello"))
+
+    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant + "-someone-else")  # the dev principal's tenant
+    assert client.delete("/api/conversations/conv-mine").status_code == 404  # not yours: not found
+
+    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
+    assert client.delete("/api/conversations/conv-mine").status_code == 204
+
+
+def test_rename_conversation_end_to_end(client):
+    client.post("/agui", json=_run_payload("conv-ren", "hello"))
+
+    response = client.patch("/api/conversations/conv-ren", json={"title": "  My renamed chat  "})
+    assert response.status_code == 200
+    assert response.json() == {"conversation_id": "conv-ren", "title": "My renamed chat"}  # server-side strip
+
+    listed = client.get("/api/conversations").json()["conversations"]
+    assert listed[0]["title"] == "My renamed chat"
+
+
+def test_rename_unknown_conversation_404s(client):
+    assert client.patch("/api/conversations/nope", json={"title": "x"}).status_code == 404
+
+
+def test_rename_is_scoped_to_the_callers_tenant(client, monkeypatch, tenant):
+    client.post("/agui", json=_run_payload("conv-mine", "hello"))
+
+    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant + "-someone-else")  # the dev principal's tenant
+    assert client.patch("/api/conversations/conv-mine", json={"title": "not yours"}).status_code == 404
+
+    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
+    assert client.patch("/api/conversations/conv-mine", json={"title": "mine"}).status_code == 200
+
+
+def test_rename_rejects_empty_title(client):
+    client.post("/agui", json=_run_payload("conv-blank", "hello"))
+    original = client.get("/api/conversations/conv-blank").json()["title"]
+
+    assert client.patch("/api/conversations/conv-blank", json={"title": "   "}).status_code == 400
+
+    assert client.get("/api/conversations/conv-blank").json()["title"] == original
+
+
+def test_rename_rejects_over_length_title(client):
+    client.post("/agui", json=_run_payload("conv-long", "hello"))
+    original = client.get("/api/conversations/conv-long").json()["title"]
+
+    response = client.patch("/api/conversations/conv-long", json={"title": "x" * 81})
+    assert response.status_code == 400
+
+    assert client.get("/api/conversations/conv-long").json()["title"] == original
+
+
+def test_rename_of_an_erased_conversation_404s(client):
+    """A gravestone reads as nonexistent for rename too — attaching a title to it would
+    resurrect content on a dead conversation."""
+    client.post("/agui", json=_run_payload("conv-x", "hello"))
+    assert client.delete("/api/conversations/conv-x").status_code == 204
+    response = client.patch("/api/conversations/conv-x", json={"title": "back from the dead"})
+    assert response.status_code == 404
+
+
+# --- per-user isolation (@nb/task/0034): same tenant, different owner ------------------------------
+# RAGBITS_USER_ID mirrors RAGBITS_TENANT_ID's role in the tenant-scoping tests above — the dev
+# escape hatch's only way to simulate "a different caller" within the same tenant.
+
+
+def test_list_conversations_is_scoped_to_the_callers_user(client, monkeypatch):
+    monkeypatch.setenv("RAGBITS_USER_ID", "alice")
+    client.post("/agui", json=_run_payload("conv-alice", "hello"))
+
+    monkeypatch.setenv("RAGBITS_USER_ID", "bob")
+    client.post("/agui", json=_run_payload("conv-bob", "hi"))
+    assert [c["conversation_id"] for c in client.get("/api/conversations").json()["conversations"]] == ["conv-bob"]
+
+    monkeypatch.setenv("RAGBITS_USER_ID", "alice")
+    assert [c["conversation_id"] for c in client.get("/api/conversations").json()["conversations"]] == ["conv-alice"]
+
+
+def test_get_conversation_is_scoped_to_the_callers_user(client, monkeypatch):
+    monkeypatch.setenv("RAGBITS_USER_ID", "alice")
+    client.post("/agui", json=_run_payload("conv-mine", "hello"))
+
+    monkeypatch.setenv("RAGBITS_USER_ID", "bob")
+    assert client.get("/api/conversations/conv-mine").status_code == 404  # exists, but not bob's
+
+    monkeypatch.setenv("RAGBITS_USER_ID", "alice")
+    assert client.get("/api/conversations/conv-mine").status_code == 200
+
+
+def test_rename_is_scoped_to_the_callers_user(client, monkeypatch):
+    client.post("/agui", json=_run_payload("conv-mine", "hello"))  # default dev user
+
+    monkeypatch.setenv("RAGBITS_USER_ID", "someone-else")
+    assert client.patch("/api/conversations/conv-mine", json={"title": "not yours"}).status_code == 404
+
+    monkeypatch.setenv("RAGBITS_USER_ID", "dev")
+    assert client.patch("/api/conversations/conv-mine", json={"title": "mine"}).status_code == 200
+
+
+def test_delete_is_scoped_to_the_callers_user(client, monkeypatch):
+    client.post("/agui", json=_run_payload("conv-mine", "hello"))  # default dev user
+
+    monkeypatch.setenv("RAGBITS_USER_ID", "someone-else")
+    assert client.delete("/api/conversations/conv-mine").status_code == 404
+
+    monkeypatch.setenv("RAGBITS_USER_ID", "dev")
+    assert client.delete("/api/conversations/conv-mine").status_code == 204
+
+
+def test_agui_continuation_is_scoped_to_the_callers_user(client, db_conn, monkeypatch, tenant):
+    """Reusing someone else's thread_id must refuse the run, not silently append to it."""
+    monkeypatch.setenv("RAGBITS_USER_ID", "alice")
+    client.post("/agui", json=_run_payload("conv-mine", "first"))
+    before = len(_run_and_load_events(db_conn, tenant, "conv-mine"))
+
+    monkeypatch.setenv("RAGBITS_USER_ID", "bob")
+    response = client.post("/agui", json=_run_payload("conv-mine", "second", run_id="run-2"))
+    events = _sse_events(response.text)
+    assert len(events) == 1 and events[0]["type"] == "RUN_ERROR" and events[0]["message"] == "conversation not found"
+
+    # nothing bob sent was persisted into alice's conversation
+    assert len(_run_and_load_events(db_conn, tenant, "conv-mine")) == before
+
+    monkeypatch.setenv("RAGBITS_USER_ID", "alice")
+    replay = client.get("/api/conversations/conv-mine").json()
+    assert [t["user"]["content"] for t in replay["turns"]] == ["first"]  # bob's "second" never landed
+
+
+def test_blob_download_is_scoped_to_the_callers_user(client, db_conn, monkeypatch, tenant):
+    """A blob is downloadable only through a conversation the caller owns — via the
+    conversation_blobs link written when the server stored the bytes."""
+    from rb2.history.blobs import RedbBlobStore
+    from rb2.serve.store import AguiStore
+
+    monkeypatch.setenv("RAGBITS_USER_ID", "alice")
+    client.post("/agui", json=_run_payload("conv-mine", "hello"))
+
+    attachment = RedbBlobStore(db_conn).put(b"attachment bytes", "image/png", tenant_id=tenant)
+    AguiStore(db_conn, sdk="stub").link_blobs(tenant, "conv-mine", [attachment])
+
+    monkeypatch.setenv("RAGBITS_USER_ID", "bob")
+    assert client.get(f"/blobs/{attachment.removeprefix('blob://')}").status_code == 404
+
+    monkeypatch.setenv("RAGBITS_USER_ID", "alice")
+    assert client.get(f"/blobs/{attachment.removeprefix('blob://')}").status_code == 200
+
+
+def test_blob_download_allows_every_owner_of_deduplicated_bytes(client, db_conn, monkeypatch, tenant):
+    """Content-addressed dedup means one blob row can legitimately back attachments in several
+    users' conversations — every conversation the server stored the bytes for gets a link, so
+    every legitimate uploader can download it, not just the first (this is why ownership lives
+    in per-conversation link rows, not a single denormalized owner column on `blobs`)."""
+    from rb2.history.blobs import RedbBlobStore
+    from rb2.serve.store import AguiStore
+
+    data = b"the same bytes, uploaded twice"
+    ref_a = RedbBlobStore(db_conn).put(data, "image/png", tenant_id=tenant)
+
+    monkeypatch.setenv("RAGBITS_USER_ID", "alice")
+    client.post("/agui", json=_run_payload("conv-alice", "hi"))
+    store = AguiStore(db_conn, sdk="stub")
+    store.link_blobs(tenant, "conv-alice", [ref_a])
+
+    monkeypatch.setenv("RAGBITS_USER_ID", "bob")
+    client.post("/agui", json=_run_payload("conv-bob", "hi"))
+    ref_b = RedbBlobStore(db_conn).put(data, "image/png", tenant_id=tenant)  # dedups to the same row
+    assert ref_b == ref_a
+    store.link_blobs(tenant, "conv-bob", [ref_b])
+
+    assert client.get(f"/blobs/{ref_a.removeprefix('blob://')}").status_code == 200  # bob's own upload
+
+    monkeypatch.setenv("RAGBITS_USER_ID", "alice")
+    assert client.get(f"/blobs/{ref_a.removeprefix('blob://')}").status_code == 200  # alice's, same bytes
+
+
+def test_upload_grants_download_to_the_uploader_only(client, monkeypatch):
+    """End-to-end through /agui: attachment dehydration stores the bytes AND links them to the
+    conversation in the same turn — the link, not the ref's presence in the log, is what
+    authorizes GET /blobs."""
+    data = b"real upload bytes"
+    sha = hashlib.sha256(data).hexdigest()
+
+    monkeypatch.setenv("RAGBITS_USER_ID", "alice")
+    client.post("/agui", json=_upload_payload("conv-upload", "here you go", data))
+    assert client.get(f"/blobs/{sha}").status_code == 200
+
+    monkeypatch.setenv("RAGBITS_USER_ID", "bob")
+    assert client.get(f"/blobs/{sha}").status_code == 404
+
+
+def test_mentioning_a_blob_ref_grants_nothing(client, monkeypatch):
+    """@nb/task/0034's threat model: learning a blob id must never be sufficient. Writing the
+    ref into your own transcript — as message text, or smuggled as a url-source attachment —
+    must not make someone else's blob downloadable."""
+    data = b"alice's secret attachment"
+    sha = hashlib.sha256(data).hexdigest()
+    monkeypatch.setenv("RAGBITS_USER_ID", "alice")
+    client.post("/agui", json=_upload_payload("conv-secret", "mine", data))
+
+    monkeypatch.setenv("RAGBITS_USER_ID", "bob")
+    client.post("/agui", json=_run_payload("conv-mention", f"see blob://{sha} and /blobs/{sha}"))
+    smuggle = _run_payload("conv-smuggle", "look")
+    smuggle["messages"][-1]["content"] = [
+        {"type": "text", "text": "look"},
+        {"type": "image", "source": {"type": "url", "value": f"/blobs/{sha}", "mimeType": "image/png"}},
+    ]
+    client.post("/agui", json=smuggle)
+
+    assert client.get(f"/blobs/{sha}").status_code == 404
+
+
+def test_blob_route_rejects_malformed_ids(client):
+    # Anything that isn't a bare sha256 hexdigest cannot exist — 404 before any query runs.
+    assert client.get("/blobs/%25").status_code == 404  # a LIKE metacharacter, historically
+    assert client.get("/blobs/zz").status_code == 404
+    assert client.get("/blobs/" + "A" * 64).status_code == 404  # hexdigest is lowercase
+
+
+def test_null_owner_conversation_visible_only_while_auth_is_disabled(client, db_conn, tenant):
+    """A conversation created with no principal (RAGBITS_AUTH_DISABLED, no login) has
+    user_id = None. It stays visible under the dev escape hatch (auth is currently disabled
+    too), but real per-user isolation only means something once real auth is in play — the
+    scope here is the two owner-check call sites the dev escape hatch actually exercises."""
+    from rb2.serve.store import AguiStore
+
+    store = AguiStore(db_conn, sdk="stub")
+    with store.turn(tenant, "conv-orphan"):  # no user_id -> ownerless row
+        store.append_events(tenant, "conv-orphan", 0, "r-0", [{"type": "RUN_STARTED"}])
+
+    assert client.get("/api/conversations/conv-orphan").status_code == 200
+    listed = client.get("/api/conversations").json()["conversations"]
+    assert "conv-orphan" in [c["conversation_id"] for c in listed]
+
+
+# --- audit hardening: pre-stream failures, body caps, teardown-window cancel ----------------------
+
+
+def test_db_failure_at_turn_start_streams_run_error(db_conn, tenant, monkeypatch):
+    """The database blinking at turn start (here: the pre-stream conversation load raising) must
+    end the stream with a RUN_ERROR — not hang the SSE response forever with zero bytes (the
+    producer used to die before queueing its sentinel)."""
+    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
+    monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
+    from rb2.serve.store import AguiStore
+
+    fail = {"on": False}
+    original = AguiStore.aget_conversation
+
+    async def flaky_get(self, tenant_id, conversation_id):
+        if fail["on"]:
+            raise RuntimeError("storage failed at path=/var/lib/ragbits/ragbits.redb (simulated outage)")
+        return await original(self, tenant_id, conversation_id)
+
+    monkeypatch.setattr(AguiStore, "aget_conversation", flaky_get)
+    app = build_fastapi_app(adapters={"stub": StubAdapter()}, db=db_conn)
+    with TestClient(app) as test_client:
+        fail["on"] = True
+        response = test_client.post("/agui", json=_run_payload("conv-outage", "hello"))
+        fail["on"] = False
+
+    assert response.status_code == 200
+    events = _sse_events(response.text)
+    assert [e["type"] for e in events] == ["RUN_ERROR"]
+    assert events[0]["code"] == "internal_error"
+    # Generic by design: storage failures quote paths/refs, which must not reach the client.
+    assert "simulated outage" not in events[0]["message"]
+
+
+def test_unmaterializable_memory_streams_run_error(client, db_conn, tenant):
+    """A conversation whose stored memory can't be materialized (a corrupt journal payload) must fail
+    loudly with a RUN_ERROR, not end the stream silently with zero events."""
+    assert client.post("/agui", json=_run_payload("conv-dangle", "turn one")).status_code == 200
+    # Corrupt the journal: a payload that isn't valid JSON makes materialize() raise on the next
+    # load (memory is a per-turn journal now, not a blob pointer). A high seq guarantees it's read.
+    with db_conn.write_sync() as txn:
+        txn.put(
+            MEMORY_JOURNAL,
+            (tenant, "conv-dangle", 999999),
+            {"kind": "entry", "sdk": None, "sdk_version": None, "payload": b"not valid json", "created_at": now_utc()},
+        )
+    response = client.post("/agui", json=_run_payload("conv-dangle", "turn two", run_id="run-2"))
+    events = _sse_events(response.text)
+    assert [e["type"] for e in events] == ["RUN_ERROR"]
+    assert events[0]["code"] == "internal_error"
+
+
+def test_agui_malformed_body_is_a_422_not_a_500(client):
+    # Invalid JSON: the client's fault, so a validation error — not a logged internal error.
+    response = client.post("/agui", content=b"{not json", headers={"content-type": "application/json"})
+    assert response.status_code == 422
+    # Valid JSON that isn't a RunAgentInput.
+    response = client.post("/agui", json={"threadId": 42})
+    assert response.status_code == 422
+
+
+def test_agui_body_over_the_request_cap_is_413(client, monkeypatch):
+    monkeypatch.setenv("RAGBITS_MAX_REQUEST_BYTES", "256")
+    response = client.post("/agui", json=_run_payload("conv-huge", "x" * 1024))
+    assert response.status_code == 413
+
+
+def test_agui_rejects_inline_data_smuggled_through_a_url_source(client, db_conn, tenant):
+    """A url-source attachment carrying a data: URI dodges the data-source size caps — refused
+    before anything is streamed, stored, or run; nothing lands in the event log."""
+    payload = _run_payload("conv-smuggle-inline", "look")
+    payload["messages"][-1]["content"] = [
+        {"type": "text", "text": "look"},
+        {"type": "image", "source": {"type": "url", "value": "data:image/png;base64," + "A" * 400_000}},
+    ]
+    response = client.post("/agui", json=payload)
+    events = _sse_events(response.text)
+    assert [e["type"] for e in events] == ["RUN_ERROR"]
+    assert events[0]["code"] == "attachment_invalid"
+    assert _run_and_load_events(db_conn, tenant, "conv-smuggle-inline") == []
+
+
+class BlockingCloseAdapter:
+    """Completes its stream normally, then blocks in ``aclose`` — the SDK-teardown window where a
+    late disconnect used to unwind past persistence and drop the completed turn entirely."""
+
+    sdk = "slowclose"
+
+    def __init__(self) -> None:
+        self.close_started = asyncio.Event()
+        self.gate = asyncio.Event()  # never set: teardown hangs until the disconnect cancels it
+        self.teardown_completed = False
+
+    def stream(self, ctx):
+        adapter = self
+
+        class _Stream:
+            def __init__(self) -> None:
+                self._events = iter(
+                    [
+                        RunStartedEvent(thread_id=ctx.run_input.thread_id, run_id=ctx.run_input.run_id),
+                        TextMessageStartEvent(message_id="m1", role="assistant"),
+                        TextMessageContentEvent(message_id="m1", delta="all done"),
+                        TextMessageEndEvent(message_id="m1"),
+                        RunFinishedEvent(thread_id=ctx.run_input.thread_id, run_id=ctx.run_input.run_id),
+                    ]
+                )
+
+            def __aiter__(self):
+                return self
+
+            async def __anext__(self):
+                try:
+                    return next(self._events)
+                except StopIteration:
+                    raise StopAsyncIteration from None
+
+            async def aclose(self):
+                adapter.close_started.set()
+                try:
+                    await adapter.gate.wait()
+                finally:
+                    adapter.teardown_completed = True
+
+        return _Stream()
+
+
+async def test_disconnect_during_adapter_teardown_still_records_the_turn(db_conn, tenant, monkeypatch):
+    """The stream ran to completion (RUN_FINISHED delivered); the client disconnects while the SDK
+    is still tearing down in ``aclose``. The cancellation must fall into the cancelled-turn
+    bookkeeping — a turn that got this far is still a recorded turn — not unwind past persistence."""
+    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
+    monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
+    adapter = BlockingCloseAdapter()
+    app = build_fastapi_app(adapters={"slowclose": adapter}, db=db_conn)
+
+    async with app.router.lifespan_context(app):
+        body = json.dumps(_run_payload("conv-lateclose", "finish then hang", agent="slowclose")).encode()
+        scope = _agui_scope()
+        disconnect = asyncio.Event()
+        chunks: list[bytes] = []
+        body_read = False
+
+        async def receive():
+            nonlocal body_read
+            if not body_read:
+                body_read = True
+                return {"type": "http.request", "body": body, "more_body": False}
+            await disconnect.wait()
+            return {"type": "http.disconnect"}
+
+        async def send(message):
+            if message["type"] == "http.response.body" and message.get("body"):
+                chunks.append(message["body"])
+
+        task = asyncio.ensure_future(app(scope, receive, send))
+        # The producer is parked in aclose, and the relay has delivered the whole stream.
+        await asyncio.wait_for(adapter.close_started.wait(), timeout=5)
+        assert await _wait_for(lambda: any(b"RUN_FINISHED" in c for c in chunks))
+        disconnect.set()
+        await asyncio.wait_for(task, timeout=5)
+
+        assert await _wait_for(lambda: adapter.teardown_completed), "aclose teardown did not complete"
+
+        def _turn_status():
+            rows = _turn_rows(db_conn, tenant, "conv-lateclose")
+            return rows[0] if rows else None
+
+        assert await _wait_for(lambda: _turn_status() is not None), "the turn was never persisted"
+
+    assert _turn_status()["status"] == "cancelled"
+    # Everything the client actually received — through RUN_FINISHED — is in the log.
+    types = [e["type"] for e in _run_and_load_events(db_conn, tenant, "conv-lateclose")]
+    assert types[-1] == "RUN_FINISHED"
+
+
+# --- audit hardening: loud env fallbacks, diagnostics URL scrubbing --------------------------------
+
+
+def test_malformed_env_limits_warn_and_fall_back(monkeypatch, caplog):
+    from rb2.serve.config import DEFAULT_MAX_REQUEST_BYTES, max_request_bytes
+    from rb2.core.config import DEFAULT_MAX_REQUEST_BYTES, max_request_bytes
+
+    monkeypatch.setenv("RAGBITS_BUG_REPORTS_PER_HOUR", "off")
+    monkeypatch.setenv("RAGBITS_MAX_REQUEST_BYTES", "lots")
+    with caplog.at_level("WARNING", logger="serve"):
+        assert bug_reports_per_hour() == DEFAULT_BUG_REPORTS_PER_HOUR
+        assert max_request_bytes() == DEFAULT_MAX_REQUEST_BYTES
+    assert "RAGBITS_BUG_REPORTS_PER_HOUR" in caplog.text
+    assert "RAGBITS_MAX_REQUEST_BYTES" in caplog.text
+
+
+def test_diagnostics_url_drops_userinfo_query_and_fragment():
+    from rb2.bugreports import Diagnostics
+
+    diag = Diagnostics(url="https://user:hunter2@example.com/app?token=s3cret#frag")
+    assert diag.url == "https://example.com/app"
+
+
+# --- consolidated frontend serving (app.set_frontend / build_fastapi_app(frontend_dir=...)) -------
+
+
+def _dist(tmp_path):
+    """A minimal built frontend: an index.html shell plus one fingerprinted asset."""
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "index.html").write_text("<!doctype html><div id=root>ragbits chat</div>")
+    (tmp_path / "assets" / "index-abc123.js").write_text("console.log('chat')")
+    return tmp_path
+
+
+def test_frontend_dir_without_a_build_fails_at_boot(tmp_path):
+    """A missing/unbuilt dist fails loudly at startup naming the fix — the same boot-time-validation
+    policy as connections — instead of 404ing on first visit."""
+    with pytest.raises(ValueError, match="index.html"):
+        build_fastapi_app(frontend_dir=tmp_path)  # exists but has no index.html
+    with pytest.raises(ValueError, match="index.html"):
+        build_fastapi_app(frontend_dir=tmp_path / "nope")
+
+
+def test_frontend_is_served_same_origin_behind_the_api(db_conn, tenant, monkeypatch, tmp_path):
+    """The whole point of the mount: UI and API on one origin. `/` is the app shell, an unknown
+    extensionless path falls back to the shell (client-side routes reload cleanly), and the API
+    surface always wins the match — including its 404s, which must never answer with HTML."""
+    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
+    monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
+    app = build_fastapi_app(adapters={"stub": StubAdapter()}, db=db_conn, frontend_dir=_dist(tmp_path))
+    with TestClient(app) as client:
+        shell = client.get("/")
+        assert shell.status_code == 200 and "ragbits chat" in shell.text
+
+        # SPA fallback: an unknown extensionless path is the client's route, not the server's.
+        assert "ragbits chat" in client.get("/some/client/route").text
+
+        # The API keeps winning the match — and its 404s stay 404s, never the app shell.
+        assert client.get("/api/config").headers["content-type"].startswith("application/json")
+        assert client.get("/api/nope").status_code == 404
+        assert client.get("/agui/nope").status_code == 404
+
+        # A missing *file* is a broken build, not a route — real 404.
+        assert client.get("/assets/index-abc123.js").status_code == 200
+        assert client.get("/assets/missing.js").status_code == 404

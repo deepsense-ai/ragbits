@@ -1,0 +1,173 @@
+/*
+ * The "ragbits" theme — the look of the upstream ragbits chat UI
+ * (https://github.com/deepsense-ai/ragbits, typescript/ui), which is stock
+ * HeroUI: system font, white/black backgrounds over the zinc neutral scale,
+ * #006FEE primary, 12 px radii, flat surfaces separated by 1 px dividers.
+ *
+ * Usage: import after base.css, then set `data-agui-theme="ragbits"` on <html>
+ * (or any subtree). Dark mode follows the upstream convention — a `.dark`
+ * class on the same element or an ancestor.
+ */
+
+[data-agui-theme='ragbits'] {
+    /* HeroUI light: background/foreground + zinc "default" scale */
+    --agui-bg: #ffffff;
+    --agui-surface: #ffffff;
+    --agui-ink: #11181c;
+    --agui-ink-muted: #71717a; /* default-500 */
+    --agui-ink-faint: #a1a1aa; /* default-400 */
+    --agui-line: rgba(17, 17, 17, 0.15); /* divider */
+
+    --agui-accent: #006fee; /* primary */
+    --agui-accent-contrast: #ffffff;
+    --agui-alert: #f31260; /* danger */
+    --agui-alert-bg: #fee7ef; /* danger-50 */
+
+    --agui-cat-lifecycle: #71717a; /* default-500 */
+    --agui-cat-text: #006fee; /* primary */
+    --agui-cat-reasoning: #7828c8; /* secondary */
+    --agui-cat-tool: #f5a524; /* warning */
+    --agui-cat-state: #17c964; /* success */
+    --agui-cat-custom: #f31260; /* danger hue doubles as the custom accent */
+
+    --agui-font-sans: ui-sans-serif, system-ui, sans-serif;
+    --agui-font-mono: ui-monospace, 'SFMono-Regular', Menlo, monospace;
+
+    --agui-radius: 12px; /* HeroUI rounded-medium */
+    --agui-radius-sm: 8px; /* HeroUI rounded-small */
+
+    /* theme-private tokens used by the overrides below */
+    --agui-rb-bubble: #f4f4f5; /* default-100 */
+    --agui-rb-warning-bg: rgba(254, 252, 232, 0.5); /* warning-50/50 */
+}
+
+.dark[data-agui-theme='ragbits'],
+.dark [data-agui-theme='ragbits'] {
+    /* HeroUI dark: pure-black background, inverted zinc scale */
+    --agui-bg: #000000;
+    --agui-surface: #18181b; /* content1 */
+    --agui-ink: #ecedee;
+    --agui-ink-muted: #a1a1aa;
+    --agui-ink-faint: #71717a;
+    --agui-line: rgba(255, 255, 255, 0.15);
+
+    --agui-accent: #006fee;
+    --agui-alert: #f31260;
+    --agui-alert-bg: rgba(49, 4, 19, 0.6); /* danger-900-ish */
+
+    --agui-cat-reasoning: #9353d3; /* dark secondary */
+
+    --agui-rb-bubble: #27272a; /* dark default-100 */
+    --agui-rb-warning-bg: rgba(49, 33, 7, 0.5);
+}
+
+/* --------------------------------------------------------------------------
+ * Component overrides: upstream ragbits chat idioms
+ * ------------------------------------------------------------------------ */
+
+/* User messages: right-aligned bubbles on default-100, max 75% width,
+   system font instead of the terminal-prompt look. */
+[data-agui-theme='ragbits'] .agui-user {
+    margin-left: auto;
+    width: fit-content;
+    max-width: 75%;
+    border-radius: var(--agui-radius);
+    background: var(--agui-rb-bubble);
+    padding: 0.75rem 1rem;
+    font-family: var(--agui-font-sans);
+    font-size: 1rem;
+    line-height: 1.5rem;
+    font-weight: 400;
+}
+[data-agui-theme='ragbits'] .agui-user-marker {
+    display: none;
+}
+
+/* Assistant text is plain full-width copy on the page background. */
+[data-agui-theme='ragbits'] .agui-text {
+    font-size: 1rem;
+    line-height: 1.5rem;
+}
+
+/* Follow-up suggestions: HeroUI flat-button pills (12 px radius, soft gray). */
+[data-agui-theme='ragbits'] .agui-chip {
+    border: none;
+    border-radius: var(--agui-radius);
+    background: var(--agui-rb-bubble);
+    padding: 0.5rem 0.875rem;
+    font-size: 0.875rem;
+    color: var(--agui-ink);
+}
+[data-agui-theme='ragbits'] .agui-chip:not(:disabled):hover {
+    opacity: 0.8;
+    color: var(--agui-ink);
+}
+
+/* Tool confirmation: warning-tinted card, solid success confirm button. */
+[data-agui-theme='ragbits'] .agui-confirmation {
+    border-color: var(--agui-cat-tool);
+    background: var(--agui-rb-warning-bg);
+}
+[data-agui-theme='ragbits'] .agui-button-primary {
+    background: #17c964; /* success */
+    color: #000000;
+    border-radius: var(--agui-radius);
+}
+[data-agui-theme='ragbits'] .agui-button-secondary {
+    border-radius: var(--agui-radius);
+}
+
+/* Errors: danger-50 card with danger-200 border and danger-700 text. */
+[data-agui-theme='ragbits'] .agui-error {
+    background: var(--agui-alert-bg);
+    border-color: #faa0bf;
+    color: #920b3a;
+}
+.dark[data-agui-theme='ragbits'] .agui-error,
+.dark [data-agui-theme='ragbits'] .agui-error {
+    border-color: #920b3a;
+    color: #faa0bf;
+}
+
+/* References: quiet footnote style. */
+[data-agui-theme='ragbits'] .agui-reference {
+    border: none;
+    background: transparent;
+    padding: 0;
+}
+[data-agui-theme='ragbits'] .agui-reference-title {
+    font-size: 0.75rem;
+    font-style: italic;
+    color: var(--agui-ink-muted);
+}
+[data-agui-theme='ragbits'] .agui-reference-content {
+    font-size: 0.75rem;
+    font-style: italic;
+}
+
+/* Images: rounded thumbnails, subtle zoom affordance. */
+[data-agui-theme='ragbits'] .agui-image {
+    border: none;
+    border-radius: var(--agui-radius-sm);
+    transition: transform 0.15s ease-out;
+}
+[data-agui-theme='ragbits'] .agui-image:hover {
+    transform: scale(1.02);
+}
+
+/* Plan: bordered card like the upstream execution plan. */
+[data-agui-theme='ragbits'] .agui-plan {
+    width: fit-content;
+    border: 1px solid var(--agui-line);
+    border-radius: var(--agui-radius);
+    padding: 1rem;
+}
+[data-agui-theme='ragbits'] .agui-plan-glyph[data-status='in_progress'] {
+    color: var(--agui-accent);
+}
+[data-agui-theme='ragbits']
+    .agui-plan-task[data-status='completed']
+    .agui-plan-desc {
+    text-decoration: line-through;
+    color: var(--agui-ink-faint);
+}

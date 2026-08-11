@@ -1,5 +1,0 @@
-example:
-  type: unit.utils.test_config_handling:ExampleSubclass
-  config:
-    foo: I am a foo
-    bar: 122

@@ -1,0 +1,40 @@
+/*
+ * Tailwind bridge for the AG-UI apps (Tailwind v4 @theme).
+ *
+ * The source of truth for the component look is styles/base.css: `--agui-*`
+ * custom properties plus semantic `agui-*` classes. This file re-exposes the
+ * same tokens as Tailwind theme variables (`@theme inline` — resolved at
+ * use-time) so app chrome written with utilities (`bg-paper`, `text-ink`,
+ * `bg-cat-tool`, …) follows whichever theme is active.
+ *
+ * The six `cat-*` hues encode event categories and mean the same thing
+ * everywhere: spine ticks, badges, nav — never decoration.
+ */
+@import './styles/base.css';
+
+@theme inline {
+    --color-paper: var(--agui-bg);
+    --color-surface: var(--agui-surface);
+    --color-ink: var(--agui-ink);
+    --color-ink-muted: var(--agui-ink-muted);
+    --color-ink-faint: var(--agui-ink-faint);
+    --color-line: var(--agui-line);
+
+    --color-accent: var(--agui-accent);
+    --color-alert: var(--agui-alert);
+
+    --color-cat-lifecycle: var(--agui-cat-lifecycle);
+    --color-cat-text: var(--agui-cat-text);
+    --color-cat-reasoning: var(--agui-cat-reasoning);
+    --color-cat-tool: var(--agui-cat-tool);
+    --color-cat-state: var(--agui-cat-state);
+    --color-cat-custom: var(--agui-cat-custom);
+
+    --font-sans: var(--agui-font-sans);
+    --font-mono: var(--agui-font-mono);
+    --font-serif: 'IBM Plex Serif', Georgia, 'Times New Roman', serif;
+
+    /* Keyframes live in styles/base.css. */
+    --animate-caret: agui-caret 1.1s steps(2, start) infinite;
+    --animate-tick: agui-tick 1.6s ease-in-out infinite;
+}

@@ -1,0 +1,187 @@
+"""``/api/auth/*`` — the OAuth2/SSO routes plus the embed-token mint endpoint.
+
+From the ``feature/google-sso`` exploration branch's ``router.py``, with three deltas: that version
+resolved its backend from a module-global set by a ``configure()`` call (process-global, awkward for
+tests / multiple apps) — this one reads ``request.app.state.auth_config`` and builds a
+request-scoped backend over the process-wide ``request.app.state.db`` (see ``backends.py``'s
+``AuthConfig.backend``). The session
+cookie's ``secure`` flag is no longer hardcoded ``True`` — it's ``cookies_secure()``, derived from
+``BASE_URL``'s scheme, since a hardcoded ``Secure`` flag means the browser silently never sends the
+cookie back over a plain-HTTP origin that isn't literally ``localhost``. And the callback's redirect
+target is no longer hardcoded ``"/"`` — a caller-supplied, allowlist-validated ``return_to`` (see
+``validate_return_to``) sends the browser back to wherever the frontend actually is, not the bare API.
+"""
+
+from __future__ import annotations
+
+import hmac
+import logging
+from typing import Annotated
+
+from fastapi import APIRouter, Cookie, HTTPException, Request, Response
+from fastapi.responses import RedirectResponse
+from pydantic import BaseModel
+
+from .backends import AuthConfig
+from .config import cookies_secure, embed_signing_secret, validate_return_to
+from .embed_tokens import mint_embed_token
+from .types import User
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/api/auth", tags=["auth"])
+
+SESSION_COOKIE = "session_id"
+COOKIE_MAX_AGE = 60 * 60 * 24  # 24 h
+
+SessionIdCookie = Annotated[str | None, Cookie(alias=SESSION_COOKIE)]
+
+
+def _auth_config(request: Request) -> AuthConfig:
+    auth_config = getattr(request.app.state, "auth_config", None)
+    if auth_config is None:
+        raise HTTPException(status_code=503, detail="Auth is not configured on this server")
+    return auth_config
+
+
+# ------------------------------------------------------------------
+# Response models
+# ------------------------------------------------------------------
+
+
+class AuthorizeResponse(BaseModel):
+    authorize_url: str
+    state: str
+
+
+class UserResponse(BaseModel):
+    user_id: str
+    username: str
+    email: str | None
+    full_name: str | None
+    groups: list[str]
+
+
+class EmbedTokenRequest(BaseModel):
+    user_id: str
+    tenant_key: str | None = None
+
+
+class EmbedTokenResponse(BaseModel):
+    token: str
+    expires_in: int
+
+
+# ------------------------------------------------------------------
+# Routes
+# ------------------------------------------------------------------
+
+
+@router.get("/authorize/google", response_model=AuthorizeResponse)
+async def authorize_google(request: Request, return_to: str | None = None) -> AuthorizeResponse:
+    """Return the Google OAuth2 authorization URL and a CSRF state token.
+
+    ``return_to`` (typically the frontend page that initiated login) is vetted by
+    ``validate_return_to`` before being stored — an unrecognized origin is silently dropped, not
+    trusted, so the callback can't be turned into an open redirect.
+    """
+    auth_config = _auth_config(request)
+    backend = auth_config.backend(request.app.state.db)
+    authorize_url, state = backend.generate_authorize_url()
+    await backend.session_store.save_oauth_state(state, return_to=validate_return_to(return_to))
+    return AuthorizeResponse(authorize_url=authorize_url, state=state)
+
+
+@router.get("/callback/google")
+async def callback_google(
+    request: Request,
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
+) -> RedirectResponse:
+    """Handle Google OAuth2 callback, create session, set cookie, redirect to frontend.
+
+    ``code``/``state`` are optional because a denied-consent (or otherwise failed) authorization
+    redirects with ``error=...`` and no ``code`` at all (RFC 6749 §4.1.2.1) — that's handled the
+    same as any other failed auth attempt (a clean bounce to ``/``), never a 422.
+    """
+    if error or not code or not state:
+        logger.warning("Google OAuth2 callback failed before code exchange (error=%s)", error)
+        return RedirectResponse(url="/", status_code=302)
+
+    auth_config = _auth_config(request)
+    backend = auth_config.backend(request.app.state.db)
+    state_valid, return_to = await backend.session_store.consume_oauth_state(state)
+    if not state_valid:
+        raise HTTPException(status_code=400, detail="Invalid or expired OAuth2 state")
+
+    access_token = await backend.exchange_code_for_token(code)
+    if not access_token:
+        raise HTTPException(status_code=400, detail="Failed to exchange authorization code")
+
+    auth_response = await backend.authenticate_with_token(access_token)
+    if not auth_response.success or not auth_response.session_id:
+        raise HTTPException(status_code=401, detail=auth_response.error_message or "Authentication failed")
+
+    redirect = RedirectResponse(url=return_to or "/", status_code=302)
+    redirect.set_cookie(
+        key=SESSION_COOKIE,
+        value=auth_response.session_id,
+        httponly=True,
+        secure=cookies_secure(),
+        samesite="lax",
+        max_age=COOKIE_MAX_AGE,
+    )
+    return redirect
+
+
+@router.post("/logout")
+async def logout(request: Request, response: Response, session_id: SessionIdCookie = None) -> dict[str, bool]:
+    if session_id:
+        auth_config = _auth_config(request)
+        backend = auth_config.backend(request.app.state.db)
+        await backend.revoke_session(session_id)
+    response.delete_cookie(SESSION_COOKIE)
+    return {"success": True}
+
+
+@router.get("/user", response_model=UserResponse)
+async def get_current_user(request: Request, session_id: SessionIdCookie = None) -> UserResponse:
+    if not session_id:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+
+    auth_config = _auth_config(request)
+    backend = auth_config.backend(request.app.state.db)
+    auth_response = await backend.validate_session(session_id)
+
+    if not auth_response.success or not auth_response.user:
+        raise HTTPException(status_code=401, detail="Invalid or expired session")
+
+    user: User = auth_response.user
+    return UserResponse(
+        user_id=user.user_id,
+        username=user.username,
+        email=user.email,
+        full_name=user.full_name,
+        groups=user.groups,
+    )
+
+
+@router.post("/embed-token", response_model=EmbedTokenResponse)
+async def mint_embed_token_route(body: EmbedTokenRequest, request: Request) -> EmbedTokenResponse:
+    """Server-to-server only: the *host's own backend* calls this with a shared secret
+    (``Authorization: Bearer <EMBED_SIGNING_SECRET>``) to mint a token for a user it has already
+    authenticated. Never called from a browser — the secret must never reach the widget/host page.
+    """
+    secret = embed_signing_secret()
+    if not secret:
+        raise HTTPException(status_code=503, detail="Embed tokens are not configured on this server")
+
+    auth_header = request.headers.get("authorization", "")
+    expected = f"Bearer {secret}"
+    if not hmac.compare_digest(auth_header.encode("utf-8"), expected.encode("utf-8")):
+        raise HTTPException(status_code=401, detail="Invalid embed signing secret")
+
+    tenant_key = body.tenant_key or body.user_id
+    token = mint_embed_token(user_id=body.user_id, tenant_key=tenant_key, secret=secret)
+    return EmbedTokenResponse(token=token, expires_in=15 * 60)

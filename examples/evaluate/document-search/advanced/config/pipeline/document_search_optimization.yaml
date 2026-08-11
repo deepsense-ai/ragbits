@@ -1,9 +1,0 @@
-defaults:
-  - vector_store@config.vector_store: chroma_optimization
-  - rephraser@config.rephraser: noop
-  - reranker@config.reranker: noop
-  - parser_router@config.parser_router: unstructured_optimization
-  - source@config.source: hf
-  - _self_
-
-type: ragbits.evaluate.pipelines.document_search:DocumentSearchPipeline

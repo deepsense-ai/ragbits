@@ -1,0 +1,1455 @@
+/*
+ * @ragbits/agui-react — base stylesheet.
+ *
+ * The components render semantic `agui-*` class names only; every visual
+ * decision routes through a `--agui-*` custom property declared here. The
+ * defaults are deliberately plain — neutral grays, one accent, small radii —
+ * so the timeline is readable with zero configuration.
+ *
+ * Theming:
+ *   - swap tokens: redefine `--agui-*` variables on `:root` (or any subtree)
+ *     after importing this file — see styles/themes/ragbits.css;
+ *   - restyle components: target the `agui-*` classes directly;
+ *   - replace components: register renderers via <AguiProvider>.
+ *
+ * Category hues (`--agui-cat-*`) encode the AG-UI event families and mean the
+ * same thing everywhere they appear (spine ticks, eyebrows, badges).
+ */
+
+:root {
+    --agui-bg: #f4f5f8;
+    --agui-surface: #ffffff;
+    --agui-ink: #16181d;
+    --agui-ink-muted: #5b6170;
+    --agui-ink-faint: #8f95a3;
+    --agui-line: #e2e4ea;
+
+    --agui-accent: #2f5fe8;
+    --agui-accent-contrast: #ffffff;
+    --agui-alert: #c0392f;
+    --agui-alert-bg: rgba(192, 57, 47, 0.05);
+
+    --agui-cat-lifecycle: #64748b;
+    --agui-cat-text: #2f5fe8;
+    --agui-cat-reasoning: #7c3aed;
+    --agui-cat-tool: #b45309;
+    --agui-cat-state: #0f766e;
+    --agui-cat-custom: #be185d;
+
+    --agui-font-sans:
+        'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
+    --agui-font-mono:
+        'IBM Plex Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;
+
+    --agui-radius: 6px;
+    --agui-radius-sm: 4px;
+}
+
+@keyframes agui-caret {
+    50% {
+        opacity: 0;
+    }
+}
+@keyframes agui-tick {
+    0%,
+    100% {
+        opacity: 1;
+    }
+    50% {
+        opacity: 0.25;
+    }
+}
+
+/* ---------------------------------------------------------------------------
+ * Timeline scaffold (ConversationView)
+ * ------------------------------------------------------------------------- */
+
+.agui-timeline {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-family: var(--agui-font-sans);
+    color: var(--agui-ink);
+}
+
+.agui-row {
+    display: grid;
+    grid-template-columns: 0.875rem 1fr;
+    column-gap: 0.75rem;
+}
+.agui-row-user {
+    padding-top: 1.25rem;
+}
+.agui-row-user:first-child {
+    padding-top: 0;
+}
+
+.agui-spine {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    align-self: stretch;
+}
+
+/* The event-category icon at the margin. `data-category` selects the hue;
+   kept faint so the rail reads as annotation, not content. */
+.agui-spine-icon {
+    margin-top: 0.5rem;
+    width: 0.875rem;
+    height: 0.875rem;
+    flex-shrink: 0;
+    color: var(--agui-ink-faint);
+    opacity: 0.6;
+}
+.agui-spine-icon[data-category='lifecycle'] {
+    color: var(--agui-cat-lifecycle);
+}
+.agui-spine-icon[data-category='text'] {
+    color: var(--agui-cat-text);
+}
+.agui-spine-icon[data-category='reasoning'] {
+    color: var(--agui-cat-reasoning);
+}
+.agui-spine-icon[data-category='tool'] {
+    color: var(--agui-cat-tool);
+}
+.agui-spine-icon[data-category='state'] {
+    color: var(--agui-cat-state);
+}
+.agui-spine-icon[data-category='custom'] {
+    color: var(--agui-cat-custom);
+}
+.agui-spine-icon[data-category='user'] {
+    color: var(--agui-ink);
+}
+.agui-spine-icon[data-category='error'] {
+    color: var(--agui-alert);
+}
+.agui-spine-icon-live {
+    opacity: 1;
+    animation: agui-tick 1.6s ease-in-out infinite;
+}
+
+.agui-row-body {
+    min-width: 0;
+    padding-bottom: 1rem;
+}
+
+/* The event-category tick (event cards). `data-category` selects the hue. */
+.agui-tick {
+    margin-top: 0.625rem;
+    width: 0.5rem;
+    height: 0.5rem;
+    flex-shrink: 0;
+    border-radius: 2px;
+    background: var(--agui-ink-faint);
+}
+.agui-tick[data-category='lifecycle'] {
+    background: var(--agui-cat-lifecycle);
+}
+.agui-tick[data-category='text'] {
+    background: var(--agui-cat-text);
+}
+.agui-tick[data-category='reasoning'] {
+    background: var(--agui-cat-reasoning);
+}
+.agui-tick[data-category='tool'] {
+    background: var(--agui-cat-tool);
+}
+.agui-tick[data-category='state'] {
+    background: var(--agui-cat-state);
+}
+.agui-tick[data-category='custom'] {
+    background: var(--agui-cat-custom);
+}
+.agui-tick[data-category='user'] {
+    background: var(--agui-ink);
+}
+.agui-tick[data-category='error'] {
+    background: var(--agui-alert);
+}
+.agui-tick-live {
+    animation: agui-tick 1.6s ease-in-out infinite;
+}
+
+/* The streaming caret: a block cursor at the end of live text. */
+.agui-caret {
+    display: inline-block;
+    width: 0.55ch;
+    height: 1.05em;
+    margin-left: 0.15ch;
+    vertical-align: text-bottom;
+    background: var(--agui-accent);
+    animation: agui-caret 1.1s steps(2, start) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .agui-caret,
+    .agui-tick-live,
+    .agui-spine-icon-live,
+    .agui-tool[data-live] .agui-tool-name {
+        animation: none !important;
+    }
+}
+
+/* ---------------------------------------------------------------------------
+ * Shared primitives
+ * ------------------------------------------------------------------------- */
+
+/* Small-caps mono label above a block ("reasoning", "reference", …). */
+.agui-eyebrow {
+    font-family: var(--agui-font-mono);
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--agui-ink-muted);
+}
+.agui-eyebrow[data-category='lifecycle'] {
+    color: var(--agui-cat-lifecycle);
+}
+.agui-eyebrow[data-category='text'] {
+    color: var(--agui-cat-text);
+}
+.agui-eyebrow[data-category='reasoning'] {
+    color: var(--agui-cat-reasoning);
+}
+.agui-eyebrow[data-category='tool'] {
+    color: var(--agui-cat-tool);
+}
+.agui-eyebrow[data-category='state'] {
+    color: var(--agui-cat-state);
+}
+.agui-eyebrow[data-category='custom'] {
+    color: var(--agui-cat-custom);
+}
+.agui-eyebrow[data-category='error'] {
+    color: var(--agui-alert);
+}
+
+/* Bordered surface shared by tool calls, references, confirmations, cards… */
+.agui-card {
+    border: 1px solid var(--agui-line);
+    border-radius: var(--agui-radius);
+    background: var(--agui-surface);
+}
+
+.agui-json {
+    overflow-x: auto;
+    border-radius: var(--agui-radius-sm);
+    background: var(--agui-bg);
+    padding: 0.5rem 0.625rem;
+    font-family: var(--agui-font-mono);
+    font-size: 12px;
+    line-height: 1.25rem;
+    color: var(--agui-ink-muted);
+    margin: 0;
+}
+
+.agui-mono {
+    border-radius: var(--agui-radius-sm);
+    background: var(--agui-bg);
+    padding: 0.125rem 0.25rem;
+    font-family: var(--agui-font-mono);
+    font-size: 12px;
+    color: var(--agui-ink);
+}
+
+.agui-button {
+    border-radius: var(--agui-radius);
+    padding: 0.375rem 0.875rem;
+    font-family: inherit;
+    font-size: 0.875rem;
+    font-weight: 500;
+    cursor: pointer;
+    border: 1px solid transparent;
+}
+.agui-button:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+.agui-button:focus-visible {
+    outline: 2px solid var(--agui-accent);
+    outline-offset: 2px;
+}
+.agui-button-primary {
+    background: var(--agui-ink);
+    color: var(--agui-surface);
+}
+.agui-button-primary:not(:disabled):hover {
+    opacity: 0.85;
+}
+.agui-button-secondary {
+    background: transparent;
+    border-color: var(--agui-line);
+    color: var(--agui-ink-muted);
+}
+.agui-button-secondary:not(:disabled):hover {
+    border-color: var(--agui-ink-faint);
+    color: var(--agui-ink);
+}
+
+/* ---------------------------------------------------------------------------
+ * Timeline blocks
+ * ------------------------------------------------------------------------- */
+
+.agui-user {
+    padding-top: 0.5rem;
+}
+/* Only rendered when someone other than the owner wrote the turn (@nb/adr/0022); block so it sits
+   on its own line above the message rather than running into it. */
+.agui-user > .agui-eyebrow[data-category='author'] {
+    display: block;
+    margin-bottom: 0.125rem;
+    color: var(--agui-accent);
+}
+.agui-user-text {
+    font-family: var(--agui-font-mono);
+    font-size: 15px;
+    line-height: 1.75rem;
+    font-weight: 500;
+    overflow-wrap: break-word;
+    white-space: pre-wrap;
+    margin: 0;
+}
+.agui-user-marker {
+    margin-right: 0.5rem;
+    color: var(--agui-accent);
+    user-select: none;
+}
+
+.agui-text {
+    max-width: 72ch;
+    font-size: 15px;
+    line-height: 1.75rem;
+    overflow-wrap: break-word;
+    margin: 0;
+}
+
+/* Markdown body (rendered by <Markdown/> inside text blocks). */
+.agui-md > :first-child {
+    margin-top: 0;
+}
+.agui-md > :last-child {
+    margin-bottom: 0;
+}
+.agui-md p {
+    margin: 0.5rem 0;
+}
+.agui-md h1,
+.agui-md h2,
+.agui-md h3,
+.agui-md h4,
+.agui-md h5,
+.agui-md h6 {
+    margin: 1rem 0 0.375rem;
+    font-weight: 600;
+    line-height: 1.3;
+}
+.agui-md h1 {
+    font-size: 1.25em;
+}
+.agui-md h2 {
+    font-size: 1.15em;
+}
+.agui-md h3 {
+    font-size: 1.05em;
+}
+.agui-md h4,
+.agui-md h5,
+.agui-md h6 {
+    font-size: 1em;
+}
+.agui-md ul,
+.agui-md ol {
+    margin: 0.5rem 0;
+    padding-left: 1.5rem;
+}
+.agui-md li {
+    margin: 0.125rem 0;
+}
+.agui-md li > ul,
+.agui-md li > ol {
+    margin: 0.125rem 0;
+}
+.agui-md a {
+    color: var(--agui-accent);
+    text-decoration: underline;
+    text-decoration-color: color-mix(in srgb, var(--agui-accent) 40%, transparent);
+    text-underline-offset: 2px;
+    overflow-wrap: anywhere;
+}
+.agui-md code {
+    border-radius: var(--agui-radius-sm);
+    background: var(--agui-bg);
+    padding: 0.125rem 0.25rem;
+    font-family: var(--agui-font-mono);
+    font-size: 0.85em;
+}
+.agui-md pre {
+    overflow-x: auto;
+    margin: 0.5rem 0;
+    border-radius: var(--agui-radius-sm);
+    background: var(--agui-bg);
+    padding: 0.625rem 0.75rem;
+}
+.agui-md pre code {
+    background: none;
+    padding: 0;
+    font-size: 12px;
+    line-height: 1.25rem;
+}
+.agui-md blockquote {
+    margin: 0.5rem 0;
+    border-left: 2px solid var(--agui-line);
+    padding-left: 0.75rem;
+    color: var(--agui-ink-muted);
+}
+.agui-md hr {
+    margin: 0.75rem 0;
+    border: none;
+    border-top: 1px solid var(--agui-line);
+}
+.agui-md table {
+    display: block;
+    overflow-x: auto;
+    margin: 0.5rem 0;
+    border-collapse: collapse;
+    font-size: 0.875rem;
+}
+.agui-md th,
+.agui-md td {
+    border: 1px solid var(--agui-line);
+    padding: 0.25rem 0.625rem;
+    text-align: left;
+}
+.agui-md th {
+    background: var(--agui-bg);
+    font-weight: 600;
+}
+.agui-md img {
+    max-width: 100%;
+    border-radius: var(--agui-radius);
+}
+
+/* Reasoning: a collapsible left-ruled aside. */
+.agui-reasoning {
+    border-left: 2px solid
+        color-mix(in srgb, var(--agui-cat-reasoning) 30%, transparent);
+    padding-left: 0.75rem;
+}
+.agui-reasoning-toggle {
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+    cursor: pointer;
+    background: none;
+    border: none;
+    padding: 0;
+}
+.agui-reasoning-chevron {
+    font-size: 10px;
+    color: var(--agui-ink-faint);
+    transition: transform 0.15s;
+}
+.agui-reasoning-toggle[aria-expanded='true'] .agui-reasoning-chevron {
+    transform: rotate(90deg);
+}
+.agui-reasoning-body {
+    margin: 0.375rem 0 0;
+    max-width: 65ch;
+    font-size: 0.875rem;
+    line-height: 1.5rem;
+    overflow-wrap: break-word;
+    white-space: pre-wrap;
+    color: var(--agui-ink-muted);
+}
+.agui-reasoning-preview {
+    margin: 0.125rem 0 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 0.875rem;
+    color: var(--agui-ink-faint);
+}
+
+/* Tool call: a quiet, dimmed one-liner — a chevron marks it expandable. */
+.agui-tool-summary {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.25rem 0;
+    cursor: pointer;
+    list-style: none;
+}
+.agui-tool-summary:hover .agui-tool-name {
+    color: var(--agui-ink);
+}
+.agui-tool-summary::-webkit-details-marker {
+    display: none;
+}
+.agui-tool-name {
+    font-family: var(--agui-font-mono);
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--agui-ink-muted);
+}
+.agui-tool[data-live] .agui-tool-name {
+    animation: agui-tick 1.6s ease-in-out infinite;
+}
+.agui-tool-phase {
+    font-size: 0.75rem;
+    color: var(--agui-ink-faint);
+}
+.agui-tool-chevron {
+    font-size: 10px;
+    color: var(--agui-ink-faint);
+    transition: transform 0.15s;
+}
+.agui-tool[open] .agui-tool-chevron {
+    transform: rotate(90deg);
+}
+.agui-tool-detail {
+    margin: 0.25rem 0 0.25rem 0.25rem;
+    border-left: 1px solid var(--agui-line);
+    padding: 0.25rem 0 0.25rem 0.875rem;
+    display: grid;
+    gap: 0.5rem;
+}
+.agui-tool-result {
+    margin: 0;
+    font-size: 0.875rem;
+    line-height: 1.5rem;
+    white-space: pre-wrap;
+    color: var(--agui-ink-muted);
+}
+.agui-tool-empty {
+    margin: 0;
+    font-size: 0.75rem;
+    color: var(--agui-ink-faint);
+}
+
+/* Plan */
+.agui-plan-list {
+    margin: 0.375rem 0 0;
+    padding: 0;
+    list-style: none;
+    display: grid;
+    gap: 0.25rem;
+}
+.agui-plan-task {
+    display: flex;
+    align-items: baseline;
+    gap: 0.625rem;
+    font-size: 0.875rem;
+    line-height: 1.5rem;
+}
+.agui-plan-glyph {
+    font-family: var(--agui-font-mono);
+    font-size: 13px;
+    color: var(--agui-ink-faint);
+}
+.agui-plan-glyph[data-status='completed'] {
+    color: var(--agui-cat-state);
+}
+.agui-plan-glyph[data-status='in_progress'] {
+    color: var(--agui-accent);
+    animation: agui-tick 1.6s ease-in-out infinite;
+}
+.agui-plan-glyph[data-status='failed'] {
+    color: var(--agui-alert);
+}
+.agui-plan-task[data-status='completed'] .agui-plan-desc {
+    color: var(--agui-ink-muted);
+}
+
+/* Subagents: a fan-out's live research card — one collapsible row per subagent. */
+.agui-subagents {
+    padding: 0.625rem 0.75rem;
+}
+.agui-subagent-list {
+    margin: 0.375rem 0 0;
+    padding: 0;
+    list-style: none;
+    display: grid;
+    gap: 0.25rem;
+}
+.agui-subagent-head {
+    display: flex;
+    align-items: baseline;
+    gap: 0.5rem;
+    font-size: 0.875rem;
+    line-height: 1.5rem;
+    cursor: default;
+    list-style: none;
+}
+.agui-subagent-disclosure > .agui-subagent-head {
+    cursor: pointer;
+}
+.agui-subagent-head::-webkit-details-marker {
+    display: none;
+}
+.agui-subagent-glyph {
+    font-family: var(--agui-font-mono);
+    font-size: 13px;
+    color: var(--agui-ink-faint);
+}
+.agui-subagent-glyph[data-status='completed'] {
+    color: var(--agui-cat-state);
+}
+.agui-subagent-glyph[data-status='in_progress'] {
+    color: var(--agui-accent);
+    animation: agui-tick 1.6s ease-in-out infinite;
+}
+.agui-subagent-glyph[data-status='failed'] {
+    color: var(--agui-alert);
+}
+.agui-subagent-label {
+    color: var(--agui-ink);
+}
+.agui-subagent[data-status='completed'] .agui-subagent-label {
+    color: var(--agui-ink-muted);
+}
+.agui-subagent-summary {
+    font-size: 0.75rem;
+    color: var(--agui-ink-faint);
+}
+.agui-subagent-chevron {
+    font-size: 10px;
+    color: var(--agui-ink-faint);
+    transition: transform 0.15s;
+}
+.agui-subagent-disclosure[open] .agui-subagent-chevron {
+    transform: rotate(90deg);
+}
+.agui-subagent-findings {
+    margin: 0.25rem 0 0.375rem 0.25rem;
+    border-left: 1px solid var(--agui-line);
+    padding: 0.25rem 0 0.25rem 0.875rem;
+    display: grid;
+    gap: 0.5rem;
+}
+.agui-subagent-group {
+    display: grid;
+    gap: 0.125rem;
+}
+.agui-subagent-group-label {
+    font-family: var(--agui-font-mono);
+    font-size: 0.6875rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--agui-ink-faint);
+}
+.agui-subagent-group-list {
+    margin: 0;
+    padding-left: 1rem;
+    font-size: 0.8125rem;
+    line-height: 1.375rem;
+    color: var(--agui-ink-muted);
+}
+.agui-subagent-source {
+    color: var(--agui-accent);
+    word-break: break-all;
+}
+
+/* Step */
+.agui-step {
+    margin: 0;
+    font-family: var(--agui-font-mono);
+    font-size: 0.75rem;
+    color: var(--agui-ink-faint);
+}
+.agui-step-name {
+    color: var(--agui-ink-muted);
+}
+
+/* Image */
+.agui-image {
+    max-width: 100%;
+    border-radius: var(--agui-radius);
+    border: 1px solid var(--agui-line);
+}
+@media (min-width: 640px) {
+    .agui-image {
+        max-width: 28rem;
+    }
+}
+
+/* Reference */
+.agui-reference {
+    padding: 0.625rem 0.75rem;
+}
+.agui-reference-title {
+    margin: 0.25rem 0 0;
+    font-size: 0.875rem;
+    font-weight: 500;
+}
+.agui-reference-link {
+    color: inherit;
+    text-decoration: underline;
+    text-decoration-color: var(--agui-line);
+    text-underline-offset: 2px;
+}
+.agui-reference-link:hover {
+    color: var(--agui-accent);
+}
+.agui-reference-content {
+    margin: 0.125rem 0 0;
+    font-size: 0.875rem;
+    line-height: 1.5rem;
+    color: var(--agui-ink-muted);
+}
+
+/* Write-time classification labels (ragbits.annotations), one chip row per dimension */
+.agui-annotations {
+    padding: 0.625rem 0.75rem;
+}
+.agui-annotations-list {
+    margin: 0.25rem 0 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.375rem;
+}
+.agui-annotations-row {
+    display: flex;
+    align-items: baseline;
+    gap: 0.5rem;
+    margin: 0;
+}
+.agui-annotations-dimension {
+    flex: 0 0 auto;
+    min-width: 5rem;
+    font-size: 0.75rem;
+    font-weight: 500;
+    color: var(--agui-ink-muted);
+}
+.agui-annotations-row .agui-chips {
+    margin: 0;
+}
+
+/* Uploaded-file chips on a user message */
+.agui-attachments {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.375rem;
+    margin: 0.375rem 0 0;
+    padding: 0;
+    list-style: none;
+}
+.agui-attachment {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.125rem 0.5rem;
+    font-size: 0.8125rem;
+    color: var(--agui-ink-muted);
+    background: var(--agui-bg);
+    border: 1px solid var(--agui-line);
+    border-radius: var(--agui-radius-sm);
+}
+.agui-attachment-icon {
+    opacity: 0.7;
+}
+
+/* Artifact — a file the agent produced, offered as a download card */
+.agui-artifact {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.625rem 0.75rem;
+    color: inherit;
+    text-decoration: none;
+}
+.agui-artifact:hover {
+    border-color: var(--agui-accent);
+}
+.agui-artifact-icon {
+    color: var(--agui-accent);
+    user-select: none;
+}
+.agui-artifact-name {
+    font-size: 0.875rem;
+    font-weight: 500;
+}
+.agui-artifact-type {
+    font-family: var(--agui-font-mono);
+    font-size: 0.75rem;
+    color: var(--agui-ink-faint);
+}
+.agui-artifact-error {
+    font-size: 0.75rem;
+    color: var(--agui-alert);
+}
+.agui-image-error {
+    display: inline-block;
+    font-size: 0.8125rem;
+    color: var(--agui-alert);
+}
+
+/* Confirmation */
+.agui-confirmation {
+    border-color: color-mix(in srgb, var(--agui-cat-custom) 35%, transparent);
+    padding: 0.75rem 1rem;
+}
+.agui-confirmation-desc {
+    margin: 0.375rem 0 0;
+    font-size: 0.875rem;
+    line-height: 1.5rem;
+}
+.agui-confirmation-desc .agui-mono {
+    font-weight: 500;
+    font-size: 13px;
+}
+.agui-confirmation-text {
+    color: var(--agui-ink-muted);
+}
+.agui-confirmation-args {
+    margin-top: 0.5rem;
+}
+.agui-confirmation-actions {
+    margin-top: 0.75rem;
+    display: flex;
+    gap: 0.5rem;
+}
+.agui-confirmation-verdict {
+    margin: 0.625rem 0 0;
+    font-size: 0.875rem;
+    font-weight: 500;
+    color: var(--agui-ink-muted);
+}
+.agui-confirmation-verdict[data-decision='confirmed'] {
+    color: var(--agui-cat-state);
+}
+
+/* Escalation */
+.agui-escalation {
+    border-color: color-mix(in srgb, var(--agui-cat-custom) 35%, transparent);
+    padding: 0.75rem 1rem;
+}
+.agui-escalation-target {
+    margin: 0.25rem 0 0;
+    font-size: 0.875rem;
+    font-weight: 500;
+}
+.agui-escalation-skill {
+    color: var(--agui-ink-muted);
+}
+.agui-escalation-priority {
+    margin-left: 0.5rem;
+    border-radius: 9999px;
+    background: color-mix(in srgb, var(--agui-cat-custom) 10%, transparent);
+    padding: 0.125rem 0.5rem;
+    font-family: var(--agui-font-mono);
+    font-size: 11px;
+    color: var(--agui-cat-custom);
+}
+.agui-escalation-summary {
+    margin: 0.25rem 0 0;
+    font-size: 0.875rem;
+    line-height: 1.5rem;
+    color: var(--agui-ink-muted);
+}
+
+/* Error */
+.agui-error {
+    border: 1px solid color-mix(in srgb, var(--agui-alert) 35%, transparent);
+    border-radius: var(--agui-radius);
+    background: var(--agui-alert-bg);
+    padding: 0.75rem 1rem;
+}
+.agui-error-message {
+    margin: 0.25rem 0 0;
+    font-size: 0.875rem;
+    line-height: 1.5rem;
+}
+.agui-error-code {
+    display: block;
+    margin-top: 0.25rem;
+    font-family: var(--agui-font-mono);
+    font-size: 0.75rem;
+    color: var(--agui-ink-faint);
+}
+
+/* Activity (generic) */
+.agui-activity {
+    padding: 0.625rem 0.75rem;
+}
+.agui-activity .agui-json {
+    margin-top: 0.375rem;
+}
+
+/* Generic custom item (no renderer registered for its name) */
+.agui-custom {
+    padding: 0.625rem 0.75rem;
+}
+.agui-custom .agui-json {
+    margin-top: 0.375rem;
+}
+
+/* ---------------------------------------------------------------------------
+ * Conversation extras
+ * ------------------------------------------------------------------------- */
+
+.agui-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+.agui-chip {
+    border-radius: 9999px;
+    border: 1px solid var(--agui-line);
+    background: var(--agui-surface);
+    padding: 0.25rem 0.75rem;
+    font-family: inherit;
+    font-size: 13px;
+    color: var(--agui-ink-muted);
+    cursor: pointer;
+}
+.agui-chip:disabled {
+    opacity: 0.6;
+    cursor: default;
+}
+.agui-chip:not(:disabled):hover {
+    border-color: var(--agui-accent);
+    color: var(--agui-accent);
+}
+.agui-chip:focus-visible {
+    outline: 2px solid var(--agui-accent);
+    outline-offset: 2px;
+}
+
+.agui-usage {
+    margin: 0;
+    font-family: var(--agui-font-mono);
+    font-size: 11px;
+    color: var(--agui-ink-faint);
+}
+
+/* ---------------------------------------------------------------------------
+ * Conversation sidebar (opt-in history panel)
+ * ------------------------------------------------------------------------- */
+
+.agui-sidebar {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    font-family: var(--agui-font-sans);
+    color: var(--agui-ink);
+}
+.agui-sidebar-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+}
+.agui-sidebar-new {
+    border: 1px solid var(--agui-line);
+    border-radius: var(--agui-radius);
+    background: var(--agui-surface);
+    padding: 0.25rem 0.625rem;
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--agui-ink-muted);
+    cursor: pointer;
+}
+.agui-sidebar-new:hover {
+    border-color: var(--agui-accent);
+    color: var(--agui-accent);
+}
+.agui-sidebar-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: grid;
+    gap: 0.125rem;
+    overflow-y: auto;
+}
+.agui-sidebar-item {
+    display: flex;
+    width: 100%;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.5rem;
+    border: none;
+    border-radius: var(--agui-radius);
+    background: none;
+    padding: 0.375rem 0.5rem;
+    font-family: inherit;
+    font-size: 13px;
+    text-align: left;
+    color: var(--agui-ink-muted);
+    cursor: pointer;
+}
+.agui-sidebar-item:hover {
+    background: color-mix(in srgb, var(--agui-line) 45%, transparent);
+    color: var(--agui-ink);
+}
+.agui-sidebar-item[data-active] {
+    background: color-mix(in srgb, var(--agui-accent) 10%, transparent);
+    color: var(--agui-ink);
+    font-weight: 500;
+}
+.agui-sidebar-item-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+}
+.agui-sidebar-item-date {
+    flex-shrink: 0;
+    font-family: var(--agui-font-mono);
+    font-size: 10px;
+    color: var(--agui-ink-faint);
+}
+.agui-sidebar-row {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    /* A grid item refuses to shrink below its content by default — without this a long
+       title widens the row past the sidebar and pushes the delete action out of view. */
+    min-width: 0;
+}
+.agui-sidebar-row .agui-sidebar-item {
+    min-width: 0;
+    flex: 1;
+}
+.agui-sidebar-item-input {
+    min-width: 0;
+    flex: 1;
+    border: 1px solid var(--agui-accent);
+    border-radius: var(--agui-radius);
+    background: var(--agui-surface);
+    padding: 0.375rem 0.5rem;
+    font-family: inherit;
+    font-size: 13px;
+    color: var(--agui-ink);
+}
+.agui-sidebar-share,
+.agui-sidebar-rename,
+.agui-sidebar-delete {
+    flex-shrink: 0;
+    border: none;
+    border-radius: var(--agui-radius);
+    background: none;
+    padding: 0.25rem 0.375rem;
+    font-family: inherit;
+    font-size: 12px;
+    line-height: 1;
+    color: var(--agui-ink-faint);
+    cursor: pointer;
+    opacity: 0;
+}
+.agui-sidebar-row:hover .agui-sidebar-share,
+.agui-sidebar-share:focus-visible,
+.agui-sidebar-row:hover .agui-sidebar-rename,
+.agui-sidebar-rename:focus-visible,
+.agui-sidebar-row:hover .agui-sidebar-delete,
+.agui-sidebar-delete:focus-visible,
+.agui-sidebar-delete[data-confirming] {
+    opacity: 1;
+}
+/* Hover-reveal assumes a pointer that can hover. Touch input has none — the actions must be
+   visible up front, both globally (phones on the full app) and inside the embedded history
+   panel, which is touch-first by nature (popups, widgets). */
+@media (hover: none) {
+    .agui-sidebar-share,
+    .agui-sidebar-rename,
+    .agui-sidebar-delete {
+        opacity: 1;
+    }
+}
+.agui-history-panel .agui-sidebar-share,
+.agui-history-panel .agui-sidebar-rename,
+.agui-history-panel .agui-sidebar-delete {
+    opacity: 1;
+}
+.agui-sidebar-share:hover,
+.agui-sidebar-rename:hover,
+.agui-sidebar-delete:hover {
+    color: var(--agui-ink);
+    background: color-mix(in srgb, var(--agui-line) 45%, transparent);
+}
+.agui-sidebar-delete[data-confirming] {
+    color: var(--agui-danger, #b91c1c);
+    font-weight: 500;
+}
+/* The "shared with you" section header, set off from the owned list above it. */
+.agui-sidebar-section {
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+    margin: 0.75rem 0 0.25rem;
+}
+/* How many shares are addressed to this person and still unopened (@nb/adr/0022). Sits on the
+   section header so the count is visible without scanning the rows. */
+.agui-sidebar-unseen-count {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 1rem;
+    padding: 0 0.25rem;
+    border-radius: 999px;
+    background: var(--agui-accent);
+    color: var(--agui-paper);
+    font-family: var(--agui-font-mono);
+    font-size: 9px;
+    line-height: 1.4;
+}
+/* The per-row marker for the same state. Inline with the title rather than absolutely positioned,
+   so it never overlaps a long title that has been ellipsised. */
+.agui-sidebar-unseen {
+    margin-right: 0.3rem;
+    color: var(--agui-accent);
+    font-size: 8px;
+    vertical-align: middle;
+}
+.agui-sidebar-item[data-unseen] .agui-sidebar-item-title {
+    font-weight: 500;
+    color: var(--agui-ink);
+}
+.agui-sidebar-empty,
+.agui-sidebar-error {
+    margin: 0;
+    font-size: 12px;
+    color: var(--agui-ink-faint);
+}
+.agui-sidebar-error {
+    color: var(--agui-alert);
+}
+
+/* ---------------------------------------------------------------------------
+ * Connections panel (optional per-user capabilities, e.g. Google Calendar)
+ * ------------------------------------------------------------------------- */
+
+.agui-connections {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    font-family: var(--agui-font-sans);
+    color: var(--agui-ink);
+}
+.agui-connections-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+}
+.agui-connections-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: grid;
+    gap: 0.375rem;
+    overflow-y: auto;
+}
+.agui-connections-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    border: 1px solid var(--agui-line);
+    border-radius: var(--agui-radius);
+    padding: 0.5rem 0.625rem;
+}
+.agui-connections-item-text {
+    display: flex;
+    flex-direction: column;
+    gap: 0.125rem;
+    min-width: 0;
+}
+.agui-connections-item-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 13px;
+    font-weight: 500;
+}
+.agui-connections-item-desc {
+    font-size: 11px;
+    color: var(--agui-ink-faint);
+}
+.agui-connections-action {
+    flex-shrink: 0;
+    border: 1px solid var(--agui-line);
+    border-radius: var(--agui-radius);
+    background: var(--agui-surface);
+    padding: 0.25rem 0.625rem;
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--agui-ink-muted);
+    cursor: pointer;
+}
+.agui-connections-action:hover:not(:disabled) {
+    border-color: var(--agui-accent);
+    color: var(--agui-accent);
+}
+.agui-connections-action:disabled {
+    opacity: 0.6;
+    cursor: default;
+}
+.agui-connections-action[data-connected] {
+    color: var(--agui-ink-faint);
+}
+/* A connection with no consent flow (server-side configuration): a label, not an action. */
+.agui-connections-status {
+    flex-shrink: 0;
+    padding: 0.25rem 0.625rem;
+    font-size: 12px;
+    color: var(--agui-ink-faint);
+}
+.agui-connections-empty,
+.agui-connections-error {
+    margin: 0;
+    font-size: 12px;
+    color: var(--agui-ink-faint);
+}
+.agui-connections-error {
+    color: var(--agui-alert);
+}
+
+/* ---------------------------------------------------------------------------
+ * Event cards (the catalog / fallback presentation of raw events)
+ * ------------------------------------------------------------------------- */
+
+.agui-event-card {
+    overflow: hidden;
+    font-family: var(--agui-font-sans);
+}
+.agui-event-header {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    border-bottom: 1px solid
+        color-mix(in srgb, var(--agui-line) 70%, transparent);
+    padding: 0.5rem 0.75rem;
+}
+.agui-event-header .agui-tick {
+    margin-top: 0;
+}
+.agui-event-type {
+    font-family: var(--agui-font-mono);
+    font-size: 0.75rem;
+    font-weight: 500;
+    letter-spacing: 0.025em;
+}
+.agui-event-annotation {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--agui-font-mono);
+    font-size: 0.75rem;
+}
+.agui-event-annotation[data-category='lifecycle'] {
+    color: var(--agui-cat-lifecycle);
+}
+.agui-event-annotation[data-category='text'] {
+    color: var(--agui-cat-text);
+}
+.agui-event-annotation[data-category='reasoning'] {
+    color: var(--agui-cat-reasoning);
+}
+.agui-event-annotation[data-category='tool'] {
+    color: var(--agui-cat-tool);
+}
+.agui-event-annotation[data-category='state'] {
+    color: var(--agui-cat-state);
+}
+.agui-event-annotation[data-category='custom'] {
+    color: var(--agui-cat-custom);
+}
+.agui-event-category {
+    display: none;
+    margin-left: auto;
+    font-size: 10px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--agui-ink-faint);
+}
+@media (min-width: 640px) {
+    .agui-event-category {
+        display: block;
+    }
+}
+.agui-event-body {
+    padding: 0.625rem 0.75rem;
+    display: grid;
+    gap: 0.5rem;
+}
+.agui-event-payload {
+    border-top: 1px solid
+        color-mix(in srgb, var(--agui-line) 70%, transparent);
+}
+.agui-event-payload-summary {
+    cursor: pointer;
+    padding: 0.375rem 0.75rem;
+    font-family: var(--agui-font-mono);
+    font-size: 11px;
+    color: var(--agui-ink-faint);
+    user-select: none;
+    list-style: none;
+}
+.agui-event-payload-summary::-webkit-details-marker {
+    display: none;
+}
+.agui-event-payload-summary:hover {
+    color: var(--agui-ink-muted);
+}
+.agui-event-payload-body {
+    padding: 0 0.75rem 0.625rem;
+}
+
+.agui-line {
+    margin: 0;
+    font-size: 0.875rem;
+    line-height: 1.5rem;
+    color: var(--agui-ink-muted);
+}
+
+/* --- Message feedback ---------------------------------------------------------------------------
+ * The thumbs under a finished assistant reply. They sit at low opacity and come up on hover or
+ * keyboard focus anywhere in the row — but they are ALWAYS rendered, never `display: none`: a
+ * hover-to-reveal control does not exist at all on a touch screen, and `:focus-within` keeps them
+ * reachable by tab.
+ */
+.agui-actions {
+    margin-top: 0.375rem;
+    opacity: 0.35;
+    transition: opacity 120ms ease-in-out;
+}
+.agui-row:hover .agui-actions,
+.agui-actions:focus-within {
+    opacity: 1;
+}
+.agui-actions-row {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+}
+
+.agui-action {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0.25rem;
+    border: 1px solid transparent;
+    border-radius: var(--agui-radius);
+    background: transparent;
+    color: var(--agui-ink-faint);
+    cursor: pointer;
+}
+.agui-action:not(:disabled):hover {
+    color: var(--agui-ink);
+    background: var(--agui-bg);
+}
+.agui-action:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+.agui-action:focus-visible {
+    outline: 2px solid var(--agui-accent);
+    outline-offset: 2px;
+}
+/* The lit thumb: what the server holds, not what the user just clicked. */
+.agui-action[aria-pressed='true'] {
+    color: var(--agui-accent);
+    border-color: color-mix(in srgb, var(--agui-accent) 35%, transparent);
+    background: color-mix(in srgb, var(--agui-accent) 8%, transparent);
+}
+.agui-action-text {
+    padding: 0.25rem 0.5rem;
+    font-family: inherit;
+    font-size: 0.75rem;
+}
+.agui-action-note {
+    font-size: 0.75rem;
+    color: var(--agui-ink-faint);
+}
+
+/* The optional note a thumbs-down can carry. The rating is already saved by the time this opens. */
+.agui-note {
+    margin-top: 0.5rem;
+    max-width: 32rem;
+    padding: 0.625rem;
+    border: 1px solid var(--agui-line);
+    border-radius: var(--agui-radius);
+    background: var(--agui-surface);
+}
+.agui-note-categories {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+    margin-bottom: 0.5rem;
+}
+.agui-note-category {
+    padding: 0.125rem 0.5rem;
+    border: 1px solid var(--agui-line);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--agui-ink-muted);
+    font-family: inherit;
+    font-size: 0.75rem;
+    cursor: pointer;
+}
+.agui-note-category:hover {
+    border-color: var(--agui-ink-faint);
+    color: var(--agui-ink);
+}
+.agui-note-category[aria-pressed='true'] {
+    border-color: var(--agui-accent);
+    color: var(--agui-accent);
+    background: color-mix(in srgb, var(--agui-accent) 8%, transparent);
+}
+.agui-note-text {
+    width: 100%;
+    resize: vertical;
+    padding: 0.375rem 0.5rem;
+    border: 1px solid var(--agui-line);
+    border-radius: var(--agui-radius);
+    background: var(--agui-bg);
+    color: var(--agui-ink);
+    font-family: inherit;
+    font-size: 0.875rem;
+}
+.agui-note-text:focus-visible {
+    outline: 2px solid var(--agui-accent);
+    outline-offset: -1px;
+}
+.agui-note-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.5rem;
+    margin-top: 0.5rem;
+}
+.agui-note-cancel,
+.agui-note-submit {
+    border-radius: var(--agui-radius);
+    padding: 0.25rem 0.75rem;
+    border: 1px solid transparent;
+    font-family: inherit;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    cursor: pointer;
+}
+.agui-note-cancel {
+    background: transparent;
+    border-color: var(--agui-line);
+    color: var(--agui-ink-muted);
+}
+.agui-note-cancel:hover {
+    border-color: var(--agui-ink-faint);
+    color: var(--agui-ink);
+}
+.agui-note-submit {
+    background: var(--agui-ink);
+    color: var(--agui-surface);
+}
+.agui-note-submit:hover {
+    opacity: 0.85;
+}
+.agui-note-cancel:focus-visible,
+.agui-note-submit:focus-visible {
+    outline: 2px solid var(--agui-accent);
+    outline-offset: 2px;
+}

@@ -1,8 +1,0 @@
-apiVersion: 1
-
-providers:
-  - name: "Ragbits"
-    type: file
-    options:
-      path: /otel-lgtm/ragbits-dashboard.json
-      foldersFromFilesStructure: false

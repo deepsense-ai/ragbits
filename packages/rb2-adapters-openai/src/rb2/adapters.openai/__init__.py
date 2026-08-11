@@ -1,0 +1,29 @@
+"""OpenAI Agents SDK adapter for the ragbits AG-UI serving layer.
+
+Installed as its own distribution (``rb2-adapters-openai``) so the core serving layer never
+imports the SDK; ``rb2.serve.registration`` resolves this module for ``framework="openai_agents"``.
+
+Two serving shapes (mirroring the Pydantic adapter): ``OpenAIAgentAdapter`` for a bring-your-own
+``agents.Agent`` served via ``app.fastapi(adapters=...)``, and ``OpenAIFunctionAdapter`` for a
+function registered with ``rb2.serve.init_agent`` — the latter is what ``build_adapter`` builds.
+"""
+
+from __future__ import annotations
+
+from .adapter import (
+    OpenAIAgentAdapter,
+    OpenAIFunctionAdapter,
+    build_adapter,
+    build_openai_adapter,
+)
+from .connected_tools import build_connection_tools
+from .mapper import OpenAIAguiMapper
+
+__all__ = [
+    "OpenAIAgentAdapter",
+    "OpenAIAguiMapper",
+    "OpenAIFunctionAdapter",
+    "build_adapter",
+    "build_connection_tools",
+    "build_openai_adapter",
+]

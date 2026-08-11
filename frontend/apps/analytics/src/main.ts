@@ -1,0 +1,965 @@
+/**
+ * The analytics dashboard: a grid of Perspective viewers over the project fact tables.
+ *
+ * Served by the Rust launcher, not by the chat app. It is an operator surface — you open it beside the
+ * launcher's own dashboard, not from inside a conversation — and it reads its data through the
+ * launcher's existing reverse proxy, so it needs no new launcher API of its own.
+ *
+ * **The unit is a project, not an agent**, and the distinction matters because this repo overloads the
+ * word. A launcher entry is one directory, one port, one process, one database file — a *project*. A
+ * project registers one or more named agents inside itself (`app.agents()`, stored as
+ * `conversations.sdk`), and those are the fact tables' `agent` column. So the picker switches projects,
+ * while `agent` is a dimension you group by *within* one. The launcher's own API still says "agents"
+ * for the former (@nb/task/0066); this page does not follow it.
+ *
+ * How it finds data: the launcher surfaces each running project's live `/api/config` under
+ * `/ragbits/api/agents/{name}`. A project with `rb2-analytics` installed announces
+ * `features.analytics.panel`, naming the route to read. So the dashboard discovers what it can chart
+ * rather than being configured with it — install the extension in a project and the project appears
+ * here.
+ *
+ * **Why the `@finos` packages and not `@perspective-dev`.** Perspective moved scope: `@finos/*` is
+ * frozen at 3.8.0 and marked deprecated, development continues as `@perspective-dev/*` at 5.x under the
+ * same maintainers. This app was built on 5.1.0 first, and on that line the **chart plugins do not
+ * render** — the datagrid works, but a chart's WebGL canvases stay at their default 300×150 and never
+ * resize (a window resize, a container resize and `viewer.resize()` all fail to move them; `resize()`
+ * itself never resolves). 3.8.0 renders the same charts through SVG and works. So this pins the last
+ * release that draws a chart, and the upgrade is blocked on that regression rather than on us.
+ *
+ * **Why a grid of viewers and not `perspective-workspace`.** The workspace element — a dock of linked
+ * panels with a global-filter sidebar — was tried first, at its only published version (4.5.2) against
+ * a 5.1.0 engine. The layout built and tables bound, but panels never painted and both `flush()` and
+ * `resize()` never resolved. Independent `<perspective-viewer>` elements are what this composes
+ * instead, with GridStack owning only their placement and size. It costs the workspace's master
+ * filter panel; it keeps movable, resizable panels and everything the viewers are for, since each
+ * carries its own group-by, split-by, filters, sort, aggregates and plugin list.
+ */
+import perspective from '@finos/perspective'
+import perspective_viewer from '@finos/perspective-viewer'
+import '@finos/perspective-viewer-datagrid'
+import '@finos/perspective-viewer-d3fc'
+import type * as psp from '@finos/perspective'
+import { GridStack } from 'gridstack'
+import type { GridItemHTMLElement, GridStackWidget } from 'gridstack'
+
+import '@finos/perspective-viewer/dist/css/themes.css'
+import 'gridstack/dist/gridstack.min.css'
+import './style.css'
+import {
+    assertCurrentAnalyticsPayload,
+    LoadCoordinator,
+    parseSavedLayout,
+    type ParsedSavedLayout,
+    type SavedDashboardLayout,
+    type SavedPanelLayout,
+    type SavedTableName,
+    type LoadAttempt,
+} from './dashboardState'
+
+import SERVER_WASM from '@finos/perspective/dist/wasm/perspective-server.wasm?url'
+import CLIENT_WASM from '@finos/perspective-viewer/dist/wasm/perspective-viewer.wasm?url'
+
+/** Only what this file calls on a viewer element. */
+interface ViewerElement extends HTMLElement {
+    load(table: psp.Table | Promise<psp.Table>): Promise<void>
+    restore(config: Record<string, unknown>): Promise<void>
+    /** The inverse of `restore` — the viewer's whole config, which is what a saved layout stores. */
+    save(): Promise<unknown>
+    delete(): Promise<void>
+}
+
+interface FactsPayload {
+    scope: { all_tenants: true; agents: string[]; limit: number }
+    stats: {
+        total_conversations: number | null
+        scanned_conversations: number
+        returned_conversations: number
+        returned_rows: number
+        annotated_conversations: number
+        annotation_facts: number
+        returned_annotation_facts: number
+        inexact_time_facts: number
+        truncated: boolean
+        summary_complete: boolean
+        stop_reason: string | null
+    }
+    dimensions: string[]
+    label_columns: string[]
+    totals: {
+        conversations: number
+        turns: number
+        messages: number
+        total_tokens: number
+        cost_usd: number | null
+    }
+    conversations: Record<string, unknown>[]
+    turns: Record<string, unknown>[]
+    annotations: Record<string, unknown>[]
+    subagents: Record<string, unknown>[]
+}
+
+/** A project the launcher knows about that announced an analytics panel. */
+interface Source {
+    /** The launcher's registry name for the project. */
+    name: string
+    endpoint: string
+}
+
+type TableName = SavedTableName
+
+/** One panel of the dashboard. */
+interface Panel {
+    id: string
+    title: string
+    /** Which fact table it reads — the grain decides which questions are answerable. */
+    table: TableName
+    config: Record<string, unknown>
+    x?: number
+    y?: number
+    w?: number
+    h?: number
+}
+
+/** Columns holding an RFC 3339 timestamp, which must reach Perspective as a real datetime. */
+const TIME_COLUMNS = ['created_at', 'last_activity_at', 'at', 'conv_created_at']
+
+type PerspectiveType = 'string' | 'integer' | 'float' | 'datetime'
+
+const EMPTY_SCHEMAS: Record<TableName, Record<string, PerspectiveType>> = {
+    conversations: {
+        tenant_id: 'string',
+        conversation_id: 'string',
+        agent: 'string',
+        user_id: 'string',
+        status: 'string',
+        provider: 'string',
+        model: 'string',
+        created_at: 'datetime',
+        last_activity_at: 'datetime',
+        duration_seconds: 'integer',
+        turns: 'integer',
+        failed_turns: 'integer',
+        user_messages: 'integer',
+        assistant_messages: 'integer',
+        messages: 'integer',
+        tool_calls: 'integer',
+        input_tokens: 'integer',
+        output_tokens: 'integer',
+        cached_tokens: 'integer',
+        total_tokens: 'integer',
+        llm_calls: 'integer',
+        billed_input_tokens: 'integer',
+        billed_output_tokens: 'integer',
+        billed_cached_tokens: 'integer',
+        billed_cache_write_tokens: 'integer',
+        priced_calls: 'integer',
+        unpriced_calls: 'integer',
+        cost_usd: 'float',
+        latency_ms_total: 'integer',
+        latency_samples: 'integer',
+        max_latency_ms: 'integer',
+        providers: 'integer',
+        models: 'integer',
+        dimensions: 'integer',
+        labels: 'integer',
+        dropped_labels: 'integer',
+        annotated: 'integer',
+    },
+    turns: {
+        tenant_id: 'string',
+        conversation_id: 'string',
+        turn_index: 'integer',
+        agent: 'string',
+        provider: 'string',
+        model: 'string',
+        status: 'string',
+        created_at: 'datetime',
+        duration_ms: 'integer',
+        source_rows: 'integer',
+        failed: 'integer',
+        user_messages: 'integer',
+        assistant_messages: 'integer',
+        messages: 'integer',
+        tool_calls: 'integer',
+        input_tokens: 'integer',
+        output_tokens: 'integer',
+        cached_tokens: 'integer',
+        total_tokens: 'integer',
+        billed_calls: 'integer',
+        billed_input_tokens: 'integer',
+        billed_output_tokens: 'integer',
+        billed_cached_tokens: 'integer',
+        billed_cache_write_tokens: 'integer',
+        priced_calls: 'integer',
+        unpriced_calls: 'integer',
+        cost_usd: 'float',
+        latency_ms_total: 'integer',
+        latency_samples: 'integer',
+    },
+    annotations: {
+        tenant_id: 'string',
+        conversation_id: 'string',
+        dimension: 'string',
+        label: 'string',
+        role: 'string',
+        version: 'string',
+        turn_index: 'integer',
+        at: 'datetime',
+        time_exact: 'integer',
+        agent: 'string',
+        user_id: 'string',
+        conv_created_at: 'datetime',
+        conv_turns: 'integer',
+        dim_label_count: 'integer',
+        dim_seen_count: 'integer',
+        is_current: 'integer',
+    },
+    subagents: {
+        tenant_id: 'string',
+        conversation_id: 'string',
+        turn_index: 'integer',
+        agent: 'string',
+        subagent: 'string',
+        at: 'datetime',
+    },
+}
+
+const toolbar = {
+    project: document.querySelector<HTMLSelectElement>('#project')!,
+    reload: document.querySelector<HTMLButtonElement>('#reload')!,
+    addTable: document.querySelector<HTMLSelectElement>('#add-table')!,
+    add: document.querySelector<HTMLButtonElement>('#add-panel')!,
+    save: document.querySelector<HTMLButtonElement>('#save')!,
+    reset: document.querySelector<HTMLButtonElement>('#reset')!,
+    status: document.querySelector<HTMLSpanElement>('#status')!,
+}
+const grid = document.querySelector<HTMLDivElement>('#grid')!
+
+function setStatus(text: string, warn = false): void {
+    toolbar.status.textContent = text
+    toolbar.status.classList.toggle('warn', warn)
+}
+
+/**
+ * Saved layouts.
+ *
+ * Everything a viewer's config holds — plugin, group-by, split-by, filters, sort, aggregates,
+ * expressions — round-trips through `save()` / `restore()`, so remembering a layout is a matter of
+ * storing what `save()` returns and handing it back next time.
+ *
+ * **In `localStorage`, deliberately.** This is one person's preferred view of a dev dashboard, not a
+ * team artifact: keeping it in the browser needs no table, no write path in the extension, and no
+ * answer to "whose default wins" — a shared default is a different feature with a real access-control
+ * question behind it.
+ *
+ * **Keyed per project.** The annotation dimensions are whatever a project's developer declared, so a
+ * layout saved against one project may name columns another does not have. Keying by project keeps them
+ * from leaking into each other.
+ */
+const layoutKey = (project: string) => `ragbits.analytics.layout.${project}`
+
+/** `localStorage` throws when storage is disabled or full; a preference is never worth an exception. */
+const storage = {
+    get(key: string): string | null {
+        try {
+            return localStorage.getItem(key)
+        } catch {
+            return null
+        }
+    },
+    set(key: string, value: string): boolean {
+        try {
+            localStorage.setItem(key, value)
+            return true
+        } catch {
+            return false
+        }
+    },
+    remove(key: string): void {
+        try {
+            localStorage.removeItem(key)
+        } catch {
+            /* nothing to forget */
+        }
+    },
+}
+
+/** A saved layout as `{panel title: viewer config}`, or `null` when there is none (or it is corrupt). */
+function savedLayout(project: string): ParsedSavedLayout | null {
+    const raw = storage.get(layoutKey(project))
+    if (raw === null) return null
+    const parsed = parseSavedLayout(raw)
+    if (parsed === null) {
+        // Written by an older build, hand-edited, or structurally incomplete. Drop it rather than
+        // letting it break every load before the viewer can fall back to its shipped config.
+        storage.remove(layoutKey(project))
+    }
+    return parsed
+}
+
+/**
+ * Which projects can answer.
+ *
+ * The launcher's list carries no `features` — only its per-entry details route does — so this costs one
+ * request per running project. Fine on a page an operator opens deliberately; it would not be fine on a
+ * poll loop.
+ */
+async function discover(): Promise<Source[]> {
+    const response = await fetch('/ragbits/api/agents')
+    if (!response.ok) {
+        throw new Error(`the launcher did not list its agents (HTTP ${response.status})`)
+    }
+    // The launcher wraps its list: `{ agents: [...] }`, not a bare array.
+    const { agents } = (await response.json()) as { agents: { name: string; state: string }[] }
+    const sources: Source[] = []
+    for (const project of agents) {
+        // A stopped project cannot answer, and asking only logs a failed proxy attempt.
+        if (project.state !== 'healthy') continue
+        try {
+            const detail = await fetch(`/ragbits/api/agents/${encodeURIComponent(project.name)}`)
+            if (!detail.ok) continue
+            const body = (await detail.json()) as {
+                live?: { features?: { analytics?: { panel?: { endpoint?: string } } } }
+            }
+            const endpoint = body.live?.features?.analytics?.panel?.endpoint
+            // The endpoint is the project's own claim, so it may only address a path on that project —
+            // never another origin (`//host/...` is a URL, not a path).
+            if (typeof endpoint === 'string' && endpoint.startsWith('/') && !endpoint.startsWith('//')) {
+                sources.push({ name: project.name, endpoint })
+            }
+        } catch {
+            // Unreachable mid-list: skip it rather than failing the whole page.
+        }
+    }
+    return sources
+}
+
+/**
+ * Timestamps arrive as RFC 3339 strings. Perspective infers a column's type from its values, and a
+ * string stays a string — which silently costs every time axis, every date bucket and every range
+ * filter. Handing it real `Date` objects is what makes those columns datetimes.
+ */
+function withRealDates(rows: Record<string, unknown>[]): Record<string, unknown>[] {
+    return rows.map((row) => {
+        const copy: Record<string, unknown> = { ...row }
+        for (const column of TIME_COLUMNS) {
+            const value = copy[column]
+            if (typeof value === 'string') copy[column] = new Date(value)
+        }
+        return copy
+    })
+}
+
+function tableInput(payload: FactsPayload, name: TableName): Parameters<psp.Client['table']>[0] {
+    const rows = payload[name]
+    if (rows.length > 0) return withRealDates(rows)
+
+    const schema = { ...EMPTY_SCHEMAS[name] }
+    if (name === 'conversations') {
+        for (const column of payload.label_columns) schema[column] = 'string'
+    }
+    // Perspective documents schema objects as valid input, but its 3.8 declaration only describes
+    // row/column data. Keep the cast at that missing overload boundary.
+    return schema as unknown as Parameters<psp.Client['table']>[0]
+}
+
+/**
+ * The panels.
+ *
+ * Built from the payload rather than written out, because the annotation dimensions are whatever the
+ * agent's developer declared — `ann_topic` here, something else in another project. A hardcoded column
+ * name would produce an empty chart on any project but ours.
+ *
+ * `settings: true` on the first panel is deliberate: the point of a pivot UI is the config sidebar, and
+ * a panel that opens with it collapsed looks like a static table. The rest open clean, one click from
+ * the same thing.
+ */
+function panels(payload: FactsPayload): Panel[] {
+    const [first, second] = payload.label_columns
+    const dimension = first ?? 'agent'
+    const cross = second ?? 'agent'
+    const label = (column: string) => column.replace(/^ann_/, '')
+
+    return [
+        {
+            id: 'conversation-pivot',
+            title: 'conversations — drag a column into Group By, or filter under Where',
+            table: 'conversations',
+            w: 12,
+            config: {
+                group_by: [dimension],
+                columns: [
+                    'conversation_id',
+                    'cost_usd',
+                    'total_tokens',
+                    'turns',
+                    'tool_calls',
+                    'latency_ms_total',
+                    'latency_samples',
+                ],
+                // This table already has exactly one row per (tenant, conversation). Counting rows
+                // preserves that composite identity; a distinct id would merge equal ids from two
+                // tenants.
+                aggregates: { conversation_id: 'count' },
+                plugin: 'Datagrid',
+                settings: true,
+            },
+        },
+        {
+            id: 'spend-by-label',
+            title: `spend by ${label(dimension)}`,
+            table: 'conversations',
+            config: { group_by: [dimension], columns: ['cost_usd'], plugin: 'Y Bar' },
+        },
+        {
+            id: 'spend-per-day',
+            title: 'spend per day',
+            table: 'conversations',
+            config: {
+                // A raw timestamp groups to one row per conversation; the bucket is what makes this a
+                // time series.
+                expressions: { day: `bucket("created_at", 'D')` },
+                group_by: ['day'],
+                columns: ['cost_usd'],
+                plugin: 'Y Line',
+            },
+        },
+        {
+            id: 'tokens-label-cross',
+            // A crosstab, as a grid. `Heatmap` is the obvious plugin for this and is deliberately not
+            // used: its `restore()` never resolves, which used to hang every panel after it. Switching
+            // plugin from the config sidebar works, so the chart is one click away for anyone who
+            // wants to find out whether that reproduces for them.
+            title: `tokens: ${label(dimension)} × ${label(cross)}`,
+            table: 'conversations',
+            config: {
+                group_by: [dimension],
+                split_by: [cross],
+                columns: ['total_tokens'],
+                plugin: 'Datagrid',
+            },
+        },
+        {
+            id: 'turn-duration-by-agent',
+            title: 'turn duration by agent',
+            table: 'turns',
+            config: {
+                group_by: ['agent'],
+                columns: ['duration_ms'],
+                aggregates: { duration_ms: 'avg' },
+                plugin: 'Y Bar',
+            },
+        },
+        {
+            id: 'tokens-by-agent',
+            title: 'reported and billed tokens by agent',
+            table: 'turns',
+            config: {
+                group_by: ['agent'],
+                columns: ['input_tokens', 'output_tokens', 'billed_input_tokens', 'billed_output_tokens'],
+                plugin: 'Datagrid',
+            },
+        },
+        {
+            id: 'labels-current-vs-ever',
+            title: 'labels — carried now vs ever',
+            table: 'annotations',
+            config: {
+                group_by: ['dimension', 'label'],
+                split_by: ['role'],
+                columns: ['conversation_id'],
+                // Within one dimension/label/role bucket there is at most one annotation row per
+                // conversation, so row count is the cross-tenant conversation count.
+                aggregates: { conversation_id: 'count' },
+                plugin: 'Datagrid',
+            },
+        },
+        {
+            id: 'subagent-activity',
+            title: 'sub-agent activity',
+            table: 'subagents',
+            config: {
+                group_by: ['agent', 'subagent'],
+                columns: ['turn_index'],
+                // Sub-agent facts are already unique per (tenant, conversation, turn, sub-agent).
+                aggregates: { turn_index: 'count' },
+                plugin: 'Datagrid',
+            },
+        },
+        {
+            id: 'busiest-conversations',
+            title: 'busiest conversations',
+            table: 'conversations',
+            config: {
+                columns: ['tenant_id', 'conversation_id', 'agent', 'turns', 'total_tokens', 'cost_usd', 'created_at'],
+                sort: [['total_tokens', 'desc']],
+                plugin: 'Datagrid',
+            },
+        },
+    ]
+}
+
+/**
+ * A labelled `<select>` over the table's columns, wired to one field of the viewer's config.
+ *
+ * Perspective's own Group By / Split By / Order By slots are drop targets: you drag a column in from
+ * the "All Columns" list, and clicking the empty slot gives a text input that filters as you type —
+ * there is no "show me the options" affordance. That is fine once you know it and opaque until you do,
+ * so each panel gets this as well. The sidebar still works; this is a second way in.
+ */
+function columnSelect(
+    label: string,
+    columns: string[],
+    current: string | undefined,
+    apply: (column: string | null) => void
+): HTMLLabelElement {
+    const wrapper = document.createElement('label')
+    wrapper.className = 'panel-control'
+    wrapper.append(document.createTextNode(label))
+
+    const select = document.createElement('select')
+    const none = document.createElement('option')
+    none.value = ''
+    none.textContent = '—'
+    select.append(none)
+    for (const column of columns) {
+        const option = document.createElement('option')
+        option.value = column
+        option.textContent = column
+        select.append(option)
+    }
+    select.value = current ?? ''
+    select.addEventListener('change', () => apply(select.value || null))
+    wrapper.append(select)
+    return wrapper
+}
+
+/**
+ * Which columns a panel offers, in the order that makes them findable: the annotation label columns
+ * first — they are what someone came here to slice by — then everything else alphabetically.
+ */
+function columnsOf(rows: Record<string, unknown>[], labelColumns: string[]): string[] {
+    const all = Object.keys(rows[0] ?? {})
+    const labels = labelColumns.filter((column) => all.includes(column))
+    const rest = all.filter((column) => !labels.includes(column)).sort()
+    return [...labels, ...rest]
+}
+
+let worker!: psp.Client
+const loads = new LoadCoordinator()
+type TableSet = Record<TableName, psp.Table>
+
+interface LivePanel {
+    id: string
+    title: string
+    table: TableName
+    config: Record<string, unknown>
+    fallbackConfig: Record<string, unknown>
+    viewer: ViewerElement
+    item: GridItemHTMLElement
+}
+
+/**
+ * The current render. `tables` and `viewers` are torn down before the next load replaces them;
+ * `panels` is what the save button reads back together with GridStack's geometry.
+ */
+const live: {
+    tables: psp.Table[]
+    tableSet: TableSet | null
+    viewers: ViewerElement[]
+    panels: LivePanel[]
+    payload: FactsPayload | null
+    grid: GridStack | null
+    ready: boolean
+    project: string | null
+} = {
+    tables: [],
+    tableSet: null,
+    viewers: [],
+    panels: [],
+    payload: null,
+    grid: null,
+    ready: false,
+    project: null,
+}
+
+/**
+ * Tear down the previous render. Tables and viewers both hold WASM heap the JS collector cannot reach,
+ * so both are deleted rather than dropped.
+ *
+ * **Nothing here is awaited**, and that is the point. `delete()` on a chart viewer does not always
+ * settle — the same as `restore()` and `resize()` on this line of Perspective — and awaiting it left
+ * the grid half torn down with the page stuck on "loading…" forever, reachable from every path that
+ * re-renders: the reload button, switching agent, and reset. Removing the element from the DOM is what
+ * the reader sees; the heap is freed whenever the promise gets round to it.
+ */
+function clear(): void {
+    live.ready = false
+    for (const viewer of live.viewers) {
+        void viewer.delete().catch(() => undefined)
+    }
+    for (const table of live.tables) {
+        void table.delete().catch(() => undefined)
+    }
+    live.grid?.destroy(false)
+    live.viewers = []
+    live.tables = []
+    live.tableSet = null
+    live.panels = []
+    live.payload = null
+    live.grid = null
+    grid.replaceChildren()
+}
+
+function removeLivePanel(panel: LivePanel): void {
+    void panel.viewer.delete().catch(() => undefined)
+    live.grid?.removeWidget(panel.item)
+    live.viewers = live.viewers.filter((viewer) => viewer !== panel.viewer)
+    live.panels = live.panels.filter((candidate) => candidate !== panel)
+    toolbar.reset.disabled = false
+}
+
+function createLivePanel(
+    panel: Panel,
+    payload: FactsPayload,
+    config: Record<string, unknown>,
+    fallbackConfig: Record<string, unknown>
+): LivePanel {
+    const item = live.grid!.addWidget({
+        id: panel.id,
+        x: panel.x,
+        y: panel.y,
+        w: panel.w ?? 6,
+        h: panel.h ?? 6,
+        minW: 3,
+        minH: 3,
+    })!
+    const card = item.querySelector<HTMLElement>('.grid-stack-item-content')!
+    card.classList.add('panel')
+
+    const heading = document.createElement('div')
+    heading.className = 'panel-heading'
+    const title = document.createElement('h2')
+    title.textContent = panel.title
+    const rename = document.createElement('button')
+    rename.type = 'button'
+    rename.className = 'panel-rename'
+    rename.textContent = 'rename'
+    rename.setAttribute('aria-label', `rename ${panel.title}`)
+    const remove = document.createElement('button')
+    remove.type = 'button'
+    remove.className = 'panel-remove'
+    remove.textContent = 'remove'
+    remove.setAttribute('aria-label', `remove ${panel.title}`)
+    heading.append(title, rename, remove)
+    card.append(heading)
+    // `addWidget()` initialises drag before this dynamic heading exists. Re-scan now; otherwise
+    // GridStack falls back to the whole card and steals Perspective's column drags.
+    live.grid!.refreshDragHandles(item)
+
+    const viewer = document.createElement('perspective-viewer') as ViewerElement
+    const columns = columnsOf(payload[panel.table], payload.label_columns)
+    const asOne = (value: unknown) => (Array.isArray(value) ? (value[0] as string | undefined) : undefined)
+    const offered = (current: string | undefined) =>
+        current && !columns.includes(current) ? [current, ...columns] : columns
+    const controls = document.createElement('div')
+    controls.className = 'panel-controls'
+    controls.append(
+        columnSelect('group by', offered(asOne(config.group_by)), asOne(config.group_by), (column) => {
+            void viewer.restore({ group_by: column ? [column] : [] }).catch(() => undefined)
+        }),
+        columnSelect('split by', offered(asOne(config.split_by)), asOne(config.split_by), (column) => {
+            void viewer.restore({ split_by: column ? [column] : [] }).catch(() => undefined)
+        })
+    )
+    card.append(controls, viewer)
+
+    const result = {
+        id: panel.id,
+        title: panel.title,
+        table: panel.table,
+        config,
+        fallbackConfig,
+        viewer,
+        item,
+    }
+    rename.addEventListener('click', () => {
+        const input = document.createElement('input')
+        input.className = 'panel-title-input'
+        input.value = result.title
+        input.setAttribute('aria-label', `new name for ${result.title}`)
+        let editing = true
+        const finish = (save: boolean) => {
+            if (!editing) return
+            editing = false
+            const next = input.value.trim()
+            if (save && next) {
+                result.title = next
+                title.textContent = next
+                rename.setAttribute('aria-label', `rename ${next}`)
+                remove.setAttribute('aria-label', `remove ${next}`)
+                toolbar.reset.disabled = false
+            }
+            input.replaceWith(title)
+        }
+        input.addEventListener('keydown', (event) => {
+            if (event.key === 'Enter') finish(true)
+            if (event.key === 'Escape') finish(false)
+        })
+        input.addEventListener('blur', () => finish(true), { once: true })
+        title.replaceWith(input)
+        input.focus()
+        input.select()
+    })
+    remove.addEventListener('click', () => removeLivePanel(result))
+    live.viewers.push(viewer)
+    live.panels.push(result)
+    return result
+}
+
+async function hydrateLivePanel(panel: LivePanel, tables: TableSet, attempt?: LoadAttempt): Promise<void> {
+    const card = panel.item.querySelector<HTMLElement>('.panel')!
+    const fail = (cause: unknown) => {
+        const note = document.createElement('p')
+        note.className = 'panel-error'
+        note.textContent = `could not render — ${cause instanceof Error ? cause.message : String(cause)}`
+        card.append(note)
+    }
+    try {
+        if (attempt && !loads.isCurrent(attempt)) return
+        await panel.viewer.load(tables[panel.table])
+    } catch (cause: unknown) {
+        if (attempt && !loads.isCurrent(attempt)) return
+        fail(cause)
+        return
+    }
+    if (attempt && !loads.isCurrent(attempt)) return
+    void panel.viewer.restore(panel.config).catch((cause: unknown) => {
+        if (panel.config === panel.fallbackConfig) {
+            fail(cause)
+            return
+        }
+        void panel.viewer.restore(panel.fallbackConfig).catch(fail)
+    })
+}
+
+function addCustomPanel(table: TableName): void {
+    if (live.payload === null || live.tableSet === null || live.grid === null) return
+    const number = live.panels.filter((panel) => panel.table === table && panel.id.startsWith('custom-')).length + 1
+    const config = { plugin: 'Datagrid', settings: true }
+    const panel = createLivePanel(
+        {
+            id: `custom-${crypto.randomUUID()}`,
+            title: `${table} panel ${number}`,
+            table,
+            config,
+        },
+        live.payload,
+        config,
+        config
+    )
+    void hydrateLivePanel(panel, live.tableSet)
+    toolbar.reset.disabled = false
+}
+
+async function load(source: Source): Promise<void> {
+    const attempt = loads.begin()
+    try {
+        await loadCurrent(source, attempt)
+    } catch (cause: unknown) {
+        if (!loads.isCurrent(attempt)) return
+        throw cause
+    }
+}
+
+async function loadCurrent(source: Source, attempt: LoadAttempt): Promise<void> {
+    setStatus('loading…')
+    const response = await fetch(`/${encodeURIComponent(source.name)}${source.endpoint}`, { signal: attempt.signal })
+    if (!response.ok) {
+        throw new Error((await response.text()).trim() || `HTTP ${response.status}`)
+    }
+    const body: unknown = await response.json()
+    assertCurrentAnalyticsPayload(body)
+    const payload = body as FactsPayload
+    if (!loads.isCurrent(attempt)) return
+
+    // Replace rather than update: each response is a fresh snapshot of a full scan, not a delta, so
+    // keeping the old rows would double every count.
+    const conversations = await worker.table(tableInput(payload, 'conversations'))
+    if (!loads.isCurrent(attempt)) {
+        void conversations.delete().catch(() => undefined)
+        return
+    }
+    const turns = await worker.table(tableInput(payload, 'turns'))
+    if (!loads.isCurrent(attempt)) {
+        void conversations.delete().catch(() => undefined)
+        void turns.delete().catch(() => undefined)
+        return
+    }
+    const annotations = await worker.table(tableInput(payload, 'annotations'))
+    if (!loads.isCurrent(attempt)) {
+        void conversations.delete().catch(() => undefined)
+        void turns.delete().catch(() => undefined)
+        void annotations.delete().catch(() => undefined)
+        return
+    }
+    const subagents = await worker.table(tableInput(payload, 'subagents'))
+    if (!loads.isCurrent(attempt)) {
+        void conversations.delete().catch(() => undefined)
+        void turns.delete().catch(() => undefined)
+        void annotations.delete().catch(() => undefined)
+        void subagents.delete().catch(() => undefined)
+        return
+    }
+    const tables: TableSet = { conversations, turns, annotations, subagents }
+
+    clear()
+    live.tables = [tables.conversations, tables.turns, tables.annotations, tables.subagents]
+    live.tableSet = tables
+    live.payload = payload
+    live.grid = GridStack.init(
+        {
+            column: 12,
+            cellHeight: 72,
+            margin: 12,
+            handle: '.panel-heading',
+            animate: true,
+            columnOpts: { breakpoints: [{ w: 800, c: 1 }], layout: 'moveScale' },
+        },
+        grid
+    )
+    live.grid!.on('change', () => {
+        if (live.ready) toolbar.reset.disabled = false
+    })
+    live.grid!.on('resizestop', () => window.dispatchEvent(new Event('resize')))
+
+    const saved = savedLayout(source.name)
+    live.project = source.name
+    const defaults = panels(payload)
+    const defaultsById = new Map(defaults.map((panel) => [panel.id, panel]))
+    const selectedPanels: Panel[] =
+        saved?.version === 2
+            ? saved.panels.map((panel) => ({ ...panel }))
+            : defaults.map((panel) => ({ ...panel }))
+
+    // Cards first, so the grid's final layout exists before any viewer measures itself.
+    live.grid!.batchUpdate()
+    const pending = selectedPanels.map((panel) => {
+        const fallback = defaultsById.get(panel.id)?.config ?? { plugin: 'Datagrid', settings: true }
+        const config = saved?.version === 1 ? (saved.configs[panel.title] ?? panel.config) : panel.config
+        return createLivePanel(panel, payload, config, fallback)
+    })
+    live.grid!.batchUpdate(false)
+
+    for (const panel of pending) {
+        await hydrateLivePanel(panel, tables, attempt)
+        if (!loads.isCurrent(attempt)) return
+    }
+
+    if (!loads.isCurrent(attempt)) return
+    const { stats, totals } = payload
+    const summary =
+        `${stats.returned_conversations} conversations · ${stats.returned_rows} rows · ` +
+        `${totals.turns} turns · ${totals.messages} messages · ` +
+        `${totals.total_tokens.toLocaleString()} tokens · ` +
+        `${stats.annotated_conversations} annotated · ` +
+        `${stats.annotation_facts} labels` +
+        (stats.inexact_time_facts > 0 ? ` · ${stats.inexact_time_facts} undated` : '')
+    // A capped scan that stays quiet reads as the whole population. And a saved layout says so, so
+    // nobody wonders why the panels differ from the ones the docs describe.
+    const layoutNote = saved ? ' · saved layout' : ''
+    setStatus(
+        stats.truncated
+            ? `${summary}${layoutNote} — TRUNCATED: ${stats.stop_reason ?? `row limit ${payload.scope.limit}`}`
+            : `${summary}${layoutNote}`,
+        stats.truncated
+    )
+    live.ready = true
+    toolbar.reset.disabled = saved === null
+}
+
+async function main(): Promise<void> {
+    await Promise.all([
+        perspective.init_server(fetch(SERVER_WASM)),
+        perspective_viewer.init_client(fetch(CLIENT_WASM)),
+    ])
+    worker = await perspective.worker()
+
+    const sources = await discover()
+    if (sources.length === 0) {
+        setStatus('no running project offers analytics — start one, or install rb2-analytics in it', true)
+        return
+    }
+
+    toolbar.project.replaceChildren(
+        ...sources.map((source) => {
+            const option = document.createElement('option')
+            option.value = source.name
+            option.textContent = source.name
+            return option
+        })
+    )
+    const selected = () => sources.find((source) => source.name === toolbar.project.value) ?? sources[0]
+    const reload = () => {
+        load(selected()).catch((cause: unknown) => {
+            setStatus(`analytics unavailable — ${cause instanceof Error ? cause.message : String(cause)}`, true)
+        })
+    }
+    toolbar.project.addEventListener('change', reload)
+    toolbar.reload.addEventListener('click', reload)
+    toolbar.add.addEventListener('click', () => addCustomPanel(toolbar.addTable.value as TableName))
+
+    toolbar.save.addEventListener('click', () => {
+        void (async () => {
+            const project = live.project
+            if (project === null) return
+            // `save()` returns the viewer's whole config — plugin, group-by, split-by, filters, sort,
+            // aggregates, expressions — while GridStack supplies position and size.
+            const widgets = (live.grid?.save(false) ?? []) as GridStackWidget[]
+            const geometry = new Map(widgets.map((widget) => [String(widget.id), widget]))
+            const savedPanels: SavedPanelLayout[] = []
+            for (const panel of live.panels) {
+                let config = panel.config
+                try {
+                    config = (await panel.viewer.save()) as Record<string, unknown>
+                } catch {
+                    // Keep the last known-good config; losing the whole panel would be worse.
+                }
+                panel.config = config
+                const widget = geometry.get(panel.id)
+                savedPanels.push({
+                    id: panel.id,
+                    title: panel.title,
+                    table: panel.table,
+                    config,
+                    x: widget?.x,
+                    y: widget?.y,
+                    w: widget?.w,
+                    h: widget?.h,
+                })
+            }
+            const layout: SavedDashboardLayout = { version: 2, panels: savedPanels }
+            const stored = storage.set(layoutKey(project), JSON.stringify(layout))
+            setStatus(
+                stored
+                    ? `saved this layout as the default for ${project} (this browser)`
+                    : 'could not save — browser storage is unavailable',
+                !stored
+            )
+            toolbar.reset.disabled = !stored
+        })()
+    })
+
+    toolbar.reset.addEventListener('click', () => {
+        const project = live.project
+        if (project === null) return
+        storage.remove(layoutKey(project))
+        reload()
+    })
+
+    reload()
+}
+
+main().catch((cause: unknown) => {
+    setStatus(`could not start — ${cause instanceof Error ? cause.message : String(cause)}`, true)
+})

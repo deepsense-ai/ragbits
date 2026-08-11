@@ -1,0 +1,145 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { RunAgentError, runAgent } from '../src/client'
+import type { RunAgentInput } from '../src/input'
+import { ChatStore } from '../src/store'
+
+const INPUT: RunAgentInput = {
+    threadId: 't1',
+    runId: 'r1',
+    messages: [],
+    tools: [],
+    context: [],
+    state: {},
+    forwardedProps: {},
+}
+
+afterEach(() => vi.unstubAllGlobals())
+
+describe('runAgent transport failures reach the handlers', () => {
+    it('a network failure (rejected fetch) hits onError and closes exactly once', async () => {
+        const onError = vi.fn()
+        const onClose = vi.fn()
+        runAgent(
+            'http://x/agui',
+            INPUT,
+            { onEvent: vi.fn(), onError, onClose },
+            {
+                fetchFn: async () => {
+                    // What a CORS rejection or a dead server looks like from page JS.
+                    throw new TypeError('Failed to fetch')
+                },
+            }
+        )
+        await vi.waitFor(() => expect(onError).toHaveBeenCalledOnce())
+        expect(onError.mock.calls[0][0].message).toContain('Failed to fetch')
+        expect(onClose).toHaveBeenCalledTimes(1)
+    })
+
+    it('a non-2xx response with no JSON body falls back to the status', async () => {
+        const onError = vi.fn()
+        runAgent(
+            'http://x/agui',
+            INPUT,
+            { onEvent: vi.fn(), onError, onClose: vi.fn() },
+            {
+                fetchFn: async () =>
+                    ({
+                        ok: false,
+                        status: 401,
+                        statusText: 'Unauthorized',
+                        json: async () => {
+                            throw new Error('not JSON')
+                        },
+                    }) as unknown as Response,
+            }
+        )
+        await vi.waitFor(() => expect(onError).toHaveBeenCalledOnce())
+        expect(onError.mock.calls[0][0].message).toContain('401')
+    })
+
+    it("surfaces FastAPI's detail from a non-2xx response body", async () => {
+        const onError = vi.fn()
+        runAgent(
+            'http://x/agui',
+            INPUT,
+            { onEvent: vi.fn(), onError, onClose: vi.fn() },
+            {
+                fetchFn: async () =>
+                    ({
+                        ok: false,
+                        status: 413,
+                        statusText: 'Request Entity Too Large',
+                        json: async () => ({ detail: 'request body too large' }),
+                    }) as unknown as Response,
+            }
+        )
+        await vi.waitFor(() => expect(onError).toHaveBeenCalledOnce())
+        // the server's reason reaches the UI, not the bare status line
+        expect(onError.mock.calls[0][0].message).toBe('request body too large')
+    })
+
+    it('tags a 401 with its status so callers can detect expired auth', async () => {
+        const onError = vi.fn()
+        runAgent(
+            'http://x/agui',
+            INPUT,
+            { onEvent: vi.fn(), onError, onClose: vi.fn() },
+            {
+                fetchFn: async () =>
+                    ({
+                        ok: false,
+                        status: 401,
+                        statusText: 'Unauthorized',
+                        json: async () => ({ detail: 'token expired' }),
+                    }) as unknown as Response,
+            }
+        )
+        await vi.waitFor(() => expect(onError).toHaveBeenCalledOnce())
+        const error = onError.mock.calls[0][0]
+        expect(error).toBeInstanceOf(RunAgentError)
+        expect(error.status).toBe(401)
+        expect(error.message).toBe('token expired')
+    })
+
+    it('a deliberate abort closes without an error', async () => {
+        const onError = vi.fn()
+        const onClose = vi.fn()
+        const cancel = runAgent(
+            'http://x/agui',
+            INPUT,
+            { onEvent: vi.fn(), onError, onClose },
+            {
+                fetchFn: (_url, init) =>
+                    new Promise((_, reject) => {
+                        init?.signal?.addEventListener('abort', () =>
+                            reject(new DOMException('aborted', 'AbortError'))
+                        )
+                    }),
+            }
+        )
+        cancel()
+        await vi.waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
+        expect(onError).not.toHaveBeenCalled()
+    })
+})
+
+describe('a run that cannot reach the server is visible in the conversation (#37)', () => {
+    it('renders an error item instead of an agent that never replies', async () => {
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async () => {
+                throw new TypeError('Failed to fetch')
+            })
+        )
+        const store = new ChatStore({ url: 'http://unreachable.invalid/agui' })
+
+        store.sendMessage('hello?')
+
+        await vi.waitFor(() => {
+            const items = store.getState().conversation.items
+            expect(items.some((item) => item.kind === 'error')).toBe(true)
+        })
+        expect(store.getState().conversation.status).toBe('error')
+        store.dispose()
+    })
+})

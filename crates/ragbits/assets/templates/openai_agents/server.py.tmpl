@@ -1,0 +1,57 @@
+"""{{name}} — a ragbits agent served over AG-UI (OpenAI Agents SDK).
+
+Run it directly (`uv run server.py`) or let the ragbits launcher supervise it (`ragbits up`).
+The launcher hands the bind address in via AGUI_PORT (or AGUI_UDS for the unix-socket transport); standalone it defaults to 8100.
+"""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from typing import Any
+
+import rb2
+from agent import build_agent
+from agents import Runner
+
+app = rb2.create_app()
+# The landing page: what a visitor sees before the first message. Welcome copy and starter
+# chips are served from GET /api/config — edit here, restart, refresh.
+app.set_welcome(
+    title="{{name}} is up",
+    message=(
+        "A freshly scaffolded ragbits agent — for now, a concise general assistant. "
+        "Its behavior (instructions, tools, structured output) lives in agent.py; "
+        "this page — welcome copy, starter chips, themes — is configured in server.py. "
+        "Try a starter below, or run `ragbits dev {{name}}` to shape it with your coding agent."
+    ),
+)
+app.set_conversation_starters(
+    [
+        "Introduce yourself — what can you help with?",
+        "How do I turn you into a real agent?",
+        "Show off: explain something complex, simply.",
+    ]
+)
+
+
+@app.agent(name="{{name}}", framework="openai_agents")
+async def {{fn_name}}(
+    user_input: str,
+    agui_history: list[Any],
+    agent_history: list,  # the SDK's opaque input-item list
+    user_context: rb2.UserContext,
+    settings: dict,
+) -> AsyncIterator[Any]:
+    """One turn, as a native OpenAI Agents event stream — the adapter does the AG-UI translation.
+
+    Continuation is input-list replay: append the new user turn to the prior items; the adapter
+    harvests the updated list for memory off the final yielded result handle."""
+    input_items = [*agent_history, {"role": "user", "content": user_input}] if user_input else list(agent_history)
+    result = Runner.run_streamed(build_agent(), input_items)
+    async for event in result.stream_events():
+        yield event
+    yield result  # the adapter reads memory/usage off the RunResultStreaming handle
+
+
+if __name__ == "__main__":
+    app.run()

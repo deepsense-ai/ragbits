@@ -1,0 +1,361 @@
+"""OpenAI Agents SDK → AG-UI: the hand-written mapper + journal memory, in two serving shapes.
+
+Continuation is provider-agnostic input-list replay (the same mechanism the history runner uses):
+the prior turn's input-item list is materialized from the conversation's memory journal, fed back
+into the run, and the turn's delta (``journal_delta`` against ``result.to_input_list()``) is
+appended as a journal entry — a checkpoint when compaction rewrote the history. So this SDK uses
+the journal path (like Pydantic AI), not the native session store (like Claude) — it does not set
+``needs_session_store`` and ignores ``ctx.session_id``.
+
+Lifecycle events (RUN_STARTED/RUN_FINISHED) are emitted here because, like the Claude adapter, the
+mapper only covers message content — the OpenAI Agents SDK has no native AG-UI machinery. The SDK
+never echoes the user prompt back, so the app-side event log gets the user message from the run
+input, not from this stream.
+
+Two shapes are supported, mirroring the Pydantic adapter:
+
+- ``OpenAIAgentAdapter`` — bring your own ``agents.Agent`` object (or none for the demo agent); the
+  adapter drives ``Runner.run_streamed`` itself.
+- ``OpenAIFunctionAdapter`` — bring a function (registered via ``rb2.serve.init_agent``) that
+  runs the agent itself and yields the *native* ``stream_events()`` objects, terminated by yielding
+  the ``RunResultStreaming`` handle so this adapter can harvest memory/usage from it.
+
+Both share ``_finalize``: the SDK's native stream carries no result-bearing terminal event (unlike
+Pydantic's ``AgentRunResultEvent``), so memory/usage are read off the ``RunResultStreaming`` handle
+after the event stream drains.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from collections.abc import AsyncIterator
+from dataclasses import dataclass
+from typing import Any
+
+from ag_ui.core import BaseEvent, RunAgentInput, RunFinishedEvent, RunStartedEvent
+from agents import Agent, Runner, RunResultStreaming
+from rb2.history.memory_journal import journal_delta
+
+# Shared with the history runner on purpose: agent shape and per-(turn, model) usage normalisation
+# (OpenAI's cache-token billing semantics) must not fork.
+from rb2.history.runners._common import sdk_version
+from rb2.serve.agents.base import ContextWindowExceededError, TurnContext
+from rb2.serve.artifacts import (
+    ArtifactSink,
+    attachment_parts,
+    drain_artifacts,
+    reset_artifact_sink,
+    set_artifact_sink,
+)
+from rb2.serve.events import (
+    last_user_message,
+    usage_by_model_from_calls,
+    usage_event,
+)
+from rb2.serve.registration import (
+    AgentFunction,
+    AgentRegistration,
+    user_context_from,
+    user_settings,
+)
+
+from .compaction import compact_input_items, is_context_limit_error
+from .mapper import OpenAIAguiMapper
+from .runner import _build_agent, _llm_calls, _usage_dict
+
+logger = logging.getLogger("serve")
+
+_COMPACTED_MID_REPLY = (
+    "The conversation grew past the model's context window mid-reply. Its history has been "
+    "compacted to fit — please send your message again."
+)
+
+# Stamped onto every journal row this adapter writes: entries freeze the wire format of the SDK
+# version that produced them (same rule as messages.sdk_version on the runner path).
+_SDK_VERSION = sdk_version("openai-agents")
+
+
+def _data_uri(source: Any) -> str:
+    """An ``InputContentDataSource`` as a ``data:`` URI (values may be raw base64 or already a URI)."""
+    value = source.value
+    if value.startswith("data:"):
+        return value
+    return f"data:{source.mime_type or 'application/octet-stream'};base64,{value}"
+
+
+def _user_content(run_input: RunAgentInput, text: str) -> str | list[dict[str, Any]]:
+    """Build the OpenAI Responses user content from the trailing message.
+
+    Plain ``text`` when there are no uploads; otherwise an ``input_text`` part (omitted when ``text``
+    is empty, since the composer allows upload-only turns and the API rejects an empty text part)
+    plus one part per uploaded file (``input_image`` / ``input_file``). Audio/video parts are dropped
+    with a warning — the Responses input has no equivalent. Uploads ride the trailing user message
+    (@nb/adr/0005).
+    """
+    parts = attachment_parts(run_input)
+    if not parts:
+        return text
+    content: list[dict[str, Any]] = [{"type": "input_text", "text": text}] if text.strip() else []
+    for part in parts:
+        source = part.source
+        if part.type == "image":
+            image_url = _data_uri(source) if source.type == "data" else source.value
+            content.append({"type": "input_image", "image_url": image_url})
+        elif part.type == "document":
+            if source.type == "data":
+                content.append({"type": "input_file", "filename": _filename(part), "file_data": _data_uri(source)})
+            else:
+                content.append({"type": "input_file", "file_url": source.value})
+        else:
+            logger.warning("dropping unsupported OpenAI input part of type %r", part.type)
+    return content
+
+
+def _filename(part: Any) -> str:
+    metadata = getattr(part, "metadata", None)
+    if isinstance(metadata, dict) and (metadata.get("name") or metadata.get("filename")):
+        return str(metadata.get("name") or metadata.get("filename"))
+    return "upload"
+
+
+def _finalize(
+    ctx: TurnContext,
+    result: RunResultStreaming,
+    mapper: OpenAIAguiMapper,
+    fallback_model: str | None = None,
+) -> None:
+    """Fill the TurnContext outputs (memory, usage, llm_calls) from a drained streaming run.
+
+    Read off the ``RunResultStreaming`` handle after ``stream_events()`` is exhausted, since the
+    OpenAI SDK's native stream has no result-carrying terminal event.
+    """
+    # ctx.new_memory is the full input-item list — the in-RAM round-trip the SDK's whole-in/
+    # whole-out API imposes. Only the turn's DELTA is persisted (journal_delta cuts it; the class
+    # adapter below, or the serve layer for the function shape); the full state is also the
+    # head-race checkpoint source in _persist_journal_memory.
+    ctx.new_memory = json.dumps(result.to_input_list()).encode()
+    ctx.memory_sdk = "openai_agents"
+    ctx.memory_sdk_version = _SDK_VERSION
+    ctx.provider = "openai"
+    ctx.model = mapper.last_model or fallback_model
+    # A handoff run bills several models across several responses, but _llm_calls stamps the one model
+    # it is passed onto every raw_responses row. Re-attribute each row to the model that actually
+    # served its response (sniffed per response.created/completed by the mapper), so a gpt-4o-mini
+    # triage → gpt-4o specialist handoff does not charge the mini's tokens to the specialist.
+    # ctx.model is the fallback for any response the mapper never saw a model for.
+    ctx.llm_calls = _llm_calls(result, ctx.model)
+    for call in ctx.llm_calls:
+        model = mapper.models_by_response.get(call.get("provider_response_id"))
+        if model:
+            call["model"] = model
+    usage = _usage_dict(result.context_wrapper.usage)
+    usage["tool_calls"] = mapper.tool_calls
+    ctx.usage = usage
+
+
+@dataclass
+class OpenAIAgentAdapter:
+    model: str
+    # Bring-your-own agent (like PydanticAgentAdapter.agent). None => the weather demo agent built
+    # per run from ``model``. A supplied agent already carries its own model, so ``model`` then only
+    # tags usage rows until ``mapper.last_model`` overrides it.
+    agent: Agent | None = None
+    # Reactive context-window rescue (@nb/adr/0015): when the provider rejects the run as too long,
+    # compact the item list via the Responses API's native compaction and retry the run once.
+    autocompact: bool = True
+
+    sdk = "openai_agents"
+    # No needs_session_store: agent memory is an opaque input-item list, not a native session.
+
+    def stream(self, ctx: TurnContext) -> AsyncIterator[BaseEvent]:
+        return self._stream(ctx)
+
+    async def _stream(self, ctx: TurnContext) -> AsyncIterator[BaseEvent]:
+        run_input = ctx.run_input
+        yield RunStartedEvent(thread_id=run_input.thread_id, run_id=run_input.run_id)
+
+        # Server-side agent memory (the stored input-item list) is the sole continuation source, and
+        # it is deliberately NOT derived from the AG-UI event log (@nb/adr/0002, @nb/domain/0001): when
+        # there is no stored memory the agent starts fresh, exactly like the Pydantic adapter. Only
+        # the turn's newest user message is taken from the run input — the rest of run_input.messages
+        # is the frontend replaying history the prior items already hold.
+        prior: list = json.loads(ctx.memory) if ctx.memory else []
+        user = last_user_message(run_input)
+        # No NEW user message (last_user_message is trailing-only, and never fires on a resume:
+        # both replay old, already-answered messages the prior items already hold) => send
+        # just the prior items. Appending an old message again — or a fabricated {"role": "user",
+        # "content": ""} — would be replayed to the model *and* persisted into the memory journal by
+        # result.to_input_list(), so the duplicate would haunt every later turn.
+        # Uploaded files ride the trailing user message as native multimodal content (@nb/adr/0004).
+        input_items = [*prior, {"role": "user", "content": _user_content(run_input, user[1])}] if user else list(prior)
+
+        mapper = OpenAIAguiMapper()
+        agent = self.agent if self.agent is not None else _build_agent(self.model)
+        token = set_artifact_sink(ArtifactSink())
+        compacted = False
+        streamed_content = False
+        try:
+            while True:
+                try:
+                    result = Runner.run_streamed(agent, input_items)
+                    async for event in result.stream_events():
+                        for agui_event in mapper.map(event):
+                            streamed_content = True
+                            yield agui_event
+                    break
+                except Exception as exc:
+                    if not self.autocompact or compacted or not is_context_limit_error(exc):
+                        raise
+                    # Reactive rescue (@nb/adr/0015): the provider rejected the run as too long.
+                    # Compact once via the Responses API's native compaction and retry. Compaction
+                    # uses self.model (the run may have died before the mapper sniffed one).
+                    compacted = True
+                    logger.info("context window exceeded (conversation=%s) — compacting", ctx.conversation_id)
+                    input_items = await compact_input_items(input_items, self.model)
+                    if streamed_content:
+                        # Part of the reply already reached the user; re-running would duplicate
+                        # it. Persist the compacted memory (the app stores new_memory even for
+                        # error turns) so the next message fits, and fail this turn readably.
+                        ctx.new_memory = json.dumps(input_items).encode()
+                        ctx.memory_sdk = "openai_agents"
+                        ctx.memory_sdk_version = _SDK_VERSION
+                        ctx.new_memory_checkpoint = bytes(ctx.new_memory)  # history rewritten
+                        raise ContextWindowExceededError(_COMPACTED_MID_REPLY) from exc
+                    mapper = OpenAIAguiMapper()  # a fresh run must not dedup against the dead one
+
+            _finalize(ctx, result, mapper, fallback_model=self.model)
+            # Delta vs the ORIGINAL loaded prior (not input_items) so the turn's user message
+            # rides the entry; a compaction this turn diverges the prefix -> checkpoint.
+            kind, payload = journal_delta(prior, json.loads(ctx.new_memory))
+            if kind == "entry":
+                ctx.new_memory_entries = [payload]
+            else:
+                ctx.new_memory_checkpoint = payload
+                if not compacted:
+                    # Tripwire: outside compaction the prior items must prefix to_input_list().
+                    # Firing means the SDK started rewriting echoed items (normalizing fields,
+                    # reordering, a handoff input filter) — every turn then silently degrades to
+                    # a full checkpoint and the journal's write savings evaporate. Still correct,
+                    # but worth knowing the day it starts, not when the disk bill arrives.
+                    logger.warning(
+                        "journal delta degraded to a checkpoint outside compaction (conversation=%s)",
+                        ctx.conversation_id,
+                    )
+
+            # No total_cost_usd: unlike Claude's ResultMessage, the OpenAI SDK result exposes no
+            # aggregate cost figure — cost is left to usage_by_model_from_calls' per-model attribution.
+            yield usage_event(usage_by_model_from_calls(ctx.llm_calls))
+            # Files a tool produced via rb2.emit_artifact, just before RUN_FINISHED.
+            async for event in drain_artifacts(ctx):
+                yield event
+        finally:
+            reset_artifact_sink(token)
+        yield RunFinishedEvent(thread_id=run_input.thread_id, run_id=run_input.run_id)
+
+
+@dataclass
+class OpenAIFunctionAdapter:
+    """Serves a function registered with ``rb2.serve.init_agent`` (framework="openai_agents").
+
+    The function receives the five-argument contract documented on ``init_agent`` — with
+    ``agent_history`` already decoded to the SDK's native input-item list — runs its agent however it
+    likes, and yields the *native* objects ``Runner.run_streamed(...).stream_events()`` produces. It
+    must terminate by yielding the ``RunResultStreaming`` handle itself: the OpenAI SDK carries no
+    result-bearing terminal event (unlike Pydantic's ``AgentRunResultEvent``), so this is how the
+    adapter recovers the handle to harvest memory/usage. This adapter maps the events to AG-UI and
+    finalises the turn from that handle.
+    """
+
+    fn: AgentFunction
+    # The registration name: what the conversation pins to and what usage rows are tagged with.
+    sdk: str = "openai_agents"
+
+    # The function shape journals too — but the delta cut happens in the serve layer (a prefix
+    # check of new_memory against the loaded memory), because consumer code may have edited the
+    # history it was handed and only the serve layer sees both states at persist time. Hence this
+    # adapter fills only ctx.new_memory, never entries/checkpoint.
+
+    def stream(self, ctx: TurnContext) -> AsyncIterator[BaseEvent]:
+        return self._stream(ctx)
+
+    async def _stream(self, ctx: TurnContext) -> AsyncIterator[BaseEvent]:
+        run_input = ctx.run_input
+        yield RunStartedEvent(thread_id=run_input.thread_id, run_id=run_input.run_id)
+
+        # agent_history is this SDK's native memory: the stored input-item list, sole continuation
+        # source (never derived from the AG-UI event log — @nb/adr/0002, @nb/domain/0001). The
+        # function decides how to feed it to the runner; the adapter just decodes and hands it over.
+        prior: list = json.loads(ctx.memory) if ctx.memory else []
+        user = last_user_message(run_input)
+
+        native_events = self.fn(
+            user_input=user[1] if user else "",
+            agui_history=list(run_input.messages or []),
+            agent_history=prior,
+            user_context=user_context_from(ctx),
+            settings=user_settings(run_input),
+        )
+
+        mapper = OpenAIAguiMapper()
+        result: RunResultStreaming | None = None
+        token = set_artifact_sink(ArtifactSink())
+        try:
+            try:
+                async for event in native_events:
+                    # The function terminates by yielding its RunResultStreaming handle; capture it
+                    # (it is not displayable content) and map everything else through the mapper.
+                    if isinstance(event, RunResultStreaming):
+                        result = event
+                        continue
+                    for agui_event in mapper.map(event):
+                        yield agui_event
+            except Exception as exc:
+                # A consumer function cannot be safely re-run (its side effects already happened),
+                # so the rescue here is memory-only: compact the stored history so the user's NEXT
+                # message fits, and fail this turn readably. Compaction needs a model name; the
+                # stored items carry none, so it is sniffed off the stream — a pre-first-response
+                # failure (nothing sniffed) falls through to the generic error path.
+                if not is_context_limit_error(exc) or not mapper.last_model:
+                    raise
+                logger.info("context window exceeded (conversation=%s) — compacting", ctx.conversation_id)
+                ctx.new_memory = json.dumps(await compact_input_items(prior, mapper.last_model)).encode()
+                ctx.memory_sdk = "openai_agents"
+                ctx.memory_sdk_version = _SDK_VERSION
+                raise ContextWindowExceededError(_COMPACTED_MID_REPLY) from exc
+
+            if result is not None:
+                # No fallback model: a registered function owns its agent's model, so
+                # mapper.last_model (sniffed off the stream) is the only source — parity with how the
+                # Pydantic function adapter reads the model off the run result, not the config.
+                _finalize(ctx, result, mapper)
+                yield usage_event(usage_by_model_from_calls(ctx.llm_calls))
+            else:
+                # The function drained without yielding its RunResultStreaming handle (the documented
+                # contract). Without it there is no memory/usage to harvest: the reply reached the user
+                # but this exchange is absent from the next turn's history, so the conversation silently
+                # "forgets" it. Loud warning — the symptom (amnesia) otherwise surfaces far from here.
+                logger.warning(
+                    "OpenAI function agent %r finished without yielding its RunResultStreaming handle "
+                    "(conversation=%s) — the turn's memory and usage are lost; the function must "
+                    "terminate by yielding the run result.",
+                    self.sdk,
+                    ctx.conversation_id,
+                )
+            async for event in drain_artifacts(ctx):
+                yield event
+        finally:
+            reset_artifact_sink(token)
+        yield RunFinishedEvent(thread_id=run_input.thread_id, run_id=run_input.run_id)
+
+
+def build_adapter(registration: AgentRegistration) -> OpenAIFunctionAdapter:
+    """The hook ``rb2.serve.registration`` resolves for ``framework="openai_agents"``."""
+    return OpenAIFunctionAdapter(fn=registration.fn, sdk=registration.name)
+
+
+def build_openai_adapter(model: str, agent: Agent | None = None) -> OpenAIAgentAdapter:
+    """Construct the class adapter for ``model``. With ``agent=None`` the demo agent (weather tool +
+    concise prompt, same shape as the history runner's) is built per run in ``_stream`` via
+    ``_build_agent``; pass an ``agents.Agent`` to serve your own (the "bring your own agent" flow)."""
+    return OpenAIAgentAdapter(model=model, agent=agent)

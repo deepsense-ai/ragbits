@@ -1,0 +1,165 @@
+/**
+ * UiConfig — what the server tells the frontend to render around the chat.
+ *
+ * `GET /api/config` carries a `ui` section written by the backend's
+ * `ragbits.create_app()` setters: the welcome header, the conversation
+ * starters, which themes the switcher offers, and which frontend event
+ * plugins the chat store should enable. `fetchUiConfig` only normalizes the
+ * payload (all fields are optional server-side); `@ragbits/chat` owns plugin
+ * registration and resolves these names because a chat plugin may contribute
+ * both event folding and React renderers.
+ */
+
+export interface UiConfig {
+    welcome: { title: string | null; message: string | null }
+    /** Prompt chips under the welcome message; empty → keep the app's own defaults. */
+    conversationStarters: string[]
+    /** Theme switcher cycle order; empty → keep the app's own defaults. */
+    themes: string[]
+    defaultTheme: string | null
+    /** Enabled frontend plugins — the ids of the server's installed extensions that ship UI,
+     * derived server-side (never hand-authored). Resolved by `@ragbits/chat`. */
+    plugins: string[]
+    /** Whether the composer offers a file picker for uploading artifacts to the agent. */
+    supportsUpload: boolean
+    /** Whether the server has Google OAuth2 configured — the full variant's sign-in gate checks
+     * this before ever showing a "Sign in" screen (`authentication.enabled` at the top level of
+     * `/api/config`, a sibling of `ui`, not nested under it). */
+    authEnabled: boolean
+    /** The raw `features` map (`/api/config`, a sibling of `ui`): key presence per extension id
+     * says the feature is on; each extension's UI parses its own payload. */
+    features: Record<string, unknown>
+    /** Catalog only (id/name/description) of the connections this server declares — a sibling of
+     * `ui`/`authentication`. Per-user connected status comes from `ConnectionsClient.list()`, not
+     * here (this endpoint is unauthenticated). Empty → the widget shows no connections affordance. */
+    connections: ConnectionCatalogEntry[]
+}
+
+export interface ConnectionCatalogEntry {
+    id: string
+    displayName: string
+    description: string | null
+}
+
+export const EMPTY_UI_CONFIG: UiConfig = {
+    welcome: { title: null, message: null },
+    conversationStarters: [],
+    themes: [],
+    defaultTheme: null,
+    plugins: [],
+    supportsUpload: false,
+    authEnabled: false,
+    features: {},
+    connections: [],
+}
+
+const stringList = (value: unknown): string[] =>
+    Array.isArray(value)
+        ? value.filter((item): item is string => typeof item === 'string')
+        : []
+
+/** The raw `features` map: extension id → public feature config. Malformed → empty (off). */
+function parseFeatures(features: unknown): Record<string, unknown> {
+    if (typeof features !== 'object' || features === null || Array.isArray(features)) return {}
+    return features as Record<string, unknown>
+}
+
+/** Normalize `/api/config`'s `connections.available` into typed catalog entries; anything
+ * malformed is dropped rather than blocking config. */
+const connectionCatalog = (value: unknown): ConnectionCatalogEntry[] => {
+    if (!Array.isArray(value)) return []
+    const entries: ConnectionCatalogEntry[] = []
+    for (const item of value) {
+        if (typeof item !== 'object' || item === null) continue
+        const row = item as {
+            id?: unknown
+            display_name?: unknown
+            description?: unknown
+        }
+        if (typeof row.id !== 'string') continue
+        entries.push({
+            id: row.id,
+            displayName:
+                typeof row.display_name === 'string'
+                    ? row.display_name
+                    : row.id,
+            description:
+                typeof row.description === 'string' ? row.description : null,
+        })
+    }
+    return entries
+}
+
+/**
+ * Fetch and normalize `/api/config`'s `ui` section. Only a **404/410** — a genuine "older server /
+ * no `ui` section configured" answer — resolves to `EMPTY_UI_CONFIG`. Any other non-`ok` status
+ * (a transient 5xx from a proxy, an unexpected 4xx) *rejects*, together with network/parse
+ * failures: whether the server has auth configured is exactly what's unknown then, so it must not
+ * be silently reported as `authEnabled: false` (which would boot the widget with no sign-in gate
+ * until a full reload). Callers that gate on `authEnabled` keep treating a reject as unresolved
+ * (e.g. retry) rather than fail open.
+ */
+export async function fetchUiConfig(
+    baseUrl: string,
+    headers?: Record<string, string>
+): Promise<UiConfig> {
+    const response = await fetch(
+        `${baseUrl.replace(/\/$/, '')}/api/config`,
+        { credentials: 'include', headers }
+    )
+    if (!response.ok) {
+        if (response.status === 404 || response.status === 410) {
+            return EMPTY_UI_CONFIG
+        }
+        throw new Error(
+            `/api/config responded ${response.status} ${response.statusText}`
+        )
+    }
+    const payload = (await response.json()) as {
+        ui?: {
+            welcome?: { title?: unknown; message?: unknown }
+            conversation_starters?: unknown
+            themes?: { available?: unknown; default?: unknown }
+            plugins?: unknown
+            supports_upload?: unknown
+        }
+        supports_upload?: unknown
+        authentication?: { enabled?: unknown }
+        features?: unknown
+        connections?: { available?: unknown }
+    }
+    // `authentication`, `features`, and `connections` are siblings of `ui`, not nested under it —
+    // read them independently so none depends on whether the server also configured any `ui`.
+    const authEnabled = payload.authentication?.enabled === true
+    const features = parseFeatures(payload.features)
+    const connections = connectionCatalog(payload.connections?.available)
+    // `supports_upload` is mirrored to the top level by the server; the `ui` copy is the source.
+    const supportsUpload =
+        payload.ui?.supports_upload === true || payload.supports_upload === true
+    const ui = payload.ui
+    if (ui === undefined)
+        return { ...EMPTY_UI_CONFIG, authEnabled, features, connections, supportsUpload }
+    return {
+        welcome: {
+            title:
+                typeof ui.welcome?.title === 'string'
+                    ? ui.welcome.title
+                    : null,
+            message:
+                typeof ui.welcome?.message === 'string'
+                    ? ui.welcome.message
+                    : null,
+        },
+        conversationStarters: stringList(ui.conversation_starters),
+        themes: stringList(ui.themes?.available),
+        defaultTheme:
+            typeof ui.themes?.default === 'string'
+                ? ui.themes.default
+                : null,
+        plugins: stringList(ui.plugins),
+        supportsUpload,
+        authEnabled,
+        features,
+        connections,
+    }
+}

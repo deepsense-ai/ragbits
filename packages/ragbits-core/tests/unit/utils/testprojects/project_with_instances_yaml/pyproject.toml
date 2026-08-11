@@ -1,5 +1,0 @@
-[project]
-name = "project_with_instances_yaml"
-
-[tool.ragbits.core]
-component_preference_config_path = "instances.yaml"

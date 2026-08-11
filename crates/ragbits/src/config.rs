@@ -1,0 +1,288 @@
+//! Launcher configuration: the agent registry in `config.toml`, plus the state dir for logs.
+//!
+//! Global by design — the launcher's job is "all my agents on this machine", and a registered
+//! agent lives in an arbitrary directory. `RAGBITS_HOME` overrides both roots (repo-local dev).
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use anyhow::{bail, Context, Result};
+use serde::{Deserialize, Serialize};
+
+use crate::brand;
+
+pub const DEFAULT_SERVER_PORT: u16 = 8000;
+/// Agent ports are allocated sequentially from here at registration time.
+pub const FIRST_AGENT_PORT: u16 = 8101;
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct Config {
+    #[serde(default)]
+    pub server: ServerConfig,
+    /// Keyed by agent name (also the reverse-proxy route segment).
+    #[serde(default)]
+    pub agents: std::collections::BTreeMap<String, AgentRecord>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ServerConfig {
+    #[serde(default = "default_server_port")]
+    pub port: u16,
+}
+
+impl Default for ServerConfig {
+    fn default() -> Self {
+        Self { port: DEFAULT_SERVER_PORT }
+    }
+}
+
+fn default_server_port() -> u16 {
+    DEFAULT_SERVER_PORT
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AgentRecord {
+    /// Project root the agent's command runs in.
+    pub path: PathBuf,
+    /// Framework id, matching the Python side's adapter entry points
+    /// (`pydantic_ai` | `claude_agent` | `openai_agents` | ...).
+    pub framework: String,
+    /// Command that starts the agent's own AG-UI server; defaults to `uv run server.py`.
+    #[serde(default = "default_command")]
+    pub command: Vec<String>,
+    /// The port the agent server listens on. Written into the registry (no silent reallocation)
+    /// and handed to the process as the PORT env var.
+    pub port: u16,
+    /// Unix socket the agent server listens on instead of the port (same-host transport only).
+    /// When set, the launcher dials this socket and hands it down as AGUI_UDS; the port stays
+    /// reserved in the registry so the record can drop back to TCP by clearing this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub socket: Option<PathBuf>,
+    #[serde(default = "default_true")]
+    pub autostart: bool,
+    /// Optional env file (relative to `path`) merged over the inherited environment.
+    #[serde(default)]
+    pub env_file: Option<String>,
+    /// Optional domain of its own (e.g. `support.acme.com`). When unset, the agent is reached
+    /// at the launcher's path route `/{name}/`.
+    #[serde(default)]
+    pub domain: Option<String>,
+}
+
+impl AgentRecord {
+    /// Where the launcher dials this agent: the unix socket when configured, else loopback TCP.
+    pub fn upstream(&self) -> crate::upstream::Upstream {
+        match &self.socket {
+            Some(path) => crate::upstream::Upstream::Unix(path.clone()),
+            None => crate::upstream::Upstream::Tcp(self.port),
+        }
+    }
+}
+
+fn default_command() -> Vec<String> {
+    vec!["uv".into(), "run".into(), "server.py".into()]
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// A registration request before resolution: what `add`/`submit` accept, with every optional
+/// field still optional. One shape for both entry points — the CLI's offline `add` and the
+/// running server's `POST /ragbits/api/agents` — so they cannot drift in how defaults are filled.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AgentSpec {
+    pub name: String,
+    pub path: PathBuf,
+    #[serde(default)]
+    pub framework: Option<String>,
+    #[serde(default)]
+    pub command: Option<Vec<String>>,
+    #[serde(default)]
+    pub port: Option<u16>,
+    /// Explicit unix socket path for the agent server (implies the unix-socket transport).
+    #[serde(default)]
+    pub socket: Option<PathBuf>,
+    /// Use the unix-socket transport at the default per-agent path (same-host only).
+    #[serde(default)]
+    pub uds: bool,
+    #[serde(default = "default_true")]
+    pub autostart: bool,
+    #[serde(default)]
+    pub env_file: Option<String>,
+    #[serde(default)]
+    pub domain: Option<String>,
+}
+
+/// Resolve a spec into a registry record against the current config: validate the name and path,
+/// sniff the framework and allocate a port when unspecified, refuse duplicates.
+pub fn resolve_record(config: &Config, spec: AgentSpec) -> Result<(String, AgentRecord)> {
+    validate_name(&spec.name)?;
+    if config.agents.contains_key(&spec.name) {
+        bail!("agent {:?} is already registered", spec.name);
+    }
+    let path = spec
+        .path
+        .canonicalize()
+        .with_context(|| format!("agent path {} does not exist", spec.path.display()))?;
+    if !path.join("server.py").exists() && spec.command.is_none() {
+        bail!(
+            "{} has no server.py — pass a command if the agent starts differently",
+            path.display()
+        );
+    }
+    let framework = match spec.framework {
+        Some(framework) => framework,
+        None => sniff_framework(&path).with_context(|| {
+            format!(
+                "cannot sniff the framework from {}/pyproject.toml — pass a framework",
+                path.display()
+            )
+        })?,
+    };
+    let port = match spec.port {
+        Some(port) => port,
+        None => allocate_port(config)?,
+    };
+    let socket = match (spec.socket, spec.uds) {
+        (Some(path), _) => Some(path),
+        (None, true) => Some(agent_socket_path(&spec.name)?),
+        (None, false) => None,
+    };
+    if let Some(path) = &socket {
+        validate_socket_path(path)?;
+    }
+    let record = AgentRecord {
+        path,
+        framework,
+        command: spec.command.unwrap_or_else(default_command),
+        port,
+        socket,
+        autostart: spec.autostart,
+        env_file: spec.env_file,
+        domain: spec.domain,
+    };
+    Ok((spec.name, record))
+}
+
+/// The address users chat with an agent at: its own domain when configured, otherwise the
+/// launcher's path route — never the upstream port, which is an internal detail.
+pub fn chat_url(name: &str, record: &AgentRecord, server_port: u16) -> String {
+    match &record.domain {
+        Some(domain) => format!("http://{domain}/"),
+        None => format!("http://127.0.0.1:{server_port}/{name}/"),
+    }
+}
+
+/// Route-segment-safe agent names: they appear in URLs and file names.
+pub fn validate_name(name: &str) -> Result<()> {
+    if name.is_empty()
+        || !name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    {
+        bail!("agent name {name:?} must match [a-z0-9-]+ (it is a URL segment and a file name)");
+    }
+    Ok(())
+}
+
+/// The launcher's home: `$RAGBITS_HOME`, or the XDG config dir.
+pub fn home_dir() -> Result<PathBuf> {
+    if let Ok(home) = std::env::var(brand::ENV_HOME) {
+        return Ok(PathBuf::from(home));
+    }
+    let dirs = directories::ProjectDirs::from("", "", brand::BRAND)
+        .context("cannot resolve a config directory (no HOME?)")?;
+    Ok(dirs.config_dir().to_path_buf())
+}
+
+pub fn config_path() -> Result<PathBuf> {
+    Ok(home_dir()?.join("config.toml"))
+}
+
+/// Where per-agent logs land (`state/agents/<name>.log` under the home).
+pub fn agent_log_path(name: &str) -> Result<PathBuf> {
+    Ok(home_dir()?.join("state").join("agents").join(format!("{name}.log")))
+}
+
+/// Per-agent state directory (`state/agents/<name>/` under the home) — exported to the agent
+/// server as `RAGBITS_STATE_DIR`; its embedded database file lives inside.
+pub fn agent_state_dir(name: &str) -> Result<PathBuf> {
+    Ok(home_dir()?.join("state").join("agents").join(name))
+}
+
+/// Default unix socket for an agent (`state/agents/<name>.sock` under the home).
+pub fn agent_socket_path(name: &str) -> Result<PathBuf> {
+    Ok(home_dir()?.join("state").join("agents").join(format!("{name}.sock")))
+}
+
+/// Refuse unusable socket paths at registration time, not with an obscure bind error at spawn.
+/// The kernel's `sun_path` tops out around 108 bytes; stay under it with margin.
+fn validate_socket_path(path: &Path) -> Result<()> {
+    if !path.is_absolute() {
+        bail!(
+            "socket path {} must be absolute — the launcher and the agent resolve it from \
+             different working directories",
+            path.display()
+        );
+    }
+    if path.as_os_str().len() > 100 {
+        bail!(
+            "socket path {} is too long for a unix socket (kernel limit ~108 bytes) — pass a \
+             shorter --socket path",
+            path.display()
+        );
+    }
+    Ok(())
+}
+
+pub fn load() -> Result<Config> {
+    let path = config_path()?;
+    if !path.exists() {
+        return Ok(Config::default());
+    }
+    let raw = fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
+    toml::from_str(&raw).with_context(|| format!("parsing {}", path.display()))
+}
+
+pub fn save(config: &Config) -> Result<()> {
+    let path = config_path()?;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let raw = toml::to_string_pretty(config)?;
+    fs::write(&path, raw).with_context(|| format!("writing {}", path.display()))?;
+    Ok(())
+}
+
+/// Next free agent port: one past the highest registered, probed for bindability.
+pub fn allocate_port(config: &Config) -> Result<u16> {
+    let first = config
+        .agents
+        .values()
+        .map(|a| a.port)
+        .max()
+        .map_or(FIRST_AGENT_PORT, |p| p.max(FIRST_AGENT_PORT - 1) + 1);
+    for candidate in first..first + 200 {
+        if std::net::TcpListener::bind(("127.0.0.1", candidate)).is_ok() {
+            return Ok(candidate);
+        }
+    }
+    bail!("no free agent port found starting at {FIRST_AGENT_PORT}");
+}
+
+/// Sniff an existing project dir: does it look like a ragbits agent, and which framework?
+/// Checks the project's dependency declarations first, then how server.py registers its agent —
+/// workspace-member examples have no pyproject of their own.
+pub fn sniff_framework(path: &Path) -> Option<String> {
+    let pyproject = fs::read_to_string(path.join("pyproject.toml")).unwrap_or_default();
+    let server = fs::read_to_string(path.join("server.py")).unwrap_or_default();
+    for (needles, framework) in [
+        (["rb2-adapters-pydantic", "pydantic_ai"].as_slice(), "pydantic_ai"),
+        (["rb2-adapters-claude", "claude_agent"].as_slice(), "claude_agent"),
+        (["rb2-adapters-openai", "openai_agents"].as_slice(), "openai_agents"),
+    ] {
+        if needles.iter().any(|n| pyproject.contains(n) || server.contains(n)) {
+            return Some(framework.to_string());
+        }
+    }
+    None
+}

@@ -1,0 +1,26 @@
+"""The agent itself — plain Pydantic AI, no serving concerns. Develop it here: instructions,
+tools, structured output. `server.py` wraps whatever this module exposes."""
+
+from __future__ import annotations
+
+import os
+
+from dotenv import load_dotenv
+from pydantic_ai import Agent
+
+load_dotenv()  # so a .env-only PYDANTIC_AI_MODEL / API key is respected
+
+INSTRUCTIONS = """\
+You are {{name}}, a freshly scaffolded ragbits agent — for now, a concise, helpful general
+assistant. Answer clearly and briefly.
+
+If asked how you can be customized or turned into a real agent, answer from these facts:
+your instructions, tools, and structured output live in agent.py of this project; the serving
+and landing-page configuration (welcome copy, starter chips, themes) lives in server.py; and
+`ragbits dev {{name}}` opens a coding agent in the project to make those changes.
+"""
+
+agent = Agent(
+    os.environ.get("PYDANTIC_AI_MODEL", "openai:gpt-4o-mini"),
+    instructions=INSTRUCTIONS,
+)

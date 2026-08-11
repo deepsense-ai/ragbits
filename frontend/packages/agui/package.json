@@ -1,0 +1,12 @@
+{
+  "name": "@ragbits/agui",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Framework-free AG-UI protocol core: event types, SSE transport, and the pure event-log -> conversation fold.",
+  "main": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./fixtures": "./src/fixtures/index.ts"
+  }
+}

@@ -1,0 +1,51 @@
+<!-- ragbits:begin (managed by the ragbits launcher — edits inside this block are overwritten) -->
+# Working on a ragbits agent
+
+This project is an agent served by the **ragbits** framework: a Python core that wraps an agent
+written with {{framework_display}} and serves it over the open **AG-UI** protocol (SSE), with a
+ready chat frontend. The ragbits launcher supervises it and reverse-proxies to it.
+
+## The shape of the project
+
+- `agent.py` — the agent itself, written in plain {{framework_display}}. **This is where behaviour
+  lives**: instructions, tools, structured output. It has no serving concerns.
+- `server.py` — the serving shell: `app = rb2.create_app()`, one registered agent, UI config,
+  `app.run()`. It rarely needs to change beyond UI config and registrations.
+- `.env` — model credentials and local-dev settings (never commit it).
+
+## The contract you are writing against
+
+- The registered agent function receives
+  `(user_input, agui_history, agent_history, user_context, settings)` and **yields
+  framework-native events**; the installed adapter translates them to AG-UI on the wire. Do not
+  construct AG-UI events yourself in the agent.
+- `agent_history` is the agent's own memory (framework-native, `[]` on turn one); `agui_history`
+  is what the user saw. **Two histories, neither derived from the other** — never rebuild agent
+  memory from the visible conversation.
+- `user_context` carries tenant/conversation/run ids and the signed-in identity — identity comes
+  from here, never from client-supplied settings.
+- Everything the server records is per-tenant; the conversation replay is a pure fold of the
+  recorded event log. A turn commits atomically; a failed or cancelled run is still a recorded
+  turn.
+- Cancellation is real: when the user hits stop (or disconnects), the run is torn down. Any
+  long-running work your agent starts must be cancellable — do not detach work from the turn.
+
+## Serving features
+
+- UI config: `app.set_welcome(...)`, `app.set_conversation_starters([...])`,
+  `app.set_themes([...])`, `app.set_plugins([...])`, `app.set_uploads(True)`.
+- Optional features are separate packages ("serve extensions"): installing `rb2-feedback`
+  turns on message ratings, `rb2-bugreports` bug reports, `rb2-otel` observability — no code
+  needed. Parameterized ones register via `app.use(...)`.
+- Produced files: `rb2.emit_artifact(name, data, media_type)` inside a tool streams a download
+  card to the user. Ambient turn identity: `rb2.current_context()`.
+
+## Running
+
+- `uv run server.py` runs the agent's own AG-UI server (port from `AGUI_PORT`, default 8100);
+  the chat UI is served same-origin when configured, and `/health` answers when up.
+- Under the launcher: `ragbits up` starts every registered agent and proxies at
+  `http://127.0.0.1:8000/<agent>/`; `ragbits logs <agent> -f` tails this agent's log.
+- No database service needed — conversations land in an embedded database file under the agent's state dir.
+- `RAGBITS_AUTH_DISABLED=1` (in `.env`) is the local-dev escape hatch; never deploy with it.
+<!-- ragbits:end -->

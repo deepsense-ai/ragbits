@@ -1,0 +1,218 @@
+"""``rb2.create_app()``: per-app agent registration and the UI config served at /api/config."""
+
+from __future__ import annotations
+
+import pytest
+import rb2
+
+
+def test_create_app_defaults():
+    app = rb2.create_app()
+    payload = app.ui.to_payload()
+    assert payload["welcome"] == {"title": None, "message": None}
+    assert payload["conversation_starters"] == []
+    assert payload["themes"] == {"available": ["default", "ragbits", "ragbits-dark"], "default": "default"}
+
+
+def test_setters_shape_the_config_payload():
+    app = (
+        rb2.create_app()
+        .set_welcome(title="Hi!", message="Ask away.")
+        .set_conversation_starters(["one", "two"])
+        .set_themes(["ragbits", "ragbits-dark"], default="ragbits-dark")
+    )
+    assert app.ui.to_payload() == {
+        "welcome": {"title": "Hi!", "message": "Ask away."},
+        "conversation_starters": ["one", "two"],
+        "themes": {"available": ["ragbits", "ragbits-dark"], "default": "ragbits-dark"},
+        "supports_upload": False,
+    }
+
+
+def test_set_uploads_flags_the_config_payload():
+    app = rb2.create_app()
+    assert app.ui.to_payload()["supports_upload"] is False
+    assert app.set_uploads(True).ui.to_payload()["supports_upload"] is True
+
+
+def test_create_app_kwargs_match_setters():
+    app = rb2.create_app(
+        welcome_title="Hi!",
+        conversation_starters=["go"],
+        themes=["default", "ragbits"],
+    )
+    payload = app.ui.to_payload()
+    assert payload["welcome"] == {"title": "Hi!", "message": None}
+    assert payload["conversation_starters"] == ["go"]
+    assert payload["themes"] == {"available": ["default", "ragbits"], "default": "default"}
+
+
+def test_set_themes_validates():
+    app = rb2.create_app()
+    with pytest.raises(ValueError, match="at least one theme"):
+        app.set_themes([])
+    with pytest.raises(ValueError, match="not in"):
+        app.set_themes(["default"], default="ragbits")
+
+
+def test_app_agent_registers_per_app_not_globally():
+    app = rb2.create_app()
+
+    @app.agent(name="mine")
+    async def mine(user_input, agui_history, agent_history, user_context, settings):
+        yield  # pragma: no cover
+
+    assert set(app.agents()) == {"mine"}
+    assert "mine" not in rb2.registered_agents()  # no process-global leakage
+
+    with pytest.raises(ValueError, match="already registered"):
+
+        @app.agent(name="mine")
+        async def other(user_input, agui_history, agent_history, user_context, settings):
+            yield  # pragma: no cover
+
+
+def _resolver(scopes=None):
+    from rb2.connections import GOOGLE, OAuth2Resolver
+
+    return OAuth2Resolver(provider=GOOGLE, scopes=scopes or ["s"])
+
+
+def _connections():
+    from rb2.connections import connections
+
+    return connections()
+
+
+def test_add_connection_registers_catalog():
+    conns = _connections()
+    resolver = _resolver(["https://www.googleapis.com/auth/calendar.events"])
+    conns.add(
+        "google-calendar",
+        display_name="Google Calendar",
+        description="calendar events",
+        resolver=resolver,
+    )
+    catalog = conns.connections()
+    assert set(catalog) == {"google-calendar"}
+    spec = catalog["google-calendar"]
+    assert spec.display_name == "Google Calendar"
+    assert spec.resolver is resolver
+
+    with pytest.raises(ValueError, match="already declared"):
+        conns.add("google-calendar", display_name="dup", resolver=_resolver([]))
+
+
+def test_connection_tools_registration_and_validation():
+    conns = _connections()
+    conns.add("google-calendar", display_name="Google Calendar", resolver=_resolver())
+
+    @conns.tools("google-calendar")
+    class CalendarTools:
+        def __init__(self, access_token: str) -> None:
+            self._token = access_token
+
+    assert set(conns.connection_tool_classes()) == {"google-calendar"}
+
+    with pytest.raises(ValueError, match="already registered"):
+        conns.tools("google-calendar")(CalendarTools)
+
+
+def test_connection_tools_for_undeclared_connection_fails_at_build():
+    app = rb2.create_app()
+    conns = _connections()
+
+    @conns.tools("ghost")
+    class Ghost:
+        def __init__(self, access_token: str) -> None: ...
+
+    app.use(conns)
+    with pytest.raises(ValueError, match="undeclared connection"):
+        app.fastapi()
+
+
+def test_fastapi_fails_fast_on_misconfigured_resolver():
+    """A resolver missing its config must be caught at build time, not the first time a user clicks
+    Connect — a provider with no base-login fallback (unlike GOOGLE) has nothing to borrow creds
+    from, so it's guaranteed to fail ``validate()`` when none are passed explicitly."""
+    from rb2.connections import NormalizedToken, OAuth2ProviderConfig, OAuth2Resolver
+
+    fake_provider = OAuth2ProviderConfig(
+        name="fake",
+        authorize_url="https://fake.example/authorize",
+        token_url="https://fake.example/token",
+        parse_token_response=lambda p: NormalizedToken(
+            access_token="x", refresh_token=None, token_type="Bearer", expires_in=3600, scopes=[]
+        ),
+    )
+    app = rb2.create_app()
+    conns = _connections()
+    conns.add("fake", display_name="Fake", resolver=OAuth2Resolver(provider=fake_provider, scopes=["s"]))
+    app.use(conns)
+    with pytest.raises(ValueError, match="failed validation"):
+        app.fastapi()
+
+
+def test_fastapi_builds_fine_when_resolver_validates(monkeypatch):
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "test-client-id")
+    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "test-client-secret")
+    app = rb2.create_app()
+    conns = _connections()
+    conns.add("google-calendar", display_name="Google Calendar", resolver=_resolver())
+    app.use(conns)
+    app.fastapi()  # must not raise
+
+
+def test_fastapi_builds_fine_for_non_validatable_resolver(monkeypatch):
+    """StaticApiKeyResolver deliberately isn't Validatable — its env var may legitimately be set
+    after the server starts, so an unset one must not block boot."""
+    from rb2.connections import StaticApiKeyResolver
+
+    monkeypatch.delenv("SOME_TOTALLY_UNSET_API_KEY_VAR", raising=False)
+    app = rb2.create_app()
+    conns = _connections()
+    conns.add("maps", display_name="Maps", resolver=StaticApiKeyResolver(env_var="SOME_TOTALLY_UNSET_API_KEY_VAR"))
+    app.use(conns)
+    app.fastapi()  # must not raise
+
+
+def test_api_config_serves_the_connections_catalog(db_conn, tenant, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
+    # Explicit, not relying on .env fallback: app.fastapi() now validates every declared connection's
+    # resolver at build time, and this test shouldn't depend on whether the environment happens to
+    # have real Google/OpenAI credentials configured (CI has neither).
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "test-client-id")
+    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "test-client-secret")
+    monkeypatch.setenv("OPENAI_API_KEY", "test-openai-key")
+    app = rb2.create_app()
+    conns = _connections()
+    conns.add("google-calendar", display_name="Google Calendar", description="calendar events", resolver=_resolver())
+    app.use(conns)
+
+    with TestClient(app.fastapi(db=db_conn)) as client:
+        config = client.get("/api/config").json()
+    assert config["connections"]["available"] == [
+        {"id": "google-calendar", "display_name": "Google Calendar", "description": "calendar events"}
+    ]
+
+
+def test_api_config_serves_the_ui_section(db_conn, tenant, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
+    app = rb2.create_app(welcome_title="Hello", conversation_starters=["start"])
+
+    @app.agent(name="noop")
+    async def noop(user_input, agui_history, agent_history, user_context, settings):
+        yield  # pragma: no cover
+
+    with TestClient(app.fastapi(db=db_conn)) as client:
+        config = client.get("/api/config").json()
+    assert config["ui"]["welcome"] == {"title": "Hello", "message": None}
+    assert config["ui"]["conversation_starters"] == ["start"]
+    assert config["ui"]["themes"]["default"] == "default"
+    # Derived from installed extensions that ship UI — none of the discovered set does yet here.
+    assert isinstance(config["ui"]["plugins"], list)
+    assert config["conversation_history"] is True  # the pre-existing flags are still there

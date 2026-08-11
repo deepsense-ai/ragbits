@@ -1,0 +1,343 @@
+"""Write-time annotations: labels land in metadata, contracts hold, opt-out is a true no-op.
+
+Runs on the shared embedded database (``db_conn`` fixture). The agent is a stub adapter and the
+classifiers are plain callables — no SDK, no network, no API keys.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import time
+
+import pytest
+from ag_ui.core import (
+    RunFinishedEvent,
+    RunStartedEvent,
+    TextMessageContentEvent,
+    TextMessageEndEvent,
+    TextMessageStartEvent,
+)
+from fastapi.testclient import TestClient
+from rb2.annotations.serve import extension as discovered_extension
+from rb2.core.adapter import AppCut, MemoryStamp
+from rb2.history.tables import CONVERSATIONS, TURNS
+from rb2.serve.app import build_fastapi_app
+
+
+class StubAdapter:
+    sdk = "stub"
+
+    def stream(self, ctx):
+        return self._gen(ctx)
+
+    async def _gen(self, ctx):
+        yield RunStartedEvent(thread_id=ctx.run_input.thread_id, run_id=ctx.run_input.run_id)
+        yield TextMessageStartEvent(message_id="m1", role="assistant")
+        yield TextMessageContentEvent(message_id="m1", delta="the salary range is confidential")
+        yield TextMessageEndEvent(message_id="m1")
+        ctx.new_memory = json.dumps([{"t": 1}]).encode()
+        ctx.usage = {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}
+        ctx.provider, ctx.model = "stub", "stub-1"
+        yield RunFinishedEvent(thread_id=ctx.run_input.thread_id, run_id=ctx.run_input.run_id)
+
+
+@contextlib.contextmanager
+def _client(db_conn, tenant, monkeypatch, annotators):
+    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
+    # No auth configured for this stub-adapter suite: exercise the pipeline via the explicit dev
+    # escape hatch, same as the `client` fixture in test_serve_api.py (@nb/task/0034 made auth
+    # mandatory on /agui, so without this every run here 401s before a turn ever persists).
+    monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
+    app = build_fastapi_app(
+        adapters={"stub": StubAdapter()},
+        db=db_conn,
+        # Annotation is a serve extension now (@nb/task/0057): the same dimensions ride in
+        # through the extension seam instead of a core parameter.
+        extensions={"annotations": annotations_extension(**annotators)} if annotators else {},
+    )
+    with TestClient(app) as test_client:
+        yield test_client
+        # Annotation is a fire-and-forget task that lifespan shutdown deliberately cancels, so
+        # leaving this block early would race the classifier against that cancel — the labels
+        # these tests assert on would land only sometimes. Drain before shutdown instead of
+        # weakening the product's cancel-on-shutdown contract.
+        deadline = time.monotonic() + 5
+        while app.state.background_tasks and time.monotonic() < deadline:
+            time.sleep(0.01)
+
+
+def _run_payload(thread_id: str, text: str) -> dict:
+    return {
+        "threadId": thread_id,
+        "runId": "run-1",
+        "messages": [{"id": "u1", "role": "user", "content": text}],
+        "tools": [],
+        "context": [],
+        "state": None,
+        "forwardedProps": {"agent": "stub"},
+    }
+
+
+def _annotations(db_conn, tenant, cid):
+    with db_conn.read() as view:
+        row = view.get(CONVERSATIONS, (tenant, cid))
+    return (((row or {}).get("metadata")) or {}).get("annotations")
+
+
+def _turn_statuses(db_conn, tenant, cid) -> list[str]:
+    with db_conn.read() as view:
+        return [row["status"] for _key, row in view.prefix(TURNS, tenant, cid)]
+
+
+def _topic(text: TurnText) -> str | None:
+    # keyed off the user side only — the stub's canned reply always mentions "salary"
+    return "compensation" if "salary" in (text.user_text or "") else "other"
+
+
+def test_labels_land_in_metadata_with_version_and_turn(db_conn, tenant, monkeypatch):
+    seen: list[TurnText] = []
+
+    def spy_topic(text: TurnText) -> str | None:
+        seen.append(text)
+        return _topic(text)
+
+    annotators = {"topic": Annotator(labels=("compensation", "other"), classify=spy_topic, version="v1")}
+    with _client(db_conn, tenant, monkeypatch, annotators) as client:
+        client.post("/agui", json=_run_payload("c1", "what is the salary of X?"))
+
+    assert _annotations(db_conn, tenant, "c1") == {
+        "topic": {
+            "main": "compensation",
+            "additional": [],
+            "seen": ["compensation"],
+            "version": "v1",
+            "turn_index": 0,
+        }
+    }
+    # the classifier saw both sides of the turn, transiently, plus the whole-conversation transcript
+    assert seen[0].user_text == "what is the salary of X?"
+    assert "confidential" in seen[0].assistant_text
+    assert seen[0].conversation == "what is the salary of X?"
+
+
+def test_labels_are_sticky_latest_updates_but_seen_accumulates(db_conn, tenant, monkeypatch):
+    """Policy labels must not be forgettable: a conversation that touched a sensitive topic once
+    stays flagged in ``seen`` even when later turns move on (``label`` tracks the latest)."""
+    annotators = {
+        "topic": Annotator(labels=("compensation", "other"), classify=_topic),
+        "lang": Annotator(labels=("en", "pl"), classify=lambda t: "en"),
+    }
+    with _client(db_conn, tenant, monkeypatch, annotators) as client:
+        client.post("/agui", json=_run_payload("c1", "what is the salary of X?"))
+        client.post("/agui", json=_run_payload("c1", "and the weather?"))
+
+    stored = _annotations(db_conn, tenant, "c1")
+    assert stored["topic"]["main"] == "other"  # the latest classification
+    assert stored["topic"]["additional"] == []
+    assert stored["topic"]["seen"] == ["compensation", "other"]  # the sensitive touch survives
+    assert stored["topic"]["turn_index"] == 1
+    assert stored["lang"] == {"main": "en", "additional": [], "seen": ["en"], "version": "1", "turn_index": 1}
+
+
+def test_out_of_set_label_is_dropped(db_conn, tenant, monkeypatch):
+    """The privacy contract: only values from the declared closed set may be stored."""
+    leaky = Annotator(labels=("a", "b"), classify=lambda t: f"user said: {t.user_text}")
+    with _client(db_conn, tenant, monkeypatch, {"topic": leaky}) as client:
+        response = client.post("/agui", json=_run_payload("c1", "secret content"))
+
+    assert response.status_code == 200
+    assert _annotations(db_conn, tenant, "c1") is None  # nothing stored, turn unaffected
+
+
+def test_broken_classifier_never_fails_the_turn(db_conn, tenant, monkeypatch):
+    def boom(text: TurnText) -> str:
+        raise RuntimeError("classifier down")
+
+    annotators = {
+        "topic": Annotator(labels=("a",), classify=boom),
+        "lang": Annotator(labels=("en",), classify=lambda t: "en"),
+    }
+    with _client(db_conn, tenant, monkeypatch, annotators) as client:
+        response = client.post("/agui", json=_run_payload("c1", "hi"))
+
+    assert response.status_code == 200
+    assert _turn_statuses(db_conn, tenant, "c1") == ["ok"]  # the turn persisted normally
+    assert _annotations(db_conn, tenant, "c1") == {
+        "lang": {"main": "en", "additional": [], "seen": ["en"], "version": "1", "turn_index": 0}
+    }
+
+
+def test_deferred_annotator_is_skipped_until_batch_engine_exists(db_conn, tenant, monkeypatch):
+    """mode="deferred" declares intent for the future batch engine — it must not run inline
+    (that would grant a freshness the consumer opted out of) and must not error."""
+    annotators = {
+        "topic": Annotator(labels=("compensation", "other"), classify=_topic, mode="deferred"),
+        "lang": Annotator(labels=("en",), classify=lambda t: "en"),  # inline default
+    }
+    with _client(db_conn, tenant, monkeypatch, annotators) as client:
+        response = client.post("/agui", json=_run_payload("c1", "what is the salary of X?"))
+
+    assert response.status_code == 200
+    stored = _annotations(db_conn, tenant, "c1")
+    assert "topic" not in stored  # deferred: skipped, not classified inline
+    assert stored["lang"]["main"] == "en"
+
+
+def test_unknown_annotator_mode_is_rejected_at_declaration():
+    with pytest.raises(ValueError, match="inline.*deferred"):
+        Annotator(labels=("a",), classify=lambda t: "a", mode="nightly")
+
+
+@pytest.mark.parametrize("annotators", [None, {}])
+def test_no_annotators_is_a_true_no_op(db_conn, tenant, monkeypatch, annotators):
+    with _client(db_conn, tenant, monkeypatch, annotators) as client:
+        client.post("/agui", json=_run_payload("c1", "hi"))
+    with db_conn.read() as view:
+        assert view.get(CONVERSATIONS, (tenant, "c1"))["metadata"] is None  # untouched, exactly as before the feature
+
+
+def test_multi_label_stores_main_additional_and_union(db_conn, tenant, monkeypatch):
+    """A dimension may assign several labels: `main` is the primary, `additional` holds the rest,
+    out-of-set members are dropped, and `seen` unions across turns."""
+    annotators = {
+        "topic": Annotator(
+            labels=("a", "b", "c"),
+            classify=lambda t: ["b", "a", "zzz"] if "multi" in (t.user_text or "") else ["c"],
+            version="v2",
+        )
+    }
+    with _client(db_conn, tenant, monkeypatch, annotators) as client:
+        client.post("/agui", json=_run_payload("c1", "multi please"))
+
+    stored = _annotations(db_conn, tenant, "c1")["topic"]
+    assert stored["main"] == "b"  # primary = first returned
+    assert stored["additional"] == ["a"]  # the rest, in order ("zzz" dropped as out-of-set)
+    assert stored["seen"] == ["a", "b"]
+
+
+def test_single_label_render_stores_main_without_additional(db_conn, tenant, monkeypatch):
+    """`render=single_label` owns the payload shape: just `main`, no always-empty `additional`.
+    The framework still stamps `seen`/`version`/`turn_index` on top."""
+    annotators = {
+        "sensitive": Annotator(
+            labels=("sensitive", "other"),
+            classify=lambda t: "sensitive" if "salary" in (t.user_text or "") else "other",
+            render=single_label,
+            version="v1",
+        )
+    }
+    with _client(db_conn, tenant, monkeypatch, annotators) as client:
+        client.post("/agui", json=_run_payload("c1", "what is the salary of X?"))
+
+    assert _annotations(db_conn, tenant, "c1") == {
+        "sensitive": {"main": "sensitive", "seen": ["sensitive"], "version": "v1", "turn_index": 0}
+    }
+
+
+def test_broken_render_never_fails_the_turn(db_conn, tenant, monkeypatch):
+    """`render` is consumer code: a render that raises skips just that dimension (logged), the
+    turn persists normally and a sibling annotator still applies — same contract as classify."""
+
+    def boom(labels: list[str]) -> dict:
+        raise RuntimeError("render down")
+
+    annotators = {
+        "topic": Annotator(labels=("a",), classify=lambda t: "a", render=boom),
+        "lang": Annotator(labels=("en",), classify=lambda t: "en"),
+    }
+    with _client(db_conn, tenant, monkeypatch, annotators) as client:
+        response = client.post("/agui", json=_run_payload("c1", "hi"))
+
+    assert response.status_code == 200
+    assert _turn_statuses(db_conn, tenant, "c1") == ["ok"]  # the turn persisted normally
+    assert _annotations(db_conn, tenant, "c1") == {
+        "lang": {"main": "en", "additional": [], "seen": ["en"], "version": "1", "turn_index": 0}
+    }
+
+
+def test_annotators_see_whole_conversation_transcript(db_conn, tenant, monkeypatch):
+    seen: list[TurnText] = []
+
+    def spy(text: TurnText) -> str:
+        seen.append(text)
+        return "a"
+
+    annotators = {"topic": Annotator(labels=("a",), classify=spy)}
+    with _client(db_conn, tenant, monkeypatch, annotators) as client:
+        client.post("/agui", json=_run_payload("c1", "first message"))
+        client.post("/agui", json=_run_payload("c1", "second message"))
+
+    # the second turn's classifier saw BOTH user messages, not just the latest
+    assert seen[0].conversation == "first message"
+    assert seen[1].conversation == "first message\nsecond message"
+
+
+def test_get_annotations_reads_back_stored_labels(db_conn, tenant, monkeypatch):
+    from rb2.serve.store import AguiStore
+
+    annotators = {"topic": Annotator(labels=("compensation", "other"), classify=_topic)}
+    with _client(db_conn, tenant, monkeypatch, annotators) as client:
+        client.post("/agui", json=_run_payload("c1", "what is the salary of X?"))
+
+    read = AguiStore(db_conn).get_annotations(tenant, "c1")
+    assert read["topic"]["main"] == "compensation"
+    assert AguiStore(db_conn).get_annotations(tenant, "does-not-exist") is None
+
+
+def test_before_annotator_labels_stored_on_turn_one(db_conn, tenant, monkeypatch):
+    """A `before` annotator classifies pre-response; the conversations row is created lazily, so its
+    label is held on the turn context and merged at post-commit — and thus lands even on turn 1."""
+    annotators = {"topic": Annotator(labels=("compensation", "other"), classify=_topic, phase="before", version="v1")}
+    with _client(db_conn, tenant, monkeypatch, annotators) as client:
+        response = client.post("/agui", json=_run_payload("c1", "what is the salary of X?"))
+
+    assert response.status_code == 200
+    assert _annotations(db_conn, tenant, "c1") == {
+        "topic": {
+            "main": "compensation",
+            "additional": [],
+            "seen": ["compensation"],
+            "version": "v1",
+            "turn_index": 0,
+        }
+    }
+
+
+def test_before_annotator_best_effort(db_conn, tenant, monkeypatch):
+    """A `before` annotator that raises never breaks or fails the turn; a sibling `before` still applies."""
+
+    def boom(text: TurnText) -> str:
+        raise RuntimeError("before down")
+
+    annotators = {
+        "topic": Annotator(labels=("a",), classify=boom, phase="before"),
+        "lang": Annotator(labels=("en",), classify=lambda t: "en", phase="before"),
+    }
+    with _client(db_conn, tenant, monkeypatch, annotators) as client:
+        response = client.post("/agui", json=_run_payload("c1", "hi"))
+
+    assert response.status_code == 200
+    assert _turn_statuses(db_conn, tenant, "c1") == ["ok"]  # the turn persisted normally
+    assert _annotations(db_conn, tenant, "c1") == {
+        "lang": {"main": "en", "additional": [], "seen": ["en"], "version": "1", "turn_index": 0}
+    }
+
+
+def test_user_context_exposes_before_labels():
+    """``user_context_from`` copies a turn's held ``before`` results into ``UserContext.annotations``
+    as a labels-only, content-free map — the seam an agent reads them from. No DB."""
+    from ag_ui.core import RunAgentInput
+    from rb2.serve.agents.base import TurnContext
+    from rb2.serve.registration import user_context_from
+    from rb2.core.adapter import TurnContext
+
+    run_input = RunAgentInput(
+        thread_id="t", run_id="r", messages=[], tools=[], context=[], state=None, forwarded_props=None
+    )
+    ctx = TurnContext(tenant_id="t", conversation_id="c", run_input=run_input)
+    ctx.before_annotations = {
+        "topic": AppliedAnnotation(labels=["b", "a"], payload={"main": "b", "additional": ["a"]}, version="v1"),
+        "sensitive": AppliedAnnotation(labels=["sensitive"], payload={"main": "sensitive"}, version="v1"),
+    }
+    assert user_context_from(ctx).annotations == {"topic": ["b", "a"], "sensitive": ["sensitive"]}

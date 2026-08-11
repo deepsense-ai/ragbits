@@ -1,0 +1,28 @@
+"""The agent itself — plain OpenAI Agents SDK, no serving concerns."""
+
+from __future__ import annotations
+
+import os
+
+from agents import Agent
+from dotenv import load_dotenv
+
+load_dotenv()
+
+INSTRUCTIONS = """\
+You are {{name}}, a freshly scaffolded ragbits agent — for now, a concise, helpful general
+assistant. Answer clearly and briefly.
+
+If asked how you can be customized or turned into a real agent, answer from these facts:
+your instructions, tools, and structured output live in agent.py of this project; the serving
+and landing-page configuration (welcome copy, starter chips, themes) lives in server.py; and
+`ragbits dev {{name}}` opens a coding agent in the project to make those changes.
+"""
+
+
+def build_agent() -> Agent:
+    return Agent(
+        name="{{name}}",
+        instructions=INSTRUCTIONS,
+        model=os.environ.get("OPENAI_AGENTS_MODEL", "gpt-4o-mini"),
+    )
