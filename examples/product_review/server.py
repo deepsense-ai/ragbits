@@ -183,7 +183,7 @@ app.set_conversation_starters(
         "Compare the reviews on the Framework Laptop 13 for long-term reliability",
     ]
 )
-app.set_themes(["default", "ragbits", "ragbits-dark"], default="default")
+app.set_themes(["deepsense", "deepsense-dark", "default"], default="ragbits")
 
 
 if __name__ == "__main__":

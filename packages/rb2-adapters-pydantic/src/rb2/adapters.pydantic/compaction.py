@@ -32,7 +32,36 @@ logger = logging.getLogger("serve")
 
 # Providers word the rejection differently (OpenAI: context_length_exceeded; Anthropic: "prompt is
 # too long"); all ride an HTTP 400.
-_MARKERS = ("context_length_exceeded", "prompt is too long", "context window", "context length", "maximum context")
+#
+# Identical to the ragbits adapter's list, and asserted so by
+# `tests/test_ragbits_compaction.py::test_the_model_agnostic_adapters_agree_on_what_an_overflow_is`
+# — a comment alone did not hold them together, and the two silently disagreed about
+# "too many tokens" until that test existed. Both adapters are model-agnostic (Pydantic AI and
+# LiteLLM each drive every provider), so both need every provider's wording. The OpenAI adapter's
+# list is deliberately shorter: it gates on `openai.BadRequestError` first, so it only ever reads
+# OpenAI's own phrasing.
+_MARKERS = (
+    "context_length_exceeded",
+    "prompt is too long",
+    "context window",
+    "context length",
+    "maximum context",
+    "too many tokens",
+)
+
+
+class CompactionFailed(Exception):
+    """The summarizer died partway through. ``responses`` is what was already spent.
+
+    Carried on the exception rather than lost with it because :func:`compact_history` summarizes in
+    windows: a failure on the third does not refund the first two. The ragbits adapter's copy of this
+    module carries ``Usage`` for the same reason — the payload differs, the rule does not.
+    """
+
+    def __init__(self, responses: list[ModelResponse]) -> None:
+        super().__init__("compaction failed partway through")
+        self.responses = responses
+
 
 _SUMMARIZER_INSTRUCTIONS = (
     "You maintain a running summary of a conversation between a user and an assistant. "
@@ -127,7 +156,12 @@ async def compact_history(
             f"Current running summary:\n{summary or '(empty — this is the first portion)'}\n\n"
             f"New portion of the conversation:\n{_render(window)}"
         )
-        result = await summarizer.run(prompt)
+        try:
+            result = await summarizer.run(prompt)
+        except Exception as exc:
+            # Every window before this one was paid for. Hand that spend to the caller instead of
+            # letting it vanish with the traceback — see `CompactionFailed`.
+            raise CompactionFailed(responses) from exc
         summary = result.output
         # Each window's response carries its own usage; handing them back (rather than a token
         # total) lets the caller reuse the runner's normalisation — provider, model, and the

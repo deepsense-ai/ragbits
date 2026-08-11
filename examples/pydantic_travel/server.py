@@ -39,6 +39,7 @@ from agent import FlightSearchDeps, flight_agent
 from pydantic_ai import AgentRunResultEvent
 from pydantic_ai.messages import AgentStreamEvent, ModelMessage
 from rb2.adapters.pydantic import build_connection_tools
+from rb2.auth.config import google_client_id, google_client_secret
 from rb2.connections.config import google_client_id, google_client_secret
 
 # GoogleCalendarTools is shared verbatim across the travel examples — add examples/_shared to the path.
@@ -53,19 +54,34 @@ app = rb2.create_app()
 # this user's turns. Until then the agent simply has no calendar tools. OAuth2Resolver is the
 # reusable, provider-agnostic piece — a future Slack (or any other OAuth2 provider) connection would
 # be a second OAuth2ProviderConfig plus a second OAuth2Resolver(...), no other framework code changes.
-conns = connections()
-conns.add(
-    "google-calendar",
-    display_name="Google Calendar",
-    description="Let the assistant add and cancel calendar events for your trips.",
-    resolver=OAuth2Resolver(
-        provider=GOOGLE,
-        scopes=["https://www.googleapis.com/auth/calendar.events"],
-        scope_kind="user",
-    ),
-)
-conns.tools("google-calendar")(GoogleCalendarTools)
-app.use(conns)
+# Google is optional here, and "optional" has to mean the server still starts without it: the
+# framework validates every declared connection at boot, so declaring a Google connection with no
+# GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET fails the build outright. Check once, up front, and simply
+# do not declare the capability when its provider is unconfigured — `conns` then stays None and
+# `build_connection_tools` answers with no tools.
+GOOGLE_CONFIGURED = bool(google_client_id() and google_client_secret())
+
+if GOOGLE_CONFIGURED:
+    conns = connections()
+    conns.add(
+        "google-calendar",
+        display_name="Google Calendar",
+        description="Let the assistant add and cancel calendar events for your trips.",
+        resolver=OAuth2Resolver(
+            provider=GOOGLE,
+            scopes=["https://www.googleapis.com/auth/calendar.events"],
+            scope_kind="user",
+        ),
+    )
+    conns.tools("google-calendar")(GoogleCalendarTools)
+    app.use(conns)
+else:
+    conns = None
+    print(
+        "NOTE: GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET are not set — the Google Calendar connection\n"
+        "      is disabled and the agent runs without calendar tools. Set them in .env to enable it.",
+        flush=True,
+    )
 
 
 @app.agent(name="flight_search")
@@ -101,7 +117,7 @@ app.set_conversation_starters(
         "Plan a two-city Europe trip under $800",
     ]
 )
-app.set_themes(["default", "ragbits", "ragbits-dark"], default="default")
+app.set_themes(["deepsense", "deepsense-dark", "default"], default="ragbits")
 
 
 if __name__ == "__main__":

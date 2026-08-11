@@ -33,6 +33,7 @@ import uvicorn
 from rb2.history.config import claude_agent_model
 from rb2.serve.config import serve_host, serve_port
 from rb2.connections import GOOGLE, OAuth2Resolver, connections
+from rb2.auth.config import google_client_id, google_client_secret
 from rb2.demo import claude_agent_model
 
 # GoogleCalendarTools is shared verbatim across the travel examples — add examples/_shared to the path.
@@ -54,19 +55,34 @@ app = rb2.create_app()
 # Identical to the Pydantic and OpenAI examples: one optional capability the user opts into from the
 # widget. Connecting it grants the Google Calendar scope (incremental authorization) and unlocks
 # GoogleCalendarTools for this user's turns; until then the agent simply has no calendar tools.
-conns = connections()
-conns.add(
-    "google-calendar",
-    display_name="Google Calendar",
-    description="Let the assistant add and cancel calendar events for your trips.",
-    resolver=OAuth2Resolver(
-        provider=GOOGLE,
-        scopes=["https://www.googleapis.com/auth/calendar.events"],
-        scope_kind="user",
-    ),
-)
-conns.tools("google-calendar")(GoogleCalendarTools)
-app.use(conns)
+# Google is optional here, and "optional" has to mean the server still starts without it: the
+# framework validates every declared connection at boot, so declaring a Google connection with no
+# GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET fails the build outright. Check once, up front, and simply
+# do not declare the capability when its provider is unconfigured — `conns` then stays None and
+# `build_connection_tools` answers with no tools.
+GOOGLE_CONFIGURED = bool(google_client_id() and google_client_secret())
+
+if GOOGLE_CONFIGURED:
+    conns = connections()
+    conns.add(
+        "google-calendar",
+        display_name="Google Calendar",
+        description="Let the assistant add and cancel calendar events for your trips.",
+        resolver=OAuth2Resolver(
+            provider=GOOGLE,
+            scopes=["https://www.googleapis.com/auth/calendar.events"],
+            scope_kind="user",
+        ),
+    )
+    conns.tools("google-calendar")(GoogleCalendarTools)
+    app.use(conns)
+else:
+    conns = None
+    print(
+        "NOTE: GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET are not set — the Google Calendar connection\n"
+        "      is disabled and the agent runs without calendar tools. Set them in .env to enable it.",
+        flush=True,
+    )
 
 # The class adapter carries the model + prompt, and takes the connection catalog explicitly —
 # it resolves + attaches the connection tools per turn as an in-process MCP server.
@@ -83,7 +99,7 @@ app.set_conversation_starters(
         "Plan a two-city Europe trip under $800",
     ]
 )
-app.set_themes(["default", "ragbits", "ragbits-dark"], default="default")
+app.set_themes(["deepsense", "deepsense-dark", "default"], default="ragbits")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,45 @@
+[project]
+name = "rb2-adapters-ragbits"
+version = "0.1.0"
+description = "Ragbits v1 adapter for the ragbits AG-UI serving layer — imports as rb2.adapters.ragbits"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "rb2",
+    "rb2-connections",
+    "ag-ui-protocol>=0.1.19",
+    # 1.4 is the floor, not 1.6: every API this adapter touches exists there, and the two
+    # load-bearing internals (`_get_prompt_with_history`, `_prepare_synthesized_prompt`) are
+    # identical. A real v1 app pinned to a 1.4 build must not be force-upgraded to install us.
+    # `.dev0` is load-bearing in the specifier: `>=1.4` would EXCLUDE `1.4.0.devN`, because a dev
+    # build sorts before its release — and shipped v1 apps do pin to dev builds.
+    "ragbits-agents>=1.4.0.dev0",
+]
+
+[project.optional-dependencies]
+# The application-level path (serve_chat_interface) only. The agent-level path never imports it,
+# so installing this distribution does not drag in ragbits-chat's FastAPI/UI stack. rb2-feedback
+# rides the same extra: mounting a ChatInterface bridges its feedback_config/save_feedback onto
+# that extension, and only that path needs it — an adapter must not hard-require a feature.
+chat = ["ragbits-chat>=1.4.0.dev0", "rb2-feedback", "rb2-settings"]
+
+[project.entry-points."rb2.adapters"]
+ragbits = "rb2.adapters.ragbits"
+ragbits_chat = "rb2.adapters.ragbits.chat_interface"
+
+[project.entry-points."rb2.extensions"]
+# Server-side storage for a mounted ChatInterface's ``ChatContext.state``. Inert for every other
+# framework — nothing else ever writes the scratch key its commit hook reads.
+ragbits_chat = "rb2.adapters.ragbits.state:extension"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/rb2.adapters.ragbits"]
+
+[tool.uv.sources]
+rb2 = { workspace = true }
+rb2-connections = { workspace = true }
+rb2-settings = { workspace = true }

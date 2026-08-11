@@ -72,6 +72,12 @@ async def _settings_handed_to(adapter_class, ctx: TurnContext | None = None) -> 
     return seen.get("settings")
 
 
+async def test_ragbits_function_adapter_is_handed_the_published_settings():
+    from rb2.adapters.ragbits import RagbitsFunctionAdapter
+
+    assert await _settings_handed_to(RagbitsFunctionAdapter) == PUBLISHED
+
+
 async def test_pydantic_function_adapter_is_handed_the_published_settings():
     from rb2.adapters.pydantic import PydanticFunctionAdapter
 
@@ -91,7 +97,10 @@ async def test_an_adapter_falls_back_to_the_raw_payload_only_when_nothing_was_pu
     fallback is why publishing must not silently fail: an empty ``extras`` is indistinguishable from
     an uninstalled extension, and lands here."""
     from rb2.adapters.pydantic import PydanticFunctionAdapter
+    from rb2.adapters.ragbits import RagbitsFunctionAdapter
 
-    bare = TurnContext(tenant_id="t", conversation_id="c1", run_input=_run_input())  # no extras
+    def bare() -> TurnContext:
+        return TurnContext(tenant_id="t", conversation_id="c1", run_input=_run_input())  # no extras
 
-    assert await _settings_handed_to(PydanticFunctionAdapter, bare) == FORWARDED_RAW
+    assert await _settings_handed_to(PydanticFunctionAdapter, bare()) == FORWARDED_RAW
+    assert await _settings_handed_to(RagbitsFunctionAdapter, bare()) == FORWARDED_RAW

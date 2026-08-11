@@ -50,7 +50,7 @@ app.set_conversation_starters(
         "Turn these notes into a structured meeting summary",
     ]
 )
-app.set_themes(["default", "ragbits", "ragbits-dark"], default="default")
+app.set_themes(["deepsense", "deepsense-dark", "default"], default="ragbits")
 app.set_uploads(True)  # show the composer's file picker; uploads ride the trailing user message
 
 

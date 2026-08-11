@@ -293,7 +293,7 @@ app.set_conversation_starters(
         "I have $1500 and a week off in March. Surprise me.",
     ]
 )
-app.set_themes(["default", "ragbits", "ragbits-dark"], default="default")
+app.set_themes(["deepsense", "deepsense-dark", "default"], default="ragbits")
 app.set_uploads(True)  # composer file picker; uploads ride the trailing user message
 # Serve the built chat UI same-origin with the API: one host means the OAuth2 session cookie set
 # by the sign-in callback is first-party for every fetch — no cross-origin cookie caveats.

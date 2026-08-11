@@ -20,10 +20,13 @@ BLOCKED_PREFIXES = (
     "claude_agent_sdk",
     "openai",
     "anthropic",
+    # ragbits v1: core is the v2 serving layer and must never reach back into v1
+    "ragbits",
     # adapter distributions — core must resolve them only through entry points, on demand
     "rb2.adapters.pydantic",
     "rb2.adapters.claude",
     "rb2.adapters.openai",
+    "rb2.adapters.ragbits",
 )
 
 
@@ -69,3 +72,29 @@ def test_core_imports_without_sdks_or_adapters():
     result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True)
     assert result.returncode == 0, f"stdout={result.stdout!r} stderr={result.stderr!r}"
     assert "CORE-CLEAN" in result.stdout
+
+
+def test_ragbits_adapter_boot_does_not_import_ragbits():
+    """Loading the ``ragbits_chat`` extension must not drag ragbits into a server that never uses it.
+
+    ``rb2-adapters-ragbits`` is a workspace dependency of every ragbits app, and
+    ``discover_extensions()`` loads every installed ``rb2.extensions`` entry point at *every*
+    server boot. An eager import in the adapter package's ``__init__`` would therefore pull ragbits
+    — and LiteLLM behind it — into the import graph of servers that have nothing to do with v1.
+    The package keeps every export lazy (PEP 562) to prevent that; this is the guard.
+    """
+    script = textwrap.dedent(
+        """
+        import sys
+        from rb2.serve.extensions import discover_extensions
+
+        extensions = discover_extensions()
+        assert "ragbits_chat" in extensions, "the ragbits adapter's extension is not installed"
+
+        leaked = sorted(m for m in sys.modules if m == "ragbits" or m.startswith("ragbits."))
+        if leaked:
+            raise SystemExit("discovering extensions imported ragbits: " + ", ".join(leaked))
+        """
+    )
+    result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr

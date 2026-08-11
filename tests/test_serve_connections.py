@@ -2262,3 +2262,18 @@ async def test_no_catalog_at_all_resolves_to_no_tools(conn_user):
 async def test_no_catalog_reads_no_credential_either(conn_user):
     """The sibling already answered None here; the two take the same argument and must agree."""
     assert await connection_credential(None, "google-calendar", _user_context(conn_user)) is None
+
+
+async def test_every_adapter_edge_survives_an_app_with_no_connections(conn_user):
+    """The reason this belongs in core rather than in each example: one missing guard reached all
+    four SDK edges, because every one of them funnels through `resolve_connected_tools`."""
+    from rb2.adapters.claude import build_connection_tools as claude_tools
+    from rb2.adapters.openai import build_connection_tools as openai_tools
+    from rb2.adapters.pydantic import build_connection_tools as pydantic_tools
+    from rb2.adapters.ragbits import build_connection_tools as ragbits_tools
+
+    user = _user_context(conn_user)
+    assert await pydantic_tools(None, user) == []
+    assert await openai_tools(None, user) == []
+    assert await ragbits_tools(None, user) == []
+    assert await claude_tools(None, user) == (None, [])  # Claude's edge answers (server, allowed)

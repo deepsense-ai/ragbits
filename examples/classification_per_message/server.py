@@ -160,7 +160,7 @@ app.set_conversation_starters(
         "Teraz coś zupełnie innego — jak wygląda proces onboardingu?",
     ]
 )
-app.set_themes(["default", "ragbits", "ragbits-dark"], default="default")
+app.set_themes(["deepsense", "deepsense-dark", "default"], default="ragbits")
 
 
 if __name__ == "__main__":

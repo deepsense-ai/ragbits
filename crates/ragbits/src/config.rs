@@ -279,6 +279,9 @@ pub fn sniff_framework(path: &Path) -> Option<String> {
         (["rb2-adapters-pydantic", "pydantic_ai"].as_slice(), "pydantic_ai"),
         (["rb2-adapters-claude", "claude_agent"].as_slice(), "claude_agent"),
         (["rb2-adapters-openai", "openai_agents"].as_slice(), "openai_agents"),
+        // ragbits v1 apps: the adapter shipped without an entry here, so `ragbits add` refused to
+        // register one ("cannot sniff the framework") even though serving it works fine.
+        (["rb2-adapters-ragbits", "ragbits"].as_slice(), "ragbits"),
     ] {
         if needles.iter().any(|n| pyproject.contains(n) || server.contains(n)) {
             return Some(framework.to_string());
@@ -327,5 +330,22 @@ mod tests {
         let record = record_on_port(8102, Some("chat.example.com".into()));
 
         assert_eq!(chat_url("x", &record, 8000).trim_end_matches('/'), "http://chat.example.com");
+    }
+
+    /// `ragbits add` refuses a project it cannot classify, so a missing entry here is the difference
+    /// between "register it" and "cannot sniff the framework — pass a framework".
+    #[test]
+    fn a_ragbits_v1_app_is_recognised() {
+        let dir = std::env::temp_dir().join(format!("ragbits-sniff-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("server.py"),
+            "from ragbits_adapters_ragbits import serve_chat_interface\n",
+        )
+        .unwrap();
+
+        assert_eq!(sniff_framework(&dir).as_deref(), Some("ragbits"));
+
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

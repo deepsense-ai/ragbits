@@ -47,7 +47,7 @@ from rb2.serve.events import (
 )
 from rb2.serve.registration import AgentFunction, AgentRegistration, settings_for, user_context_from
 
-from .compaction import compact_history, is_context_limit_message
+from .compaction import CompactionFailed, compact_history, is_context_limit_message
 from .runner import _llm_calls, _usage_dict
 
 logger = logging.getLogger("serve")
@@ -55,6 +55,25 @@ logger = logging.getLogger("serve")
 _COMPACTED_MID_REPLY = (
     "The conversation grew past the model's context window mid-reply. Its history has been "
     "compacted to fit — please send your message again."
+)
+
+#: The other overflow: nothing older than the recent tail to fold, so compaction is a no-op and
+#: "send it again" would be wrong advice. Says what would actually help instead.
+_TOO_LARGE_TO_COMPACT = (
+    "This message is too large for the model's context window on its own, so shortening the earlier "
+    "conversation cannot help — please try a shorter message or a smaller attachment."
+)
+
+#: The third case: the conversation overflowed *and* the summarizer that would have rescued it could
+#: not run (rate limit, provider outage). Distinct from `_TOO_LARGE_TO_COMPACT` because the advice
+#: differs on both halves — nothing established that this message overflows on its own, and the one
+#: fix it offers (send something shorter) does not address a summarizer that is simply unavailable.
+#: Worded identically to the ragbits adapter's constant of the same name: the two adapters answer the
+#: same failure, so a user must not get different advice depending on which SDK the app happens to
+#: run on.
+_COMPACTION_UNAVAILABLE = (
+    "The conversation grew past the model's context window, and it could not be summarized just now "
+    "— please try again in a moment, or start a new conversation."
 )
 
 # Stamped onto every journal row this adapter writes: entries freeze the wire format of the SDK
@@ -222,10 +241,30 @@ class PydanticAgentAdapter:
             compacted = True
             logger.info("context window exceeded (conversation=%s) — compacting", ctx.conversation_id)
             model = self.compaction_model if self.compaction_model is not None else self.agent.model
-            compacted_history, summarizer_responses = await compact_history(history, model)
-            history = list(compacted_history)
+            try:
+                compacted_history, summarizer_responses = await compact_history(history, model)
+            except CompactionFailed as failed:
+                # The windows that completed before the summarizer died are real spend; bill them,
+                # then report the overflow rather than the summarizer's own error — the user can act
+                # on "too long", not on a rate limit they never triggered.
+                ctx.llm_calls = ctx.llm_calls + _compaction_llm_calls(failed.responses)
+                logger.exception("compaction failed (conversation=%s)", ctx.conversation_id)
+                raise ContextWindowExceededError(_COMPACTION_UNAVAILABLE) from failed
             # The summarizer's spend is the turn's, whether or not the retry below succeeds.
             ctx.llm_calls = ctx.llm_calls + _compaction_llm_calls(summarizer_responses)
+            if compacted_history is history:
+                # Nothing before the recent tail to fold: the overflow *is* the tail — one pasted
+                # document, one inline image. Retrying would re-send a byte-identical request to the
+                # model that just refused it, so fail here instead of buying a second guaranteed
+                # rejection, and say what would actually help. Compared before the copy below, which
+                # is what makes the identity check meaningful.
+                logger.warning(
+                    "context window exceeded but the history cannot be compacted (conversation=%s) "
+                    "— the latest message overflows on its own",
+                    ctx.conversation_id,
+                )
+                raise ContextWindowExceededError(_TOO_LARGE_TO_COMPACT)
+            history = list(compacted_history)
             # Persisted even if this turn stays failed — the app stores new_memory on error turns,
             # so the user's next message runs against the shortened history.
             ctx.new_memory = bytes(ModelMessagesTypeAdapter.dump_json(history))
@@ -317,10 +356,25 @@ class PydanticFunctionAdapter:
             reset_artifact_sink(token)
         if rescue_model:
             logger.info("context window exceeded (conversation=%s) — compacting", ctx.conversation_id)
-            compacted, summarizer_responses = await compact_history(history, rescue_model)
+            try:
+                compacted, summarizer_responses = await compact_history(history, rescue_model)
+            except CompactionFailed as failed:
+                ctx.llm_calls = ctx.llm_calls + _compaction_llm_calls(failed.responses)
+                logger.exception("compaction failed (conversation=%s)", ctx.conversation_id)
+                raise ContextWindowExceededError(_COMPACTION_UNAVAILABLE) from failed
             # This turn fails by design (the function cannot be re-run), so llm_calls is the only
             # channel left that still records the summarizer's cost — see _compaction_llm_calls.
             ctx.llm_calls = ctx.llm_calls + _compaction_llm_calls(summarizer_responses)
+            if compacted is history:
+                # Nothing before the recent tail to fold — see the class adapter above. Rewriting
+                # the memory to itself would leave every later turn failing identically with no
+                # signal, so leave it untouched and say what would actually help.
+                logger.warning(
+                    "context window exceeded but the history cannot be compacted (conversation=%s) "
+                    "— the latest message overflows on its own",
+                    ctx.conversation_id,
+                )
+                raise ContextWindowExceededError(_TOO_LARGE_TO_COMPACT)
             ctx.new_memory = bytes(ModelMessagesTypeAdapter.dump_json(compacted))
             ctx.memory_sdk = "pydantic_ai"
             ctx.memory_sdk_version = _SDK_VERSION

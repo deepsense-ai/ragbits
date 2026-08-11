@@ -29,6 +29,7 @@ from rb2.adapters.openai.compaction import is_context_limit_error as openai_is_c
 from rb2.history.memory_journal import journal_delta
 from rb2.adapters.pydantic.compaction import (
     _SUMMARY_HEADER,
+    CompactionFailed,
     compact_history,
     is_context_limit_error,
     is_context_limit_message,
@@ -216,6 +217,131 @@ async def test_autocompact_off_passes_the_sdk_error_through():
     events = [event async for event in adapter.stream(_ctx(_history(20)))]
     assert calls["runs"] == 1
     assert any(e.type == EventType.RUN_ERROR for e in events)
+
+
+async def test_the_class_adapter_does_not_retry_a_request_compaction_cannot_shrink():
+    """With nothing before the recent tail to fold, `compact_history` hands the history straight
+    back — so a retry would re-send a byte-identical request to the model that just refused it."""
+    calls = {"runs": 0}
+    summarizer_calls: list = []
+    adapter = PydanticAgentAdapter(
+        agent=_flaky_agent(calls, fail_times=2), compaction_model=_summarizer(summarizer_calls)
+    )
+    ctx = _ctx(_history(1))  # too short for _tail_start to leave a head
+
+    with pytest.raises(ContextWindowExceededError, match="too large"):
+        async for _ in adapter.stream(ctx):
+            pass
+
+    assert calls["runs"] == 1  # it did NOT buy a second doomed run
+    assert summarizer_calls == []  # and never called the summarizer
+    assert ctx.new_memory is None  # nor rewrote memory to itself
+
+
+def _dying_summarizer(ok_windows: int = 0) -> FunctionModel:
+    """A summarizer that answers ``ok_windows`` windows and then fails the way a rate limit does."""
+    calls = {"n": 0}
+
+    def summarize(messages, info):
+        calls["n"] += 1
+        if calls["n"] > ok_windows:
+            raise ModelHTTPError(status_code=429, model_name="m", body="rate limit exceeded")
+        return ModelResponse(parts=[TextPart(content=f"SUMMARY#{calls['n']}")])
+
+    return FunctionModel(function=summarize)
+
+
+async def test_a_failed_summarizer_does_not_advise_sending_a_shorter_message():
+    """The summarizer died, so the history was never compacted — and the two things the "too large"
+    message tells the user to do are both wrong here. Nothing established that this message overflows
+    on its own, and sending a shorter one does not fix a summarizer that is simply unavailable.
+
+    This shipped as the `_TOO_LARGE_TO_COMPACT` text, which the ragbits adapter had already split
+    into a distinct constant for exactly this case — so the same failure gave a user different (and
+    on one adapter, unusable) advice depending on which SDK the app happened to run on.
+    """
+    calls = {"runs": 0}
+    adapter = PydanticAgentAdapter(agent=_flaky_agent(calls), compaction_model=_dying_summarizer())
+    ctx = _ctx(_history(20))
+
+    with pytest.raises(ContextWindowExceededError) as raised:
+        async for _ in adapter.stream(ctx):
+            pass
+
+    assert "could not be summarized" in str(raised.value)
+    assert "shorter message" not in str(raised.value)
+    assert calls["runs"] == 1  # no doomed retry: the history is exactly as long as it was
+
+
+async def test_the_two_model_agnostic_adapters_give_the_same_advice_when_compaction_is_unavailable():
+    """Sibling to `test_the_model_agnostic_adapters_agree_on_what_an_overflow_is` in the ragbits
+    suite. Same failure, same user, so it must not matter which SDK the app runs on — and a shared
+    comment is what already failed to hold the overflow markers together."""
+    from rb2.adapters.pydantic.adapter import _COMPACTION_UNAVAILABLE as pydantic_message
+    from rb2.adapters.ragbits.adapter import _COMPACTION_UNAVAILABLE as ragbits_message
+
+    assert pydantic_message == ragbits_message
+
+
+async def test_the_function_shape_leaves_memory_alone_when_it_cannot_shorten_it():
+    """Storing the same history back would leave every later turn failing identically, with the
+    rescue firing each time and nothing to show for it."""
+    from pydantic_ai import Agent
+    from rb2.adapters.pydantic.adapter import PydanticFunctionAdapter
+
+    async def fn(user_input, agui_history, agent_history, user_context, settings):
+        async def stream_fn(messages, info):
+            raise ModelHTTPError(status_code=400, model_name="m", body=CONTEXT_BODY)
+            yield  # pragma: no cover
+
+        agent = Agent(FunctionModel(stream_function=stream_fn))
+        async with agent.run_stream(user_input, message_history=agent_history) as result:
+            yield result
+
+    ctx = _ctx(_history(1))
+    with pytest.raises(ContextWindowExceededError, match="too large"):
+        async for _ in PydanticFunctionAdapter(fn=fn).stream(ctx):
+            pass
+
+    assert ctx.new_memory is None
+
+
+async def test_the_function_shape_also_reports_an_unavailable_summarizer_as_itself(monkeypatch):
+    """The second use of the same constant, and the shape with the most to lose by getting it wrong:
+    a consumer function cannot be re-run, so the rescue is memory-only — and when the summarizer dies
+    there is no shortened memory either. Saying so accurately is all this turn can still get right.
+
+    `compact_history` is patched rather than driven through a failing model: this adapter resolves
+    its summarizer to a model *name* off the stored history, so there is no object to inject — and
+    what is under test is the adapter's handling of the failure, not the summarizer's own.
+    """
+    from pydantic_ai import Agent
+    from rb2.adapters.pydantic import adapter as adapter_module
+    from rb2.adapters.pydantic.adapter import PydanticFunctionAdapter
+
+    async def _dies(history, model):
+        raise CompactionFailed([])
+
+    monkeypatch.setattr(adapter_module, "compact_history", _dies)
+
+    async def fn(user_input, agui_history, agent_history, user_context, settings):
+        async def stream_fn(messages, info):
+            raise ModelHTTPError(status_code=400, model_name="m", body=CONTEXT_BODY)
+            yield  # pragma: no cover
+
+        agent = Agent(FunctionModel(stream_function=stream_fn))
+        async with agent.run_stream(user_input, message_history=agent_history) as result:
+            yield result
+
+    ctx = _ctx(_history(20))  # carries a ModelResponse, so a rescue model resolves and the rescue runs
+
+    with pytest.raises(ContextWindowExceededError) as raised:
+        async for _ in PydanticFunctionAdapter(fn=fn).stream(ctx):
+            pass
+
+    assert "could not be summarized" in str(raised.value)
+    assert "shorter message" not in str(raised.value)
+    assert ctx.new_memory is None  # nothing was compacted, so nothing may be persisted as if it was
 
 
 async def test_mid_reply_rejection_compacts_memory_and_fails_readably():

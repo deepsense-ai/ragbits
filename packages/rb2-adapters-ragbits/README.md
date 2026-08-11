@@ -1,0 +1,223 @@
+# rb2-adapters-ragbits
+
+Runs **ragbits v1** applications on the ragbits (ragbits v2) serving layer.
+
+Installed as its own distribution so core never imports ragbits; `rb2.serve.registration`
+resolves this module through the `rb2.adapters` entry point for `framework="ragbits"`.
+
+## Agent level
+
+Reuse a v1 `ragbits.agents.Agent` verbatim — its tools, prompt, LLM config and MCP servers — and
+serve it from a ragbits app:
+
+```python
+import rb2
+from ragbits.agents import Agent
+from ragbits.core.llms import LiteLLM
+from rb2.adapters.ragbits import prepare_agent, run_context
+
+app = rb2.create_app()
+
+
+@app.agent(name="assistant", framework="ragbits")
+async def assistant(user_input, agui_history, agent_history, user_context, settings):
+    agent = prepare_agent(Agent(llm=LiteLLM("gpt-4o-mini"), prompt=SYSTEM_PROMPT, tools=[...]), agent_history)
+    handle = agent.run_streaming(user_input, context=run_context())
+    async for item in handle:
+        yield item
+    yield handle  # terminate with the handle: that is where memory and usage come from
+
+
+app.run()
+```
+
+Three rules the adapter cannot enforce for you:
+
+- **Build the agent inside the function.** A v1 `Agent` writes the finished history back onto
+  itself and mutates a `Prompt`-instance prompt in place, so one shared instance serving concurrent
+  conversations leaks one user's history into another's.
+- **Terminate by yielding the `AgentResultStreaming` handle.** v1 has no result-bearing terminal
+  event; without the handle the turn's memory and usage are lost (the adapter logs loudly when it
+  happens).
+- **Pass `run_context()`.** v1 reads tool approvals off the run context, so a function that builds
+  its own bare `AgentRunContext` — or passes none — asks the same confirmation on every turn.
+
+`prepare_agent(agent, agent_history)` does the rest: it injects the turn's stored history and sets
+`keep_history=True`, which is what threads history into a `Prompt`-class prompt (a `str`-prompt agent
+remembers either way).
+
+### Structured `Prompt` classes
+
+A `Prompt` class takes a pydantic input model, and `Prompt.__init__` rejects **any** string — so the
+message text alone cannot drive that shape. In an agent function you build the input yourself:
+
+```python
+handle = agent.run_streaming(MyInput(question=user_input), context=run_context())
+```
+
+For the class adapter, pass an `input_factory`:
+
+```python
+RagbitsAgentAdapter(
+    agent_factory=lambda: Agent(llm=llm, prompt=MyPrompt),
+    input_factory=lambda text: MyInput(question=text),
+)
+```
+
+Without one the adapter refuses the turn up front, naming both fixes, rather than letting v1's
+`ValueError: Input data must be of pydantic model type` surface mid-run.
+
+### What the adapter stores
+
+Stored memory is **conversation only** — never the agent's system prompt. The agent rebuilds its
+instructions from its own config every turn, and v1 *prepends* a `Prompt` class's system message to
+whatever history it is handed, so a stored copy would compound: two on the next turn, three on the
+one after. (v1's own client has the same rule for the same reason.) Editing your prompt between
+deploys is therefore invisible to stored conversations.
+
+For the bring-your-own-object shape, construct `RagbitsAgentAdapter(agent_factory=...)` — a factory
+returning a **new** agent per call — and pass it to `app.fastapi(adapters=...)`.
+
+## Application level
+
+Mount a whole unmodified v1 `ChatInterface` subclass:
+
+```python
+import rb2
+from rb2.adapters.ragbits import serve_chat_interface
+
+from my_v1_app import MyChat
+
+app = rb2.create_app()
+serve_chat_interface(app, MyChat)
+app.run()
+```
+
+Its `chat()` response stream is translated to the AG-UI vocabulary the ragbits frontend already
+renders (references, images, followups, usage, live updates, plan items), its declarative UI config
+is mirrored onto the ragbits app, and `ChatContext.state` round-trips between turns through the
+`ragbits_chat` serve extension. Needs `ragbits-chat` installed:
+
+```
+uv pip install ragbits-chat
+```
+
+## Mounting the rest of a v1 app
+
+A real v1 deployment is not only a `ChatInterface` — it subclasses `RagbitsAPI` and registers its
+own endpoints (saved questions, scheduled tasks, a tools catalog) as decorators on `self.app`.
+`serve_chat_interface` mounts the chat; `v1_routes` lifts those endpoints off the v1 server and onto
+the ragbits app, so they keep serving instead of 404ing:
+
+```python
+api = MyV1App(chat_interface=MyChat)  # the v1 application, constructed as usual
+app = rb2.create_app()
+serve_chat_interface(app, api.chat_interface)
+app.use_router(v1_routes(api))  # its own routes; v1's server is left behind
+```
+
+v1's **own** server endpoints never come across — `/api/chat`, `/api/config`, `/api/feedback`,
+`/api/upload`, `/api/user`, `/api/theme`, `/api/auth/*` and the `/{full_path:path}` catch-all. ragbits
+serves all of those itself, and the catch-all would swallow the UI.
+
+**Collisions refuse the boot.** ragbits already owns `/api/conversations*`, `/api/feedback`,
+`/api/bug-reports` and more, and a v1 app that implemented its own versions will hit them. Rather
+than let FastAPI's registration order silently kill one of the two, `app.fastapi()` raises and names
+every colliding `METHOD /path`. Move them (`app.use_router(router, prefix="/app")`) or drop them
+(`v1_routes(api, exclude={"/api/conversations"})`).
+
+**Identity is not translated.** A carried route keeps the dependencies it was written with, so one
+that resolves a user from v1's auth backend still does exactly that — ragbits will not substitute its
+own principal for one the route never asked for. A route that wants ragbits's identity should depend
+on `rb2.auth.dependency.get_principal` explicitly.
+
+A `Mount` (static files, e.g. a `/mkdocs` directory) cannot ride an `APIRouter`; those are skipped
+with a log line and attach to `app.fastapi()` directly.
+
+## Tool confirmation
+
+A tool guarded by v1's `create_confirmation_hook` pauses the run. That pause becomes an AG-UI
+**RUN_FINISHED interrupt** (`reason="tool_call"`), the chat UI renders an approve/deny card, and the
+answer comes back as a `resume` entry the adapter feeds into `AgentRunContext.tool_confirmations`
+(`ChatContext.tool_confirmations` on the application path).
+
+An interrupted turn deliberately **stores no memory**: v1 appends a "⏳ Awaiting user confirmation"
+tool result, and persisting that would tell the resume run the tool had already answered, so it
+would never re-issue the call. v1's confirmation id is a hash of hook + tool + arguments, so the
+re-run reproduces it and finds the approval. The corollary: if the model picks *different* arguments
+on the re-run, the id changes and the user is asked again.
+
+One upstream gap rides along: a confirmation turn bills one model call fewer than it made, because
+v1 drops the text-only summary call's usage before it reaches any consumer (@nb/task/0072). The
+adapter reports what v1 hands it rather than estimating the difference.
+
+## Uploads
+
+An uploaded file arrives on the run as native AG-UI multimodal content. `run_streaming(input)` takes
+a `str` and nothing else, so an attachment cannot ride the turn's input the way it does on Claude
+and OpenAI — it is appended to the agent's history as its own user message, immediately before the
+text. Two consecutive user messages: "here are the files", then "here's my question".
+
+On the application path the same files are also handed to the interface's `upload_handler`, which is
+v1's own ingestion contract.
+
+## Context-window rescue
+
+When a conversation outgrows the model, the class adapter folds the old history into a summary and
+retries the run once (@nb/adr/0015). The function and ChatInterface adapters cannot retry — a
+consumer's side effects already happened — so their rescue is memory-only: the *stored* history is
+shortened so the user's next message fits, and this turn fails readably. Set
+`RagbitsFunctionAdapter.compaction_llm` to summarize rather than trim.
+
+## Feedback and history persistence
+
+A mounted `ChatInterface`'s `save_feedback` is notified whenever a rating lands — rb2-feedback
+stays the store of record, the v1 app keeps receiving what it did on v1.
+
+`feedback_config` is mirrored **only if the interface actually set one.** The two defaults point
+opposite ways — v1 starts with both thumbs off, rb2-feedback with both on — so mirroring silence
+would strip the ratings UI from every v1 app that simply never mentioned feedback. An interface that
+sets `feedback_config` gets its exact config, disabled thumbs included; one that leaves it alone
+keeps ragbits's defaults.
+
+A `history_persistence` strategy is treated as an **export**, not a second source of truth:
+`serve_chat_interface` takes it off the interface (so v1's own pre-commit call cannot fire) and the
+`ragbits_chat` extension runs `save_interaction` *after* the turn commits. It therefore only ever
+describes turns ragbits actually stored — stronger than what v1 itself guarantees.
+
+## What is not supported
+
+Every one of v1's 15 `ChatResponse` types is accounted for — 13 map to native events, 2 are
+deliberately dropped, and an app's **own** `ResponseContent` subclass becomes a `ragbits.<type>`
+CUSTOM event rather than vanishing. The gaps are all in the app shell around the stream.
+
+**Dropped because ragbits owns the concept:**
+
+- **`MessageIdResponse` / `ConversationIdResponse`** — ragbits mints and owns both ids, and echoing
+  v1's would put two conflicting ids on the wire for the same thing.
+- **`generate_conversation_summary`** never fires: the adapter always supplies a `conversation_id`,
+  and v1 only titles conversations it believes are new. ragbits titles them itself.
+- **`show_usage` and `conversation_history`** — ragbits decides both.
+
+**No v2 destination yet:**
+
+- **`user_settings.form`** — the client's settings *values* reach `ChatContext` (so an app that
+  reads them works), but the declarative form is never published to the UI (@nb/task/0073).
+- **`ui_customization.header.subtitle` / `.logo` / `.meta`** — only `header.title` is mirrored;
+  ragbits's `UIConfig` has nowhere to put the rest (@nb/task/0076).
+- **A v1 app's own HTTP routes** (`RagbitsAPI` extras, `/api/theme`) — mounting them is
+  @nb/task/0075.
+
+**Constraints inherited from v1:**
+
+- **Audio and video uploads** are dropped with a warning: v1's OpenAI-shaped content parts have no
+  representation for them. Images and documents ride `image_url`.
+- **Structured output (`PromptOutputT`) is not parsed on the streaming path** — v1's own
+  `run_streaming` casts the accumulated text without parsing it (only `run()` parses), and AG-UI is
+  streaming-only. A structured-output prompt streams raw text.
+- **A `Prompt` *instance* prompt carries no memory across turns** — v1 builds that turn's messages
+  from the instance alone and ignores the history it is handed. The adapter warns rather than let
+  the conversation silently forget; pass the `Prompt` class instead.
+- **An `MCPServerStdio` respawns per turn.** A v1 `Agent` is not turn-safe, so the class adapter
+  builds a fresh one each turn and its MCP servers come with it. Correct, not cheap — build the
+  agent in an agent function if you need a longer-lived server.

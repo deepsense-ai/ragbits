@@ -15,12 +15,22 @@ dependencies = [
     "rb2-adapters-pydantic",
     "rb2-adapters-claude",
     "rb2-adapters-openai",
+    "rb2-adapters-ragbits",
     "rb2-otel",
     "rb2-feedback",
     "rb2-settings",
     "rb2-bugreports",
     "rb2-analytics",
 ]
+
+[tool.uv]
+# `griffe` (pinned by ragbits) and `griffelib` (pulled by pydantic-ai-slim / openai-agents) both
+# install the same `griffe` import package — whichever installs last silently wins, and griffelib
+# winning breaks `import ragbits.agents` (no `ExportedName` in 2.x). Exactly one distribution may
+# own the module, so griffelib is resolved out entirely (the impossible marker removes it from the
+# graph); every consumer imports `griffe` by name and runs against griffe 1.x, which the full test
+# suite exercises for all three SDKs.
+override-dependencies = ["griffelib ; sys_platform == 'never'"]
 
 [tool.uv.workspace]
 members = ["packages/*", "crates/rb2-db"]
@@ -34,6 +44,7 @@ rb2-connections = { workspace = true }
 rb2-adapters-pydantic = { workspace = true }
 rb2-adapters-claude = { workspace = true }
 rb2-adapters-openai = { workspace = true }
+rb2-adapters-ragbits = { workspace = true }
 rb2-otel = { workspace = true }
 rb2-feedback = { workspace = true }
 rb2-settings = { workspace = true }
@@ -50,6 +61,7 @@ dev = [
     "ty>=0.0.1a6",
     "httpx>=0.27",  # FastAPI TestClient
     "respx>=0.21",  # tests/test_serve_auth.py — mocks Google's token/userinfo endpoints
+    "ragbits-chat>=1.6",  # tests/test_serve_ragbits_chat_adapter.py — the application-level v1 path
     "ddgs>=9",  # examples/{pydantic,openai}_travel/agent.py (web_search tool)
 ]
 
