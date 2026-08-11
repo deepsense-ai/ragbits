@@ -1118,7 +1118,12 @@ def build_fastapi_app(
         # a shallow copy would mutate the module-level template for every later request.
         payload = copy.deepcopy(_CONFIG_RESPONSE)
         payload["authentication"] = {
-            "enabled": resolved_auth_config is not None,
+            # `auth_disabled()` makes this false even with Google fully configured, because that is
+            # what the flag means to a client: the frontend gates its whole sign-in screen on this
+            # (`ChatWidget`'s `authEnabled`), so reporting "auth is on" under the escape hatch left
+            # the UI demanding a login while `get_principal` was already handing every request the
+            # dev principal — an app you could not use and could not sign into.
+            "enabled": resolved_auth_config is not None and not auth_disabled(),
             "auth_types": ["oauth2"] if resolved_auth_config is not None else [],
             "oauth2_providers": [resolved_auth_config.provider.name] if resolved_auth_config is not None else [],
         }

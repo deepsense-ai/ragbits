@@ -286,3 +286,46 @@ pub fn sniff_framework(path: &Path) -> Option<String> {
     }
     None
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record_on_port(port: u16, domain: Option<String>) -> AgentRecord {
+        AgentRecord {
+            path: PathBuf::from("/tmp/x"),
+            framework: "pydantic_ai".into(),
+            command: vec!["true".into()],
+            port,
+            socket: None,
+            autostart: true,
+            env_file: None,
+            domain,
+        }
+    }
+
+    /// The supervisor exports this (trailing slash trimmed) as each agent's `BASE_URL`, and an agent
+    /// builds its OAuth2 redirect_uri and scopes its session cookie from it. A trailing slash would
+    /// make the redirect `//api/auth/callback/google` — a different string to the provider than the
+    /// one registered, i.e. `redirect_uri_mismatch`.
+    #[test]
+    fn chat_url_is_the_proxied_agent_prefix() {
+        let record = record_on_port(8102, None);
+
+        assert_eq!(
+            chat_url("trip-concierge", &record, 8000),
+            "http://127.0.0.1:8000/trip-concierge/"
+        );
+        assert_eq!(
+            chat_url("trip-concierge", &record, 8000).trim_end_matches('/'),
+            "http://127.0.0.1:8000/trip-concierge"
+        );
+    }
+
+    #[test]
+    fn a_domain_backed_agent_keeps_its_own_origin() {
+        let record = record_on_port(8102, Some("chat.example.com".into()));
+
+        assert_eq!(chat_url("x", &record, 8000).trim_end_matches('/'), "http://chat.example.com");
+    }
+}

@@ -54,11 +54,15 @@ pub enum AgentState {
 pub struct Supervisor {
     children: Mutex<HashMap<String, Child>>,
     client: crate::proxy::HttpClient,
+    /// The launcher's port, needed to tell each agent the URL it is reached at: an agent is served
+    /// through this proxy under `/{name}/`, never on its own port, so it cannot work that out for
+    /// itself. See the `BASE_URL` export in [`Supervisor::start`].
+    server_port: u16,
 }
 
 impl Supervisor {
-    pub fn new(client: crate::proxy::HttpClient) -> Arc<Self> {
-        Arc::new(Self { children: Mutex::new(HashMap::new()), client })
+    pub fn new(client: crate::proxy::HttpClient, server_port: u16) -> Arc<Self> {
+        Arc::new(Self { children: Mutex::new(HashMap::new()), client, server_port })
     }
 
     /// Spawn one agent (idempotent: a live child keeps running).
@@ -95,6 +99,23 @@ impl Supervisor {
             .env(brand::ENV_AGENT_PORT, record.port.to_string())
             // The serve layer's own default port env, so existing servers need no code change.
             .env("AGUI_PORT", record.port.to_string())
+            // The URL this agent is actually reached at — the same one the dashboard links to.
+            //
+            // An agent builds its OAuth2 redirect_uri from BASE_URL (login, and each connection's
+            // consent popup) and scopes its session cookie to BASE_URL's path. Without this it fell
+            // back to the repo's shared `.env`, where one BASE_URL is pinned to one port, so every
+            // agent sent the provider the SAME callback URL: the browser came back to whichever
+            // agent owns that port, which looked up the CSRF state in its own database, found
+            // nothing, and said "Invalid or expired OAuth2 state". Exactly one agent worked — the
+            // one that port belonged to.
+            //
+            // Each agent therefore has its own callback URL, registered per agent with the
+            // provider. Set before the env-file merge below (like the state dir and frontend dist)
+            // so a project can still override it — a deployment behind a real domain does.
+            .env(
+                "BASE_URL",
+                crate::config::chat_url(name, record, self.server_port).trim_end_matches('/'),
+            )
             .stdout(Stdio::from(log.try_clone()?))
             .stderr(Stdio::from(log))
             .stdin(Stdio::null())

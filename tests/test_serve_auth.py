@@ -542,3 +542,132 @@ async def test_ggg_failure_degrades_to_empty_groups(outcome):
                 "user@acme.example", client=client, ggg_url="https://ggg.internal", ggg_token=None
             )
     assert groups == []
+
+
+# --- an app that serves its own frontend -----------------------------------------------------------
+#
+# The default allowlist names the Vite dev origins, which is right when the frontend runs separately
+# (`mise run examples:*` puts it on :5173). An app serving its own UI — every agent behind the
+# launcher, at `…/{agent}/` — had its `return_to` silently dropped and landed the user on `/` after a
+# SUCCESSFUL login. Under the launcher `/` is the dashboard, so a working sign-in looked broken.
+
+
+def test_a_server_may_always_return_to_itself(monkeypatch):
+    monkeypatch.setenv("BASE_URL", "http://127.0.0.1:8000/travel")
+    monkeypatch.delenv("AGUI_ALLOWED_ORIGINS", raising=False)
+
+    # its own origin, whatever path — no allowlist entry needed
+    assert validate_return_to("http://127.0.0.1:8000/travel/") == "http://127.0.0.1:8000/travel/"
+    assert validate_return_to("http://127.0.0.1:8000/") == "http://127.0.0.1:8000/"
+
+
+def test_a_foreign_origin_is_still_refused(monkeypatch):
+    """The open-redirect guard is the point of this function — relaxing it for *itself* must not
+    relax it for anyone else."""
+    monkeypatch.setenv("BASE_URL", "http://127.0.0.1:8000/travel")
+    monkeypatch.setenv("AGUI_ALLOWED_ORIGINS", "http://localhost:5173")
+
+    assert validate_return_to("https://evil.example/steal") is None
+    # a lookalike host is a different origin, not a near-miss
+    assert validate_return_to("http://127.0.0.1:9999/travel/") is None
+    assert validate_return_to("http://localhost:8000/travel/") is None
+    # the configured allowlist still works
+    assert validate_return_to("http://localhost:5173/") == "http://localhost:5173/"
+
+
+def test_the_session_cookie_is_scoped_to_the_path_the_server_is_served_under(monkeypatch):
+    """Agents proxied onto one origin must not share one `session_id` slot — signing into the second
+    would overwrite the first's cookie and appear to sign you out of an agent you never left."""
+    from rb2.auth.config import cookie_path
+
+    monkeypatch.setenv("BASE_URL", "http://127.0.0.1:8000/trip-concierge")
+    assert cookie_path() == "/trip-concierge"
+    monkeypatch.setenv("BASE_URL", "http://127.0.0.1:8000/trip-concierge/")
+    assert cookie_path() == "/trip-concierge"
+
+
+def test_a_standalone_server_keeps_the_root_cookie_path(monkeypatch):
+    """No prefix, no change — or every existing deployment drops its users' sessions on upgrade."""
+    from rb2.auth.config import cookie_path
+
+    for base in ("http://localhost:8100", "http://localhost:8100/", "https://chat.example.com"):
+        monkeypatch.setenv("BASE_URL", base)
+        assert cookie_path() == "/", base
+
+
+def test_logout_clears_the_legacy_root_cookie_alongside_the_scoped_one(monkeypatch, tenant, db_conn):
+    """Sessions issued before path scoping were set at `/`; a scoped-only delete would leave that
+    legacy cookie behind to shadow the next sign-in. Logout must expire the cookie at both paths —
+    and at exactly one path when the server owns its origin, where the two would be the same."""
+    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
+    monkeypatch.setenv("BASE_URL", "http://127.0.0.1:8000/trip-concierge")
+    app = build_fastapi_app(adapters={}, db=db_conn)
+    with TestClient(app) as client:
+        response = client.post("/api/auth/logout")
+        assert response.status_code == 200
+        cookies = response.headers.get_list("set-cookie")
+        assert sorted(c.split("Path=")[1].split(";")[0] for c in cookies if "session_id=" in c) == [
+            "/",
+            "/trip-concierge",
+        ]
+
+    monkeypatch.setenv("BASE_URL", "http://localhost:8100")
+    with TestClient(app) as client:
+        response = client.post("/api/auth/logout")
+        assert response.status_code == 200
+        cookies = [c for c in response.headers.get_list("set-cookie") if "session_id=" in c]
+        assert len(cookies) == 1 and "Path=/;" in cookies[0] + ";"
+
+
+# --- RAGBITS_AUTH_DISABLED must actually disable auth -------------------------------------------------
+#
+# The flag made `get_principal` hand every request a dev principal, so the API was open — but the UI
+# stayed locked behind a sign-in screen it could never get past. TWO independent gates read auth
+# state and neither consulted the flag: `ChatWidget` renders `SignInGate` when `/api/config` reports
+# `authentication.enabled`, and `SignInGate` shows its login screen whenever `/api/auth/user` 401s.
+# With Google configured, both said "sign in" while the server had already stopped asking
+# .
+
+
+@pytest.fixture
+def disabled_auth_client(monkeypatch, tenant, db_conn):
+    """Auth *configured* (real Google credentials present) but disabled by the flag — the exact
+    combination that broke: with no credentials at all the UI never gated in the first place."""
+    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
+    monkeypatch.setenv("RAGBITS_USER_ID", "dev")
+    monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "test-client-id")
+    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "test-client-secret")
+    monkeypatch.setenv("BASE_URL", "http://localhost:8100")
+    app = build_fastapi_app(adapters={}, db=db_conn)
+    with TestClient(app) as client:
+        yield client
+
+
+def test_the_config_reports_auth_off_so_the_ui_does_not_gate(disabled_auth_client):
+    """`ChatWidget`'s `authEnabled` comes straight from here; true meant a sign-in screen."""
+    payload = disabled_auth_client.get("/api/config").json()
+
+    assert payload["authentication"]["enabled"] is False
+
+
+def test_the_current_user_is_the_dev_principal_rather_than_a_401(disabled_auth_client):
+    """`SignInGate` gates on this call, so a 401 here is a login screen no login can dismiss."""
+    response = disabled_auth_client.get("/api/auth/user")
+
+    assert response.status_code == 200
+    assert response.json()["user_id"] == "dev"
+
+
+def test_auth_still_reports_on_when_the_flag_is_absent(app_client, monkeypatch, db_conn, tenant):
+    """The flag is the only thing that turns this off — a configured server must still gate."""
+    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "test-client-id")
+    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "test-client-secret")
+    monkeypatch.setenv("BASE_URL", "http://localhost:8100")
+    monkeypatch.delenv("RAGBITS_AUTH_DISABLED", raising=False)
+    app = build_fastapi_app(adapters={}, db=db_conn)
+
+    with TestClient(app) as client:
+        assert client.get("/api/config").json()["authentication"]["enabled"] is True
+        assert client.get("/api/auth/user").status_code == 401

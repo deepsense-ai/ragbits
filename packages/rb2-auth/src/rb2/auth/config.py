@@ -100,6 +100,23 @@ def base_url() -> str:
     return os.getenv("BASE_URL", f"http://{host}:{port}")
 
 
+def cookie_path() -> str:
+    """The path the session cookie is scoped to — ``base_url()``'s own path, else ``"/"``.
+
+    A cookie with no path defaults to ``/``, which is right for a server that owns its origin and
+    wrong for one served under a prefix. The launcher proxies every agent onto one origin
+    (``…:8000/{agent}/``), so a ``session_id`` at ``/`` is one slot shared by all of them: signing
+    into a second agent overwrites the first's cookie, and the first then reads a session id its own
+    store never issued — you appear randomly signed out of an agent you never left.
+
+    Read off ``base_url()`` so nothing new has to be configured: the launcher already tells each
+    agent the URL it is served at. A standalone server's ``BASE_URL`` has no path and gets ``"/"``,
+    exactly as before.
+    """
+    load_env()
+    return urlparse(base_url()).path.rstrip("/") or "/"
+
+
 def cookies_secure() -> bool:
     """Whether the session cookie should carry the ``Secure`` flag — derived from ``base_url()``'s
     scheme rather than hardcoded, since a browser silently never sends a ``Secure`` cookie back to a
@@ -145,13 +162,30 @@ def allowed_origins() -> list[str]:
     return [origin.strip() for origin in raw.split(",") if origin.strip()]
 
 
+def _own_origin() -> str:
+    """This server's own origin, from :func:`base_url` — scheme and host only, no path."""
+    parsed = urlparse(base_url())
+    return f"{parsed.scheme}://{parsed.netloc}" if parsed.scheme and parsed.netloc else ""
+
+
 def validate_return_to(return_to: str | None) -> str | None:
     """Vet a client-supplied post-login redirect target before it's stored alongside the OAuth2
     CSRF state. ``None`` in (no target requested) -> ``None`` out. A same-origin-relative path
-    (``/...``, not a protocol-relative ``//...``) is always fine. An absolute URL is only fine if
-    its origin is in :func:`allowed_origins`. Anything else -> ``None`` (silently ignored, the
-    callback falls back to ``/``) — this is the open-redirect guard: never trust a redirect target
-    the caller supplied without checking it against an allowlist.
+    (``/...``, not a protocol-relative ``//...``) is always fine. An absolute URL is fine if its
+    origin is this server's own, or is in :func:`allowed_origins`. Anything else -> ``None``
+    (silently ignored, the callback falls back to ``/``) — this is the open-redirect guard: never
+    trust a redirect target the caller supplied without checking it against an allowlist.
+
+    **A server may always return to itself.** Sending a user back to a page on the very origin that
+    just authenticated them cannot be an open redirect, so it needs no allowlist entry — and
+    requiring one broke the case where the app serves its own UI. The default allowlist names the
+    Vite dev origins (``:5173``/``:5175``), which is right when the frontend runs separately, but an
+    app serving its own frontend — every agent behind the launcher, at ``…/{agent}/`` — had its
+    ``return_to`` silently dropped and landed the user on ``/`` after a *successful* login. Under the
+    launcher ``/`` is the dashboard, so a working sign-in looked like a failed one.
+
+    Only this rule is relaxed, not :func:`allowed_origins` itself: that same list gates CORS, and
+    widening it would loosen more than the redirect this needs to fix.
     """
     if not return_to:
         return None
@@ -161,4 +195,5 @@ def validate_return_to(return_to: str | None) -> str | None:
     if not parsed.scheme or not parsed.netloc:
         return None
     origin = f"{parsed.scheme}://{parsed.netloc}"
-    return return_to if origin in allowed_origins() else None
+    own = _own_origin()
+    return return_to if (own and origin == own) or origin in allowed_origins() else None

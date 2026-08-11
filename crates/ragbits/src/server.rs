@@ -33,8 +33,8 @@ pub struct AppState {
 /// runs.
 pub async fn up(config: Config) -> Result<()> {
     let client = proxy::http_client();
-    let supervisor = Supervisor::new(client.clone());
     let server_port = config.server.port;
+    let supervisor = Supervisor::new(client.clone(), server_port);
     let autostart: Vec<(String, crate::config::AgentRecord)> = config
         .agents
         .iter()

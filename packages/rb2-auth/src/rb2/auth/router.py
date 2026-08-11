@@ -23,9 +23,17 @@ from fastapi.responses import RedirectResponse
 from pydantic import BaseModel
 
 from .backends import AuthConfig
-from .config import cookies_secure, embed_signing_secret, validate_return_to
+from .config import (
+    auth_disabled,
+    cookie_path,
+    cookies_secure,
+    default_tenant,
+    default_user,
+    embed_signing_secret,
+    validate_return_to,
+)
 from .embed_tokens import mint_embed_token
-from .types import User
+from .types import Principal, User
 
 logger = logging.getLogger(__name__)
 
@@ -131,6 +139,9 @@ async def callback_google(
         secure=cookies_secure(),
         samesite="lax",
         max_age=COOKIE_MAX_AGE,
+        # Scoped to this server's own path so agents proxied onto one origin by the launcher do
+        # not overwrite each other's session (see `cookie_path`).
+        path=cookie_path(),
     )
     return redirect
 
@@ -141,12 +152,34 @@ async def logout(request: Request, response: Response, session_id: SessionIdCook
         auth_config = _auth_config(request)
         backend = auth_config.backend(request.app.state.db)
         await backend.revoke_session(session_id)
-    response.delete_cookie(SESSION_COOKIE)
+    # Same path as it was set with, or the browser keeps a cookie it cannot match. Sessions issued
+    # before path scoping were set at `/`; behind the launcher such a legacy root cookie would
+    # survive a scoped delete and shadow the next sign-in until it expired, so delete at both
+    # paths. Deleting is only ever an expiry `Set-Cookie` — clearing `/` cannot touch another
+    # agent's scoped cookie, so this stays safe on a shared origin.
+    scoped = cookie_path()
+    response.delete_cookie(SESSION_COOKIE, path=scoped)
+    if scoped != "/":
+        response.delete_cookie(SESSION_COOKIE, path="/")
     return {"success": True}
 
 
 @router.get("/user", response_model=UserResponse)
 async def get_current_user(request: Request, session_id: SessionIdCookie = None) -> UserResponse:
+    """Who the caller is — the one question the frontend asks before rendering anything.
+
+    Honours ``RAGBITS_AUTH_DISABLED`` for the same reason ``get_principal`` does, and this route is
+    where forgetting it actually hurt: ``SignInGate`` shows its sign-in screen whenever this 401s, so
+    under the escape hatch the API accepted every request as the dev principal while the UI refused
+    to show the app and offered a login that could not change the answer.
+
+    Answered before the cookie check, not after: under the flag there is no session to validate, and
+    a "not authenticated" 401 is exactly the answer the flag exists to prevent.
+    """
+    if auth_disabled():
+        dev = Principal(user_id=default_user(), tenant_key=default_tenant())
+        return UserResponse(user_id=dev.user_id, username=dev.user_id, email=None, full_name=None, groups=[])
+
     if not session_id:
         raise HTTPException(status_code=401, detail="Not authenticated")
 
