@@ -6,6 +6,7 @@
  */
 import { useCallback, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { Icon } from '@ragbits/agui-react'
 import { HistoryClient } from '@ragbits/agui'
 import type { ChatPlugin, ChatPluginUiContext } from '@ragbits/chat'
 import { BugReportModal, type BugReportDraft } from './BugReportModal'
@@ -72,9 +73,12 @@ function BugReportsUi({ ctx }: { ctx: ChatPluginUiContext }) {
                         onClick={open}
                         title="Report a problem"
                         aria-label="Report a problem"
-                        className="rounded-md border border-line bg-surface px-2.5 py-1 font-mono text-[11px] text-ink-muted hover:border-alert hover:text-alert focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                        className="agui-button"
+                        data-variant="light"
+                        data-tone="danger"
+                        data-icon-only
                     >
-                        report
+                        <Icon name="bug" />
                     </button>,
                     ctx.slots.headerActions
                 )}

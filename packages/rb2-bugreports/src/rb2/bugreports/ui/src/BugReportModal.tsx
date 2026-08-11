@@ -11,6 +11,7 @@
  * of behind the backdrop is a modal a keyboard user cannot finish.
  */
 import { useEffect, useId, useRef, useState } from 'react'
+import { Icon } from '@ragbits/agui-react'
 
 const KIND_LABELS: Record<string, string> = {
     bug: '🐞 Bug',
@@ -144,9 +145,12 @@ export function BugReportModal({
                         type="button"
                         onClick={onClose}
                         aria-label="Close"
-                        className="rounded-md px-1.5 py-1 text-sm leading-none text-ink-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                        className="agui-button"
+                        data-variant="light"
+                        data-size="sm"
+                        data-icon-only
                     >
-                        ✕
+                        <Icon name="x" />
                     </button>
                 </div>
 
@@ -220,7 +224,9 @@ export function BugReportModal({
                             <button
                                 type="button"
                                 onClick={onClose}
-                                className="rounded-md border border-line bg-surface px-3 py-1.5 text-xs font-medium text-ink-muted hover:border-ink-faint hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                                className="agui-button"
+                                data-variant="bordered"
+                                data-size="sm"
                             >
                                 Cancel
                             </button>
@@ -228,7 +234,9 @@ export function BugReportModal({
                                 type="button"
                                 onClick={submit}
                                 disabled={!description.trim() || submitting}
-                                className="rounded-md bg-ink px-3 py-1.5 text-xs font-medium text-paper hover:opacity-85 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                                className="agui-button"
+                                data-variant="solid"
+                                data-size="sm"
                             >
                                 {submitting ? 'Sending…' : 'Send report'}
                             </button>

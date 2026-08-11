@@ -9,6 +9,7 @@
     },
     "peerDependencies": {
         "@ragbits/agui": "*",
+        "@ragbits/agui-react": "*",
         "@ragbits/chat": "*",
         "react": "^19.1.0",
         "react-dom": "^19.1.0"
