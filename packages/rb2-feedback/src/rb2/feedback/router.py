@@ -9,7 +9,7 @@ from rb2.auth.config import auth_disabled
 from rb2.auth.dependency import get_principal
 from rb2.auth.types import Principal
 
-from . import FeedbackRequest
+from . import FeedbackRequest, notify_sinks
 from .store import FeedbackStore
 
 router = APIRouter()
@@ -35,6 +35,9 @@ async def api_feedback(body: FeedbackRequest, request: Request, principal: Princ
     )
     if not recorded:
         raise HTTPException(status_code=404, detail="unknown conversation")
+    # The rating is stored; anything downstream (a mounted v1 ChatInterface's save_feedback, an
+    # analytics pipeline) hears about it off the request path and best-effort — see `FeedbackSink`.
+    notify_sinks(request.app, body, principal)
     return {"status": "ok"}
 
 

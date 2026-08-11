@@ -19,13 +19,19 @@ so widening the set stays a code change.
 
 from __future__ import annotations
 
+import asyncio
+import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, Literal, get_args
+from typing import Any, Literal, Protocol, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from rb2.serve.extensions import Extension, TurnHooks
 
 from .store import SCHEMA, FeedbackStore, erase_conversation
+
+logger = logging.getLogger("serve")
 
 Rating = Literal["up", "down"]
 
@@ -95,7 +101,63 @@ class _FeedbackHooks(TurnHooks):
         return payload
 
 
-def _config() -> dict:
+class FeedbackSink(Protocol):
+    """Notified after a rating is stored. Not a store — an *outlet*.
+
+    The rating itself lives in this extension's table and nowhere else; a sink exists so a feature
+    that has its own downstream (a mounted ragbits v1 ``ChatInterface`` with a ``save_feedback``
+    implementation, an analytics pipeline) still hears about it. Called best-effort: a sink that
+    raises is logged, never propagated — the user's rating was recorded, and failing their request
+    afterwards would be a lie.
+    """
+
+    async def __call__(self, request: FeedbackRequest, principal: Any) -> None: ...
+
+
+#: Attribute the registrations are parked on. Not a module global: two apps in one process (tests,
+#: an embedding host) must not see each other's sinks.
+_REGISTRY_ATTR = "_ragbits_feedback_registrations"
+
+
+def register(app: Any, *, sink: FeedbackSink | None = None, config: dict | None = None) -> None:
+    """Attach a downstream sink and/or a config override to ``app``'s feedback feature.
+
+    Call before ``app.fastapi()``: the extension reads these in its ``configure`` hook, which the
+    application runs at build time. ``config`` is merged over the defaults below one level deep —
+    a nested mapping like ``{"like": {"enabled": False}}`` updates that entry's keys rather than
+    replacing the entry — so a caller can turn a thumb off or attach a form without restating the
+    rest. The merged result is served verbatim in the public, unauthenticated ``/api/config``
+    payload: never put secrets (tokens, keys, internal URLs) in ``config``.
+
+    This is the one seam another feature uses to reach feedback. It is deliberately
+    registration-time and order-independent — an extension must not depend on running before
+    another (``rb2.serve.extensions``).
+    """
+    registrations = getattr(app, _REGISTRY_ATTR, None)
+    if registrations is None:
+        registrations = {"sinks": [], "config": {}}
+        setattr(app, _REGISTRY_ATTR, registrations)
+    if sink is not None:
+        registrations["sinks"].append(sink)
+    if config:
+        registrations["config"] = _merge_over(registrations["config"], config)
+
+
+def _merge_over(base: dict, override: dict) -> dict:
+    """Merge ``override`` onto ``base``, one level deep.
+
+    Where both sides hold a dict, the entry's keys are updated instead of the entry being replaced
+    wholesale — so ``{"like": {"enabled": False}}`` keeps ``like.form``. One level only: the config
+    entries are flat by construction, and a recursive merge would promise more than the shape needs.
+    """
+    merged = dict(base)
+    for key, value in override.items():
+        current = merged.get(key)
+        merged[key] = {**current, **value} if isinstance(current, dict) and isinstance(value, dict) else value
+    return merged
+
+
+def _defaults() -> dict:
     return {
         "like": {"enabled": True, "form": None},
         "dislike": {"enabled": True, "form": None},
@@ -105,8 +167,58 @@ def _config() -> dict:
     }
 
 
+#: Fallback strong references for an app built outside the serve lifespan (nothing to hand them to).
+_orphan_tasks: set[asyncio.Task] = set()
+
+
+async def _run_sinks(sinks: list[FeedbackSink], request: FeedbackRequest, principal: Any) -> None:
+    for sink in sinks:
+        try:
+            await sink(request, principal)
+        except Exception:
+            logger.exception("feedback sink %r failed for message %s", sink, request.message_id)
+
+
+def notify_sinks(app: Any, request: FeedbackRequest, principal: Any) -> None:
+    """Fan a stored rating out to this app's sinks — off the request path.
+
+    A sink is someone else's downstream (a v1 ``save_feedback`` implementation, an analytics
+    pipeline) and can be arbitrarily slow. The rating is already stored by the time this is called,
+    so making the user wait on it would add latency to a thumbs-up for no benefit to them. Tracked
+    on ``app.state.background_tasks`` so shutdown gives it a bounded grace and the task is not
+    garbage-collected mid-flight — the same idiom the annotations extension uses.
+    """
+    sinks = list(getattr(app.state, "feedback_sinks", ()))
+    if not sinks:
+        return
+    # The app's set when there is one (shutdown then waits on it); a module-level fallback for an
+    # app built without the serve lifespan. Either way the reference is held — an unreferenced
+    # `create_task` can be garbage-collected mid-flight.
+    tracked = getattr(app.state, "background_tasks", None)
+    if tracked is None:
+        tracked = _orphan_tasks
+    task = asyncio.create_task(_run_sinks(sinks, request, principal))
+    tracked.add(task)
+    task.add_done_callback(tracked.discard)
+
+
 def extension() -> Extension:
     from .router import router
+
+    registrations: dict[str, Any] = {"sinks": [], "config": {}}
+
+    def _configure(app: Any) -> None:
+        registrations.update(getattr(app, _REGISTRY_ATTR, None) or {})
+
+    def _config() -> dict:
+        return _merge_over(_defaults(), registrations["config"])
+
+    @asynccontextmanager
+    async def _lifespan(fastapi_app: Any) -> AsyncIterator[None]:
+        # The router reaches sinks through app.state; publishing here (rather than at import) keeps
+        # them per-app, like every other piece of request-scoped server state.
+        fastapi_app.state.feedback_sinks = list(registrations["sinks"])
+        yield
 
     return Extension(
         id="feedback",
@@ -116,13 +228,18 @@ def extension() -> Extension:
         hooks=_FeedbackHooks(),
         ui_dir=Path(__file__).parent / "ui",
         config=_config,
+        configure=_configure,
+        lifespan=_lifespan,
     )
 
 
 __all__ = [
     "FeedbackCategory",
     "FeedbackRequest",
+    "FeedbackSink",
     "FeedbackStore",
     "Rating",
     "extension",
+    "notify_sinks",
+    "register",
 ]
