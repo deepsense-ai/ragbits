@@ -396,6 +396,32 @@ shared `turns`/`llm_calls` tables, so `python -m rb2.history report` covers serv
 | `POST /api/bug-reports` | file a bug report — `conversation_id` optional, rate-limited per user |
 | `GET /health` | liveness |
 
+#### Your own endpoints
+
+An app that needs a route of its own — a webhook, an export, an ops status page — mounts a plain
+FastAPI `APIRouter` alongside the table above (@nb/adr/0020):
+
+```python
+from fastapi import APIRouter, Depends
+from rb2.auth import Principal, get_principal
+
+router = APIRouter(prefix="/api/reports")
+
+
+@router.get("/mine")
+async def mine(principal: Principal = Depends(get_principal)) -> dict:
+    return {"tenant": principal.tenant_key}
+
+
+app.use_router(router)
+```
+
+Ragbits does not alter the router's dependencies. Depend on `get_principal` on every endpoint that
+requires the same identity resolution as the built-in routes, or put it in the `APIRouter`'s own
+router-level dependencies. Identity establishes *who* is calling; scoping queries to
+`principal.tenant_key` is still the application's responsibility. Routers mount after the built-ins,
+and a route one of them would shadow is refused at build time rather than silently never firing.
+
 Agent selection: a new conversation uses `forwardedProps.agent`, the `AGUI_AGENT` env default, or —
 when the app registered agents in code — the first registration; an existing conversation is pinned
 to the agent that started it (memory is not portable across SDKs).

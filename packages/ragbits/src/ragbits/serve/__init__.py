@@ -21,7 +21,7 @@ Applications build an app, register agents on it, configure the UI, and serve:
 
     app.set_welcome(title="Hi!", message="Ask me anything.")
     app.set_conversation_starters(["What can you do?"])
-    app.set_themes(["default", "ragbits", "ragbits-dark"])
+    app.set_themes(["deepsense", "deepsense-dark", "default"])
 
     app.run()
 

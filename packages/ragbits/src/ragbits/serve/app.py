@@ -37,16 +37,17 @@ import json
 import logging
 import re
 import time
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Iterator, Sequence
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
 from ag_ui.core import RunAgentInput, RunErrorEvent
 from ag_ui.encoder import EventEncoder
-from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
+from fastapi.routing import APIRoute
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ValidationError
 from rb2.auth import AUTH_SCHEMA, AuthConfig, GoogleOAuth2Provider, Principal
@@ -163,6 +164,108 @@ class _ActiveTurns:
         self._active.discard((tenant_id, conversation_id))
 
 
+def _route_key(path: str, method: str) -> tuple[str, str]:
+    """A route's identity for collision purposes: method + path with parameter *names* erased.
+
+    ``/api/conversations/{id}`` and ``/api/conversations/{conversation_id}`` are different strings
+    that match the same URL, and FastAPI resolves such a pair by registration order — the second is
+    simply dead. Comparing raw paths would wave that through, which is the exact failure this check
+    exists to prevent.
+    """
+    return method.upper(), re.sub(r"\{[^}]*\}", "{}", path)
+
+
+def _iter_api_routes(routes: Sequence[Any], prefix: str = "") -> Iterator[tuple[str, str]]:
+    """Walk (path, method) pairs out of a route list, descending into included routers.
+
+    ``include_router`` does not always flatten: FastAPI 0.140 keeps each inclusion as an
+    ``_IncludedRouter`` wrapper holding the original router, so a plain ``isinstance(route,
+    APIRoute)`` scan of ``app.routes`` sees only the routes declared with a decorator — it misses
+    auth, shares and *every* extension. Both shapes are handled so this does not quietly go blind
+    again on a version bump.
+
+    Deliberately limited to HTTP routes: WebSocket routes and sub-application mounts are invisible
+    here, so the collision guard does not cover them. Today that is exact — ragbits registers no
+    WebSocket routes, and its only mount (the SPA catch-all) is registered *after* the extra
+    routers, where nothing can shadow or be shadowed by it. If a mount ever moves ahead of
+    ``_attach_extra_routers`` (or a WebSocket route appears), extend this walk before relying on
+    the guard for it.
+    """
+    for route in routes:
+        if isinstance(route, APIRoute):
+            for method in route.methods or ():
+                yield f"{prefix}{route.path}", method
+            continue
+        inner = getattr(route, "original_router", None)
+        if inner is not None:
+            # The router's own prefix is already baked into its routes' paths; the include-time
+            # prefix is not, so it is carried down.
+            context_prefix = getattr(getattr(route, "include_context", None), "prefix", "") or ""
+            yield from _iter_api_routes(inner.routes, f"{prefix}{context_prefix}")
+
+
+def _registered_routes(app: FastAPI) -> set[tuple[str, str]]:
+    """Every (method, normalised path) the app already serves, included routers included."""
+    return {_route_key(path, method) for path, method in _iter_api_routes(app.routes)}
+
+
+def _attach_extra_routers(app: FastAPI, extra_routers: list[tuple[APIRouter, str]]) -> None:
+    """Include an application's own routers, refusing any path ragbits already serves.
+
+    Called after every ragbits route is registered and before the SPA catch-all, so the check sees
+    the whole server. Every conflict is reported at once: fixing them one boot at a time, when the
+    app owns twenty routes, is its own kind of unpleasant.
+    """
+    reserved = _registered_routes(app)
+    # Every extra route is checked against ragbits's routes AND against every extra route already
+    # seen. Checking only `reserved` left the guard blind to the collisions most likely to happen in
+    # an app's own code: two `use_router()` calls claiming one path, or a router that declares the
+    # same path twice. Those shadow each other exactly as a ragbits collision would — FastAPI matches
+    # in registration order — so the guard would have waved through the failure it exists to catch.
+    seen: dict[tuple[str, str], str] = {}
+    ragbits_conflicts: list[str] = []
+    app_conflicts: list[str] = []
+    for router, prefix in extra_routers:
+        label = f"{type(router).__name__}(prefix={prefix!r})" if prefix else type(router).__name__
+        for path, method in _iter_api_routes(router.routes, prefix):
+            key = _route_key(path, method)
+            if key in reserved:
+                ragbits_conflicts.append(f"{method.upper()} {path}")
+            elif (owner := seen.get(key)) is not None:
+                app_conflicts.append(f"{method.upper()} {path}  (also declared by {owner})")
+            else:
+                seen[key] = label
+
+    if ragbits_conflicts or app_conflicts:
+        sections = []
+        if ragbits_conflicts:
+            listed = "\n  ".join(sorted(set(ragbits_conflicts)))
+            sections.append(f"these application routes collide with endpoints ragbits already serves:\n  {listed}")
+        if app_conflicts:
+            listed = "\n  ".join(sorted(set(app_conflicts)))
+            sections.append(f"these application routes collide with each other:\n  {listed}")
+        raise ValueError(
+            "\n".join(sections) + "\n"
+            "FastAPI matches in registration order, so one of the two would silently never run. "
+            "Mount the router under a prefix (app.use_router(router, prefix='/app')) or drop the "
+            "colliding route."
+        )
+
+    for router, prefix in extra_routers:
+        app.include_router(router, prefix=prefix)
+
+
+class AdapterReportedError(Exception):
+    """A failure the adapter reported by *yielding* a terminal RUN_ERROR rather than raising.
+
+    Carries no new information to the client — its message is the one already on the wire. It
+    exists so the turn is classified as failed (status, ``on_turn_error`` hooks, no epilogue) on
+    the paths that report errors as events: the Pydantic SDK swallows run exceptions into a
+    RUN_ERROR, and the ragbits ChatInterface path maps v1's ``ErrorResponse`` onto one
+    (@nb/task/0077).
+    """
+
+
 def _run_error_event(exc: Exception) -> RunErrorEvent:
     """Classify an agent-run failure into a RUN_ERROR the frontend can act on.
 
@@ -170,9 +273,12 @@ def _run_error_event(exc: Exception) -> RunErrorEvent:
     typed rate-limit/timeout exception is recognised by its HTTP status or class name, whichever
     SDK raised it (OpenAI ``RateLimitError``/``APITimeoutError``, an Anthropic/Claude status error,
     etc.). Rate-limit/timeout carry a short user-facing "retry" message rather than the raw provider
-    string. Anything unrecognised keeps ``agent_error`` + the scrubbed ``error_summary``. NB: the
-    Pydantic path swallows its run exception into a RUN_ERROR *event* before it reaches this
-    ``except``, so those are not reclassified here (tracked as a follow-up)."""
+    string. Anything unrecognised keeps ``agent_error`` + the scrubbed ``error_summary``.
+
+    Adapters that report a failure by *yielding* a terminal RUN_ERROR (the Pydantic path, and the
+    ragbits ChatInterface path for a v1 ``ErrorResponse``) never reach this function — their event
+    is already on the wire. The stream loop classifies those into an ``AdapterReportedError`` so
+    the *turn* is still recorded as failed; it does not re-emit or re-word them."""
     if isinstance(exc, ContextWindowExceededError):
         # The adapter already wrote the message for the end user (and may have left compacted memory
         # in ctx.new_memory — persisted below even on error).
@@ -255,6 +361,7 @@ def build_fastapi_app(
     epilogue_budget_s: float = DEFAULT_EPILOGUE_BUDGET_S,
     frontend_dir: str | Path | None = None,
     extensions: dict[str, Extension] | None = None,
+    extra_routers: list[tuple[APIRouter, str]] | None = None,
 ) -> FastAPI:
     """FastAPI factory. ``adapters``/``db``/``auth_config`` are injectable for tests (``db``
     ``None`` opens the server's embedded database at startup — see
@@ -270,7 +377,9 @@ def build_fastapi_app(
     for journal-mode memory payloads (experimental, @nb/adr/0006) — ``None`` stores them as
     plain bytes. ``frontend_dir`` is a built frontend (a Vite ``dist/``) mounted as a
     same-origin single-page app behind every API route (``RagbitsApp.set_frontend``);
-    ``None`` serves the API surface only."""
+    ``None`` serves the API surface only. ``extra_routers`` is the application's own HTTP surface
+    (``RagbitsApp.use_router``) as ``(router, prefix)`` pairs — included after every ragbits route, so a
+    path ragbits already owns is refused rather than silently shadowed."""
 
     if erase_usage not in ERASE_USAGE_MODES:
         raise ValueError(f"erase_usage must be one of {ERASE_USAGE_MODES}, got {erase_usage!r}")
@@ -662,6 +771,20 @@ def build_fastapi_app(
                     turn_scopes.enter_context(hooks.turn_scope(ctx))
                 try:
                     async for event in agen:
+                        # An adapter may *yield* a terminal RUN_ERROR instead of raising: the
+                        # Pydantic SDK swallows its run exception into an event, and the ragbits
+                        # ChatInterface path turns a v1 ``ErrorResponse`` into one. Either way the
+                        # turn failed, and without noticing here it would record as `active` and
+                        # collect post-commit hooks and an epilogue for a reply that never landed
+                        # (@nb/task/0077). The adapter's own message is already on the wire, so
+                        # this only classifies — it does not emit a second error event.
+                        if isinstance(event, RunErrorEvent) and error is None:
+                            error = AdapterReportedError(event.message or "the agent run failed")
+                            for _ext_id, hooks in app.state.turn_hooks:
+                                try:
+                                    hooks.on_turn_error(ctx, error)
+                                except Exception:
+                                    logger.exception("turn-error hook failed (conversation=%s)", conversation_id)
                         buffered.append(event_to_wire(event))
                         await queue.put(encoder.encode(event))  # backpressure: a slow client paces the run
                 except asyncio.CancelledError:
@@ -671,16 +794,26 @@ def build_fastapi_app(
                     cancelled = True
                     relay_gone = True
                 except Exception as exc:  # surface as an AG-UI run error, then record the failed turn
-                    error = exc
-                    for _ext_id, hooks in app.state.turn_hooks:
-                        try:
-                            hooks.on_turn_error(ctx, exc)
-                        except Exception:
-                            logger.exception("turn-error hook failed (conversation=%s)", conversation_id)
-                    logger.exception("agent run failed (conversation=%s)", conversation_id)
-                    error_event = _run_error_event(exc)
-                    buffered.append(event_to_wire(error_event))
-                    await queue.put(encoder.encode(error_event))
+                    if error is not None:
+                        # The adapter already reported this turn's failure by yielding a terminal
+                        # RUN_ERROR (classified above): hooks fired then, and the client holds the
+                        # adapter's own message. Re-running the hooks would double-count the one
+                        # failure, and a second error event would contradict the terminal one — so
+                        # this raise (generator teardown noise, usually) is logged and nothing more.
+                        logger.exception(
+                            "agent generator raised after reporting a RUN_ERROR (conversation=%s)", conversation_id
+                        )
+                    else:
+                        error = exc
+                        for _ext_id, hooks in app.state.turn_hooks:
+                            try:
+                                hooks.on_turn_error(ctx, exc)
+                            except Exception:
+                                logger.exception("turn-error hook failed (conversation=%s)", conversation_id)
+                        logger.exception("agent run failed (conversation=%s)", conversation_id)
+                        error_event = _run_error_event(exc)
+                        buffered.append(event_to_wire(error_event))
+                        await queue.put(encoder.encode(error_event))
                 finally:
                     reset_turn_context(context_token)
                     # Close the adapter generator chain so each SDK's own cleanup runs now (kill the CLI
@@ -1153,6 +1286,11 @@ def build_fastapi_app(
     @app.get("/health")
     async def health() -> dict:
         return {"status": "ok"}
+
+    # The application's own surface, last of the routes and ahead of the SPA mount: every ragbits
+    # endpoint is registered by now, so the collision check below sees the complete server.
+    if extra_routers:
+        _attach_extra_routers(app, extra_routers)
 
     if frontend_dir is not None:
         # Mounted after every route above, so /agui, /api/*, /blobs/* and /health always win the

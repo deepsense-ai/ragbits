@@ -11,7 +11,7 @@ def test_create_app_defaults():
     payload = app.ui.to_payload()
     assert payload["welcome"] == {"title": None, "message": None}
     assert payload["conversation_starters"] == []
-    assert payload["themes"] == {"available": ["default", "ragbits", "ragbits-dark"], "default": "default"}
+    assert payload["themes"] == {"available": ["deepsense", "deepsense-dark", "default"], "default": "ragbits"}
 
 
 def test_setters_shape_the_config_payload():
@@ -212,7 +212,7 @@ def test_api_config_serves_the_ui_section(db_conn, tenant, monkeypatch):
         config = client.get("/api/config").json()
     assert config["ui"]["welcome"] == {"title": "Hello", "message": None}
     assert config["ui"]["conversation_starters"] == ["start"]
-    assert config["ui"]["themes"]["default"] == "default"
+    assert config["ui"]["themes"]["default"] == "deepsense"
     # Derived from installed extensions that ship UI — none of the discovered set does yet here.
     assert isinstance(config["ui"]["plugins"], list)
     assert config["conversation_history"] is True  # the pre-existing flags are still there

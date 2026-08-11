@@ -15,12 +15,14 @@ import time
 
 import pytest
 from ag_ui.core import (
+    RunErrorEvent,
     RunFinishedEvent,
     RunStartedEvent,
     TextMessageContentEvent,
     TextMessageEndEvent,
     TextMessageStartEvent,
 )
+from fastapi import APIRouter
 from fastapi.testclient import TestClient
 from rb2.history.tables import (
     AGUI_EVENTS,
@@ -1470,3 +1472,250 @@ def test_frontend_is_served_same_origin_behind_the_api(db_conn, tenant, monkeypa
         # A missing *file* is a broken build, not a route — real 404.
         assert client.get("/assets/index-abc123.js").status_code == 200
         assert client.get("/assets/missing.js").status_code == 404
+
+
+class YieldsErrorAdapter(StubAdapter):
+    """Reports failure by *yielding* a terminal RUN_ERROR instead of raising.
+
+    The shape the Pydantic adapter has always had (the SDK swallows run exceptions into an event)
+    and the one the ragbits ChatInterface path grew when v1's ``ErrorResponse`` became terminal.
+    """
+
+    sdk = "yields-error"
+
+    async def _gen(self, ctx):
+        yield RunStartedEvent(thread_id=ctx.run_input.thread_id, run_id=ctx.run_input.run_id)
+        yield TextMessageStartEvent(message_id="m1", role="assistant")
+        yield TextMessageContentEvent(message_id="m1", delta="partial")
+        yield TextMessageEndEvent(message_id="m1")
+        yield RunErrorEvent(message="the vector store is unreachable")
+
+
+def test_an_adapter_that_yields_run_error_still_records_a_failed_turn(db_conn, tenant, monkeypatch):
+    """@nb/task/0077: without this the turn recorded as `active` and collected post-commit hooks
+    and an epilogue for a reply that never landed — the error was on the wire but nowhere else."""
+    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
+    monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
+    app = build_fastapi_app(adapters={"yields-error": YieldsErrorAdapter()}, db=db_conn)
+    with TestClient(app) as client:
+        response = client.post("/agui", json=_run_payload("conv-yield", "hi", agent="yields-error"))
+
+        events = _sse_events(response.text)
+        # the adapter's own message reaches the client unchanged — not re-worded, not duplicated
+        assert [e["type"] for e in events].count("RUN_ERROR") == 1
+        assert events[-1]["type"] == "RUN_ERROR"
+        assert events[-1]["message"] == "the vector store is unreachable"
+
+        (row,) = _turn_rows(db_conn, tenant, "conv-yield")
+        assert row["status"] == "error"
+        assert row["error"] == "AdapterReportedError"
+
+        assert client.get("/api/conversations/conv-yield").json()["status"] == "error"
+
+
+class YieldsErrorThenRaisesAdapter(StubAdapter):
+    """Yields a terminal RUN_ERROR and *then* raises — one failure, reported both ways.
+
+    The generator-teardown shape: an SDK that reports its run failure as an event may still blow
+    up unwinding afterwards. The turn failed exactly once."""
+
+    sdk = "yields-then-raises"
+
+    async def _gen(self, ctx):
+        yield RunStartedEvent(thread_id=ctx.run_input.thread_id, run_id=ctx.run_input.run_id)
+        yield RunErrorEvent(message="the vector store is unreachable")
+        raise RuntimeError("teardown after the terminal event")
+
+
+def test_a_raise_after_a_yielded_run_error_is_one_failure_not_two(db_conn, tenant, monkeypatch):
+    """The yielded RUN_ERROR already classified the turn and fired the error hooks; the raise that
+    follows must not fire them again, overwrite the classification, or emit a second error event."""
+    from rb2.serve.extensions import Extension, TurnHooks
+
+    class CountingHooks(TurnHooks):
+        def __init__(self) -> None:
+            self.errors: list[BaseException] = []
+
+        def on_turn_error(self, ctx, exc) -> None:  # noqa: ANN001 — hook protocol
+            self.errors.append(exc)
+
+    hooks = CountingHooks()
+    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
+    monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
+    app = build_fastapi_app(
+        adapters={"yields-then-raises": YieldsErrorThenRaisesAdapter()},
+        db=db_conn,
+        extensions={"counter": Extension(id="counter", hooks=hooks)},
+    )
+    with TestClient(app) as client:
+        response = client.post("/agui", json=_run_payload("conv-both", "hi", agent="yields-then-raises"))
+
+        events = _sse_events(response.text)
+        assert [e["type"] for e in events].count("RUN_ERROR") == 1
+        assert events[-1]["message"] == "the vector store is unreachable"
+
+        (row,) = _turn_rows(db_conn, tenant, "conv-both")
+        assert row["status"] == "error"
+        assert row["error"] == "AdapterReportedError"  # the event's classification, not the raise's
+
+    assert len(hooks.errors) == 1
+    assert type(hooks.errors[0]).__name__ == "AdapterReportedError"
+
+
+# --- the application's own HTTP surface (@nb/task/0075) --------------------------------------
+
+
+def _app_router() -> APIRouter:
+    """An application's own routes, the shape a mounted v1 app brings."""
+    router = APIRouter()
+
+    @router.get("/api/saved-questions")
+    async def saved_questions() -> list[dict]:
+        return [{"id": "q1", "text": "how is memory stored?"}]
+
+    return router
+
+
+def test_an_application_router_is_served_alongside_ragbitss_own(db_conn, tenant, monkeypatch):
+    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
+    monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
+    app = build_fastapi_app(adapters={"stub": StubAdapter()}, db=db_conn, extra_routers=[(_app_router(), "")])
+
+    with TestClient(app) as client:
+        assert client.get("/api/saved-questions").json() == [{"id": "q1", "text": "how is memory stored?"}]
+        # ragbits's own surface is untouched
+        assert client.get("/health").json() == {"status": "ok"}
+        assert client.get("/api/config").status_code == 200
+
+
+def test_a_route_colliding_with_ragbits_refuses_to_build(db_conn):
+    """FastAPI matches in registration order, so the alternative is a route that silently never
+    runs — found much later as a wrong-shaped response."""
+    router = APIRouter()
+
+    @router.get("/api/conversations")
+    async def conversations() -> list:
+        return []
+
+    with pytest.raises(ValueError, match="collide with endpoints ragbits already serves") as exc:
+        build_fastapi_app(adapters={"stub": StubAdapter()}, db=db_conn, extra_routers=[(router, "")])
+
+    assert "GET /api/conversations" in str(exc.value)
+
+
+def test_a_collision_is_caught_even_when_the_path_parameter_is_named_differently(db_conn):
+    """`/api/conversations/{id}` and `/api/conversations/{conversation_id}` are different strings
+    that match the same URL — comparing raw paths would wave the collision through."""
+    router = APIRouter()
+
+    @router.get("/api/conversations/{id}")
+    async def one(id: str) -> dict:
+        return {}
+
+    with pytest.raises(ValueError, match="collide"):
+        build_fastapi_app(adapters={"stub": StubAdapter()}, db=db_conn, extra_routers=[(router, "")])
+
+
+def test_every_collision_is_reported_at_once(db_conn):
+    router = APIRouter()
+
+    @router.get("/api/conversations")
+    async def conversations() -> list:
+        return []
+
+    @router.post("/api/feedback")
+    async def feedback() -> dict:
+        return {}
+
+    with pytest.raises(ValueError) as exc:
+        build_fastapi_app(adapters={"stub": StubAdapter()}, db=db_conn, extra_routers=[(router, "")])
+
+    assert "GET /api/conversations" in str(exc.value)
+    assert "POST /api/feedback" in str(exc.value)
+
+
+def test_two_application_routers_claiming_one_path_refuse_to_build(db_conn):
+    """The guard only ever compared against *ragbits's* routes, so the collision an app is most likely
+    to actually hit — two of its own routers on one path — was waved through and one silently never
+    ran. That is the same failure, from the other direction."""
+    first, second = APIRouter(), APIRouter()
+
+    @first.get("/api/saved-questions")
+    async def one() -> list:
+        return ["first"]
+
+    @second.get("/api/saved-questions")
+    async def two() -> list:
+        return ["second"]
+
+    with pytest.raises(ValueError, match="collide with each other") as exc:
+        build_fastapi_app(adapters={"stub": StubAdapter()}, db=db_conn, extra_routers=[(first, ""), (second, "")])
+
+    assert "GET /api/saved-questions" in str(exc.value)
+
+
+def test_one_router_declaring_the_same_path_twice_refuses_to_build(db_conn):
+    """Same shadowing, inside a single router — FastAPI keeps both and matches the first."""
+    router = APIRouter()
+
+    @router.get("/api/reports/{id}")
+    async def by_id(id: str) -> dict:
+        return {}
+
+    @router.get("/api/reports/{report_id}")
+    async def by_report_id(report_id: str) -> dict:
+        return {}
+
+    with pytest.raises(ValueError, match="collide with each other"):
+        build_fastapi_app(adapters={"stub": StubAdapter()}, db=db_conn, extra_routers=[(router, "")])
+
+
+def test_two_routers_on_distinct_prefixes_do_not_collide(db_conn, tenant, monkeypatch):
+    """The same path under two prefixes is two different URLs — mounting both must still work, or
+    the new check would refuse the very fix the error message recommends."""
+    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
+    monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
+    first, second = APIRouter(), APIRouter()
+
+    @first.get("/api/saved-questions")
+    async def one() -> list[str]:
+        return ["first"]
+
+    @second.get("/api/saved-questions")
+    async def two() -> list[str]:
+        return ["second"]
+
+    app = build_fastapi_app(adapters={"stub": StubAdapter()}, db=db_conn, extra_routers=[(first, "/a"), (second, "/b")])
+
+    with TestClient(app) as client:
+        assert client.get("/a/api/saved-questions").json() == ["first"]
+        assert client.get("/b/api/saved-questions").json() == ["second"]
+
+
+def test_a_prefix_resolves_a_collision(db_conn, tenant, monkeypatch):
+    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
+    monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
+    router = APIRouter()
+
+    @router.get("/api/conversations")
+    async def conversations() -> list[str]:
+        return ["the app's own"]
+
+    app = build_fastapi_app(adapters={"stub": StubAdapter()}, db=db_conn, extra_routers=[(router, "/app")])
+
+    with TestClient(app) as client:
+        assert client.get("/app/api/conversations").json() == ["the app's own"]
+        # ragbits's own still answers on the unprefixed path
+        assert client.get("/api/conversations").status_code == 200
+
+
+def test_use_router_reaches_the_built_app():
+    """The RagbitsApp-level seam, not just the factory parameter."""
+    import rb2
+
+    app = rb2.create_app()
+    app.use_router(_app_router())
+
+    assert len(app.routers()) == 1
+    paths = {r.path for r, _ in app.routers() for r in [r.routes[0]]}
+    assert paths == {"/api/saved-questions"}

@@ -17,7 +17,7 @@ extensions that ship UI; see ``rb2.serve.extensions``.)
 
     app.set_welcome(title="Where to next?", message="Ask about flights and fares.")
     app.set_conversation_starters(["Find me a flight to Tokyo", "Plan a weekend in Rome"])
-    app.set_themes(["default", "ragbits", "ragbits-dark"], default="default")
+    app.set_themes(["deepsense", "deepsense-dark", "default"], default="ragbits")
 
     app.run()
 """
@@ -42,13 +42,18 @@ class UIConfig:
     ``conversation_starters`` left empty means the frontend keeps its own defaults (the demo
     scenario chips); ``themes`` is the switcher's cycle order and ``default_theme`` what a fresh
     browser starts on.
+
+    The shipped set leads with ``ragbits`` (the product look) and its dark half, then keeps
+    ``default`` — the protocol-console theme — as the third stop in the cycle. A name here is
+    only a promise that the frontend bundle carries a matching stylesheet; the server never
+    validates it beyond ``default_theme`` being one of ``themes``.
     """
 
     welcome_title: str | None = None
     welcome_message: str | None = None
     conversation_starters: list[str] = field(default_factory=list)
-    themes: list[str] = field(default_factory=lambda: ["default", "ragbits", "ragbits-dark"])
-    default_theme: str = "default"
+    themes: list[str] = field(default_factory=lambda: ["deepsense", "deepsense-dark", "default"])
+    default_theme: str = "deepsense"
     uploads: bool = False
 
     def to_payload(self) -> dict[str, Any]:
@@ -73,6 +78,32 @@ class RagbitsApp:
         self._frontend_dir: Path | None = None
         self._extension_overrides: dict[str, Extension] = {}
         self._disabled_extensions: set[str] = set()
+        self._routers: list[tuple[Any, str]] = []
+
+    # --- the application's own HTTP surface --------------------------------------------------
+
+    def use_router(self, router: Any, *, prefix: str = "") -> RagbitsApp:
+        """Serve an application's own ``APIRouter`` alongside ragbits's endpoints.
+
+        The counterpart to ``Extension.routers`` (``rb2.serve.extensions``), for the other owner:
+        an *extension* is installed and discovered, this is the application's own surface, declared
+        by the application. A served app is usually more than a chat — a real ragbits v1 deployment
+        carries saved questions, scheduled tasks and a tools catalog next to it — and without this
+        there is no supported way to keep them.
+
+        Routers are included **after** every ragbits route, so a path ragbits already owns is a
+        conflict rather than a silent override, and ``build_fastapi_app`` refuses to build the app
+        naming it. Pass ``prefix`` to move a colliding router out of the way.
+
+        Ragbits does not touch the routes' dependencies: whatever identity a route asked for is what
+        it gets. To read ragbits's authenticated principal, depend on
+        ``rb2.auth.dependency.get_principal`` explicitly.
+        """
+        self._routers.append((router, prefix))
+        return self
+
+    def routers(self) -> list[tuple[Any, str]]:
+        return list(self._routers)
 
     # --- agents ----------------------------------------------------------------------------
 
@@ -244,6 +275,8 @@ class RagbitsApp:
         if self._registry:
             overrides.setdefault("adapters", build_adapters_for(self._registry))
         overrides.setdefault("auth_config", self._auth_config)
+        if self._routers:
+            overrides.setdefault("extra_routers", list(self._routers))
         if self._epilogue:
             overrides.setdefault("epilogue", self._epilogue)
             overrides.setdefault("classify_inline", self._epilogue_classify_inline)
