@@ -12,6 +12,7 @@ mod config;
 mod daemon;
 mod home;
 mod proxy;
+mod routing;
 mod scaffold;
 mod server;
 mod skills;

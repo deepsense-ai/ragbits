@@ -87,7 +87,10 @@ pub async fn agent_details(State(state): State<AppState>, Path(name): Path<Strin
     let agent_state = state.supervisor.state(&name, record).await;
     let live = match agent_state {
         crate::supervisor::AgentState::Healthy => {
-            fetch_agent_config(&state.client, &record.upstream()).await
+            match state.supervisor.healthy_upstream(&name, record).await {
+                Some(upstream) => fetch_agent_config(&state.client, &upstream).await,
+                None => None,
+            }
         }
         _ => None,
     };
@@ -110,6 +113,7 @@ pub async fn agent_details(State(state): State<AppState>, Path(name): Path<Strin
             "autostart": record.autostart,
             "env_file": record.env_file,
             "domain": record.domain,
+            "revisions": record.revisions,
         },
         "live": live,
     }))
@@ -147,10 +151,13 @@ async fn forward_project_admin(
     let Some(record) = state.config.read().await.agents.get(name).cloned() else {
         return (StatusCode::NOT_FOUND, "unknown project\n").into_response();
     };
-    if state.supervisor.state(name, &record).await != crate::supervisor::AgentState::Healthy {
+    // A reachable instance's upstream, not the record's: a revisioned project has several. Its
+    // user directory lives in that instance's own database — the fragmentation caveat is the
+    // revisions ADR's, not this handler's.
+    let Some(upstream) = state.supervisor.healthy_upstream(name, &record).await else {
         return (StatusCode::SERVICE_UNAVAILABLE, "project is not running\n").into_response();
-    }
-    let Ok(uri) = record.upstream().uri(path) else {
+    };
+    let Ok(uri) = upstream.uri(path) else {
         return (StatusCode::INTERNAL_SERVER_ERROR, "invalid project admin URI\n").into_response();
     };
     let payload = body.map(|value| value.to_string()).unwrap_or_default();
@@ -297,10 +304,10 @@ fn default_start() -> bool {
 }
 
 pub async fn stop_agent(State(state): State<AppState>, Path(name): Path<String>) -> Response {
-    if !state.config.read().await.agents.contains_key(&name) {
+    let Some(record) = state.config.read().await.agents.get(&name).cloned() else {
         return (StatusCode::NOT_FOUND, "unknown agent\n").into_response();
-    }
-    match state.supervisor.stop(&name).await {
+    };
+    match state.supervisor.stop(&name, &record).await {
         Ok(stopped) => {
             Json(serde_json::json!({"status": if stopped { "stopped" } else { "not-running" }}))
                 .into_response()

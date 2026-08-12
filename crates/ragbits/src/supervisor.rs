@@ -79,40 +79,65 @@ impl Supervisor {
         })
     }
 
-    /// Spawn one agent (idempotent: a live child keeps running).
+    /// Spawn every instance of an agent (idempotent per instance: a live child keeps running).
+    /// A legacy record is exactly one instance whose id is the agent name, so the single-process
+    /// path is unchanged; a revisioned record spawns one process per replica, each with its own
+    /// port, log, and state directory (its embedded database admits one owning process).
     pub async fn start(&self, name: &str, record: &AgentRecord) -> Result<()> {
+        for instance in crate::routing::instances(name, record) {
+            self.start_instance(name, record, &instance).await?;
+        }
+        Ok(())
+    }
+
+    async fn start_instance(
+        &self,
+        name: &str,
+        record: &AgentRecord,
+        instance: &crate::routing::Instance,
+    ) -> Result<()> {
         let mut children = self.children.lock().await;
-        if let Some(child) = children.get_mut(name) {
+        if let Some(child) = children.get_mut(&instance.id) {
             if child.try_wait()?.is_none() {
                 return Ok(()); // already running
             }
-            children.remove(name);
+            children.remove(&instance.id);
         }
 
-        let log_path = agent_log_path(name)?;
+        // Revision overrides: unset fields inherit the agent record.
+        let revision = record.revisions.iter().find(|r| r.id == instance.revision);
+        let run_path = revision.and_then(|r| r.path.as_ref()).unwrap_or(&record.path);
+        let command = revision.and_then(|r| r.command.as_ref()).unwrap_or(&record.command);
+        let env_file = revision.and_then(|r| r.env_file.as_ref()).or(record.env_file.as_ref());
+        let port = match instance.upstream {
+            crate::upstream::Upstream::Tcp(port) => port,
+            crate::upstream::Upstream::Unix(_) => record.port,
+        };
+
+        let log_path = agent_log_path(&instance.id)?;
         if let Some(parent) = log_path.parent() {
             create_private_dir(parent)?;
         }
         let log = fs::OpenOptions::new().create(true).append(true).open(&log_path)?;
 
-        let (program, args) =
-            record.command.split_first().context("agent command must not be empty")?;
+        let (program, args) = command.split_first().context("agent command must not be empty")?;
         if let Some(socket) = &record.socket {
             prepare_socket(socket).await?;
         }
-        // The agent's state dir (its embedded database lives there): created before spawn so
+        // The instance's state dir (its embedded database lives there): created before spawn so
         // the server never has to guess a location, exported before the env file merges so a
-        // project can still override it explicitly.
-        let state_dir = crate::config::agent_state_dir(name)?;
+        // project can still override it explicitly. Keyed by instance id: replicas must never
+        // share a database file (@nb/adr/0025), and a legacy agent's dir keeps its old name.
+        let state_dir = crate::config::agent_state_dir(&instance.id)?;
         create_private_dir(&state_dir)?;
 
         let mut cmd = Command::new(program);
         cmd.args(args)
-            .current_dir(&record.path)
+            .current_dir(run_path)
             .env(brand::ENV_AGENT_STATE_DIR, &state_dir)
-            .env(brand::ENV_AGENT_PORT, record.port.to_string())
+            .env(brand::ENV_AGENT_PORT, port.to_string())
             // The serve layer's own default port env, so existing servers need no code change.
-            .env("AGUI_PORT", record.port.to_string())
+            .env("AGUI_PORT", port.to_string())
             // The URL this agent is actually reached at — the same one the dashboard links to.
             //
             // An agent builds its OAuth2 redirect_uri from BASE_URL (login, and each connection's
@@ -151,32 +176,50 @@ impl Supervisor {
         if let Some(dist) = default_frontend_dist() {
             cmd.env(brand::ENV_FRONTEND_DIST, dist);
         }
-        if let Some(env_file) = &record.env_file {
-            for (key, value) in read_env_file(&record.path.join(env_file))? {
+        if let Some(env_file) = env_file {
+            for (key, value) in read_env_file(&run_path.join(env_file))? {
                 cmd.env(key, value);
             }
         }
-        // After the env file on purpose: this states a *fact about the deployment* — the launcher
-        // is supervising this process — and features gate access on it (see `rb2-analytics`), so a
-        // project's own .env must not be able to claim or disclaim it.
+        // After the env file on purpose: these state *facts about the deployment* — the launcher
+        // is supervising this process, as this revision and replica — and features gate access on
+        // them (see `rb2-analytics`), so a project's own .env must not be able to claim or
+        // disclaim them.
         cmd.env(brand::ENV_LAUNCHER, "1");
+        cmd.env(brand::ENV_REVISION, &instance.revision);
+        cmd.env(brand::ENV_REPLICA, instance.replica.to_string());
         // Also after the env file: projects cannot forge the launcher's internal admin channel.
         cmd.env("RAGBITS_LAUNCHER_ADMIN_TOKEN", self.admin_token.as_ref());
-        // One process group per agent, so stop() can signal the whole `uv run ...` tree.
+        // One process group per instance, so stop() can signal the whole `uv run ...` tree.
         cmd.process_group(0);
 
-        let child = cmd.spawn().with_context(|| {
-            format!("spawning {:?} in {}", record.command, record.path.display())
-        })?;
-        info!(agent = name, pid = child.id(), upstream = %record.upstream(), "agent spawned");
-        children.insert(name.to_string(), child);
+        let child = cmd
+            .spawn()
+            .with_context(|| format!("spawning {:?} in {}", command, run_path.display()))?;
+        info!(
+            agent = name,
+            instance = %instance.id,
+            pid = child.id(),
+            upstream = %instance.upstream,
+            "agent spawned"
+        );
+        children.insert(instance.id.clone(), child);
         Ok(())
     }
 
-    /// SIGTERM the agent's process group; SIGKILL whatever survives the grace period.
-    pub async fn stop(&self, name: &str) -> Result<bool> {
+    /// Stop every instance of an agent. Returns whether anything was actually running.
+    pub async fn stop(&self, name: &str, record: &AgentRecord) -> Result<bool> {
+        let mut stopped = false;
+        for instance in crate::routing::instances(name, record) {
+            stopped |= self.stop_instance(&instance.id).await?;
+        }
+        Ok(stopped)
+    }
+
+    /// SIGTERM the instance's process group; SIGKILL whatever survives the grace period.
+    async fn stop_instance(&self, id: &str) -> Result<bool> {
         let mut children = self.children.lock().await;
-        let Some(mut child) = children.remove(name) else {
+        let Some(mut child) = children.remove(id) else {
             return Ok(false);
         };
         let Some(pid) = child.id() else {
@@ -186,34 +229,34 @@ impl Supervisor {
         let deadline = tokio::time::timeout(SIGKILL_GRACE, child.wait()).await;
         if deadline.is_err() {
             warn!(
-                agent = name,
+                instance = id,
                 "agent ignored SIGTERM for {SIGKILL_GRACE:?}; escalating to SIGKILL"
             );
             signal_group(pid, libc::SIGKILL);
             let _ = child.wait().await;
         }
-        info!(agent = name, "agent stopped");
+        info!(instance = id, "agent stopped");
         Ok(true)
     }
 
     /// Stop every child — the launcher's own shutdown path (ctrl-c on `up`).
     pub async fn stop_all(&self) {
-        let names: Vec<String> = self.children.lock().await.keys().cloned().collect();
-        for name in names {
-            if let Err(err) = self.stop(&name).await {
-                warn!(agent = %name, "stop failed: {err:#}");
+        let ids: Vec<String> = self.children.lock().await.keys().cloned().collect();
+        for id in ids {
+            if let Err(err) = self.stop_instance(&id).await {
+                warn!(instance = %id, "stop failed: {err:#}");
             }
         }
     }
 
-    /// Whether we currently hold a live child for this agent.
-    pub async fn is_running(&self, name: &str) -> bool {
+    /// Whether we currently hold a live child for this instance.
+    pub async fn is_running(&self, id: &str) -> bool {
         let mut children = self.children.lock().await;
-        match children.get_mut(name) {
+        match children.get_mut(id) {
             Some(child) => match child.try_wait() {
                 Ok(None) => true,
                 _ => {
-                    children.remove(name);
+                    children.remove(id);
                     false
                 }
             },
@@ -221,37 +264,68 @@ impl Supervisor {
         }
     }
 
-    /// Live state: process aliveness + the agent's own `/health` answer.
+    /// Live state, aggregated over the agent's instances: any instance answering `/health` makes
+    /// the agent routable (Healthy); else a live child means Starting; else Stopped.
     pub async fn state(&self, name: &str, record: &AgentRecord) -> AgentState {
-        let running = self.is_running(name).await;
-        match probe_health(&self.client, &record.upstream()).await {
-            // A healthy /health without our child counts too — someone else may run the agent on
-            // its registered port (e.g. `uv run server.py` by hand); the proxy works either way.
-            true => AgentState::Healthy,
-            false if running => AgentState::Starting, // alive but not (yet) answering
+        let mut running = false;
+        for instance in crate::routing::instances(name, record) {
+            match probe_health(&self.client, &instance.upstream).await {
+                // A healthy /health without our child counts too — someone else may run the agent
+                // on its registered port (e.g. `uv run server.py` by hand); the proxy works either
+                // way.
+                true => return AgentState::Healthy,
+                false => running |= self.is_running(&instance.id).await,
+            }
+        }
+        match running {
+            true => AgentState::Starting, // alive but not (yet) answering
             false => AgentState::Stopped,
         }
     }
 
-    /// Wait until the agent answers `/health`, up to the startup deadline.
+    /// Wait until every instance answers `/health`, up to the shared startup deadline.
     pub async fn await_healthy(&self, name: &str, record: &AgentRecord) -> Result<()> {
         let started = tokio::time::Instant::now();
-        loop {
-            if probe_health(&self.client, &record.upstream()).await {
-                info!(agent = name, upstream = %record.upstream(), "agent healthy");
-                return Ok(());
+        for instance in crate::routing::instances(name, record) {
+            loop {
+                if probe_health(&self.client, &instance.upstream).await {
+                    info!(instance = %instance.id, upstream = %instance.upstream, "agent healthy");
+                    break;
+                }
+                if !self.is_running(&instance.id).await {
+                    bail!(
+                        "agent {} exited before becoming healthy — see {}",
+                        instance.id,
+                        agent_log_path(&instance.id)?.display()
+                    );
+                }
+                if started.elapsed() > STARTUP_DEADLINE {
+                    bail!(
+                        "agent {} did not answer /health within {STARTUP_DEADLINE:?}",
+                        instance.id
+                    );
+                }
+                tokio::time::sleep(Duration::from_millis(500)).await;
             }
-            if !self.is_running(name).await {
-                bail!(
-                    "agent {name} exited before becoming healthy — see {}",
-                    agent_log_path(name)?.display()
-                );
-            }
-            if started.elapsed() > STARTUP_DEADLINE {
-                bail!("agent {name} did not answer /health within {STARTUP_DEADLINE:?}");
-            }
-            tokio::time::sleep(Duration::from_millis(500)).await;
         }
+        Ok(())
+    }
+
+    /// A reachable upstream for launcher-to-project administration calls: the first instance
+    /// answering `/health`. With one instance this is today's behavior; with several it means
+    /// project user administration talks to one replica's directory (see the fragmentation
+    /// caveat in the revisions ADR).
+    pub async fn healthy_upstream(
+        &self,
+        name: &str,
+        record: &AgentRecord,
+    ) -> Option<crate::upstream::Upstream> {
+        for instance in crate::routing::instances(name, record) {
+            if probe_health(&self.client, &instance.upstream).await {
+                return Some(instance.upstream);
+            }
+        }
+        None
     }
 }
 

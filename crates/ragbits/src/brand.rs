@@ -24,5 +24,10 @@ pub const ENV_ANALYTICS_DIST: &str = "RAGBITS_ANALYTICS_DIST";
 /// Per-agent state directory the launcher creates and exports before spawn; the serve layer
 /// puts its embedded database file (`ragbits.redb`) there.
 pub const ENV_AGENT_STATE_DIR: &str = "RAGBITS_STATE_DIR";
+/// The deployment revision this process serves. Like `RAGBITS_LAUNCHER`, it states a fact about
+/// the deployment, so it is exported after the project env file and cannot be overridden by it.
+pub const ENV_REVISION: &str = "RAGBITS_REVISION";
+/// Zero-based replica index of this process within its revision.
+pub const ENV_REPLICA: &str = "RAGBITS_REPLICA";
 /// Docs link surfaced in the dashboard; the local `mise docs` site in dev.
 pub const DOCS_URL: &str = "http://127.0.0.1:8200";

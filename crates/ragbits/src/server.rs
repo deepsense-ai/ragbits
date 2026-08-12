@@ -34,7 +34,13 @@ pub struct AppState {
 /// SIGTERM. The foreground of `ragbits up` and the child of `ragbits up --daemon` are the same code
 /// path — the daemon variant only detaches the process (see `daemon`), it does not change what
 /// runs.
-pub async fn up(config: Config) -> Result<()> {
+pub async fn up(mut config: Config) -> Result<()> {
+    crate::config::validate_revisions(&config)?;
+    // Every revision replica gets a persisted port before anything spawns or routes — the same
+    // "written into the registry, no silent reallocation" rule as the agent's own port.
+    if crate::config::ensure_revision_ports(&mut config)? {
+        crate::config::save(&config)?;
+    }
     if !config.server.bind.is_loopback() {
         if config.server.admin_auth.is_none() {
             anyhow::bail!("a non-loopback server.bind requires server.admin_auth");

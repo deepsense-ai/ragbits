@@ -98,6 +98,7 @@ pub fn create_new() -> Result<()> {
             autostart: true,
             env_file: Some(".env".into()),
             domain: None,
+            revisions: Vec::new(),
         },
     );
     config::save(&cfg)?;
@@ -213,6 +214,7 @@ pub fn create_scripted(name: &str, framework: &str, dir: Option<PathBuf>) -> Res
             autostart: true,
             env_file: Some(".env".into()),
             domain: None,
+            revisions: Vec::new(),
         },
     );
     config::save(&cfg)?;

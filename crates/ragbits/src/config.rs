@@ -124,6 +124,47 @@ pub struct AgentRecord {
     /// at the launcher's path route `/{name}/`.
     #[serde(default)]
     pub domain: Option<String>,
+    /// Explicit deployment revisions with per-revision replicas and traffic weights. Empty means
+    /// today's single implicit revision: one process on `port`, all traffic. `skip_serializing_if`
+    /// keeps the field out of every existing config.toml that never asked for revisions.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub revisions: Vec<RevisionRecord>,
+}
+
+/// One deployment revision of an agent: a traffic weight for cohort assignment and a replica
+/// count, each replica its own process with its own port and its own state directory (the
+/// embedded database admits exactly one owning process — see @nb/adr/0025 — so replicas never
+/// share a file, and cohort-sticky routing is what keeps a user's data reachable).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RevisionRecord {
+    /// Revision id, same charset as agent names (it becomes a file name and an instance id).
+    pub id: String,
+    /// Relative traffic weight for new cohort assignment. `0` keeps the revision running but
+    /// assigns it no cohorts — the drain state of a rollout.
+    #[serde(default = "default_weight")]
+    pub weight: u32,
+    #[serde(default = "default_replicas")]
+    pub replicas: u16,
+    /// Per-replica ports. Allocated and persisted at boot (no silent reallocation), exactly like
+    /// `AgentRecord.port`; operators may also pin them by hand.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ports: Vec<u16>,
+    /// Overrides for the revision's code and startup; unset fields inherit the agent record.
+    /// `path` is what makes an A/B of two checkouts possible.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env_file: Option<String>,
+}
+
+fn default_weight() -> u32 {
+    1
+}
+
+fn default_replicas() -> u16 {
+    1
 }
 
 impl AgentRecord {
@@ -218,6 +259,9 @@ pub fn resolve_record(config: &Config, spec: AgentSpec) -> Result<(String, Agent
         autostart: spec.autostart,
         env_file: spec.env_file,
         domain: spec.domain,
+        // Registration always creates the implicit single revision; revisions are declared by
+        // editing the record in config.toml afterwards.
+        revisions: Vec::new(),
     };
     Ok((spec.name, record))
 }
@@ -318,7 +362,80 @@ pub fn load() -> Result<Config> {
     if let Some(auth) = &config.server.admin_auth {
         auth.validate()?;
     }
+    validate_revisions(&config)?;
     Ok(config)
+}
+
+/// Refuse revision configurations that cannot route or would collide on disk. Checked at load,
+/// so a bad hand-edit fails the next `ragbits` invocation with a message, not a spawn later.
+pub fn validate_revisions(config: &Config) -> Result<()> {
+    for (name, record) in &config.agents {
+        if record.revisions.is_empty() {
+            continue;
+        }
+        if record.socket.is_some() {
+            bail!(
+                "agent {name:?}: revisions require TCP upstreams — clear `socket` \
+                 (each replica needs its own address)"
+            );
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for revision in &record.revisions {
+            validate_name(&revision.id)
+                .with_context(|| format!("agent {name:?} revision id {:?}", revision.id))?;
+            if !seen.insert(revision.id.as_str()) {
+                bail!("agent {name:?} declares revision {:?} twice", revision.id);
+            }
+            if revision.replicas == 0 {
+                bail!("agent {name:?} revision {:?} has replicas = 0", revision.id);
+            }
+            // An instance id doubles as a supervisor key and a state-dir name; another agent
+            // registered under that exact string would share both.
+            for replica in 0..revision.replicas {
+                let id = instance_id(name, &revision.id, replica);
+                if config.agents.contains_key(&id) {
+                    bail!(
+                        "agent {name:?} revision {:?} collides with registered agent {id:?}",
+                        revision.id
+                    );
+                }
+            }
+        }
+        if record.revisions.iter().all(|r| r.weight == 0) {
+            bail!("agent {name:?}: every revision has weight 0 — no cohort can be assigned");
+        }
+    }
+    Ok(())
+}
+
+/// Stable id of one running instance: the agent itself for the implicit single revision, else
+/// `{agent}--{revision}-{replica}`. It keys the supervisor's children and names the instance's
+/// log file and state directory, so legacy agents keep their exact paths.
+pub fn instance_id(agent: &str, revision: &str, replica: u16) -> String {
+    format!("{agent}--{revision}-{replica}")
+}
+
+/// Give every revision replica a persisted port, mirroring `AgentRecord.port`'s "written into
+/// the registry, no silent reallocation" rule. Returns whether the config changed (caller saves).
+pub fn ensure_revision_ports(config: &mut Config) -> Result<bool> {
+    let mut changed = false;
+    let names: Vec<String> = config.agents.keys().cloned().collect();
+    for name in names {
+        for index in 0..config.agents[&name].revisions.len() {
+            loop {
+                let revision = &config.agents[&name].revisions[index];
+                if revision.ports.len() >= revision.replicas as usize {
+                    break;
+                }
+                let port = allocate_port(config)?;
+                config.agents.get_mut(&name).expect("iterating existing keys").revisions[index]
+                    .ports
+                    .push(port);
+                changed = true;
+            }
+        }
+    }
+    Ok(changed)
 }
 
 pub fn save(config: &Config) -> Result<()> {
@@ -331,12 +448,15 @@ pub fn save(config: &Config) -> Result<()> {
     Ok(())
 }
 
-/// Next free agent port: one past the highest registered, probed for bindability.
+/// Next free agent port: one past the highest registered (including every revision replica
+/// port), probed for bindability.
 pub fn allocate_port(config: &Config) -> Result<u16> {
     let first = config
         .agents
         .values()
-        .map(|a| a.port)
+        .flat_map(|a| {
+            std::iter::once(a.port).chain(a.revisions.iter().flat_map(|r| r.ports.iter().copied()))
+        })
         .max()
         .map_or(FIRST_AGENT_PORT, |p| p.max(FIRST_AGENT_PORT - 1) + 1);
     for candidate in first..first + 200 {
@@ -382,6 +502,7 @@ mod tests {
             autostart: true,
             env_file: None,
             domain,
+            revisions: Vec::new(),
         }
     }
 
@@ -411,6 +532,100 @@ mod tests {
             chat_url_at("x", &record, 8000, None).trim_end_matches('/'),
             "http://chat.example.com"
         );
+    }
+
+    /// Configs round-trip through `save` on every submission, so a record that never asked for
+    /// revisions must serialize without the field — otherwise every user's config.toml grows a
+    /// `revisions = []` line on the next write.
+    #[test]
+    fn a_legacy_record_serializes_without_a_revisions_key() {
+        let mut config = Config::default();
+        config.agents.insert("travel".into(), record_on_port(8101, None));
+        let raw = toml::to_string_pretty(&config).unwrap();
+        assert!(!raw.contains("revisions"), "unexpected revisions key in:\n{raw}");
+        let parsed: Config = toml::from_str(&raw).unwrap();
+        assert!(parsed.agents["travel"].revisions.is_empty());
+    }
+
+    #[test]
+    fn a_revisions_config_parses_with_weights_and_ports() {
+        let raw = r#"
+            [agents.travel]
+            path = "/tmp/x"
+            framework = "pydantic_ai"
+            port = 8101
+
+            [[agents.travel.revisions]]
+            id = "stable"
+            weight = 9
+            replicas = 2
+            ports = [8201, 8202]
+
+            [[agents.travel.revisions]]
+            id = "canary"
+            path = "/tmp/x-canary"
+        "#;
+        let config: Config = toml::from_str(raw).unwrap();
+        let revisions = &config.agents["travel"].revisions;
+        assert_eq!(revisions[0].ports, vec![8201, 8202]);
+        assert_eq!((revisions[1].weight, revisions[1].replicas), (1, 1)); // the defaults
+        assert!(validate_revisions(&config).is_ok());
+    }
+
+    #[test]
+    fn unroutable_revision_configs_are_refused() {
+        let with = |revisions: Vec<RevisionRecord>| {
+            let mut config = Config::default();
+            let mut record = record_on_port(8101, None);
+            record.revisions = revisions;
+            config.agents.insert("travel".into(), record);
+            config
+        };
+        let revision = |id: &str, weight: u32| RevisionRecord {
+            id: id.into(),
+            weight,
+            replicas: 1,
+            ports: Vec::new(),
+            path: None,
+            command: None,
+            env_file: None,
+        };
+
+        let duplicate = with(vec![revision("v1", 1), revision("v1", 1)]);
+        assert!(validate_revisions(&duplicate).unwrap_err().to_string().contains("twice"));
+
+        let all_zero = with(vec![revision("v1", 0), revision("v2", 0)]);
+        assert!(validate_revisions(&all_zero).unwrap_err().to_string().contains("weight 0"));
+
+        let mut on_socket = with(vec![revision("v1", 1)]);
+        on_socket.agents.get_mut("travel").unwrap().socket = Some(PathBuf::from("/tmp/x.sock"));
+        assert!(validate_revisions(&on_socket).unwrap_err().to_string().contains("TCP"));
+    }
+
+    /// Boot gives every replica a persisted port past the highest registered one, and a second
+    /// boot allocates nothing — the "no silent reallocation" rule extended to revisions.
+    #[test]
+    fn revision_replicas_get_persisted_ports_once() {
+        let mut config = Config::default();
+        let mut record = record_on_port(8101, None);
+        record.revisions = vec![RevisionRecord {
+            id: "v1".into(),
+            weight: 1,
+            replicas: 2,
+            ports: Vec::new(),
+            path: None,
+            command: None,
+            env_file: None,
+        }];
+        config.agents.insert("travel".into(), record);
+
+        assert!(ensure_revision_ports(&mut config).unwrap());
+        let ports = config.agents["travel"].revisions[0].ports.clone();
+        assert_eq!(ports.len(), 2);
+        assert!(ports.iter().all(|p| *p > 8101));
+
+        assert!(!ensure_revision_ports(&mut config).unwrap());
+        assert_eq!(config.agents["travel"].revisions[0].ports, ports);
     }
 
     /// `ragbits add` refuses a project it cannot classify, so a missing entry here is the difference
