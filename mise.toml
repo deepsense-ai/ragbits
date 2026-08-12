@@ -13,7 +13,7 @@ description = "Pick an example to run"
 run = """
 #!/usr/bin/env bash
 set -euo pipefail
-options=(pydantic-travel openai-travel claude-travel agent-artifacts product-review newsletter-research classification classification-per-message agui-components embedded-chat)
+options=(pydantic-travel openai-travel claude-travel ragbits-travel ragbits-knowledge-desk agent-artifacts product-review newsletter-research classification classification-per-message agui-components embedded-chat)
 PS3="Run example: "
 select opt in "${options[@]}"; do
   if [[ -n "${opt:-}" ]]; then
@@ -143,6 +143,28 @@ run = """
 #!/usr/bin/env bash
 set -euo pipefail
 uv run examples/openai_travel/server.py &
+server_pid=$!
+trap 'kill "$server_pid" 2>/dev/null' EXIT
+cd frontend && npm run dev:chat
+"""
+
+[tasks."examples:ragbits-travel"]
+description = "Run the ragbits v1 travel agent on the v2 server: AG-UI server + chat frontend"
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+uv run examples/ragbits_travel/server.py &
+server_pid=$!
+trap 'kill "$server_pid" 2>/dev/null' EXIT
+cd frontend && npm run dev:chat
+"""
+
+[tasks."examples:ragbits-knowledge-desk"]
+description = "Run an unmodified ragbits v1 ChatInterface app on the v2 server: AG-UI server + chat frontend"
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+uv run examples/ragbits_knowledge_desk/server.py &
 server_pid=$!
 trap 'kill "$server_pid" 2>/dev/null' EXIT
 cd frontend && npm run dev:chat
