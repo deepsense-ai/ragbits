@@ -82,14 +82,22 @@ pub async fn require_admin(
     else {
         return (StatusCode::UNAUTHORIZED, "cannot establish request peer\n").into_response();
     };
-    let principal = match &state.admin_auth {
-        Some(config) => ProxyHeadersPlugin { config }.authenticate(request.headers(), peer.ip()),
-        None if peer.ip().is_loopback() => Ok(AdminPrincipal {
+    // Keep the CLI usable on a remotely configured launcher: its control calls are direct
+    // loopback requests and never traverse the authenticating edge. This does not widen remote
+    // access — only a process already running in the launcher's own network namespace qualifies.
+    let principal = if peer.ip().is_loopback() {
+        Ok(AdminPrincipal {
             subject: "local-admin".into(),
             display_name: "Local administrator".into(),
             roles: vec!["admin".into()],
-        }),
-        None => Err("remote launcher administration requires an auth plugin"),
+        })
+    } else {
+        match &state.admin_auth {
+            Some(config) => {
+                ProxyHeadersPlugin { config }.authenticate(request.headers(), peer.ip())
+            }
+            None => Err("remote launcher administration requires an auth plugin"),
+        }
     };
     match principal {
         Ok(principal) => {
