@@ -31,6 +31,27 @@ mise r examples                   # pick one interactively
 No database service to start: each agent server stores its state in an embedded redb file
 (`./.ragbits/ragbits.redb` in dev), created and migrated automatically on first run.
 
+For a remotely reachable launcher, put login at an authenticating edge (Kubernetes ingress,
+oauth2-proxy/Auth0) and configure the edge-identity plugin. Ragbits refuses a remote bind without it:
+
+```toml
+[server]
+bind = "0.0.0.0"
+port = 8000
+public_url = "https://ragbits.example.com"
+
+[server.admin_auth]
+plugin = "proxy_headers"
+user_header = "x-auth-request-email"
+name_header = "x-auth-request-user"
+roles_header = "x-ragbits-roles"
+admin_role = "admin"
+trusted_proxies = ["10.0.0.0/8"] # narrow this to the ingress network
+```
+
+The edge must strip client-supplied identity headers before injecting its own. The React operator
+console is at `/ragbits/admin/`; its project cards include per-project user and role management.
+
 Then open <http://localhost:5173> and type a message — try keywords like *image*, *think*,
 *plan*, *confirm*, *escalate* or *demo*.
 

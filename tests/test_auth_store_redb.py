@@ -138,6 +138,20 @@ async def test_upsert_email_change_moves_index_entry(db, store):
         assert [key for key, _ in view.prefix(USERS_BY_EMAIL)] == [("new@example.com", "u1")]
 
 
+async def test_project_admin_can_list_and_change_user_access(store):
+    await store.upsert_user(user_id="u1", email="a@example.com", name="A", email_verified=True)
+
+    users = await store.list_users()
+    assert users[0]["roles"] == []
+    assert users[0]["disabled"] is False
+
+    updated = await store.update_user_access("u1", roles=["reviewer", "admin", "admin"], disabled=True)
+    assert updated is not None
+    assert updated["roles"] == ["admin", "reviewer"]
+    assert await store.get_user_access("u1") == (["admin", "reviewer"], True)
+    assert await store.update_user_access("missing", roles=[], disabled=False) is None
+
+
 async def test_get_users_by_ids(store):
     await store.upsert_user(user_id="u1", email="a@example.com", name="A", email_verified=True)
     await store.upsert_user(user_id="u2", email="b@example.com", name="B", email_verified=False)

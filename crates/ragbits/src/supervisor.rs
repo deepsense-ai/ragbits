@@ -58,11 +58,25 @@ pub struct Supervisor {
     /// through this proxy under `/{name}/`, never on its own port, so it cannot work that out for
     /// itself. See the `BASE_URL` export in [`Supervisor::start`].
     server_port: u16,
+    /// Process-private credential for launcher-to-project administration routes.
+    admin_token: Arc<str>,
+    public_url: Option<String>,
 }
 
 impl Supervisor {
-    pub fn new(client: crate::proxy::HttpClient, server_port: u16) -> Arc<Self> {
-        Arc::new(Self { children: Mutex::new(HashMap::new()), client, server_port })
+    pub fn new(
+        client: crate::proxy::HttpClient,
+        server_port: u16,
+        admin_token: Arc<str>,
+        public_url: Option<String>,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            children: Mutex::new(HashMap::new()),
+            client,
+            server_port,
+            admin_token,
+            public_url,
+        })
     }
 
     /// Spawn one agent (idempotent: a live child keeps running).
@@ -114,7 +128,13 @@ impl Supervisor {
             // so a project can still override it — a deployment behind a real domain does.
             .env(
                 "BASE_URL",
-                crate::config::chat_url(name, record, self.server_port).trim_end_matches('/'),
+                crate::config::chat_url_at(
+                    name,
+                    record,
+                    self.server_port,
+                    self.public_url.as_deref(),
+                )
+                .trim_end_matches('/'),
             )
             .stdout(Stdio::from(log.try_clone()?))
             .stderr(Stdio::from(log))
@@ -140,6 +160,8 @@ impl Supervisor {
         // is supervising this process — and features gate access on it (see `rb2-analytics`), so a
         // project's own .env must not be able to claim or disclaim it.
         cmd.env(brand::ENV_LAUNCHER, "1");
+        // Also after the env file: projects cannot forge the launcher's internal admin channel.
+        cmd.env("RAGBITS_LAUNCHER_ADMIN_TOKEN", self.admin_token.as_ref());
         // One process group per agent, so stop() can signal the whole `uv run ...` tree.
         cmd.process_group(0);
 

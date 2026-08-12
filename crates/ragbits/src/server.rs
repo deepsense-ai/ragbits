@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
+use axum::middleware;
 use axum::routing::{any, get, post};
 use axum::Router;
 use tokio::sync::RwLock;
@@ -25,6 +26,8 @@ pub struct AppState {
     pub client: HttpClient,
     /// When `up` started; the home page reports it as uptime.
     pub started: std::time::Instant,
+    pub admin_auth: Option<crate::config::AdminAuthConfig>,
+    pub admin_token: Arc<str>,
 }
 
 /// `ragbits up`: start autostart agents, serve admin + proxy, tear every child down on ctrl-c or
@@ -32,9 +35,29 @@ pub struct AppState {
 /// path — the daemon variant only detaches the process (see `daemon`), it does not change what
 /// runs.
 pub async fn up(config: Config) -> Result<()> {
+    if !config.server.bind.is_loopback() {
+        if config.server.admin_auth.is_none() {
+            anyhow::bail!("a non-loopback server.bind requires server.admin_auth");
+        }
+        if config.server.public_url.is_none() {
+            anyhow::bail!("a non-loopback server.bind requires server.public_url");
+        }
+    }
+    if let Some(auth) = &config.server.admin_auth {
+        auth.validate()?;
+    }
     let client = proxy::http_client();
     let server_port = config.server.port;
-    let supervisor = Supervisor::new(client.clone(), server_port);
+    let bind = config.server.bind;
+    let admin_auth = config.server.admin_auth.clone();
+    let admin_token: Arc<str> =
+        (0..32).map(|_| format!("{:02x}", rand::random::<u8>())).collect::<String>().into();
+    let supervisor = Supervisor::new(
+        client.clone(),
+        server_port,
+        admin_token.clone(),
+        config.server.public_url.clone(),
+    );
     let autostart: Vec<(String, crate::config::AgentRecord)> = config
         .agents
         .iter()
@@ -47,6 +70,8 @@ pub async fn up(config: Config) -> Result<()> {
         supervisor: supervisor.clone(),
         client,
         started: std::time::Instant::now(),
+        admin_auth,
+        admin_token,
     };
 
     for (name, record) in &autostart {
@@ -57,18 +82,19 @@ pub async fn up(config: Config) -> Result<()> {
                 } else {
                     // The launcher route, not the upstream — a unix-socket agent has no port of
                     // its own to browse to.
-                    info!(agent = %name, "chat at {}", crate::config::chat_url(name, record, server_port));
+                    info!(agent = %name, "chat at {}", crate::config::chat_url_at(
+                        name, record, server_port, state.config.read().await.server.public_url.as_deref()
+                    ));
                 }
             }
             Err(err) => warn!(agent = %name, "failed to start: {err:#}"),
         }
     }
 
-    let router = Router::new()
+    let admin_router = Router::new()
         // The launcher's own home page lives at the root; agents are one path segment deep, so
         // the routes never collide. `/admin` stays as an alias for muscle memory.
-        .route("/", get(admin::dashboard))
-        .route("/health", get(|| async { "ok\n" }))
+        .route("/", get(crate::admin_ui::home))
         .route("/admin", get(|| async { axum::response::Redirect::permanent("/") }))
         .route("/ragbits/api/agents", get(admin::list_agents).post(admin::submit_agent))
         .route("/ragbits/api/overview", get(admin::overview))
@@ -76,8 +102,23 @@ pub async fn up(config: Config) -> Result<()> {
         .route("/ragbits/api/agents/{name}/start", post(admin::start_agent))
         .route("/ragbits/api/agents/{name}/stop", post(admin::stop_agent))
         .route("/ragbits/api/agents/{name}/logs", get(admin::agent_logs))
-        // The analytics dashboard, under /ragbits/ so it can never shadow an agent name.
+        .route("/ragbits/api/agents/{name}/users", get(admin::agent_users))
+        .route(
+            "/ragbits/api/agents/{name}/users/{user_id}",
+            axum::routing::patch(admin::update_agent_user),
+        )
+        .route("/ragbits/api/me", get(admin::me))
+        .merge(crate::admin_ui::routes())
+        // The analytics dashboard is cross-tenant and belongs under the same admin gate.
         .merge(analytics::routes())
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            crate::admin_auth::require_admin,
+        ));
+
+    let router = Router::new()
+        .route("/health", get(|| async { "ok\n" }))
+        .merge(admin_router)
         // Everything else is an agent route: /{agent} and /{agent}/{*rest}.
         .route("/{agent}", any(proxy::proxy_to_agent))
         .route("/{agent}/", any(proxy::proxy_to_agent))
@@ -85,14 +126,12 @@ pub async fn up(config: Config) -> Result<()> {
         .with_state(state.clone());
 
     let port = server_port;
-    // 127.0.0.1 only: the admin surface is unauthenticated by design (local dev tool). A
-    // non-local bind must grow auth first.
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await.with_context(|| {
-        format!("binding 127.0.0.1:{port} (is another {} running?)", brand::BRAND)
-    })?;
-    info!("{} serving on http://127.0.0.1:{port}", brand::BRAND_DISPLAY);
+    let listener = tokio::net::TcpListener::bind((bind, port))
+        .await
+        .with_context(|| format!("binding {bind}:{port} (is another {} running?)", brand::BRAND))?;
+    info!("{} serving on http://{bind}:{port}", brand::BRAND_DISPLAY);
 
-    axum::serve(listener, router)
+    axum::serve(listener, router.into_make_service_with_connect_info::<std::net::SocketAddr>())
         .with_graceful_shutdown(async {
             // SIGTERM alongside ctrl-c: `ragbits down` (and any service manager) stops the daemon
             // with SIGTERM, and that path must run the same agent teardown — a launcher exit that

@@ -262,6 +262,32 @@ def app_client(monkeypatch, tenant, db_conn):
         yield client
 
 
+def test_project_user_admin_endpoint_is_launcher_only(app_client, monkeypatch, db_conn, auth_ids):
+    monkeypatch.setenv("RAGBITS_LAUNCHER_ADMIN_TOKEN", "launcher-secret")
+    store = AuthSessionStore(db_conn)
+    import asyncio
+
+    asyncio.run(store.upsert_user(user_id=auth_ids["user_id"], email="a@example.com", name="Ada"))
+    try:
+        assert app_client.get("/api/auth/admin/users").status_code == 401
+        response = app_client.get(
+            "/api/auth/admin/users", headers={"Authorization": "Bearer launcher-secret"}
+        )
+        assert response.status_code == 200
+        assert any(user["user_id"] == auth_ids["user_id"] for user in response.json())
+
+        updated = app_client.patch(
+            f"/api/auth/admin/users/{auth_ids['user_id']}",
+            headers={"Authorization": "Bearer launcher-secret"},
+            json={"roles": ["admin"], "disabled": True},
+        )
+        assert updated.status_code == 200
+        assert updated.json()["roles"] == ["admin"]
+        assert updated.json()["disabled"] is True
+    finally:
+        _cleanup_auth_rows(db_conn, auth_ids)
+
+
 def test_agui_without_credentials_is_401(app_client):
     response = app_client.post(
         "/agui",

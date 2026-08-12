@@ -4,6 +4,7 @@
 //! agent lives in an arbitrary directory. `RAGBITS_HOME` overrides both roots (repo-local dev).
 
 use std::fs;
+use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
@@ -26,14 +27,70 @@ pub struct Config {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ServerConfig {
+    #[serde(default = "default_bind")]
+    pub bind: IpAddr,
     #[serde(default = "default_server_port")]
     pub port: u16,
+    /// Browser-visible launcher origin (for example `https://ragbits.example.com`). Required by
+    /// remote deployments so project links and OAuth callbacks do not point at loopback.
+    #[serde(default)]
+    pub public_url: Option<String>,
+    /// Authentication for the operator console. Omit only for loopback-only local development.
+    #[serde(default)]
+    pub admin_auth: Option<AdminAuthConfig>,
+}
+
+/// A launcher-auth plugin declaration. `proxy_headers` is the first provider: an ingress,
+/// oauth2-proxy, or Auth0 sidecar performs login and injects the asserted identity.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AdminAuthConfig {
+    pub plugin: String,
+    #[serde(default = "default_user_header")]
+    pub user_header: String,
+    #[serde(default = "default_name_header")]
+    pub name_header: String,
+    #[serde(default = "default_roles_header")]
+    pub roles_header: String,
+    #[serde(default = "default_admin_role")]
+    pub admin_role: String,
+    /// Peers allowed to assert identity headers. Always explicit: a remotely supplied header is
+    /// not an identity unless it came from the deployment's authenticating proxy.
+    pub trusted_proxies: Vec<ipnet::IpNet>,
+}
+
+impl AdminAuthConfig {
+    pub fn validate(&self) -> Result<()> {
+        if self.plugin != "proxy_headers" {
+            bail!("unknown server.admin_auth plugin {:?}; available: proxy_headers", self.plugin);
+        }
+        if self.trusted_proxies.is_empty() {
+            bail!("server.admin_auth.trusted_proxies must name at least one proxy network");
+        }
+        Ok(())
+    }
 }
 
 impl Default for ServerConfig {
     fn default() -> Self {
-        Self { port: DEFAULT_SERVER_PORT }
+        Self { bind: default_bind(), port: DEFAULT_SERVER_PORT, public_url: None, admin_auth: None }
     }
+}
+
+fn default_bind() -> IpAddr {
+    IpAddr::V4(Ipv4Addr::LOCALHOST)
+}
+
+fn default_user_header() -> String {
+    "x-auth-request-email".into()
+}
+fn default_name_header() -> String {
+    "x-auth-request-user".into()
+}
+fn default_roles_header() -> String {
+    "x-ragbits-roles".into()
+}
+fn default_admin_role() -> String {
+    "admin".into()
 }
 
 fn default_server_port() -> u16 {
@@ -167,10 +224,18 @@ pub fn resolve_record(config: &Config, spec: AgentSpec) -> Result<(String, Agent
 
 /// The address users chat with an agent at: its own domain when configured, otherwise the
 /// launcher's path route — never the upstream port, which is an internal detail.
-pub fn chat_url(name: &str, record: &AgentRecord, server_port: u16) -> String {
+pub fn chat_url_at(
+    name: &str,
+    record: &AgentRecord,
+    server_port: u16,
+    public_url: Option<&str>,
+) -> String {
     match &record.domain {
         Some(domain) => format!("http://{domain}/"),
-        None => format!("http://127.0.0.1:{server_port}/{name}/"),
+        None => match public_url {
+            Some(origin) => format!("{}/{name}/", origin.trim_end_matches('/')),
+            None => format!("http://127.0.0.1:{server_port}/{name}/"),
+        },
     }
 }
 
@@ -240,7 +305,20 @@ pub fn load() -> Result<Config> {
         return Ok(Config::default());
     }
     let raw = fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
-    toml::from_str(&raw).with_context(|| format!("parsing {}", path.display()))
+    let config: Config =
+        toml::from_str(&raw).with_context(|| format!("parsing {}", path.display()))?;
+    if !config.server.bind.is_loopback() {
+        if config.server.admin_auth.is_none() {
+            bail!("a non-loopback server.bind requires server.admin_auth");
+        }
+        if config.server.public_url.is_none() {
+            bail!("a non-loopback server.bind requires server.public_url");
+        }
+    }
+    if let Some(auth) = &config.server.admin_auth {
+        auth.validate()?;
+    }
+    Ok(config)
 }
 
 pub fn save(config: &Config) -> Result<()> {
@@ -316,11 +394,11 @@ mod tests {
         let record = record_on_port(8102, None);
 
         assert_eq!(
-            chat_url("trip-concierge", &record, 8000),
+            chat_url_at("trip-concierge", &record, 8000, None),
             "http://127.0.0.1:8000/trip-concierge/"
         );
         assert_eq!(
-            chat_url("trip-concierge", &record, 8000).trim_end_matches('/'),
+            chat_url_at("trip-concierge", &record, 8000, None).trim_end_matches('/'),
             "http://127.0.0.1:8000/trip-concierge"
         );
     }
@@ -329,7 +407,10 @@ mod tests {
     fn a_domain_backed_agent_keeps_its_own_origin() {
         let record = record_on_port(8102, Some("chat.example.com".into()));
 
-        assert_eq!(chat_url("x", &record, 8000).trim_end_matches('/'), "http://chat.example.com");
+        assert_eq!(
+            chat_url_at("x", &record, 8000, None).trim_end_matches('/'),
+            "http://chat.example.com"
+        );
     }
 
     /// `ragbits add` refuses a project it cannot classify, so a missing entry here is the difference

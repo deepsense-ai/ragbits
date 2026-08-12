@@ -1,10 +1,9 @@
-//! The launcher's own surface: `/ragbits/api/*` JSON for the CLI and home page, `/` for humans.
-//! Bound to 127.0.0.1 only and unauthenticated — a local dev tool. Any non-local bind must grow
-//! auth first (hard requirement, not a TODO).
+//! The launcher's own surface: authenticated `/ragbits/api/*` JSON for the CLI and React console.
+//! Remote access is guarded by `admin_auth`; loopback keeps the local-development principal.
 
-use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
-use axum::response::{Html, IntoResponse, Response};
+use axum::extract::{Extension, Path, Query, State};
+use axum::http::{Method, StatusCode};
+use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::Deserialize;
 
@@ -12,14 +11,10 @@ use crate::brand;
 use crate::config::agent_log_path;
 use crate::server::AppState;
 
-const DASHBOARD: &str = include_str!("../assets/admin/index.html");
-
-pub async fn dashboard() -> Html<String> {
-    Html(
-        DASHBOARD
-            .replace("{{BRAND_DISPLAY}}", brand::BRAND_DISPLAY)
-            .replace("{{DOCS_URL}}", brand::DOCS_URL),
-    )
+pub async fn me(
+    Extension(principal): Extension<crate::admin_auth::AdminPrincipal>,
+) -> Json<serde_json::Value> {
+    Json(serde_json::json!(principal))
 }
 
 /// Everything the home page shows besides the agent list: overall stats and the (read-only)
@@ -55,7 +50,10 @@ pub async fn overview(State(state): State<AppState>) -> Json<serde_json::Value> 
 }
 
 pub async fn list_agents(State(state): State<AppState>) -> Json<serde_json::Value> {
-    let registry = state.config.read().await.agents.clone();
+    let config = state.config.read().await;
+    let registry = config.agents.clone();
+    let public_url = config.server.public_url.clone();
+    drop(config);
     let mut agents = Vec::new();
     for (name, record) in &registry {
         let agent_state = state.supervisor.state(name, record).await;
@@ -67,7 +65,7 @@ pub async fn list_agents(State(state): State<AppState>) -> Json<serde_json::Valu
             "path": record.path,
             "autostart": record.autostart,
             "state": agent_state,
-            "chat_url": crate::config::chat_url(name, record, state.server_port),
+            "chat_url": crate::config::chat_url_at(name, record, state.server_port, public_url.as_deref()),
             "chat_label": match &record.domain {
                 Some(domain) => domain.clone(),
                 None => format!("/{name}/"),
@@ -96,7 +94,12 @@ pub async fn agent_details(State(state): State<AppState>, Path(name): Path<Strin
     Json(serde_json::json!({
         "name": name,
         "state": agent_state,
-        "chat_url": crate::config::chat_url(&name, record, state.server_port),
+        "chat_url": crate::config::chat_url_at(
+            &name,
+            record,
+            state.server_port,
+            state.config.read().await.server.public_url.as_deref(),
+        ),
         "log_path": agent_log_path(&name).map(|p| p.display().to_string()).ok(),
         "config": {
             "path": record.path,
@@ -115,6 +118,72 @@ pub async fn agent_details(State(state): State<AppState>, Path(name): Path<Strin
 
 /// The agent server's `GET /api/config`, or `None` when it can't be fetched — details must
 /// degrade to registry-only, never error, when the agent is mid-start or misbehaving.
+pub async fn agent_users(State(state): State<AppState>, Path(name): Path<String>) -> Response {
+    forward_project_admin(&state, &name, Method::GET, "/api/auth/admin/users", None).await
+}
+
+pub async fn update_agent_user(
+    State(state): State<AppState>,
+    Path((name, user_id)): Path<(String, String)>,
+    Json(body): Json<serde_json::Value>,
+) -> Response {
+    if user_id.is_empty()
+        || !user_id.chars().all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.'))
+    {
+        return (StatusCode::UNPROCESSABLE_ENTITY, "invalid user id\n").into_response();
+    }
+    let path = format!("/api/auth/admin/users/{user_id}");
+    forward_project_admin(&state, &name, Method::PATCH, &path, Some(body)).await
+}
+
+async fn forward_project_admin(
+    state: &AppState,
+    name: &str,
+    method: Method,
+    path: &str,
+    body: Option<serde_json::Value>,
+) -> Response {
+    use http_body_util::BodyExt;
+    let Some(record) = state.config.read().await.agents.get(name).cloned() else {
+        return (StatusCode::NOT_FOUND, "unknown project\n").into_response();
+    };
+    if state.supervisor.state(name, &record).await != crate::supervisor::AgentState::Healthy {
+        return (StatusCode::SERVICE_UNAVAILABLE, "project is not running\n").into_response();
+    }
+    let Ok(uri) = record.upstream().uri(path) else {
+        return (StatusCode::INTERNAL_SERVER_ERROR, "invalid project admin URI\n").into_response();
+    };
+    let payload = body.map(|value| value.to_string()).unwrap_or_default();
+    let request = hyper::Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("authorization", format!("Bearer {}", state.admin_token))
+        .header("content-type", "application/json")
+        .body(axum::body::Body::from(payload));
+    let Ok(request) = request else {
+        return (StatusCode::INTERNAL_SERVER_ERROR, "cannot build project request\n")
+            .into_response();
+    };
+    let response = match tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        state.client.request(request),
+    )
+    .await
+    {
+        Ok(Ok(response)) => response,
+        _ => {
+            return (StatusCode::BAD_GATEWAY, "project admin endpoint did not answer\n")
+                .into_response()
+        }
+    };
+    let status = response.status();
+    let bytes = match response.into_body().collect().await {
+        Ok(body) => body.to_bytes(),
+        Err(_) => return (StatusCode::BAD_GATEWAY, "invalid project response\n").into_response(),
+    };
+    (status, [("content-type", "application/json")], bytes).into_response()
+}
+
 async fn fetch_agent_config(
     client: &crate::proxy::HttpClient,
     upstream: &crate::upstream::Upstream,
@@ -203,7 +272,12 @@ pub async fn submit_agent(
         "upstream": record.upstream().to_string(),
         "framework": record.framework,
         "state": agent_state,
-        "chat_url": crate::config::chat_url(&name, &record, state.server_port),
+        "chat_url": crate::config::chat_url_at(
+            &name,
+            &record,
+            state.server_port,
+            state.config.read().await.server.public_url.as_deref(),
+        ),
         "log_path": agent_log_path(&name).map(|p| p.display().to_string()).ok(),
     }))
     .into_response()

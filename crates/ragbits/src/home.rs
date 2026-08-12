@@ -184,6 +184,9 @@ fn print_chat_url(name: &str) -> Result<()> {
     let Some(record) = cfg.agents.get(name) else {
         bail!("no agent named {name:?}");
     };
-    println!("chat at {}", config::chat_url(name, record, cfg.server.port));
+    println!(
+        "chat at {}",
+        config::chat_url_at(name, record, cfg.server.port, cfg.server.public_url.as_deref())
+    );
     Ok(())
 }

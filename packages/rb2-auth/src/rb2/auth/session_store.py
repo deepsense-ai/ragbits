@@ -90,6 +90,26 @@ class AuthSessionStore(SessionStore):
         row are simply absent from the result (the caller degrades to showing the raw id)."""
         return await self.db.aread(lambda view: self._get_users_by_ids_in(view, user_ids))
 
+    async def get_user_access(self, user_id: str) -> tuple[list[str], bool]:
+        row = await self.db.aread(lambda view: view.get(USERS, (user_id,)))
+        if row is None:
+            return ([], False)
+        return (list(row.get("roles", [])), bool(row.get("disabled")))
+
+    async def list_users(self) -> list[dict]:
+        """Project-local user directory for the launcher's admin console."""
+        return await self.db.aread(
+            lambda view: [
+                {"user_id": key[0], **row, "roles": row.get("roles", []), "disabled": bool(row.get("disabled"))}
+                for key, row in view.prefix(USERS)
+            ]
+        )
+
+    async def update_user_access(self, user_id: str, *, roles: list[str], disabled: bool) -> dict | None:
+        return await self.db.awrite(
+            lambda txn: self._update_user_access_in(txn, user_id, roles, disabled), AUTH.module_id
+        )
+
     async def cleanup_expired(self) -> None:
         await self.db.awrite(self._cleanup_expired_in, AUTH.module_id)
 
@@ -179,6 +199,9 @@ class AuthSessionStore(SessionStore):
                 "email_verified": email_verified,
                 "created_at": created_at,
                 "updated_at": now,
+                # Access is project-local and managed separately from the IdP profile refresh.
+                "roles": existing.get("roles", []) if existing is not None else [],
+                "disabled": bool(existing.get("disabled")) if existing is not None else False,
             },
         )
         old_email = existing.get("email") if existing is not None else None
@@ -188,6 +211,17 @@ class AuthSessionStore(SessionStore):
             txn.delete(USERS_BY_EMAIL, (old_lower, user_id))
         if new_lower is not None:
             txn.put(USERS_BY_EMAIL, (new_lower, user_id), {"updated_at": now, "email_verified": email_verified})
+
+    @staticmethod
+    def _update_user_access_in(txn: WriteView, user_id: str, roles: list[str], disabled: bool) -> dict | None:
+        row = txn.get(USERS, (user_id,))
+        if row is None:
+            return None
+        row["roles"] = sorted(set(roles))
+        row["disabled"] = disabled
+        row["updated_at"] = now_utc()
+        txn.put(USERS, (user_id,), row)
+        return {"user_id": user_id, **row}
 
     @staticmethod
     def _get_user_by_email_in(view: ReadView, email: str) -> DirectoryUser | None:

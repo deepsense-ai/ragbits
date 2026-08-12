@@ -17,6 +17,7 @@ from fastapi import HTTPException, Request
 
 from .config import auth_disabled, default_tenant, default_user, embed_signing_secret
 from .embed_tokens import verify_embed_token
+from .session_store import AuthSessionStore
 from .types import Principal
 
 logger = logging.getLogger(__name__)
@@ -44,13 +45,16 @@ async def get_principal(request: Request) -> Principal:
         if not (response.success and response.user):
             raise HTTPException(status_code=401, detail="Invalid or expired session")
         user = response.user
+        roles, disabled = await AuthSessionStore(request.app.state.db).get_user_access(user.user_id)
+        if disabled:
+            raise HTTPException(status_code=403, detail="User access is disabled")
         tenant_key = str(user.metadata.get("tenant_key") or user.user_id)
         return Principal(
             user_id=user.user_id,
             tenant_key=tenant_key,
             email=user.email,
             email_verified=bool(user.metadata.get("verified_email")),
-            groups=user.groups,
+            groups=sorted(set(user.groups + roles)),
         )
 
     if auth_disabled():

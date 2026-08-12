@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hmac
 import logging
+import os
 from typing import Annotated
 
 from fastapi import APIRouter, Cookie, HTTPException, Request, Response
@@ -33,6 +34,7 @@ from .config import (
     validate_return_to,
 )
 from .embed_tokens import mint_embed_token
+from .session_store import AuthSessionStore
 from .types import Principal, User
 
 logger = logging.getLogger(__name__)
@@ -80,9 +82,53 @@ class EmbedTokenResponse(BaseModel):
     expires_in: int
 
 
+class AdminUserAccess(BaseModel):
+    roles: list[str]
+    disabled: bool = False
+
+
+class AdminUserResponse(BaseModel):
+    user_id: str
+    email: str | None = None
+    name: str | None = None
+    picture: str | None = None
+    provider: str | None = None
+    tenant_key: str | None = None
+    email_verified: bool | None = None
+    roles: list[str] = []
+    disabled: bool = False
+
+
 # ------------------------------------------------------------------
 # Routes
 # ------------------------------------------------------------------
+
+
+def _require_launcher(request: Request) -> None:
+    """Authenticate the launcher's private project-administration channel."""
+    secret = os.getenv("RAGBITS_LAUNCHER_ADMIN_TOKEN", "")
+    supplied = request.headers.get("authorization", "")
+    if not secret or not hmac.compare_digest(supplied.encode(), f"Bearer {secret}".encode()):
+        raise HTTPException(status_code=401, detail="Launcher authentication required")
+
+
+@router.get("/admin/users", response_model=list[AdminUserResponse])
+async def list_admin_users(request: Request) -> list[dict]:
+    _require_launcher(request)
+    return await AuthSessionStore(request.app.state.db).list_users()
+
+
+@router.patch("/admin/users/{user_id}", response_model=AdminUserResponse)
+async def update_admin_user(user_id: str, body: AdminUserAccess, request: Request) -> dict:
+    _require_launcher(request)
+    if len(body.roles) > 32 or any(not role or len(role) > 64 for role in body.roles):
+        raise HTTPException(status_code=422, detail="Invalid roles")
+    updated = await AuthSessionStore(request.app.state.db).update_user_access(
+        user_id, roles=body.roles, disabled=body.disabled
+    )
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Unknown user")
+    return updated
 
 
 @router.get("/authorize/google", response_model=AuthorizeResponse)
@@ -191,12 +237,15 @@ async def get_current_user(request: Request, session_id: SessionIdCookie = None)
         raise HTTPException(status_code=401, detail="Invalid or expired session")
 
     user: User = auth_response.user
+    roles, disabled = await AuthSessionStore(request.app.state.db).get_user_access(user.user_id)
+    if disabled:
+        raise HTTPException(status_code=403, detail="User access is disabled")
     return UserResponse(
         user_id=user.user_id,
         username=user.username,
         email=user.email,
         full_name=user.full_name,
-        groups=user.groups,
+        groups=sorted(set(user.groups + roles)),
     )
 
 

@@ -2,6 +2,8 @@
 //! and (next milestone) scaffolds new agents with a coding agent of your choice.
 
 mod admin;
+mod admin_auth;
+mod admin_ui;
 mod analytics;
 mod brand;
 mod cli;

@@ -219,7 +219,7 @@ pub async fn list() -> Result<()> {
             record.framework,
             record.port,
             state,
-            config::chat_url(name, record, cfg.server.port),
+            config::chat_url_at(name, record, cfg.server.port, cfg.server.public_url.as_deref()),
             record.path.display()
         );
     }
