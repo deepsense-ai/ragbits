@@ -9,7 +9,7 @@ derived from records core already writes, so installing it costs nothing until s
 dashboard.
 
 ```bash
-mise run analytics:dashboard    # seed, build, serve; dashboard at /ragbits/analytics/
+mise run analytics:dashboard    # seed, build, serve; dashboard at /ragbits/admin/analytics
 mise run analytics:seed         # just the data, into a scratch database
 ```
 
@@ -110,12 +110,11 @@ extension does not announce the dashboard outside that deployment.
 ## The dashboard
 
 The extension ships **no UI**. It contributes the data and the `features.analytics` announcement; the
-dashboard is its own page (`frontend/apps/analytics`), served by the **Rust launcher** at
-`/ragbits/analytics/` and linked from the launcher's home page.
+dashboard is the **Analytics page of the operator console** (`frontend/apps/admin`), served by the
+**Rust launcher** at `/ragbits/admin/analytics` (the old `/ragbits/analytics/` URL redirects there).
 
-That split is deliberate. Analytics is an operator surface — opened beside the launcher's dashboard,
-not from inside a conversation — so it is not a chat plugin. It also needs a pivot engine and a page of
-its own, and the launcher's hand-written admin HTML has no build step.
+That split is deliberate. Analytics is an operator surface — opened beside the console's project
+list, not from inside a conversation — so it is not a chat plugin.
 
 The page reads data through the launcher's existing reverse proxy (`/{project}/api/analytics/facts`)
 and discovers what it can chart from the launcher's registry: any project announcing

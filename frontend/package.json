@@ -11,13 +11,12 @@
     "dev:chat": "npm run dev --workspace=apps/chat",
     "dev:browser": "npm run dev --workspace=apps/event-browser",
     "dev:embed": "npm run dev --workspace=apps/embed-demo",
-    "build": "npm run build --workspace=apps/chat && npm run build --workspace=apps/event-browser && npm run build --workspace=apps/embed-demo && npm run build --workspace=apps/analytics && npm run build --workspace=apps/admin",
+    "build": "npm run build --workspace=apps/chat && npm run build --workspace=apps/event-browser && npm run build --workspace=apps/embed-demo && npm run build --workspace=apps/admin",
     "preview:chat": "npm run preview --workspace=apps/chat",
     "preview:browser": "npm run preview --workspace=apps/event-browser",
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
-    "dev:analytics": "npm run dev --workspace=apps/analytics",
     "dev:admin": "npm run dev --workspace=apps/admin"
   },
   "devDependencies": {

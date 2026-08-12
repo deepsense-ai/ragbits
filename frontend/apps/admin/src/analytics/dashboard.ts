@@ -1,9 +1,10 @@
 /**
  * The analytics dashboard: a grid of Perspective viewers over the project fact tables.
  *
- * Served by the Rust launcher, not by the chat app. It is an operator surface — you open it beside the
- * launcher's own dashboard, not from inside a conversation — and it reads its data through the
- * launcher's existing reverse proxy, so it needs no new launcher API of its own.
+ * A page of the operator console (`AnalyticsPage.tsx` renders its markup and mounts this module), not
+ * a standalone app. It is an operator surface — you open it beside the console's project list, not
+ * from inside a conversation — and it reads its data through the launcher's existing reverse proxy,
+ * so it needs no new launcher API of its own.
  *
  * **The unit is a project, not an agent**, and the distinction matters because this repo overloads the
  * word. A launcher entry is one directory, one port, one process, one database file — a *project*. A
@@ -44,7 +45,7 @@ import type { GridItemHTMLElement, GridStackWidget } from 'gridstack'
 
 import '@finos/perspective-viewer/dist/css/themes.css'
 import 'gridstack/dist/gridstack.min.css'
-import './style.css'
+import './analytics.css'
 import {
     assertCurrentAnalyticsPayload,
     LoadCoordinator,
@@ -224,16 +225,18 @@ const EMPTY_SCHEMAS: Record<TableName, Record<string, PerspectiveType>> = {
     },
 }
 
-const toolbar = {
-    project: document.querySelector<HTMLSelectElement>('#project')!,
-    reload: document.querySelector<HTMLButtonElement>('#reload')!,
-    addTable: document.querySelector<HTMLSelectElement>('#add-table')!,
-    add: document.querySelector<HTMLButtonElement>('#add-panel')!,
-    save: document.querySelector<HTMLButtonElement>('#save')!,
-    reset: document.querySelector<HTMLButtonElement>('#reset')!,
-    status: document.querySelector<HTMLSpanElement>('#status')!,
+// Bound at mount time: the page's markup belongs to `AnalyticsPage.tsx`, and only one analytics
+// page exists at a time, so module-level bindings assigned by `mountAnalytics` are enough.
+let toolbar: {
+    project: HTMLSelectElement
+    reload: HTMLButtonElement
+    addTable: HTMLSelectElement
+    add: HTMLButtonElement
+    save: HTMLButtonElement
+    reset: HTMLButtonElement
+    status: HTMLSpanElement
 }
-const grid = document.querySelector<HTMLDivElement>('#grid')!
+let grid: HTMLDivElement
 
 function setStatus(text: string, warn = false): void {
     toolbar.status.textContent = text
@@ -878,14 +881,29 @@ async function loadCurrent(source: Source, attempt: LoadAttempt): Promise<void> 
     toolbar.reset.disabled = saved === null
 }
 
-async function main(): Promise<void> {
-    await Promise.all([
+/**
+ * The Perspective engine, initialised at most once. `init_server` / `init_client` throw on a second
+ * call, and the page can be mounted, left, and mounted again without a reload — so the WASM boot is
+ * a module-level singleton the mounts share.
+ */
+let engine: Promise<psp.Client> | null = null
+function ensureEngine(): Promise<psp.Client> {
+    engine ??= Promise.all([
         perspective.init_server(fetch(SERVER_WASM)),
         perspective_viewer.init_client(fetch(CLIENT_WASM)),
-    ])
-    worker = await perspective.worker()
+    ]).then(() => perspective.worker())
+    return engine
+}
+
+/** Bumped by every mount and unmount, so an async boot from a page already left goes quiet. */
+let mountGeneration = 0
+
+async function main(): Promise<void> {
+    const generation = mountGeneration
+    worker = await ensureEngine()
 
     const sources = await discover()
+    if (generation !== mountGeneration) return
     if (sources.length === 0) {
         setStatus('no running project offers analytics — start one, or install rb2-analytics in it', true)
         return
@@ -960,6 +978,29 @@ async function main(): Promise<void> {
     reload()
 }
 
-main().catch((cause: unknown) => {
-    setStatus(`could not start — ${cause instanceof Error ? cause.message : String(cause)}`, true)
-})
+/**
+ * Bind the dashboard to the page's markup and start it. Returns the teardown for the React effect
+ * that called it: it aborts whatever load is in flight (`loads.begin()` cancels the previous
+ * attempt) and releases the WASM-held tables and viewers, so navigating away does not leak a grid.
+ */
+export function mountAnalytics(root: HTMLElement): () => void {
+    mountGeneration += 1
+    toolbar = {
+        project: root.querySelector<HTMLSelectElement>('#project')!,
+        reload: root.querySelector<HTMLButtonElement>('#reload')!,
+        addTable: root.querySelector<HTMLSelectElement>('#add-table')!,
+        add: root.querySelector<HTMLButtonElement>('#add-panel')!,
+        save: root.querySelector<HTMLButtonElement>('#save')!,
+        reset: root.querySelector<HTMLButtonElement>('#reset')!,
+        status: root.querySelector<HTMLSpanElement>('#status')!,
+    }
+    grid = root.querySelector<HTMLDivElement>('#grid')!
+    main().catch((cause: unknown) => {
+        setStatus(`could not start — ${cause instanceof Error ? cause.message : String(cause)}`, true)
+    })
+    return () => {
+        mountGeneration += 1
+        loads.begin()
+        clear()
+    }
+}

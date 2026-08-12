@@ -118,11 +118,11 @@ export RAGBITS_TENANT_ID="${RAGBITS_TENANT_ID:-demo-tenant}"
 export ANALYTICS_SEED_AGENT="${ANALYTICS_SEED_AGENT:-classifier}"
 export RAGBITS_AUTH_DISABLED=1
 mise run analytics:seed
-(cd frontend && npm install --no-audit --no-fund && npm run build --workspace=apps/analytics)
+(cd frontend && npm install --no-audit --no-fund && npm run build --workspace=apps/admin)
 cargo build -p ragbits
 ./target/debug/ragbits list 2>/dev/null | grep -q '^classify ' || \
   ./target/debug/ragbits add --name classify --path examples/classification --port 8110
-echo "dashboard: http://127.0.0.1:8000/ragbits/analytics/"
+echo "dashboard: http://127.0.0.1:8000/ragbits/admin/analytics"
 exec ./target/debug/ragbits up
 """
 

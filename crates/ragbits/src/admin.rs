@@ -49,6 +49,39 @@ pub async fn overview(State(state): State<AppState>) -> Json<serde_json::Value> 
     }))
 }
 
+/// Who owns a project, for the console: the Unix owner of its project root. The launcher is a
+/// local supervisor, so filesystem ownership is the one ownership fact that actually exists —
+/// there is no owner column to invent. `None` when the path is gone or the uid has no name.
+pub fn project_owner(path: &std::path::Path) -> Option<String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let uid = std::fs::metadata(path).ok()?.uid();
+        let mut buf = vec![0u8; 512];
+        let mut pwd: libc::passwd = unsafe { std::mem::zeroed() };
+        let mut found: *mut libc::passwd = std::ptr::null_mut();
+        loop {
+            let rc = unsafe {
+                libc::getpwuid_r(uid, &mut pwd, buf.as_mut_ptr().cast(), buf.len(), &mut found)
+            };
+            if rc == libc::ERANGE {
+                buf.resize(buf.len() * 2, 0);
+                continue;
+            }
+            if rc != 0 || found.is_null() {
+                return None;
+            }
+            let name = unsafe { std::ffi::CStr::from_ptr(pwd.pw_name) };
+            return name.to_str().ok().map(str::to_owned);
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        None
+    }
+}
+
 pub async fn list_agents(State(state): State<AppState>) -> Json<serde_json::Value> {
     let config = state.config.read().await;
     let registry = config.agents.clone();
@@ -65,14 +98,73 @@ pub async fn list_agents(State(state): State<AppState>) -> Json<serde_json::Valu
             "path": record.path,
             "autostart": record.autostart,
             "state": agent_state,
+            "owner": project_owner(&record.path),
             "chat_url": crate::config::chat_url_at(name, record, state.server_port, public_url.as_deref()),
             "chat_label": match &record.domain {
                 Some(domain) => domain.clone(),
                 None => format!("/{name}/"),
             },
+            "activity": agent_activity(name),
         }));
     }
     Json(serde_json::json!({ "agents": agents }))
+}
+
+/// The console deliberately reports only launcher-owned activity. A project may expose richer
+/// usage telemetry through its own analytics extension, but the launcher must not invent it.
+fn agent_activity(name: &str) -> serde_json::Value {
+    let Ok(path) = agent_log_path(name) else { return serde_json::Value::Null };
+    let Ok(metadata) = std::fs::metadata(&path) else { return serde_json::Value::Null };
+    let updated_at = metadata.modified().ok().and_then(|time| {
+        time.duration_since(std::time::UNIX_EPOCH).ok().map(|duration| duration.as_secs())
+    });
+    let last_line = std::fs::read_to_string(path).ok().and_then(|content| {
+        content.lines().rev().find(|line| !line.trim().is_empty()).map(str::to_owned)
+    });
+    serde_json::json!({ "updated_at": updated_at, "last_line": last_line })
+}
+
+/// Return the installed extension announcements from all reachable projects. The launcher has no
+/// package index, so "available" means available in a running project's server contract; this is
+/// honest for local and air-gapped deployments and leaves Marketplace discovery to a future API.
+pub async fn plugins(State(state): State<AppState>) -> Json<serde_json::Value> {
+    let registry = state.config.read().await.agents.clone();
+    let mut by_id: std::collections::BTreeMap<String, (Vec<String>, bool)> =
+        std::collections::BTreeMap::new();
+    for (name, record) in &registry {
+        if state.supervisor.state(name, record).await != crate::supervisor::AgentState::Healthy {
+            continue;
+        }
+        let Some(upstream) = state.supervisor.healthy_upstream(name, record).await else {
+            continue;
+        };
+        let Some(config) = fetch_agent_config(&state.client, &upstream).await else { continue };
+        let features = config.get("features").and_then(serde_json::Value::as_object);
+        let ui_plugins =
+            config.get("ui").and_then(|ui| ui.get("plugins")).and_then(serde_json::Value::as_array);
+        if let Some(features) = features {
+            for id in features.keys() {
+                let entry = by_id.entry(id.clone()).or_insert_with(|| (Vec::new(), false));
+                entry.0.push(name.clone());
+            }
+        }
+        if let Some(ui_plugins) = ui_plugins {
+            for id in ui_plugins.iter().filter_map(serde_json::Value::as_str) {
+                let entry = by_id.entry(id.to_owned()).or_insert_with(|| (Vec::new(), false));
+                entry.1 = true;
+                if !entry.0.contains(name) {
+                    entry.0.push(name.clone());
+                }
+            }
+        }
+    }
+    let plugins = by_id
+        .into_iter()
+        .map(|(id, (projects, ui_enabled))| {
+            serde_json::json!({ "id": id, "projects": projects, "ui_enabled": ui_enabled })
+        })
+        .collect::<Vec<_>>();
+    Json(serde_json::json!({ "plugins": plugins, "source": "live-project-config" }))
 }
 
 /// One agent in full: the registry record, live state, and — when the agent answers — its own
@@ -97,6 +189,7 @@ pub async fn agent_details(State(state): State<AppState>, Path(name): Path<Strin
     Json(serde_json::json!({
         "name": name,
         "state": agent_state,
+        "owner": project_owner(&record.path),
         "chat_url": crate::config::chat_url_at(
             &name,
             record,
@@ -324,6 +417,26 @@ pub struct LogsQuery {
 
 fn default_tail() -> usize {
     200
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::project_owner;
+
+    #[test]
+    fn the_project_owner_is_the_paths_unix_owner() {
+        // A directory this process creates is owned by this process's user.
+        let dir = std::env::temp_dir().join(format!("ragbits-owner-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let owner = project_owner(&dir);
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(owner.as_deref().is_some_and(|name| !name.is_empty()), "no owner for {dir:?}");
+    }
+
+    #[test]
+    fn a_missing_path_has_no_owner() {
+        assert_eq!(project_owner(std::path::Path::new("/nonexistent/ragbits-test-path")), None);
+    }
 }
 
 pub async fn agent_logs(

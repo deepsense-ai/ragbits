@@ -12,7 +12,7 @@ use tracing::{info, warn};
 use crate::config::Config;
 use crate::proxy::{self, HttpClient};
 use crate::supervisor::Supervisor;
-use crate::{admin, analytics, brand};
+use crate::{admin, brand};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -104,6 +104,7 @@ pub async fn up(mut config: Config) -> Result<()> {
         .route("/admin", get(|| async { axum::response::Redirect::permanent("/") }))
         .route("/ragbits/api/agents", get(admin::list_agents).post(admin::submit_agent))
         .route("/ragbits/api/overview", get(admin::overview))
+        .route("/ragbits/api/plugins", get(admin::plugins))
         .route("/ragbits/api/agents/{name}", get(admin::agent_details))
         .route("/ragbits/api/agents/{name}/start", post(admin::start_agent))
         .route("/ragbits/api/agents/{name}/stop", post(admin::stop_agent))
@@ -115,8 +116,6 @@ pub async fn up(mut config: Config) -> Result<()> {
         )
         .route("/ragbits/api/me", get(admin::me))
         .merge(crate::admin_ui::routes())
-        // The analytics dashboard is cross-tenant and belongs under the same admin gate.
-        .merge(analytics::routes())
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             crate::admin_auth::require_admin,

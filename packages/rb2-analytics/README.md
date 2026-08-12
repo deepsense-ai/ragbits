@@ -85,8 +85,8 @@ tokens.
 ## The dashboard
 
 This extension ships **no UI**. It contributes the data and the `features.analytics` announcement; the
-dashboard is its own page, `frontend/apps/analytics`, served by the Rust launcher at
-**`/ragbits/analytics/`** and linked from the launcher's home page.
+dashboard is the Analytics page of the operator console, `frontend/apps/admin`, served by the Rust
+launcher at **`/ragbits/admin/analytics`** (the old `/ragbits/analytics/` URL redirects there).
 
 That split is deliberate. Analytics is an operator surface — you open it beside the launcher's
 dashboard, not from inside a conversation — so it is not a chat plugin. It also needs a pivot engine

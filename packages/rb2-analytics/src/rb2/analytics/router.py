@@ -1,4 +1,4 @@
-"""The launcher-only project analytics route.
+"""The launcher-only project analytics routes.
 
 It intentionally ignores end-user identity and reads every tenant in this project's database. That
 scope is safe only behind :func:`require_local_operator`; the extension does not announce the panel
@@ -28,12 +28,14 @@ import contextlib
 import logging
 import threading
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from .access import require_local_operator
 from .conversations import label_column
+from .pulse import pulse_payload
 from .scan import ScanResult, scan
 
 logger = logging.getLogger("serve")
@@ -89,6 +91,54 @@ def _payload(result: ScanResult, agents: list[str], limit: int) -> dict[str, Any
     }
 
 
+async def _run_scan(request: Request, scope: AgentScope, limit: int) -> ScanResult:
+    """One scan, cancellation-aware, off the event loop.
+
+    Blocking work goes to a worker thread: the scan is CPU-bound msgpack decoding over every row
+    the project has, and running it on the event loop would stall every other request on this
+    process for its whole duration.
+    """
+    cancelled = threading.Event()
+
+    async def watch_disconnect() -> None:
+        while not cancelled.is_set():
+            if await request.is_disconnected():
+                cancelled.set()
+                return
+            await asyncio.sleep(0.1)
+
+    watcher = asyncio.create_task(watch_disconnect())
+    try:
+        result = await asyncio.to_thread(
+            scan,
+            request.app.state.db,
+            agents=scope.agents,
+            deadline_seconds=DEADLINE_SECONDS,
+            limit=limit,
+            cancelled=cancelled.is_set,
+        )
+    except asyncio.CancelledError:
+        cancelled.set()
+        raise
+    except Exception as exc:  # noqa: BLE001 — surfaced as 503 below, with the cause logged
+        logger.exception("project analytics scan failed")
+        raise HTTPException(status_code=503, detail="analytics scan failed") from exc
+    finally:
+        cancelled.set()
+        watcher.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await watcher
+
+    if result.stats.truncated:
+        logger.info(
+            "project analytics scan truncated: returned %d fact rows, scanned %d of %s conversations",
+            result.stats.returned_rows,
+            result.stats.scanned_conversations,
+            result.stats.total_conversations if result.stats.total_conversations is not None else "unknown",
+        )
+    return result
+
+
 def build_router(scope: AgentScope) -> APIRouter:
     router = APIRouter()
 
@@ -97,50 +147,18 @@ def build_router(scope: AgentScope) -> APIRouter:
         request: Request,
         limit: int = Query(DEFAULT_LIMIT, ge=1, le=MAX_LIMIT),
     ) -> dict[str, Any]:
-        """Every analytics grain for the launcher-supervised project.
-
-        Blocking work goes to a worker thread: the scan is CPU-bound msgpack decoding over every row
-        the project has, and running it on the event loop would stall every other request on this
-        process for its whole duration.
-        """
-        cancelled = threading.Event()
-
-        async def watch_disconnect() -> None:
-            while not cancelled.is_set():
-                if await request.is_disconnected():
-                    cancelled.set()
-                    return
-                await asyncio.sleep(0.1)
-
-        watcher = asyncio.create_task(watch_disconnect())
-        try:
-            result = await asyncio.to_thread(
-                scan,
-                request.app.state.db,
-                agents=scope.agents,
-                deadline_seconds=DEADLINE_SECONDS,
-                limit=limit,
-                cancelled=cancelled.is_set,
-            )
-        except asyncio.CancelledError:
-            cancelled.set()
-            raise
-        except Exception as exc:  # noqa: BLE001 — surfaced as 503 below, with the cause logged
-            logger.exception("project analytics scan failed")
-            raise HTTPException(status_code=503, detail="analytics scan failed") from exc
-        finally:
-            cancelled.set()
-            watcher.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await watcher
-
-        if result.stats.truncated:
-            logger.info(
-                "project analytics scan truncated: returned %d fact rows, scanned %d of %s conversations",
-                result.stats.returned_rows,
-                result.stats.scanned_conversations,
-                result.stats.total_conversations if result.stats.total_conversations is not None else "unknown",
-            )
+        """Every analytics grain for the launcher-supervised project."""
+        result = await _run_scan(request, scope, limit)
         return _payload(result, scope.agents, limit)
+
+    @router.get("/api/analytics/pulse", dependencies=[Depends(require_local_operator)])
+    async def api_analytics_pulse(request: Request) -> dict[str, Any]:
+        """The console card's rollup: project totals, last-hour usage series, latest activity.
+
+        Same scan as the facts route — one read model, two grains of the answer — folded to a
+        payload small enough to poll. See :mod:`.pulse` for the window semantics.
+        """
+        result = await _run_scan(request, scope, DEFAULT_LIMIT)
+        return pulse_payload(result, now=datetime.now(timezone.utc))
 
     return router

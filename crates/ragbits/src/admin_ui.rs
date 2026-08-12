@@ -2,6 +2,8 @@
 //!
 //! Embedding keeps the launcher a single deployable binary. Rebuild `frontend/apps/admin` before
 //! committing UI changes; the generated files in that app's `dist/` are intentional crate assets.
+//! The console includes the analytics page, so the dist carries Perspective's WASM engine (~3 MB) —
+//! the price of the analytics dashboard needing no separately-located dist.
 
 use axum::extract::Path;
 use axum::http::{header, StatusCode};
@@ -21,6 +23,10 @@ where
         .route(MOUNT, get(|| async { Redirect::permanent("/ragbits/admin/") }))
         .route("/ragbits/admin/", get(|| async { asset_response(String::new()) }))
         .route("/ragbits/admin/{*path}", get(asset))
+        // The analytics dashboard used to be its own app at /ragbits/analytics; it is now the
+        // console's analytics page, and old links keep working.
+        .route("/ragbits/analytics", get(|| async { Redirect::permanent("/ragbits/admin/analytics") }))
+        .route("/ragbits/analytics/", get(|| async { Redirect::permanent("/ragbits/admin/analytics") }))
 }
 
 async fn asset(Path(path): Path<String>) -> Response {

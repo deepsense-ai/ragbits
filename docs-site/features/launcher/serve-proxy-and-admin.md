@@ -79,7 +79,8 @@ in `config.toml` or via the CLI — the page only points at them.
 
 ## Project analytics
 
-The **Analytics** link opens the launcher-served dashboard at `/ragbits/analytics/`. It discovers
+The **Analytics** entry in the console's sidebar opens the dashboard at `/ragbits/admin/analytics`
+(the old `/ragbits/analytics/` URL redirects there). It discovers
 running projects through `/ragbits/api/agents`; a project appears when its live configuration
 announces `features.analytics.panel`.
 

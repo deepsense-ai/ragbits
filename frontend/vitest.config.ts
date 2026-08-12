@@ -42,7 +42,7 @@ export default defineConfig({
         setupFiles: ['./vitest.setup.ts'],
         include: [
             'packages/*/__tests__/**/*.test.{ts,tsx}',
-            'apps/analytics/src/**/*.test.ts',
+            'apps/admin/src/**/*.test.ts',
             // Extension UI tests live with their serve extensions, inside the Python packages.
             '../packages/*/src/*/ui/__tests__/**/*.test.{ts,tsx}',
         ],

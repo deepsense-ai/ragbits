@@ -553,11 +553,13 @@ def _client(
 def test_the_route_refuses_a_process_outside_the_launcher(db, monkeypatch) -> None:
     with _client(db, monkeypatch, launcher=False) as client:
         assert client.get("/api/analytics/facts").status_code == 403
+        assert client.get("/api/analytics/pulse").status_code == 403
 
 
 def test_the_route_refuses_a_remote_peer(db, monkeypatch) -> None:
     with _client(db, monkeypatch, host="203.0.113.7") as client:
         assert client.get("/api/analytics/facts").status_code == 403
+        assert client.get("/api/analytics/pulse").status_code == 403
 
 
 def test_the_feature_does_not_announce_a_panel_outside_the_launcher(db, monkeypatch) -> None:
@@ -642,6 +644,128 @@ def test_the_feature_announces_its_panel_in_the_public_config(db, tenant, monkey
     with _client(db, monkeypatch) as client:
         config = client.get("/api/config").json()
     assert config["features"]["analytics"]["panel"]["endpoint"] == "/api/analytics/facts"
+    assert config["features"]["analytics"]["pulse"]["endpoint"] == "/api/analytics/pulse"
     # Not a chat plugin: the dashboard is a separate page the launcher serves, so this extension ships
     # no `ui_dir` and must not appear in the chat bundle's plugin list.
     assert "analytics" not in config["ui"]["plugins"]
+
+
+def _pulse_turn(
+    *,
+    agent: str = "agent",
+    created_at: datetime,
+    conversation_id: str = "c",
+    total_tokens: int = 10,
+    failed: int = 0,
+    status: str | None = "ok",
+) -> TurnFact:
+    return TurnFact(
+        tenant_id="t",
+        conversation_id=conversation_id,
+        turn_index=0,
+        agent=agent,
+        provider=None,
+        model=None,
+        status=status,
+        created_at=created_at,
+        duration_ms=None,
+        source_rows=1,
+        failed=failed,
+        user_messages=1,
+        assistant_messages=1,
+        messages=2,
+        tool_calls=0,
+        input_tokens=total_tokens,
+        output_tokens=0,
+        cached_tokens=0,
+        total_tokens=total_tokens,
+        billed_calls=0,
+        billed_input_tokens=0,
+        billed_output_tokens=0,
+        billed_cached_tokens=0,
+        billed_cache_write_tokens=0,
+        priced_calls=0,
+        unpriced_calls=0,
+        cost_usd=None,
+        latency_ms_total=0,
+        latency_samples=0,
+    )
+
+
+def test_the_pulse_buckets_the_last_hour_and_leaves_the_rest_out() -> None:
+    from rb2.analytics.pulse import pulse_payload
+    from rb2.analytics.scan import ScanResult
+
+    result = ScanResult(
+        turns=[
+            _pulse_turn(created_at=NOW - timedelta(minutes=2), total_tokens=7),
+            _pulse_turn(created_at=NOW - timedelta(minutes=7), total_tokens=3),
+            _pulse_turn(created_at=NOW - timedelta(minutes=61), total_tokens=100),
+            _pulse_turn(created_at=NOW + timedelta(minutes=5), total_tokens=100),
+        ],
+        totals={"conversations": 1, "turns": 4, "total_tokens": 210, "cost_usd": None, "complete": True},
+    )
+    payload = pulse_payload(result, now=NOW)
+
+    assert len(payload["buckets"]) == 12
+    assert payload["window_totals"] == {"turns": 2, "total_tokens": 10, "failed_turns": 0}
+    assert sum(bucket["turns"] for bucket in payload["buckets"]) == 2
+    # now-2min lands in the last five-minute bucket, now-7min in the one before it.
+    assert payload["buckets"][-1] == {"start": (NOW - timedelta(minutes=5)).isoformat(), "turns": 1, "total_tokens": 7}
+    assert payload["buckets"][-2]["turns"] == 1
+    # Project totals pass through the scan's fold untouched — the window never rewrites them.
+    assert payload["totals"]["turns"] == 4
+    assert payload["exact"] is True
+
+
+def test_the_pulse_names_each_agents_latest_turn_even_outside_the_window() -> None:
+    from rb2.analytics.pulse import pulse_payload
+    from rb2.analytics.scan import ScanResult
+
+    result = ScanResult(
+        turns=[
+            _pulse_turn(agent="billing", created_at=NOW - timedelta(days=2), conversation_id="old"),
+            _pulse_turn(agent="support", created_at=NOW - timedelta(minutes=30), conversation_id="s1"),
+            _pulse_turn(agent="support", created_at=NOW - timedelta(minutes=3), conversation_id="s2"),
+        ]
+    )
+    payload = pulse_payload(result, now=NOW)
+
+    assert [(entry["agent"], entry["conversation_id"]) for entry in payload["recent"]] == [
+        ("support", "s2"),
+        ("billing", "old"),
+    ]
+    assert payload["recent"][0]["at"] == (NOW - timedelta(minutes=3)).isoformat()
+
+
+def test_a_truncated_scan_marks_the_pulse_inexact() -> None:
+    """A capped scan retained only some turn rows, so the series may undercount — the payload must
+    say so instead of presenting a sample as the population."""
+    from rb2.analytics.pulse import pulse_payload
+    from rb2.analytics.scan import ScanResult, ScanStats
+
+    result = ScanResult(stats=ScanStats(truncated=True))
+    assert pulse_payload(result, now=NOW)["exact"] is False
+
+
+def test_the_pulse_route_serves_the_card_rollup(db, tenant, monkeypatch) -> None:
+    before = scan(db, agents=AGENTS).totals.get("conversations", 0)
+    seed(db, tenant_id=tenant, conversations=6, days=2, now=NOW)
+    with _client(db, monkeypatch) as client:
+        response = client.get("/api/analytics/pulse")
+    assert response.status_code == 200
+    body = response.json()
+
+    assert body["totals"]["conversations"] == before + 6
+    assert body["totals"]["turns"] > 0
+    assert len(body["buckets"]) == 12
+    assert body["window"] == {
+        "minutes": 60,
+        "bucket_minutes": 5,
+        "start": body["window"]["start"],
+        "end": body["generated_at"],
+    }
+    assert {entry["agent"] for entry in body["recent"]} <= set(AGENTS)
+    assert body["exact"] is True
+    # A rollup, not a fact dump: none of the four tables crosses this route.
+    assert not any(key in body for key in ("conversations", "turns", "annotations", "subagents"))

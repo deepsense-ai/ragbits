@@ -18,9 +18,6 @@ pub const ENV_LAUNCHER: &str = "RAGBITS_LAUNCHER";
 /// A built chat UI handed to the agent server: the serve layer mounts it at `/` when the app
 /// never called `set_frontend`, so the launcher's chat links answer with a UI, not a 404.
 pub const ENV_FRONTEND_DIST: &str = "RAGBITS_FRONTEND_DIST";
-/// Built analytics dashboard the launcher serves at `/ragbits/analytics` — see `analytics.rs`.
-/// Unset in a dev checkout, where the repo's own `frontend/apps/analytics/dist` is found instead.
-pub const ENV_ANALYTICS_DIST: &str = "RAGBITS_ANALYTICS_DIST";
 /// Per-agent state directory the launcher creates and exports before spawn; the serve layer
 /// puts its embedded database file (`ragbits.redb`) there.
 pub const ENV_AGENT_STATE_DIR: &str = "RAGBITS_STATE_DIR";
