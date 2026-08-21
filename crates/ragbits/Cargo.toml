@@ -6,7 +6,7 @@ description = "The ragbits launcher: register, supervise, and reverse-proxy AG-U
 
 [dependencies]
 anyhow = "1"
-axum = "0.8"
+axum = { version = "0.8", features = ["multipart"] }
 clap = { version = "4", features = ["derive"] }
 directories = "5"
 http-body-util = "0.1"
@@ -18,6 +18,7 @@ inquire = "0.7"
 libc = "0.2"
 mime_guess = "2"
 rand = "0.9"
+redb = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }
@@ -26,3 +27,18 @@ tower-http = { version = "0.6", features = ["fs"] }
 tower-service = "0.3"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+jsonschema = { version = "0.49.9", default-features = false }
+ed25519-dalek = "2"
+base64 = "0.22"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "multipart"] }
+tar = "0.4"
+sha2 = "0.10"
+flate2 = "1.1.9"
+bytes = "1.12.1"
+hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "ring", "webpki-roots", "tls12"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+
+[dev-dependencies]
+tempfile = "3"

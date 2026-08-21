@@ -26,7 +26,7 @@ from typing import Any
 
 from rb2.history.tables import now_utc
 from rb2.serve.extensions import Extension, TurnHooks
-from rb2.db import Database, ModuleHandle, Schema, TableSpec, WriteView
+from rb2.ext import Data, Erasure, Extension, Server, Turn, TurnHooks
 
 logger = logging.getLogger("serve")
 
@@ -35,10 +35,10 @@ EXTENSION_ID = "ragbits_chat"
 
 _MODULE = ModuleHandle(EXTENSION_ID)
 
-# (tenant_id, conversation_id) -> {state: dict, updated_at}
-STATE = _MODULE.table("conversation_state")
+# -> {state: dict, updated_at}
+STATE = _MODULE.table("conversation_state", key=("tenant_id", "conversation_id"))
 
-SCHEMA = Schema(version=1, tables=[TableSpec(STATE.name)])
+SCHEMA = Schema(version=1, tables=[STATE])
 
 
 def load_state(view: Any, tenant_id: str, conversation_id: str) -> dict[str, Any]:

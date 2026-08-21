@@ -29,8 +29,9 @@ import json
 from contextlib import contextmanager
 from typing import Protocol
 
-from rb2.ext.files import FileRef
+from rb2.db import Context, Database, ReadView, WriteView
 
+from .local_first import supplemented_prefix
 from .tables import CORE, MEMORY_JOURNAL, now_utc
 
 
@@ -151,7 +152,7 @@ class MemoryJournalStore:
 
         if txn is not None:
             return write(txn)
-        with self.db.write_sync(CORE.module_id) as view:
+        with self.db.write_sync(CORE.module_id, replicate=Context(tenant_id, conversation_id)) as view:
             return write(view)
 
     def materialize(
@@ -166,6 +167,11 @@ class MemoryJournalStore:
         """
         with self.db.read() as view:
             rows = view.prefix(MEMORY_JOURNAL, tenant_id, conversation_id)
+        return self._fold(rows, tenant_id, conversation_id, up_to_seq)
+
+    def _fold(
+        self, rows: list[tuple[tuple, dict]], tenant_id: str, conversation_id: str, up_to_seq: int | None
+    ) -> tuple[bytes, int] | None:
         if up_to_seq is not None:
             rows = [(key, row) for key, row in rows if key[2] <= up_to_seq]
         if not rows:
@@ -184,9 +190,13 @@ class MemoryJournalStore:
     async def amaterialize(
         self, tenant_id: str, conversation_id: str, up_to_seq: int | None = None
     ) -> tuple[bytes, int] | None:
-        """Async ``materialize`` for the serving layer. The write methods stay sync-only: they run
-        inside ``_persist_turn``'s worker thread, which owns the turn transaction."""
-        return await self.db.aread(lambda _view: self.materialize(tenant_id, conversation_id, up_to_seq))
+        """Async ``materialize`` for the serving layer — local-first, supplemented from the
+        aggregate (@nb/adr/0032): after a lease handover the journal's earlier rows live only
+        there, and without them the agent would start the conversation with no memory. The write
+        methods stay sync-only: they run inside ``_persist_turn``'s worker thread, which owns the
+        turn transaction."""
+        rows = await supplemented_prefix(self.db, MEMORY_JOURNAL, tenant_id, conversation_id)
+        return self._fold(rows, tenant_id, conversation_id, up_to_seq)
 
     def delete_conversation(self, tenant_id: str, conversation_id: str, *, txn: WriteView | None = None) -> int:
         """Wipe the conversation's journal — the erasure/retention hook."""

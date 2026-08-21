@@ -4,10 +4,14 @@
  *
  * Discovery follows the analytics page's pattern: the launcher's per-project details route
  * reports the project's live `/api/config`, and a project with `rb2-analytics` installed
- * announces `features.analytics.pulse.endpoint` there. The pulse is then read through the
- * launcher's reverse proxy (`/{project}{endpoint}`), so no new launcher API is involved.
+ * announces `features.analytics.pulse.endpoint` there — which is how the console tells a project
+ * without the plugin from one that is simply unreachable. The pulse itself is read through the
+ * launcher's own route, which signs the call the project requires (see `admin::relay_to_project`
+ * on the launcher side); the public proxy path would reach the same handler with no credential.
  */
 import { useEffect, useRef, useState } from 'react'
+
+import { analyticsPath } from '../launcherAnalytics'
 
 export interface PulseBucket {
     start: string
@@ -44,9 +48,10 @@ export type PulseState =
     | { kind: 'unavailable' }
 
 /**
- * Where a project's pulse lives, if its live config announced one. The endpoint is the project's
- * own claim, so it may only address a path on that project — never another origin (`//host/...`
- * is a URL, not a path).
+ * Where a project's pulse lives, if its live config announced one — the path the launcher relays to,
+ * and here only evidence that the plugin is installed at all. The endpoint is the project's own
+ * claim, so it may only address a path on that project — never another origin (`//host/...` is a
+ * URL, not a path).
  */
 export function pulseEndpoint(live: unknown): string | null {
     const features = (live as { features?: { analytics?: { pulse?: { endpoint?: unknown } } } } | null | undefined)
@@ -93,7 +98,7 @@ export function usePulses(agents: { name: string; state: string }[]): Record<str
             if (!details.ok) return { kind: 'unavailable' }
             const endpoint = pulseEndpoint(((await details.json()) as { live?: unknown }).live)
             if (!endpoint) return { kind: 'no-analytics' }
-            const response = await fetch(`/${encodeURIComponent(name)}${endpoint}`)
+            const response = await fetch(analyticsPath(name, 'pulse'))
             if (!response.ok) return { kind: 'unavailable' }
             return { kind: 'ok', pulse: (await response.json()) as Pulse }
         }

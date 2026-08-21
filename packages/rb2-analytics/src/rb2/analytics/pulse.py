@@ -43,7 +43,10 @@ def pulse_payload(result: ScanResult, *, now: datetime) -> dict[str, Any]:
     start = now - timedelta(minutes=WINDOW_MINUTES)
     bucket_span = timedelta(minutes=BUCKET_MINUTES)
     bucket_count = WINDOW_MINUTES // BUCKET_MINUTES
-    buckets = [{"start": (start + index * bucket_span).isoformat(), "turns": 0, "total_tokens": 0} for index in range(bucket_count)]
+    buckets = [
+        {"start": (start + index * bucket_span).isoformat(), "turns": 0, "total_tokens": 0}
+        for index in range(bucket_count)
+    ]
 
     window_turns = 0
     window_tokens = 0

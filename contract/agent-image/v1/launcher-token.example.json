@@ -1,0 +1,9 @@
+{
+  "public_key": "A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg",
+  "token": "ragbits1.eyJhdWQiOiJ0cmF2ZWwtLWJsdWUtMCIsImV4cCI6MTcwMDAwMDAwMCwic2NvcGUiOiJhZG1pbiJ9.XMCX5UXiQnSz-b97ajE9JNqZ6yoJZnql1da0hlYsOPfiwPRbabgDGbe1ONSqPh52lwxZSjKx_4D3dOVox3lBBw",
+  "claims": {
+    "aud": "travel--blue-0",
+    "scope": "admin",
+    "exp": 1700000000
+  }
+}

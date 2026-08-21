@@ -35,6 +35,7 @@ from typing import Any, TypeVar
 from . import keys, values
 from ._native import Database as _NativeDatabase
 from ._native import StorageError
+from .tables import KeyColumn, TableRef, TableSpec
 
 logger = logging.getLogger("rb2.db")
 
@@ -59,18 +60,6 @@ class NamespaceViolationError(RuntimeError):
     """A module tried to write outside its own table namespace."""
 
 
-@dataclass(frozen=True)
-class TableRef:
-    """Identity of one table: the owning module and the bare table name."""
-
-    module_id: str
-    name: str
-
-    @property
-    def full(self) -> str:
-        return f"{self.module_id}/{self.name}"
-
-
 def _full_name(table: TableRef | str) -> str:
     return table.full if isinstance(table, TableRef) else table
 
@@ -79,6 +68,54 @@ def _owner(table: TableRef | str) -> str:
     if isinstance(table, TableRef):
         return table.module_id
     return table.split("/", 1)[0]
+
+
+@dataclass(frozen=True)
+class Context:
+    """What the writer of a transaction knows about the scope of its writes (@nb/adr/0038).
+
+    Handed to :meth:`Database.write_sync` as ``replicate=Context(...)`` and passed through to the
+    installed :attr:`Database.outbox_writer`, which turns the transaction's change journal into
+    its outbox envelope. ``kind`` is ``"turn"`` for the one transaction of ``HistoryStore.turn()``
+    and ``"change"`` for everything else; a change names its ``conversation_id`` when the writer
+    has one (carried on the envelope, never lease-checked) and ``None`` otherwise.
+    """
+
+    tenant: str | None = None
+    conversation_id: str | None = None
+    kind: str = "change"
+
+
+#: ``writer(txn, journal, context)`` — installed once by the history layer; called inside every
+#: write transaction that recorded at least one replicating change, with an **unrestricted** view
+#: of the same transaction, right before commit (@nb/adr/0038). Must not do I/O.
+OutboxWriter = Callable[["WriteView", "ChangeJournal", Context], None]
+
+
+class ChangeJournal:
+    """The rows one write transaction wrote to **replicating** tables (@nb/adr/0032).
+
+    Attached to every :class:`WriteView` once a schema is applied (and carried through
+    :meth:`WriteView.scoped`, so an extension's ``in_commit`` writes are captured too), it
+    records every ``put`` as ``(table, key, value)`` and every delete as ``(table, key, None)``
+    for tables in ``replicating`` — the full names :func:`~rb2.db.apply_schemas` collected from
+    every module's declarations. Writes to tables that opt out (derived indexes, nonces) are not
+    recorded. The recorder is what lets a transaction's outbox row be derived from what it
+    actually wrote, rather than hand-listed per table (@nb/adr/0038).
+
+    ``replicating=None`` means no schema has been applied to the database; nothing is recorded.
+    """
+
+    def __init__(self, replicating: frozenset[str] | None) -> None:
+        self.replicating = replicating
+        self.changes: list[tuple[str, tuple, dict | None]] = []
+
+    def record(self, table: str, key: tuple, value: dict | None) -> None:
+        if self.replicating is not None and table in self.replicating:
+            self.changes.append((table, key, value))
+
+    def __len__(self) -> int:
+        return len(self.changes)
 
 
 class ReadView:
@@ -145,13 +182,17 @@ class WriteView(ReadView):
     erasure, tests) — store code must always use a scoped view.
     """
 
-    def __init__(self, txn: Any, module_id: str | None = None) -> None:
+    def __init__(self, txn: Any, module_id: str | None = None, journal: ChangeJournal | None = None) -> None:
         super().__init__(txn)
         self.module_id = module_id
+        #: Records replicating writes for the outbox (@nb/adr/0032, @nb/adr/0038); ``None`` on a
+        #: ``replicate=False`` transaction or before any schema is applied.
+        self.journal = journal
 
     def scoped(self, module_id: str) -> WriteView:
-        """The same transaction, re-scoped for another module (extension ``in_commit`` hooks)."""
-        return WriteView(self._txn, module_id)
+        """The same transaction (and change journal), re-scoped for another module (extension
+        ``in_commit`` hooks)."""
+        return WriteView(self._txn, module_id, self.journal)
 
     def _check(self, table: TableRef | str) -> str:
         owner = _owner(table)
@@ -163,10 +204,17 @@ class WriteView(ReadView):
         return _full_name(table)
 
     def put(self, table: TableRef | str, key: tuple, value: dict) -> None:
-        self._txn.put(self._check(table), keys.pack_key(*key), values.dumps(value))
+        name = self._check(table)
+        self._txn.put(name, keys.pack_key(*key), values.dumps(value))
+        if self.journal is not None:
+            self.journal.record(name, tuple(key), value)
 
     def delete(self, table: TableRef | str, key: tuple) -> bool:
-        return self._txn.delete(self._check(table), keys.pack_key(*key))
+        name = self._check(table)
+        deleted = self._txn.delete(name, keys.pack_key(*key))
+        if deleted and self.journal is not None:
+            self.journal.record(name, tuple(key), None)
+        return deleted
 
     def delete_prefix(self, table: TableRef | str, *parts: keys.KeyPart) -> int:
         """Delete every row whose key extends ``parts``; returns the count."""
@@ -175,6 +223,10 @@ class WriteView(ReadView):
             lo, hi = keys.prefix_range(*parts)
         else:
             lo = hi = None
+        if self.journal is not None and self.journal.replicating is not None and name in self.journal.replicating:
+            # A journaled delete must name each key it removed, so read them first.
+            for packed, _ in self._txn.range(name, lo, hi, False, None):
+                self.journal.record(name, keys.unpack_key(packed), None)
         return self._txn.delete_range(name, lo, hi)
 
     def create_table(self, table: TableRef | str) -> None:
@@ -190,8 +242,22 @@ class ModuleHandle:
             raise ValueError(f"invalid module id {module_id!r}")
         self.module_id = module_id
 
-    def table(self, name: str) -> TableRef:
-        return TableRef(self.module_id, name)
+    def table(
+        self,
+        name: str,
+        *,
+        key: tuple[KeyColumn | str, ...] | None = None,
+        replicate: bool = True,
+    ) -> TableRef:
+        """Mint a ref; with ``key`` it is also the table's declaration (see :class:`TableSpec`).
+
+        A module declares each of its tables once, here, with its key columns in key order and
+        ``replicate=False`` only for a derived index or a single-use nonce table; the refs then
+        go straight into its :class:`~rb2.db.Schema`. Without ``key`` the ref is identity only —
+        for reading another module's table, or for tests.
+        """
+        spec = None if key is None else TableSpec(name, key, replicate=replicate)
+        return TableRef(self.module_id, name, spec)
 
 
 def _claim_private_file(path: Path) -> None:
@@ -238,6 +304,21 @@ class Database:
         # weakly so dead loops don't accumulate. Same pattern the old psycopg conn_lock used.
         self._loop_state: weakref.WeakKeyDictionary[Any, dict[str, Any]] = weakref.WeakKeyDictionary()
         self._loop_state_guard = threading.Lock()
+        #: Full names of every replicating table, set by :func:`~rb2.db.apply_schemas` from the
+        #: modules' declarations; ``None`` until a schema has been applied. What a
+        #: :class:`ChangeJournal` filters on.
+        self.replicating: frozenset[str] | None = None
+        #: Every declared table's spec by full name, set alongside ``replicating`` — what an outbox
+        #: writer needs to read a journaled key by column name.
+        self.specs: dict[str, TableSpec] = {}
+        #: The outbox writer of @nb/adr/0038, installed once by the history layer at boot. Until
+        #: one is installed, journaled changes commit without an outbox row (a database opened
+        #: by a tool, or before the history layer is up).
+        self.outbox_writer: OutboxWriter | None = None
+        #: Called after a write transaction that carried a journal with changes has committed
+        #: (@nb/adr/0035: the commit, not a clock, triggers the replication drain). Runs on the
+        #: committing thread, so a hook must only signal — never block or write.
+        self._commit_hooks: list[Callable[[ChangeJournal], None]] = []
 
     @classmethod
     def open(cls, path: str | Path) -> Database:
@@ -265,22 +346,57 @@ class Database:
         finally:
             txn.close()
 
+    def on_commit(self, hook: Callable[[ChangeJournal], None]) -> Callable[[], None]:
+        """Register ``hook(journal)`` to run right after a journalled write transaction commits
+        with at least one replicating change; returns the function that unregisters it."""
+        self._commit_hooks.append(hook)
+
+        def remove() -> None:
+            if hook in self._commit_hooks:
+                self._commit_hooks.remove(hook)
+
+        return remove
+
     @contextmanager
-    def write_sync(self, module_id: str | None = None) -> Iterator[WriteView]:
+    def write_sync(self, module_id: str | None = None, *, replicate: Context | bool = True) -> Iterator[WriteView]:
         """The exclusive write transaction: commit on clean exit, abort on exception.
 
         Must be entered and exited within one synchronous call frame — never across an
         ``await``. Blocks (GIL released) until the write slot frees.
+
+        **Every transaction is journaled** once a schema is applied (@nb/adr/0038): on clean
+        exit, if the view recorded any write to a replicating table and an
+        :attr:`outbox_writer` is installed, the writer puts the outbox envelope into this same
+        transaction, and only then does it commit — the rows and their envelope land together or
+        not at all. ``replicate`` is the :class:`Context` the writer receives (``True`` is an
+        anonymous change; ``HistoryStore.turn()`` passes ``kind="turn"``). ``replicate=False``
+        switches the journal off for the transaction — the explicit and only exemption, for
+        eviction, the body of an erasure, and a local purge when an aggregate is the record.
         """
         started = time.monotonic()
+        if replicate is False:
+            journal, context = None, None
+        else:
+            journal = ChangeJournal(self.replicating)
+            context = replicate if isinstance(replicate, Context) else Context()
         txn = self._native.begin_write()
         try:
-            yield WriteView(txn, module_id)
+            yield WriteView(txn, module_id, journal)
+            if journal is not None and journal.changes and self.outbox_writer is not None:
+                # The writer sees every namespace: the outbox is the core's table, the
+                # transaction may be an extension's; its own puts are not journaled.
+                self.outbox_writer(WriteView(txn, None, None), journal, context)  # type: ignore[arg-type]
         except BaseException:
             txn.abort()
             raise
         else:
             txn.commit()
+            if journal is not None and journal.changes:
+                for hook in list(self._commit_hooks):
+                    try:
+                        hook(journal)
+                    except Exception:  # a signalling hook never fails the committed write
+                        logger.exception("commit hook failed (path=%s)", self.path)
         finally:
             elapsed = time.monotonic() - started
             if elapsed > SLOW_WRITE_TXN_SECONDS:
@@ -302,16 +418,18 @@ class Database:
                 self._loop_state[loop] = state
             return state
 
-    async def awrite(self, fn: Callable[[WriteView], T], module_id: str | None = None) -> T:
+    async def awrite(
+        self, fn: Callable[[WriteView], T], module_id: str | None = None, *, replicate: Context | bool = True
+    ) -> T:
         """Run ``fn(view)`` inside one write transaction on a worker thread.
 
         The per-loop gate queues concurrent writers on the event loop (fair, cancellable)
-        instead of stacking blocked threads inside Rust.
+        instead of stacking blocked threads inside Rust. ``replicate`` as in :meth:`write_sync`.
         """
         async with self._state()["write_gate"]:
 
             def run() -> T:
-                with self.write_sync(module_id) as view:
+                with self.write_sync(module_id, replicate=replicate) as view:
                     return fn(view)
 
             return await asyncio.to_thread(run)

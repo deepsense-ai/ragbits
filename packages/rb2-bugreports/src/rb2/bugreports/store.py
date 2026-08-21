@@ -13,28 +13,38 @@ from datetime import timedelta
 
 from rb2.history.tables import CONVERSATIONS, now_utc, to_us
 from rb2.serve.store import owned_by
-from rb2.db import Database, ModuleHandle, Schema, TableSpec, WriteView, pack_key, prefix_range
+from rb2.db import Database, KeyColumn, ModuleHandle, Schema, WriteView, pack_key, prefix_range
 
 BUGREPORTS_MODULE = ModuleHandle("bugreports")
 
-# (tenant_id, report_id:int) -> {kind, conversation_id, message_id, user_id, category,
-#                                description, include_conversation, diagnostics, status,
-#                                external_ref, created_at, updated_at}
+# -> {kind, conversation_id, message_id, user_id, category, description, include_conversation,
+#     diagnostics, status, external_ref, created_at, updated_at}
 # report_id replaces the SQL identity column: last key in the tenant prefix + 1, allocated inside
 # the insert's write transaction. `message_id`/`category` are legacy (never written, kept for
 # shape parity with shipped rows); `status` is the triage lifecycle (new | triaged | closed, open
 # set); `external_ref` is reserved for a tracker issue id.
-REPORTS = BUGREPORTS_MODULE.table("bug_reports")
-# (index) (tenant_id, user_id_or_"", created_at_ms:int, report_id:int) -> {} — the per-user
-# flood-guard range count ("" buckets ownerless reports, mirroring user_id IS NULL). Maintained
-# ONLY by insert_bug_report and erase_conversation.
-BY_USER = BUGREPORTS_MODULE.table("bug_reports_by_user")
-# (index) (tenant_id, conversation_id, report_id:int) -> {} — "what was reported about this
-# conversation", the erase-time scrub sweep. Maintained ONLY by insert_bug_report and
-# erase_conversation.
-BY_CONV = BUGREPORTS_MODULE.table("bug_reports_by_conv")
+REPORTS = BUGREPORTS_MODULE.table("bug_reports", key=("tenant_id", KeyColumn("report_id", "int")))
+# (index) -> {} — the per-user flood-guard range count (user_id "" buckets ownerless reports,
+# mirroring user_id IS NULL). Maintained ONLY by insert_bug_report and erase_conversation.
+BY_USER = BUGREPORTS_MODULE.table(
+    "bug_reports_by_user",
+    key=(
+        "tenant_id",
+        "user_id",
+        KeyColumn("created_at_ms", "int"),
+        KeyColumn("report_id", "int"),
+    ),
+    replicate=False,
+)
+# (index) -> {} — "what was reported about this conversation", the erase-time scrub sweep.
+# Maintained ONLY by insert_bug_report and erase_conversation.
+BY_CONV = BUGREPORTS_MODULE.table(
+    "bug_reports_by_conv",
+    key=("tenant_id", "conversation_id", KeyColumn("report_id", "int")),
+    replicate=False,
+)
 
-SCHEMA = Schema(version=1, tables=[TableSpec(t.name) for t in (REPORTS, BY_USER, BY_CONV)])
+SCHEMA = Schema(version=1, tables=[REPORTS, BY_USER, BY_CONV])
 
 
 class BugReportThrottled(Exception):

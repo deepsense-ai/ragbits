@@ -15,7 +15,8 @@ use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
 
-use crate::{brand, config, supervisor};
+use crate::provider::Timeouts;
+use crate::{brand, config, upstream};
 
 /// How long `down` lets a SIGTERM'd daemon finish stopping its agents before SIGKILL. Generous on
 /// purpose: the daemon's own shutdown gives each agent group a 5s grace, serially.
@@ -46,7 +47,13 @@ fn alive(pid: i32) -> bool {
 pub async fn up_detached(cfg: config::Config) -> Result<()> {
     let port = cfg.server.port;
     let client = crate::proxy::http_client();
-    if supervisor::probe_health(&client, &crate::upstream::Upstream::Tcp(port)).await {
+    if upstream::probe_health(
+        &client,
+        &crate::upstream::Upstream::Tcp(port),
+        Timeouts::LOOPBACK.health,
+    )
+    .await
+    {
         bail!("a {} server already answers on port {port} — nothing to do", brand::BRAND);
     }
     if let Some(pid) = read_pid() {
@@ -74,7 +81,13 @@ pub async fn up_detached(cfg: config::Config) -> Result<()> {
 
     let started = tokio::time::Instant::now();
     loop {
-        if supervisor::probe_health(&client, &crate::upstream::Upstream::Tcp(port)).await {
+        if upstream::probe_health(
+            &client,
+            &crate::upstream::Upstream::Tcp(port),
+            Timeouts::LOOPBACK.health,
+        )
+        .await
+        {
             println!(
                 "{} daemon running (pid {pid}) — http://127.0.0.1:{port}, log at {}",
                 brand::BRAND_DISPLAY,

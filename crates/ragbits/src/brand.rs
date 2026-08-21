@@ -9,11 +9,10 @@ pub const ENV_AGENT_PORT: &str = "PORT";
 /// Unix socket the agent server should bind instead of a TCP port — set by the launcher when the
 /// agent is registered with a socket upstream; the serve layer prefers it over AGUI_HOST/PORT.
 pub const ENV_AGENT_UDS: &str = "AGUI_UDS";
-/// Marker set on every agent process the launcher spawns: "a local dev launcher supervises me".
-/// Deliberately generic — it states the deployment, not a feature — so any feature that is only
-/// defensible under local supervision can gate on it. `rb2-analytics` refuses to serve its
-/// cross-tenant facts without it, which is what keeps a hand-deployed production server from
-/// ever exposing them.
+/// Marker set on every agent process the launcher spawns: "a launcher supervises me". It states
+/// the deployment, not a feature, so a project can report it and a feature can decide whether it
+/// is worth announcing itself. **Nothing may authorize on it** — any process on the machine can
+/// set it. What authorizes a launcher call is [`ENV_LAUNCHER_PUBLIC_KEY`].
 pub const ENV_LAUNCHER: &str = "RAGBITS_LAUNCHER";
 /// A built chat UI handed to the agent server: the serve layer mounts it at `/` when the app
 /// never called `set_frontend`, so the launcher's chat links answer with a UI, not a 404.
@@ -26,5 +25,33 @@ pub const ENV_AGENT_STATE_DIR: &str = "RAGBITS_STATE_DIR";
 pub const ENV_REVISION: &str = "RAGBITS_REVISION";
 /// Zero-based replica index of this process within its revision.
 pub const ENV_REPLICA: &str = "RAGBITS_REPLICA";
+/// Which instance this process is — the supervisor's key for it, and the audience of every token
+/// the launcher mints for it (`crate::identity`). A project reports it on `/health` so a probe can
+/// tell whose server answered, which a port two projects both bind otherwise hides.
+pub const ENV_INSTANCE_ID: &str = "RAGBITS_INSTANCE_ID";
+/// The public half of the launcher's signing key: what a project verifies a launcher call against.
+/// Public by construction, so an environment that materializes it into a Pod spec leaks nothing.
+///
+/// Named here, like the three above, because the registry has to refuse a declaration of it
+/// (`provider::contract::RESERVED_ENV`) — a project that could set this from its own env file
+/// would be a project that chooses which launcher to trust.
+pub const ENV_LAUNCHER_PUBLIC_KEY: &str = "RAGBITS_LAUNCHER_PUBLIC_KEY";
+/// Header carrying a minted launcher token. Deliberately not `Authorization`: that header is where
+/// a project resolves its *end users* (`rb2.auth.dependency`), and a launcher is not one of them.
+/// The credential the launcher presents to a remote execution provider, sent unchanged as the
+/// `Authorization` header of every contract call (`contract/execution-provider/v1.md`).
+pub const ENV_PROVIDER_CREDENTIAL: &str = "RAGBITS_PROVIDER_CREDENTIAL";
+/// Where an instance replicates to and reads evicted history from: the launcher's aggregate API
+/// (@nb/adr/0036), as a URL reachable from the instance.
+pub const ENV_AGGREGATE_URL: &str = "RAGBITS_AGGREGATE_URL";
+/// The project-scoped bearer token the launcher minted for that API (`crate::aggregate`).
+pub const ENV_AGGREGATE_TOKEN: &str = "RAGBITS_AGGREGATE_TOKEN";
+/// `user:password` the launcher presents to the registry that stores build contexts
+/// (`[provider.context_store]`, `auth = "basic"`). Environment only — never `config.toml`.
+pub const ENV_CONTEXT_STORE_CREDENTIAL: &str = "RAGBITS_CONTEXT_STORE_CREDENTIAL";
+pub const LAUNCHER_TOKEN_HEADER: &str = "x-ragbits-launcher-token";
+/// Names the instance a relayed admin call reached (`admin::relay_to_project`): a revisioned
+/// project keeps a user directory per instance, so the console must know which one answered.
+pub const INSTANCE_HEADER: &str = "x-ragbits-instance";
 /// Docs link surfaced in the dashboard; the local `mise docs` site in dev.
 pub const DOCS_URL: &str = "http://127.0.0.1:8200";

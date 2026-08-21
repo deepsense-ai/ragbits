@@ -59,6 +59,42 @@ run = "cargo build --release -p ragbits"
 description = "Run the launcher with repo-local config/state (RAGBITS_HOME=.ragbits)"
 run = "RAGBITS_HOME={{config_root}}/.ragbits cargo run -p ragbits --"
 
+[tasks."image:conform"]
+description = "Build the reference agent image and hold it to its contract (ragbits-conform)"
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+wheels=infra/docker/agent/wheels
+rm -rf "$wheels"
+uv build --wheel --package rb2 --out-dir "$wheels"
+uv build --wheel --package rb2-auth --out-dir "$wheels"
+uv build --wheel --package rb2-db --out-dir "$wheels"
+docker build infra/docker/agent \
+  --build-context wheelhouse="$wheels" \
+  --build-arg GIT_REVISION="$(git rev-parse HEAD)" \
+  --build-arg GIT_SOURCE="$(git remote get-url origin 2>/dev/null || echo local)" \
+  -t ragbits-reference-agent:conform
+uv run ragbits-conform --image ragbits-reference-agent:conform
+"""
+
+[tasks."test:pod-boundary"]
+description = "Prove cancellation crosses the pod boundary: build the reference agent image, run the disconnect and SIGTERM e2e against it"
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+wheels=infra/docker/agent/wheels
+rm -rf "$wheels"
+uv build --wheel --package rb2 --out-dir "$wheels"
+uv build --wheel --package rb2-auth --out-dir "$wheels"
+uv build --wheel --package rb2-db --out-dir "$wheels"
+docker build infra/docker/agent \
+  --build-context wheelhouse="$wheels" \
+  --build-arg GIT_REVISION="$(git rev-parse HEAD)" \
+  --build-arg GIT_SOURCE="$(git remote get-url origin 2>/dev/null || echo local)" \
+  -t ragbits-reference-agent:e2e
+RAGBITS_E2E_AGENT_IMAGE=ragbits-reference-agent:e2e uv run pytest tests/e2e -q
+"""
+
 [tasks."ragbits:demo"]
 description = "Register two example projects with the launcher and serve them (travel :8100, trip-concierge :8102, launcher :8000)"
 run = """
@@ -66,11 +102,16 @@ run = """
 set -euo pipefail
 export RAGBITS_HOME={{config_root}}/.ragbits
 cargo build -p ragbits
-./target/debug/ragbits list | grep -q '^travel ' || \
-  ./target/debug/ragbits add --name travel --path examples/pydantic_travel --port 8100
+# The listing is captured, not piped: `grep -q` closes the pipe on its first match, `ragbits` then
+# dies of SIGPIPE writing the next row, and `pipefail` reports a matched guard as a failed command.
+listing="$(./target/debug/ragbits list)"
+# `--set` names fields of the *local* provider's registration schema (`ragbits schema` prints it);
+# the launcher's argument parser knows nothing about them.
+grep -q '^travel ' <<<"$listing" || \
+  ./target/debug/ragbits add --name travel --set path=examples/pydantic_travel --set port=8100
 # Two projects make the analytics project picker exercise the database boundary explicitly.
-./target/debug/ragbits list | grep -q '^trip-concierge ' || \
-  ./target/debug/ragbits add --name trip-concierge --path examples/trip_concierge --port 8102
+grep -q '^trip-concierge ' <<<"$listing" || \
+  ./target/debug/ragbits add --name trip-concierge --set path=examples/trip_concierge --set port=8102
 exec ./target/debug/ragbits up
 """
 
@@ -120,8 +161,10 @@ export RAGBITS_AUTH_DISABLED=1
 mise run analytics:seed
 (cd frontend && npm install --no-audit --no-fund && npm run build --workspace=apps/admin)
 cargo build -p ragbits
-./target/debug/ragbits list 2>/dev/null | grep -q '^classify ' || \
-  ./target/debug/ragbits add --name classify --path examples/classification --port 8110
+# Captured, not piped, for the same SIGPIPE/pipefail reason ragbits:demo documents.
+listing="$(./target/debug/ragbits list 2>/dev/null || true)"
+grep -q '^classify ' <<<"$listing" || \
+  ./target/debug/ragbits add --name classify --set path=examples/classification --set port=8110
 echo "dashboard: http://127.0.0.1:8000/ragbits/admin/analytics"
 exec ./target/debug/ragbits up
 """

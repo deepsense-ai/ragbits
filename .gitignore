@@ -51,3 +51,4 @@ Thumbs.db
 # rebuilt by `uv sync` / `mise run db:dev` on every machine.
 crates/rb2-db/python/rb2.db/*.so
 crates/rb2-db/python/rb2.db/*.pyd
+infra/docker/agent/wheels/

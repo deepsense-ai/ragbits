@@ -8,6 +8,8 @@ Commands:
   stats            what the file holds: size on disk, per-table row counts, format versions
   compact          return the file's free space to the filesystem (nothing else ever does)
   dump             print rows of one table — the `psql SELECT` of last resort
+  backfill         reconstruct the aggregate's turn envelopes from an existing database and write
+                   them as a bundle (history/backfill.py) — how a pre-aggregate deployment migrates
 
 The last three are the operator surface Postgres used to provide (`\\l+`, `VACUUM FULL`, `psql`)
 and the embedded file does not. Every one of them takes the database exclusively, so a running
@@ -17,12 +19,14 @@ agent server makes them refuse rather than answer from a half-read file: stop th
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 
 from rb2.db import DatabaseLockedError, apply_schemas
 from rb2.db.schema import META_TABLE
 
 from .aggregate import print_report
-from .config import default_tenant
+from .backfill import JsonlSink, OutboxSink, backfill, installed_schemas
+from .config import aggregate_target, default_tenant
 from .db import open_database, resolve_db_path
 from .retention import RetentionPolicy, purge
 from .tables import CORE_SCHEMA
@@ -72,12 +76,32 @@ def main(argv: list[str] | None = None) -> None:
     p_dump.add_argument("--limit", type=int, default=20, help="rows to print (default 20)")
     p_dump.add_argument("--reverse", action="store_true", help="newest/highest keys first")
     p_dump.add_argument("--full", action="store_true", help="print whole values instead of truncating fields")
+    p_backfill = sub.add_parser(
+        "backfill",
+        help="Reconstruct turn envelopes from the file for the aggregate store (stop the agent first)",
+    )
+    p_backfill.add_argument("--out", default=None, metavar="BUNDLE.jsonl", help="write a bundle (blobs go beside it)")
+    p_backfill.add_argument(
+        "--to-outbox",
+        action="store_true",
+        help="enqueue into this file's replication outbox instead; the drain ships it when the agent starts",
+    )
+    p_backfill.add_argument("--tenant", default=None, help="limit to one tenant (default: all)")
+    p_backfill.add_argument("--dry-run", action="store_true", help="walk and count, write nothing")
     args = parser.parse_args(argv)
+
+    if args.command == "backfill" and bool(args.out) == args.to_outbox:
+        parser.error("backfill: pass exactly one of --out BUNDLE.jsonl or --to-outbox")
 
     if args.command == "purge":
         policy = RetentionPolicy(replay_ttl_days=args.replay_ttl_days, memory_idle_days=args.memory_idle_days)
         if not policy.enabled():
             parser.error("purge: set --replay-ttl-days and/or --memory-idle-days (retention is opt-in)")
+        if aggregate_target() is not None and policy.memory_idle_days is not None:
+            parser.error(
+                "purge: with an aggregate configured a purge is eviction, and agent memory is not "
+                "evictable — drop --memory-idle-days (the aggregate keeps its own retention)"
+            )
 
     path = resolve_db_path()
     try:
@@ -94,8 +118,12 @@ def main(argv: list[str] | None = None) -> None:
     elif args.command == "report":
         print_report(db, args.tenant or default_tenant())
     elif args.command == "purge":
-        report = purge(db, policy, tenant_id=args.tenant, dry_run=args.dry_run)
-        prefix = "would purge" if args.dry_run else "purged"
+        # With an aggregate configured the purge is eviction (@nb/adr/0038): nothing is queued,
+        # and only acknowledged conversations go (@nb/adr/0032).
+        local_only = aggregate_target() is not None
+        report = purge(db, policy, tenant_id=args.tenant, dry_run=args.dry_run, local_only=local_only)
+        verb = "evict" if local_only else "purge"
+        prefix = f"would {verb}" if args.dry_run else f"{verb}ed"
         print(
             f"{prefix}: replay of {report['replay_conversations']} and memory of "
             f"{report['memory_conversations']} conversation(s)"
@@ -137,6 +165,26 @@ def main(argv: list[str] | None = None) -> None:
         )
         if not converged:
             print(f"stopped at the {MAX_COMPACT_PASSES}-pass cap while still shrinking — run it again for more")
+    elif args.command == "backfill":
+        sink = OutboxSink(db) if args.to_outbox else JsonlSink(Path(args.out))
+        try:
+            report = backfill(db, sink, schemas=installed_schemas(), tenant=args.tenant, dry_run=args.dry_run)
+        finally:
+            sink.close()
+        verb = "would write" if args.dry_run else ("enqueued" if args.to_outbox else "wrote")
+        print(f"database: {path}")
+        print(
+            f"{verb}: {report.envelopes:,} envelope(s) — {report.turn_envelopes:,} turn, "
+            f"{report.snapshot_envelopes:,} snapshot, {report.chunk_envelopes:,} chunk — "
+            f"{report.rows:,} row(s), {report.blobs:,} blob(s), {report.conversations:,} conversation(s) "
+            f"across {len(report.tenants)} tenant(s)"
+        )
+        if report.orphan_conversations:
+            print(f"orphans:  {report.orphan_conversations:,} conversation(s) with no core/conversations row")
+        if report.missing_tables:
+            print("not in file: " + ", ".join(report.missing_tables))
+        if not args.dry_run:
+            print(f"bundle:   {sink.path} (+ {sink.blob_dir} for blob bytes)")
     elif args.command == "dump":
         parts = tuple(_key_part(part) for part in args.prefix)
         with db.read() as view:

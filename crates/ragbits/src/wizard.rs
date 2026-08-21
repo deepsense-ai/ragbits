@@ -7,11 +7,11 @@ use std::path::PathBuf;
 use anyhow::{bail, Context, Result};
 use inquire::{Confirm, Select, Text};
 
-use crate::config::{self, AgentRecord};
+use crate::config::{self, ProjectRecord};
 use crate::skills::Tool;
 use crate::{brand, coding_agent, scaffold};
 
-pub fn run() -> Result<()> {
+pub async fn run() -> Result<()> {
     println!("Welcome to {} — let's get an agent running.\n", brand::BRAND_DISPLAY);
     let choice = Select::new(
         "What would you like to do?",
@@ -19,18 +19,23 @@ pub fn run() -> Result<()> {
     )
     .prompt()?;
     match choice {
-        "Create a new agent" => create_new(),
-        _ => register_existing(),
+        "Create a new agent" => create_new().await,
+        _ => register_existing().await,
     }
 }
 
-pub fn create_new() -> Result<()> {
+pub async fn create_new() -> Result<()> {
     let name = Text::new("Agent name:")
         .with_help_message("lowercase letters, digits, dashes — it becomes the URL segment")
         .prompt()?;
     config::validate_name(&name)?;
     let mut cfg = config::load()?;
-    if cfg.agents.contains_key(&name) {
+    // Registered projects, not just declarations: `up` withdraws a consumed declaration from the
+    // file, so checking `cfg.projects` alone would miss everything a running launcher (or the
+    // registry it left behind) knows, hand its name or port out again, and the next boot would
+    // refuse the clash with nothing but a warning in its log.
+    let known = crate::cli::known(&cfg).await?.projects;
+    if known.contains_key(&name) {
         bail!("agent {name:?} is already registered");
     }
 
@@ -86,10 +91,15 @@ pub fn create_new() -> Result<()> {
         bail!("uv sync failed in {} — fix and re-run `{} add`", dir.display(), brand::BRAND);
     }
 
-    let port = config::allocate_port(&cfg)?;
-    cfg.agents.insert(
+    let port = {
+        let mut view = cfg.clone();
+        view.projects = known;
+        config::allocate_port(&view)?
+    };
+    cfg.projects.insert(
         name.clone(),
-        AgentRecord {
+        ProjectRecord {
+            config: serde_json::Value::Null,
             path: dir.canonicalize()?,
             framework: framework.to_string(),
             command: vec!["uv".into(), "run".into(), "server.py".into()],
@@ -97,6 +107,7 @@ pub fn create_new() -> Result<()> {
             socket: None,
             autostart: true,
             env_file: Some(".env".into()),
+            env: Default::default(),
             domain: None,
             revisions: Vec::new(),
         },
@@ -126,19 +137,24 @@ pub fn create_new() -> Result<()> {
     Ok(())
 }
 
-pub fn register_existing() -> Result<()> {
+pub async fn register_existing() -> Result<()> {
     let dir_raw = Text::new("Agent project directory:").prompt()?;
     let dir = PathBuf::from(&dir_raw)
         .canonicalize()
         .with_context(|| format!("{dir_raw} does not exist"))?;
-    register_at(dir)
+    register_at(dir).await
 }
 
 /// Register a known directory (the home menu's "set up this project" path — no dir prompt).
-pub fn register_at(dir: PathBuf) -> Result<()> {
+pub async fn register_at(dir: PathBuf) -> Result<()> {
+    // The underscore swap exists to make a directory name URL- and DNS-safe, but for a directory
+    // whose name begins or ends with `_` it produces the one hyphen placement `validate_name`
+    // refuses — so trim, because a suggested default must always be accepted as offered.
     let default_name = dir
         .file_name()
-        .map(|name| name.to_string_lossy().to_lowercase().replace('_', "-"))
+        .map(|name| {
+            name.to_string_lossy().to_lowercase().replace('_', "-").trim_matches('-').to_string()
+        })
         .unwrap_or_default();
     let name = Text::new("Register as:").with_default(&default_name).prompt()?;
 
@@ -159,29 +175,41 @@ pub fn register_at(dir: PathBuf) -> Result<()> {
     };
     let command = Text::new("Start command:").with_default("uv run server.py").prompt()?;
 
+    // The prompts above are the local provider's fields by hand, not rendered from its registration
+    // schema: this flow also picks a framework from `scaffold::FRAMEWORKS` and hands off to a coding
+    // agent, neither of which a schema can express. It is a local-development path, and it says so.
     crate::cli::add(crate::cli::AddArgs {
         name,
-        path: dir,
-        framework: Some(framework),
-        command: Some(command),
-        port: None,
-        uds: false,
-        socket: None,
+        spec: None,
+        set: vec![
+            format!("path={}", dir.display()),
+            format!("framework={framework}"),
+            format!("command={}", serde_json::to_string(&command_words(&command))?),
+        ],
         autostart: true,
-        env_file: None,
         domain: None,
+        env: Vec::new(),
     })
+    .await
+}
+
+/// The start command as the spec wants it — a list of words, not one string.
+fn command_words(raw: &str) -> Vec<String> {
+    raw.split_whitespace().map(str::to_string).collect()
 }
 
 /// Non-interactive scaffold+register (`ragbits new --name x --framework pydantic_ai`): the same
 /// deterministic path the wizard takes, minus the prompts and the coding-agent hand-off.
-pub fn create_scripted(name: &str, framework: &str, dir: Option<PathBuf>) -> Result<()> {
+pub async fn create_scripted(name: &str, framework: &str, dir: Option<PathBuf>) -> Result<()> {
     config::validate_name(name)?;
     if !scaffold::FRAMEWORKS.iter().any(|(id, _, _)| *id == framework) {
         bail!("unknown framework {framework:?}");
     }
     let mut cfg = config::load()?;
-    if cfg.agents.contains_key(name) {
+    // Same rule as `create_new`: duplicates and ports are judged against everything known — the
+    // registry and unconsumed declarations — not the declarations file alone.
+    let known = crate::cli::known(&cfg).await?.projects;
+    if known.contains_key(name) {
         bail!("agent {name:?} is already registered");
     }
     let dir = match dir {
@@ -202,10 +230,15 @@ pub fn create_scripted(name: &str, framework: &str, dir: Option<PathBuf>) -> Res
     if !status.success() {
         bail!("uv sync failed in {}", dir.display());
     }
-    let port = config::allocate_port(&cfg)?;
-    cfg.agents.insert(
+    let port = {
+        let mut view = cfg.clone();
+        view.projects = known;
+        config::allocate_port(&view)?
+    };
+    cfg.projects.insert(
         name.to_string(),
-        AgentRecord {
+        ProjectRecord {
+            config: serde_json::Value::Null,
             path: dir.canonicalize()?,
             framework: framework.to_string(),
             command: vec!["uv".into(), "run".into(), "server.py".into()],
@@ -213,6 +246,7 @@ pub fn create_scripted(name: &str, framework: &str, dir: Option<PathBuf>) -> Res
             socket: None,
             autostart: true,
             env_file: Some(".env".into()),
+            env: Default::default(),
             domain: None,
             revisions: Vec::new(),
         },

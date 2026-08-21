@@ -1,38 +1,41 @@
-"""Launcher-only access gate for cross-tenant project analytics."""
+"""Launcher-only access to the cross-tenant analytics read model.
+
+The routes below read every tenant in the project's database and ignore end-user identity entirely,
+so what guards them has to be strong. It used to be co-location: ``RAGBITS_LAUNCHER`` set, and a
+loopback peer. Both were the wrong measurement. The marker is settable by any process on the
+machine, and the peer address describes the *launcher's proxy connection* to this server, not the
+browser that reached the launcher — so on a launcher bound to anything but loopback, these routes
+answered whoever asked.
+
+What guards them now is the launcher's signature: a token minted for this instance, scoped to
+analytics, valid for seconds (:mod:`rb2.auth.launcher`). Where the call comes from stopped being a
+claim about anything, which is also what lets a launcher live off this machine at all.
+"""
 
 from __future__ import annotations
 
-import ipaddress
 import os
 
-from fastapi import HTTPException, Request
+from rb2.auth.launcher import launcher_only
 
 LAUNCHER_ENV = "RAGBITS_LAUNCHER"
-UDS_ENV = "AGUI_UDS"
 _FALSEY = frozenset({"", "0", "false", "no", "off"})
 
+#: The scope a launcher token must carry for these routes. Named here rather than in
+#: :mod:`rb2.auth.launcher`: each launcher-only surface owns its own scope, and the launcher's
+#: ``identity::Scope`` is the registry of them.
+SCOPE_ANALYTICS = "analytics"
 
-def _env_set(name: str) -> bool:
-    return os.environ.get(name, "").strip().lower() not in _FALSEY
+#: The routes' gate. One dependency, built once — the same check the user directory uses, with this
+#: module's scope instead of that one's.
+require_launcher_read = launcher_only(SCOPE_ANALYTICS)
 
 
 def launcher_supervised() -> bool:
-    return _env_set(LAUNCHER_ENV)
+    """Whether a launcher started this process.
 
-
-def _loopback(host: str) -> bool:
-    try:
-        address = ipaddress.ip_address(host)
-    except ValueError:
-        return False
-    mapped = getattr(address, "ipv4_mapped", None)
-    return (mapped or address).is_loopback
-
-
-def require_local_operator(request: Request) -> None:
-    if not launcher_supervised():
-        raise HTTPException(status_code=403, detail="analytics are served only by a launcher-supervised project")
-    client = request.client
-    local = _loopback(client.host) if client is not None else _env_set(UDS_ENV)
-    if not local:
-        raise HTTPException(status_code=403, detail="analytics are served over loopback only")
+    Not an authorization check, and nothing gates on it: any process can set the marker. It decides
+    only whether the extension bothers announcing its panel, since a project running without a
+    launcher has no console to render one in.
+    """
+    return os.environ.get(LAUNCHER_ENV, "").strip().lower() not in _FALSEY

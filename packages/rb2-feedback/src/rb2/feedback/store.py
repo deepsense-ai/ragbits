@@ -13,17 +13,16 @@ from __future__ import annotations
 
 from rb2.history.tables import CONVERSATIONS, now_utc
 from rb2.serve.store import owned_by
-from rb2.db import Database, ModuleHandle, ReadView, Schema, TableSpec, WriteView
+from rb2.ext.record import now_utc
 
 FEEDBACK_MODULE = ModuleHandle("feedback")
 
-# (tenant_id, conversation_id, message_id) -> {user_id, rating, category, comment,
-#                                              created_at, updated_at}
+# -> {user_id, rating, category, comment, created_at, updated_at}
 # message_id is the AG-UI message id (TEXT_MESSAGE_START.messageId). The key mirrors the old
 # PRIMARY KEY, so per-conversation loads and erasure are one prefix scan/delete.
-FEEDBACK = FEEDBACK_MODULE.table("message_feedback")
+FEEDBACK = FEEDBACK_MODULE.table("message_feedback", key=("tenant_id", "conversation_id", "message_id"))
 
-SCHEMA = Schema(version=1, tables=[TableSpec(FEEDBACK.name)])
+SCHEMA = Schema(version=1, tables=[FEEDBACK])
 
 
 def _conversation_owned(

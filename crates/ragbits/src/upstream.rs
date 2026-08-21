@@ -1,14 +1,16 @@
-//! Where an agent server listens: a loopback TCP port, or — same-host only — a unix socket.
+//! Where a project's server listens — a loopback TCP port, a unix socket (same host only), or an
+//! origin somewhere else on the network — plus whether anything is answering there.
 //!
-//! One hyper client serves both transports. Unix upstreams are smuggled through hyper's
-//! URI-shaped connector interface by hex-encoding the socket path into the authority under a
-//! `unix` scheme (the hyperlocal convention), so the proxy, health probe, and admin fetch build
-//! URIs the same way for either transport and the connector routes on the scheme alone.
+//! One hyper client serves all three. Unix upstreams are smuggled through hyper's URI-shaped
+//! connector interface by hex-encoding the socket path into the authority under a `unix` scheme
+//! (the hyperlocal convention), so the proxy, health probe, and admin fetch build URIs the same
+//! way for every transport and the connector routes on the scheme alone.
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::task::{Context, Poll};
+use std::time::Duration;
 
 use hyper::Uri;
 use hyper_util::client::legacy::connect::{Connected, Connection, HttpConnector};
@@ -18,11 +20,17 @@ use tower_service::Service;
 
 const UNIX_SCHEME: &str = "unix";
 
-/// The upstream address the launcher dials an agent at.
+/// The upstream address the launcher dials a project's server at.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Upstream {
+    /// A loopback port: a child process this launcher started.
     Tcp(u16),
+    /// A unix socket, same host only.
     Unix(PathBuf),
+    /// An origin (`http://host:port`) reported by an execution provider for an instance that does
+    /// not live on this machine (@nb/adr/0031): the `endpoint` of `list_instances`, constructed
+    /// by `provider::remote`.
+    Url(String),
 }
 
 impl Upstream {
@@ -33,6 +41,29 @@ impl Upstream {
             Upstream::Unix(path) => {
                 format!("{UNIX_SCHEME}://{}{path_and_query}", hex_encode(path)).parse()
             }
+            Upstream::Url(origin) => {
+                format!("{}{path_and_query}", origin.trim_end_matches('/')).parse()
+            }
+        }
+    }
+
+    /// Host and port for a bare TCP reachability check, or `None` for a transport where opening a
+    /// socket is not the right question.
+    ///
+    /// This is where "loopback" lives, rather than at the call site, so the proxy does not have to
+    /// hard-code `127.0.0.1` for a set of transports that no longer all point at this machine.
+    pub fn tcp_target(&self) -> Option<(String, u16)> {
+        match self {
+            Upstream::Tcp(port) => Some(("127.0.0.1".to_string(), *port)),
+            Upstream::Unix(_) => None,
+            Upstream::Url(origin) => {
+                let uri: Uri = origin.parse().ok()?;
+                let port = uri.port_u16().unwrap_or(match uri.scheme_str() {
+                    Some("https") => 443,
+                    _ => 80,
+                });
+                Some((uri.host()?.to_string(), port))
+            }
         }
     }
 }
@@ -42,6 +73,7 @@ impl std::fmt::Display for Upstream {
         match self {
             Upstream::Tcp(port) => write!(f, "port {port}"),
             Upstream::Unix(path) => write!(f, "socket {}", path.display()),
+            Upstream::Url(origin) => write!(f, "{origin}"),
         }
     }
 }
@@ -65,6 +97,30 @@ fn hex_decode(authority: &str) -> Option<PathBuf> {
         .map(|i| u8::from_str_radix(authority.get(i..i + 2)?, 16).ok())
         .collect();
     Some(PathBuf::from(std::ffi::OsString::from_vec(bytes?)))
+}
+
+/// Whether anything answers `/health` at this address within `timeout`.
+///
+/// The budget is the caller's to set — it belongs to the provider whose instance this is
+/// (`crate::provider::Timeouts`).
+pub async fn probe_health(
+    client: &crate::proxy::HttpClient,
+    upstream: &crate::upstream::Upstream,
+    timeout: Duration,
+) -> bool {
+    let uri: hyper::Uri = match upstream.uri("/health") {
+        Ok(uri) => uri,
+        Err(_) => return false,
+    };
+    let request = hyper::Request::builder()
+        .method(hyper::Method::GET)
+        .uri(uri)
+        .body(axum::body::Body::empty())
+        .expect("static request");
+    match tokio::time::timeout(timeout, client.request(request)).await {
+        Ok(Ok(response)) => response.status().is_success(),
+        _ => false,
+    }
 }
 
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
@@ -179,6 +235,41 @@ mod tests {
         assert_eq!(uri.path(), "/health");
         let decoded = hex_decode(uri.authority().unwrap().as_str()).unwrap();
         assert_eq!(decoded, PathBuf::from("/tmp/agents/travel.sock"));
+    }
+
+    /// A provider off this machine reports an origin, and the launcher dials it with the same
+    /// client and the same URI shape as a child process on loopback.
+    #[test]
+    fn a_url_upstream_keeps_its_origin_and_takes_the_path() {
+        let upstream = Upstream::Url("http://travel-canary-0.travel.svc:8000".into());
+        assert_eq!(
+            upstream.uri("/api/config?x=1").unwrap().to_string(),
+            "http://travel-canary-0.travel.svc:8000/api/config?x=1"
+        );
+        // A trailing slash on the origin must not double up against the path's leading one.
+        let slashed = Upstream::Url("http://host:8000/".into());
+        assert_eq!(slashed.uri("/health").unwrap().to_string(), "http://host:8000/health");
+    }
+
+    /// The proxy's reachability probe dials whatever this returns, so every transport has to
+    /// answer it — including an origin that omits its port.
+    #[test]
+    fn tcp_target_answers_per_transport() {
+        assert_eq!(Upstream::Tcp(8101).tcp_target(), Some(("127.0.0.1".to_string(), 8101)));
+        assert_eq!(Upstream::Unix(PathBuf::from("/tmp/x.sock")).tcp_target(), None);
+
+        let cases = [
+            ("http://host:8000", ("host", 8000)),
+            ("http://host", ("host", 80)),
+            ("https://host", ("host", 443)),
+        ];
+        for (origin, (host, port)) in cases {
+            assert_eq!(
+                Upstream::Url(origin.into()).tcp_target(),
+                Some((host.to_string(), port)),
+                "origin {origin}"
+            );
+        }
     }
 
     #[test]

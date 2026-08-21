@@ -31,13 +31,13 @@ def test_apply_schemas_stamps_then_reapplies_as_noop(fresh_db):
 def test_apply_schemas_refuses_a_downgrade(fresh_db):
     """A database written by newer code must refuse to boot under older code, not corrupt it —
     the new-model replacement for the old schema-checksum ledger."""
-    apply_schemas(fresh_db, {"m": Schema(version=2, tables=[TableSpec("t")])})
+    apply_schemas(fresh_db, {"m": Schema(version=2, tables=[TableSpec("t", key=("k",))])})
     with pytest.raises(SchemaVersionError, match="newer"):
-        apply_schemas(fresh_db, {"m": Schema(version=1, tables=[TableSpec("t")])})
+        apply_schemas(fresh_db, {"m": Schema(version=1, tables=[TableSpec("t", key=("k",))])})
 
 
 def test_apply_schemas_runs_the_upgrade_hook_once(fresh_db):
-    apply_schemas(fresh_db, {"m": Schema(version=1, tables=[TableSpec("t")])})
+    apply_schemas(fresh_db, {"m": Schema(version=1, tables=[TableSpec("t", key=("k",))])})
     with fresh_db.write_sync("m") as txn:
         txn.put("m/t", ("k",), {"v": 1})
 
@@ -49,7 +49,7 @@ def test_apply_schemas_runs_the_upgrade_hook_once(fresh_db):
         row["v"] = 2
         view.put("m/t", ("k",), row)
 
-    v2 = Schema(version=2, tables=[TableSpec("t")], upgrade=upgrade)
+    v2 = Schema(version=2, tables=[TableSpec("t", key=("k",))], upgrade=upgrade)
     assert apply_schemas(fresh_db, {"m": v2}) == {"m": "upgraded v1 -> v2"}
     assert upgraded_from == [1]
     with fresh_db.read() as view:
@@ -60,9 +60,9 @@ def test_apply_schemas_runs_the_upgrade_hook_once(fresh_db):
 
 
 def test_apply_schemas_refuses_a_versionless_upgrade(fresh_db):
-    apply_schemas(fresh_db, {"m": Schema(version=1, tables=[TableSpec("t")])})
+    apply_schemas(fresh_db, {"m": Schema(version=1, tables=[TableSpec("t", key=("k",))])})
     with pytest.raises(SchemaVersionError, match="no upgrade path"):
-        apply_schemas(fresh_db, {"m": Schema(version=2, tables=[TableSpec("t")])})
+        apply_schemas(fresh_db, {"m": Schema(version=2, tables=[TableSpec("t", key=("k",))])})
 
 
 def test_blob_without_inline_bytes_reads_as_stored_off_database(db_conn, tenant):

@@ -1,0 +1,7 @@
+{
+  "state": "starting",
+  "revisions": [
+    { "revision_id": "stable", "desired": 2, "ready": 1, "image": "europe-west1-docker.pkg.dev/acme/ragbits/support-bot@sha256:4f1f3d1c9e2a7b5c0d8e6f4a2b1c3d5e7f9a0b2c4d6e8f0a1b3c5d7e9f1a3b5c7" },
+    { "revision_id": "canary", "desired": 1, "ready": 1 }
+  ]
+}

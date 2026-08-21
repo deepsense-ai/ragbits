@@ -7,7 +7,9 @@ clean up their own rows by id rather than relying on the ``tenant`` fixture.
 
 from __future__ import annotations
 
+import json
 import logging
+import pathlib
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -15,6 +17,7 @@ import httpx
 import pytest
 import respx
 from fastapi.testclient import TestClient
+from launcher_credential import Launcher
 from rb2.history.tables import (
     AGUI_EVENTS,
     CONVERSATIONS,
@@ -25,6 +28,13 @@ from rb2.history.tables import (
 from rb2.serve.app import build_fastapi_app
 from rb2.auth.config import validate_return_to
 from rb2.auth.embed_tokens import mint_embed_token, verify_embed_token
+from rb2.auth.launcher import (
+    HEADER,
+    INSTANCE_ENV,
+    PUBLIC_KEY_ENV,
+    SCOPE_ADMIN,
+    _signed_claims,
+)
 from rb2.auth.session_store import AuthSessionStore
 from rb2.auth.tables import SESSIONS, SESSIONS_BY_EXPIRY, USERS, USERS_BY_EMAIL, to_ms
 from rb2.serve.identity import get_principal
@@ -262,23 +272,20 @@ def app_client(monkeypatch, tenant, db_conn):
         yield client
 
 
-def test_project_user_admin_endpoint_is_launcher_only(app_client, monkeypatch, db_conn, auth_ids):
-    monkeypatch.setenv("RAGBITS_LAUNCHER_ADMIN_TOKEN", "launcher-secret")
+def test_project_user_admin_endpoint_is_launcher_only(app_client, launcher, db_conn, auth_ids):
     store = AuthSessionStore(db_conn)
     import asyncio
 
     asyncio.run(store.upsert_user(user_id=auth_ids["user_id"], email="a@example.com", name="Ada"))
     try:
         assert app_client.get("/api/auth/admin/users").status_code == 401
-        response = app_client.get(
-            "/api/auth/admin/users", headers={"Authorization": "Bearer launcher-secret"}
-        )
+        response = app_client.get("/api/auth/admin/users", headers=launcher.headers(SCOPE_ADMIN))
         assert response.status_code == 200
         assert any(user["user_id"] == auth_ids["user_id"] for user in response.json())
 
         updated = app_client.patch(
             f"/api/auth/admin/users/{auth_ids['user_id']}",
-            headers={"Authorization": "Bearer launcher-secret"},
+            headers=launcher.headers(SCOPE_ADMIN),
             json={"roles": ["admin"], "disabled": True},
         )
         assert updated.status_code == 200
@@ -286,6 +293,55 @@ def test_project_user_admin_endpoint_is_launcher_only(app_client, monkeypatch, d
         assert updated.json()["disabled"] is True
     finally:
         _cleanup_auth_rows(db_conn, auth_ids)
+
+
+def test_a_launcher_token_is_refused_unless_every_claim_holds(app_client, launcher):
+    """Each rejection below is a way the old shared secret could be defeated and this cannot.
+
+    A sibling instance's token was the shared secret's central weakness: one value went to every
+    project the launcher started, so any of them could present it to any other.
+    """
+    for case, token in {
+        "minted for a sibling instance": launcher.mint(SCOPE_ADMIN, aud="concierge"),
+        "minted for another scope": launcher.mint("analytics"),
+        "expired": launcher.mint(SCOPE_ADMIN, lifetime=-120),
+        # A verifier-side bound, not a launcher promise: a launcher bug minting an enormous
+        # lifetime must not turn one captured token into a permanent credential.
+        "minted for far too long": launcher.mint(SCOPE_ADMIN, lifetime=86_400),
+        "signed by someone else": Launcher().mint(SCOPE_ADMIN),
+        "not a token at all": "Bearer launcher-secret",
+    }.items():
+        response = app_client.get("/api/auth/admin/users", headers={HEADER: token})
+        assert response.status_code == 401, case
+
+
+def test_the_published_launcher_token_verifies_here(app_client, monkeypatch):
+    """The other end of ``contract/agent-image/v1/launcher-token.example.json``.
+
+    The launcher asserts it still mints those exact bytes (``identity.rs``); this asserts a project
+    still accepts them. The token's own expiry is long past, which the second assertion uses: the
+    signature and claims are what interoperate, and the clock is checked separately.
+    """
+    example = json.loads(
+        (
+            pathlib.Path(__file__).resolve().parents[1] / "contract/agent-image/v1/launcher-token.example.json"
+        ).read_text()
+    )
+    assert _signed_claims(example["token"], example["public_key"]) == example["claims"]
+
+    monkeypatch.setenv(PUBLIC_KEY_ENV, example["public_key"])
+    monkeypatch.setenv(INSTANCE_ENV, example["claims"]["aud"])
+    response = app_client.get("/api/auth/admin/users", headers={HEADER: example["token"]})
+    assert response.status_code == 401, "an expired token is still an expired token"
+
+
+def test_a_project_no_launcher_started_serves_no_admin_route(app_client, launcher, monkeypatch):
+    """Absence fails closed, and the marker cannot stand in for the key: an unlaunched project has
+    no launcher to recognize."""
+    token = launcher.mint(SCOPE_ADMIN)
+    monkeypatch.delenv(PUBLIC_KEY_ENV)
+    monkeypatch.setenv("RAGBITS_LAUNCHER", "1")
+    assert app_client.get("/api/auth/admin/users", headers={HEADER: token}).status_code == 401
 
 
 def test_agui_without_credentials_is_401(app_client):

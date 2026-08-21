@@ -17,6 +17,12 @@ Two things **never** expire under retention: usage accounting (`turns` / `llm_ca
 
 Each conversation is purged in one transaction under the same row lock the write path takes, and candidacy is re-checked under that lock — a conversation revived by a concurrent turn is skipped, never purged mid-flight.
 
+### Eviction: retention when an aggregate holds the record
+
+When the launcher hosts an aggregate (ADR 0036), the aggregate is the system of record with its own retention, and the instance's file is a cache of what it wrote. A `purge` there is **eviction**: nothing replicates, only the **replay** rows go, and a conversation is evicted **only after every envelope of it has been acknowledged** by the aggregate (ADR 0032) — so a row missing locally is always one the aggregate holds complete, and the local-first read fetches it. The conversation row, the agent's memory and blob bytes stay local; `--memory-idle-days` is refused under an aggregate.
+
+How aggressively an instance evicts is one knob, `RAGBITS_EVICTION_IDLE_DAYS`: unset (the default) it never evicts and serves everything from its own disk; set to `N` days (fractional, `0` = as soon as acknowledged) an in-process sweep every `RAGBITS_EVICTION_SWEEP_INTERVAL_S` (300 s) keeps the instance slim at the price of putting the aggregate on the read path for older conversations.
+
 ## Erasure: the user's "delete this chat"
 
 Erasure is the deliberate, user-initiated counterpart — per conversation, immediate, no TTL involved (see [Rename and delete conversations](rename-and-delete.md) for the endpoint). Everything retention spares goes too: both histories (replay **and** memory), the annotations, the referenced attachment blobs (unless another conversation still references the same content-addressed bytes), feedback ratings, any share grants and share links (a share is access control, not content — a TTL purge never touches it, only erasure revokes it), and every identifying field of the registry row. Billing rows follow consumer policy: tombstoned by default under a random anonymous key and scrubbed to pure billing (tokens, model, provider, timestamps), or deleted outright.

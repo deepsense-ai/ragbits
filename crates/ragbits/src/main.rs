@@ -4,18 +4,24 @@
 mod admin;
 mod admin_auth;
 mod admin_ui;
+mod aggregate;
+mod analytics;
 mod brand;
 mod cli;
 mod coding_agent;
 mod config;
+mod context_store;
 mod daemon;
 mod home;
+mod identity;
+mod provider;
 mod proxy;
+mod registry;
+mod remote;
 mod routing;
 mod scaffold;
 mod server;
 mod skills;
-mod supervisor;
 mod upstream;
 mod wizard;
 
@@ -34,6 +40,18 @@ async fn main() -> Result<()> {
         .init();
 
     let cli = Cli::parse();
+    // Rust ignores SIGPIPE, so a printing command panics on the first write past a closed pipe
+    // instead of ending quietly: `ragbits list | head` exits 101, and any `| grep -q` under
+    // `set -o pipefail` reports a match as a failed command. The default handler fixes both.
+    //
+    // `up` is deliberately left with Rust's behaviour. It is a supervisor, its log writer already
+    // tolerates a closed stdout, and dying on SIGPIPE would kill it mid-supervision — every project
+    // it started runs in its own process group and would survive as an orphan still holding a port.
+    // Bare `ragbits` gets the same exemption: its home menu can run the foreground launcher
+    // in-process (`Action::UpForeground`), and the menu itself is interactive — nobody pipes it.
+    if !matches!(cli.command, Some(Command::Up { .. }) | None) {
+        unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
+    }
     match cli.command {
         // Bare `ragbits` is the context-aware home menu: what it offers depends on where you are
         // (a registered agent's dir, an unadopted framework project, or a fresh dir) and whether
@@ -44,22 +62,27 @@ async fn main() -> Result<()> {
         Some(Command::Up { daemon: false }) => server::up(config::load()?).await,
         Some(Command::Up { daemon: true }) => daemon::up_detached(config::load()?).await,
         Some(Command::Down) => daemon::down().await,
+        Some(Command::Schema) => cli::schema().await,
         Some(Command::Submit(args)) => cli::submit(args).await,
         Some(Command::New { name: Some(name), framework: Some(framework), dir }) => {
-            wizard::create_scripted(&name, &framework, dir)
+            wizard::create_scripted(&name, &framework, dir).await
         }
-        Some(Command::New { name: None, framework: None, dir: None }) => wizard::run(),
+        Some(Command::New { name: None, framework: None, dir: None }) => wizard::run().await,
         Some(Command::New { .. }) => {
             bail!("non-interactive `new` needs both --name and --framework")
         }
-        Some(Command::Dev { name, tool }) => cli::dev(&name, tool.as_deref()),
+        Some(Command::Dev { name, tool }) => cli::dev(&name, tool.as_deref()).await,
         Some(Command::Skills { path, tool }) => cli::skills_install(path, tool.as_deref()),
-        Some(Command::Add(args)) => cli::add(args),
-        Some(Command::List) => cli::list().await,
-        Some(Command::Remove { name }) => cli::remove(&name),
-        Some(Command::Start { name }) => cli::server_action(&name, "start").await,
-        Some(Command::Stop { name }) => cli::server_action(&name, "stop").await,
-        Some(Command::Logs { name, follow, tail }) => cli::logs(&name, follow, tail).await,
+        Some(Command::Add(args)) => cli::add(args).await,
+        Some(Command::List { remote }) => cli::list(&remote).await,
+        Some(Command::Remove { name, remote }) => cli::remove(&name, &remote).await,
+        Some(Command::Start { name, remote }) => cli::server_action(&name, "start", &remote).await,
+        Some(Command::Stop { name, remote }) => cli::server_action(&name, "stop", &remote).await,
+        Some(Command::Logs { name, follow, tail, remote }) => {
+            cli::logs(&name, follow, tail, &remote).await
+        }
+        Some(Command::Login { remote }) => cli::login(remote.as_deref()).await,
+        Some(Command::Logout { remote }) => cli::logout(remote.as_deref()).await,
     }
     .context("command failed")
 }

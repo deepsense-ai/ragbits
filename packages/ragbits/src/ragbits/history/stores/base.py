@@ -15,7 +15,8 @@ Persisting a turn should happen inside ``store.turn(...)``: it opens ONE redb wr
 (a crash persists the whole turn or nothing). redb has a single exclusive writer, so the whole
 turn — reads and writes alike — is serialised against every other writer in the process; that is
 what makes the last-key+1 sequence allocation in ``_next_seq`` / ``next_turn_index`` race-free
-(it replaces the old Postgres ``FOR UPDATE`` row lock).
+(it replaces the old Postgres ``FOR UPDATE`` row lock). The same transaction ends with the
+turn's replication-outbox row (@nb/adr/0032), derived from the writes it recorded.
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 
-from rb2.db import Database, WriteView
+from rb2.db import Context, Database, WriteView
 
 from ..tables import (
     CONVERSATIONS,
@@ -82,12 +83,14 @@ class HistoryStore:
     # --- transaction plumbing ------------------------------------------------------------------
 
     @contextmanager
-    def _write(self) -> Iterator[WriteView]:
-        """The ambient turn transaction if one is open, else a fresh short write transaction."""
+    def _write(self, tenant_id: str, conversation_id: str) -> Iterator[WriteView]:
+        """The ambient turn transaction if one is open, else a fresh short write transaction —
+        a ``change`` of the named conversation, so its outbox envelope carries the scope
+        (@nb/adr/0038)."""
         if self._txn is not None:
             yield self._txn
         else:
-            with self.db.write_sync(CORE.module_id) as txn:
+            with self.db.write_sync(CORE.module_id, replicate=Context(tenant_id, conversation_id)) as txn:
                 yield txn
 
     @contextmanager
@@ -159,7 +162,7 @@ class HistoryStore:
         agent_id: str | None = None,
         metadata: dict | None = None,
     ) -> None:
-        with self._write() as txn:
+        with self._write(tenant_id, conversation_id) as txn:
             self._ensure_conversation_in(
                 txn, tenant_id, conversation_id, title=title, user_id=user_id, agent_id=agent_id, metadata=metadata
             )
@@ -168,7 +171,7 @@ class HistoryStore:
         """Update the conversation lifecycle status (active | completed | error | abandoned).
 
         A ``deleted`` gravestone is terminal — no status write may revive it."""
-        with self._write() as txn:
+        with self._write(tenant_id, conversation_id) as txn:
             row = txn.get(CONVERSATIONS, (tenant_id, conversation_id))
             if row is None or row["status"] == "deleted":
                 return
@@ -200,10 +203,18 @@ class HistoryStore:
 
         Yields the open :class:`WriteView`; it is also stashed so store methods called inside
         pick it up ambiently. Never ``await`` while this is open.
+
+        The view carries a change journal: every write to a replicating table — by this store,
+        by the caller through the yielded view, or by an extension through ``txn.scoped(...)`` —
+        is recorded, and the last write of the transaction is one ``core/replication_outbox``
+        row of kind ``turn`` holding them all (@nb/adr/0032, @nb/adr/0038 — the database's
+        installed outbox writer puts it before commit, :mod:`rb2.history.replication`). A
+        turn that raises never reaches that write, so an aborted turn queues nothing.
         """
         if self._txn is not None:
             raise RuntimeError("turn() cannot nest — one turn transaction per store at a time")
-        with self.db.write_sync(CORE.module_id) as txn:
+        context = Context(tenant_id, conversation_id, kind="turn")
+        with self.db.write_sync(CORE.module_id, replicate=context) as txn:
             self._txn = txn
             try:
                 row = self._ensure_conversation_in(txn, tenant_id, conversation_id, user_id=owner_user_id)
@@ -241,7 +252,7 @@ class HistoryStore:
 
         agents = agent_ids or [None] * len(rows)
         written = 0
-        with self._write() as txn:
+        with self._write(tenant_id, conversation_id) as txn:
             seq = self._next_seq_in(txn, tenant_id, conversation_id)
             now = now_utc()
             mentioned: set[str] = set()
@@ -299,7 +310,7 @@ class HistoryStore:
         tombstone nulls, so routing an identity through it would leave the same fact scrubbed in
         one column and intact in another. Callers with no principal (the runners) leave it None.
         """
-        with self._write() as txn:
+        with self._write(tenant_id, conversation_id) as txn:
             last = txn.last(TURNS, tenant_id, conversation_id, turn_index)
             sub = (last[0][3] + 1) if last is not None else 0
             txn.put(
@@ -330,7 +341,7 @@ class HistoryStore:
         ``input_tokens`` excludes cache reads, ``cached_tokens`` = cache-read input,
         ``cache_write_tokens`` = cache-creation input where reported.
         """
-        with self._write() as txn:
+        with self._write(tenant_id, conversation_id) as txn:
             now = now_utc()
             for call_index, call in enumerate(calls):
                 txn.put(
@@ -398,7 +409,7 @@ class HistoryStore:
 
     def set_provider_session_id(self, tenant_id: str, conversation_id: str, session_id: str) -> None:
         """Record the SDK-native session handle (used by SDKs that resume by id, e.g. Claude Agent SDK)."""
-        with self._write() as txn:
+        with self._write(tenant_id, conversation_id) as txn:
             self._touch_row(txn, tenant_id, conversation_id, provider_session_id=session_id)
 
     def get_provider_session_id(self, tenant_id: str, conversation_id: str) -> str | None:
@@ -407,7 +418,7 @@ class HistoryStore:
         return row.get("provider_session_id") if row else None
 
     def touch(self, tenant_id: str, conversation_id: str) -> None:
-        with self._write() as txn:
+        with self._write(tenant_id, conversation_id) as txn:
             self._touch_row(txn, tenant_id, conversation_id)
 
 

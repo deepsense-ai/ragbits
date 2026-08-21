@@ -32,6 +32,30 @@ lifecycle" for the policy trade-off.
 Each conversation is purged in ONE write transaction (redb's exclusive writer replaces the old
 Postgres row lock), and candidacy is re-checked inside it — a conversation a concurrent turn
 revived between the sweep's scan and this transaction is skipped rather than purged.
+
+**Replication** (@nb/adr/0038): a TTL purge replicates like any write — unless an aggregate is
+the system of record, in which case it is *eviction* (``local_only=True``) and the journal is
+off. An erasure — ``erase_conversation`` or ``delete_tenant`` — never replicates row by row: its
+body runs with the journal off, deletes the scope's pending outbox rows, and queues one ``erase``
+command the aggregate executes itself, with a tombstone.
+
+**Eviction** (@nb/adr/0032, deepsense-ai/ragbits#156) is narrower than a purge, on
+purpose, because what it removes must still be readable back from the aggregate:
+
+- **Only after acknowledgement.** A conversation is evicted only when no envelope of it is left
+  in the replication outbox (:func:`unacknowledged`) — checked inside the eviction transaction,
+  under the exclusive writer, so a turn committed a moment earlier is never evicted ahead of
+  its ship. That is the invariant the ADR buys: data is either local (possibly not yet
+  replicated) or in the aggregate (certainly replicated), so a local miss needs no freshness
+  check.
+- **Only the replay class.** ``agui_events``, ``messages`` (+ its native-id index) and the
+  ``conversation_blobs`` links (+ ``blob_refs``) — exactly the rows the local-first reads of
+  @nb/adr/0032 supplement from the aggregate. The ``conversations`` row is left whole (its
+  title included: a purge clears it as derived content, an eviction must not — a locally nulled
+  title would win the merge over the aggregate's). Agent memory stays local: the memory journal
+  numbers its ``seq`` from the local head, so evicting it would restart numbering and shadow the
+  aggregate's rows on merge; ``claude_sessions`` is not supplemented at all. Blob bytes stay too
+  (content-addressed, shared across conversations, GC'd only by erasure).
 """
 
 from __future__ import annotations
@@ -41,8 +65,9 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import timedelta
 
-from rb2.db import Database, WriteView
+from rb2.db import Context, Database, ReadView, WriteView
 
+from .replication import enqueue_erase
 from .tables import (
     AGUI_EVENTS,
     BLOB_REFS,
@@ -61,6 +86,7 @@ from .tables import (
     MESSAGES_BY_NATIVE_ID,
     PENDING_SHARES,
     PENDING_SHARES_BY_EMAIL,
+    REPLICATION_OUTBOX,
     SHARE_LINK_LIVE,
     SHARE_LINKS,
     SHARE_LINKS_BY_CONV,
@@ -178,6 +204,69 @@ def _erase_content_classes(
     return counts, refs
 
 
+def unacknowledged(view: ReadView, tenant_id: str, conversation_id: str) -> bool:
+    """Whether any queued outbox envelope still carries rows of this conversation — a ``turn`` or
+    ``change`` naming it, or a conversation-less ``change`` whose rows are keyed under it
+    (@nb/adr/0038: a write outside a turn may not know its conversation). While this is true the
+    aggregate may not hold the conversation complete, and eviction must wait (@nb/adr/0032)."""
+    for _, row in view.prefix(REPLICATION_OUTBOX):
+        if row.get("tenant") != tenant_id:
+            continue
+        if row.get("conversation_id") == conversation_id:
+            return True
+        if row.get("conversation_id") is None and any(
+            list(r.get("key") or [])[:2] == [tenant_id, conversation_id] for r in row.get("rows") or []
+        ):
+            return True
+    return False
+
+
+def _evict_replay_in(txn: WriteView, tenant_id: str, conversation_id: str) -> dict[str, int]:
+    """The eviction body: the replay rows, nothing on the conversation row (see the module doc)."""
+    counts = {
+        "agui_events": txn.delete_prefix(AGUI_EVENTS, tenant_id, conversation_id),
+        "messages": txn.delete_prefix(MESSAGES, tenant_id, conversation_id),
+    }
+    txn.delete_prefix(MESSAGES_BY_NATIVE_ID, tenant_id, conversation_id)
+    counts["conversation_blobs"], _refs = _delete_conversation_blob_rows(txn, tenant_id, conversation_id)
+    return counts
+
+
+def evict_conversation(
+    db: Database, tenant_id: str, conversation_id: str, *, idle_days: float | None = None
+) -> dict[str, int]:
+    """Evict one conversation's replay rows from this instance — after acknowledgement only.
+
+    One write transaction with the journal off (@nb/adr/0038): the aggregate keeps the record,
+    nothing is queued. Inside it, under the exclusive writer, the conversation is skipped when a
+    turn revived it within ``idle_days`` (``skipped_active``) or when any of its envelopes is
+    still in the outbox (``skipped_unacknowledged``) — the ship that would make the rows safe to
+    drop has not happened yet, and the next sweep sees them again.
+
+    ``idle_days`` may be fractional (``0`` evicts as soon as acknowledged). Returns per-table
+    deleted-row counts.
+    """
+    counts = {
+        "agui_events": 0,
+        "messages": 0,
+        "conversation_blobs": 0,
+        "skipped_active": 0,
+        "skipped_unacknowledged": 0,
+    }
+    with db.write_sync(CORE.module_id, replicate=False) as txn:
+        row = txn.get(CONVERSATIONS, (tenant_id, conversation_id))
+        if row is None or row["status"] == "deleted":
+            return counts
+        if idle_days is not None and row["updated_at"] >= now_utc() - timedelta(days=idle_days):
+            counts["skipped_active"] = 1
+            return counts
+        if unacknowledged(txn, tenant_id, conversation_id):
+            counts["skipped_unacknowledged"] = 1
+            return counts
+        counts.update(_evict_replay_in(txn, tenant_id, conversation_id))
+    return counts
+
+
 def purge_conversation_data(
     db: Database,
     tenant_id: str,
@@ -186,8 +275,14 @@ def purge_conversation_data(
     replay: bool = False,
     memory: bool = False,
     idle_days: int | None = None,
+    local_only: bool = False,
 ) -> dict[str, int]:
     """Delete the selected data classes of one conversation, atomically.
+
+    ``local_only`` makes the purge an **eviction** — a purge on an instance whose aggregate keeps
+    the record and its own retention (@nb/adr/0038): it delegates to :func:`evict_conversation`,
+    so it waits for acknowledgement, touches only the replay class, and refuses ``memory`` (not
+    evictable — see the module doc).
 
     ``idle_days`` re-checks candidacy inside the write transaction: a conversation that a
     concurrent turn brought back inside the TTL between the sweep's scan and this transaction
@@ -205,8 +300,15 @@ def purge_conversation_data(
         "claude_sessions": 0,
         "memory_journal": 0,
         "skipped_active": 0,
+        "skipped_unacknowledged": 0,
     }
-    with db.write_sync(CORE.module_id) as txn:
+    if local_only:
+        if memory:
+            raise ValueError("agent memory cannot be evicted while an aggregate is configured (replay only)")
+        if replay:
+            counts.update(evict_conversation(db, tenant_id, conversation_id, idle_days=idle_days))
+        return counts
+    with db.write_sync(CORE.module_id, replicate=Context(tenant_id, conversation_id)) as txn:
         row = txn.get(CONVERSATIONS, (tenant_id, conversation_id))
         if row is None or (idle_days is not None and row["updated_at"] >= now_utc() - timedelta(days=idle_days)):
             counts["skipped_active"] = 1 if idle_days is not None else 0
@@ -223,8 +325,11 @@ def _erase_in(
     *,
     usage: str,
     extension_erasers: dict[str, ExtensionEraser] | None,
+    replicating: bool,
 ) -> dict[str, int]:
-    """The erase body, inside the caller's core-scoped write transaction."""
+    """The erase body, inside the caller's core-scoped write transaction. ``replicating`` is
+    whether the database has an aggregate (its outbox writer is installed) — without one no
+    ``erase`` command is queued (@nb/adr/0032)."""
     counts = {
         "agui_events": 0,
         "messages": 0,
@@ -318,6 +423,10 @@ def _erase_in(
     txn.put(CONVERSATIONS_BY_UPDATED, (tenant_id, to_us(now), conversation_id), {})
     _put_conversation(txn, tenant_id, conversation_id, row)
     counts["conversation"] = 1
+    # The aggregate erases the scope itself (@nb/adr/0038): nothing above was journaled (the
+    # caller opened this transaction with ``replicate=False``), the conversation's queued
+    # envelopes go, and one ``erase`` command follows them.
+    enqueue_erase(txn, tenant_id, conversation_id, replicating=replicating)
     return counts
 
 
@@ -371,8 +480,15 @@ def erase_conversation(
     """
     if usage not in ERASE_USAGE_MODES:
         raise ValueError(f"usage must be one of {ERASE_USAGE_MODES}, got {usage!r}")
-    with db.write_sync(CORE.module_id) as txn:
-        return _erase_in(txn, tenant_id, conversation_id, usage=usage, extension_erasers=extension_erasers)
+    with db.write_sync(CORE.module_id, replicate=False) as txn:
+        return _erase_in(
+            txn,
+            tenant_id,
+            conversation_id,
+            usage=usage,
+            extension_erasers=extension_erasers,
+            replicating=db.outbox_writer is not None,
+        )
 
 
 async def aerase_conversation(
@@ -388,12 +504,20 @@ async def aerase_conversation(
     if usage not in ERASE_USAGE_MODES:
         raise ValueError(f"usage must be one of {ERASE_USAGE_MODES}, got {usage!r}")
     return await db.awrite(
-        lambda txn: _erase_in(txn, tenant_id, conversation_id, usage=usage, extension_erasers=extension_erasers),
+        lambda txn: _erase_in(
+            txn,
+            tenant_id,
+            conversation_id,
+            usage=usage,
+            extension_erasers=extension_erasers,
+            replicating=db.outbox_writer is not None,
+        ),
         CORE.module_id,
+        replicate=False,
     )
 
 
-def _candidates(db: Database, ttl_days: int, tenant_id: str | None) -> list[tuple[str, str]]:
+def _candidates(db: Database, ttl_days: float, tenant_id: str | None) -> list[tuple[str, str]]:
     """(tenant_id, conversation_id) pairs whose last activity is older than the TTL (optionally
     one tenant's), gravestones excluded (they have no content left to age out)."""
     cutoff = now_utc() - timedelta(days=ttl_days)
@@ -408,12 +532,18 @@ def purge(
     *,
     tenant_id: str | None = None,
     dry_run: bool = False,
+    local_only: bool = False,
 ) -> dict[str, int]:
     """Apply the policy across (one tenant's or all) conversations; returns a deletion report.
 
     ``dry_run`` reports how many conversations each class would touch without deleting anything —
-    always run it first when trying a new policy.
+    always run it first when trying a new policy. ``local_only`` (pass it when an aggregate is
+    configured) makes the purge eviction: the aggregate keeps the record, nothing is queued, only
+    acknowledged conversations go (``skipped_unacknowledged`` counts the rest), and a policy with
+    ``memory_idle_days`` is refused — memory is not evictable (see the module doc).
     """
+    if local_only and policy.memory_idle_days is not None:
+        raise ValueError("memory_idle_days cannot be applied as eviction: agent memory stays local")
     report = {
         "replay_conversations": 0,
         "memory_conversations": 0,
@@ -423,6 +553,7 @@ def purge(
         "claude_sessions": 0,
         "memory_journal": 0,
         "skipped_active": 0,
+        "skipped_unacknowledged": 0,
     }
     replay_due = _candidates(db, policy.replay_ttl_days, tenant_id) if policy.replay_ttl_days is not None else []
     memory_due = _candidates(db, policy.memory_idle_days, tenant_id) if policy.memory_idle_days is not None else []
@@ -439,12 +570,14 @@ def purge(
     for key in replay_due:
         both = key in memory_keys
         guard = min(policy.replay_ttl_days, policy.memory_idle_days) if both else policy.replay_ttl_days
-        counts = purge_conversation_data(db, *key, replay=True, memory=both, idle_days=guard)
+        counts = purge_conversation_data(db, *key, replay=True, memory=both, idle_days=guard, local_only=local_only)
         memory_keys.discard(key)
         for table, n in counts.items():
             report[table] += n
     for key in sorted(memory_keys):  # memory-only candidates (shorter replay TTL or none)
-        counts = purge_conversation_data(db, *key, memory=True, idle_days=policy.memory_idle_days)
+        counts = purge_conversation_data(
+            db, *key, memory=True, idle_days=policy.memory_idle_days, local_only=local_only
+        )
         for table, n in counts.items():
             report[table] += n
     return report
@@ -459,9 +592,13 @@ def delete_tenant(db: Database, tenant_id: str) -> dict[str, int]:
     not need to know which extensions exist. ``share_links`` is token-keyed (the one core table
     not led by tenant), so its rows are found through ``share_links_by_conv`` before the
     prefix sweep removes that index. Returns ``{table: deleted_count}``.
+
+    Replication-wise this is one ``erase`` of the tenant (@nb/adr/0038): the body is not
+    journaled, the tenant's queued envelopes are dropped, and the aggregate sweeps its own copy.
     """
     counts: dict[str, int] = {}
-    with db.write_sync() as txn:  # unrestricted: tenant erasure is infrastructure, like schema DDL
+    # Unrestricted: tenant erasure is infrastructure, like schema DDL.
+    with db.write_sync(replicate=False) as txn:
         share_links = 0
         for key, _ in txn.prefix(SHARE_LINKS_BY_CONV, tenant_id):
             if txn.delete(SHARE_LINKS, (key[2],)):
@@ -469,4 +606,5 @@ def delete_tenant(db: Database, tenant_id: str) -> dict[str, int]:
         counts[SHARE_LINKS.name] = share_links
         for table in TENANT_KEYED:
             counts[table.name] = txn.delete_prefix(table, tenant_id)
+        enqueue_erase(txn, tenant_id, replicating=db.outbox_writer is not None)
     return counts

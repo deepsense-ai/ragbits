@@ -57,12 +57,12 @@ class WriterProbe:
     def install(self, monkeypatch: pytest.MonkeyPatch) -> WriterProbe:
         original = Database.write_sync
 
-        def counting_write_sync(db_self, module_id=None):  # noqa: ANN001, ANN202 — patched method
+        def counting_write_sync(db_self, module_id=None, **kw):  # noqa: ANN001, ANN202 — patched method
             from contextlib import contextmanager
 
             @contextmanager
             def wrapper():
-                with original(db_self, module_id) as view:
+                with original(db_self, module_id, **kw) as view:
                     self.open_now += 1
                     self.peak = max(self.peak, self.open_now)
                     try:

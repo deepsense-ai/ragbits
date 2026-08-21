@@ -12,6 +12,7 @@ from __future__ import annotations
 import uuid
 
 import pytest
+from launcher_credential import Launcher
 from rb2.db import Database, apply_schemas
 
 
@@ -47,3 +48,16 @@ def tenant(db_conn):
 def tenant2(db_conn):
     """A second isolated tenant, for cross-tenant isolation tests."""
     return "test-" + uuid.uuid4().hex[:8]
+
+
+@pytest.fixture
+def launcher(monkeypatch):
+    """A project a launcher started: it holds the public key and knows which instance it is.
+
+    Hands back the launcher itself, so a test can mint the token a route requires — and one it
+    should be refused for.
+    """
+    stub = Launcher()
+    monkeypatch.setenv("RAGBITS_LAUNCHER_PUBLIC_KEY", stub.public_key)
+    monkeypatch.setenv("RAGBITS_INSTANCE_ID", stub.instance)
+    return stub

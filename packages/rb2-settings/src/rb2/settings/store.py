@@ -16,14 +16,14 @@ from __future__ import annotations
 from typing import Any
 
 from rb2.history.tables import now_utc
-from rb2.db import Database, ModuleHandle, ReadView, Schema, TableSpec, WriteView
+from rb2.ext.record import now_utc
 
 SETTINGS_MODULE = ModuleHandle("settings")
 
-# (tenant_id, user_id) -> {values, updated_at}
-SETTINGS = SETTINGS_MODULE.table("user_settings")
+# -> {values, updated_at}
+SETTINGS = SETTINGS_MODULE.table("user_settings", key=("tenant_id", "user_id"))
 
-SCHEMA = Schema(version=1, tables=[TableSpec(SETTINGS.name)])
+SCHEMA = Schema(version=1, tables=[SETTINGS])
 
 
 def load_values(view: ReadView, tenant_id: str, user_id: str) -> dict[str, Any]:

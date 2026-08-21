@@ -11,10 +11,12 @@ dependencies = [
     "ag-ui-protocol>=0.1.19",
     "fastapi>=0.115",
     "uvicorn>=0.30",
+    "httpx>=0.27",
 ]
 
 [project.scripts]
 ragbits-ui = "rb2.ui_build:main"
+ragbits-conform = "rb2.conform:main"
 
 [build-system]
 requires = ["hatchling"]
@@ -22,6 +24,10 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/rb2"]
+
+# The stock chat app travels inside this distribution so `ragbits-ui build` needs no ragbits checkout.
+# `hatch_build.py` says what is copied and why it is a hook rather than a force-include list.
+[tool.hatch.build.hooks.custom]
 
 [tool.uv.sources]
 rb2-auth = { workspace = true }

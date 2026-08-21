@@ -21,6 +21,7 @@ dependencies = [
     "rb2-settings",
     "rb2-bugreports",
     "rb2-analytics",
+    "rb2-provider-kubernetes",
 ]
 
 [tool.uv]
@@ -50,6 +51,7 @@ rb2-feedback = { workspace = true }
 rb2-settings = { workspace = true }
 rb2-bugreports = { workspace = true }
 rb2-analytics = { workspace = true }
+rb2-provider-kubernetes = { workspace = true }
 
 [dependency-groups]
 dev = [
@@ -86,3 +88,6 @@ python-version = "3.10"
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
+# So conftest.py can import the suite's own helper modules (tests/launcher_credential.py): pytest
+# adds a test module's directory to sys.path when it collects it, which is after conftest is loaded.
+pythonpath = ["tests"]

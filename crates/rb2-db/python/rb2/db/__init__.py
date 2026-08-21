@@ -2,26 +2,33 @@
 
 One redb file per server process; module-namespaced tables ("<module_id>/<table>"), each
 module writing only its own namespace and reading every other's. See ``database`` for the
-access model and the write discipline, ``keys``/``values`` for the encodings, ``schema`` for
-versioned formats.
+access model and the write discipline, ``keys``/``values`` for the encodings, ``tables`` for
+table declarations (key columns, replication), ``schema`` for versioned formats.
 """
 
 from ._native import StorageError
 from .database import (
+    ChangeJournal,
+    Context,
     Database,
     DatabaseLockedError,
     ModuleHandle,
     NamespaceViolationError,
+    OutboxWriter,
     ReadView,
-    TableRef,
     WriteView,
 )
 from .keys import pack_key, prefix_range, unpack_key
-from .schema import META_TABLE, Schema, SchemaVersionError, TableSpec, apply_schemas
+from .schema import META_TABLE, Schema, SchemaVersionError, apply_schemas
+from .tables import KeyColumn, TableRef, TableSpec
 
 __all__ = [
+    "ChangeJournal",
+    "Context",
+    "OutboxWriter",
     "Database",
     "DatabaseLockedError",
+    "KeyColumn",
     "META_TABLE",
     "ModuleHandle",
     "NamespaceViolationError",

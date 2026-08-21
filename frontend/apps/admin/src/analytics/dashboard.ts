@@ -46,6 +46,7 @@ import type { GridItemHTMLElement, GridStackWidget } from 'gridstack'
 import '@finos/perspective-viewer/dist/css/themes.css'
 import 'gridstack/dist/gridstack.min.css'
 import './analytics.css'
+import { analyticsPath } from '../launcherAnalytics'
 import {
     assertCurrentAnalyticsPayload,
     LoadCoordinator,
@@ -101,9 +102,8 @@ interface FactsPayload {
 
 /** A project the launcher knows about that announced an analytics panel. */
 interface Source {
-    /** The launcher's registry name for the project. */
+    /** The launcher's registry name for the project — the only thing needed to address it. */
     name: string
-    endpoint: string
 }
 
 type TableName = SavedTableName
@@ -324,11 +324,10 @@ async function discover(): Promise<Source[]> {
             const body = (await detail.json()) as {
                 live?: { features?: { analytics?: { panel?: { endpoint?: string } } } }
             }
-            const endpoint = body.live?.features?.analytics?.panel?.endpoint
-            // The endpoint is the project's own claim, so it may only address a path on that project —
-            // never another origin (`//host/...` is a URL, not a path).
-            if (typeof endpoint === 'string' && endpoint.startsWith('/') && !endpoint.startsWith('//')) {
-                sources.push({ name: project.name, endpoint })
+            // The announcement is only evidence that the plugin is installed — the launcher's route is
+            // where the data is read from, so the announced path is never dialled and never trusted.
+            if (typeof body.live?.features?.analytics?.panel?.endpoint === 'string') {
+                sources.push({ name: project.name })
             }
         } catch {
             // Unreachable mid-list: skip it rather than failing the whole page.
@@ -777,7 +776,7 @@ async function load(source: Source): Promise<void> {
 
 async function loadCurrent(source: Source, attempt: LoadAttempt): Promise<void> {
     setStatus('loading…')
-    const response = await fetch(`/${encodeURIComponent(source.name)}${source.endpoint}`, { signal: attempt.signal })
+    const response = await fetch(analyticsPath(source.name, 'facts'), { signal: attempt.signal })
     if (!response.ok) {
         throw new Error((await response.text()).trim() || `HTTP ${response.status}`)
     }

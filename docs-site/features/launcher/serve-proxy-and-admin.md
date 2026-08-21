@@ -21,7 +21,8 @@ The environment handed to the child, in order:
 | `AGUI_UDS` | The registered unix socket, when the record has one — the serve layer prefers it over host/port, so the same `server.py` binds either way |
 | `RAGBITS_FRONTEND_DIST` | A built chat UI, when one is discoverable (an explicit `RAGBITS_FRONTEND_DIST` on the launcher wins; otherwise the dev checkout's `frontend/apps/chat/dist`). The serve layer mounts it at `/` for apps that never called `set_frontend` |
 | the `env_file` entries | Merged after the above, so a project can override any of them — including pointing at its own frontend build |
-| `RAGBITS_LAUNCHER=1` | Set **last**, after the env file, and deliberately not overridable: it states a fact about the deployment — a local launcher supervises this process — rather than a preference. Features that are only defensible under local supervision gate on it; see [statistics](#statistics) |
+| `RAGBITS_LAUNCHER=1` | Set **last**, after the env file, and deliberately not overridable: it states a fact about the deployment — a launcher supervises this process — rather than a preference. It is not a credential (any process can set it for itself), so nothing authorizes on it; it decides only whether a feature announces itself, as [statistics](#statistics) does |
+| `RAGBITS_INSTANCE_ID`, `RAGBITS_LAUNCHER_PUBLIC_KEY` | Also set last, and for these it is the security property rather than hygiene: they are how the project recognizes a launcher call — the key it verifies the signature against, and the audience that call must name. A project able to set either would be a project choosing which launcher to trust |
 
 Note the frontend hand-off is only a path: the Python server verifies at boot that the dist's
 `ragbits-ui.json` manifest actually bundles the UI of every enabled extension (see
@@ -89,8 +90,11 @@ in the project's embedded database and exposes separate conversation, turn, anno
 fact tables. Costs, reported and billable tokens, messages and turn duration are calculated once at
 the turn grain and folded upward; the dashboard never combines a second statistics endpoint.
 
-The route is available only when the process carries `RAGBITS_LAUNCHER=1` and the request comes from
-loopback or the launcher's unix socket. A hand-deployed server does not announce or serve it.
+The route answers only a call the launcher signed for this instance with the `analytics` scope, so the
+console reads it through the launcher's `/ragbits/api/agents/<name>/analytics/facts` — authenticated as
+an operator there, signed onward from there. The project's own path refuses an unsigned call whatever
+address it arrives from. A hand-deployed server holds no launcher key, so it can neither announce nor
+serve it.
 
 Changing the analytics response requires restarting both the launcher and its supervised projects:
 the launcher serves the rebuilt dashboard bundle, while each project imports `rb2-analytics` at

@@ -42,10 +42,6 @@ fn strip_hop_by_hop(headers: &mut HeaderMap) {
     }
 }
 
-/// How long a pre-connect reachability check may take per candidate instance. Only multi-instance
-/// agents pay it; a legacy single-instance agent is dialed directly, exactly as before.
-const REACHABILITY_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(250);
-
 pub async fn proxy_to_agent(
     State(state): State<AppState>,
     Path(params): Path<Vec<(String, String)>>,
@@ -57,7 +53,7 @@ pub async fn proxy_to_agent(
 
     // Clone the record out of the read lock: the proxied request (an SSE stream, a blob
     // download) can live for minutes, and must not hold the registry locked for its duration.
-    let Some(record) = state.config.read().await.agents.get(&agent).cloned() else {
+    let Some(record) = state.config.read().await.projects.get(&agent).cloned() else {
         return (StatusCode::NOT_FOUND, format!("unknown agent {agent:?}\n")).into_response();
     };
 
@@ -73,11 +69,13 @@ pub async fn proxy_to_agent(
     // before the request body is touched — bodies stream un-buffered, so there is no safe retry
     // once the upstream request has begun.
     let (cohort_key, minted) = cohort(request.headers());
-    let candidates = crate::routing::candidates(&agent, &record, &cohort_key);
+    let known = state.instances.get(&state.provider, &agent, &record).await;
+    let candidates = crate::routing::candidates(&agent, &record, known, &cohort_key);
     // Set-Cookie only when the choice actually depends on the key — a single-instance agent
     // gets no launcher cookie, keeping its traffic byte-identical to today's.
     let minted = if candidates.len() > 1 { minted } else { None };
-    let Some(instance) = pick_reachable(&candidates).await else {
+    let reachability = state.provider.timeouts().reachability;
+    let Some(instance) = pick_reachable(&candidates, reachability).await else {
         return (StatusCode::NOT_FOUND, format!("unknown agent {agent:?}\n")).into_response();
     };
 
@@ -136,16 +134,17 @@ fn cohort(headers: &HeaderMap) -> (String, Option<String>) {
 /// sockets and externally-run agents) skips the probe and keeps its exact old behavior.
 async fn pick_reachable(
     candidates: &[crate::routing::Instance],
+    timeout: std::time::Duration,
 ) -> Option<crate::routing::Instance> {
     if candidates.len() <= 1 {
         return candidates.first().cloned();
     }
     for candidate in candidates {
-        let crate::upstream::Upstream::Tcp(port) = candidate.upstream else {
-            return Some(candidate.clone()); // revisions are TCP-only; defensive
+        let Some((host, port)) = candidate.upstream.tcp_target() else {
+            return Some(candidate.clone()); // a transport a bare connect cannot test
         };
-        let connect = tokio::net::TcpStream::connect(("127.0.0.1", port));
-        if tokio::time::timeout(REACHABILITY_TIMEOUT, connect).await.is_ok_and(|r| r.is_ok()) {
+        let connect = tokio::net::TcpStream::connect((host.as_str(), port));
+        if tokio::time::timeout(timeout, connect).await.is_ok_and(|r| r.is_ok()) {
             return Some(candidate.clone());
         }
     }
@@ -215,20 +214,38 @@ mod tests {
 
     fn state_with(config: Config) -> AppState {
         let client = http_client();
-        let admin_token: Arc<str> = Arc::from("test-token");
+        // A registry of its own, in a directory that dies with the test: these tests never register
+        // anything, but AppState carries the durable store — and the launcher's signing key with it.
+        let registry = std::sync::Arc::new(
+            crate::registry::Registry::open_at(
+                tempfile::tempdir().unwrap().keep().join("registry.redb"),
+            )
+            .unwrap(),
+        );
+        let identity =
+            Arc::new(crate::identity::LauncherIdentity::load_or_create(&registry).unwrap());
         AppState {
+            registry,
             config: Arc::new(tokio::sync::RwLock::new(config)),
             server_port: 8000,
-            supervisor: crate::supervisor::Supervisor::new(
-                client.clone(),
-                8000,
-                admin_token.clone(),
-                None,
-            ),
+            provider: Arc::new(crate::provider::Provider::local(
+                crate::provider::local::LocalProvider::new(
+                    client.clone(),
+                    8000,
+                    identity.clone(),
+                    None,
+                    None,
+                ),
+            )),
+            // Left empty on purpose: these tests exercise the miss path, where the view asks the
+            // provider and records the answer — the same path a just-registered project takes.
+            instances: crate::provider::InstanceView::default(),
             client,
             started: std::time::Instant::now(),
             admin_auth: None,
-            admin_token,
+            identity,
+            context_store: None,
+            aggregate: None,
         }
     }
 
@@ -260,9 +277,10 @@ mod tests {
         let (port_b, task_b) = backend("B").await;
 
         let mut config = Config::default();
-        config.agents.insert(
+        config.projects.insert(
             "travel".into(),
-            crate::config::AgentRecord {
+            crate::config::ProjectRecord {
+                config: serde_json::Value::Null,
                 path: std::path::PathBuf::from("/tmp/x"),
                 framework: "pydantic_ai".into(),
                 command: vec!["true".into()],
@@ -270,8 +288,10 @@ mod tests {
                 socket: None,
                 autostart: false,
                 env_file: None,
+                env: Default::default(),
                 domain: None,
                 revisions: vec![RevisionRecord {
+                    config: serde_json::Value::Null,
                     id: "v1".into(),
                     weight: 1,
                     replicas: 2,
@@ -327,9 +347,10 @@ mod tests {
     async fn a_legacy_agent_gets_no_cohort_cookie() {
         let (port, _task) = backend("solo").await;
         let mut config = Config::default();
-        config.agents.insert(
+        config.projects.insert(
             "travel".into(),
-            crate::config::AgentRecord {
+            crate::config::ProjectRecord {
+                config: serde_json::Value::Null,
                 path: std::path::PathBuf::from("/tmp/x"),
                 framework: "pydantic_ai".into(),
                 command: vec!["true".into()],
@@ -337,6 +358,7 @@ mod tests {
                 socket: None,
                 autostart: false,
                 env_file: None,
+                env: Default::default(),
                 domain: None,
                 revisions: Vec::new(),
             },

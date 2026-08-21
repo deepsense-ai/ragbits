@@ -1,7 +1,10 @@
-//! Launcher configuration: the agent registry in `config.toml`, plus the state dir for logs.
+//! Launcher configuration: the project registry in `config.toml`, plus the state dir for logs.
 //!
-//! Global by design — the launcher's job is "all my agents on this machine", and a registered
-//! agent lives in an arbitrary directory. `RAGBITS_HOME` overrides both roots (repo-local dev).
+//! A registry row is a **project** — the directory the launcher runs as a whole — not an *agent*,
+//! which is a definition inside one (@nb/domain/0002, @nb/task/0066).
+//!
+//! Global by design — the launcher's job is "all my projects on this machine", and a registered
+//! project lives in an arbitrary directory. `RAGBITS_HOME` overrides both roots (repo-local dev).
 
 use std::fs;
 use std::net::{IpAddr, Ipv4Addr};
@@ -13,16 +16,34 @@ use serde::{Deserialize, Serialize};
 use crate::brand;
 
 pub const DEFAULT_SERVER_PORT: u16 = 8000;
-/// Agent ports are allocated sequentially from here at registration time.
-pub const FIRST_AGENT_PORT: u16 = 8101;
+/// Project ports are allocated sequentially from here at registration time.
+pub const FIRST_PROJECT_PORT: u16 = 8101;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Config {
+    /// Remote picked by a bare `--remote` (no name) and by the home menu's first section. Never
+    /// applied implicitly: a command without `--remote` (or `RAGBITS_REMOTE`) stays local
+    /// (@nb/adr/0034). A plain value, so it serializes ahead of the tables below.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_remote: Option<String>,
     #[serde(default)]
     pub server: ServerConfig,
-    /// Keyed by agent name (also the reverse-proxy route segment).
+    /// Named launchers elsewhere: `[remotes.<name>] url = "https://…"` (@nb/adr/0034).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub remotes: std::collections::BTreeMap<String, RemoteConfig>,
+    /// Which execution provider brings projects into existence (@nb/adr/0031). Fixed for the
+    /// process lifetime; absent means the in-process local provider.
     #[serde(default)]
-    pub agents: std::collections::BTreeMap<String, AgentRecord>,
+    pub provider: ProviderConfig,
+    /// The launcher-hosted aggregate (@nb/adr/0036): off unless `[aggregate] enabled = true`.
+    #[serde(default)]
+    pub aggregate: AggregateConfig,
+    /// Keyed by project name (also the reverse-proxy route segment).
+    ///
+    /// `alias = "agents"` keeps every `config.toml` written before the rename parsing unchanged;
+    /// the launcher writes `projects` back, so a file it rewrites migrates itself on first save.
+    #[serde(default, alias = "agents")]
+    pub projects: std::collections::BTreeMap<String, ProjectRecord>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -38,6 +59,87 @@ pub struct ServerConfig {
     /// Authentication for the operator console. Omit only for loopback-only local development.
     #[serde(default)]
     pub admin_auth: Option<AdminAuthConfig>,
+}
+
+/// `[aggregate]` — the record every instance replicates to (@nb/adr/0036). SQLite on the
+/// launcher's volume is the only engine; `path` defaults to `state/aggregate.sqlite` beside the
+/// registry, and the blob bytes beside it under `blobs_path` (default `state/blobs`), a directory
+/// being the only blob engine. `max_blob_bytes` bounds one upload (default 64 MiB). `url` is how
+/// an *instance* reaches this launcher — defaults to loopback on the server port, which is right
+/// for the local provider and wrong for every other, so a remote deployment sets it (the launcher
+/// Service in a cluster).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AggregateConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blobs_path: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_blob_bytes: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+}
+
+/// One blob upload may be this large unless `[aggregate] max_blob_bytes` says otherwise.
+pub const DEFAULT_MAX_BLOB_BYTES: usize = 64 * 1024 * 1024;
+
+impl AggregateConfig {
+    pub fn path(&self) -> Result<PathBuf> {
+        match &self.path {
+            Some(path) => Ok(path.clone()),
+            None => Ok(home_dir()?.join("state").join("aggregate.sqlite")),
+        }
+    }
+
+    pub fn blobs_path(&self) -> Result<PathBuf> {
+        match &self.blobs_path {
+            Some(path) => Ok(path.clone()),
+            None => Ok(home_dir()?.join("state").join("blobs")),
+        }
+    }
+
+    pub fn max_blob_bytes(&self) -> usize {
+        self.max_blob_bytes.unwrap_or(DEFAULT_MAX_BLOB_BYTES)
+    }
+
+    pub fn url(&self, server_port: u16) -> String {
+        self.url.clone().unwrap_or_else(|| format!("http://127.0.0.1:{server_port}"))
+    }
+}
+
+/// One named remote launcher. The CLI reaches it through its authenticating edge with a bearer
+/// token, which is why the URL has to be `https://` unless the entry says `insecure = true`
+/// (a port-forward to a cluster, a LAN lab) — the token would otherwise travel in the clear.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RemoteConfig {
+    pub url: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub insecure: bool,
+}
+
+/// The OAuth device-code parameters the launcher hands a CLI that wants to log in
+/// (`[server.admin_auth.cli]`, served open at `/ragbits/cli-auth`). Nothing here is secret: the
+/// client is public, and the edge — not the launcher — validates the token that comes back.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CliAuthConfig {
+    /// OpenID issuer, e.g. `https://acme.eu.auth0.com/`; its discovery document names the
+    /// device-authorization and token endpoints.
+    pub issuer: String,
+    /// A *native/public* OAuth client allowed the device-code grant and refresh tokens.
+    pub client_id: String,
+    /// Audience the access token is minted for — the value the edge checks (Auth0 API
+    /// identifier, Keycloak client). Optional where the provider needs none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audience: Option<String>,
+    /// Scopes requested; `offline_access` is what yields the refresh token.
+    #[serde(default = "default_cli_scopes")]
+    pub scopes: String,
+}
+
+fn default_cli_scopes() -> String {
+    "openid profile email offline_access".into()
 }
 
 /// A launcher-auth plugin declaration. `proxy_headers` is the first provider: an ingress,
@@ -56,10 +158,22 @@ pub struct AdminAuthConfig {
     /// Peers allowed to assert identity headers. Always explicit: a remotely supplied header is
     /// not an identity unless it came from the deployment's authenticating proxy.
     pub trusted_proxies: Vec<ipnet::IpNet>,
+    /// Device-code login for the CLI (@nb/adr/0034). Omit on a browser-only edge: the console
+    /// and the loopback CLI keep working, `ragbits login` reports that this launcher offers none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cli: Option<CliAuthConfig>,
 }
 
 impl AdminAuthConfig {
     pub fn validate(&self) -> Result<()> {
+        if let Some(cli) = &self.cli {
+            if !cli.issuer.starts_with("https://") {
+                bail!("server.admin_auth.cli.issuer must be an https:// URL");
+            }
+            if cli.client_id.trim().is_empty() {
+                bail!("server.admin_auth.cli.client_id is required");
+            }
+        }
         if self.plugin != "proxy_headers" {
             bail!("unknown server.admin_auth plugin {:?}; available: proxy_headers", self.plugin);
         }
@@ -97,20 +211,123 @@ fn default_server_port() -> u16 {
     DEFAULT_SERVER_PORT
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct AgentRecord {
-    /// Project root the agent's command runs in.
+/// The `[provider]` section: the in-process local provider, or one HTTP client speaking
+/// `contract/execution-provider/v1.md` to a service at `url`.
+///
+/// A tagged enum rather than a struct with optional fields, so a remote provider without a URL is
+/// a parse error rather than a boot-time surprise.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum ProviderConfig {
+    #[default]
+    Local,
+    Remote(RemoteProviderConfig),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RemoteProviderConfig {
+    /// The provider's base URL; the launcher appends `/v1/...` and never discovers providers.
+    pub url: String,
+    /// Sent unchanged as the `Authorization` header on every call. Prefer the environment
+    /// variable [`crate::brand::ENV_PROVIDER_CREDENTIAL`], which wins when set, so the secret
+    /// never has to live in `config.toml`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credential: Option<String>,
+    /// Allow plaintext `http://` to a non-loopback host and an absent credential. The contract
+    /// requires an authenticated, encrypted transport anywhere but loopback — operator `env`
+    /// declarations cross on `apply_project` — so this is for a development provider only.
+    #[serde(default)]
+    pub insecure: bool,
+    /// Budgets for this provider's instances, overriding the cluster defaults field by field.
+    #[serde(default)]
+    pub timeouts: TimeoutsConfig,
+    /// Where an uploaded build context is stored before the provider builds it: an OCI registry
+    /// the context is pushed to as an artifact and, once the image exists, attached to as its
+    /// referrer (@nb/adr/0031, @nb/adr/0033). Absent means `ragbits submit --context` is refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_store: Option<crate::context_store::ContextStoreConfig>,
+}
+
+/// Per-provider timeouts as `config.toml` spells them; `None` keeps the provider's default. The
+/// loopback numbers are wrong by orders of magnitude for a pod across a cluster network, which is
+/// why these are configuration (@nb/adr/0031).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct TimeoutsConfig {
+    /// Per-candidate pre-connect probe when the proxy picks among instances.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reachability_ms: Option<u64>,
+    /// A single `/health` request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub health_ms: Option<u64>,
+    /// How long a freshly applied project has to converge before `start` reports failure.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub startup_s: Option<u64>,
+    /// One control-plane call to the provider itself (`apply_project`, `list_instances`, ...).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_s: Option<u64>,
+}
+
+impl RemoteProviderConfig {
+    /// The credential the launcher sends: the environment first, the file second.
+    pub fn credential(&self) -> Option<String> {
+        std::env::var(brand::ENV_PROVIDER_CREDENTIAL)
+            .ok()
+            .filter(|value| !value.is_empty())
+            .or_else(|| self.credential.clone())
+    }
+
+    /// Refuse a configuration the contract's transport rule forbids, before a single call is made.
+    pub fn validate(&self) -> Result<()> {
+        let uri: hyper::Uri = self
+            .url
+            .parse()
+            .with_context(|| format!("provider.url {:?} is not a URL", self.url))?;
+        let host = uri.host().context("provider.url has no host")?;
+        let loopback = matches!(host, "localhost" | "127.0.0.1" | "::1" | "[::1]");
+        match uri.scheme_str() {
+            Some("https") => {}
+            Some("http") if loopback || self.insecure => {}
+            Some("http") => bail!(
+                "provider.url {:?} is plaintext to a non-loopback host; the execution-provider \
+                 contract requires an encrypted transport off loopback — use https, or set \
+                 provider.insecure = true for a development provider",
+                self.url
+            ),
+            other => bail!("provider.url {:?}: unsupported scheme {other:?}", self.url),
+        }
+        if self.credential().is_none() && !self.insecure {
+            bail!(
+                "provider.kind = \"remote\" needs a credential: set {} or provider.credential \
+                 (or provider.insecure = true for a development provider that requires none)",
+                brand::ENV_PROVIDER_CREDENTIAL
+            );
+        }
+        if let Some(store) = &self.context_store {
+            store.validate()?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProjectRecord {
+    /// Project root the command runs in. The local provider's; empty for a project the remote
+    /// provider runs, which has no directory on this machine (see `config`).
+    #[serde(default)]
     pub path: PathBuf,
     /// Framework id, matching the Python side's adapter entry points
-    /// (`pydantic_ai` | `claude_agent` | `openai_agents` | ...).
+    /// (`pydantic_ai` | `claude_agent` | `openai_agents` | ...). Empty for a remote project.
+    #[serde(default)]
     pub framework: String,
-    /// Command that starts the agent's own AG-UI server; defaults to `uv run server.py`.
+    /// Command that starts the project's own AG-UI server; defaults to `uv run server.py`.
     #[serde(default = "default_command")]
     pub command: Vec<String>,
-    /// The port the agent server listens on. Written into the registry (no silent reallocation)
-    /// and handed to the process as the PORT env var.
+    /// The port the project's server listens on. Written into the registry (no silent reallocation)
+    /// and handed to the process as the PORT env var. `0` for a remote project, whose addresses
+    /// the provider chooses (@nb/task/0081 moves the local allocation behind the seam too).
+    #[serde(default)]
     pub port: u16,
-    /// Unix socket the agent server listens on instead of the port (same-host transport only).
+    /// Unix socket the project's server listens on instead of the port (same-host transport only).
     /// When set, the launcher dials this socket and hands it down as AGUI_UDS; the port stays
     /// reserved in the registry so the record can drop back to TCP by clearing this field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -120,7 +337,12 @@ pub struct AgentRecord {
     /// Optional env file (relative to `path`) merged over the inherited environment.
     #[serde(default)]
     pub env_file: Option<String>,
-    /// Optional domain of its own (e.g. `support.acme.com`). When unset, the agent is reached
+    /// Environment variables for every instance of this project, applied over `env_file` — the
+    /// file belongs to the checkout, this belongs to the deployment. Reserved names are refused
+    /// at registration and at load (`provider::contract::RESERVED_ENV`).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub env: std::collections::BTreeMap<String, String>,
+    /// Optional domain of its own (e.g. `support.acme.com`). When unset, the project is reached
     /// at the launcher's path route `/{name}/`.
     #[serde(default)]
     pub domain: Option<String>,
@@ -129,15 +351,21 @@ pub struct AgentRecord {
     /// keeps the field out of every existing config.toml that never asked for revisions.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub revisions: Vec<RevisionRecord>,
+    /// The active provider's half of the registration, stored verbatim and never interpreted by
+    /// the launcher (`contract/execution-provider/v1.md`). Project-wide default for every
+    /// revision's `config`; the local provider resolves its half into the fields above instead and
+    /// leaves this null.
+    #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
+    pub config: serde_json::Value,
 }
 
-/// One deployment revision of an agent: a traffic weight for cohort assignment and a replica
+/// One deployment revision of a project: a traffic weight for cohort assignment and a replica
 /// count, each replica its own process with its own port and its own state directory (the
 /// embedded database admits exactly one owning process — see @nb/adr/0025 — so replicas never
 /// share a file, and cohort-sticky routing is what keeps a user's data reachable).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RevisionRecord {
-    /// Revision id, same charset as agent names (it becomes a file name and an instance id).
+    /// Revision id, same charset as project names (it becomes a file name and an instance id).
     pub id: String,
     /// Relative traffic weight for new cohort assignment. `0` keeps the revision running but
     /// assigns it no cohorts — the drain state of a rollout.
@@ -146,10 +374,10 @@ pub struct RevisionRecord {
     #[serde(default = "default_replicas")]
     pub replicas: u16,
     /// Per-replica ports. Allocated and persisted at boot (no silent reallocation), exactly like
-    /// `AgentRecord.port`; operators may also pin them by hand.
+    /// `ProjectRecord.port`; operators may also pin them by hand.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ports: Vec<u16>,
-    /// Overrides for the revision's code and startup; unset fields inherit the agent record.
+    /// Overrides for the revision's code and startup; unset fields inherit the project record.
     /// `path` is what makes an A/B of two checkouts possible.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<PathBuf>,
@@ -157,6 +385,10 @@ pub struct RevisionRecord {
     pub command: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub env_file: Option<String>,
+    /// This revision's provider half, when it differs from the project's `config` — an A/B of two
+    /// images, where the local provider would use two `path`s.
+    #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
+    pub config: serde_json::Value,
 }
 
 fn default_weight() -> u32 {
@@ -167,8 +399,8 @@ fn default_replicas() -> u16 {
     1
 }
 
-impl AgentRecord {
-    /// Where the launcher dials this agent: the unix socket when configured, else loopback TCP.
+impl ProjectRecord {
+    /// Where the launcher dials this project: the unix socket when configured, else loopback TCP.
     pub fn upstream(&self) -> crate::upstream::Upstream {
         match &self.socket {
             Some(path) => crate::upstream::Upstream::Unix(path.clone()),
@@ -177,7 +409,7 @@ impl AgentRecord {
     }
 }
 
-fn default_command() -> Vec<String> {
+pub fn default_command() -> Vec<String> {
     vec!["uv".into(), "run".into(), "server.py".into()]
 }
 
@@ -185,92 +417,44 @@ fn default_true() -> bool {
     true
 }
 
-/// A registration request before resolution: what `add`/`submit` accept, with every optional
-/// field still optional. One shape for both entry points — the CLI's offline `add` and the
-/// running server's `POST /ragbits/api/agents` — so they cannot drift in how defaults are filled.
+/// A registration request: the launcher's own fields, plus the active provider's half.
+///
+/// One shape for both entry points — `ragbits add` and `POST /ragbits/api/agents` — so they cannot drift
+/// in how defaults are filled. `config` is where every environment-shaped field lives; the launcher
+/// passes it through without reading it, which is what keeps one environment's vocabulary out of this
+/// binary (`contract/execution-provider/v1.md`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct AgentSpec {
+pub struct ProjectSpec {
     pub name: String,
-    pub path: PathBuf,
-    #[serde(default)]
-    pub framework: Option<String>,
-    #[serde(default)]
-    pub command: Option<Vec<String>>,
-    #[serde(default)]
-    pub port: Option<u16>,
-    /// Explicit unix socket path for the agent server (implies the unix-socket transport).
-    #[serde(default)]
-    pub socket: Option<PathBuf>,
-    /// Use the unix-socket transport at the default per-agent path (same-host only).
-    #[serde(default)]
-    pub uds: bool,
     #[serde(default = "default_true")]
     pub autostart: bool,
-    #[serde(default)]
-    pub env_file: Option<String>,
+    /// Optional domain of its own; unset means the launcher's path route `/{name}/`.
     #[serde(default)]
     pub domain: Option<String>,
+    #[serde(default)]
+    pub env: std::collections::BTreeMap<String, String>,
+    /// Shaped by the active provider's `get_registration_schema()` and interpreted only by it.
+    #[serde(default)]
+    pub config: serde_json::Value,
 }
 
-/// Resolve a spec into a registry record against the current config: validate the name and path,
-/// sniff the framework and allocate a port when unspecified, refuse duplicates.
-pub fn resolve_record(config: &Config, spec: AgentSpec) -> Result<(String, AgentRecord)> {
+/// The launcher's own checks on a registration, before the provider is handed its half: a usable
+/// name, no environment variable the launcher owns, and nothing registered under that name yet.
+pub fn validate_spec(registry: &Config, spec: &ProjectSpec) -> Result<()> {
     validate_name(&spec.name)?;
-    if config.agents.contains_key(&spec.name) {
-        bail!("agent {:?} is already registered", spec.name);
+    crate::provider::contract::reject_reserved_env(&spec.env)?;
+    crate::provider::contract::reject_addressing_env(&spec.env)?;
+    if registry.projects.contains_key(&spec.name) {
+        bail!("project {:?} is already registered", spec.name);
     }
-    let path = spec
-        .path
-        .canonicalize()
-        .with_context(|| format!("agent path {} does not exist", spec.path.display()))?;
-    if !path.join("server.py").exists() && spec.command.is_none() {
-        bail!(
-            "{} has no server.py — pass a command if the agent starts differently",
-            path.display()
-        );
-    }
-    let framework = match spec.framework {
-        Some(framework) => framework,
-        None => sniff_framework(&path).with_context(|| {
-            format!(
-                "cannot sniff the framework from {}/pyproject.toml — pass a framework",
-                path.display()
-            )
-        })?,
-    };
-    let port = match spec.port {
-        Some(port) => port,
-        None => allocate_port(config)?,
-    };
-    let socket = match (spec.socket, spec.uds) {
-        (Some(path), _) => Some(path),
-        (None, true) => Some(agent_socket_path(&spec.name)?),
-        (None, false) => None,
-    };
-    if let Some(path) = &socket {
-        validate_socket_path(path)?;
-    }
-    let record = AgentRecord {
-        path,
-        framework,
-        command: spec.command.unwrap_or_else(default_command),
-        port,
-        socket,
-        autostart: spec.autostart,
-        env_file: spec.env_file,
-        domain: spec.domain,
-        // Registration always creates the implicit single revision; revisions are declared by
-        // editing the record in config.toml afterwards.
-        revisions: Vec::new(),
-    };
-    Ok((spec.name, record))
+    Ok(())
 }
 
 /// The address users chat with an agent at: its own domain when configured, otherwise the
 /// launcher's path route — never the upstream port, which is an internal detail.
 pub fn chat_url_at(
     name: &str,
-    record: &AgentRecord,
+    record: &ProjectRecord,
     server_port: u16,
     public_url: Option<&str>,
 ) -> String {
@@ -283,14 +467,69 @@ pub fn chat_url_at(
     }
 }
 
-/// Route-segment-safe agent names: they appear in URLs and file names.
+/// The longest a registry name may be: charset and length together make it a DNS label, because an
+/// execution provider maps a registered name onto workload resources named that way (@nb/adr/0031).
+/// Enforced at registration so an over-long name fails here rather than later, as an opaque
+/// rejection from the environment. Environments differ in their own limits, so this is the floor —
+/// a stricter one refuses the name through its own registration schema.
+pub const MAX_NAME_LEN: usize = 63;
+
+/// Route-segment-safe project names: they appear in URLs, file names, and — once a provider
+/// places them in an environment — resource names.
 pub fn validate_name(name: &str) -> Result<()> {
     if name.is_empty()
         || !name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
     {
-        bail!("agent name {name:?} must match [a-z0-9-]+ (it is a URL segment and a file name)");
+        bail!("project name {name:?} must match [a-z0-9-]+ (it is a URL segment and a file name)");
+    }
+    // A DNS label carries hyphens only between other characters, never at either end (RFC 1123).
+    if name.starts_with('-') || name.ends_with('-') {
+        bail!("project name {name:?} must start and end with a letter or digit, not a hyphen");
+    }
+    if name.len() > MAX_NAME_LEN {
+        bail!(
+            "project name {name:?} is {} characters; the limit is {MAX_NAME_LEN} (the name becomes a \
+             DNS label when a deployment maps it onto workload resources)",
+            name.len()
+        );
     }
     Ok(())
+}
+
+/// Create a directory (and its parents) that only its owner may enter.
+///
+/// The launcher's home holds files worth guarding — the registry database with the signing seed
+/// and every project's declared `env`, each agent's state dir with the embedded database of every
+/// conversation it ever recorded. `create_dir_all`'s default 0755 lets every other account on the
+/// host list and traverse it, so the mode is set explicitly. Existing directories keep whatever
+/// mode they have (an operator may have widened one deliberately); this only governs directories
+/// we create.
+pub fn create_private_dir(path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        fs::DirBuilder::new().recursive(true).mode(0o700).create(path)
+    }
+    #[cfg(not(unix))]
+    {
+        fs::create_dir_all(path)
+    }
+}
+
+/// Restrict an existing file to its owner (0600). Same rule as [`create_private_dir`], for the
+/// files whose creation we do not control — redb creates the registry database itself, with the
+/// process umask deciding the mode.
+pub fn restrict_to_owner(path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        Ok(())
+    }
 }
 
 /// The launcher's home: `$RAGBITS_HOME`, or the XDG config dir.
@@ -325,7 +564,7 @@ pub fn agent_socket_path(name: &str) -> Result<PathBuf> {
 
 /// Refuse unusable socket paths at registration time, not with an obscure bind error at spawn.
 /// The kernel's `sun_path` tops out around 108 bytes; stay under it with margin.
-fn validate_socket_path(path: &Path) -> Result<()> {
+pub fn validate_socket_path(path: &Path) -> Result<()> {
     if !path.is_absolute() {
         bail!(
             "socket path {} must be absolute — the launcher and the agent resolve it from \
@@ -362,47 +601,76 @@ pub fn load() -> Result<Config> {
     if let Some(auth) = &config.server.admin_auth {
         auth.validate()?;
     }
+    if let ProviderConfig::Remote(remote) = &config.provider {
+        remote.validate()?;
+    }
     validate_revisions(&config)?;
+    validate_env(&config)?;
+    validate_ports(&config)?;
     Ok(config)
+}
+
+/// Refuse a registry that declares an environment variable the launcher owns. Checked at load like
+/// `validate_revisions`, so a hand-edit fails the next `ragbits` invocation with a message rather
+/// than handing a project a forged claim about its own deployment.
+pub fn validate_env(config: &Config) -> Result<()> {
+    for (name, record) in &config.projects {
+        crate::provider::contract::reject_reserved_env(&record.env)
+            .with_context(|| format!("project {name:?}"))?;
+        crate::provider::contract::reject_addressing_env(&record.env)
+            .with_context(|| format!("project {name:?}"))?;
+    }
+    Ok(())
 }
 
 /// Refuse revision configurations that cannot route or would collide on disk. Checked at load,
 /// so a bad hand-edit fails the next `ragbits` invocation with a message, not a spawn later.
 pub fn validate_revisions(config: &Config) -> Result<()> {
-    for (name, record) in &config.agents {
+    for (name, record) in &config.projects {
         if record.revisions.is_empty() {
             continue;
         }
         if record.socket.is_some() {
             bail!(
-                "agent {name:?}: revisions require TCP upstreams — clear `socket` \
+                "project {name:?}: revisions require TCP upstreams — clear `socket` \
                  (each replica needs its own address)"
             );
         }
         let mut seen = std::collections::BTreeSet::new();
         for revision in &record.revisions {
             validate_name(&revision.id)
-                .with_context(|| format!("agent {name:?} revision id {:?}", revision.id))?;
+                .with_context(|| format!("project {name:?} revision id {:?}", revision.id))?;
             if !seen.insert(revision.id.as_str()) {
-                bail!("agent {name:?} declares revision {:?} twice", revision.id);
+                bail!("project {name:?} declares revision {:?} twice", revision.id);
             }
             if revision.replicas == 0 {
-                bail!("agent {name:?} revision {:?} has replicas = 0", revision.id);
+                bail!("project {name:?} revision {:?} has replicas = 0", revision.id);
             }
             // An instance id doubles as a supervisor key and a state-dir name; another agent
             // registered under that exact string would share both.
             for replica in 0..revision.replicas {
                 let id = instance_id(name, &revision.id, replica);
-                if config.agents.contains_key(&id) {
+                if config.projects.contains_key(&id) {
                     bail!(
-                        "agent {name:?} revision {:?} collides with registered agent {id:?}",
+                        "project {name:?} revision {:?} collides with registered project {id:?}",
                         revision.id
+                    );
+                }
+                // The instance id, not the project name, is what a provider turns into a
+                // resource name, so capping the name alone would let a long project plus a long
+                // revision through.
+                if id.len() > MAX_NAME_LEN {
+                    bail!(
+                        "project {name:?} revision {:?} produces instance id {id:?} of {} characters; \
+                         the limit is {MAX_NAME_LEN} — shorten the project name or the revision id",
+                        revision.id,
+                        id.len()
                     );
                 }
             }
         }
         if record.revisions.iter().all(|r| r.weight == 0) {
-            bail!("agent {name:?}: every revision has weight 0 — no cohort can be assigned");
+            bail!("project {name:?}: every revision has weight 0 — no cohort can be assigned");
         }
     }
     Ok(())
@@ -415,20 +683,20 @@ pub fn instance_id(agent: &str, revision: &str, replica: u16) -> String {
     format!("{agent}--{revision}-{replica}")
 }
 
-/// Give every revision replica a persisted port, mirroring `AgentRecord.port`'s "written into
+/// Give every revision replica a persisted port, mirroring `ProjectRecord.port`'s "written into
 /// the registry, no silent reallocation" rule. Returns whether the config changed (caller saves).
 pub fn ensure_revision_ports(config: &mut Config) -> Result<bool> {
     let mut changed = false;
-    let names: Vec<String> = config.agents.keys().cloned().collect();
+    let names: Vec<String> = config.projects.keys().cloned().collect();
     for name in names {
-        for index in 0..config.agents[&name].revisions.len() {
+        for index in 0..config.projects[&name].revisions.len() {
             loop {
-                let revision = &config.agents[&name].revisions[index];
+                let revision = &config.projects[&name].revisions[index];
                 if revision.ports.len() >= revision.replicas as usize {
                     break;
                 }
                 let port = allocate_port(config)?;
-                config.agents.get_mut(&name).expect("iterating existing keys").revisions[index]
+                config.projects.get_mut(&name).expect("iterating existing keys").revisions[index]
                     .ports
                     .push(port);
                 changed = true;
@@ -441,30 +709,63 @@ pub fn ensure_revision_ports(config: &mut Config) -> Result<bool> {
 pub fn save(config: &Config) -> Result<()> {
     let path = config_path()?;
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
+        create_private_dir(parent)?;
     }
     let raw = toml::to_string_pretty(config)?;
     fs::write(&path, raw).with_context(|| format!("writing {}", path.display()))?;
+    // Declarations carry `env`, which legitimately holds credentials the project needs.
+    restrict_to_owner(&path).with_context(|| format!("restricting {}", path.display()))?;
     Ok(())
 }
 
 /// Next free agent port: one past the highest registered (including every revision replica
 /// port), probed for bindability.
+/// Every TCP port a record reserves: the project's own, plus one per revision replica. The same set
+/// `allocate_port` walks, so "already taken" means one thing everywhere. A project on a unix socket
+/// keeps its port reserved too — the record can drop back to TCP by clearing `socket`.
+pub fn reserved_ports(record: &ProjectRecord) -> impl Iterator<Item = u16> + '_ {
+    // Port 0 is "the provider chooses": a remote project reserves nothing on this machine.
+    std::iter::once(record.port)
+        .chain(record.revisions.iter().flat_map(|revision| revision.ports.iter().copied()))
+        .filter(|port| *port != 0)
+}
+
+/// Refuse a registry in which two projects reserve the same port.
+///
+/// A collision does not announce itself. The second server to start cannot bind and exits, but the
+/// launcher's `/health` probe then reaches the *other* project's process on that port and reports the
+/// dead one healthy — so requests to one project are served from another project's database. Failing
+/// to boot is the mild outcome.
+pub fn validate_ports(config: &Config) -> Result<()> {
+    let mut owner: std::collections::BTreeMap<u16, &str> = std::collections::BTreeMap::new();
+    for (name, record) in &config.projects {
+        for port in reserved_ports(record) {
+            if let Some(other) = owner.insert(port, name) {
+                bail!(
+                    "projects {other:?} and {name:?} both reserve port {port} — one of their \
+                     servers cannot bind, and the launcher would serve it from the other's process"
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn allocate_port(config: &Config) -> Result<u16> {
     let first = config
-        .agents
+        .projects
         .values()
         .flat_map(|a| {
             std::iter::once(a.port).chain(a.revisions.iter().flat_map(|r| r.ports.iter().copied()))
         })
         .max()
-        .map_or(FIRST_AGENT_PORT, |p| p.max(FIRST_AGENT_PORT - 1) + 1);
+        .map_or(FIRST_PROJECT_PORT, |p| p.max(FIRST_PROJECT_PORT - 1) + 1);
     for candidate in first..first + 200 {
         if std::net::TcpListener::bind(("127.0.0.1", candidate)).is_ok() {
             return Ok(candidate);
         }
     }
-    bail!("no free agent port found starting at {FIRST_AGENT_PORT}");
+    bail!("no free project port found starting at {FIRST_PROJECT_PORT}");
 }
 
 /// Sniff an existing project dir: does it look like a ragbits agent, and which framework?
@@ -492,8 +793,42 @@ pub fn sniff_framework(path: &Path) -> Option<String> {
 mod tests {
     use super::*;
 
-    fn record_on_port(port: u16, domain: Option<String>) -> AgentRecord {
-        AgentRecord {
+    /// Two projects reserving one port is the collision nothing else catches: the second server
+    /// exits unable to bind, and the launcher's probe reaches the first one's process instead.
+    #[test]
+    fn two_projects_may_not_reserve_one_port() {
+        let mut config = Config::default();
+        config.projects.insert("travel".into(), record_on_port(8101, None));
+        assert!(validate_ports(&config).is_ok());
+
+        config.projects.insert("aaa".into(), record_on_port(8101, None));
+        let err = validate_ports(&config).unwrap_err().to_string();
+        assert!(err.contains("8101") && err.contains("travel") && err.contains("aaa"), "{err}");
+    }
+
+    /// A revision replica's port is in the same pool as a project's own.
+    #[test]
+    fn a_revision_port_collides_with_another_project_s_port() {
+        let mut config = Config::default();
+        let mut revisioned = record_on_port(8101, None);
+        revisioned.revisions.push(RevisionRecord {
+            config: serde_json::Value::Null,
+            id: "canary".into(),
+            weight: 1,
+            replicas: 1,
+            ports: vec![8102],
+            path: None,
+            command: None,
+            env_file: None,
+        });
+        config.projects.insert("travel".into(), revisioned);
+        config.projects.insert("other".into(), record_on_port(8102, None));
+        assert!(validate_ports(&config).unwrap_err().to_string().contains("8102"));
+    }
+
+    fn record_on_port(port: u16, domain: Option<String>) -> ProjectRecord {
+        ProjectRecord {
+            config: serde_json::Value::Null,
             path: PathBuf::from("/tmp/x"),
             framework: "pydantic_ai".into(),
             command: vec!["true".into()],
@@ -501,6 +836,7 @@ mod tests {
             socket: None,
             autostart: true,
             env_file: None,
+            env: Default::default(),
             domain,
             revisions: Vec::new(),
         }
@@ -540,11 +876,11 @@ mod tests {
     #[test]
     fn a_legacy_record_serializes_without_a_revisions_key() {
         let mut config = Config::default();
-        config.agents.insert("travel".into(), record_on_port(8101, None));
+        config.projects.insert("travel".into(), record_on_port(8101, None));
         let raw = toml::to_string_pretty(&config).unwrap();
         assert!(!raw.contains("revisions"), "unexpected revisions key in:\n{raw}");
         let parsed: Config = toml::from_str(&raw).unwrap();
-        assert!(parsed.agents["travel"].revisions.is_empty());
+        assert!(parsed.projects["travel"].revisions.is_empty());
     }
 
     #[test]
@@ -566,7 +902,7 @@ mod tests {
             path = "/tmp/x-canary"
         "#;
         let config: Config = toml::from_str(raw).unwrap();
-        let revisions = &config.agents["travel"].revisions;
+        let revisions = &config.projects["travel"].revisions;
         assert_eq!(revisions[0].ports, vec![8201, 8202]);
         assert_eq!((revisions[1].weight, revisions[1].replicas), (1, 1)); // the defaults
         assert!(validate_revisions(&config).is_ok());
@@ -578,10 +914,11 @@ mod tests {
             let mut config = Config::default();
             let mut record = record_on_port(8101, None);
             record.revisions = revisions;
-            config.agents.insert("travel".into(), record);
+            config.projects.insert("travel".into(), record);
             config
         };
         let revision = |id: &str, weight: u32| RevisionRecord {
+            config: serde_json::Value::Null,
             id: id.into(),
             weight,
             replicas: 1,
@@ -598,7 +935,7 @@ mod tests {
         assert!(validate_revisions(&all_zero).unwrap_err().to_string().contains("weight 0"));
 
         let mut on_socket = with(vec![revision("v1", 1)]);
-        on_socket.agents.get_mut("travel").unwrap().socket = Some(PathBuf::from("/tmp/x.sock"));
+        on_socket.projects.get_mut("travel").unwrap().socket = Some(PathBuf::from("/tmp/x.sock"));
         assert!(validate_revisions(&on_socket).unwrap_err().to_string().contains("TCP"));
     }
 
@@ -609,6 +946,7 @@ mod tests {
         let mut config = Config::default();
         let mut record = record_on_port(8101, None);
         record.revisions = vec![RevisionRecord {
+            config: serde_json::Value::Null,
             id: "v1".into(),
             weight: 1,
             replicas: 2,
@@ -617,15 +955,89 @@ mod tests {
             command: None,
             env_file: None,
         }];
-        config.agents.insert("travel".into(), record);
+        config.projects.insert("travel".into(), record);
 
         assert!(ensure_revision_ports(&mut config).unwrap());
-        let ports = config.agents["travel"].revisions[0].ports.clone();
+        let ports = config.projects["travel"].revisions[0].ports.clone();
         assert_eq!(ports.len(), 2);
         assert!(ports.iter().all(|p| *p > 8101));
 
         assert!(!ensure_revision_ports(&mut config).unwrap());
-        assert_eq!(config.agents["travel"].revisions[0].ports, ports);
+        assert_eq!(config.projects["travel"].revisions[0].ports, ports);
+    }
+
+    /// Every `config.toml` on disk — including the one the Helm chart renders — still says
+    /// `[agents.*]`, so the alias is what keeps existing deployments booting; writing `projects`
+    /// back is what migrates them.
+    #[test]
+    fn a_pre_rename_config_still_parses_and_is_written_back_renamed() {
+        let raw = r#"
+            [agents.travel]
+            path = "/tmp/x"
+            framework = "pydantic_ai"
+            port = 8101
+        "#;
+        let config: Config = toml::from_str(raw).unwrap();
+        assert_eq!(config.projects["travel"].port, 8101);
+
+        let written = toml::to_string_pretty(&config).unwrap();
+        assert!(written.contains("[projects.travel]"), "expected the new key in:\n{written}");
+        assert!(!written.contains("[agents."), "old key survived in:\n{written}");
+    }
+
+    /// Hyphens are legal inside a name but not at either end, so the charset check alone would let
+    /// through something no environment can use as a DNS label.
+    #[test]
+    fn a_name_may_not_begin_or_end_with_a_hyphen() {
+        assert!(validate_name("trip-concierge").is_ok());
+
+        for bad in ["-travel", "travel-", "-"] {
+            let err = validate_name(bad).unwrap_err().to_string();
+            assert!(err.contains("hyphen"), "unhelpful message for {bad:?}: {err}");
+        }
+    }
+
+    /// The rejection has to name both the length and the reason — it is all an operator gets.
+    #[test]
+    fn a_name_longer_than_a_dns_label_is_refused() {
+        assert!(validate_name(&"a".repeat(MAX_NAME_LEN)).is_ok());
+
+        let err = validate_name(&"a".repeat(MAX_NAME_LEN + 1)).unwrap_err().to_string();
+        assert!(
+            err.contains(&format!("{} characters", MAX_NAME_LEN + 1)),
+            "unhelpful message: {err}"
+        );
+        assert!(err.contains("DNS label"), "unhelpful message: {err}");
+    }
+
+    /// Two individually legal parts can still make an illegal whole: the instance id carries the
+    /// revision id and the replica index on top of the name.
+    #[test]
+    fn a_revision_whose_instance_id_overflows_the_label_limit_is_refused() {
+        let mut config = Config::default();
+        // Derived from the cap rather than hand-picked: a name sitting exactly on it leaves room
+        // for no revision id at all, so this keeps testing what its name claims if MAX_NAME_LEN
+        // ever moves.
+        let name = "a".repeat(MAX_NAME_LEN);
+        let mut record = record_on_port(8101, None);
+        record.revisions = vec![RevisionRecord {
+            config: serde_json::Value::Null,
+            id: "b".into(),
+            weight: 1,
+            replicas: 1,
+            ports: vec![8201],
+            path: None,
+            command: None,
+            env_file: None,
+        }];
+        config.projects.insert(name.clone(), record);
+
+        // Both parts are individually legal; only their combination breaks the limit.
+        assert!(validate_name(&name).is_ok());
+        assert!(validate_name("b").is_ok());
+        let err = validate_revisions(&config).unwrap_err().to_string();
+        assert!(err.contains("instance id"), "unhelpful message: {err}");
+        assert!(err.contains("characters"), "unhelpful message: {err}");
     }
 
     /// `ragbits add` refuses a project it cannot classify, so a missing entry here is the difference

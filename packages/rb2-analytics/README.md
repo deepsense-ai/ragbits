@@ -77,10 +77,11 @@ and `summary.complete: false`; a capped payload reports `truncated: true` in the
 
 ## Access
 
-The endpoint is an operator surface: it covers every tenant in the project and answers only when the
-process is launcher-supervised and the peer is local. The same module computes turn, conversation and
-project measures, so there is no second statistics endpoint with another interpretation of cost or
-tokens.
+The endpoint is an operator surface: it covers every tenant in the project and answers only a call the
+launcher signed for this instance, scoped to analytics (`rb2.auth.launcher`). It used to answer any
+call from a local peer, which measured the launcher's proxy connection rather than the browser behind
+it. The same module computes turn, conversation and project measures, so there is no second statistics
+endpoint with another interpretation of cost or tokens.
 
 ## The dashboard
 
@@ -92,8 +93,9 @@ That split is deliberate. Analytics is an operator surface — you open it besid
 dashboard, not from inside a conversation — so it is not a chat plugin. It also needs a pivot engine
 and a page of its own, which the launcher's hand-written admin HTML has no build step for.
 
-It reads its data through the launcher's existing reverse proxy and discovers what it can chart from
-the launcher's registry: a project announcing `features.analytics.panel` is offered in the project
+It reads its data through the launcher's own route (`/ragbits/api/agents/<name>/analytics/facts`), which
+authenticates the operator and signs the call onward, and discovers what it can chart from the
+launcher's registry: a project announcing `features.analytics.panel` is offered in the project
 picker. Install this extension in a project and the project shows up there — no configuration.
 
 **The unit is a project, not an agent.** This repo overloads the word, and the two levels behave
@@ -124,7 +126,7 @@ dashboard for other users; that would require backend persistence and authorizat
 
 For a future shared default, keep one versioned layout JSON document per project behind authenticated
 `GET`/`PUT` launcher endpoints, with writes restricted to an operator. The Rust launcher is the
-natural HTTP seam, but today it is loopback-only and unauthenticated. Embedded redb on a persistent
+natural HTTP seam, and `/ragbits/api/*` is already behind its admin auth. Embedded redb on a persistent
 volume is sufficient for one launcher instance; multiple GCP replicas need shared storage such as
 Cloud SQL or Firestore. Layout authorization does not replace the separate cross-tenant analytics
 access boundary in @nb/adr/0027.

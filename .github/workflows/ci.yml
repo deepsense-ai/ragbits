@@ -118,3 +118,47 @@ jobs:
 
       - name: Test
         run: cargo test --workspace
+
+  # The reference agent image is a checked artifact, not a claim: build it from the wheels this
+  # commit produces and hold it to contract/agent-image/v1.md with ragbits-conform. This is the
+  # pipeline gate of @nb/task/0083 applied to the one image this repo owns — foreign images are
+  # gated by their own builders' pipelines running the same command.
+  agent-image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      # The wheelhouse needs rb2-db, a native (PyO3) wheel. It is built on the runner, not in
+      # the image's own Debian, so a glibc-symbol mismatch is possible in principle — if one ever
+      # appears, this job fails at container boot (the image never answers), which is the gate
+      # doing its job; the fix then is building the wheel in a bookworm container.
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: Set up Python
+        run: uv python install 3.13
+
+      - name: Build the wheelhouse
+        run: |
+          uv build --wheel --package ragbits --out-dir infra/docker/agent/wheels
+          uv build --wheel --package rb2-auth --out-dir infra/docker/agent/wheels
+          uv build --wheel --package rb2-db --out-dir infra/docker/agent/wheels
+
+      - name: Build the reference image
+        run: >-
+          docker build infra/docker/agent
+          --build-context wheelhouse=infra/docker/agent/wheels
+          --build-arg GIT_REVISION=${{ github.sha }}
+          --build-arg GIT_SOURCE=https://github.com/${{ github.repository }}
+          -t reference-agent:${{ github.sha }}
+
+      - name: Install ragbits-conform
+        run: uv sync --group dev
+
+      - name: Conformance gate
+        run: uv run ragbits-conform --image reference-agent:${{ github.sha }}

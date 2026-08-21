@@ -52,6 +52,27 @@ trusted_proxies = ["10.0.0.0/8"] # narrow this to the ingress network
 The edge must strip client-supplied identity headers before injecting its own. The React operator
 console is at `/ragbits/admin/`; its project cards include per-project user and role management.
 
+Projects run through one **execution provider** (`contract/execution-provider/v1.md`). The default
+runs each project as a child process of the launcher; a `[provider]` section points the launcher at
+a provider service instead — Kubernetes, or anything else speaking the contract:
+
+```toml
+[provider]
+kind = "remote"
+url = "https://ragbits-provider.internal"   # https off loopback, or `insecure = true` for dev
+# credential = "Bearer ..."               # prefer RAGBITS_PROVIDER_CREDENTIAL in the environment
+
+[provider.timeouts]   # every field optional; cluster-scale defaults
+reachability_ms = 1000   # pre-connect probe per candidate instance
+health_ms = 5000         # one /health request
+startup_s = 600          # how long a newly applied project has to converge
+request_s = 15           # one control-plane call to the provider
+```
+
+The launcher reads `get_info` once at boot and refuses to start on a contract-version mismatch or
+an unreachable provider. A registration's `config` is validated against the provider's published
+schema before the call and forwarded verbatim; the launcher never interprets it.
+
 Then open <http://localhost:5173> and type a message — try keywords like *image*, *think*,
 *plan*, *confirm*, *escalate* or *demo*.
 

@@ -103,9 +103,13 @@ partial and omits the population denominator.
 
 ## Access
 
-`GET /api/analytics/facts` is launcher-only and intentionally covers every tenant in one project.
-Both `RAGBITS_LAUNCHER=1` and a local peer (loopback or the launcher's unix socket) are required. The
-extension does not announce the dashboard outside that deployment.
+`GET /api/analytics/facts` is launcher-only and intentionally covers every tenant in one project. It
+answers only a call the launcher signed for this instance, carrying the `analytics` scope — the
+project verifies it against `RAGBITS_LAUNCHER_PUBLIC_KEY`, so nothing about where the call came from
+grants access. The console therefore reads it through the launcher's own
+`/ragbits/api/agents/<name>/analytics/facts`, which authenticates the operator first; the project's
+public proxy path refuses an unsigned call. `RAGBITS_LAUNCHER=1` still decides whether the extension
+announces the dashboard, which is a display choice, not an access one.
 
 ## The dashboard
 
@@ -116,7 +120,7 @@ dashboard is the **Analytics page of the operator console** (`frontend/apps/admi
 That split is deliberate. Analytics is an operator surface — opened beside the console's project
 list, not from inside a conversation — so it is not a chat plugin.
 
-The page reads data through the launcher's existing reverse proxy (`/{project}/api/analytics/facts`)
+The page reads data through the launcher's own route (`/ragbits/api/agents/<project>/analytics/facts`)
 and discovers what it can chart from the launcher's registry: any project announcing
 `features.analytics.panel` appears in its project picker. So installing the extension in a project is
 what makes the project show up — there is nothing to configure in the dashboard.

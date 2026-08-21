@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from rb2.db import Database, WriteView
+from rb2.db import Context, Database, WriteView
 
 from rb2.history.tables import (
     CLAUDE_SESSIONS,
@@ -63,7 +63,11 @@ class RedbSessionStore:
         self.conversation_id = conversation_id
 
     async def append(self, key: dict[str, Any], entries: list[dict[str, Any]]) -> None:
-        await self.db.awrite(lambda txn: self._append_in(txn, key, entries), CORE.module_id)
+        await self.db.awrite(
+            lambda txn: self._append_in(txn, key, entries),
+            CORE.module_id,
+            replicate=Context(self.tenant_id, self.conversation_id),
+        )
 
     async def load(self, key: dict[str, Any]) -> list[dict[str, Any]] | None:
         return await self.db.aread(lambda view: self._load_in(view, key))

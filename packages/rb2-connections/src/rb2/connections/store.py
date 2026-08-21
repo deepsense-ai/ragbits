@@ -20,7 +20,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from cryptography.fernet import Fernet, InvalidToken
-from rb2.db import Database, ModuleHandle, ReadView, Schema, TableSpec, WriteView
+from rb2.ext.record import now_utc
 
 from .base import ConnectionGrant
 from .config import connection_encryption_key
@@ -29,20 +29,23 @@ logger = logging.getLogger(__name__)
 
 CONNECTIONS_MODULE = ModuleHandle("connections")
 
-# (scope_key, connection_id) -> {credential_data, expires_at, created_at, updated_at}
+# -> {credential_data, expires_at, created_at, updated_at}
 # Deliberately NOT keyed by session id: a connection's grant must outlive any single browser
 # session — scope_key is the durable identity. `credential_data` is the opaque encoded string
 # (see `_encode`); `expires_at` is nullable — None means "never expires / not applicable," a
 # value in the past means "refresh before use," not "row is garbage" (grants are never
 # TTL-swept; only the CSRF states below are).
-GRANTS = CONNECTIONS_MODULE.table("grants")
-# (state,) -> {scope_key, connection_id, return_to, expires_at}
+# Replicates (@nb/adr/0036) — a grant must survive a cohort move; encryption at rest of the
+# replicated copy is @nb/task/0087.
+GRANTS = CONNECTIONS_MODULE.table("grants", key=("scope_key", "connection_id"))
+# -> {scope_key, connection_id, return_to, expires_at}
 # Short-lived CSRF state for a connection's step-up authorize/callback round trip. The flow is
 # initiated by an *already-authenticated* caller, so the state binds scope_key (and
 # connection_id) at mint time; the callback then trusts the state row for who and what — never a
 # client-supplied query param. Consumed exactly once (`consume_oauth_state` deletes on read),
-# otherwise expired after `_STATE_TTL_MINUTES` and swept by `cleanup_expired`.
-OAUTH_STATES = CONNECTIONS_MODULE.table("oauth_states")
+# otherwise expired after `_STATE_TTL_MINUTES` and swept by `cleanup_expired`. A single-use nonce,
+# consumed by the instance that minted it — so it never replicates.
+OAUTH_STATES = CONNECTIONS_MODULE.table("oauth_states", key=("state",), replicate=False)
 
 
 def _upgrade(view: WriteView, from_version: int) -> None:
@@ -74,7 +77,7 @@ def _upgrade(view: WriteView, from_version: int) -> None:
     )
 
 
-SCHEMA = Schema(version=2, tables=[TableSpec(t.name) for t in (GRANTS, OAUTH_STATES)], upgrade=_upgrade)
+SCHEMA = Schema(version=2, tables=[GRANTS, OAUTH_STATES], upgrade=_upgrade)
 
 _STATE_TTL_MINUTES = 10  # matches AuthSessionStore's login-state TTL
 

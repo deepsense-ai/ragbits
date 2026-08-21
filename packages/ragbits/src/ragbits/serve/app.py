@@ -15,7 +15,7 @@ Endpoints (the same surface the mock ``server/server.py`` demoed, now real and p
                                       note.
     DELETE /api/feedback              un-rate a message (?conversation_id=…&message_id=…).
     POST /api/bug-reports             file a bug report — with or without a conversation attached.
-    GET  /health                      liveness probe.
+    GET  /health                      liveness probe; reports which instance answered.
 
 Per-turn persistence keeps the history layer's guarantees: everything commits in one transaction
 under the conversation row lock (``AguiStore.turn``), and a failed run is still a recorded turn
@@ -35,7 +35,10 @@ import contextlib
 import copy
 import json
 import logging
+import os
 import re
+import signal
+import threading
 import time
 from collections.abc import AsyncIterator, Iterator, Sequence
 from contextlib import asynccontextmanager
@@ -62,12 +65,29 @@ from rb2.auth.config import (
     google_client_secret,
 )
 from rb2.auth.dependency import get_principal
+from rb2.auth.launcher import INSTANCE_ENV
 from rb2.auth.session_store import AuthSessionStore
 from rb2.db import Database, apply_schemas
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from rb2.history import replication
 from rb2.history.blobs import RedbBlobStore
+from rb2.history.config import (
+    aggregate_target,
+    conversation_lease_ttl_s,
+    eviction_idle_days,
+    eviction_sweep_interval_s,
+    replication_drain_interval_s,
+    replication_shutdown_drain_s,
+)
+from rb2.history.config import (
+    instance_id as configured_instance_id,  # noqa: I001
+)
 from rb2.history.db import open_database
+from rb2.history.drain import build_drain
+from rb2.history.eviction import EvictionSweep
+from rb2.history.local_first import AggregateReader
+from rb2.history.local_first import install as install_aggregate_reader
 from rb2.history.memory_journal import MemoryJournalStore, PayloadCipher, journal_delta
 from rb2.history.retention import ERASE_USAGE_MODES, aerase_conversation
 from rb2.history.runners._common import error_summary
@@ -119,6 +139,48 @@ _SHUTDOWN_ANNOTATION_GRACE_S = 5.0
 # producer must survive to finish its teardown + persist *after* the client has gone and the relay
 # generator has returned — otherwise it could be garbage-collected mid-cancellation.
 _inflight_runs: set[asyncio.Task] = set()
+
+
+def _cancel_inflight_runs() -> int:
+    """Tear down every turn in flight — each producer records its interrupted turn as ``cancelled``
+    on the way out (see ``_produce_turn``). Returns how many were cancelled."""
+    tasks = [task for task in _inflight_runs if not task.done()]
+    for task in tasks:
+        task.cancel()
+    return len(tasks)
+
+
+def _cancel_inflight_runs_on_sigterm(loop: asyncio.AbstractEventLoop):
+    """Chain onto SIGTERM so an in-flight turn is torn down the moment the host asks the process to
+    stop — not when the SSE response it rides would have ended (never, for a run mid-generation).
+
+    Behind the local provider a stop is a signal to the whole process group; behind a Kubernetes
+    provider the pod gets SIGTERM, ``terminationGracePeriodSeconds`` of patience, then SIGKILL. A
+    server that waits for its open streams (uvicorn's default graceful shutdown does exactly that,
+    indefinitely) keeps generating until the SIGKILL, and the turn is lost rather than recorded
+    (@nb/adr/0031, @nb/constitution: a cancelled turn is still a recorded turn). Cancelling the
+    producers first lets every stream end naturally, the server's own drain then completes, and the
+    lifespan shuts down *after* the cancelled turns are persisted. The previous handler (uvicorn's,
+    which sets its exit flag) is called in turn, so the graceful shutdown still proceeds; handlers
+    can only be installed from the main thread, so anywhere else this is a no-op. Returns the
+    function that restores the previous handler.
+    """
+    if threading.current_thread() is not threading.main_thread():
+        return lambda: None
+    previous = signal.getsignal(signal.SIGTERM)
+
+    def handle(sig: int, frame: Any) -> None:
+        loop.call_soon_threadsafe(_cancel_inflight_runs)
+        if callable(previous):
+            previous(sig, frame)
+
+    signal.signal(signal.SIGTERM, handle)
+
+    def restore() -> None:
+        if signal.getsignal(signal.SIGTERM) is handle:
+            signal.signal(signal.SIGTERM, previous)
+
+    return restore
 
 
 class _Delivery:
@@ -420,6 +482,13 @@ def build_fastapi_app(
             if ext.schema is not None:
                 schemas[ext.id] = ext.schema
         actions = await asyncio.to_thread(apply_schemas, app.state.db, schemas)
+        # With an aggregate, every committed write to a replicating table queues its envelope in
+        # the same transaction (@nb/adr/0038) and the drain below empties the queue. Without one
+        # the writer stays uninstalled: a local run owes nothing to anyone, and an outbox nobody
+        # drains would only grow its file (@nb/adr/0032 — "without one ragbits behaves exactly as
+        # it does today"; the migration path onto an aggregate is the backfill of @nb/adr/0037).
+        if aggregate_target() is not None:
+            replication.install(app.state.db)
         logger.info("database %s: %s", app.state.db.path, ", ".join(f"{m}={a}" for m, a in sorted(actions.items())))
         app.state.active_turns = _ActiveTurns()
         app.state.adapters = adapters if adapters is not None else default_adapters()
@@ -477,13 +546,61 @@ def build_fastapi_app(
                 "credentials allowed. Set it to your real frontend origin(s) in production."
             )
         cleanup_task = asyncio.create_task(_auth_cleanup_loop(app.state.db))
+        # The replication drain (@nb/adr/0035): only when the launcher handed this instance an
+        # aggregate; otherwise every turn stays local and the outbox is never read. Nudged by the
+        # database's commit hook, swept on the interval, drained once more under the shutdown
+        # deadline below so a planned stop loses nothing.
+        drain = None
+        reader = None
+        uninstall_reader = None
+        eviction = None
+        target = aggregate_target()
+        if target is not None:
+            # Local-first reads (@nb/adr/0032): the same aggregate supplements every conversation
+            # read with the rows this instance never held, local rows winning.
+            reader = AggregateReader(*target)
+            uninstall_reader = install_aggregate_reader(app.state.db, reader)
+            drain = build_drain(
+                app.state.db,
+                schemas,
+                target=target,
+                instance_id=configured_instance_id(),
+                interval_s=replication_drain_interval_s(),
+                lease_ttl_s=conversation_lease_ttl_s(),
+            )
+            drain.start()
+            unhook_commit = app.state.db.on_commit(drain.nudge)
+            logger.info("replicating to the aggregate at %s as instance %s", target[0], drain.instance_id)
+            # The eviction knob (@nb/adr/0032): only when the operator set it, only with an
+            # aggregate to read evicted rows back from, only after acknowledgement.
+            idle_days = eviction_idle_days()
+            if idle_days is not None:
+                eviction = EvictionSweep(app.state.db, idle_days=idle_days, interval_s=eviction_sweep_interval_s())
+                eviction.start()
+                logger.info("evicting acknowledged replay rows after %g idle day(s)", idle_days)
+        app.state.replication_drain = drain
+        restore_sigterm = _cancel_inflight_runs_on_sigterm(asyncio.get_running_loop())
         try:
             async with extension_lifespans(app, resolved_extensions):
                 yield
         finally:
+            restore_sigterm()
             cleanup_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await cleanup_task
+            if eviction is not None:
+                await eviction.stop()
+            if uninstall_reader is not None and reader is not None:
+                uninstall_reader()
+                await reader.aclose()
+            if drain is not None:
+                # In-flight turns were cancelled on SIGTERM and have persisted by now (the server
+                # drained its streams before shutting the lifespan down); what they queued ships
+                # here, under RAGBITS_REPLICATION_SHUTDOWN_DRAIN_S.
+                unhook_commit()
+                await drain.stop()
+                await drain.drain_until(replication_shutdown_drain_s())
+                await drain.aclose()  # gives the conversation leases back (@nb/adr/0032)
             # Extension background work (e.g. the annotations extension's after-phase classify) is
             # best-effort and cancellable, but a completed turn's follow-up is worth a short wait:
             # give in-flight tasks a bounded grace to finish (the turn is already committed), then
@@ -1285,7 +1402,16 @@ def build_fastapi_app(
 
     @app.get("/health")
     async def health() -> dict:
-        return {"status": "ok"}
+        """Liveness, plus *whose* liveness.
+
+        A bare ``200`` says something is listening, not which replica of which revision — and a
+        replica owns its own database file, so an answer worth anything has to be attributable
+        (`contract/agent-image/v1.md`). ``null`` when no launcher started this process.
+
+        The variable's name is imported from where a launcher token's audience is verified — one
+        contract name, one spelling of it.
+        """
+        return {"status": "ok", "instance": os.getenv(INSTANCE_ENV) or None}
 
     # The application's own surface, last of the routes and ahead of the SPA mount: every ragbits
     # endpoint is registered by now, so the collision check below sees the complete server.

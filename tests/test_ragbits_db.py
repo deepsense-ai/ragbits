@@ -203,13 +203,16 @@ def test_an_already_readable_database_file_is_tightened_on_open(tmp_path, caplog
 
 
 def test_apply_schemas_fresh_and_current(db):
-    schemas = {"core": Schema(version=1, tables=[TableSpec("conversations")])}
+    schemas = {"core": Schema(version=1, tables=[TableSpec("conversations", key=("tenant", "conversation_id"))])}
     assert apply_schemas(db, schemas) == {"core": "initialized at v1"}
     assert apply_schemas(db, schemas) == {"core": "current (v1)"}
 
 
 def test_apply_schemas_upgrade_runs_and_stamps(db):
-    apply_schemas(db, {"feedback": Schema(version=1, tables=[TableSpec("ratings")])})
+    apply_schemas(
+        db,
+        {"feedback": Schema(version=1, tables=[TableSpec("ratings", key=("tenant", "conversation_id", "message_id"))])},
+    )
     t = OTHER.table("ratings")
     with db.write_sync("feedback") as txn:
         txn.put(t, ("t1", "c1", "m1"), {"rating": "up"})
@@ -220,7 +223,16 @@ def test_apply_schemas_upgrade_runs_and_stamps(db):
             row["schema"] = "v2"
             view.put(t, key, row)
 
-    result = apply_schemas(db, {"feedback": Schema(version=2, tables=[TableSpec("ratings")], upgrade=upgrade)})
+    result = apply_schemas(
+        db,
+        {
+            "feedback": Schema(
+                version=2,
+                tables=[TableSpec("ratings", key=("tenant", "conversation_id", "message_id"))],
+                upgrade=upgrade,
+            )
+        },
+    )
     assert result == {"feedback": "upgraded v1 -> v2"}
     with db.read() as view:
         assert view.get(t, ("t1", "c1", "m1")) == {"rating": "up", "schema": "v2"}

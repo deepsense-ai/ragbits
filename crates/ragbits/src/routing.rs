@@ -16,7 +16,7 @@
 
 use axum::http::HeaderMap;
 
-use crate::config::{instance_id, AgentRecord};
+use crate::config::{instance_id, ProjectRecord};
 use crate::upstream::Upstream;
 
 pub const COHORT_COOKIE: &str = "ragbits_cohort";
@@ -36,7 +36,7 @@ pub struct Instance {
 pub const IMPLICIT_REVISION: &str = "default";
 
 /// Expand a registry record into its running instances.
-pub fn instances(name: &str, record: &AgentRecord) -> Vec<Instance> {
+pub fn instances(name: &str, record: &ProjectRecord) -> Vec<Instance> {
     if record.revisions.is_empty() {
         return vec![Instance {
             id: name.to_string(),
@@ -108,12 +108,20 @@ fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
     None
 }
 
-/// All instances of the agent, ordered by preference for this cohort: the assigned revision's
-/// replicas first (rendezvous order), then the remaining instances (rendezvous order) as the
-/// fail-safe tail — serving a user from a sibling instance beats refusing them. The proxy dials
-/// the first reachable entry.
-pub fn candidates(name: &str, record: &AgentRecord, cohort: &str) -> Vec<Instance> {
-    let all = instances(name, record);
+/// The given instances, ordered by preference for this cohort: the assigned revision's replicas
+/// first (rendezvous order), then the remaining instances (rendezvous order) as the fail-safe tail
+/// — serving a user from a sibling instance beats refusing them. The proxy dials the first
+/// reachable entry.
+///
+/// `all` is supplied rather than derived: which instances exist is the execution provider's answer
+/// (@nb/adr/0031), while the weights steering a cohort between revisions stay the launcher's
+/// registry. This function is where the two meet.
+pub fn candidates(
+    name: &str,
+    record: &ProjectRecord,
+    all: Vec<Instance>,
+    cohort: &str,
+) -> Vec<Instance> {
     if all.len() <= 1 {
         return all;
     }
@@ -136,7 +144,7 @@ pub fn candidates(name: &str, record: &AgentRecord, cohort: &str) -> Vec<Instanc
 /// given weight table; weight edits move only the cohorts whose bucket changes hands, which is
 /// exactly the dial a staged rollout needs. Salted with the agent name so one user is not the
 /// canary for every agent at once.
-fn assigned_revision(name: &str, record: &AgentRecord, cohort: &str) -> Option<String> {
+fn assigned_revision(name: &str, record: &ProjectRecord, cohort: &str) -> Option<String> {
     let total: u64 = record.revisions.iter().map(|r| u64::from(r.weight)).sum();
     if total == 0 {
         return None; // refused at config load; unreachable in a running server
@@ -172,8 +180,9 @@ mod tests {
     use axum::http::header::{AUTHORIZATION, COOKIE};
     use std::path::PathBuf;
 
-    fn record(revisions: Vec<RevisionRecord>) -> AgentRecord {
-        AgentRecord {
+    fn record(revisions: Vec<RevisionRecord>) -> ProjectRecord {
+        ProjectRecord {
+            config: serde_json::Value::Null,
             path: PathBuf::from("/tmp/x"),
             framework: "pydantic_ai".into(),
             command: vec!["true".into()],
@@ -181,6 +190,7 @@ mod tests {
             socket: None,
             autostart: true,
             env_file: None,
+            env: Default::default(),
             domain: None,
             revisions,
         }
@@ -188,6 +198,7 @@ mod tests {
 
     fn revision(id: &str, weight: u32, ports: Vec<u16>) -> RevisionRecord {
         RevisionRecord {
+            config: serde_json::Value::Null,
             id: id.into(),
             weight,
             replicas: ports.len() as u16,
@@ -203,11 +214,11 @@ mod tests {
     #[test]
     fn a_legacy_record_is_one_instance_named_after_the_agent() {
         let record = record(Vec::new());
-        let instances = instances("travel", &record);
-        assert_eq!(instances.len(), 1);
-        assert_eq!(instances[0].id, "travel");
-        assert_eq!(instances[0].upstream, Upstream::Tcp(8101));
-        assert_eq!(candidates("travel", &record, "any-cohort"), instances);
+        let only = instances("travel", &record);
+        assert_eq!(only.len(), 1);
+        assert_eq!(only[0].id, "travel");
+        assert_eq!(only[0].upstream, Upstream::Tcp(8101));
+        assert_eq!(candidates("travel", &record, only.clone(), "any-cohort"), only);
     }
 
     #[test]
@@ -223,9 +234,12 @@ mod tests {
     fn assignment_is_deterministic() {
         let record =
             record(vec![revision("v1", 1, vec![8201, 8202]), revision("v2", 1, vec![8203])]);
-        let first = candidates("travel", &record, "cohort-42");
+        let first = candidates("travel", &record, instances("travel", &record), "cohort-42");
         for _ in 0..10 {
-            assert_eq!(candidates("travel", &record, "cohort-42"), first);
+            assert_eq!(
+                candidates("travel", &record, instances("travel", &record), "cohort-42"),
+                first
+            );
         }
     }
 
@@ -240,10 +254,15 @@ mod tests {
         let mut canary = 0;
         for i in 0..1000 {
             let cohort = format!("cohort-{i}");
-            if candidates("travel", &split, &cohort)[0].revision == "canary" {
+            if candidates("travel", &split, instances("travel", &split), &cohort)[0].revision
+                == "canary"
+            {
                 canary += 1;
             }
-            assert_eq!(candidates("travel", &drained, &cohort)[0].revision, "stable");
+            assert_eq!(
+                candidates("travel", &drained, instances("travel", &drained), &cohort)[0].revision,
+                "stable"
+            );
         }
         assert!((50..200).contains(&canary), "canary got {canary}/1000, expected ~100");
     }
@@ -258,8 +277,8 @@ mod tests {
         for i in 0..200 {
             let cohort = format!("cohort-{i}");
             assert_eq!(
-                candidates("travel", &one, &cohort)[0].revision,
-                candidates("travel", &three, &cohort)[0].revision
+                candidates("travel", &one, instances("travel", &one), &cohort)[0].revision,
+                candidates("travel", &three, instances("travel", &three), &cohort)[0].revision
             );
         }
     }
@@ -271,7 +290,7 @@ mod tests {
         let record = record(vec![revision("v1", 1, vec![8201, 8202, 8203])]);
         for i in 0..100 {
             let cohort = format!("cohort-{i}");
-            let order = candidates("travel", &record, &cohort);
+            let order = candidates("travel", &record, instances("travel", &record), &cohort);
             let survivors: Vec<&Instance> = order.iter().filter(|c| c.id != order[0].id).collect();
             // Dropping the primary leaves the tail in the same relative order.
             assert_eq!(survivors[0].id, order[1].id);
@@ -285,7 +304,8 @@ mod tests {
         let record =
             record(vec![revision("v1", 1, vec![8201, 8202]), revision("v2", 1, vec![8203])]);
         for i in 0..20 {
-            let order = candidates("travel", &record, &format!("cohort-{i}"));
+            let order =
+                candidates("travel", &record, instances("travel", &record), &format!("cohort-{i}"));
             let mut ids: Vec<&str> = order.iter().map(|c| c.id.as_str()).collect();
             let assigned = &order[0].revision;
             let boundary = order.iter().take_while(|c| &c.revision == assigned).count();

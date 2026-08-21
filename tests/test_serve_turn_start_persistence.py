@@ -227,7 +227,7 @@ def test_a_turn_commits_its_outcome_in_the_turn_transaction(client, db_conn, ten
     monkeypatch.setattr(
         Database,
         "write_sync",
-        lambda self, module_id=None: (opened.append(module_id), original(self, module_id))[1],
+        lambda self, module_id=None, **kw: (opened.append(module_id), original(self, module_id, **kw))[1],
     )
     assert client.post("/agui", json=_payload("conv-atomic", agent="delta", run_id="run-2")).status_code == 200
 

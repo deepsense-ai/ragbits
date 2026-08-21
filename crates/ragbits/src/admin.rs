@@ -1,7 +1,7 @@
 //! The launcher's own surface: authenticated `/ragbits/api/*` JSON for the CLI and React console.
 //! Remote access is guarded by `admin_auth`; loopback keeps the local-development principal.
 
-use axum::extract::{Extension, Path, Query, State};
+use axum::extract::{Extension, Path, Query, RawQuery, State};
 use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -9,6 +9,7 @@ use serde::Deserialize;
 
 use crate::brand;
 use crate::config::agent_log_path;
+use crate::identity::Scope;
 use crate::server::AppState;
 
 pub async fn me(
@@ -17,16 +18,71 @@ pub async fn me(
     Json(serde_json::json!(principal))
 }
 
+/// `GET /ragbits/cli-auth`: the `server.admin_auth.cli` block, for `ragbits login`. 404 when the
+/// deployment has not configured one, so the CLI can say what is missing instead of guessing.
+pub async fn cli_auth(State(state): State<AppState>) -> Response {
+    match state.admin_auth.as_ref().and_then(|auth| auth.cli.as_ref()) {
+        Some(cli) => Json(cli).into_response(),
+        None => {
+            (StatusCode::NOT_FOUND, "this launcher has no CLI login configured\n").into_response()
+        }
+    }
+}
+
+/// `GET /ragbits/api/registry`: the project map exactly as the launcher holds it.
+///
+/// The CLI's read path. While a launcher runs it is the *only* read path, because the registry admits
+/// one process at a time (@nb/adr/0025) — so `ragbits list` and the home menu ask here instead of
+/// opening the file. Deliberately raw records, unlike `list_agents`, which enriches them with health
+/// and activity for the console — with one exception: `env` is stripped, because it legitimately
+/// holds credentials and every loopback peer is admitted here without a token. No caller of this
+/// route reads env values; `known()` deserializes records with `#[serde(default)]` on the field.
+pub async fn registry(State(state): State<AppState>) -> Json<serde_json::Value> {
+    Json(registry_view(&state.config.read().await.projects))
+}
+
+/// The registry as the API serves it: every record verbatim, minus `env`. Cleared rather than
+/// mapped to a second shape so the CLI keeps deserializing plain [`ProjectRecord`]s; an empty map
+/// is skipped by serde, so the key disappears from the JSON entirely.
+fn registry_view(
+    projects: &std::collections::BTreeMap<String, crate::config::ProjectRecord>,
+) -> serde_json::Value {
+    let mut projects = projects.clone();
+    for record in projects.values_mut() {
+        record.env.clear();
+    }
+    serde_json::json!(projects)
+}
+
+/// What the active execution provider is and what it accepts: `get_info`, `get_capabilities` and
+/// `get_registration_schema` of `contract/execution-provider/v1.md`, in one response because a
+/// registration form needs all three to render itself for this deployment.
+pub async fn provider(State(state): State<AppState>) -> Json<serde_json::Value> {
+    let mut view = serde_json::json!({
+        "info": state.provider.info(),
+        "capabilities": state.provider.capabilities(),
+        "registration_schema": state.provider.registration_schema(),
+    });
+    // Present only when an uploaded context has somewhere to go; the CLI preflights on it.
+    if let Some(store) = &state.context_store {
+        view["context_upload"] = serde_json::json!({
+            "max_bytes": store.max_bytes(),
+            "registry": store.config().registry,
+        });
+    }
+    Json(view)
+}
+
 /// Everything the home page shows besides the agent list: overall stats and the (read-only)
 /// launcher settings. Settings are edited in config.toml / via the CLI, so the page only points
 /// at them.
 pub async fn overview(State(state): State<AppState>) -> Json<serde_json::Value> {
     // Clone the registry out of the lock before the health probes — each probe can take up to
     // its 2s timeout, and a submission must not wait behind that.
-    let agents = state.config.read().await.agents.clone();
+    let agents = state.config.read().await.projects.clone();
     let mut running = 0usize;
     for (name, record) in &agents {
-        if state.supervisor.state(name, record).await == crate::supervisor::AgentState::Healthy {
+        if state.provider.state(name, record).await == crate::provider::ProjectState::Healthy {
             running += 1;
         }
     }
@@ -84,14 +140,17 @@ pub fn project_owner(path: &std::path::Path) -> Option<String> {
 
 pub async fn list_agents(State(state): State<AppState>) -> Json<serde_json::Value> {
     let config = state.config.read().await;
-    let registry = config.agents.clone();
+    let registry = config.projects.clone();
     let public_url = config.server.public_url.clone();
     drop(config);
     let mut agents = Vec::new();
     for (name, record) in &registry {
-        let agent_state = state.supervisor.state(name, record).await;
+        let agent_state = state.provider.state(name, record).await;
         agents.push(serde_json::json!({
             "name": name,
+            // Which provider runs it, so the console can tell a project with a local process
+            // (path, port, framework) from one whose addresses belong to a provider elsewhere.
+            "provider": state.provider.name(),
             "framework": record.framework,
             "port": record.port,
             "socket": record.socket,
@@ -128,17 +187,22 @@ fn agent_activity(name: &str) -> serde_json::Value {
 /// package index, so "available" means available in a running project's server contract; this is
 /// honest for local and air-gapped deployments and leaves Marketplace discovery to a future API.
 pub async fn plugins(State(state): State<AppState>) -> Json<serde_json::Value> {
-    let registry = state.config.read().await.agents.clone();
+    let registry = state.config.read().await.projects.clone();
     let mut by_id: std::collections::BTreeMap<String, (Vec<String>, bool)> =
         std::collections::BTreeMap::new();
     for (name, record) in &registry {
-        if state.supervisor.state(name, record).await != crate::supervisor::AgentState::Healthy {
+        if state.provider.state(name, record).await != crate::provider::ProjectState::Healthy {
             continue;
         }
-        let Some(upstream) = state.supervisor.healthy_upstream(name, record).await else {
+        let Some(instance) = state.provider.healthy_upstream(name, record).await else {
             continue;
         };
-        let Some(config) = fetch_agent_config(&state.client, &upstream).await else { continue };
+        let Some(config) =
+            fetch_agent_config(&state.client, &instance.upstream, state.provider.timeouts().health)
+                .await
+        else {
+            continue;
+        };
         let features = config.get("features").and_then(serde_json::Value::as_object);
         let ui_plugins =
             config.get("ui").and_then(|ui| ui.get("plugins")).and_then(serde_json::Value::as_array);
@@ -172,23 +236,43 @@ pub async fn plugins(State(state): State<AppState>) -> Json<serde_json::Value> {
 /// along with auth, connections, and UI configuration. The launcher reports it verbatim under
 /// `live`; a stopped or unreachable agent yields `live: null`.
 pub async fn agent_details(State(state): State<AppState>, Path(name): Path<String>) -> Response {
-    let Some(record) = state.config.read().await.agents.get(&name).cloned() else {
+    let Some(record) = state.config.read().await.projects.get(&name).cloned() else {
         return (StatusCode::NOT_FOUND, "unknown agent\n").into_response();
     };
     let record = &record;
-    let agent_state = state.supervisor.state(&name, record).await;
+    let agent_state = state.provider.state(&name, record).await;
     let live = match agent_state {
-        crate::supervisor::AgentState::Healthy => {
-            match state.supervisor.healthy_upstream(&name, record).await {
-                Some(upstream) => fetch_agent_config(&state.client, &upstream).await,
+        crate::provider::ProjectState::Healthy => {
+            match state.provider.healthy_upstream(&name, record).await {
+                Some(instance) => {
+                    fetch_agent_config(
+                        &state.client,
+                        &instance.upstream,
+                        state.provider.timeouts().health,
+                    )
+                    .await
+                }
                 None => None,
             }
         }
         _ => None,
     };
+    // One row per instance, probed now: a revisioned project is several processes, each with its
+    // own user directory (@nb/adr/0030), and the console's instance picker chooses among them.
+    let mut instances = Vec::new();
+    for instance in state.provider.list_instances(&name, record).await {
+        let healthy = state.provider.instance_healthy(&instance).await;
+        instances.push(serde_json::json!({
+            "id": instance.id,
+            "revision": instance.revision,
+            "replica": instance.replica,
+            "healthy": healthy,
+        }));
+    }
     Json(serde_json::json!({
         "name": name,
         "state": agent_state,
+        "instances": instances,
         "owner": project_owner(&record.path),
         "chat_url": crate::config::chat_url_at(
             &name,
@@ -213,15 +297,138 @@ pub async fn agent_details(State(state): State<AppState>, Path(name): Path<Strin
     .into_response()
 }
 
-/// The agent server's `GET /api/config`, or `None` when it can't be fetched — details must
-/// degrade to registry-only, never error, when the agent is mid-start or misbehaving.
-pub async fn agent_users(State(state): State<AppState>, Path(name): Path<String>) -> Response {
-    forward_project_admin(&state, &name, Method::GET, "/api/auth/admin/users", None).await
+/// The project's own user directory, relayed. Which users a project has is its own record, in its own
+/// database; the launcher holds none of it and only asks.
+pub async fn agent_users(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    Query(target): Query<InstanceQuery>,
+) -> Response {
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: target.instance.as_deref() },
+        Method::GET,
+        "/api/auth/admin/users",
+        None,
+        Scope::Admin,
+        DIRECTORY_TIMEOUT,
+    )
+    .await
+}
+
+/// The project's analytics read model.
+///
+/// With an aggregate on (@nb/adr/0036), the answer comes from the launcher's own record of the
+/// project — every instance's turns, not the one that happens to answer, and a stopped project
+/// still has analytics — computed in process by `crate::analytics`. Without one, or for a project
+/// the aggregate has never heard from, the call is relayed to a healthy instance as before.
+///
+/// The console reads it here rather than through `/{project}/api/analytics/...`, which is a public
+/// proxy path: the proxy serves it to anyone who can reach the launcher, while everything under
+/// `/ragbits/api/` sits behind `admin_auth::require_admin`. So an operator's identity is checked here,
+/// on the browser's own request, and a relayed project separately requires a launcher token for the
+/// same routes — the two questions being *who is asking* and *did this really come from the launcher*.
+///
+/// The query string passes through verbatim, so the launcher knows the resource without having to
+/// know its parameters.
+pub async fn agent_analytics_facts(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    RawQuery(query): RawQuery,
+) -> Response {
+    let limit = match crate::analytics::parse_limit(query.as_deref()) {
+        Ok(limit) => limit,
+        Err(err) => return (StatusCode::UNPROCESSABLE_ENTITY, format!("{err}\n")).into_response(),
+    };
+    if let Some(answer) =
+        analytics_from_aggregate(&state, &name, limit, crate::analytics::facts_payload).await
+    {
+        return answer;
+    }
+    let path =
+        format!("/api/analytics/facts{}", query.map(|q| format!("?{q}")).unwrap_or_default());
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::GET,
+        &path,
+        None,
+        Scope::Analytics,
+        SCAN_TIMEOUT,
+    )
+    .await
+}
+
+/// The rollup behind the console's project cards — same read model, same source rules as
+/// [`agent_analytics_facts`], folded to a payload small enough to poll.
+pub async fn agent_analytics_pulse(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+) -> Response {
+    let now = chrono::Utc::now();
+    let fold = move |result: &crate::analytics::ScanResult, _limit: usize| {
+        crate::analytics::pulse_payload(result, now)
+    };
+    if let Some(answer) =
+        analytics_from_aggregate(&state, &name, crate::analytics::DEFAULT_LIMIT, fold).await
+    {
+        return answer;
+    }
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::GET,
+        "/api/analytics/pulse",
+        None,
+        Scope::Analytics,
+        SCAN_TIMEOUT,
+    )
+    .await
+}
+
+/// Answer an analytics call from the aggregate, or `None` when it cannot: no aggregate configured,
+/// or a project whose tables the aggregate has never seen — each the relay's case, not an error.
+/// The scan is blocking work on the record; it runs off the runtime.
+async fn analytics_from_aggregate<F>(
+    state: &AppState,
+    name: &str,
+    limit: usize,
+    fold: F,
+) -> Option<Response>
+where
+    F: FnOnce(&crate::analytics::ScanResult, usize) -> serde_json::Value + Send + 'static,
+{
+    let store = state.aggregate.clone()?;
+    if !state.config.read().await.projects.contains_key(name) {
+        return Some((StatusCode::NOT_FOUND, "unknown project\n").into_response());
+    }
+    let project = name.to_string();
+    let outcome = tokio::task::spawn_blocking(move || {
+        if !crate::analytics::knows_project(store.as_ref(), &project) {
+            return Ok(None);
+        }
+        crate::analytics::scan(store.as_ref(), &project, limit)
+            .map(|result| Some(fold(&result, limit)))
+    })
+    .await;
+    match outcome {
+        Ok(Ok(Some(payload))) => Some(Json(payload).into_response()),
+        Ok(Ok(None)) => None,
+        Ok(Err(err)) => {
+            tracing::error!(project = name, "analytics over the aggregate failed: {err:#}");
+            Some((StatusCode::SERVICE_UNAVAILABLE, "analytics scan failed\n").into_response())
+        }
+        Err(err) => {
+            tracing::error!(project = name, "analytics scan task failed: {err}");
+            Some((StatusCode::SERVICE_UNAVAILABLE, "analytics scan failed\n").into_response())
+        }
+    }
 }
 
 pub async fn update_agent_user(
     State(state): State<AppState>,
     Path((name, user_id)): Path<(String, String)>,
+    Query(target): Query<InstanceQuery>,
     Json(body): Json<serde_json::Value>,
 ) -> Response {
     if user_id.is_empty()
@@ -230,49 +437,102 @@ pub async fn update_agent_user(
         return (StatusCode::UNPROCESSABLE_ENTITY, "invalid user id\n").into_response();
     }
     let path = format!("/api/auth/admin/users/{user_id}");
-    forward_project_admin(&state, &name, Method::PATCH, &path, Some(body)).await
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: target.instance.as_deref() },
+        Method::PATCH,
+        &path,
+        Some(body),
+        Scope::Admin,
+        DIRECTORY_TIMEOUT,
+    )
+    .await
 }
 
-async fn forward_project_admin(
+/// A user-directory lookup is an indexed read of a handful of rows.
+const DIRECTORY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// An analytics request scans the project's whole database, under a deadline the project itself
+/// enforces (`ragbits_analytics.router.DEADLINE_SECONDS`, 10s). The launcher has to outwait that, or
+/// it would turn a scan that finished into a gateway error.
+const SCAN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// `?instance=<id>` on a relayed admin call: which of a project's instances to reach.
+#[derive(Debug, Default, serde::Deserialize)]
+pub struct InstanceQuery {
+    pub instance: Option<String>,
+}
+
+/// Where a relayed admin call goes: a project, and optionally one named instance of it.
+#[derive(Clone, Copy)]
+struct RelayTarget<'a> {
+    project: &'a str,
+    instance: Option<&'a str>,
+}
+
+/// Call one of a project's launcher-only routes, signed for the instance that answers.
+///
+/// With `instance`, exactly that instance is reached — `404` if the project has no such instance,
+/// `503` if it is not answering — because its user directory is its own and a silent fallback to
+/// a sibling would edit the wrong one. Without it, the first healthy instance answers, and the
+/// response names it in [`crate::brand::INSTANCE_HEADER`] either way.
+async fn relay_to_project(
     state: &AppState,
-    name: &str,
+    target: RelayTarget<'_>,
     method: Method,
     path: &str,
     body: Option<serde_json::Value>,
+    scope: Scope,
+    timeout: std::time::Duration,
 ) -> Response {
     use http_body_util::BodyExt;
-    let Some(record) = state.config.read().await.agents.get(name).cloned() else {
+    let RelayTarget { project: name, instance } = target;
+    let Some(record) = state.config.read().await.projects.get(name).cloned() else {
         return (StatusCode::NOT_FOUND, "unknown project\n").into_response();
     };
-    // A reachable instance's upstream, not the record's: a revisioned project has several. Its
-    // user directory lives in that instance's own database — the fragmentation caveat is the
-    // revisions ADR's, not this handler's.
-    let Some(upstream) = state.supervisor.healthy_upstream(name, &record).await else {
-        return (StatusCode::SERVICE_UNAVAILABLE, "project is not running\n").into_response();
+    // A reachable instance's upstream, not the record's: a revisioned project has several. Its user
+    // directory and its analytics live in that instance's own database — the fragmentation caveat is
+    // the revisions ADR's, not this handler's.
+    let instance = match instance {
+        Some(id) => {
+            let candidates = state.provider.list_instances(name, &record).await;
+            let Some(chosen) = candidates.into_iter().find(|candidate| candidate.id == id) else {
+                return (StatusCode::NOT_FOUND, "unknown instance\n").into_response();
+            };
+            if !state.provider.instance_healthy(&chosen).await {
+                return (StatusCode::SERVICE_UNAVAILABLE, "instance is not running\n")
+                    .into_response();
+            }
+            chosen
+        }
+        None => match state.provider.healthy_upstream(name, &record).await {
+            Some(first_healthy) => first_healthy,
+            None => {
+                return (StatusCode::SERVICE_UNAVAILABLE, "project is not running\n")
+                    .into_response()
+            }
+        },
     };
-    let Ok(uri) = upstream.uri(path) else {
-        return (StatusCode::INTERNAL_SERVER_ERROR, "invalid project admin URI\n").into_response();
+    let Ok(uri) = instance.upstream.uri(path) else {
+        return (StatusCode::INTERNAL_SERVER_ERROR, "invalid project URI\n").into_response();
     };
     let payload = body.map(|value| value.to_string()).unwrap_or_default();
     let request = hyper::Request::builder()
         .method(method)
         .uri(uri)
-        .header("authorization", format!("Bearer {}", state.admin_token))
+        // Minted for this instance and this scope only, and valid for seconds: a project handed
+        // one cannot present it to a sibling, and cannot keep it (`crate::identity`).
+        .header(crate::brand::LAUNCHER_TOKEN_HEADER, state.identity.mint(&instance.id, scope))
         .header("content-type", "application/json")
         .body(axum::body::Body::from(payload));
     let Ok(request) = request else {
         return (StatusCode::INTERNAL_SERVER_ERROR, "cannot build project request\n")
             .into_response();
     };
-    let response = match tokio::time::timeout(
-        std::time::Duration::from_secs(5),
-        state.client.request(request),
-    )
-    .await
-    {
+    let response = match tokio::time::timeout(timeout, state.client.request(request)).await {
         Ok(Ok(response)) => response,
         _ => {
-            return (StatusCode::BAD_GATEWAY, "project admin endpoint did not answer\n")
+            return (StatusCode::BAD_GATEWAY, "the project's endpoint did not answer\n")
                 .into_response()
         }
     };
@@ -281,12 +541,23 @@ async fn forward_project_admin(
         Ok(body) => body.to_bytes(),
         Err(_) => return (StatusCode::BAD_GATEWAY, "invalid project response\n").into_response(),
     };
-    (status, [("content-type", "application/json")], bytes).into_response()
+    (
+        status,
+        [
+            ("content-type", "application/json"),
+            (crate::brand::INSTANCE_HEADER, instance.id.as_str()),
+        ],
+        bytes,
+    )
+        .into_response()
 }
 
+/// `timeout` comes from the active provider: reaching a child process on loopback and reaching a
+/// pod across a cluster network are not the same budget (`provider::Timeouts`).
 async fn fetch_agent_config(
     client: &crate::proxy::HttpClient,
     upstream: &crate::upstream::Upstream,
+    timeout: std::time::Duration,
 ) -> Option<serde_json::Value> {
     use http_body_util::BodyExt;
 
@@ -296,10 +567,7 @@ async fn fetch_agent_config(
         .uri(uri)
         .body(axum::body::Body::empty())
         .ok()?;
-    let response = tokio::time::timeout(std::time::Duration::from_secs(2), client.request(request))
-        .await
-        .ok()?
-        .ok()?;
+    let response = tokio::time::timeout(timeout, client.request(request)).await.ok()?.ok()?;
     if !response.status().is_success() {
         return None;
     }
@@ -308,60 +576,114 @@ async fn fetch_agent_config(
 }
 
 pub async fn start_agent(State(state): State<AppState>, Path(name): Path<String>) -> Response {
-    let Some(record) = state.config.read().await.agents.get(&name).cloned() else {
+    let Some(record) = state.config.read().await.projects.get(&name).cloned() else {
         return (StatusCode::NOT_FOUND, "unknown agent\n").into_response();
     };
-    match state.supervisor.start(&name, &record).await {
-        Ok(()) => Json(serde_json::json!({"status": "starting"})).into_response(),
+    match state.provider.start(&name, &record).await {
+        Ok(()) => {
+            state.instances.refresh(&state.provider, &name, &record).await;
+            Json(serde_json::json!({"status": "starting"})).into_response()
+        }
         Err(err) => (StatusCode::INTERNAL_SERVER_ERROR, format!("{err:#}\n")).into_response(),
     }
 }
 
-/// `POST /ragbits/api/agents`: submit an agent to the *running* server — register it in the live
-/// registry, persist the registry file, and (unless `start: false`) start it and wait for its
-/// `/health`. This is what lets a daemonized launcher pick up new agents without a restart;
-/// `ragbits submit` is its CLI face.
+/// `POST /ragbits/api/agents`: submit an agent to the *running* server — register it in the live map,
+/// persist it to the registry, and (unless `start: false`) start it and wait for its `/health`. This
+/// is what lets a launcher pick up a new project without a restart, and the persisted half is what
+/// makes the registration survive one; `ragbits submit` is its CLI face.
+///
+/// Two bodies: JSON, or — for `ragbits submit --remote --context` — `multipart/form-data` with a
+/// `spec` part (the same JSON) and a `context` part (a tar.gz). An uploaded context is inspected
+/// and stored before the spec is resolved, so what the provider is handed names a context that
+/// already exists in the registry (@nb/adr/0033).
 pub async fn submit_agent(
     State(state): State<AppState>,
-    Json(request): Json<SubmitRequest>,
+    request: axum::extract::Request,
 ) -> Response {
+    let content_type = request
+        .headers()
+        .get(axum::http::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_string();
+    let (mut request, stored) = if content_type.starts_with("multipart/form-data") {
+        match receive_upload(&state, request).await {
+            Ok(parts) => parts,
+            Err(response) => return response,
+        }
+    } else {
+        match axum::body::to_bytes(request.into_body(), usize::MAX).await {
+            Ok(bytes) => match serde_json::from_slice::<SubmitRequest>(&bytes) {
+                Ok(parsed) => (parsed, None),
+                Err(err) => {
+                    return (
+                        StatusCode::BAD_REQUEST,
+                        format!("the submission is not a valid spec: {err}\n"),
+                    )
+                        .into_response()
+                }
+            },
+            Err(err) => {
+                return (StatusCode::BAD_REQUEST, format!("reading the submission: {err}\n"))
+                    .into_response()
+            }
+        }
+    };
+    if let Some(stored) = &stored {
+        if let Err(err) = crate::context_store::name_context_in(&mut request.agent.config, stored) {
+            return (StatusCode::UNPROCESSABLE_ENTITY, format!("{err:#}\n")).into_response();
+        }
+    }
     let spec = request.agent;
     let start = request.start;
     let (name, record) = {
         // Resolve and persist under the write lock, so two concurrent submissions cannot
         // allocate the same port or interleave their registry saves.
         let mut config = state.config.write().await;
-        let (name, record) = match crate::config::resolve_record(&config, spec) {
+        let (name, record) = match state.provider.resolve(&config, spec) {
             Ok(resolved) => resolved,
             Err(err) => {
                 return (StatusCode::UNPROCESSABLE_ENTITY, format!("{err:#}\n")).into_response()
             }
         };
-        config.agents.insert(name.clone(), record.clone());
-        if let Err(err) = crate::config::save(&config) {
-            // The registry file is the durable record; a submission that only lives in memory
-            // would silently vanish on restart. Roll back and refuse.
-            config.agents.remove(&name);
+        config.projects.insert(name.clone(), record.clone());
+        // Still under the write lock — that is the exclusion two concurrent submissions need — but
+        // off the runtime: a redb commit fsyncs, and a blocking fsync on an executor thread stalls
+        // every task scheduled behind it.
+        let saved = {
+            let registry = state.registry.clone();
+            let (name, record) = (name.clone(), record.clone());
+            tokio::task::spawn_blocking(move || registry.put(&name, &record))
+                .await
+                .unwrap_or_else(|join| Err(anyhow::anyhow!("registry write panicked: {join}")))
+        };
+        if let Err(err) = saved {
+            // The registry is the durable record; a submission that only lives in memory would
+            // silently vanish on restart. Roll back and refuse.
+            config.projects.remove(&name);
             return (StatusCode::INTERNAL_SERVER_ERROR, format!("saving the registry: {err:#}\n"))
                 .into_response();
         }
         (name, record)
     };
 
-    let mut agent_state = crate::supervisor::AgentState::Stopped;
+    state.instances.refresh(&state.provider, &name, &record).await;
+
+    let mut agent_state = crate::provider::ProjectState::Stopped;
     if start {
-        if let Err(err) = state.supervisor.start(&name, &record).await {
+        if let Err(err) = state.provider.start(&name, &record).await {
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 format!("registered, but failed to start: {err:#}\n"),
             )
                 .into_response();
         }
-        agent_state = match state.supervisor.await_healthy(&name, &record).await {
-            Ok(()) => crate::supervisor::AgentState::Healthy,
+        agent_state = match state.provider.await_healthy(&name, &record).await {
+            Ok(()) => crate::provider::ProjectState::Healthy,
             Err(err) => {
                 tracing::warn!(agent = %name, "submitted agent not healthy: {err:#}");
-                crate::supervisor::AgentState::Starting
+                crate::provider::ProjectState::Starting
             }
         };
     }
@@ -383,10 +705,115 @@ pub async fn submit_agent(
     .into_response()
 }
 
+/// The multipart half of `submit_agent`: read both parts, inspect the context, push it. Every
+/// refusal is a response already worded for the uploader; nothing has been registered yet when
+/// one is returned, so there is nothing to roll back.
+async fn receive_upload(
+    state: &AppState,
+    request: axum::extract::Request,
+) -> Result<(SubmitRequest, Option<crate::context_store::StoredContext>), Response> {
+    use axum::extract::FromRequest;
+    let Some(store) = state.context_store.clone() else {
+        return Err((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "this launcher stores no build contexts (provider.context_store is not configured); \
+             submit a spec whose source is a git ref or a pre-built image\n",
+        )
+            .into_response());
+    };
+    let mut multipart = axum::extract::Multipart::from_request(request, state)
+        .await
+        .map_err(|err| (StatusCode::BAD_REQUEST, format!("{err}\n")).into_response())?;
+    let mut spec: Option<SubmitRequest> = None;
+    let mut archive: Option<axum::body::Bytes> = None;
+    loop {
+        let field = match multipart.next_field().await {
+            Ok(Some(field)) => field,
+            Ok(None) => break,
+            Err(err) => {
+                return Err((StatusCode::BAD_REQUEST, format!("reading the upload: {err}\n"))
+                    .into_response())
+            }
+        };
+        match field.name().unwrap_or_default() {
+            "spec" => {
+                let text = field.text().await.map_err(|err| {
+                    (StatusCode::BAD_REQUEST, format!("the spec part: {err}\n")).into_response()
+                })?;
+                spec = Some(serde_json::from_str(&text).map_err(|err| {
+                    (
+                        StatusCode::BAD_REQUEST,
+                        format!("the submission is not a valid spec: {err}\n"),
+                    )
+                        .into_response()
+                })?);
+            }
+            "context" => {
+                let bytes = field.bytes().await.map_err(|err| {
+                    (StatusCode::PAYLOAD_TOO_LARGE, format!("the context part: {err}\n"))
+                        .into_response()
+                })?;
+                if bytes.len() as u64 > store.max_bytes() {
+                    return Err((
+                        StatusCode::PAYLOAD_TOO_LARGE,
+                        format!(
+                            "the context is {} bytes compressed, over this launcher's cap of {} — tighten its \
+                             .dockerignore\n",
+                            bytes.len(),
+                            store.max_bytes()
+                        ),
+                    )
+                        .into_response());
+                }
+                archive = Some(bytes);
+            }
+            other => {
+                return Err((StatusCode::BAD_REQUEST, format!("unexpected part {other:?}\n"))
+                    .into_response());
+            }
+        }
+    }
+    let (Some(spec), Some(archive)) = (spec, archive) else {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "a multipart submission carries a `spec` and a `context` part\n",
+        )
+            .into_response());
+    };
+    if let Err(err) = crate::config::validate_name(&spec.agent.name) {
+        return Err((StatusCode::UNPROCESSABLE_ENTITY, format!("{err:#}\n")).into_response());
+    }
+    // Inspection is CPU work over the whole archive; keep it off the executor threads.
+    let inspected = {
+        let archive = archive.clone();
+        tokio::task::spawn_blocking(move || crate::context_store::inspect(&archive))
+            .await
+            .unwrap_or_else(|join| Err(crate::context_store::Refusal::Malformed(join.to_string())))
+    };
+    let inspection = match inspected {
+        Ok(inspection) => inspection,
+        Err(refusal) => {
+            return Err((StatusCode::UNPROCESSABLE_ENTITY, format!("{refusal}\n")).into_response())
+        }
+    };
+    let stored = store.push(&spec.agent.name, &archive, &inspection).await.map_err(|err| {
+        tracing::warn!(project = %spec.agent.name, "storing the build context failed: {err:#}");
+        (StatusCode::BAD_GATEWAY, format!("storing the build context: {err:#}\n")).into_response()
+    })?;
+    tracing::info!(
+        project = %spec.agent.name,
+        context = %stored.reference,
+        entries = inspection.entries,
+        bytes = archive.len(),
+        "build context stored"
+    );
+    Ok((spec, Some(stored)))
+}
+
 #[derive(Deserialize)]
 pub struct SubmitRequest {
     #[serde(flatten)]
-    pub agent: crate::config::AgentSpec,
+    pub agent: crate::config::ProjectSpec,
     /// Start the agent right after registering it (default). `false` registers only.
     #[serde(default = "default_start")]
     pub start: bool,
@@ -396,12 +823,49 @@ fn default_start() -> bool {
     true
 }
 
-pub async fn stop_agent(State(state): State<AppState>, Path(name): Path<String>) -> Response {
-    let Some(record) = state.config.read().await.agents.get(&name).cloned() else {
+/// `DELETE /ragbits/api/agents/{name}`: end the project's instances and take it out of the registry.
+/// Locally its files and state directory are left alone — unregistering is not deleting data. A
+/// remote provider has no such distinction: its `delete_project` removes storage too
+/// (`Provider::remove`).
+///
+/// Only reachable while the launcher runs, which is the point: the registry admits one process at a
+/// time, so removing a project through a running launcher is what also stops it.
+pub async fn remove_agent(State(state): State<AppState>, Path(name): Path<String>) -> Response {
+    let Some(record) = state.config.read().await.projects.get(&name).cloned() else {
         return (StatusCode::NOT_FOUND, "unknown agent\n").into_response();
     };
-    match state.supervisor.stop(&name, &record).await {
+    if let Err(err) = state.provider.remove(&name, &record).await {
+        return (StatusCode::INTERNAL_SERVER_ERROR, format!("removing {name:?}: {err:#}\n"))
+            .into_response();
+    }
+    {
+        let mut config = state.config.write().await;
+        // Same shape as `submit_agent`: the lock stays (removal and submission must not
+        // interleave), the fsync moves off the runtime.
+        let removed = {
+            let registry = state.registry.clone();
+            let name = name.clone();
+            tokio::task::spawn_blocking(move || registry.remove(&name))
+                .await
+                .unwrap_or_else(|join| Err(anyhow::anyhow!("registry write panicked: {join}")))
+        };
+        if let Err(err) = removed {
+            return (StatusCode::INTERNAL_SERVER_ERROR, format!("saving the registry: {err:#}\n"))
+                .into_response();
+        }
+        config.projects.remove(&name);
+    }
+    state.instances.record(&name, Vec::new()).await;
+    Json(serde_json::json!({"name": name, "status": "removed"})).into_response()
+}
+
+pub async fn stop_agent(State(state): State<AppState>, Path(name): Path<String>) -> Response {
+    let Some(record) = state.config.read().await.projects.get(&name).cloned() else {
+        return (StatusCode::NOT_FOUND, "unknown agent\n").into_response();
+    };
+    match state.provider.stop(&name, &record).await {
         Ok(stopped) => {
+            state.instances.refresh(&state.provider, &name, &record).await;
             Json(serde_json::json!({"status": if stopped { "stopped" } else { "not-running" }}))
                 .into_response()
         }
@@ -421,7 +885,34 @@ fn default_tail() -> usize {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use super::project_owner;
+    use super::{project_owner, registry_view};
+
+    #[test]
+    fn the_registry_route_never_serves_a_projects_env() {
+        let mut record = crate::config::ProjectRecord {
+            config: serde_json::Value::Null,
+            path: "/tmp".into(),
+            framework: "pydantic_ai".into(),
+            command: crate::config::default_command(),
+            port: 8101,
+            socket: None,
+            autostart: true,
+            env_file: None,
+            env: std::collections::BTreeMap::new(),
+            domain: None,
+            revisions: Vec::new(),
+        };
+        record.env.insert("OPENAI_API_KEY".into(), "sk-secret".into());
+        let projects = std::collections::BTreeMap::from([("travel".to_string(), record)]);
+
+        let served = registry_view(&projects);
+
+        let raw = served.to_string();
+        assert!(!raw.contains("sk-secret"), "a declared secret leaked into the registry route");
+        assert!(served["travel"].get("env").is_none(), "the env key should vanish, not empty out");
+        // The rest of the record is still the raw shape the CLI deserializes.
+        assert_eq!(served["travel"]["port"], 8101);
+    }
 
     #[test]
     fn the_project_owner_is_the_paths_unix_owner() {
@@ -444,7 +935,7 @@ pub async fn agent_logs(
     Path(name): Path<String>,
     Query(query): Query<LogsQuery>,
 ) -> Response {
-    if !state.config.read().await.agents.contains_key(&name) {
+    if !state.config.read().await.projects.contains_key(&name) {
         return (StatusCode::NOT_FOUND, "unknown agent\n").into_response();
     }
     let path = match agent_log_path(&name) {

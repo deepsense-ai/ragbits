@@ -1,0 +1,58 @@
+{
+  "config_schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "local revision config",
+    "type": "object",
+    "required": [
+      "path"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "path": {
+        "type": "string",
+        "title": "Project directory",
+        "description": "Absolute path to the project root the command runs in."
+      },
+      "command": {
+        "type": "array",
+        "title": "Start command",
+        "items": {
+          "type": "string"
+        },
+        "minItems": 1,
+        "default": [
+          "uv",
+          "run",
+          "server.py"
+        ]
+      },
+      "env_file": {
+        "type": "string",
+        "title": "Env file",
+        "description": "Path relative to `path`, merged under the spec's own env."
+      },
+      "socket": {
+        "type": "string",
+        "title": "Unix socket",
+        "description": "Listen on this socket instead of a TCP port. Same host only, so it cannot be combined with more than one instance."
+      },
+      "framework": {
+        "type": "string",
+        "title": "Framework",
+        "description": "Adapter entry point: pydantic_ai | claude_agent | openai_agents | ragbits. Sniffed from the project's pyproject.toml when omitted."
+      },
+      "port": {
+        "type": "integer",
+        "minimum": 1024,
+        "maximum": 65535,
+        "title": "Port",
+        "description": "Loopback port to pin. Allocated when omitted, and never reallocated afterwards."
+      },
+      "uds": {
+        "type": "boolean",
+        "title": "Unix socket transport",
+        "description": "Listen on the default per-project socket path instead of a TCP port. Same host only, so it rules out more than one instance."
+      }
+    }
+  }
+}

@@ -270,6 +270,16 @@ conversation is purged in one transaction under the same row lock the write path
 never interleaves with a concurrent turn. Programmatic use: `rb2.history.retention`
 (`RetentionPolicy`, `purge`, `purge_conversation_data`).
 
+**With an aggregate configured** (`RAGBITS_AGGREGATE_URL`, ADR 0036) the aggregate is the system of
+record and keeps its own retention, so a `purge` on the instance is **eviction** (ADR 0038): the
+journal is off, nothing replicates, only the replay class goes, and a conversation goes only once
+every envelope of it has been acknowledged by the aggregate (ADR 0032 — a local miss must mean the
+aggregate has it complete). `--memory-idle-days` is refused then: the memory journal numbers from
+the local head, so evicting it would restart numbering under the aggregate's rows. The same
+eviction runs in-process when `RAGBITS_EVICTION_IDLE_DAYS` is set (`rb2.history.eviction`), every
+`RAGBITS_EVICTION_SWEEP_INTERVAL_S` (300 s) — that env is the knob trading instance disk for
+dependence on the aggregate; unset, the instance never evicts.
+
 Decisions taken with this design (2026-07-06, task 0006) and the open ends:
 
 - **Usage/billing rows are exempt** from retention (see table above) — deliberate, not an omission.

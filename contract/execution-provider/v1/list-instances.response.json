@@ -1,0 +1,28 @@
+{
+  "instances": [
+    {
+      "instance_id": "travel--stable-0",
+      "revision_id": "stable",
+      "replica": 0,
+      "endpoint": "http://travel-stable-0.travel-stable.ragbits.svc.cluster.local:8000",
+      "ready": true,
+      "status": "ready"
+    },
+    {
+      "instance_id": "travel--stable-1",
+      "revision_id": "stable",
+      "replica": 1,
+      "endpoint": "http://travel-stable-1.travel-stable.ragbits.svc.cluster.local:8000",
+      "ready": false,
+      "status": "starting"
+    },
+    {
+      "instance_id": "travel--canary-0",
+      "revision_id": "canary",
+      "replica": 0,
+      "endpoint": "http://127.0.0.1:8104",
+      "ready": true,
+      "status": "ready"
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "project_id": "travel",
+  "base_url": "http://127.0.0.1:8000/travel/",
+  "revisions": [
+    {
+      "revision_id": "stable",
+      "replicas": 2,
+      "env": { "LOG_LEVEL": "info" },
+      "config": {
+        "path": "/home/dev/agents/travel",
+        "command": ["uv", "run", "server.py"],
+        "env_file": ".env"
+      }
+    },
+    {
+      "revision_id": "canary",
+      "replicas": 1,
+      "env": { "LOG_LEVEL": "debug" },
+      "config": {
+        "path": "/home/dev/agents/travel-next",
+        "command": ["uv", "run", "server.py"]
+      }
+    }
+  ]
+}

@@ -23,6 +23,8 @@ not here.
   registering agents, live submission.
 - [Serve, proxy, and admin](features/launcher/serve-proxy-and-admin.md) — supervision, the
   SSE-safe reverse proxy, the admin surface.
+- [Rollouts](features/launcher/rollouts.md) — moving traffic between revisions: constant
+  weight budget, append-only revision order, drain before remove.
 - [Daemon and lifecycle](features/launcher/daemon-and-lifecycle.md) — `ragbits up --daemon`,
   pid/log files, teardown guarantees.
 - [Scaffolding](features/launcher/scaffolding.md) — `ragbits new`: project templates and

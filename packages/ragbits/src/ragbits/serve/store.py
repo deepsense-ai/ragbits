@@ -25,9 +25,10 @@ from datetime import timedelta
 from enum import Enum
 from typing import TYPE_CHECKING
 
-from rb2.ext.files import FileRef
+from rb2.db import Context, Database, ReadView, WriteView
 
 from rb2.history.blobs import extract_blob_refs, record_blob_refs
+from rb2.history.local_first import reader_for, supplemented_get, supplemented_prefix
 from rb2.history.pricing import ModelPrice, call_row_cost_usd, price_call, price_calls
 from rb2.history.tables import (
     AGUI_EVENTS,
@@ -92,7 +93,7 @@ class AguiStore(HistoryStore):
         transaction. Also records a ``mention`` blob-ref entry for every ref that appears in the
         payloads, so erase-time GC never has to scan transcripts (mentions grant nothing).
         """
-        with self._write() as txn:
+        with self._write(tenant_id, conversation_id) as txn:
             last = txn.last(AGUI_EVENTS, tenant_id, conversation_id)
             seq = (last[0][2] + 1) if last is not None else 0
             now = now_utc()
@@ -119,6 +120,10 @@ class AguiStore(HistoryStore):
         """The conversation's full AG-UI event log, ordered: rows of {seq, turn_index, run_id, event}."""
         with self._view() as view:
             rows = view.prefix(AGUI_EVENTS, tenant_id, conversation_id)
+        return self._event_rows(rows)
+
+    @staticmethod
+    def _event_rows(rows: list[tuple[tuple, dict]]) -> list[dict]:
         return [
             {"seq": key[2], "turn_index": row["turn_index"], "run_id": row.get("run_id"), "event": row["event"]}
             for key, row in rows
@@ -167,6 +172,10 @@ class AguiStore(HistoryStore):
         """
         with self._view() as view:
             row = view.get(CONVERSATIONS, (tenant_id, conversation_id))
+        return self._conversation_row(tenant_id, conversation_id, row)
+
+    @staticmethod
+    def _conversation_row(tenant_id: str, conversation_id: str, row: dict | None) -> dict | None:
         if row is None or row["status"] == "deleted":
             return None
         return {
@@ -210,7 +219,7 @@ class AguiStore(HistoryStore):
         # method is only ever reached through the annotations extension — which requires it.
         from rb2.annotations import merge_annotations
 
-        with self._write() as txn:
+        with self._write(tenant_id, conversation_id) as txn:
             row = txn.get(CONVERSATIONS, (tenant_id, conversation_id))
             if row is None or row["status"] == "deleted":
                 # An erased gravestone reads as nonexistent — re-stamping content-derived labels
@@ -232,7 +241,7 @@ class AguiStore(HistoryStore):
 
     def set_title_if_empty(self, tenant_id: str, conversation_id: str, title: str) -> None:
         """First-turn title from the user's opening message; later turns never overwrite it."""
-        with self._write() as txn:
+        with self._write(tenant_id, conversation_id) as txn:
             row = txn.get(CONVERSATIONS, (tenant_id, conversation_id))
             if row is None or row.get("title") is not None:
                 return
@@ -250,7 +259,7 @@ class AguiStore(HistoryStore):
         (caller 404s in all three cases — not-found and not-yours read identically, by design).
         The write transaction serialises against purge/erase, so a rename racing a purge cannot
         re-attach content the purge just removed."""
-        with self._write() as txn:
+        with self._write(tenant_id, conversation_id) as txn:
             row = txn.get(CONVERSATIONS, (tenant_id, conversation_id))
             if row is None or row["status"] == "deleted":
                 return False
@@ -269,21 +278,28 @@ class AguiStore(HistoryStore):
             for key, _ in view.prefix(CONVERSATIONS_BY_UPDATED, tenant_id, reverse=True):
                 conversation_id = key[2]
                 row = view.get(CONVERSATIONS, (tenant_id, conversation_id))
-                if row is None or row["status"] == "deleted":
-                    continue
-                if not owned_by(row.get("user_id"), user_id, allow_null_owner=allow_null_owner):
-                    continue
-                out.append(
-                    {
-                        "conversation_id": conversation_id,
-                        "sdk": row.get("sdk"),
-                        "status": row.get("status"),
-                        "title": row.get("title"),
-                        "created_at": row["created_at"],
-                        "updated_at": row["updated_at"],
-                    }
-                )
+                summary = self._conversation_summary(conversation_id, row, user_id, allow_null_owner=allow_null_owner)
+                if summary is not None:
+                    out.append(summary)
         return out
+
+    @staticmethod
+    def _conversation_summary(
+        conversation_id: str, row: dict | None, user_id: str, *, allow_null_owner: bool
+    ) -> dict | None:
+        """One sidebar entry, or ``None`` for a gravestone or someone else's conversation."""
+        if row is None or row["status"] == "deleted":
+            return None
+        if not owned_by(row.get("user_id"), user_id, allow_null_owner=allow_null_owner):
+            return None
+        return {
+            "conversation_id": conversation_id,
+            "sdk": row.get("sdk"),
+            "status": row.get("status"),
+            "title": row.get("title"),
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+        }
 
     # --- blob entitlements ----------------------------------------------------------------------
 
@@ -294,7 +310,7 @@ class AguiStore(HistoryStore):
         dehydration, emitted artifacts — ``TurnContext.blob_refs``), so the links commit
         atomically with the events that reference them. Idempotent per (conversation, ref).
         """
-        with self._write() as txn:
+        with self._write(tenant_id, conversation_id) as txn:
             record_blob_refs(txn, tenant_id, conversation_id, refs, link=True)
 
     def owns_blob(self, tenant_id: str, blob_ref: str, user_id: str, *, allow_null_owner: bool = False) -> bool:
@@ -328,14 +344,40 @@ class AguiStore(HistoryStore):
     # worker thread, so the event loop never blocks on the database. Reads open MVCC snapshots
     # (never block); writes serialise on redb's exclusive writer.
 
+    #
+    # The three conversation reads are **local-first, supplemented from the aggregate**
+    # (@nb/adr/0032, ``rb2.history.local_first``): a row this instance never held — written on
+    # another instance before a cohort move, or before a lease handover — is fetched from the
+    # aggregate and merged by id, the local row winning. With no aggregate configured nothing is
+    # installed and each read is the plain local scan.
+
     async def aget_conversation(self, tenant_id: str, conversation_id: str) -> dict | None:
-        return await asyncio.to_thread(self.get_conversation, tenant_id, conversation_id)
+        row = await supplemented_get(self.db, CONVERSATIONS, (tenant_id, conversation_id))
+        return self._conversation_row(tenant_id, conversation_id, row)
 
     async def aload_events(self, tenant_id: str, conversation_id: str) -> list[dict]:
-        return await asyncio.to_thread(self.load_events, tenant_id, conversation_id)
+        return self._event_rows(await supplemented_prefix(self.db, AGUI_EVENTS, tenant_id, conversation_id))
 
     async def alist_conversations(self, tenant_id: str, user_id: str, *, allow_null_owner: bool = False) -> list[dict]:
-        return await asyncio.to_thread(self.list_conversations, tenant_id, user_id, allow_null_owner=allow_null_owner)
+        local = asyncio.to_thread(self.list_conversations, tenant_id, user_id, allow_null_owner=allow_null_owner)
+        reader = reader_for(self.db)
+        if reader is None:
+            return await local
+        # The local list is already in ``updated_at`` order off its index; the aggregate keeps no
+        # index, so its conversations are scanned whole for the tenant and the union re-sorted.
+        # Local wins on a shared id: a conversation deleted here stays gone even while the
+        # aggregate still holds its rows, and a title renamed here shows renamed.
+        owned, remote = await asyncio.gather(local, reader.tolerant(reader.read_range(CONVERSATIONS, tenant_id), []))
+        seen = {r["conversation_id"] for r in owned}
+        for key, row in remote:
+            conversation_id = key[1]
+            if conversation_id in seen:
+                continue
+            summary = self._conversation_summary(conversation_id, row, user_id, allow_null_owner=allow_null_owner)
+            if summary is not None:
+                owned.append(summary)
+        owned.sort(key=lambda r: r["updated_at"], reverse=True)
+        return owned
 
     async def arename_conversation(
         self, tenant_id: str, conversation_id: str, title: str, user_id: str, *, allow_null_owner: bool = False
@@ -443,7 +485,7 @@ class ConversationShareStore:
         editor" means) while leaving ``created_at``/``seen_at`` alone, so a permission change
         does not re-badge the conversation as new. Ownership check and insert share one
         transaction so the conversation cannot be erased between them."""
-        with self.db.write_sync(CORE.module_id) as txn:
+        with self.db.write_sync(CORE.module_id, replicate=Context(tenant_id, conversation_id)) as txn:
             if not self._owns(txn, tenant_id, conversation_id, granted_by):
                 return False
             existing = txn.get(CONVERSATION_SHARES, (tenant_id, conversation_id, grantee_user_id))
@@ -473,7 +515,7 @@ class ConversationShareStore:
         owner check, so a non-owner's request hits nothing. Deliberately does *not* create a
         grant: changing the permission of someone who was never invited is a mistake, not an
         invite."""
-        with self.db.write_sync(CORE.module_id) as txn:
+        with self.db.write_sync(CORE.module_id, replicate=Context(tenant_id, conversation_id)) as txn:
             row = txn.get(CONVERSATION_SHARES, (tenant_id, conversation_id, grantee_user_id))
             if row is None or row.get("granted_by") != owner_user_id:
                 return False
@@ -486,7 +528,7 @@ class ConversationShareStore:
         clears the "new share" badge. Only ever set once (``seen_at is None`` guard), so it
         records *first* contact rather than last, and a no-op for the owner or a link-only
         reader, neither of whom has a grant row."""
-        with self.db.write_sync(CORE.module_id) as txn:
+        with self.db.write_sync(CORE.module_id, replicate=Context(tenant_id, conversation_id)) as txn:
             row = txn.get(CONVERSATION_SHARES, (tenant_id, conversation_id, grantee_user_id))
             if row is None or row.get("seen_at") is not None:
                 return
@@ -497,7 +539,7 @@ class ConversationShareStore:
         """Revoke a grantee's access, owner-scoped. Returns ``True`` if a grant was removed. Hard
         delete — the grantee's next request 404s; there is no revoked-but-visible state. The
         ``granted_by`` match doubles as the owner check, so a non-owner revoking hits nothing."""
-        with self.db.write_sync(CORE.module_id) as txn:
+        with self.db.write_sync(CORE.module_id, replicate=Context(tenant_id, conversation_id)) as txn:
             row = txn.get(CONVERSATION_SHARES, (tenant_id, conversation_id, grantee_user_id))
             if row is None or row.get("granted_by") != owner_user_id:
                 return False
@@ -645,7 +687,7 @@ class ConversationShareStore:
         accumulating forever."""
         normalized = email.strip().lower()
         now = now_utc()
-        with self.db.write_sync(CORE.module_id) as txn:
+        with self.db.write_sync(CORE.module_id, replicate=Context(tenant_id, conversation_id)) as txn:
             if not self._owns(txn, tenant_id, conversation_id, granted_by):
                 return False
             for key, row in txn.prefix(PENDING_SHARES, tenant_id, conversation_id):
@@ -693,7 +735,7 @@ class ConversationShareStore:
         """Cancel a pending invite, owner-scoped via ``granted_by`` (the same trick
         :meth:`delete_share` uses). Idempotent."""
         normalized = email.strip().lower()
-        with self.db.write_sync(CORE.module_id) as txn:
+        with self.db.write_sync(CORE.module_id, replicate=Context(tenant_id, conversation_id)) as txn:
             row = txn.get(PENDING_SHARES, (tenant_id, conversation_id, normalized))
             if row is None or row.get("granted_by") != owner_user_id:
                 return False
@@ -720,7 +762,7 @@ class ConversationShareStore:
             return 0
         now = now_utc()
         claimed = 0
-        with self.db.write_sync(CORE.module_id) as txn:
+        with self.db.write_sync(CORE.module_id, replicate=Context(tenant_id)) as txn:
             for key, pending in txn.prefix(PENDING_SHARES_BY_EMAIL, tenant_id, normalized):
                 conversation_id = key[2]
                 row = txn.get(PENDING_SHARES, (tenant_id, conversation_id, normalized))
@@ -767,7 +809,7 @@ class ConversationShareStore:
         keyed by the conversation, so two concurrent mints resolve to whichever write lands
         second re-permissioning the first one's row (the exclusive writer removes the race the
         old partial unique index guarded)."""
-        with self.db.write_sync(CORE.module_id) as txn:
+        with self.db.write_sync(CORE.module_id, replicate=Context(tenant_id, conversation_id)) as txn:
             if not self._owns(txn, tenant_id, conversation_id, created_by):
                 return None
             live = self._live_link(txn, tenant_id, conversation_id)
@@ -828,7 +870,7 @@ class ConversationShareStore:
         link-derived reach afterwards. Direct grants are untouched — those were given per person
         and are revoked per person.
         """
-        with self.db.write_sync(CORE.module_id) as txn:
+        with self.db.write_sync(CORE.module_id, replicate=Context(tenant_id, conversation_id)) as txn:
             if not self._owns(txn, tenant_id, conversation_id, owner_user_id):
                 return False
             row = txn.get(SHARE_LINKS, (token,))

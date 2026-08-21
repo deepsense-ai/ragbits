@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import hmac
 import logging
-import os
 from typing import Annotated
 
 from fastapi import APIRouter, Cookie, HTTPException, Request, Response
@@ -34,6 +33,7 @@ from .config import (
     validate_return_to,
 )
 from .embed_tokens import mint_embed_token
+from .launcher import SCOPE_ADMIN, require_launcher
 from .session_store import AuthSessionStore
 from .types import Principal, User
 
@@ -106,10 +106,7 @@ class AdminUserResponse(BaseModel):
 
 def _require_launcher(request: Request) -> None:
     """Authenticate the launcher's private project-administration channel."""
-    secret = os.getenv("RAGBITS_LAUNCHER_ADMIN_TOKEN", "")
-    supplied = request.headers.get("authorization", "")
-    if not secret or not hmac.compare_digest(supplied.encode(), f"Bearer {secret}".encode()):
-        raise HTTPException(status_code=401, detail="Launcher authentication required")
+    require_launcher(request, SCOPE_ADMIN)
 
 
 @router.get("/admin/users", response_model=list[AdminUserResponse])

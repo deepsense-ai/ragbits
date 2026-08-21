@@ -21,12 +21,15 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
+from launcher_credential import Launcher
 from rb2.analytics.access import SCOPE_ANALYTICS
 from rb2.analytics.turns import TurnFact, turn_facts
 from rb2.history import pricing
+from rb2.history.tables import CONVERSATIONS, LLM_CALLS, TURN_STATUS_UNHARVESTED, TURNS
 from rb2.serve.app import build_fastapi_app
 from rb2.serve.launcher import HEADER
 from rb2.web import WebChannel
+from rb2.auth.launcher import HEADER
 
 NOW = datetime(2026, 8, 1, 12, 0, tzinfo=timezone.utc)
 
@@ -533,37 +536,68 @@ def _client(
     db,
     monkeypatch,
     *,
-    launcher: bool = True,
+    launched: bool = True,
+    signed: bool = True,
     host: str = "127.0.0.1",
     agents: list[str] | None = None,
 ):
-    if launcher:
-        monkeypatch.setenv("RAGBITS_LAUNCHER", "1")
+    """The analytics extension mounted on an app, called the way its launcher calls it.
+
+    ``launched`` decides whether a launcher started this project at all (its public key and instance
+    id in the environment); ``signed`` whether the client presents a token. Every request the
+    resulting client makes carries one by default, because that is the only way these routes answer.
+    """
+    stub = Launcher()
+    monkeypatch.setenv("RAGBITS_LAUNCHER", "1" if launched else "0")
+    if launched:
+        monkeypatch.setenv("RAGBITS_LAUNCHER_PUBLIC_KEY", stub.public_key)
+        monkeypatch.setenv("RAGBITS_INSTANCE_ID", stub.instance)
     else:
-        monkeypatch.delenv("RAGBITS_LAUNCHER", raising=False)
+        monkeypatch.delenv("RAGBITS_LAUNCHER_PUBLIC_KEY", raising=False)
+        monkeypatch.delenv("RAGBITS_INSTANCE_ID", raising=False)
     extension = analytics_extension()
     assert extension.configure is not None
     registered = AGENTS if agents is None else agents
     extension.configure(SimpleNamespace(agents=lambda: {agent: object() for agent in registered}))
     app = build_fastapi_app(adapters={}, db=db, extensions={"analytics": extension})
-    with TestClient(app, client=(host, 5000)) as client:
+    headers = stub.headers(SCOPE_ANALYTICS) if signed else {}
+    with TestClient(app, client=(host, 5000), headers=headers) as client:
         yield client
 
 
-def test_the_route_refuses_a_process_outside_the_launcher(db, monkeypatch) -> None:
-    with _client(db, monkeypatch, launcher=False) as client:
-        assert client.get("/api/analytics/facts").status_code == 403
-        assert client.get("/api/analytics/pulse").status_code == 403
+def test_the_route_refuses_a_call_the_launcher_did_not_sign(db, monkeypatch) -> None:
+    with _client(db, monkeypatch, signed=False) as client:
+        assert client.get("/api/analytics/facts").status_code == 401
+        assert client.get("/api/analytics/pulse").status_code == 401
 
 
-def test_the_route_refuses_a_remote_peer(db, monkeypatch) -> None:
+def test_the_route_refuses_a_process_no_launcher_started(db, monkeypatch) -> None:
+    """No public key, so nothing can be verified — and the marker alone buys nothing."""
+    with _client(db, monkeypatch, launched=False) as client:
+        assert client.get("/api/analytics/facts").status_code == 401
+
+
+def test_a_signed_call_is_served_wherever_it_comes_from(db, monkeypatch) -> None:
+    """The change this replaced a loopback check with.
+
+    A remote peer used to be refused, which measured the wrong hop — the launcher's proxy connection
+    to this server, not the browser that reached the launcher — so it refused a launcher on another
+    host while admitting anyone who could reach a non-loopback launcher. The signature is what is
+    asked now, and it is the same answer from either side of the network.
+    """
     with _client(db, monkeypatch, host="203.0.113.7") as client:
-        assert client.get("/api/analytics/facts").status_code == 403
-        assert client.get("/api/analytics/pulse").status_code == 403
+        assert client.get("/api/analytics/facts").status_code == 200
+
+
+def test_the_route_refuses_a_token_for_another_project(db, monkeypatch) -> None:
+    """Every project this launcher started holds the same public key; only the audience differs."""
+    with _client(db, monkeypatch, signed=False) as client:
+        sibling = Launcher().mint(SCOPE_ANALYTICS)
+        assert client.get("/api/analytics/facts", headers={HEADER: sibling}).status_code == 401
 
 
 def test_the_feature_does_not_announce_a_panel_outside_the_launcher(db, monkeypatch) -> None:
-    with _client(db, monkeypatch, launcher=False) as client:
+    with _client(db, monkeypatch, launched=False) as client:
         assert client.get("/api/config").json()["features"]["analytics"] == {}
 
 

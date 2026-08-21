@@ -325,10 +325,15 @@ def test_context_limit_failure_reports_readably_and_persists_compacted_memory(db
     assert json.loads(materialized) == ["compacted history"]  # survived the failed turn
 
 
-def test_config_flags_and_health(client):
+def test_config_flags_and_health(client, monkeypatch):
     config = client.get("/api/config").json()
     assert config["conversation_history"] is True
-    assert client.get("/health").json() == {"status": "ok"}
+    # Nothing launched this process, so there is no instance to name.
+    assert client.get("/health").json() == {"status": "ok", "instance": None}
+    # A launcher-started process says which replica answered, so a probe's `200` is attributable to
+    # the instance that owns the database behind it (`contract/agent-image/v1.md`).
+    monkeypatch.setenv("RAGBITS_INSTANCE_ID", "travel--blue-0")
+    assert client.get("/health").json() == {"status": "ok", "instance": "travel--blue-0"}
     # The widget renders the reason/bug vocabularies the server sends rather than a second copy of
     # its own — so the server has to actually send them.
     feedback = config["features"]["feedback"]
@@ -1584,7 +1589,7 @@ def test_an_application_router_is_served_alongside_ragbitss_own(db_conn, tenant,
     with TestClient(app) as client:
         assert client.get("/api/saved-questions").json() == [{"id": "q1", "text": "how is memory stored?"}]
         # ragbits's own surface is untouched
-        assert client.get("/health").json() == {"status": "ok"}
+        assert client.get("/health").json()["status"] == "ok"
         assert client.get("/api/config").status_code == 200
 
 

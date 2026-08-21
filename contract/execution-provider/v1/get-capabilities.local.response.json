@@ -1,0 +1,7 @@
+{
+  "build": false,
+  "storage": false,
+  "secrets": false,
+  "scaling": true,
+  "revisions": true
+}

@@ -1,8 +1,8 @@
 """The launcher-only project analytics routes.
 
 It intentionally ignores end-user identity and reads every tenant in this project's database. That
-scope is safe only behind :func:`require_local_operator`; the extension does not announce the panel
-outside a launcher-supervised process.
+scope is safe only behind :data:`~rb2.analytics.access.require_launcher_read`, which admits nothing
+the launcher did not sign for this instance.
 
 **One scan, one response.** Conversations, turns, calls, events and annotations are read from one
 snapshot. Costs, tokens, messages and duration are calculated once at turn grain, then folded to
@@ -33,7 +33,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
-from .access import require_local_operator
+from .access import require_launcher_read
 from .conversations import label_column
 from .pulse import pulse_payload
 from .scan import ScanResult, scan
@@ -142,7 +142,7 @@ async def _run_scan(request: Request, scope: AgentScope, limit: int) -> ScanResu
 def build_router(scope: AgentScope) -> APIRouter:
     router = APIRouter()
 
-    @router.get("/api/analytics/facts", dependencies=[Depends(require_local_operator)])
+    @router.get("/api/analytics/facts", dependencies=[Depends(require_launcher_read)])
     async def api_analytics_facts(
         request: Request,
         limit: int = Query(DEFAULT_LIMIT, ge=1, le=MAX_LIMIT),
@@ -151,7 +151,7 @@ def build_router(scope: AgentScope) -> APIRouter:
         result = await _run_scan(request, scope, limit)
         return _payload(result, scope.agents, limit)
 
-    @router.get("/api/analytics/pulse", dependencies=[Depends(require_local_operator)])
+    @router.get("/api/analytics/pulse", dependencies=[Depends(require_launcher_read)])
     async def api_analytics_pulse(request: Request) -> dict[str, Any]:
         """The console card's rollup: project totals, last-hour usage series, latest activity.
 

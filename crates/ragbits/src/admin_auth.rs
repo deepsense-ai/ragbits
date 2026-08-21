@@ -120,6 +120,7 @@ mod tests {
             roles_header: "x-roles".into(),
             admin_role: "ragbits-admin".into(),
             trusted_proxies: vec!["10.0.0.0/8".parse().unwrap()],
+            cli: None,
         }
     }
 

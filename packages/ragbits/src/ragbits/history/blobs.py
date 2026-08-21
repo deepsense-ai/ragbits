@@ -15,8 +15,9 @@ import json
 import re
 from typing import Protocol
 
-from rb2.db import Database, WriteView
+from rb2.db import Context, Database, WriteView
 
+from .local_first import reader_for
 from .tables import BLOB_REFS, BLOBS, CONVERSATION_BLOBS, CORE, now_utc
 
 BLOB_SCHEME = "blob://"
@@ -119,7 +120,7 @@ class RedbBlobStore:
         later upload of the same bytes under a different declared type serves the original type.
         Accepted PoC behavior: cosmetic at worst (an image may download as a chip), tenant-internal.
         """
-        with self.db.write_sync(CORE.module_id) as txn:
+        with self.db.write_sync(CORE.module_id, replicate=Context(tenant_id)) as txn:
             return self._put_in(txn, data, media_type, tenant_id)
 
     def get(self, ref: str, *, tenant_id: str) -> tuple[bytes, str]:
@@ -127,10 +128,25 @@ class RedbBlobStore:
             return self._get_in(view, ref, tenant_id)
 
     async def aput(self, data: bytes, media_type: str, *, tenant_id: str) -> str:
-        return await self.db.awrite(lambda txn: self._put_in(txn, data, media_type, tenant_id), CORE.module_id)
+        return await self.db.awrite(
+            lambda txn: self._put_in(txn, data, media_type, tenant_id), CORE.module_id, replicate=Context(tenant_id)
+        )
 
     async def aget(self, ref: str, *, tenant_id: str) -> tuple[bytes, str]:
-        return await self.db.aread(lambda view: self._get_in(view, ref, tenant_id))
+        """Local-first: the local row's bytes, else the aggregate's blob store (@nb/adr/0036) —
+        an attachment of a conversation that arrived here through a cohort move or a handover
+        has its bytes there, uploaded ahead of the turn that referenced it."""
+        try:
+            return await self.db.aread(lambda view: self._get_in(view, ref, tenant_id))
+        except KeyError:
+            reader = reader_for(self.db)
+            if reader is None:
+                raise
+            digest = ref[len(BLOB_SCHEME) :] if ref.startswith(BLOB_SCHEME) else ref
+            found = await reader.tolerant(reader.get_blob(tenant_id, digest), None)
+            if found is None:
+                raise
+            return found
 
 
 class GCSBlobStore:
