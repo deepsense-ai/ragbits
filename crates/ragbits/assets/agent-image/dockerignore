@@ -1,0 +1,18 @@
+# `COPY . /app/` in the Dockerfile copies the whole build context; this is what keeps a project's
+# working clutter — and its secrets — out of the pushed image.
+.git
+.venv
+venv
+node_modules
+__pycache__
+*.pyc
+.env
+.env.*
+# The wheelhouse is bind-mounted at build time, never part of the image.
+wheels
+# A local frontend build must not merge over the /app/ui the ui stage produced.
+ui
+dist
+README.md
+Dockerfile
+.dockerignore

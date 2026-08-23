@@ -11,7 +11,7 @@ use clap::{Args, Parser, Subcommand};
 use crate::config::{self, agent_log_path};
 use crate::provider::Timeouts;
 use crate::remote::{self, Remote, RemoteClient};
-use crate::{brand, proxy, upstream};
+use crate::{agent_image, brand, proxy, upstream};
 
 #[derive(Parser)]
 #[command(name = brand::BRAND, version, about = "Register, supervise, and proxy AG-UI agent servers")]
@@ -221,12 +221,18 @@ pub struct SubmitArgs {
     pub no_start: bool,
     #[command(flatten)]
     pub remote: RemoteArg,
-    /// Register a pre-built image instead of a source to build: `source = {kind: "image", ref}`
-    /// in the provider's half (ADR 0034). A tag is accepted; the launcher's provider resolves and
-    /// records only its digest. Only with --remote; the CLI hands over the reference and never
-    /// builds or pushes. With an image source you own the build: it is never rebuilt.
+    /// Register an image built elsewhere (a CI pipeline, your own Dockerfile) instead of building
+    /// one here: `source = {kind: "image", ref}` in the provider's half (ADR 0034). A tag is
+    /// accepted; the launcher's provider resolves and records only its digest. Only with --remote.
     #[arg(long, value_name = "REF", requires = "remote")]
     pub image: Option<String>,
+    /// Project root to build the image from (with --remote, without --image). The reference
+    /// Dockerfile the binary carries is used unless this directory has a `Dockerfile` of its own.
+    #[arg(long, value_name = "DIR", default_value = ".", conflicts_with = "image")]
+    pub path: PathBuf,
+    /// Skip the conformance gate: register the built image without running `ragbits-conform`.
+    #[arg(long, conflicts_with = "image")]
+    pub no_conform: bool,
 }
 
 impl AddArgs {
@@ -406,6 +412,7 @@ pub async fn submit(args: SubmitArgs) -> Result<()> {
 
     let cfg = config::load()?;
     let remote = args.remote.resolve(&cfg)?;
+    let name = args.add.name.clone();
     let mut spec = args.add.into_spec()?;
     if let Some(reference) = &args.image {
         // Over whatever --spec/--set said: the flag *is* the source.
@@ -414,7 +421,12 @@ pub async fn submit(args: SubmitArgs) -> Result<()> {
     let mut body = serde_json::to_value(spec)?;
     body["start"] = serde_json::Value::Bool(!args.no_start);
     if let Some(remote) = remote {
-        return submit_remote(remote, body).await;
+        let build = args.image.is_none().then_some(BuildArgs {
+            path: args.path,
+            name,
+            conform: !args.no_conform,
+        });
+        return submit_remote(remote, body, build).await;
     }
     if args.image.is_some() {
         bail!(
@@ -453,9 +465,47 @@ pub async fn submit(args: SubmitArgs) -> Result<()> {
     Ok(())
 }
 
-/// `ragbits submit --remote`: the same route through the edge, as JSON.
-async fn submit_remote(remote: Remote, body: serde_json::Value) -> Result<()> {
+/// What `submit_remote` builds when no `--image` was given.
+struct BuildArgs {
+    path: PathBuf,
+    name: String,
+    conform: bool,
+}
+
+/// `ragbits submit --remote`: against a remote launcher the project is an image (ADR 0046). Without
+/// `--image`, build it here from the embedded Dockerfile and wheelhouse, push it to the registry
+/// the launcher's provider names, and register the digest; with `--image`, register that
+/// reference and build nothing. Either way the registration is the same route through the edge.
+async fn submit_remote(
+    remote: Remote,
+    mut body: serde_json::Value,
+    build: Option<BuildArgs>,
+) -> Result<()> {
     let client = RemoteClient::open(remote)?;
+    if let Some(build) = build {
+        let info = client.get("/ragbits/api/provider").await?;
+        if !info.status.is_success() {
+            bail!("{}: {}: {}", client.remote.name, info.status, info.text());
+        }
+        let info = info.json()?;
+        let Some(registry) = info["registry"].as_str().filter(|r| !r.is_empty()) else {
+            bail!(
+                "{}'s provider ({}) names no registry to push to — `ragbits submit --remote` \
+                 builds and pushes an image, which needs one; pass --image to register an image \
+                 some other registry already holds",
+                client.remote.name,
+                info["provider"].as_str().unwrap_or("?")
+            );
+        };
+        let reference = agent_image::build_and_push(agent_image::BuildRequest {
+            project: &build.path,
+            registry,
+            name: &build.name,
+            conform: build.conform,
+        })
+        .await?;
+        body["config"]["source"] = serde_json::json!({ "kind": "image", "ref": reference });
+    }
     let answer = client.post_json("/ragbits/api/agents", &body).await?;
     if !answer.status.is_success() {
         bail!("submit to {}: {}: {}", client.remote.name, answer.status, answer.text());

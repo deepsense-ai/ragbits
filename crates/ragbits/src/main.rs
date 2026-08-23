@@ -4,6 +4,7 @@
 mod admin;
 mod admin_auth;
 mod admin_ui;
+mod agent_image;
 mod aggregate;
 mod analytics;
 mod analytics_layout;
