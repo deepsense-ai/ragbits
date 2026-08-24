@@ -196,6 +196,14 @@ class _Delivery:
         self.count = 0
 
 
+#: How long one extension's ``in_commit`` hook may hold the turn transaction before it is named in
+#: the log. Well under ``rb2.db.database.SLOW_WRITE_TXN_SECONDS``, on purpose: that watchdog fires
+#: on the whole transaction and can only say *something* held the process's one writer, which with
+#: several extensions installed is not an answer anyone can act on. This budget attributes the stall
+#: to an extension id. Diagnostic only — the hook is never interrupted, because it is inside the
+#: turn's transaction and killing it mid-write is not a repair.
+IN_COMMIT_BUDGET_S = 0.25
+
 MAX_TITLE_LENGTH = 80  # matches the auto-title cap in _persist_turn's title_hint[:80]
 
 _BLOB_ID_SHAPE = re.compile(r"[0-9a-f]{64}")  # a bare sha256 hexdigest (see blobs.make_ref)
@@ -1596,7 +1604,22 @@ def _persist_turn(
             # raises aborts the whole turn's persistence — the documented contract: only raise to
             # refuse the turn.
             for ext_id, hooks in turn_hooks:
+                hook_started = time.monotonic()
                 hooks.in_commit(ctx, txn.scoped(ext_id), turn_index)
+                held = time.monotonic() - hook_started
+                if held > IN_COMMIT_BUDGET_S:
+                    # The writer is exclusive and process-wide, so this hook delayed every other
+                    # conversation's persistence by `held`. Name it: the symptom (turns stalling
+                    # everywhere) surfaces nowhere near the extension that caused it.
+                    logger.warning(
+                        "extension %r held the turn transaction for %.2fs in in_commit "
+                        "(conversation=%s, budget=%.2fs) — every other write in the process waited "
+                        "on it; move the slow part to before_turn or after_commit",
+                        ext_id,
+                        held,
+                        ctx.conversation_id,
+                        IN_COMMIT_BUDGET_S,
+                    )
     except (ConversationErasedError, ConversationOwnershipError) as exc:
         logger.info("dropping the turn's persistence (conversation=%s): %s", ctx.conversation_id, exc)
         # Compensating cleanup in a second short write transaction: session rows and blobs were

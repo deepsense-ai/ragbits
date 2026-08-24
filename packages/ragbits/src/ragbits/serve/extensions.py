@@ -76,7 +76,9 @@ class TurnHooks:
       inside it — and, because the sync signature cannot stop it, never make a **blocking** call
       either (HTTP, subprocess, sleep): the hook runs inside redb's one exclusive writer, so
       anything slow here stalls every other conversation's persistence process-wide. Classify or
-      fetch in ``before_turn``/``after_commit`` and write the result here. Guarded by
+      fetch in ``before_turn``/``after_commit`` and write the result here. A hook that overruns
+      ``app.IN_COMMIT_BUDGET_S`` is logged *by extension id* — the hook is never interrupted, but
+      the stall stops being anonymous, which it is at the database layer. Guarded by
       ``tests/test_write_discipline.py``.
     - ``after_commit`` — awaited post-commit on the still-open stream for committed,
       non-cancelled, non-errored turns; ``emit(event)`` appends AG-UI events to the response.

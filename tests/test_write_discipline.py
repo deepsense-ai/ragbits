@@ -26,6 +26,7 @@ import json
 import logging
 
 import pytest
+import rb2.serve.app as serve_app
 import rb2.db.database as ragbits_db_database
 from ag_ui.core import (
     RunFinishedEvent,
@@ -256,15 +257,17 @@ async def test_a_blocking_extension_hook_trips_the_slow_writer_watchdog(db_conn,
     transaction, but not from making a *blocking* call — the easier mistake of the two, and the
     one nothing in the type system catches.
 
-    The slow-writer watchdog is the only net under it. Assert the net exists: a hook that holds
-    the writer past the threshold must produce the warning naming the path. The turn still
-    commits — a blocking hook is slow, not fatal, which is exactly why this needs a test rather
-    than trusting someone to notice.
+    Two nets, and this asserts both. The db-level watchdog says the process's one writer was held
+    too long, naming the file — true but not actionable, since it cannot see which of N installed
+    extensions did it. The serve-level budget names the extension id. The turn still commits — a
+    blocking hook is slow, not fatal, which is exactly why this needs a test rather than trusting
+    someone to notice.
     """
     monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
     monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
-    # Keep the suite fast: shrink the threshold instead of sleeping past the 1 s default.
+    # Keep the suite fast: shrink both thresholds instead of sleeping past their real defaults.
     monkeypatch.setattr(ragbits_db_database, "SLOW_WRITE_TXN_SECONDS", 0.05)
+    monkeypatch.setattr(serve_app, "IN_COMMIT_BUDGET_S", 0.05)
     hooks = BlockingHooks(seconds=0.2)
     app = build_fastapi_app(
         adapters={"observing": ObservingAdapter(WriterProbe())},
@@ -272,12 +275,19 @@ async def test_a_blocking_extension_hook_trips_the_slow_writer_watchdog(db_conn,
         extensions={"blocker": Extension(id="blocker", hooks=hooks)},
     )
 
-    with caplog.at_level(logging.WARNING, logger="rb2.db"):
+    with caplog.at_level(logging.WARNING):
         async with app.router.lifespan_context(app):
             await _run_turn(app, "conv-blocked", "observing")
 
     assert hooks.ran, "the in_commit hook never ran — the test proves nothing"
     assert len(_turn_rows(db_conn, tenant, "conv-blocked")) == 1  # slow, not fatal
-    warnings = [r.getMessage() for r in caplog.records if "write transaction held" in r.getMessage()]
-    assert warnings, "a blocking in_commit hook held the writer with no slow-writer warning logged"
-    assert "blocks every other write in the process" in warnings[0]
+    messages = [r.getMessage() for r in caplog.records]
+
+    held = [m for m in messages if "write transaction held" in m]
+    assert held, "a blocking in_commit hook held the writer with no slow-writer warning logged"
+    assert "blocks every other write in the process" in held[0]
+
+    attributed = [m for m in messages if "held the turn transaction" in m]
+    assert attributed, "the stall was logged without naming the extension that caused it"
+    assert "'blocker'" in attributed[0], attributed[0]
+    assert "in_commit" in attributed[0]
