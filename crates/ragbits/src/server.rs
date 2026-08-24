@@ -58,6 +58,25 @@ pub async fn up(mut config: Config) -> Result<()> {
     crate::config::validate_revisions(&config)?;
     crate::config::validate_env(&config)?;
 
+    // Claim the port before anything else happens.
+    //
+    // The autostart loop below starts one workload per project, and until `axum::serve` is running
+    // there is nothing to stop them: `provider.stop_all()` runs only on this function's exit paths.
+    // Binding after that loop turned an ordinary port clash — a second launcher, a container
+    // publishing the same port — into a leak of every autostart project, and since the operator's
+    // natural response is to retry, each attempt leaked another set.
+    //
+    // First, not merely before the loop: the port is the one precondition `up` cannot recover from,
+    // so a launcher that cannot have it should also not have written to the registry or allocated a
+    // revision port on its way to finding out. Connections arriving between this bind and `serve`
+    // queue in the accept backlog rather than being refused, which the daemon's health poll already
+    // tolerates — it retries on a timeout exactly as it retries on a refusal.
+    let bind = config.server.bind;
+    let server_port = config.server.port;
+    let listener = tokio::net::TcpListener::bind((bind, server_port)).await.with_context(|| {
+        format!("binding {bind}:{server_port} (is another {} running?)", brand::BRAND)
+    })?;
+
     // `config.toml` declares what should exist; the registry records what does. Declared projects
     // the registry does not know yet are registered here — which is both the chart's declarative
     // path and the migration for a deployment whose projects have only ever lived in the file.
@@ -108,8 +127,6 @@ pub async fn up(mut config: Config) -> Result<()> {
         auth.validate()?;
     }
     let client = proxy::http_client();
-    let server_port = config.server.port;
-    let bind = config.server.bind;
     let admin_auth = config.server.admin_auth.clone();
     let identity = Arc::new(crate::identity::LauncherIdentity::load_or_create(&registry)?);
     // The aggregate opens before any instance starts: an instance handed RAGBITS_AGGREGATE_URL
@@ -295,34 +312,34 @@ pub async fn up(mut config: Config) -> Result<()> {
         .route("/{agent}/{*rest}", any(proxy::proxy_to_agent))
         .with_state(state.clone());
 
-    let port = server_port;
-    let listener = tokio::net::TcpListener::bind((bind, port))
-        .await
-        .with_context(|| format!("binding {bind}:{port} (is another {} running?)", brand::BRAND))?;
     info!(
-        "{} serving on http://{bind}:{port} (execution provider: {})",
+        "{} serving on http://{bind}:{server_port} (execution provider: {})",
         brand::BRAND_DISPLAY,
         state.provider.name()
     );
 
-    axum::serve(listener, router.into_make_service_with_connect_info::<std::net::SocketAddr>())
-        .with_graceful_shutdown(async {
-            // SIGTERM alongside ctrl-c: `ragbits down` (and any service manager) stops the daemon
-            // with SIGTERM, and that path must run the same agent teardown — a launcher exit that
-            // leaks agent process groups violates the cancellation rule.
-            let mut term =
-                tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-                    .expect("installing a SIGTERM handler");
-            tokio::select! {
-                _ = tokio::signal::ctrl_c() => {}
-                _ = term.recv() => {}
-            }
-            info!("shutting down — stopping agents");
-        })
-        .await?;
+    let served =
+        axum::serve(listener, router.into_make_service_with_connect_info::<std::net::SocketAddr>())
+            .with_graceful_shutdown(async {
+                // SIGTERM alongside ctrl-c: `ragbits down` (and any service manager) stops the daemon
+                // with SIGTERM, and that path must run the same agent teardown — a launcher exit that
+                // leaks agent process groups violates the cancellation rule.
+                let mut term =
+                    tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+                        .expect("installing a SIGTERM handler");
+                tokio::select! {
+                    _ = tokio::signal::ctrl_c() => {}
+                    _ = term.recv() => {}
+                }
+                info!("shutting down — stopping agents");
+            })
+            .await;
     // After the listener winds down, tear every agent's process group down (cancellation rule:
-    // launcher exit never leaks agent processes).
+    // launcher exit never leaks agent processes) — on *every* exit path, not just the clean one.
+    // `serve` returning an error is still a launcher exit, and propagating it with `?` before this
+    // line would leak exactly what the graceful-shutdown path above exists to prevent.
     provider.stop_all().await;
+    served?;
     Ok(())
 }
 
@@ -413,5 +430,50 @@ async fn refresh_instances(state: AppState) {
         tokio::time::sleep(REFRESH_INTERVAL).await;
         let config = state.config.read().await.clone();
         state.instances.refresh_all(&state.provider, &config).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A port clash must leave nothing behind.
+    ///
+    /// A regression guard for an ordering bug rather than a behaviour: `up` used to start every
+    /// autostart project and *then* bind, so a second launcher — or a container publishing the same
+    /// port — exited having started workloads nothing would ever stop, and every retry leaked
+    /// another set. The assertion is about the side effect, not the error: the error was always
+    /// right, it was what had already happened by the time it surfaced that was wrong.
+    ///
+    /// The registry file is the observable: `Registry::open` creates it, and it sits behind the
+    /// bind now, so a clash must leave the home directory empty. Asserting only that the error says
+    /// "binding" would pass against the broken ordering too — that error was never the problem.
+    ///
+    /// `RAGBITS_HOME` is process-global, so this would race any other test reading it. None does.
+    #[tokio::test]
+    async fn a_port_clash_exits_before_touching_anything() {
+        let occupied = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = occupied.local_addr().unwrap().port();
+        let home =
+            std::env::temp_dir().join(format!("ragbits-bind-test-{}-{port}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        std::env::set_var(crate::brand::ENV_HOME, &home);
+
+        let mut config = Config::default();
+        config.server.bind = std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST);
+        config.server.port = port;
+
+        let err = up(config).await.expect_err("binding an occupied port must fail");
+        let registry = crate::registry::path().unwrap();
+        let created = registry.exists();
+        std::env::remove_var(crate::brand::ENV_HOME);
+        std::fs::remove_dir_all(&home).ok();
+
+        assert!(format!("{err:#}").contains("binding"), "unexpected error: {err:#}");
+        assert!(
+            !created,
+            "the registry was opened before the port was claimed: {}",
+            registry.display()
+        );
     }
 }
