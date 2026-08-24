@@ -24,6 +24,11 @@ from .types import DirectoryUser, Session, SessionStore, User
 
 _STATE_TTL_MINUTES = 10
 
+#: Ceiling on one unfiltered directory listing. Deliberately far above any directory an operator
+#: would page through by eye — it is a backstop against an unbounded read, not a page size, and the
+#: route says when it bites (@nb/task/0102).
+DIRECTORY_LIMIT = 5_000
+
 
 class AuthSessionStore(SessionStore):
     def __init__(self, db: Database) -> None:
@@ -96,14 +101,29 @@ class AuthSessionStore(SessionStore):
             return ([], False)
         return (list(row.get("roles", [])), bool(row.get("disabled")))
 
-    async def list_users(self) -> list[dict]:
-        """Project-local user directory for the launcher's admin console."""
-        return await self.db.aread(
-            lambda view: [
-                {"user_id": key[0], **row, "roles": row.get("roles", []), "disabled": bool(row.get("disabled"))}
-                for key, row in view.prefix(USERS)
-            ]
-        )
+    async def list_users(self, *, limit: int = DIRECTORY_LIMIT) -> tuple[list[dict], bool]:
+        """Project-local user directory for the launcher's admin console, and whether it was capped.
+
+        Bounded because this is an unfiltered table read with no pagination behind it: every row is
+        decoded, buffered, serialized, relayed by the launcher and parsed by a browser. A directory
+        large enough to matter would do all of that on one request.
+
+        The cap is reported rather than hidden. A prefix presented as the whole directory is the
+        failure that matters here — an operator scanning for a user who is past the cap concludes
+        they are not in the project. See @nb/task/0102 for real pagination.
+        """
+
+        def read(view: ReadView) -> tuple[list[dict], bool]:
+            rows: list[dict] = []
+            for key, row in view.prefix(USERS):
+                if len(rows) >= limit:
+                    return (rows, True)
+                rows.append(
+                    {"user_id": key[0], **row, "roles": row.get("roles", []), "disabled": bool(row.get("disabled"))}
+                )
+            return (rows, False)
+
+        return await self.db.aread(read)
 
     async def update_user_access(self, user_id: str, *, roles: list[str], disabled: bool) -> dict | None:
         return await self.db.awrite(

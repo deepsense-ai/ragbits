@@ -37,6 +37,11 @@ from .types import User
 
 logger = logging.getLogger(__name__)
 
+#: Set when ``GET /admin/users`` returned the front of the directory rather than all of it. Absent
+#: means the listing is complete — a caller that ignores the header is wrong only when it is capped.
+DIRECTORY_TRUNCATED_HEADER = "x-ragbits-directory-truncated"
+
+
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 SESSION_COOKIE = "session_id"
@@ -108,9 +113,19 @@ def _require_launcher(request: Request) -> None:
 
 
 @router.get("/admin/users", response_model=list[AdminUserResponse])
-async def list_admin_users(request: Request) -> list[dict]:
+async def list_admin_users(request: Request, response: Response) -> list[dict]:
+    """The project's user directory.
+
+    Truncation rides in a header rather than wrapping the body, because the array *is* the wire
+    contract here: the console reads it as one, and ``ragbits-conform`` probes this route as the
+    launcher-only surface every compliant image serves. A cap is not worth a breaking shape change,
+    and a header still lets a caller tell a whole directory from the front of one.
+    """
     _require_launcher(request)
-    return await AuthSessionStore(request.app.state.db).list_users()
+    users, truncated = await AuthSessionStore(request.app.state.db).list_users()
+    if truncated:
+        response.headers[DIRECTORY_TRUNCATED_HEADER] = "true"
+    return users
 
 
 @router.patch("/admin/users/{user_id}", response_model=AdminUserResponse)

@@ -141,7 +141,8 @@ async def test_upsert_email_change_moves_index_entry(db, store):
 async def test_project_admin_can_list_and_change_user_access(store):
     await store.upsert_user(user_id="u1", email="a@example.com", name="A", email_verified=True)
 
-    users = await store.list_users()
+    users, truncated = await store.list_users()
+    assert truncated is False
     assert users[0]["roles"] == []
     assert users[0]["disabled"] is False
 
@@ -150,6 +151,21 @@ async def test_project_admin_can_list_and_change_user_access(store):
     assert updated["roles"] == ["admin", "reviewer"]
     assert await store.get_user_access("u1") == (["admin", "reviewer"], True)
     assert await store.update_user_access("missing", roles=[], disabled=False) is None
+
+
+async def test_a_capped_directory_listing_says_that_it_is_capped(store):
+    """A prefix presented as the whole directory is the failure that matters: an operator scanning
+    for a user past the cap concludes they are not in the project."""
+    for index in range(5):
+        await store.upsert_user(user_id=f"cap-u{index}", email=f"cap{index}@example.com", name=str(index))
+
+    users, truncated = await store.list_users(limit=3)
+    assert len(users) == 3
+    assert truncated is True
+
+    users, truncated = await store.list_users(limit=500)
+    assert len(users) >= 5
+    assert truncated is False
 
 
 async def test_get_users_by_ids(store):
