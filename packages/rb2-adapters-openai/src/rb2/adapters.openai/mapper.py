@@ -48,7 +48,7 @@ from agents.stream_events import (
     RawResponsesStreamEvent,
     RunItemStreamEvent,
 )
-from rb2.serve.events import flatten_tool_result, new_id
+from rb2.core.events import flatten_tool_result, new_id
 
 
 class OpenAIAguiMapper:

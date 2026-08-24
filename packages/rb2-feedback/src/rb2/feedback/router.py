@@ -5,9 +5,9 @@ embedded :class:`rb2.db.Database` (``app.state.db``)."""
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from rb2.core.principal import Principal
 from rb2.auth.config import auth_disabled
 from rb2.auth.dependency import get_principal
-from rb2.auth.types import Principal
 
 from . import FeedbackRequest, notify_sinks
 from .store import FeedbackStore

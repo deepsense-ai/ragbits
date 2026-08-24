@@ -23,7 +23,7 @@ from pydantic_ai.messages import (
     UserPromptPart,
 )
 from pydantic_ai.models.function import FunctionModel
-from rb2.serve.agents.base import ContextWindowExceededError, TurnContext
+from rb2.core.adapter import ContextWindowExceededError, TurnContext
 from rb2.adapters.openai.compaction import compact_input_items
 from rb2.adapters.openai.compaction import is_context_limit_error as openai_is_context_limit
 from rb2.history.memory_journal import journal_delta

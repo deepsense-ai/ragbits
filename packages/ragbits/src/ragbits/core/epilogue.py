@@ -15,7 +15,7 @@ the "follow-up" delay) — so the epilogue is opt-in; an app that registers none
 unchanged (annotation, if any, runs off-path in the background as before).
 
 Epilogue events are adapter-independent: the server injects them onto the SSE queue *after* the
-adapter's reply stream ends (``_produce_turn`` in ``serve/app.py``), so they reach the client on
+adapter's reply stream ends (``AgentRuntime._produce_turn`` in ``rb2/core/runtime.py``), so they reach the client on
 every adapter (Claude, OpenAI, Pydantic). This is not the @nb/adr/0009 case — that limitation is
 about events a served *function* yields inside its own stream (routed through the adapter's
 ``transform_stream``, forwarded only by the Pydantic pass-through), not these post-stream events.

@@ -5,7 +5,7 @@ This is the primary way to build a ragbits server. The app owns its own agent re
 process-global state) and the UI configuration that the frontend reads from ``GET /api/config``:
 the welcome header, the conversation starters, and which themes the theme switcher offers.
 (Which frontend plugins are enabled is not configured here — it is derived from the installed
-extensions that ship UI; see ``rb2.serve.extensions``.)
+extensions that ship UI; see ``rb2.core.extension``.)
 
     import rb2
 
@@ -30,9 +30,9 @@ from typing import Any
 
 from rb2.auth import AuthConfig
 
-from .epilogue import DEFAULT_EPILOGUE_BUDGET_S, EpilogueProducer
-from .extensions import Extension, discover_extensions, normalize_extensions
-from .registration import AgentFunction, AgentRegistration, build_adapters_for
+from rb2.core.epilogue import DEFAULT_EPILOGUE_BUDGET_S, EpilogueProducer
+from rb2.core.extension import Extension, discover_extensions, normalize_extensions
+from rb2.core.registration import AgentFunction, AgentRegistration, build_adapters_for
 
 
 @dataclass
@@ -85,7 +85,7 @@ class RagbitsApp:
     def use_router(self, router: Any, *, prefix: str = "") -> RagbitsApp:
         """Serve an application's own ``APIRouter`` alongside ragbits's endpoints.
 
-        The counterpart to ``Extension.routers`` (``rb2.serve.extensions``), for the other owner:
+        The counterpart to ``Extension.routers`` (``rb2.core.extension``), for the other owner:
         an *extension* is installed and discovered, this is the application's own surface, declared
         by the application. A served app is usually more than a chat — a real ragbits v1 deployment
         carries saved questions, scheduled tasks and a tools catalog next to it — and without this
@@ -205,7 +205,7 @@ class RagbitsApp:
         classify_inline: bool = False,
         budget_s: float = DEFAULT_EPILOGUE_BUDGET_S,
     ) -> RagbitsApp:
-        """Post-turn follow-up event producers (see ``serve.epilogue``).
+        """Post-turn follow-up event producers (see ``rb2.core.epilogue``).
 
         Once a turn commits, each producer is awaited with the finished turn's ``Epilogue`` and the
         AG-UI events it returns are appended to the same response stream, after the reply (e.g.
@@ -237,7 +237,7 @@ class RagbitsApp:
 
         Zero-config features turn on simply by being installed (``rb2.extensions`` entry-point
         discovery at :meth:`fastapi` build time) — this is for the parameterized ones: a feature
-        package exports a config helper returning an :class:`~rb2.serve.extensions.Extension`,
+        package exports a config helper returning an :class:`~rb2.core.extension.Extension`,
         which the app hands over generically::
 
             from rb2.feedback import feedback
@@ -287,7 +287,7 @@ class RagbitsApp:
             # No explicit set_frontend: mount a UI the environment hands down (the launcher sets
             # RAGBITS_FRONTEND_DIST when it starts an agent), so a scaffolded agent chats out of
             # the box instead of 404ing at `/`.
-            from .config import default_frontend_dir
+            from rb2.core.config import default_frontend_dir
 
             if (env_frontend := default_frontend_dir()) is not None:
                 overrides.setdefault("frontend_dir", env_frontend)
@@ -307,7 +307,7 @@ class RagbitsApp:
         host/port when ``uds`` is passed or the launcher hands one down via ``AGUI_UDS``."""
         import uvicorn
 
-        from .config import serve_bind_kwargs
+        from rb2.core.config import serve_bind_kwargs
 
         uvicorn.run(self.fastapi(), **serve_bind_kwargs(host, port, uds))
 

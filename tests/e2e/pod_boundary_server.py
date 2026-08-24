@@ -20,8 +20,8 @@ from pathlib import Path
 
 import uvicorn
 from ag_ui.core import RunStartedEvent, TextMessageContentEvent, TextMessageStartEvent
+from rb2.core.config import serve_bind_kwargs
 from rb2.serve.app import build_fastapi_app
-from rb2.serve.config import serve_bind_kwargs
 
 STATE = Path(os.environ["RAGBITS_STATE_DIR"])
 TICK_INTERVAL_S = 0.05

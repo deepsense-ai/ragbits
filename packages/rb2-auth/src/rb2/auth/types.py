@@ -4,18 +4,21 @@
 exploration branch's ``packages/auth`` (framework-agnostic, no FastAPI imports). Two deltas from that
 source: ``SessionStore.upsert_user`` gains ``user_id``/``picture``/``hd``/``provider`` params (durable
 profile data that used to live only in the ephemeral session blob — see ``session_store.py``), and
-``Principal`` is new — the resolved-identity shape ``get_principal`` returns.
+``Principal`` — the resolved-identity shape ``get_principal`` returns — is core's
+(``rb2.core.principal``, @nb/adr/0039): the web channel *produces* one, it does not define it.
 """
 
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from dataclasses import field as dc_field
 from datetime import datetime
 from typing import Any
 
 from pydantic import BaseModel, Field
+
+# Re-exported: the web channel produces a Principal, core defines it (@nb/adr/0039).
+from rb2.core.principal import Principal  # noqa: F401
 
 
 class User(BaseModel):
@@ -79,26 +82,6 @@ class SessionStore(ABC):
 
     @abstractmethod
     async def cleanup_expired(self) -> None: ...
-
-
-@dataclass
-class Principal:
-    """Who a request is for, resolved by ``get_principal`` (session cookie or embed bearer token).
-
-    ``tenant_key`` is the calling app's ``tenant_id`` for this request — see ``backends.py``'s
-    tenant-key derivation for how it's computed once, at sign-in/mint time.
-
-    ``email_verified`` says whether the identity provider vouched for ``email`` (the same signal
-    ``derive_tenant_key`` gates on). Sharing only lets a *verified* email widen access — an
-    email-bound invite requires it at redemption — so an unverified or embed-token principal
-    (no verified email) cannot claim an invite bound to someone else's address.
-    """
-
-    user_id: str
-    tenant_key: str
-    email: str | None = None
-    email_verified: bool = False
-    groups: list[str] = dc_field(default_factory=list)
 
 
 @dataclass(frozen=True)

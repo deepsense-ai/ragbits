@@ -15,7 +15,7 @@ from ag_ui.core import EventType, RunAgentInput
 from ag_ui.core.types import UserMessage as AguiUserMessage
 from ragbits.agents.exceptions import AgentMaxTokensExceededError
 from ragbits.core.llms.base import Usage, UsageItem
-from rb2.serve.agents.base import ContextWindowExceededError, TurnContext
+from rb2.core.adapter import ContextWindowExceededError, TurnContext
 from rb2.adapters.ragbits import RagbitsAgentAdapter, RagbitsFunctionAdapter
 from rb2.adapters.ragbits.compaction import (
     _SUMMARY_HEADER,

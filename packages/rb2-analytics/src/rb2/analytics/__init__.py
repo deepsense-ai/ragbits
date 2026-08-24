@@ -24,7 +24,7 @@ Access is launcher-only and intentionally covers every tenant in one project dat
 
 from __future__ import annotations
 
-from rb2.serve.extensions import Extension
+from rb2.core.extension import Extension
 
 from .access import launcher_supervised
 from .conversations import ConversationFact, conversation_fact, label_column

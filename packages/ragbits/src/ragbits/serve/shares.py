@@ -30,12 +30,12 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
-from rb2.auth import Principal
 from rb2.auth.config import auth_disabled
 from rb2.auth.dependency import get_principal
 from rb2.auth.session_store import AuthSessionStore
 
-from .store import AguiStore, ConversationShareStore, Permission, owned_by, parse_permission
+from rb2.core.principal import Principal
+from rb2.core.store import AguiStore, ConversationShareStore, Permission, owned_by, parse_permission
 
 # A deliberately liberal sanity check — a local part, an ``@``, and a dotted domain, none containing
 # whitespace or ``@``. Not RFC-5322 (that needs a real validator and a dependency); just enough to

@@ -41,7 +41,7 @@ from .base import Connectable, ConnectionCatalog, ConnectionSpec
 from .store import ConnectionGrantStore
 
 if TYPE_CHECKING:
-    from rb2.serve.registration import UserContext
+    from rb2.core.registration import UserContext
 
 logger = logging.getLogger(__name__)
 

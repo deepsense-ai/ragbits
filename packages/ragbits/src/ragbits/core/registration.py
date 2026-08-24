@@ -36,7 +36,7 @@ from typing import Any
 
 from ag_ui.core import RunAgentInput
 
-from .agents.base import AgentAdapter, TurnContext
+from .adapter import AgentAdapter, TurnContext
 
 AgentFunction = Callable[..., AsyncIterator[Any]]
 

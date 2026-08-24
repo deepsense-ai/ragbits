@@ -9,8 +9,8 @@ one entry point in the ``rb2.extensions`` group::
 The value is a **zero-argument factory** returning an :class:`Extension`. Installing the
 distribution is what turns the feature on: ``build_fastapi_app`` discovers every declared
 extension at build time and wires its parts in. Everything an extension contributes is
-declarative — routers, a storage :class:`rb2.db.Schema`, config — except :class:`TurnHooks`,
-the one deep seam into the turn lifecycle.
+declarative — routers, a storage :class:`rb2.db.Schema`, config, a :class:`~rb2.core.channel.Channel`
+— except :class:`~rb2.core.hooks.TurnHooks`, the one deep seam into the turn lifecycle.
 
 Storage: the extension id doubles as its **database module id**. An extension's tables live
 under ``"<id>/<table>"`` in the server's one embedded database; it writes only its own
@@ -33,17 +33,18 @@ import importlib.metadata
 import json
 import logging
 import re
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
-from contextlib import AbstractContextManager, asynccontextmanager, nullcontext
+from collections.abc import AsyncIterator, Callable, Mapping
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from .channel import Channel
+from .hooks import TurnHooks
+
 if TYPE_CHECKING:
     from fastapi import APIRouter, FastAPI
-    from rb2.db import Database, Schema, WriteView
-
-    from .agents.base import TurnContext
+    from rb2.db import Schema, WriteView
 
 logger = logging.getLogger("serve")
 
@@ -56,62 +57,6 @@ EXTENSION_ID_RE = re.compile(r"[a-z][a-z0-9_]*\Z")
 
 #: Manifest a ``ragbits-ui build`` bakes into the frontend dist: which extension UIs it compiled in.
 UI_MANIFEST_NAME = "ragbits-ui.json"
-
-
-class TurnHooks:
-    """Hooks into the turn lifecycle. Subclass and override what the extension needs; every
-    default is a no-op, so an extension pays only for the phases it uses.
-
-    Contract per phase (the guarantees each override may rely on):
-
-    - ``before_turn`` — awaited on the stream path after the run is authorized, before the agent
-      streams. Receives the app's :class:`rb2.db.Database` for its own short reads/writes. May
-      stash per-turn state on ``ctx.extras[<extension id>]``. A raised exception is logged and
-      swallowed: pre-turn enrichment must never fail the turn.
-    - ``in_commit`` — called synchronously INSIDE the turn's persist transaction (a worker
-      thread), after the core rows are written, before commit. Receives the open
-      :class:`rb2.db.WriteView`, re-scoped to this extension's module id — it reads anything
-      and writes only its own tables. Same atomicity as the turn: raising aborts the whole
-      turn's persistence — only raise to refuse the turn. NEVER stash the view or await while
-      inside it — and, because the sync signature cannot stop it, never make a **blocking** call
-      either (HTTP, subprocess, sleep): the hook runs inside redb's one exclusive writer, so
-      anything slow here stalls every other conversation's persistence process-wide. Classify or
-      fetch in ``before_turn``/``after_commit`` and write the result here. A hook that overruns
-      ``app.IN_COMMIT_BUDGET_S`` is logged *by extension id* — the hook is never interrupted, but
-      the stall stops being anonymous, which it is at the database layer. Guarded by
-      ``tests/test_write_discipline.py``.
-    - ``after_commit`` — awaited post-commit on the still-open stream for committed,
-      non-cancelled, non-errored turns; ``emit(event)`` appends AG-UI events to the response.
-      Runs under the app's epilogue budget; best-effort (exceptions logged and swallowed).
-    - ``augment_conversation_list`` / ``augment_conversation`` — awaited on the conversation read
-      paths with the :class:`rb2.db.Database`; both return the (possibly modified) payload.
-    """
-
-    def turn_scope(self, ctx: TurnContext) -> AbstractContextManager[None]:
-        """A context manager entered around the adapter stream (observability spans etc.).
-        Entered in extension-id order, exited in reverse; ``ctx`` outputs (usage, model) are
-        filled by exit time. Stash per-turn handles on ``ctx.extras[<extension id>]``."""
-        return nullcontext()
-
-    def on_turn_error(self, ctx: TurnContext, exc: BaseException) -> None:
-        """Called when the agent run raises (before the RUN_ERROR event is emitted).
-        Best-effort: exceptions are logged and swallowed."""
-        return None
-
-    async def before_turn(self, ctx: TurnContext, db: Database) -> None:
-        return None
-
-    def in_commit(self, ctx: TurnContext, txn: WriteView, turn_index: int) -> None:
-        return None
-
-    async def after_commit(self, ctx: TurnContext, turn_index: int, emit: Callable[[Any], Awaitable[None]]) -> None:
-        return None
-
-    async def augment_conversation_list(self, principal: Any, db: Database, payload: dict) -> dict:
-        return payload
-
-    async def augment_conversation(self, principal: Any, db: Database, payload: dict) -> dict:
-        return payload
 
 
 @dataclass
@@ -147,6 +92,10 @@ class Extension:
     configure: Callable[[Any], None] | None = None
     #: Optional lifespan context entered inside the FastAPI lifespan (cleanup loops etc.).
     lifespan: Callable[[FastAPI], Any] | None = None
+    #: The surface this extension lets users talk through (@nb/adr/0039) — at most one per
+    #: extension, identified by the extension's own id. ``None`` for a feature that is not a
+    #: channel (most of them).
+    channel: Channel | None = None
 
 
 def normalize_extensions(extensions: Mapping[str, Extension]) -> dict[str, Extension]:

@@ -38,7 +38,7 @@ from rb2.history.blobs import BLOB_SCHEME, BlobStore
 from .events import artifact_event, new_id
 
 if TYPE_CHECKING:
-    from .agents.base import TurnContext
+    from .adapter import TurnContext
 
 logger = logging.getLogger("serve")
 

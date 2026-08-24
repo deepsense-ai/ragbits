@@ -9,8 +9,8 @@ alone.
 from __future__ import annotations
 
 import pytest
+from rb2.core.store import AguiStore
 from rb2.history.retention import erase_conversation
-from rb2.serve.store import AguiStore
 from rb2.settings.store import SettingsStore, load_values
 
 

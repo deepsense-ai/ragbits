@@ -11,8 +11,8 @@ from __future__ import annotations
 
 from datetime import timedelta
 
+from rb2.core.store import owned_by
 from rb2.history.tables import CONVERSATIONS, now_utc, to_us
-from rb2.serve.store import owned_by
 from rb2.db import Database, KeyColumn, ModuleHandle, Schema, WriteView, pack_key, prefix_range
 
 BUGREPORTS_MODULE = ModuleHandle("bugreports")

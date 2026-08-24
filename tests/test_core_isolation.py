@@ -50,7 +50,7 @@ def test_core_imports_without_sdks_or_adapters():
         import rb2.serve
         import rb2.history
         import rb2.history.stores  # pure-Postgres codecs, no SDK
-        from rb2.serve.registration import adapter_module
+        from rb2.core.registration import adapter_module
 
         # resolving a framework whose adapter can't import fails as ImportError, not a crash;
         # a framework with no entry point at all must fail with the actionable install hint
@@ -86,7 +86,7 @@ def test_ragbits_adapter_boot_does_not_import_ragbits():
     script = textwrap.dedent(
         """
         import sys
-        from rb2.serve.extensions import discover_extensions
+        from rb2.core.extension import discover_extensions
 
         extensions = discover_extensions()
         assert "ragbits_chat" in extensions, "the ragbits adapter's extension is not installed"

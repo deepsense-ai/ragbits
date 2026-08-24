@@ -297,7 +297,7 @@ def test_context_limit_failure_reports_readably_and_persists_compacted_memory(db
     rejection, the client gets a user-facing RUN_ERROR with code=context_limit — and the
     compacted memory the adapter left in ctx.new_memory is persisted despite the error turn,
     so the user's next message runs against the shortened history."""
-    from rb2.serve.agents.base import ContextWindowExceededError
+    from rb2.core.adapter import ContextWindowExceededError
 
     class GivesUpAdapter(StubAdapter):
         sdk = "limited"
@@ -881,7 +881,7 @@ async def test_cancelled_turn_persists_only_delivered_frames(db_conn, tenant, mo
     backlog the client never saw (the event log's 'what the user saw' invariant)."""
     monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
     monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
-    monkeypatch.setattr("rb2.serve.app._STREAM_QUEUE_MAXSIZE", 4)  # tiny queue => backlog on disconnect
+    monkeypatch.setattr("rb2.core.runtime._STREAM_QUEUE_MAXSIZE", 4)  # tiny queue => backlog on disconnect
     adapter = BurstAdapter(burst=20)
     app = build_fastapi_app(adapters={"burst": adapter}, db=db_conn)
 
@@ -908,7 +908,7 @@ async def test_disconnect_during_persist_still_records_the_turn(db_conn, tenant,
     monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
     monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
 
-    import rb2.serve.app as app_module
+    import rb2.core.runtime as app_module
 
     original_persist = app_module._persist_turn
 
@@ -941,8 +941,8 @@ async def test_disconnect_during_persist_still_records_the_turn(db_conn, tenant,
 
 
 def test_blob_download_forces_attachment(client, db_conn, tenant):
+    from rb2.core.store import AguiStore
     from rb2.history.blobs import RedbBlobStore
-    from rb2.serve.store import AguiStore
 
     # A blob is only downloadable through a conversation that references it (@nb/task/0034) — link
     # it to the dev principal's own conversation before downloading.
@@ -1133,8 +1133,8 @@ def test_agui_continuation_is_scoped_to_the_callers_user(client, db_conn, monkey
 def test_blob_download_is_scoped_to_the_callers_user(client, db_conn, monkeypatch, tenant):
     """A blob is downloadable only through a conversation the caller owns — via the
     conversation_blobs link written when the server stored the bytes."""
+    from rb2.core.store import AguiStore
     from rb2.history.blobs import RedbBlobStore
-    from rb2.serve.store import AguiStore
 
     monkeypatch.setenv("RAGBITS_USER_ID", "alice")
     client.post("/agui", json=_run_payload("conv-mine", "hello"))
@@ -1154,8 +1154,8 @@ def test_blob_download_allows_every_owner_of_deduplicated_bytes(client, db_conn,
     users' conversations — every conversation the server stored the bytes for gets a link, so
     every legitimate uploader can download it, not just the first (this is why ownership lives
     in per-conversation link rows, not a single denormalized owner column on `blobs`)."""
+    from rb2.core.store import AguiStore
     from rb2.history.blobs import RedbBlobStore
-    from rb2.serve.store import AguiStore
 
     data = b"the same bytes, uploaded twice"
     ref_a = RedbBlobStore(db_conn).put(data, "image/png", tenant_id=tenant)
@@ -1225,7 +1225,7 @@ def test_null_owner_conversation_visible_only_while_auth_is_disabled(client, db_
     user_id = None. It stays visible under the dev escape hatch (auth is currently disabled
     too), but real per-user isolation only means something once real auth is in play — the
     scope here is the two owner-check call sites the dev escape hatch actually exercises."""
-    from rb2.serve.store import AguiStore
+    from rb2.core.store import AguiStore
 
     store = AguiStore(db_conn, sdk="stub")
     with store.turn(tenant, "conv-orphan"):  # no user_id -> ownerless row
@@ -1245,7 +1245,7 @@ def test_db_failure_at_turn_start_streams_run_error(db_conn, tenant, monkeypatch
     producer used to die before queueing its sentinel)."""
     monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
     monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
-    from rb2.serve.store import AguiStore
+    from rb2.core.store import AguiStore
 
     fail = {"on": False}
     original = AguiStore.aget_conversation
@@ -1416,7 +1416,7 @@ async def test_disconnect_during_adapter_teardown_still_records_the_turn(db_conn
 
 
 def test_malformed_env_limits_warn_and_fall_back(monkeypatch, caplog):
-    from rb2.serve.config import DEFAULT_MAX_REQUEST_BYTES, max_request_bytes
+    from rb2.bugreports import DEFAULT_BUG_REPORTS_PER_HOUR, bug_reports_per_hour
     from rb2.core.config import DEFAULT_MAX_REQUEST_BYTES, max_request_bytes
 
     monkeypatch.setenv("RAGBITS_BUG_REPORTS_PER_HOUR", "off")
@@ -1535,7 +1535,8 @@ class YieldsErrorThenRaisesAdapter(StubAdapter):
 def test_a_raise_after_a_yielded_run_error_is_one_failure_not_two(db_conn, tenant, monkeypatch):
     """The yielded RUN_ERROR already classified the turn and fired the error hooks; the raise that
     follows must not fire them again, overwrite the classification, or emit a second error event."""
-    from rb2.serve.extensions import Extension, TurnHooks
+    from rb2.core.extension import Extension
+    from rb2.core.hooks import TurnHooks
 
     class CountingHooks(TurnHooks):
         def __init__(self) -> None:

@@ -16,7 +16,7 @@ Two shapes are supported, mirroring the Pydantic adapter:
 
 - ``OpenAIAgentAdapter`` — bring your own ``agents.Agent`` object (or none for the demo agent); the
   adapter drives ``Runner.run_streamed`` itself.
-- ``OpenAIFunctionAdapter`` — bring a function (registered via ``rb2.serve.init_agent``) that
+- ``OpenAIFunctionAdapter`` — bring a function (registered via ``rb2.init_agent``) that
   runs the agent itself and yields the *native* ``stream_events()`` objects, terminated by yielding
   the ``RunResultStreaming`` handle so this adapter can harvest memory/usage from it.
 
@@ -35,30 +35,30 @@ from typing import Any
 
 from ag_ui.core import BaseEvent, RunAgentInput, RunFinishedEvent, RunStartedEvent
 from agents import Agent, Runner, RunResultStreaming
-from rb2.history.memory_journal import journal_delta
-
-# Shared with the history runner on purpose: agent shape and per-(turn, model) usage normalisation
-# (OpenAI's cache-token billing semantics) must not fork.
-from rb2.history.runners._common import sdk_version
-from rb2.serve.agents.base import ContextWindowExceededError, TurnContext
-from rb2.serve.artifacts import (
+from rb2.core.adapter import ContextWindowExceededError, TurnContext
+from rb2.core.artifacts import (
     ArtifactSink,
     attachment_parts,
     drain_artifacts,
     reset_artifact_sink,
     set_artifact_sink,
 )
-from rb2.serve.events import (
+from rb2.core.events import (
     last_user_message,
     usage_by_model_from_calls,
     usage_event,
 )
-from rb2.serve.registration import (
+from rb2.core.registration import (
     AgentFunction,
     AgentRegistration,
     settings_for,
     user_context_from,
 )
+from rb2.history.memory_journal import journal_delta
+
+# Shared with the history runner on purpose: agent shape and per-(turn, model) usage normalisation
+# (OpenAI's cache-token billing semantics) must not fork.
+from rb2.history.runners._common import sdk_version
 
 from .compaction import compact_input_items, is_context_limit_error
 from .mapper import OpenAIAguiMapper
@@ -256,7 +256,7 @@ class OpenAIAgentAdapter:
 
 @dataclass
 class OpenAIFunctionAdapter:
-    """Serves a function registered with ``rb2.serve.init_agent`` (framework="openai_agents").
+    """Serves a function registered with ``rb2.init_agent`` (framework="openai_agents").
 
     The function receives the five-argument contract documented on ``init_agent`` — with
     ``agent_history`` already decoded to the SDK's native input-item list — runs its agent however it
@@ -350,7 +350,7 @@ class OpenAIFunctionAdapter:
 
 
 def build_adapter(registration: AgentRegistration) -> OpenAIFunctionAdapter:
-    """The hook ``rb2.serve.registration`` resolves for ``framework="openai_agents"``."""
+    """The hook ``rb2.core.registration`` resolves for ``framework="openai_agents"``."""
     return OpenAIFunctionAdapter(fn=registration.fn, sdk=registration.name)
 
 

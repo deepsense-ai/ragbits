@@ -28,6 +28,8 @@ from ag_ui.core import (
     TextMessageStartEvent,
 )
 from fastapi.testclient import TestClient
+from rb2.core.principal import Principal
+from rb2.core.store import AguiStore, ConversationShareStore, Permission
 from rb2.history import aggregate
 from rb2.history.blobs import RedbBlobStore, record_blob_refs
 from rb2.history.tables import (
@@ -43,8 +45,6 @@ from rb2.history.tables import (
     now_utc,
 )
 from rb2.serve.app import build_fastapi_app
-from rb2.serve.store import AguiStore, ConversationShareStore, Permission
-from rb2.auth import Principal
 from rb2.auth.dependency import get_principal
 from rb2.connections import connections
 from rb2.auth.session_store import AuthSessionStore
@@ -520,7 +520,7 @@ def test_only_one_turn_at_a_time_may_run_in_a_conversation(tenant):
     non-blocking, so the second caller is refused rather than queued behind an arbitrarily long run.
     (Replaces the Postgres advisory lock: one process owns the database file, so an in-process set
     is the whole mechanism — released explicitly by the producer's ``finally``, never stranded.)"""
-    from rb2.serve.app import _ActiveTurns
+    from rb2.core.runtime import _ActiveTurns
 
     turns = _ActiveTurns()
     assert turns.try_acquire(tenant, "c1") is True
@@ -1066,9 +1066,9 @@ def test_a_grant_revoked_during_the_run_stops_the_turn_landing(share_client, db_
     longer even see. `_persist_turn` re-asks `effective_permission` inside `store.turn()` and drops
     the turn instead."""
     from ag_ui.core import RunAgentInput
-    from rb2.serve.agents.base import TurnContext
-    from rb2.serve.app import _persist_turn
-    from rb2.auth import Principal
+    from rb2.core.adapter import TurnContext
+    from rb2.core.principal import Principal
+    from rb2.core.runtime import _persist_turn
 
     share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
     _grant(db_conn, tenant, permission=Permission.WRITE)

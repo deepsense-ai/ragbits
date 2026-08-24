@@ -13,7 +13,7 @@ import json
 
 import pytest
 from ag_ui.core import RunAgentInput
-from rb2.serve.agents.base import TurnContext
+from rb2.adapters.ragbits import RagbitsAgentAdapter
 from rb2.adapters.ragbits.uploads import attachments_message, content_parts, context_attachments, upload_files
 from rb2.adapters.ragbits.uploads import attachments_message, content_parts, upload_files
 
@@ -327,7 +327,7 @@ def test_a_fresh_turn_still_reads_only_the_tail():
 
 # --- resume-path caps -------------------------------------------------------------------------
 #
-# The request path's backstop (`rb2.serve.artifacts.reject_attachments`) judges the trailing
+# The request path's backstop (`rb2.core.artifacts.reject_attachments`) judges the trailing
 # message of a fresh turn; a resume run's attachments come out of client-replayed history, which
 # that gate never sees. The backward walk re-judges them before anything is inlined into the model
 # request or the memory journal — otherwise a fabricated resume was the one path around every
@@ -352,7 +352,7 @@ def _resume_with_parts(parts: list[dict]) -> RunAgentInput:
 
 
 def test_a_resumed_attachment_over_the_size_cap_is_dropped_not_inlined(caplog):
-    from rb2.serve.artifacts import MAX_ATTACHMENT_BYTES
+    from rb2.core.artifacts import MAX_ATTACHMENT_BYTES
 
     oversized = "A" * (((MAX_ATTACHMENT_BYTES + 1024) * 4) // 3 + 4)
     run_input = _resume_with_parts(
@@ -377,7 +377,7 @@ def test_a_resumed_inline_url_source_is_dropped(caplog):
 
 
 def test_too_many_resumed_attachments_are_dropped(caplog):
-    from rb2.serve.artifacts import MAX_ATTACHMENT_COUNT
+    from rb2.core.artifacts import MAX_ATTACHMENT_COUNT
 
     run_input = _resume_with_parts(
         [{"type": "image", "source": _data("image/png")} for _ in range(MAX_ATTACHMENT_COUNT + 1)]

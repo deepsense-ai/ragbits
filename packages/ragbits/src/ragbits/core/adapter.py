@@ -20,7 +20,8 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from ag_ui.core import BaseEvent, RunAgentInput
-from rb2.auth.types import Principal
+
+from .principal import Principal
 
 if TYPE_CHECKING:
     from rb2.core.adapter import TurnContext
@@ -39,13 +40,18 @@ class TurnContext:
     session_id: str | None = None
     session_store: Any | None = None
     principal: Principal | None = None
+    # Which channel admitted this turn (the extension id of the channel — ``"web"`` for the chat
+    # frontend). Stamped by the runtime and persisted with the turn (@nb/adr/0039): once two
+    # channels can mint principals for one tenant, which surface a turn came through is not
+    # derivable from anything else. ``None`` only on rows recorded before the field existed.
+    channel_id: str | None = None
     # Who owns the conversation this turn was authorized against — set only when that is someone
     # other than ``principal`` (a write-shared conversation, @nb/adr/0022). The persist re-checks it
     # under the row lock, so a thread id that gets created and owned by a *different* user mid-run is
     # still refused; without it, every write grantee's turn would read as that violation.
     owner_user_id: str | None = None
     # the tenant's blob store — where an adapter persists artifact bytes a tool produced this turn
-    # (see ``serve.artifacts.drain_artifacts``); the app wires it before streaming.
+    # (see ``rb2.core.artifacts.drain_artifacts``); the app wires it before streaming.
     blob_store: Any | None = None
     # the journal head at load time — the persist re-checks it under the turn lock and falls back
     # to a checkpoint when it moved (a concurrent turn landed first).
@@ -86,7 +92,7 @@ class TurnContext:
     # the reply's plain text, set by the app once the stream ends (before post-commit hooks run)
     # — the input to after-the-fact consumers like classification.
     assistant_text: str | None = None
-    # per-turn scratch for serve extensions, keyed by extension id (see serve.extensions.TurnHooks)
+    # per-turn scratch for serve extensions, keyed by extension id (see rb2.core.hooks.TurnHooks)
     extras: dict[str, Any] = field(default_factory=dict)
 
 

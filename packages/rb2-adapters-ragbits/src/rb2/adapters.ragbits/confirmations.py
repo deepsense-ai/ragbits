@@ -40,8 +40,8 @@ TOOL_CALL_REASON = "tool_call"
 
 # The turn's approvals, published for a registered agent function to pick up via `run_context()`.
 # A ContextVar rather than a sixth argument to the agent-function contract: that contract is core's
-# and shared by every framework (`rb2.serve.registration`), and confirmations are v1's own
-# protocol. Same reason `emit_artifact` reaches tool code through one (`rb2.serve.artifacts`).
+# and shared by every framework (`rb2.core.registration`), and confirmations are v1's own
+# protocol. Same reason `emit_artifact` reaches tool code through one (`rb2.core.artifacts`).
 # The default is an immutable empty tuple, not a list: a mutable ContextVar default is shared by
 # every context that never set one, so a single in-place edit would leak across every turn.
 _pending: contextvars.ContextVar[Sequence[dict[str, Any]]] = contextvars.ContextVar(

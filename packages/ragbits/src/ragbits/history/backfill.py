@@ -51,7 +51,7 @@ from rb2.db.keys import pack_key, prefix_range
 
 from .drain import wire_json_default
 from .replication import enqueue_envelope
-from .tables import BLOBS, CONVERSATION_BLOBS, CONVERSATIONS, CORE, CORE_SCHEMA
+from .tables import BLOBS, CONVERSATION_BLOBS, CONVERSATIONS, CORE
 
 logger = logging.getLogger("history.backfill")
 
@@ -132,26 +132,11 @@ class BackfillReport:
         return {**asdict(self), "envelopes": self.envelopes}
 
 
-def installed_schemas(extensions: Mapping[str, Any] | None = None) -> dict[str, Schema]:
-    """Every module's schema exactly as the serving app applies them at boot: ``core``, ``auth``
-    and each installed extension that declares one. ``extensions`` defaults to entry-point
-    discovery, so the CLI sees the same modules the server it migrates did."""
-    from rb2.auth import AUTH_SCHEMA
-
-    from ..serve.extensions import discover_extensions
-
-    schemas: dict[str, Schema] = {"core": CORE_SCHEMA, "auth": AUTH_SCHEMA}
-    for ext in (extensions if extensions is not None else discover_extensions()).values():
-        if getattr(ext, "schema", None) is not None:
-            schemas[ext.id] = ext.schema
-    return schemas
-
-
 def backfill(
     db: Database,
     sink: Sink,
     *,
-    schemas: Mapping[str, Schema] | None = None,
+    schemas: Mapping[str, Schema],
     tenant: str | None = None,
     dry_run: bool = False,
 ) -> BackfillReport:
@@ -159,9 +144,10 @@ def backfill(
 
     Opens ONE read snapshot for the whole walk — the instance is stopped, and a snapshot is what
     makes the deterministic turn ids mean the same thing from the first batch to the last.
-    ``dry_run`` walks and counts without touching the sink.
+    ``dry_run`` walks and counts without touching the sink. ``schemas`` is the module set the
+    server applied at boot (``rb2.serve.schemas.installed_schemas``) — handed in, because the
+    storage layer does not know which extensions a server runs with.
     """
-    schemas = schemas if schemas is not None else installed_schemas()
     report = BackfillReport()
     with db.read() as view:
         batch: list[Envelope] = []

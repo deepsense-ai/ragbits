@@ -301,6 +301,7 @@ class HistoryStore:
         usage: dict,
         *,
         actor_user_id: str | None = None,
+        channel: str | None = None,
     ) -> None:
         """Append one per-turn row. A failed turn is recorded too: pass
         ``usage={"status": "error", "error": ..., "latency_ms": ...}``.
@@ -309,6 +310,8 @@ class HistoryStore:
         on purpose: everything in ``usage`` is also stored verbatim in ``raw``, which the erase
         tombstone nulls, so routing an identity through it would leave the same fact scrubbed in
         one column and intact in another. Callers with no principal (the runners) leave it None.
+        ``channel`` is the id of the channel that admitted the turn (@nb/adr/0039) — absent on rows
+        written before it existed and on runner turns, so readers use ``row.get("channel")``.
         """
         with self._write(tenant_id, conversation_id) as txn:
             last = txn.last(TURNS, tenant_id, conversation_id, turn_index)
@@ -330,6 +333,7 @@ class HistoryStore:
                     "error": usage.get("error"),
                     "raw": usage,
                     "actor_user_id": actor_user_id,
+                    "channel": channel,
                     "created_at": now_utc(),
                 },
             )

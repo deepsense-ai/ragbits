@@ -8,6 +8,7 @@ RedbBlobStore bytes, memory journal, shares, pending shares) and then erases it.
 from __future__ import annotations
 
 import pytest
+from rb2.core.store import AguiStore, ConversationShareStore, Permission
 from rb2.history.blobs import RedbBlobStore
 from rb2.history.memory_journal import MemoryJournalStore
 from rb2.history.retention import erase_conversation
@@ -28,7 +29,6 @@ from rb2.history.tables import (
     SHARES_BY_GRANTEE,
     TURNS,
 )
-from rb2.serve.store import AguiStore, ConversationShareStore, Permission
 from rb2.db import Database, apply_schemas
 
 TENANT = "tenant-a"

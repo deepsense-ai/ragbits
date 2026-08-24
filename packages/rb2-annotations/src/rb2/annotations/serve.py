@@ -12,7 +12,7 @@ imported only from a ragbits app — which is exactly the situation where ``ragb
         sensitive=Annotator(labels=("sensitive", "other"), classify=..., phase="before"),
     ))
 
-The extension rides the generic :class:`~rb2.serve.extensions.TurnHooks` phases; core knows
+The extension rides the generic :class:`~rb2.core.extension.TurnHooks` phases; core knows
 nothing about annotation anymore:
 
 - ``before_turn`` — ``phase="before"`` annotators classify the user's message pre-response;
@@ -36,14 +36,22 @@ from contextlib import asynccontextmanager
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
-from rb2.serve.events import user_messages_from_log, user_messages_from_run_input
-from rb2.serve.extensions import Extension, TurnHooks
-from rb2.serve.store import AguiStore
+from rb2.core.events import user_messages_from_log, user_messages_from_run_input
+from rb2.core.extension import Extension
+from rb2.core.hooks import TurnHooks
+from rb2.core.store import AguiStore
 
-from . import Annotator, TurnText, annotate_turn, classify_annotations, normalize_stored_annotations
+from . import (
+    Annotator,
+    TurnText,
+    annotate_turn,
+    classify_annotations,
+    merge_annotations,
+    normalize_stored_annotations,
+)
 
 if TYPE_CHECKING:
-    from rb2.serve.agents.base import TurnContext
+    from rb2.core.adapter import TurnContext
     from rb2.db import Database, WriteView
 
 logger = logging.getLogger("annotations")
@@ -96,7 +104,9 @@ class _AnnotationHooks(TurnHooks):
         store = AguiStore(self._app.state.db)
         store._txn = txn.scoped(CORE.module_id)  # noqa: SLF001 — deliberate ambient-txn binding
         try:
-            store.store_annotations(ctx.tenant_id, ctx.conversation_id, turn_index, ctx.before_annotations)
+            store.store_annotations(
+                ctx.tenant_id, ctx.conversation_id, turn_index, ctx.before_annotations, merge=merge_annotations
+            )
         finally:
             store._txn = None  # noqa: SLF001
 
@@ -155,7 +165,7 @@ class _AnnotationHooks(TurnHooks):
             text,
             conversation_id=ctx.conversation_id,
             turn_index=turn_index,
-            store=partial(store.astore_annotations, ctx.tenant_id),
+            store=partial(store.astore_annotations, ctx.tenant_id, merge=merge_annotations),
             precomputed=ctx.before_annotations,
         )
         return previous, applied

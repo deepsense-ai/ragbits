@@ -18,7 +18,7 @@ from claude_agent_sdk import McpSdkServerConfig, SdkMcpTool, create_sdk_mcp_serv
 from rb2.connections import ToolSpec, resolve_connected_tools
 
 if TYPE_CHECKING:
-    from rb2.serve.registration import UserContext
+    from rb2.core.registration import UserContext
 
 logger = logging.getLogger(__name__)
 

@@ -24,9 +24,9 @@ from ragbits.chat.interface.types import (
     LiveUpdateType,
 )
 from ragbits.chat.interface.ui_customization import HeaderCustomization, UICustomization
-from rb2.serve.agents.base import TurnContext
-from rb2.serve.artifacts import ArtifactSink, reset_artifact_sink, set_artifact_sink
-from rb2.serve.events import ARTIFACT_EVENT
+from rb2.core.adapter import TurnContext
+from rb2.core.artifacts import ArtifactSink, reset_artifact_sink, set_artifact_sink
+from rb2.core.events import ARTIFACT_EVENT
 from rb2.adapters.ragbits.state import STATE
 from rb2.adapters.ragbits.chat_interface import (
     MAX_CHUNKED_BYTES,
@@ -419,7 +419,7 @@ async def test_group_membership_reaches_both_places_a_v1_app_may_read_it():
     policy quietly strips a signed-in user's access and for a fail-open one nobody notices at all.
     The adapter cannot know which convention an app chose, so it writes both.
     """
-    from rb2.auth.types import Principal
+    from rb2.core.principal import Principal
 
     seen: dict = {}
 
@@ -442,7 +442,7 @@ async def test_group_membership_reaches_both_places_a_v1_app_may_read_it():
 async def test_a_user_with_no_groups_still_says_so_rather_than_saying_nothing():
     """`metadata["groups"]` is set even when empty, so an app can tell "ragbits filled this in and
     there are no groups" apart from "nothing filled this in"."""
-    from rb2.auth.types import Principal
+    from rb2.core.principal import Principal
 
     seen: dict = {}
 

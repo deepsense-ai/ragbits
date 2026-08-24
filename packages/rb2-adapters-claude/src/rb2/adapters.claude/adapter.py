@@ -1,7 +1,8 @@
 """Claude Agent SDK adapter: ``query()`` + the hand-written AG-UI mapper + durable sessions.
 
 Continuation is the SDK's native mechanism — resume by session id — but made durable: the session
-transcript is mirrored to the server's embedded database via ``options.session_store`` (``serve/session_store.py``),
+transcript is mirrored to the server's embedded database via ``options.session_store``
+(``rb2/core/session_store.py``),
 so ``resume`` works across processes and machines, not just against local CLI files. The
 conversation's ``memory``/``new_memory`` blob is unused here; the session store *is* the agent-native
 memory for this SDK.
@@ -21,19 +22,19 @@ from typing import Any
 
 from ag_ui.core import BaseEvent, RunAgentInput, RunFinishedEvent, RunStartedEvent
 from claude_agent_sdk import ClaudeAgentOptions, ResultMessage, query
-
-# Shared with the history runner on purpose: per-(turn, model) usage normalisation must not fork.
-from rb2.history.runners._common import CLAUDE_SYSTEM_PROMPT
-from rb2.serve.agents.base import TurnContext
-from rb2.serve.artifacts import (
+from rb2.core.adapter import TurnContext
+from rb2.core.artifacts import (
     ArtifactSink,
     attachment_parts,
     drain_artifacts,
     reset_artifact_sink,
     set_artifact_sink,
 )
-from rb2.serve.events import last_user_message, usage_by_model_from_calls, usage_event
-from rb2.serve.registration import user_context_from
+from rb2.core.events import last_user_message, usage_by_model_from_calls, usage_event
+from rb2.core.registration import user_context_from
+
+# Shared with the history runner on purpose: per-(turn, model) usage normalisation must not fork.
+from rb2.history.runners._common import CLAUDE_SYSTEM_PROMPT
 
 from .connected_tools import SERVER_NAME, build_connection_tools
 from .mapper import ClaudeAguiMapper

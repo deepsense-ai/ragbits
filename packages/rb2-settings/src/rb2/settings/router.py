@@ -10,8 +10,8 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict
+from rb2.core.principal import Principal
 from rb2.auth.dependency import get_principal
-from rb2.auth.types import Principal
 
 from . import EXTENSION_ID
 from .schema import SettingsValidationError, coerce_values, salvage_values

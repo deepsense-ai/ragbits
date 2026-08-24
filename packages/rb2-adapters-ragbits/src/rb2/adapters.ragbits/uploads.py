@@ -1,7 +1,7 @@
 """Uploaded files → ragbits v1 message content.
 
 An upload rides native AG-UI multimodal content on the trailing user message (@nb/adr/0004,
-@nb/adr/0005); ``rb2.serve.artifacts.attachment_parts`` is the shared seam that pulls those parts
+@nb/adr/0005); ``rb2.core.artifacts.attachment_parts`` is the shared seam that pulls those parts
 off the run input, and every adapter renders them into whatever its SDK reads.
 
 v1's shape is the OpenAI one — ``{"type": "image_url", "image_url": {"url": ...}}`` parts inside a
@@ -22,7 +22,7 @@ from pathlib import PurePosixPath
 from typing import Any
 
 from ag_ui.core import RunAgentInput
-from rb2.serve.artifacts import MULTIMODAL_PART_TYPES, attachment_parts, reject_attachments
+from rb2.core.artifacts import MULTIMODAL_PART_TYPES, attachment_parts, reject_attachments
 
 logger = logging.getLogger("serve")
 
@@ -71,7 +71,7 @@ def _safe_filename(part: Any, index: int) -> str:
 
     Reduced rather than rejected: that matches how the rest of this module treats malformed input
     (skip-or-repair with a log line), and a genuinely abusive attachment is already refused on the
-    request path by ``rb2.serve.artifacts.reject_attachments`` before any adapter sees it. Three
+    request path by ``rb2.core.artifacts.reject_attachments`` before any adapter sees it. Three
     reductions, in order:
 
     * **control characters removed.** ``"report\\x00.pdf"`` is a name a client can send, and a NUL

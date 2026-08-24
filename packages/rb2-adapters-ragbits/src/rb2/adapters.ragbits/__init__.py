@@ -1,7 +1,7 @@
 """Ragbits v1 adapter for the ragbits AG-UI serving layer — how a v1 app runs on v2.
 
 Installed as its own distribution (``rb2-adapters-ragbits``) so the core serving layer never
-imports ragbits; ``rb2.serve.registration`` resolves this module for ``framework="ragbits"``.
+imports ragbits v1; ``rb2.core.registration`` resolves this module for ``framework="ragbits"``.
 
 Two levels of compatibility:
 

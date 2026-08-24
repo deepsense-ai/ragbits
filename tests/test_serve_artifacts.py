@@ -10,9 +10,9 @@ import asyncio
 import base64
 
 from ag_ui.core import RunAgentInput
-from rb2.serve import artifacts
-from rb2.serve.agents.base import TurnContext
-from rb2.serve.artifacts import (
+from rb2.core import artifacts
+from rb2.core.adapter import TurnContext
+from rb2.core.artifacts import (
     ArtifactSink,
     attachment_parts,
     dehydrate_attachments,

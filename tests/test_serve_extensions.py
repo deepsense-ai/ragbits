@@ -1,4 +1,4 @@
-"""The serve-extension seam (``rb2.serve.extensions``): discovery, wiring, identity, and the
+"""The serve-extension seam (``rb2.core.extension``): discovery, wiring, identity, and the
 deploy-time UI manifest check.
 
 An extension is a feature distribution's declared contribution to the server — routers, SQL,
@@ -17,14 +17,14 @@ from pathlib import Path
 import pytest
 from fastapi import APIRouter
 from fastapi.testclient import TestClient
-from rb2.serve.app import build_fastapi_app
-from rb2.serve.extensions import (
+from rb2.core.extension import (
     UI_MANIFEST_NAME,
     Extension,
     discover_extensions,
     normalize_extensions,
     ui_extension_ids,
 )
+from rb2.serve.app import build_fastapi_app
 
 
 @pytest.fixture
@@ -166,7 +166,7 @@ def test_entry_point_name_must_match_extension_id(monkeypatch):
             return lambda: Extension(id="actual")
 
     monkeypatch.setattr(
-        "rb2.serve.extensions.importlib.metadata.entry_points",
+        "rb2.core.extension.importlib.metadata.entry_points",
         lambda *, group: [MismatchedEntryPoint()],
     )
     with pytest.raises(ValueError, match="entry-point name and extension id must match"):
@@ -183,7 +183,7 @@ def test_discovery_skips_a_stale_entry_point_whose_module_was_removed(monkeypatc
             raise ModuleNotFoundError("No module named 'ragbits_removed'", name="ragbits_removed")
 
     monkeypatch.setattr(
-        "rb2.serve.extensions.importlib.metadata.entry_points",
+        "rb2.core.extension.importlib.metadata.entry_points",
         lambda *, group: [StaleEntryPoint()],
     )
     with caplog.at_level("WARNING", logger="serve"):
@@ -201,7 +201,7 @@ def test_discovery_does_not_hide_a_missing_dependency_of_an_installed_extension(
             raise ModuleNotFoundError("No module named 'dependency'", name="dependency")
 
     monkeypatch.setattr(
-        "rb2.serve.extensions.importlib.metadata.entry_points",
+        "rb2.core.extension.importlib.metadata.entry_points",
         lambda *, group: [BrokenEntryPoint()],
     )
     with pytest.raises(ModuleNotFoundError, match="dependency"):

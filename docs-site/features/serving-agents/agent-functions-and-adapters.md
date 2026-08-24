@@ -76,7 +76,7 @@ def build_adapter(registration):  # -> an AgentAdapter
     ...
 ```
 
-`rb2.serve.registration.adapter_module()` resolves the id through the entry-point group, and
+`rb2.core.registration.adapter_module()` resolves the id through the entry-point group, and
 that group is the only route — there is no import path to fall back on, so a framework id that
 nothing declares fails at startup naming the ids that *are* installed (`installed_frameworks()`
 returns the same list). Reading the entry-point table imports no adapter, which is what keeps a

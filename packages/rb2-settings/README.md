@@ -14,7 +14,7 @@ rb2.settings.register(app, form=MyPreferences.model_json_schema())
 
 Until an app calls `register`, the feature is inert: no panel, no per-turn read, nothing stored.
 
-Adapters read the answers through one seam — `rb2.serve.registration.settings_for` — so a
+Adapters read the answers through one seam — `rb2.core.registration.settings_for` — so a
 compatibility layer that already owns a form declaration can mirror it through `register` and
 change nothing else.
 

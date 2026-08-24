@@ -91,7 +91,7 @@ def base_url() -> str:
     """This server's externally-visible base URL, used to build the OAuth2 callback URL.
 
     Falls back to ``AGUI_HOST``/``AGUI_PORT`` with the same literal defaults
-    ``rb2.serve.config.serve_host()``/``serve_port()`` use — duplicated rather than imported,
+    ``rb2.core.config.serve_host()``/``serve_port()`` use — duplicated rather than imported,
     for the same no-dependency-on-``ragbits`` reason as ``load_env()`` above.
     """
     load_env()
@@ -153,7 +153,7 @@ def ggg_token() -> str | None:
 
 
 def allowed_origins() -> list[str]:
-    """CORS/redirect origin allowlist — duplicate of ``rb2.serve.config.allowed_origins()``
+    """CORS/redirect origin allowlist — duplicate of ``rb2.core.config.allowed_origins()``
     (same ``AGUI_ALLOWED_ORIGINS`` env var, same parsing), for the same no-dependency-on-``ragbits``
     reason as the other duplications above. Used by :func:`validate_return_to` to vet the OAuth2
     callback's redirect target."""

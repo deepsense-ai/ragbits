@@ -10,6 +10,7 @@ dependencies = [
     "httpx>=0.27",
     "pydantic>=2",
     "python-dotenv>=1.0",
+    "rb2",
     "rb2-db",
 ]
 
@@ -19,3 +20,7 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/rb2.auth"]
+
+[tool.uv.sources]
+rb2 = { workspace = true }
+rb2-db = { workspace = true }

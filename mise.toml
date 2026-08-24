@@ -40,8 +40,8 @@ description = "Format-check, lint, and test the Rust launcher"
 run = "cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace"
 
 [tasks.check]
-description = "Run repository lint and formatting checks"
-run = "uv run ruff check . && uv run ruff format --check ."
+description = "Run repository lint, formatting and import-boundary checks"
+run = "uv run ruff check . && uv run ruff format --check . && uv run lint-imports"
 
 [tasks."test:core"]
 description = "Prove core stands alone: the SDK/adapter import-isolation guarantee"

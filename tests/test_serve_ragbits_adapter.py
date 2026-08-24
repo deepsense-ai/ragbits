@@ -20,7 +20,7 @@ from ag_ui.core.types import UserMessage as AguiUserMessage
 from ragbits.agents import AgentResultStreaming
 from ragbits.core.llms.base import ToolCall, Usage, UsageItem
 from ragbits.core.prompt.base import SimplePrompt
-from rb2.serve.agents.base import TurnContext
+from rb2.core.adapter import TurnContext
 from rb2.adapters.ragbits import RagbitsAgentAdapter, RagbitsFunctionAdapter
 
 

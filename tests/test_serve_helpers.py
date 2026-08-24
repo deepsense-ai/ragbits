@@ -15,7 +15,7 @@ from claude_agent_sdk.types import (
     ToolResultBlock,
     ToolUseBlock,
 )
-from rb2.serve.events import (
+from rb2.core.events import (
     SubagentProgress,
     event_to_wire,
     last_user_message,
@@ -291,8 +291,8 @@ def test_subagent_progress_mark_patches_the_right_row_index():
 def test_run_error_event_classifies_provider_failures():
     """_run_error_event names rate-limit/timeout failures (duck-typed, no SDK import) so the
     frontend can present them sensibly, and falls back to a scrubbed agent_error otherwise."""
-    from rb2.serve.agents.base import ContextWindowExceededError
-    from rb2.serve.app import _run_error_event
+    from rb2.core.adapter import ContextWindowExceededError
+    from rb2.core.runtime import _run_error_event
 
     class RateLimitError(Exception):
         status_code = 429
@@ -317,8 +317,8 @@ def test_run_error_event_classifies_provider_failures():
 def test_cors_wildcard_is_rejected_at_build_and_default_is_flagged(monkeypatch):
     """Credentialed CORS can't use a wildcard origin (browsers refuse it), so the app fails loudly
     at construction; and an unset AGUI_ALLOWED_ORIGINS is detectable so the lifespan can warn."""
+    from rb2.core.config import cors_origins_defaulted
     from rb2.serve.app import build_fastapi_app
-    from rb2.serve.config import cors_origins_defaulted
 
     monkeypatch.setenv("AGUI_ALLOWED_ORIGINS", "*")
     with pytest.raises(RuntimeError, match="wildcard"):

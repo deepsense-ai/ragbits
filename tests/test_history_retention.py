@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from datetime import timedelta
 
+from rb2.core.session_store import RedbSessionStore
+from rb2.core.store import AguiStore
 from rb2.history.memory_journal import MemoryJournalStore
 from rb2.history.retention import RetentionPolicy, purge, purge_conversation_data
 from rb2.history.tables import (
@@ -22,8 +24,6 @@ from rb2.history.tables import (
     now_utc,
     to_us,
 )
-from rb2.serve.session_store import RedbSessionStore
-from rb2.serve.store import AguiStore
 from rb2.bugreports import BugReportStore
 from rb2.feedback.store import FEEDBACK
 

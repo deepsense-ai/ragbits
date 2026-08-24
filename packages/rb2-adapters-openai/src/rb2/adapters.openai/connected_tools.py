@@ -15,7 +15,7 @@ from agents import FunctionTool, function_tool
 from rb2.connections import resolve_connected_tools
 
 if TYPE_CHECKING:
-    from rb2.serve.registration import UserContext
+    from rb2.core.registration import UserContext
 
 
 async def build_connection_tools(catalog: Any, user_context: UserContext | None) -> list[FunctionTool]:

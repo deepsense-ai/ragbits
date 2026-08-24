@@ -29,7 +29,7 @@ from ragbits.agents import Agent
 from ragbits.agents.hooks import create_confirmation_hook
 from ragbits.core.llms.base import LLM, LLMOptions
 from ragbits.core.prompt import Prompt
-from rb2.serve.agents.base import TurnContext
+from rb2.adapters.ragbits import RagbitsAgentAdapter, RagbitsFunctionAdapter, prepare_agent, run_context
 from rb2.core.adapter import TurnContext
 
 USAGE = {"usage": {"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12}}

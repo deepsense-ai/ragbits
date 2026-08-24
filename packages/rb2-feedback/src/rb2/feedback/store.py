@@ -11,8 +11,8 @@ database's exclusive writer.
 
 from __future__ import annotations
 
+from rb2.core.store import owned_by
 from rb2.history.tables import CONVERSATIONS, now_utc
-from rb2.serve.store import owned_by
 from rb2.ext.record import now_utc
 
 FEEDBACK_MODULE = ModuleHandle("feedback")
@@ -30,7 +30,7 @@ def _conversation_owned(
 ) -> bool:
     """The live-and-owned conversation predicate the old ``WHERE EXISTS`` enforced: the row must
     exist, must not be an erased gravestone, and must be the caller's (``allow_null_owner`` is the
-    auth-disabled escape hatch, exactly :func:`rb2.serve.store.owned_by`)."""
+    auth-disabled escape hatch, exactly :func:`rb2.core.store.owned_by`)."""
     row = view.get(CONVERSATIONS, (tenant_id, conversation_id))
     if row is None or row.get("status") == "deleted":
         return False

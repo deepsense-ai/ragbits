@@ -30,7 +30,7 @@ import uvicorn
 
 # Runnable as a script: examples/agent_artifacts/ is sys.path[0], so the sibling agent imports as-is.
 from agent import report_agent
-from rb2.serve.config import serve_host, serve_port
+from rb2.core.config import serve_host, serve_port
 from rb2.adapters.pydantic import PydanticAgentAdapter
 
 app = rb2.create_app()

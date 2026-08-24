@@ -9,9 +9,9 @@ the event loop, sync callers untouched.
 
 from __future__ import annotations
 
+from rb2.core.store import AguiStore
 from rb2.history.blobs import RedbBlobStore
 from rb2.history.retention import aerase_conversation
-from rb2.serve.store import AguiStore
 
 
 def _event(event_type: str, **fields) -> dict:

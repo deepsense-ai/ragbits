@@ -1,15 +1,18 @@
-"""Agent adapters: the SDK-agnostic contract, plus the default adapter resolution.
+"""The demo adapter registry: what the server serves when nothing was registered.
 
-The concrete adapters live in their own distributions (``rb2-adapters-pydantic``,
-``rb2-adapters-claude``) so the core serving layer never imports an SDK; everything here
-imports them lazily and only when actually serving them.
+The adapter *seam* is ``rb2.core.adapter``; this is the HTTP layer's default fill for it.
+It lives in ``rb2.serve`` rather than core because it names the adapter distributions by
+hand (``rb2-adapters-pydantic``, ``rb2-adapters-claude``, ``rb2-adapters-openai``),
+which the framework-free layer is forbidden from importing (@nb/adr/0040) — core resolves
+adapters only through the ``rb2.adapters`` entry-point group. Every import here is lazy
+and guarded, so a deployment serves the adapters it has installed.
 """
 
 from __future__ import annotations
 
 import logging
 
-from .base import AgentAdapter, ContextWindowExceededError, TurnContext
+from rb2.core.adapter import AgentAdapter
 
 logger = logging.getLogger("serve")
 
@@ -22,7 +25,7 @@ def build_adapters() -> dict[str, AgentAdapter]:
     them, so a deployment installs only the ones it serves. Each entry is therefore built behind a
     ``try/except ImportError`` — a minimal install (say, pydantic + claude only) serves the adapters
     it has instead of failing at boot; a skipped adapter is logged so a *missing* distribution is
-    not silent. Imports are local so merely importing ``serve.agents`` does not require any
+    not silent. Imports are local so merely importing ``rb2.serve.adapters`` does not require any
     distribution.
     """
     from rb2.history.config import claude_agent_model, openai_agents_model, pydantic_ai_model
@@ -56,11 +59,11 @@ def build_adapters() -> dict[str, AgentAdapter]:
 def default_adapters() -> dict[str, AgentAdapter]:
     """What ``create_app()`` serves when not given adapters: ``init_agent`` registrations when
     there are any, the demo pair otherwise."""
-    from ..registration import build_registered_adapters, registered_agents
+    from rb2.core.registration import build_registered_adapters, registered_agents
 
     if registered_agents():
         return build_registered_adapters()
     return build_adapters()
 
 
-__all__ = ["AgentAdapter", "ContextWindowExceededError", "TurnContext", "build_adapters", "default_adapters"]
+__all__ = ["build_adapters", "default_adapters"]

@@ -20,8 +20,8 @@ import httpx
 import pytest
 import respx
 from fastapi.testclient import TestClient
+from rb2.core.registration import UserContext
 from rb2.serve.app import build_fastapi_app
-from rb2.serve.registration import UserContext
 from rb2.connections import connections
 from rb2.connections import (
     GOOGLE,

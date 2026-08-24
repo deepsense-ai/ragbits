@@ -23,9 +23,9 @@ from ag_ui.core import (
     TextMessageStartEvent,
 )
 from fastapi.testclient import TestClient
+from rb2.core.store import AguiStore
 from rb2.feedback import FeedbackStore
 from rb2.feedback import extension as feedback_extension
-from rb2.serve.store import AguiStore
 from rb2.feedback.store import FEEDBACK
 from rb2.serve.app import build_fastapi_app
 
@@ -259,7 +259,7 @@ def test_a_run_that_never_persists_still_leaves_a_recognisable_conversation(db_c
     monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
     monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
 
-    import rb2.serve.app as app_module
+    import rb2.core.runtime as app_module
 
     def exploding_persist(*args, **kwargs):
         raise RuntimeError("process died before the turn could be recorded")

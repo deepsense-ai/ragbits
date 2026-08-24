@@ -6,10 +6,10 @@ Runs on the shared embedded ``db_conn`` fixture, synthetic events only.
 from __future__ import annotations
 
 import pytest
+from rb2.core.session_store import RedbSessionStore
+from rb2.core.store import AguiStore, owned_by
 from rb2.history.stores.base import ConversationOwnershipError
 from rb2.history.tables import CONVERSATION_BLOBS
-from rb2.serve.session_store import RedbSessionStore
-from rb2.serve.store import AguiStore, owned_by
 
 
 def _event(event_type: str, **fields) -> dict:

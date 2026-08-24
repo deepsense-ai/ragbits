@@ -21,7 +21,7 @@ from __future__ import annotations
 from typing import Any
 
 from ragbits.core.llms.base import Usage
-from rb2.serve.events import usage_by_model_from_calls
+from rb2.core.events import usage_by_model_from_calls
 
 
 def llm_calls(usage: Usage | None) -> list[dict]:

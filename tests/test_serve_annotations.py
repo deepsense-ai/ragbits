@@ -274,7 +274,7 @@ def test_annotators_see_whole_conversation_transcript(db_conn, tenant, monkeypat
 
 
 def test_get_annotations_reads_back_stored_labels(db_conn, tenant, monkeypatch):
-    from rb2.serve.store import AguiStore
+    from rb2.core.store import AguiStore
 
     annotators = {"topic": Annotator(labels=("compensation", "other"), classify=_topic)}
     with _client(db_conn, tenant, monkeypatch, annotators) as client:
@@ -328,8 +328,8 @@ def test_user_context_exposes_before_labels():
     """``user_context_from`` copies a turn's held ``before`` results into ``UserContext.annotations``
     as a labels-only, content-free map — the seam an agent reads them from. No DB."""
     from ag_ui.core import RunAgentInput
-    from rb2.serve.agents.base import TurnContext
-    from rb2.serve.registration import user_context_from
+    from rb2.annotations import AppliedAnnotation
+    from rb2.core.registration import user_context_from
     from rb2.core.adapter import TurnContext
 
     run_input = RunAgentInput(

@@ -14,7 +14,7 @@ The feature is **off until an application declares a form**::
 
 Without that call the announcement is empty, the panel never mounts, and no per-turn read happens —
 an app that never asked for settings pays nothing for the extension being installed. Adapters read
-the published answers through one seam, ``rb2.serve.registration.settings_for``, so a compatibility
+the published answers through one seam, ``rb2.core.registration.settings_for``, so a compatibility
 layer that already owns a form declaration can mirror it through :func:`register` and change nothing
 else.
 
@@ -28,8 +28,9 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from rb2.serve.extensions import Extension, TurnHooks
-from rb2.serve.registration import SETTINGS_EXTRA_KEY, user_settings
+from rb2.core.extension import Extension
+from rb2.core.hooks import TurnHooks
+from rb2.core.registration import SETTINGS_EXTRA_KEY, user_settings
 from rb2.db import Database
 
 from .schema import SettingsValidationError, salvage_values, supported_fields, unsupported_fields
@@ -54,7 +55,7 @@ def register(app: Any, *, form: dict[str, Any] | None) -> None:
     Call before ``app.fastapi()``: the extension reads it in its ``configure`` hook, which the
     application runs at build time. Registration-time and order-independent, like
     ``rb2.feedback.register`` — an extension must not depend on running before another
-    (``rb2.serve.extensions``).
+    (``rb2.core.extension``).
 
     ``form=None`` declares nothing, which leaves the feature off.
     """
@@ -90,7 +91,7 @@ class _SettingsHooks(TurnHooks):
         the change, silently, until they next opened the panel.
 
         **This method must not raise.** ``app.py``'s hook loop swallows per-hook exceptions, so a
-        failure here would leave ``ctx.extras`` unset — which :func:`~rb2.serve.registration
+        failure here would leave ``ctx.extras`` unset — which :func:`~rb2.core.registration
         .settings_for` cannot tell apart from "the extension isn't installed", sending it back to the
         raw forwarded values this exists to stop. Hence the read is guarded and the publish is last.
         """

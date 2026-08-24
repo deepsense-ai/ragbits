@@ -141,11 +141,11 @@ async def test_agui_store_implements_the_seam(db_conn, tenant):
     through the same merge_annotations semantics as any other host — and skips gravestones."""
     from functools import partial
 
-    from rb2.serve.store import AguiStore
+    from rb2.core.store import AguiStore
 
     store = AguiStore(db_conn)
     store.ensure_conversation(tenant, "c-seam")
-    sink = partial(store.astore_annotations, tenant)
+    sink = partial(store.astore_annotations, tenant, merge=merge_annotations)
 
     applied = {"topic": AppliedAnnotation(labels=["a"], payload={"main": "a", "additional": []}, version="v1")}
     await sink("c-seam", 0, applied)

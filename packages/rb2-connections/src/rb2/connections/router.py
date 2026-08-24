@@ -37,9 +37,9 @@ from urllib.parse import urlparse
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
+from rb2.core.principal import Principal
 from rb2.auth.config import allowed_origins, auth_disabled, validate_return_to
 from rb2.auth.dependency import get_principal
-from rb2.auth.types import Principal
 
 from .base import Connectable, ConnectionSpec, GrantRefused
 from .store import ConnectionGrantStore

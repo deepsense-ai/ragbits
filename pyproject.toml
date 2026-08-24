@@ -65,6 +65,7 @@ dev = [
     "respx>=0.21",  # tests/test_serve_auth.py — mocks Google's token/userinfo endpoints
     "ragbits-chat>=1.6",  # tests/test_serve_ragbits_chat_adapter.py — the application-level v1 path
     "ddgs>=9",  # examples/{pydantic,openai}_travel/agent.py (web_search tool)
+    "import-linter>=2",
 ]
 
 # ---- Ruff ----
@@ -78,6 +79,69 @@ ignore = []
 
 [tool.ruff.format]
 quote-style = "double"
+
+# ---- import-linter (@nb/adr/0040) ----
+# The core/serve boundary is a module split inside the one `rb2` wheel, so packaging cannot
+# enforce it; this does. Configured at the workspace root because the forbidden contract must
+# see every `rb2-*` distribution, not one wheel. `lint-imports` runs in `mise run check`.
+[tool.importlinter]
+include_external_packages = true
+exclude_type_checking_imports = true
+root_packages = [
+    "rb2",
+    "rb2.auth",
+    "rb2.adapters.claude",
+    "rb2.adapters.openai",
+    "rb2.adapters.pydantic",
+    "rb2.adapters.ragbits",
+    "rb2.analytics",
+    "rb2.annotations",
+    "rb2.bugreports",
+    "rb2.connections",
+    "rb2.feedback",
+    "rb2.otel",
+    "rb2.provider_kubernetes",
+    "rb2.settings",
+]
+
+[[tool.importlinter.contracts]]
+name = "rb2 layers"
+type = "layers"
+layers = [
+    "rb2.ui_build | rb2.conform",
+    # Parenthesised = optional until the web channel lands (GitHub #195); then drop the parens.
+    "(rb2.web)",
+    "rb2.serve",
+    "rb2.core",
+    "rb2.history",
+]
+ignore_imports = ["rb2.history.cli -> rb2.serve.schemas"]
+
+[[tool.importlinter.contracts]]
+name = "core is framework-free"
+type = "forbidden"
+source_modules = ["rb2.core", "rb2.history"]
+forbidden_modules = [
+    "fastapi",
+    "starlette",
+    "uvicorn",
+    "rb2.auth",
+    "rb2.adapters.claude",
+    "rb2.adapters.openai",
+    "rb2.adapters.pydantic",
+    "rb2.adapters.ragbits",
+    "rb2.analytics",
+    "rb2.annotations",
+    "rb2.bugreports",
+    "rb2.connections",
+    "rb2.feedback",
+    "rb2.otel",
+    "rb2.provider_kubernetes",
+    "rb2.settings",
+]
+# The history CLI's `backfill` needs the schema set the *server* applied (auth + every
+# installed extension); that set is assembled in the HTTP layer. One documented upward edge.
+ignore_imports = ["rb2.history.cli -> rb2.serve.schemas"]
 
 # ---- ty ----
 [tool.ty.environment]

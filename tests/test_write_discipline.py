@@ -26,7 +26,7 @@ import json
 import logging
 
 import pytest
-import rb2.serve.app as serve_app
+import rb2.core.runtime as core_runtime
 import rb2.db.database as ragbits_db_database
 from ag_ui.core import (
     RunFinishedEvent,
@@ -35,9 +35,10 @@ from ag_ui.core import (
     TextMessageEndEvent,
     TextMessageStartEvent,
 )
+from rb2.core.extension import Extension
+from rb2.core.hooks import TurnHooks
 from rb2.db import Database
 from rb2.history.tables import TURNS
-from rb2.serve.extensions import Extension, TurnHooks
 from rb2.web import WebChannel
 
 # --- instrumentation -----------------------------------------------------------------------------
@@ -267,7 +268,7 @@ async def test_a_blocking_extension_hook_trips_the_slow_writer_watchdog(db_conn,
     monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
     # Keep the suite fast: shrink both thresholds instead of sleeping past their real defaults.
     monkeypatch.setattr(ragbits_db_database, "SLOW_WRITE_TXN_SECONDS", 0.05)
-    monkeypatch.setattr(serve_app, "IN_COMMIT_BUDGET_S", 0.05)
+    monkeypatch.setattr(core_runtime, "IN_COMMIT_BUDGET_S", 0.05)
     hooks = BlockingHooks(seconds=0.2)
     app = build_fastapi_app(
         adapters={"observing": ObservingAdapter(WriterProbe())},

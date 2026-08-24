@@ -14,7 +14,8 @@ from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from typing import Any
 
-from rb2.serve.extensions import Extension, TurnHooks
+from rb2.core.extension import Extension
+from rb2.core.hooks import TurnHooks
 
 from . import record_error, setup_otel, shutdown_otel, turn_span
 from .config import otel_enabled, otlp_endpoint

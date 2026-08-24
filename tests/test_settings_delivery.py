@@ -24,8 +24,8 @@ from typing import Any
 import pytest
 from ag_ui.core import RunAgentInput
 from ag_ui.core.types import UserMessage as AguiUserMessage
-from rb2.serve.agents.base import TurnContext
-from rb2.serve.registration import SETTINGS_EXTRA_KEY
+from rb2.core.adapter import TurnContext
+from rb2.core.registration import SETTINGS_EXTRA_KEY
 
 #: What the extension published for this turn — already merged and already validated.
 PUBLISHED = {"style": "detailed", "nickname": "Ada"}

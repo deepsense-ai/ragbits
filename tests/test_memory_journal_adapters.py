@@ -15,8 +15,8 @@ from ag_ui.core import EventType
 from pydantic_ai import Agent, ModelMessagesTypeAdapter
 from pydantic_ai.exceptions import ModelHTTPError
 from pydantic_ai.models.function import FunctionModel
+from rb2.core.adapter import ContextWindowExceededError
 from rb2.core.adapter import AdapterCut, ContextWindowExceededError, Rewritten
-from rb2.serve.agents.base import ContextWindowExceededError
 from rb2.history.memory_journal import journal_delta
 
 from tests.test_compaction import CONTEXT_BODY, _ctx, _history, _run_input, _summarizer

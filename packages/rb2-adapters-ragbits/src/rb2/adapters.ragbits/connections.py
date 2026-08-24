@@ -20,7 +20,7 @@ from ragbits.agents.tool import Tool
 from rb2.connections import resolve_connected_tools
 
 if TYPE_CHECKING:
-    from rb2.serve.registration import UserContext
+    from rb2.core.registration import UserContext
 
 # This turn's resolved connection tools, published for an application that builds its own agent to
 # pick up via `connected_tools()`. A ContextVar for the same reason `run_context()` is one: on the

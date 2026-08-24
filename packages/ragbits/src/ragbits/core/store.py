@@ -21,6 +21,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import secrets
+from collections.abc import Callable
 from datetime import timedelta
 from enum import Enum
 from typing import TYPE_CHECKING
@@ -151,14 +152,17 @@ class AguiStore(HistoryStore):
         usage: dict,
         *,
         actor_user_id: str | None = None,
+        channel: str | None = None,
     ) -> None:
-        """Record the turn's token totals, tagged with who drove it.
+        """Record the turn's token totals, tagged with who drove it and which channel admitted it.
 
         The serve path is the only one that knows an actor — a shared conversation can be
         continued by a write grantee, not just its owner, so billing must not assume the two are
         the same. The runner stores' wrappers pass nothing and record None.
         """
-        self._append_turn(tenant_id, conversation_id, turn_index, provider, model, usage, actor_user_id=actor_user_id)
+        self._append_turn(
+            tenant_id, conversation_id, turn_index, provider, model, usage, actor_user_id=actor_user_id, channel=channel
+        )
 
     # --- conversation registry extras -----------------------------------------------------------
 
@@ -203,22 +207,25 @@ class AguiStore(HistoryStore):
         return (row.get("metadata") or {}).get("annotations")
 
     def store_annotations(
-        self, tenant_id: str, conversation_id: str, turn_index: int, applied: dict[str, AppliedAnnotation]
+        self,
+        tenant_id: str,
+        conversation_id: str,
+        turn_index: int,
+        applied: dict[str, AppliedAnnotation],
+        *,
+        merge: Callable[[dict, dict[str, AppliedAnnotation], int], dict],
     ) -> None:
         """This repo's ``AnnotationStore`` implementation: merge one turn's pre-classified results
         into ``conversations.metadata.annotations``. No-op when ``applied`` is empty. The merge
-        semantics (sticky ``seen``, stamps) live in the contract's
-        :func:`rb2.annotations.merge_annotations`; this method owns only the storage: our
-        table, our transaction, our gravestone rule. Inside the turn transaction (``in_commit``)
+        semantics (sticky ``seen``, stamps) are the contract package's
+        (:func:`rb2.annotations.merge_annotations`) and arrive as ``merge`` — core imports no
+        extension (@nb/adr/0040); this method owns only the storage: our table, our
+        transaction, our gravestone rule. Inside the turn transaction (``in_commit``)
         it shares the turn's atomicity; the background path runs it as its own transaction —
         either way the exclusive writer makes the read-merge-write race-free.
         """
         if not applied:
             return
-        # Imported here, not at module top: the contract package is optional for core, and this
-        # method is only ever reached through the annotations extension — which requires it.
-        from rb2.annotations import merge_annotations
-
         with self._write(tenant_id, conversation_id) as txn:
             row = txn.get(CONVERSATIONS, (tenant_id, conversation_id))
             if row is None or row["status"] == "deleted":
@@ -228,16 +235,22 @@ class AguiStore(HistoryStore):
                 logger.warning("conversation %s gone before annotations could be stored — skipped", conversation_id)
                 return
             metadata = row.get("metadata") or {}
-            metadata["annotations"] = merge_annotations(metadata.get("annotations") or {}, applied, turn_index)
+            metadata["annotations"] = merge(metadata.get("annotations") or {}, applied, turn_index)
             row["metadata"] = metadata
             txn.put(CONVERSATIONS, (tenant_id, conversation_id), row)
 
     async def astore_annotations(
-        self, tenant_id: str, conversation_id: str, turn_index: int, applied: dict[str, AppliedAnnotation]
+        self,
+        tenant_id: str,
+        conversation_id: str,
+        turn_index: int,
+        applied: dict[str, AppliedAnnotation],
+        *,
+        merge: Callable[[dict, dict[str, AppliedAnnotation], int], dict],
     ) -> None:
         """Async surface of :meth:`store_annotations` — the shape ``annotations.AnnotationStore``
         expects once the tenant is bound (``functools.partial(store.astore_annotations, tenant_id)``)."""
-        await asyncio.to_thread(self.store_annotations, tenant_id, conversation_id, turn_index, applied)
+        await asyncio.to_thread(self.store_annotations, tenant_id, conversation_id, turn_index, applied, merge=merge)
 
     def set_title_if_empty(self, tenant_id: str, conversation_id: str, title: str) -> None:
         """First-turn title from the user's opening message; later turns never overwrite it."""

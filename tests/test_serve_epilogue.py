@@ -30,8 +30,8 @@ from ag_ui.core import (
     TextMessageStartEvent,
 )
 from fastapi.testclient import TestClient
+from rb2 import Epilogue, annotations_card, text_message
 from rb2.annotations.serve import annotations as annotations_extension
-from rb2.serve import Epilogue, annotations_card, text_message
 from rb2.core.adapter import AppCut, MemoryStamp
 from rb2.serve.app import build_fastapi_app
 from rb2.web import WebChannel

@@ -19,7 +19,7 @@ from ag_ui.core.types import UserMessage as AguiUserMessage
 from ragbits.agents.confirmation import ConfirmationRequest
 from ragbits.chat.interface import ChatInterface
 from ragbits.chat.interface.types import ChatContext, ConfirmationRequestContent, ConfirmationRequestResponse
-from rb2.serve.agents.base import TurnContext
+from rb2.core.adapter import TurnContext
 from rb2.adapters.ragbits.confirmations import confirmations_from_resume, unanswered_user_text
 from rb2.core.adapter import NoMemory, NoMemoryReason, TurnContext
 

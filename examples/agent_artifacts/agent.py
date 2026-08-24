@@ -38,7 +38,7 @@ load_dotenv()  # before constructing Agent below, so a .env-only PYDANTIC_AI_MOD
 
 try:
     # The real sink-backed emitter when running inside the ragbits serving layer.
-    from rb2.serve import emit_artifact
+    from rb2 import emit_artifact
 except ImportError:  # standalone `uv run` — no workspace, so just show what would be delivered.
 
     def emit_artifact(name: str, data: bytes, mime_type: str) -> None:

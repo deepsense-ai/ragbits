@@ -8,7 +8,7 @@ from ag_ui.core import RunAgentInput
 from ag_ui.core.types import UserMessage as AguiUserMessage
 from pydantic_ai import Agent
 from pydantic_ai.models.test import TestModel
-from rb2.serve.agents.base import TurnContext
+from rb2.adapters.pydantic import PydanticAgentAdapter
 from rb2.core.adapter import TurnContext
 
 

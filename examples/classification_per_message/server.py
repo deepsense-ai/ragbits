@@ -58,7 +58,7 @@ from agent import (
 )
 from pydantic_ai import AgentRunResultEvent
 from pydantic_ai.messages import AgentStreamEvent, ModelMessage
-from rb2.serve import annotations_card, text_message
+from rb2 import annotations_card, text_message
 from rb2.annotations import Annotator, TurnText, single_label
 from rb2.annotations.serve import annotations
 

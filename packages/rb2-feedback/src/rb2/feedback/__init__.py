@@ -27,7 +27,8 @@ from pathlib import Path
 from typing import Any, Literal, Protocol, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from rb2.serve.extensions import Extension, TurnHooks
+from rb2.core.extension import Extension
+from rb2.core.hooks import TurnHooks
 
 from .store import SCHEMA, FeedbackStore, erase_conversation
 
@@ -131,7 +132,7 @@ def register(app: Any, *, sink: FeedbackSink | None = None, config: dict | None 
 
     This is the one seam another feature uses to reach feedback. It is deliberately
     registration-time and order-independent — an extension must not depend on running before
-    another (``rb2.serve.extensions``).
+    another (``rb2.core.extension``).
     """
     registrations = getattr(app, _REGISTRY_ATTR, None)
     if registrations is None:

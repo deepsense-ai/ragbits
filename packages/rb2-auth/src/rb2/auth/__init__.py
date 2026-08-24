@@ -16,7 +16,14 @@ from .providers import GoogleOAuth2Provider
 from .router import router
 from .session_store import AuthSessionStore
 from .tables import AUTH_SCHEMA
-from .types import AuthenticationResponse, DirectoryUser, Principal, Session, SessionStore, User
+from .types import (  # noqa: F401 — Principal is re-exported for the dependency's callers
+    AuthenticationResponse,
+    DirectoryUser,
+    Principal,
+    Session,
+    SessionStore,
+    User,
+)
 
 __all__ = [
     "AUTH_SCHEMA",

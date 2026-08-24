@@ -6,7 +6,7 @@ extension pays only for what it uses. Hooks run in extension-id order; scopes ex
 
 The phases have **deliberately different failure semantics**. The type signatures don't show
 this, so the table is normative (it mirrors the docstrings in
-`packages/ragbits/src/rb2/serve/extensions.py`):
+`packages/ragbits/src/rb2/core/hooks.py`):
 
 | Hook | When | On exception |
 | --- | --- | --- |

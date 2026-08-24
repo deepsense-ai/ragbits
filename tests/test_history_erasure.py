@@ -10,6 +10,10 @@ from __future__ import annotations
 
 import pytest
 from ag_ui.core import RunAgentInput
+from rb2.core.adapter import TurnContext
+from rb2.core.runtime import _persist_turn
+from rb2.core.session_store import RedbSessionStore
+from rb2.core.store import AguiStore
 from rb2.history.blobs import RedbBlobStore
 from rb2.history.memory_journal import MemoryJournalStore
 from rb2.history.retention import erase_conversation
@@ -26,10 +30,6 @@ from rb2.history.tables import (
     MEMORY_JOURNAL,
     TURNS,
 )
-from rb2.serve.agents.base import TurnContext
-from rb2.serve.app import _persist_turn
-from rb2.serve.session_store import RedbSessionStore
-from rb2.serve.store import AguiStore
 from rb2.bugreports import BugReportStore
 from rb2.bugreports import erase_conversation as bugreports_eraser
 from rb2.bugreports.store import REPORTS

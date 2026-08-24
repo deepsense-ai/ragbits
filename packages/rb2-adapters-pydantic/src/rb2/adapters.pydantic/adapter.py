@@ -1,7 +1,7 @@
 """Pydantic AI → AG-UI: event translation + the serving orchestration for this framework.
 
 Everything Pydantic-AI-specific about serving lives here, behind the SDK-agnostic
-``rb2.serve.agents.base.AgentAdapter`` contract:
+``rb2.core.adapter.AgentAdapter`` contract:
 
 - **memory in**: the conversation's journal materializes to a serialized ``ModelMessage`` list; it
   becomes ``message_history=`` (class adapter) or the ``agent_history`` argument (function adapter).
@@ -16,7 +16,7 @@ Everything Pydantic-AI-specific about serving lives here, behind the SDK-agnosti
 Two shapes are supported:
 
 - ``PydanticAgentAdapter`` — bring your own ``Agent`` object; the SDK runs it from the AG-UI input.
-- ``PydanticFunctionAdapter`` — bring a function (registered via ``rb2.serve.init_agent``) that
+- ``PydanticFunctionAdapter`` — bring a function (registered via ``rb2.init_agent``) that
   runs the agent itself and yields the *native* event stream from ``Agent.run_stream_events``.
 """
 
@@ -33,19 +33,19 @@ from pydantic_ai.agent import AgentRunResult
 from pydantic_ai.messages import ModelResponse
 from pydantic_ai.ui import NativeEvent
 from pydantic_ai.ui.ag_ui import AGUIAdapter, AGUIEventStream
-
-# The extraction logic is shared with the history runner on purpose: billing-semantics
-# normalisation (cache reads subtracted from OpenAI input) must not fork.
-from rb2.history.runners._common import sdk_version
-from rb2.serve.agents.base import ContextWindowExceededError, TurnContext
-from rb2.serve.artifacts import ArtifactSink, drain_artifacts, reset_artifact_sink, set_artifact_sink
-from rb2.serve.events import (
+from rb2.core.adapter import ContextWindowExceededError, TurnContext
+from rb2.core.artifacts import ArtifactSink, drain_artifacts, reset_artifact_sink, set_artifact_sink
+from rb2.core.events import (
     last_user_message,
     newest_user_messages,
     usage_by_model_from_calls,
     usage_event,
 )
-from rb2.serve.registration import AgentFunction, AgentRegistration, settings_for, user_context_from
+from rb2.core.registration import AgentFunction, AgentRegistration, settings_for, user_context_from
+
+# The extraction logic is shared with the history runner on purpose: billing-semantics
+# normalisation (cache reads subtracted from OpenAI input) must not fork.
+from rb2.history.runners._common import sdk_version
 
 from .compaction import CompactionFailed, compact_history, is_context_limit_message
 from .runner import _llm_calls, _usage_dict
@@ -279,7 +279,7 @@ class PydanticAgentAdapter:
 
 @dataclass
 class PydanticFunctionAdapter:
-    """Serves a function registered with ``rb2.serve.init_agent``.
+    """Serves a function registered with ``rb2.init_agent``.
 
     The function receives the five-argument contract documented on ``init_agent`` — with
     ``agent_history`` already deserialized to a native ``ModelMessage`` list — runs its agent
@@ -382,7 +382,7 @@ class PydanticFunctionAdapter:
 
 
 def build_adapter(registration: AgentRegistration) -> PydanticFunctionAdapter:
-    """The hook ``rb2.serve.registration`` resolves for ``framework="pydantic_ai"``."""
+    """The hook ``rb2.core.registration`` resolves for ``framework="pydantic_ai"``."""
     return PydanticFunctionAdapter(fn=registration.fn, sdk=registration.name)
 
 

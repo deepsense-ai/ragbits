@@ -25,7 +25,7 @@ from rb2.db import DatabaseLockedError, apply_schemas
 from rb2.db.schema import META_TABLE
 
 from .aggregate import print_report
-from .backfill import JsonlSink, OutboxSink, backfill, installed_schemas
+from .backfill import JsonlSink, OutboxSink, backfill
 from .config import aggregate_target, default_tenant
 from .db import open_database, resolve_db_path
 from .retention import RetentionPolicy, purge
@@ -166,6 +166,11 @@ def main(argv: list[str] | None = None) -> None:
         if not converged:
             print(f"stopped at the {MAX_COMPACT_PASSES}-pass cap while still shrinking — run it again for more")
     elif args.command == "backfill":
+        # The one upward import in the storage layer: a backfill must see the schema set the
+        # *server* applied (auth + every installed extension), which only the HTTP layer can
+        # name. Explicitly allowed in the root pyproject's import-linter contracts.
+        from rb2.serve.schemas import installed_schemas
+
         sink = OutboxSink(db) if args.to_outbox else JsonlSink(Path(args.out))
         try:
             report = backfill(db, sink, schemas=installed_schemas(), tenant=args.tenant, dry_run=args.dry_run)

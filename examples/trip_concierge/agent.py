@@ -57,7 +57,7 @@ MAX_SEARCH_RESULTS = 5
 # Served, produced files ride out as downloadable artifacts (@nb/adr/0011). Standalone there is no
 # serving layer to carry them, so the fallback just shows what would be delivered.
 try:
-    from rb2.serve import emit_artifact
+    from rb2 import emit_artifact
 except ImportError:  # standalone `uv run` — no workspace, so just show what would be delivered.
 
     def emit_artifact(name: str, data: bytes, mime_type: str) -> None:

@@ -15,8 +15,8 @@ import rb2
 import rb2.settings
 from fastapi.testclient import TestClient
 from pydantic import BaseModel, ConfigDict, Field, create_model
+from rb2.core.extension import discover_extensions
 from rb2.serve.app import build_fastapi_app
-from rb2.serve.extensions import discover_extensions
 from rb2.settings.schema import (
     MAX_SETTING_ABS,
     MAX_SETTING_CHARS,
@@ -164,8 +164,8 @@ def test_an_unidentified_caller_is_refused(db_conn, tenant, monkeypatch):
     private user content, so keying them on "" would put every anonymous visitor in one tenant into
     a single shared row, each reading the last one's answers. Reproduced before this guard existed.
     """
+    from rb2.core.principal import Principal
     from rb2.auth.dependency import get_principal
-    from rb2.auth.types import Principal
 
     monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
     extensions = discover_extensions()

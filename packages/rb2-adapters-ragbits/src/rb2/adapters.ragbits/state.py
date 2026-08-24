@@ -24,8 +24,9 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from rb2.core.extension import Extension
+from rb2.core.hooks import TurnHooks
 from rb2.history.tables import now_utc
-from rb2.serve.extensions import Extension, TurnHooks
 from rb2.ext import Data, Erasure, Extension, Server, Turn, TurnHooks
 
 logger = logging.getLogger("serve")

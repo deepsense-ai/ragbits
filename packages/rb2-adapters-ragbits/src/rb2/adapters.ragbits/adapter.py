@@ -1,7 +1,7 @@
 """Ragbits v1 → AG-UI: event translation + the serving orchestration for this framework.
 
 Everything ragbits-v1-specific about serving lives here, behind the SDK-agnostic
-``rb2.serve.agents.base.AgentAdapter`` contract:
+``rb2.core.adapter.AgentAdapter`` contract:
 
 - **memory in**: the conversation's journal materializes to a v1 ``ChatFormat`` (a plain
   ``list[dict]`` of OpenAI-shaped messages); it becomes the agent's ``history``.
@@ -15,7 +15,7 @@ Everything ragbits-v1-specific about serving lives here, behind the SDK-agnostic
 Two shapes are supported, mirroring the other adapters:
 
 - ``RagbitsAgentAdapter`` — bring your own v1 ``Agent``, served via ``app.fastapi(adapters=...)``.
-- ``RagbitsFunctionAdapter`` — bring a function registered with ``rb2.serve.init_agent`` /
+- ``RagbitsFunctionAdapter`` — bring a function registered with ``rb2.init_agent`` /
   ``@app.agent(framework="ragbits")`` that runs the agent itself and yields the native items.
 
 **Why the class adapter takes a factory, not an ``Agent``.** A v1 ``Agent`` is not turn-safe: with
@@ -39,12 +39,12 @@ from typing import Any
 from ag_ui.core import BaseEvent, RunStartedEvent
 from ragbits.agents import Agent, AgentResultStreaming, AgentRunContext
 from ragbits.core.prompt.prompt import Prompt
+from rb2.core.adapter import ContextWindowExceededError, TurnContext
+from rb2.core.artifacts import ArtifactSink, drain_artifacts, reset_artifact_sink, set_artifact_sink
+from rb2.core.events import last_user_message, usage_event
+from rb2.core.registration import AgentFunction, AgentRegistration, settings_for, user_context_from
 from rb2.history.memory_journal import journal_delta
 from rb2.history.runners._common import sdk_version
-from rb2.serve.agents.base import ContextWindowExceededError, TurnContext
-from rb2.serve.artifacts import ArtifactSink, drain_artifacts, reset_artifact_sink, set_artifact_sink
-from rb2.serve.events import last_user_message, usage_event
-from rb2.serve.registration import AgentFunction, AgentRegistration, settings_for, user_context_from
 
 from .compaction import CompactionFailed, compact_history, compaction_calls, is_context_limit_error, trim_history
 from .confirmations import (
@@ -530,7 +530,7 @@ class RagbitsFunctionAdapter:
 
 
 def build_adapter(registration: AgentRegistration) -> RagbitsFunctionAdapter:
-    """The hook ``rb2.serve.registration`` resolves for ``framework="ragbits"``."""
+    """The hook ``rb2.core.registration`` resolves for ``framework="ragbits"``."""
     return RagbitsFunctionAdapter(fn=registration.fn, sdk=registration.name)
 
 

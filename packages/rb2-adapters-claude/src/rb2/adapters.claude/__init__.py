@@ -1,7 +1,7 @@
 """Claude Agent SDK adapter for the ragbits AG-UI serving layer.
 
 Installed as its own distribution (``rb2-adapters-claude``) so the core serving layer never
-imports the SDK; ``rb2.serve.registration`` resolves this module for ``framework="claude_agent"``.
+imports the SDK; ``rb2.core.registration`` resolves this module for ``framework="claude_agent"``.
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ from .connected_tools import build_connection_tools
 from .mapper import ClaudeAguiMapper
 
 if TYPE_CHECKING:
-    from rb2.serve.registration import AgentRegistration
+    from rb2.core.registration import AgentRegistration
 
 
 def build_adapter(registration: AgentRegistration):

@@ -2,7 +2,7 @@
 
 Runs **ragbits v1** applications on the ragbits (ragbits v2) serving layer.
 
-Installed as its own distribution so core never imports ragbits; `rb2.serve.registration`
+Installed as its own distribution so core never imports ragbits v1; `rb2.core.registration`
 resolves this module through the `rb2.adapters` entry point for `framework="ragbits"`.
 
 ## Agent level

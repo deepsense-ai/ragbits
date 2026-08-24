@@ -49,7 +49,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from rb2.serve.extensions import Extension
+from rb2.core.extension import Extension
 
 if TYPE_CHECKING:
     from rb2.db import Database

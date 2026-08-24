@@ -18,8 +18,8 @@ from rb2.db import Database, apply_schemas
 
 @pytest.fixture(scope="session")
 def db_conn(tmp_path_factory):
+    from rb2.core.extension import discover_extensions
     from rb2.history.tables import CORE_SCHEMA
-    from rb2.serve.extensions import discover_extensions
     from rb2.auth import AUTH_SCHEMA
 
     db = Database.open(tmp_path_factory.mktemp("rb2-db") / "test.redb")

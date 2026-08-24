@@ -59,12 +59,12 @@ from pydantic import ValidationError
 from ragbits.chat.auth.types import User
 from ragbits.chat.interface import ChatInterface
 from ragbits.chat.interface.types import ChatContext, ChatResponse, LiveUpdateType
+from rb2.core.adapter import ContextWindowExceededError, TurnContext
+from rb2.core.artifacts import ArtifactSink, drain_artifacts, emit_artifact, reset_artifact_sink, set_artifact_sink
+from rb2.core.events import SubagentProgress, last_user_message, new_id, usage_event
+from rb2.core.registration import settings_for, user_context_from
 from rb2.history.memory_journal import journal_delta
 from rb2.history.runners._common import sdk_version
-from rb2.serve.agents.base import ContextWindowExceededError, TurnContext
-from rb2.serve.artifacts import ArtifactSink, drain_artifacts, emit_artifact, reset_artifact_sink, set_artifact_sink
-from rb2.serve.events import SubagentProgress, last_user_message, new_id, usage_event
-from rb2.serve.registration import settings_for, user_context_from
 
 from .compaction import is_context_limit_error, trim_history
 from .confirmations import confirmations_from_resume, run_finished, unanswered_user_text
@@ -101,7 +101,7 @@ _SERVER_OWNED = {"message_id", "conversation_id"}
 
 #: Cap on **one** reassembled chunked file. Every piece is held in memory until the last one lands.
 #:
-#: Shaped after ``rb2.serve.artifacts``'s ``MAX_ATTACHMENT_*`` caps but a deliberately separate
+#: Shaped after ``rb2.core.artifacts``'s ``MAX_ATTACHMENT_*`` caps but a deliberately separate
 #: number: those bound what an untrusted client may *upload*, this bounds what a trusted app may
 #: *emit*, and a generated report is legitimately larger than a user's attachment. Tune them apart.
 MAX_CHUNKED_BYTES = 25 * 1024 * 1024
@@ -133,7 +133,7 @@ MAX_REFUSED_TRACKED = 100
 class ChatResponseMapper:
     """Stateful mapper for ONE ``chat()`` call: v1 ``ChatResponse`` objects → AG-UI events.
 
-    Pure except for :func:`rb2.serve.artifacts.emit_artifact` (reassembled chunked content is
+    Pure except for :func:`rb2.core.artifacts.emit_artifact` (reassembled chunked content is
     handed to the turn's artifact sink, which the adapter drains). Everything it accumulates for
     the turn — the reply text, the last verified state, usage — is read off the attributes below
     once the stream ends.
@@ -999,5 +999,5 @@ def _bridge_user_settings(app: Any, instance: ChatInterface) -> None:
 
 
 def build_adapter(registration: Any) -> RagbitsChatAdapter:
-    """The hook ``rb2.serve.registration`` resolves for ``framework="ragbits_chat"``."""
+    """The hook ``rb2.core.registration`` resolves for ``framework="ragbits_chat"``."""
     return registration.fn

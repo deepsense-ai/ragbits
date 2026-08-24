@@ -13,8 +13,8 @@ from ag_ui.core import EventType, RunAgentInput
 from ag_ui.core.types import UserMessage as AguiUserMessage
 from pydantic_ai import Agent, AgentRunResultEvent
 from pydantic_ai.models.test import TestModel
-from rb2.serve.agents.base import TurnContext
-from rb2.serve.events import SubagentProgress
+from rb2.core.adapter import TurnContext
+from rb2.core.adapter import RunFailure, TurnContext
 from rb2.core.events import SubagentProgress
 
 

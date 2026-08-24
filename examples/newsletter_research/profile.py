@@ -7,7 +7,7 @@ everything already covered so a paper is never sent twice. That is a cross-conve
 tenant-scoped, schema-validated, migratable store.
 
 The framework has no such thing. Agent memory (``TurnContext.memory``,
-``packages/ragbits/src/rb2/serve/agents/base.py``) is an opaque per-conversation blob — the
+``packages/ragbits/src/rb2/core/adapter.py``) is an opaque per-conversation blob — the
 opposite contract. The only structured slot beside a conversation is an untyped ``metadata JSONB``
 column. So the store methods below raise ``FrameworkGap``; ``agent.py`` catches it and falls back to
 an ephemeral in-memory profile for the duration of one run (which, by definition, forgets everything

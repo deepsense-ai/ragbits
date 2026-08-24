@@ -6,7 +6,7 @@ and write-time annotations all ship this way — the core knows the *seam*, neve
 Everything an extension contributes is declarative (routers, SQL, config, UI source) except
 [turn hooks](turn-hooks.md), the one deep seam into the turn lifecycle.
 
-The whole contract lives in `packages/ragbits/src/rb2/serve/extensions.py`.
+The whole contract lives in `packages/ragbits/src/rb2/core/extension.py`.
 
 ## Installation is activation
 

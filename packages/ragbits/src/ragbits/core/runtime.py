@@ -1,0 +1,1115 @@
+"""The runtime seam: one object a channel is handed, and the whole turn lifecycle behind it.
+
+``AgentRuntime`` (@nb/adr/0039) is the entire import surface a channel gets — ``run_turn``,
+``read_conversation``, ``list_conversations``, ``read_blob``. It is built once in the server's
+lifespan and holds the database, the adapters, the extension hooks and the epilogue; it never
+touches an ASGI app, a request, or ``app.state``, which is what lets a channel — or a test — hold
+a runtime and nothing else.
+
+AG-UI is the seam's language in both directions, in Python. ``run_turn`` takes a
+``RunAgentInput`` and reads **only its trailing user message** — core rebuilds agent memory from
+its own journal (@nb/adr/0002), so a channel supplies that one message and fabricates no history.
+It returns a :class:`TurnHandle` that async-iterates **typed AG-UI event objects** (never encoded
+frames — SSE is the web channel's business) and carries :meth:`TurnHandle.cancel`, the explicit
+stop that makes "no feature ships work that can't be cancelled" true for a surface with no socket
+to drop (@nb/adr/0013). ``ConversationBusy`` is raised at the seam rather than emitted in-stream.
+
+The turn's own machinery lives here too: the producer task that runs the adapter and records the
+turn, the one-turn-per-conversation gate, and ``_persist_turn`` — ONE write transaction per turn.
+Per-turn persistence keeps the history layer's guarantees: everything commits under the
+conversation row lock (``AguiStore.turn``), and a failed or cancelled run is still a recorded
+turn (``status='error'``/``'cancelled'`` plus the RUN_ERROR event in the log). The event stream
+is buffered in memory during the run and persisted at the end — a crash mid-run loses that run's
+events but never corrupts prior turns.
+
+Which agent serves a conversation: the conversation's registered ``sdk`` wins (agent memory is
+not portable across SDKs); a new conversation takes ``forwardedProps.agent`` or the ``AGUI_AGENT``
+env default.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import logging
+import time
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from typing import Any
+
+from ag_ui.core import BaseEvent, RunAgentInput, RunErrorEvent
+from rb2.db import Database
+
+from rb2.history.blobs import RedbBlobStore
+from rb2.history.memory_journal import MemoryJournalStore, PayloadCipher, journal_delta
+from rb2.history.runners._common import error_summary
+from rb2.history.stores.base import ConversationErasedError, ConversationOwnershipError
+from rb2.history.tables import BLOB_REFS, BLOBS, CORE
+
+from .adapter import AgentAdapter, ContextWindowExceededError, TurnContext
+from .artifacts import attachment_parts, blob_ref, dehydrate_attachments, reject_attachments
+from .config import default_agent
+from .context import reset_turn_context, set_turn_context
+from .epilogue import DEFAULT_EPILOGUE_BUDGET_S, Epilogue, EpilogueProducer
+from .events import (
+    USER_MESSAGE_EVENT,
+    assistant_text_from_events,
+    event_to_wire,
+    last_user_message,
+    new_id,
+    user_message_event,
+)
+from .hooks import TurnHooks
+from .principal import Principal
+from .registration import user_context_from
+from .session_store import RedbSessionStore, delete_sessions
+from .store import AguiStore, ConversationShareStore, Permission, owned_by, parse_permission
+
+logger = logging.getLogger("serve")
+
+#: Resolves user ids to display names (``name or email``) — the directory lookup the runtime
+#: needs to say "shared by Alice" and to stamp a write grantee's turn with its author. The web
+#: channel's producer is ``rb2.auth``'s user directory; core cannot import it (@nb/adr/0040), so
+#: the server hands the lookup in. Ids with no resolvable name are simply absent from the result.
+UserNames = Callable[[Sequence[str]], Awaitable[Mapping[str, str]]]
+
+# The turn's agent run is produced off the consumer's call stack (see `AgentRuntime.run_turn`);
+# these bridge the producer task to the handle.
+_STREAM_DONE = object()  # queue sentinel: the producer has finished (or been torn down)
+_STREAM_QUEUE_MAXSIZE = 256  # bounds in-memory buffering; a very slow consumer backpressures the run
+# Strong refs to in-flight producer tasks. asyncio only weakly references scheduled tasks, and a
+# producer must survive to finish its teardown + persist *after* the consumer has gone — otherwise
+# it could be garbage-collected mid-cancellation. Process-wide on purpose: a SIGTERM tears down
+# every turn in the process, whichever runtime started it.
+_inflight_runs: set[asyncio.Task] = set()
+
+#: How long one extension's ``in_commit`` hook may hold the turn transaction before it is named in
+#: the log. Well under ``rb2.db.database.SLOW_WRITE_TXN_SECONDS``, on purpose: that watchdog fires
+#: on the whole transaction and can only say *something* held the process's one writer, which with
+#: several extensions installed is not an answer anyone can act on. This budget attributes the stall
+#: to an extension id. Diagnostic only — the hook is never interrupted, because it is inside the
+#: turn's transaction and killing it mid-write is not a repair.
+IN_COMMIT_BUDGET_S = 0.25
+
+MAX_TITLE_LENGTH = 80  # matches the auto-title cap in _persist_turn's title_hint[:80]
+
+
+def cancel_inflight_runs() -> int:
+    """Tear down every turn in flight — each producer records its interrupted turn as ``cancelled``
+    on the way out (see ``AgentRuntime._produce_turn``). Returns how many were cancelled."""
+    tasks = [task for task in _inflight_runs if not task.done()]
+    for task in tasks:
+        task.cancel()
+    return len(tasks)
+
+
+class ConversationBusy(Exception):
+    """Someone else is replying in this conversation right now.
+
+    Raised by :meth:`AgentRuntime.run_turn` *before* any turn starts — the one-turn-at-a-time gate
+    refused the claim. A channel renders it its own way; the web channel keeps emitting
+    ``RUN_ERROR code=conversation_busy`` on the wire so the frontend is unchanged.
+    """
+
+    def __init__(self, conversation_id: str) -> None:
+        super().__init__("someone else is replying in this conversation — try again in a moment")
+        self.conversation_id = conversation_id
+
+
+class _Delivery:
+    """Shared handle↔producer counter of events the consumer has actually taken.
+
+    The producer reads it when persisting a *cancelled* turn so the event log records only what the
+    user saw — never events still backlogged in the bounded queue when the consumer went away.
+    """
+
+    __slots__ = ("count",)
+
+    def __init__(self) -> None:
+        self.count = 0
+
+
+class TurnHandle:
+    """One running turn: async-iterate it for typed AG-UI events; ``cancel()`` to stop it.
+
+    The events are the adapter's, in order, followed by whatever the post-commit hooks and
+    epilogue emit; iteration ends when the turn has been recorded. A pre-stream refusal (an
+    unknown agent, an oversized upload, a conversation the caller may not write to) is delivered
+    as a single ``RUN_ERROR`` event, the same way the adapter's own failures are — so a channel
+    has one rendering path for "this turn did not happen".
+
+    An event counts as **delivered** the moment the consumer comes back for the next one: that is
+    the signal the previous one reached its destination. A cancelled turn persists exactly the
+    delivered prefix.
+
+    ``cancel()`` is a plain one-shot task cancellation. The producer catches it, tears the adapter
+    down (the SDK's own cleanup runs — a CLI subprocess killed, an HTTP stream aborted), records the
+    interrupted turn as ``status='cancelled'`` and releases the conversation. It returns at once;
+    the bookkeeping completes on the producer's own stack, which is what keeps it from being
+    re-cancelled by whatever made the consumer leave. A no-op once the turn is done.
+    """
+
+    def __init__(self, conversation_id: str, queue: asyncio.Queue, delivery: _Delivery) -> None:
+        self.conversation_id = conversation_id
+        self._queue = queue
+        self._delivery = delivery
+        self._task: asyncio.Task | None = None
+        self._pending = False  # an event was handed out and not yet acknowledged by a further pull
+        self._exhausted = False
+
+    @classmethod
+    def _refused(cls, conversation_id: str, event: RunErrorEvent) -> TurnHandle:
+        """A handle that yields one terminal event and nothing else — no task, nothing to cancel."""
+        queue: asyncio.Queue = asyncio.Queue()
+        queue.put_nowait(event)
+        queue.put_nowait(_STREAM_DONE)
+        return cls(conversation_id, queue, _Delivery())
+
+    def __aiter__(self) -> TurnHandle:
+        return self
+
+    async def __anext__(self) -> BaseEvent:
+        if self._pending:
+            # Count the previous event only now: a consumer that vanished mid-handoff never asks
+            # again, so an event it never received is never counted.
+            self._delivery.count += 1
+            self._pending = False
+        if self._exhausted:
+            raise StopAsyncIteration
+        item = await self._queue.get()
+        if item is _STREAM_DONE:
+            self._exhausted = True
+            raise StopAsyncIteration
+        self._pending = True
+        return item
+
+    def cancel(self) -> None:
+        if self._task is not None and not self._task.done():
+            self._task.cancel()
+
+    @property
+    def done(self) -> bool:
+        """Whether the producer has finished — the turn is recorded, nothing left to cancel."""
+        return self._task is None or self._task.done()
+
+
+class _ActiveTurns:
+    """One-turn-at-a-time-per-conversation gate, replacing the old Postgres advisory lock.
+
+    A plain in-process set is sufficient now: exactly one process owns the conversation's
+    database file, so there is no cross-process writer to guard against. ``try_acquire`` and
+    ``release`` run synchronously on the event loop (no await between check and add), which is
+    all the atomicity a single-threaded loop needs. The producer's ``finally`` releases — a
+    cancelled turn never strands the claim, mirroring the connection-close release the advisory
+    lock relied on.
+    """
+
+    def __init__(self) -> None:
+        self._active: set[tuple[str, str]] = set()
+
+    def try_acquire(self, tenant_id: str, conversation_id: str) -> bool:
+        key = (tenant_id, conversation_id)
+        if key in self._active:
+            return False
+        self._active.add(key)
+        return True
+
+    def release(self, tenant_id: str, conversation_id: str) -> None:
+        self._active.discard((tenant_id, conversation_id))
+
+
+class AdapterReportedError(Exception):
+    """A failure the adapter reported by *yielding* a terminal RUN_ERROR rather than raising.
+
+    Carries no new information to the client — its message is the one already on the wire. It
+    exists so the turn is classified as failed (status, ``on_turn_error`` hooks, no epilogue) on
+    the paths that report errors as events: the Pydantic SDK swallows run exceptions into a
+    RUN_ERROR, and the ragbits ChatInterface path maps v1's ``ErrorResponse`` onto one
+    (@nb/task/0077).
+    """
+
+
+def _run_error_event(exc: Exception) -> RunErrorEvent:
+    """Classify an agent-run failure into a RUN_ERROR the frontend can act on.
+
+    Duck-typed on purpose — core must not import any provider SDK — so a provider's typed
+    rate-limit/timeout exception is recognised by its HTTP status or class name, whichever SDK
+    raised it (OpenAI ``RateLimitError``/``APITimeoutError``, an Anthropic/Claude status error,
+    etc.). Rate-limit/timeout carry a short user-facing "retry" message rather than the raw provider
+    string. Anything unrecognised keeps ``agent_error`` + the scrubbed ``error_summary``.
+
+    Adapters that report a failure by *yielding* a terminal RUN_ERROR (the Pydantic path, and the
+    ragbits ChatInterface path for a v1 ``ErrorResponse``) never reach this function — their event
+    is already on the wire. The stream loop classifies those into an ``AdapterReportedError`` so
+    the *turn* is still recorded as failed; it does not re-emit or re-word them."""
+    if isinstance(exc, ContextWindowExceededError):
+        # The adapter already wrote the message for the end user (and may have left compacted memory
+        # in ctx.new_memory — persisted below even on error).
+        return RunErrorEvent(message=str(exc), code="context_limit")
+    status = getattr(exc, "status_code", None) or getattr(exc, "status", None)
+    name = type(exc).__name__.lower()
+    if status == 429 or "ratelimit" in name:  # noqa: PLR2004 - 429 Too Many Requests
+        return RunErrorEvent(message="The model is rate-limited right now — please retry shortly.", code="rate_limited")
+    if "timeout" in name or status in (408, 504):
+        return RunErrorEvent(message="The model request timed out — please try again.", code="timeout")
+    return RunErrorEvent(message=error_summary(exc), code="agent_error")
+
+
+async def _no_user_names(_ids: Sequence[str]) -> Mapping[str, str]:
+    return {}
+
+
+class AgentRuntime:
+    """The agent behind one server, as a channel sees it (@nb/adr/0039).
+
+    Built once in the app lifespan with everything a turn needs; every argument is a plain value
+    or callable, so a test can build one with a database and a stub adapter and nothing else.
+
+    ``auth_disabled`` is the dev escape hatch (``RAGBITS_AUTH_DISABLED``): ownerless conversation
+    rows are claimable by whoever asks, and sharing is off (no grant or link can exist, so
+    ownership is the whole permission answer). ``user_names`` is the directory lookup described
+    at :data:`UserNames`. ``turn_hooks`` are ``(extension id, hooks)`` pairs in extension-id order;
+    the id scopes each in-commit write view to the extension's own table namespace.
+    """
+
+    def __init__(
+        self,
+        db: Database,
+        adapters: dict[str, AgentAdapter],
+        *,
+        turn_hooks: Sequence[tuple[str, TurnHooks]] = (),
+        epilogue: Sequence[EpilogueProducer] = (),
+        epilogue_budget_s: float = DEFAULT_EPILOGUE_BUDGET_S,
+        memory_cipher: PayloadCipher | None = None,
+        auth_disabled: bool = False,
+        user_names: UserNames | None = None,
+    ) -> None:
+        self.db = db
+        self.adapters = adapters
+        self.turn_hooks = list(turn_hooks)
+        self.epilogue = list(epilogue)
+        self.epilogue_budget_s = epilogue_budget_s
+        self.memory_cipher = memory_cipher
+        self.auth_disabled = auth_disabled
+        self._user_names: UserNames = user_names or _no_user_names
+        self.active_turns = _ActiveTurns()
+
+    # --- the turn --------------------------------------------------------------------------------
+
+    async def run_turn(self, principal: Principal, run_input: RunAgentInput, *, channel: str) -> TurnHandle:
+        """Start one agent turn for ``principal`` and return its handle.
+
+        Only the trailing user message of ``run_input`` is read; the conversation is
+        ``run_input.thread_id`` (a fresh id when absent — the caller chooses its own opaque thread
+        ids). ``channel`` is the id of the channel admitting this turn, recorded with it.
+
+        Authorization happens here, before anything runs: a thread the caller may not write to is
+        refused with a ``not_found`` RUN_ERROR on the handle (a read grantee already knows the
+        conversation exists, so there is nothing to conceal, and "not found" is the code clients
+        already handle). A conversation with a turn already in flight raises
+        :class:`ConversationBusy`. Everything past that point — the adapter stream, persistence,
+        the epilogue — runs on a task of its own, reachable only through the handle.
+        """
+        tenant_id = principal.tenant_key
+        conversation_id = run_input.thread_id or new_id()
+        db = self.db
+
+        store = AguiStore(db)
+        row = await store.aget_conversation(tenant_id, conversation_id)
+        author: tuple[str, str | None] | None = None  # set only when a write grantee, not the owner, is replying
+        authorized_owner: str | None = None  # the conversation's owner, when that is not the writer
+        if row is not None:
+            owned = owned_by(row["user_id"], principal.user_id, allow_null_owner=self.auth_disabled)
+            if self.auth_disabled:
+                permission = Permission.WRITE if owned else Permission.NONE
+            else:
+                permission = await asyncio.to_thread(
+                    ConversationShareStore(db).effective_permission,
+                    tenant_id,
+                    conversation_id,
+                    principal.user_id,
+                    is_owner=owned,
+                )
+            if not permission.can_write:
+                # Someone reusing a thread_id they may not write to — either not theirs at all, or
+                # shared with them read-only. Both refuse identically. Getting get_conversation to
+                # stay tenant-only (not owner-filtered) matters here — an owner-filtered None would
+                # look identical to "brand new," and ensure_conversation's ON CONFLICT DO NOTHING
+                # would then silently append this turn into the real row under the wrong assumed
+                # sdk instead of refusing outright.
+                return TurnHandle._refused(
+                    conversation_id, RunErrorEvent(message="conversation not found", code="not_found")
+                )
+            if not owned:
+                # A write grantee replying in someone else's conversation: stamp the turn with who
+                # wrote it, so replay doesn't attribute it to whoever is reading. Looked up only
+                # on this branch — the owner's own turns need no author (absent means "the owner"),
+                # which keeps the common single-writer path at zero extra queries.
+                names = await self._user_names([principal.user_id])
+                author = (principal.user_id, names.get(principal.user_id) or principal.email)
+                # The persist re-checks ownership under the row lock; tell it whose conversation
+                # this turn was authorized against, or it would read as an ownership violation
+                # and silently drop the grantee's turn.
+                authorized_owner = row["user_id"]
+
+        # A write-shared conversation has more than one possible author, so two turns can now
+        # race. Persistence itself is safe (seq allocation and the memory journal's base-seq
+        # re-check both run inside the turn's write transaction), but two agent runs reasoning
+        # over the same memory concurrently would interleave into nonsense. Refuse the second
+        # rather than queue it: the writer can see the other person is mid-reply and try again,
+        # which is honest, where a silent wait behind an arbitrarily long agent run is not.
+        # Released in the producer's finally, so a cancelled turn never strands the claim.
+        #
+        # Outside the `row is not None` branch on purpose: two calls carrying the same *fresh*
+        # thread_id (a double-submit, or a client retrying a request whose response it never
+        # saw) both find no row, and would otherwise both run an agent over the same memory and
+        # race to create the conversation. The gate keys on the id, not on the row, so it
+        # serialises them exactly as it does two turns of an existing conversation.
+        if not self.active_turns.try_acquire(tenant_id, conversation_id):
+            raise ConversationBusy(conversation_id)
+
+        queue: asyncio.Queue = asyncio.Queue(maxsize=_STREAM_QUEUE_MAXSIZE)
+        delivery = _Delivery()
+        handle = TurnHandle(conversation_id, queue, delivery)
+        task = asyncio.create_task(
+            self._produce_turn(
+                principal,
+                run_input,
+                conversation_id,
+                row,
+                author,
+                authorized_owner,
+                channel,
+                queue,
+                delivery,
+            )
+        )
+        handle._task = task
+        _inflight_runs.add(task)
+        task.add_done_callback(_inflight_runs.discard)
+        return handle
+
+    async def _produce_turn(
+        self,
+        principal: Principal,
+        payload: RunAgentInput,
+        conversation_id: str,
+        row: dict | None,
+        author: tuple[str, str | None] | None,
+        authorized_owner: str | None,
+        channel: str,
+        queue: asyncio.Queue,
+        delivery: _Delivery,
+    ) -> None:
+        """Run one agent turn to completion and record it, pushing typed events onto ``queue``.
+
+        Runs as its own task (see ``run_turn``) so the handle's ``cancel()`` can stop it cleanly:
+        ``except CancelledError`` tears the adapter stream down and records the interrupted turn as
+        ``status='cancelled'``. Because this is a plain one-shot task cancellation (not a consumer's
+        re-delivering cancel scope), the ``aclose`` and persist awaits that follow complete. The
+        conversation's gate was acquired by ``run_turn`` and is released here, whatever happens.
+        """
+        tenant_id = principal.tenant_key
+        db = self.db
+        adapter: AgentAdapter | None = None
+        ctx: TurnContext | None = None
+        buffered: list[dict] = []
+        user = None
+        error: Exception | None = None
+        cancelled = False  # the run was torn down mid-stream — drives the recorded status
+        consumer_gone = False  # the consumer cancelled us (any point) — drives end-of-stream signalling
+        started = time.perf_counter()
+        try:
+            # The conversation's SDK is pinned on first contact: agent memory is not portable
+            # across SDKs, so a later `forwardedProps.agent` cannot re-route an old conversation.
+            forwarded = payload.forwarded_props if isinstance(payload.forwarded_props, dict) else {}
+            requested = forwarded.get("agent") or default_agent()
+            sdk = row["sdk"] if row else str(requested)
+            adapter = self.adapters.get(sdk)
+            if adapter is None and row is None and not forwarded.get("agent") and self.adapters:
+                # No explicit selection and the env default isn't served here (e.g. a RagbitsApp
+                # with its own registry): the first registered agent is the default.
+                sdk, adapter = next(iter(self.adapters.items()))
+            if adapter is None:
+                await queue.put(RunErrorEvent(message=f"unknown agent adapter: {sdk}", code="unknown_agent"))
+                return
+
+            blobs = RedbBlobStore(db)
+            ctx = TurnContext(
+                tenant_id=tenant_id,
+                conversation_id=conversation_id,
+                run_input=payload,
+                principal=principal,
+                owner_user_id=authorized_owner,
+                blob_store=blobs,
+                channel_id=channel,
+            )
+            if row:
+                ctx.session_id = row["provider_session_id"]
+                # The journal is a conversation's ONLY agent-memory source (blob memory is gone);
+                # an empty journal means a fresh start. Unconditional: adapters that don't use
+                # ctx.memory (the Claude SDK resumes through its native session store) simply
+                # never have journal rows, so this is one empty SELECT for them.
+                journal = MemoryJournalStore(db, self.memory_cipher)
+                materialized = await journal.amaterialize(tenant_id, conversation_id)
+                if materialized is not None:
+                    ctx.memory, ctx.journal_base_seq = materialized
+            if getattr(adapter, "needs_session_store", False):
+                # The SDK mirrors transcript entries *during* the run, each append its own small
+                # write transaction — necessarily outside the turn's persist transaction (they
+                # happen while the agent is still streaming), which is why the dropped-turn path
+                # keeps a compensating cleanup for these rows.
+                ctx.session_store = RedbSessionStore(db, tenant_id, conversation_id)
+
+            user = last_user_message(payload)
+            if user:
+                parts = attachment_parts(payload)
+                # Reject abusive uploads before running the agent — oversized parts, inline data
+                # smuggled through a url source, too many/too large in aggregate. The client cap is
+                # advisory; this is the server-side backstop. Nothing is streamed, persisted, or run.
+                rejection = reject_attachments(parts)
+                if rejection is not None:
+                    message, code = rejection
+                    await queue.put(RunErrorEvent(message=message, code=code))
+                    return
+                # Uploaded files are dehydrated to tenant blob refs so the log carries references,
+                # not base64 (@nb/domain Blob); the live model still sees the inline bytes via the
+                # adapter's run_input. Done off-thread — dehydration writes blob rows. The stored
+                # refs land on ctx.blob_refs so _persist_turn links them to this conversation —
+                # that link is what entitles the owner to download them later (read_blob).
+                attachments, stored_refs = await asyncio.to_thread(dehydrate_attachments, parts, blobs, tenant_id)
+                ctx.blob_refs.extend(stored_refs)
+                # The log-only record of the turn's input — never streamed back (the client
+                # already displays what it typed), but replay needs it.
+                buffered.append(
+                    event_to_wire(user_message_event(*user, attachments=attachments or None, author=author))
+                )
+
+            if row is None:
+                # First contact: register the conversation before a single token streams, so a client
+                # acting on this reply finds a conversation to act on (@nb/task/0020). Only when the
+                # row is missing — on a continuation there is nothing to create, and skipping keeps
+                # the common path free of an extra lock round-trip. `adapter.sdk` (not the registry
+                # key) is what _persist_turn pins, and the pin lands on whichever INSERT wins the
+                # first insert, so both paths must name it identically or a continuation would
+                # look up an sdk that was never registered.
+                await asyncio.to_thread(_register_conversation, db, adapter.sdk, ctx, user[1] if user else None)
+
+            # Pre-stream extension hooks (e.g. the annotations extension's `before`-phase classify,
+            # whose labels the agent reads via `UserContext.annotations`). Best-effort: a failure
+            # here must never break or fail the turn. Awaited on the loop, so a hook's async work
+            # aborts mid-flight if the consumer cancels during this pre-response step.
+            ctx.user_text = user[1] if user else None
+            for _ext_id, hooks in self.turn_hooks:
+                try:
+                    await hooks.before_turn(ctx, db)
+                except Exception:
+                    logger.exception("before-turn hook failed (conversation=%s)", conversation_id)
+
+            agen = adapter.stream(ctx)
+            # The turn's identity, readable ambiently from agent tool code (rb2.current_context())
+            # — set here, once for every adapter shape, so bring-your-own-agent tools get it too.
+            context_token = set_turn_context(user_context_from(ctx))
+            # Extension turn scopes (e.g. an observability span) wrap the whole stream so their
+            # duration is the turn's latency; ctx outputs (usage, model) are filled by exit time.
+            with contextlib.ExitStack() as turn_scopes:
+                for _ext_id, hooks in self.turn_hooks:
+                    turn_scopes.enter_context(hooks.turn_scope(ctx))
+                try:
+                    async for event in agen:
+                        # An adapter may *yield* a terminal RUN_ERROR instead of raising: the
+                        # Pydantic SDK swallows its run exception into an event, and the ragbits
+                        # ChatInterface path turns a v1 ``ErrorResponse`` into one. Either way the
+                        # turn failed, and without noticing here it would record as `active` and
+                        # collect post-commit hooks and an epilogue for a reply that never landed
+                        # (@nb/task/0077). The adapter's own message is already on the wire, so
+                        # this only classifies — it does not emit a second error event.
+                        if isinstance(event, RunErrorEvent) and error is None:
+                            error = AdapterReportedError(event.message or "the agent run failed")
+                            for _ext_id, hooks in self.turn_hooks:
+                                try:
+                                    hooks.on_turn_error(ctx, error)
+                                except Exception:
+                                    logger.exception("turn-error hook failed (conversation=%s)", conversation_id)
+                        buffered.append(event_to_wire(event))
+                        await queue.put(event)  # backpressure: a slow consumer paces the run
+                except asyncio.CancelledError:
+                    # The consumer cancelled us. Fall through to the aclose below (deterministic
+                    # teardown — e.g. the Claude subprocess is terminated) and record the
+                    # interrupted turn. Caught, not re-raised, so this task's single teardown+persist runs.
+                    cancelled = True
+                    consumer_gone = True
+                except Exception as exc:  # surface as an AG-UI run error, then record the failed turn
+                    if error is not None:
+                        # The adapter already reported this turn's failure by yielding a terminal
+                        # RUN_ERROR (classified above): hooks fired then, and the client holds the
+                        # adapter's own message. Re-running the hooks would double-count the one
+                        # failure, and a second error event would contradict the terminal one — so
+                        # this raise (generator teardown noise, usually) is logged and nothing more.
+                        logger.exception(
+                            "agent generator raised after reporting a RUN_ERROR (conversation=%s)", conversation_id
+                        )
+                    else:
+                        error = exc
+                        for _ext_id, hooks in self.turn_hooks:
+                            try:
+                                hooks.on_turn_error(ctx, exc)
+                            except Exception:
+                                logger.exception("turn-error hook failed (conversation=%s)", conversation_id)
+                        logger.exception("agent run failed (conversation=%s)", conversation_id)
+                        error_event = _run_error_event(exc)
+                        buffered.append(event_to_wire(error_event))
+                        await queue.put(error_event)
+                finally:
+                    reset_turn_context(context_token)
+                    # Close the adapter generator chain so each SDK's own cleanup runs now (kill the CLI
+                    # subprocess / abort the httpx stream) rather than lingering until GC finalization.
+                    try:
+                        await agen.aclose()
+                    except asyncio.CancelledError:
+                        # Cancelled while the SDK was tearing down — possibly *after* the stream
+                        # completed. suppress(Exception) would let this BaseException unwind past
+                        # the persist below, dropping a fully-delivered turn's record; instead fall
+                        # into the cancelled bookkeeping so the turn is still a recorded turn.
+                        cancelled = True
+                        consumer_gone = True
+                    except Exception:  # teardown noise must not mask the run's own outcome
+                        pass
+
+            if cancelled:
+                # The adapter's post-stream finalize never ran, so usage/memory are only partial; a
+                # cancelled turn deliberately does not advance conversation memory (@nb/adr/0013).
+                usage = dict(ctx.usage)
+                usage["status"] = "cancelled"
+            elif error:
+                # The class name only — a stable code for metrics. The full text is in the server log
+                # and the client's RUN_ERROR; persisted into `turns` it would outlive erasure (usage
+                # rows are tombstoned, not deleted) carrying provider/content fragments.
+                usage = {"status": "error", "error": type(error).__name__}
+            else:
+                usage = dict(ctx.usage)
+            usage["latency_ms"] = int((time.perf_counter() - started) * 1000)
+
+            if cancelled:
+                # Record only the events the consumer actually took, plus the log-only user message
+                # (buffered first, so it precedes the stream events). Events still sitting in the
+                # bounded queue were produced but never delivered; persisting them would replay
+                # content past the user's visible stop point. The consumer has stopped by now (it
+                # cancelled us), so `delivery.count` is final and the delivered events are
+                # buffered[user:] in order — a single contiguous prefix.
+                user_event_count = 1 if user else 0
+                events_to_persist = buffered[: user_event_count + delivery.count]
+            else:
+                events_to_persist = buffered
+
+            # Persist the turn. A cancel can land *during* this step — the stream has finished
+            # but the end-of-stream sentinel isn't queued yet — which cancels this task. The worker
+            # runs the whole write transaction in a thread and can't be interrupted; letting the
+            # cancellation unwind here would drop the await while the transaction still runs.
+            # Shield the worker and await it to completion even under cancellation.
+            # It returns the committed turn_index (None when the turn was dropped) for annotation.
+            turn_index: int | None = None
+            persist = asyncio.ensure_future(
+                asyncio.to_thread(
+                    _persist_turn,
+                    db,
+                    adapter.sdk,
+                    payload.run_id,
+                    ctx,
+                    events_to_persist,
+                    usage,
+                    user[1] if user else None,
+                    "cancelled" if cancelled else ("error" if error else "active"),
+                    self.memory_cipher,
+                    self.turn_hooks,
+                )
+            )
+            try:
+                turn_index = await asyncio.shield(persist)
+            except asyncio.CancelledError:
+                # Cancelled mid-persist. Our one-shot cancel was consumed by the shield; the
+                # worker keeps running (shielded), so await it out before giving up.
+                consumer_gone = True
+                try:
+                    turn_index = await persist
+                except Exception:
+                    logger.exception("turn persistence failed after cancellation (conversation=%s)", conversation_id)
+
+            # Post-commit hooks + epilogue, for a committed turn (turn_index is not None) that
+            # wasn't cancelled or errored — a stop must not kick off fresh post-turn work
+            # (@nb/adr/0013), and an errored turn gets no follow-up (its pre-response state, e.g.
+            # the annotations extension's `before`-phase labels, already landed atomically inside
+            # the persist transaction via `in_commit`). Only "active" turns reach this block, so
+            # the `Epilogue.status` handed to producers is always "active" today.
+            if turn_index is not None and not cancelled and error is None:
+                ctx.assistant_text = assistant_text_from_events(events_to_persist)
+
+                # After-commit hooks + epilogue, under ONE wall-clock budget (@nb/adr/0019 amended)
+                # so a slow hook or producer can never hold the stream open indefinitely
+                # (@nb/adr/0013). Hooks run first — an extension that computes state for producers
+                # (e.g. the annotations extension's inline classify) hands it over via `ctx.extras`
+                # — then the producers. Everything is best-effort: whatever raises is logged and
+                # skipped, on budget expiry the rest is dropped and the stream still closes; the
+                # turn stays committed. NOTE: epilogue events are emitted live only — not in
+                # `events_to_persist` (already committed), so they do not replay on history reload;
+                # durable state must live elsewhere, e.g. `metadata.annotations` (@nb/task/0047).
+                if self.turn_hooks or self.epilogue:
+
+                    async def _emit(wire_event: Any) -> None:
+                        await queue.put(wire_event)
+
+                    async def _emit_epilogue() -> None:
+                        # The annotations extension's after-commit handoff: this turn's applied
+                        # labels and the stored state before it (for producers that diff).
+                        handoff = ctx.extras.get("annotations") or {}
+                        epi = Epilogue(
+                            tenant_id=ctx.tenant_id,
+                            conversation_id=ctx.conversation_id,
+                            turn_index=turn_index,
+                            user_text=ctx.user_text,
+                            assistant_text=ctx.assistant_text or "",
+                            annotations=handoff.get("applied") or {},
+                            previous_annotations=handoff.get("previous"),
+                            # Always "active": the guard above already excluded cancelled/errored turns.
+                            status="active",
+                        )
+                        for produce in self.epilogue:
+                            try:
+                                for wire_event in (await produce(epi)) or []:
+                                    await _emit(wire_event)
+                            except asyncio.CancelledError:
+                                raise
+                            except Exception:
+                                logger.exception("epilogue producer failed (conversation=%s)", conversation_id)
+
+                    async def _post_commit() -> None:
+                        for _ext_id, hooks in self.turn_hooks:
+                            try:
+                                await hooks.after_commit(ctx, turn_index, _emit)
+                            except asyncio.CancelledError:
+                                raise
+                            except Exception:
+                                logger.exception("after-commit hook failed (conversation=%s)", conversation_id)
+                        if self.epilogue:
+                            await _emit_epilogue()
+
+                    try:
+                        await asyncio.wait_for(_post_commit(), timeout=self.epilogue_budget_s)
+                    except asyncio.TimeoutError:
+                        logger.warning(
+                            "epilogue budget exceeded (%.1fs); dropped remaining follow-up (conversation=%s)",
+                            self.epilogue_budget_s,
+                            conversation_id,
+                        )
+                    except asyncio.CancelledError:
+                        # Cancelled during the hooks/emit — the turn is already committed, so just
+                        # stop (no card). Fall through to the finally.
+                        consumer_gone = True
+        except Exception:
+            # Everything mid-stream is already handled above (the adapter loop's `except Exception`
+            # runs the persist path); what lands here is pre-stream setup — conversation load,
+            # memory fetch, dehydration — or the persist tail itself. Without this the stream
+            # would end with zero events and the exception would surface only as asyncio's
+            # GC-time "Task exception was never retrieved". Log it and close the stream with a
+            # generic RUN_ERROR: no str(exc) to the client — setup failures quote DSNs and refs.
+            logger.exception("turn failed outside the stream (conversation=%s)", conversation_id)
+            if not consumer_gone:
+                with contextlib.suppress(asyncio.QueueFull):
+                    queue.put_nowait(
+                        RunErrorEvent(message="internal error while running the turn", code="internal_error")
+                    )
+        finally:
+            self.active_turns.release(tenant_id, conversation_id)
+            # Signal end-of-stream. When the consumer is gone nobody drains the queue, so an awaiting
+            # put would block this task forever — drop the sentinel non-blockingly (the handle doesn't
+            # need it, it already stopped). Otherwise the consumer is still draining, so await to
+            # guarantee delivery even if a slow consumer left the (bounded) queue full.
+            if consumer_gone:
+                with contextlib.suppress(asyncio.QueueFull):
+                    queue.put_nowait(_STREAM_DONE)
+            else:
+                await queue.put(_STREAM_DONE)
+
+    # --- reads -----------------------------------------------------------------------------------
+
+    async def _claim_pending_shares(self, principal: Principal) -> None:
+        """Turn any share addressed to this principal's email into a real grant (@nb/adr/0022).
+
+        Called from the two conversation reads rather than from the auth backend's sign-in upsert:
+        the auth package must not import the store, and this way a share invited *while* someone
+        is already signed in is picked up on their next list refresh instead of waiting for a
+        re-login. One indexed lookup that normally matches nothing.
+
+        Gated on ``email_verified`` — an unverified (or embed-token, which carries none) principal
+        must never claim a grant addressed to an address it has not proven. That is the same rule
+        ``derive_tenant_key`` applies before letting an ``hd`` claim place someone in a tenant, and
+        it is the one check standing between "invite by email" and "claim anyone's invite".
+        """
+        if self.auth_disabled or not principal.email or not principal.email_verified:
+            return
+        await asyncio.to_thread(
+            ConversationShareStore(self.db).claim_pending_shares,
+            principal.tenant_key,
+            principal.user_id,
+            principal.email,
+        )
+
+    async def list_conversations(self, principal: Principal) -> dict:
+        """The caller's conversations, latest first: their own (``owned: true``) plus any shared
+        *with* them (``owned: false``, ``shared_by`` naming the owner, ``permission`` saying whether
+        they may reply, ``unseen`` badging one they have not opened yet). Sharing is off under the
+        dev escape hatch, so the shared list is empty there — the extra query is skipped."""
+        tenant_id = principal.tenant_key
+        db = self.db
+        # Before listing, not after: a share invited by email lands here the first time the
+        # recipient's app loads, which is the whole point of not mailing them a link.
+        await self._claim_pending_shares(principal)
+        owned = await AguiStore(db).alist_conversations(
+            tenant_id, principal.user_id, allow_null_owner=self.auth_disabled
+        )
+        shared = (
+            []
+            if self.auth_disabled
+            else await asyncio.to_thread(ConversationShareStore(db).list_shared_with, tenant_id, principal.user_id)
+        )
+        # Resolve the sharers' display identities ("shared by Alice", not "shared by
+        # google_1076…") — one batch lookup, only when something is shared at all.
+        sharers = await self._user_names(sorted({r["shared_by"] for r in shared})) if shared else {}
+
+        def _summary(r: dict, *, owned: bool) -> dict:
+            return {
+                "conversation_id": r["conversation_id"],
+                "title": r["title"],
+                "sdk": r["sdk"],
+                "status": r["status"],
+                "created_at": r["created_at"].isoformat(),
+                "updated_at": r["updated_at"].isoformat(),
+                "owned": owned,
+                "shared_by": None if owned else sharers.get(r["shared_by"], r["shared_by"]),
+                # An owner always has full reach and nothing to be notified about; for a shared
+                # row, `unseen` is what badges "someone just shared this with you" in the
+                # sidebar. Only a personal grant is badgeable (`via_grant`): a conversation
+                # reachable purely because the org link is open has no grant row to stamp, and
+                # an org-wide door is a standing affordance rather than a notification
+                # addressed to anyone.
+                "permission": Permission.WRITE.value if owned else parse_permission(r["permission"]).value,
+                "unseen": False if owned else bool(r["via_grant"]) and r["seen_at"] is None,
+            }
+
+        payload = {
+            "conversations": [_summary(r, owned=True) for r in owned] + [_summary(r, owned=False) for r in shared]
+        }
+        for _ext_id, hooks in self.turn_hooks:
+            payload = await hooks.augment_conversation_list(principal, db, payload)
+        return payload
+
+    async def read_conversation(self, principal: Principal, conversation_id: str) -> dict | None:
+        """Turn-grouped replay: the stored AG-UI events, exactly as they went over the wire.
+
+        Replaying each turn's ``events`` through the frontend's AG-UI mapper reconstructs the
+        assistant side; ``user`` carries the turn's input (from the log-only user-message event).
+
+        Readable by the owner, by anyone the owner shared it with, or by any member of the
+        organization while a live org link exists (@nb/adr/0022); anyone else reads ``None``, same
+        as a wrong id. ``permission`` tells a channel how much to enable — ``write`` means the
+        caller may reply, ``read`` transcript only — and ``owned`` still gates the owner-only
+        affordances (rename, delete, ratings).
+        """
+        tenant_id = principal.tenant_key
+        db = self.db
+        # A deep link into a conversation shared by email must work on first click, before the
+        # list has ever loaded — so the claim runs here too.
+        await self._claim_pending_shares(principal)
+        store = AguiStore(db)
+        row = await store.aget_conversation(tenant_id, conversation_id)
+        if row is None:
+            return None
+        owned = owned_by(row["user_id"], principal.user_id, allow_null_owner=self.auth_disabled)
+        if self.auth_disabled:
+            # Sharing is off under the dev escape hatch, so no grant or link can legitimately
+            # exist there; ownership is the whole answer (mirrors the list's skip).
+            permission = Permission.WRITE if owned else Permission.NONE
+        else:
+            permission = await asyncio.to_thread(
+                ConversationShareStore(db).effective_permission,
+                tenant_id,
+                conversation_id,
+                principal.user_id,
+                is_owner=owned,
+            )
+        if not permission.can_read:
+            return None
+        if not owned and not self.auth_disabled:
+            # First open clears the "new share" badge. A no-op for a link-only reader, who has no
+            # grant row — nothing was addressed to them personally to mark as seen.
+            await asyncio.to_thread(
+                ConversationShareStore(db).mark_share_seen, tenant_id, conversation_id, principal.user_id
+            )
+        event_rows = await store.aload_events(tenant_id, conversation_id)
+
+        turns: list[dict] = []
+        by_index: dict[int, dict] = {}
+        for event_row in event_rows:
+            turn = by_index.get(event_row["turn_index"])
+            if turn is None:
+                turn = {"turn_index": event_row["turn_index"], "user": None, "events": []}
+                by_index[event_row["turn_index"]] = turn
+                turns.append(turn)
+            event = event_row["event"]
+            if event.get("type") == "CUSTOM" and event.get("name") == USER_MESSAGE_EVENT:
+                turn["user"] = event.get("value")
+            else:
+                turn["events"].append(event)
+        payload = {
+            "conversation_id": row["conversation_id"],
+            "title": row["title"],
+            "sdk": row["sdk"],
+            "status": row["status"],
+            "owned": owned,
+            "permission": permission.value,
+            "turns": turns,
+        }
+        # Extension enrichment — e.g. rb2-feedback merges the owner's stored ratings in, so
+        # replay shows the thumbs the user already gave.
+        for _ext_id, hooks in self.turn_hooks:
+            payload = await hooks.augment_conversation(principal, db, payload)
+        return payload
+
+    async def read_blob(self, principal: Principal, blob_id: str) -> tuple[bytes, str] | None:
+        """An artifact's bytes and media type. Readable by the conversation's owner OR anyone it is
+        shared with — by grant or by a live org link (@nb/adr/0022); a ref belonging to another
+        tenant, or to a conversation the caller can neither own nor read via a share, is ``None``.
+
+        ``blob_id`` is the bare sha256 hexdigest ``ragbits.artifact`` events and user-message
+        attachment refs carry (``blobs.make_ref``); the bytes live in the blob store, never in the
+        event log (@nb/domain Blob)."""
+        tenant_id = principal.tenant_key
+        ref = blob_ref(blob_id)
+        db = self.db
+        try:
+            store = AguiStore(db)
+            can_read = await store.aowns_blob(tenant_id, ref, principal.user_id, allow_null_owner=self.auth_disabled)
+            if not can_read and not self.auth_disabled:
+                can_read = await asyncio.to_thread(
+                    ConversationShareStore(db).blob_is_shared_with, tenant_id, ref, principal.user_id
+                )
+            if not can_read:
+                return None
+            return await RedbBlobStore(db).aget(ref, tenant_id=tenant_id)
+        except KeyError:
+            return None
+
+
+# --- persistence ---------------------------------------------------------------------------------
+
+
+def _register_conversation(db: Database, sdk: str, ctx: TurnContext, title_hint: str | None) -> bool:
+    """Land the conversation's registry row (and its first-turn title) before the agent runs.
+
+    Everything else about a turn is still written by ``_persist_turn`` once the stream ends. This
+    only creates the row a client needs in order to act on the reply it is already looking at: the
+    feedback write is gated on the conversation row existing, so a thumb pressed the instant a
+    first reply finishes used to 404 against a conversation that provably existed on the user's
+    screen (@nb/task/0016's persist race). The row now exists from the first token.
+
+    Deliberately narrow. Three things it must NOT do, each a way to break something that works:
+
+    - **No journal write.** ``_persist_journal_memory`` writes a full-state checkpoint instead of
+      the adapter's delta whenever the journal head moved since the turn loaded its memory. A
+      turn-start append would move the head every time, silently degrading every turn to a
+      checkpoint and undoing the per-turn deltas @nb/adr/0015's journal exists for. Nothing here
+      touches ``memory_journal``.
+    - **No ``agui_events`` or ``turns`` row.** ``next_turn_index`` allocates from the MAX over both
+      tables under the persist lock; a row written here would consume index N and leave the rest of
+      the exchange at N+1, rendering one turn as two. The event log stays buffered to the end.
+    - **No long-held transaction.** Entered and left immediately rather than kept open across the
+      run: redb has ONE writer, so a write transaction held for the whole agent run would stall
+      every other conversation's persistence process-wide, and an erase landing mid-run could not
+      land at all.
+
+    Uses ``store.turn()`` rather than a bare ``ensure_conversation`` so the row is created under
+    the same erased/ownership guards the persist path takes — one set of invariants, not two.
+    Returns False when those guards refuse: an erased gravestone (which ``get_conversation``
+    reports as nonexistent, hence the caller's ``row is None``), or a conversation another user
+    created since the turn-start owner check. Neither is fatal here — the turn runs on and
+    ``_persist_turn`` raises the same error under the same guard, dropping it exactly as it does
+    today. Registration closes a race; it is not a new gate.
+    """
+    store = AguiStore(db, sdk=sdk)
+    # Same derivation as ``_persist_turn`` — the owner this turn was authorized against, not the
+    # writer. A write-shared conversation (@nb/adr/0022) is legitimately continued by someone who
+    # does not own it; passing the writer would make store.turn() refuse the registration as an
+    # ownership violation and lose the row this function exists to create.
+    owner_user_id = ctx.owner_user_id or (ctx.principal.user_id if ctx.principal else None)
+    try:
+        with store.turn(ctx.tenant_id, ctx.conversation_id, owner_user_id=owner_user_id):
+            # turn() itself does the create-if-missing and the guarded erased/ownership checks;
+            # the title is the only extra write, so a run killed mid-stream leaves a conversation
+            # the user can recognise in the sidebar instead of an untitled empty one. Idempotent
+            # (only when no title is set), which keeps _persist_turn's own call a no-op afterwards.
+            if title_hint:
+                store.set_title_if_empty(ctx.tenant_id, ctx.conversation_id, title_hint[:MAX_TITLE_LENGTH])
+    except (ConversationErasedError, ConversationOwnershipError) as exc:
+        logger.info("skipping turn-start conversation registration (conversation=%s): %s", ctx.conversation_id, exc)
+        return False
+    return True
+
+
+def _persist_turn(
+    db: Database,
+    sdk: str,
+    run_id: str | None,
+    ctx: TurnContext,
+    wire_events: list[dict],
+    usage: dict,
+    title_hint: str | None,
+    status: str,
+    memory_cipher: PayloadCipher | None = None,
+    turn_hooks: Sequence[tuple[str, TurnHooks]] = (),
+) -> int | None:
+    """ONE write transaction per turn (events + usage + llm_calls + blob links + memory + session
+    id + the conversation's status + extension in-commit hooks), like the runners.
+
+    Returns the committed ``turn_index`` so the caller can run the post-commit hooks and epilogue
+    against it, or ``None`` when the turn was dropped.
+
+    A conversation erased while this run was streaming (the delete landed between load and
+    persist), or created and owned by *another user* since the turn-start ownership check,
+    raises from ``store.turn()`` — the gravestone must not be resurrected, and the turn must not
+    append into someone else's conversation. Either way the turn's persistence is dropped (for an
+    erase, losing the in-flight turn is the intended outcome), including any Claude session rows
+    the SDK mirrored mid-run in its own small transactions; ``None`` is returned so no annotation
+    is scheduled. Journal-mode memory writes need no such cleanup: they happen inside this
+    transaction, so the abort drops them with everything else."""
+    store = AguiStore(db, sdk=sdk)
+    # The owner this turn was authorized against — the conversation's existing owner when continuing
+    # one, the writer themselves when this turn creates it. Not simply the writer: a write-shared
+    # conversation (@nb/adr/0022) is legitimately continued by someone who does not own it, and
+    # passing the writer here would make store.turn() drop every such turn as an ownership violation.
+    owner_user_id = ctx.owner_user_id or (ctx.principal.user_id if ctx.principal else None)
+    # Who to bill this turn to (@nb/task/0055): the *writer*, which for a write-shared conversation
+    # is not the owner above. Written on every served turn, not only when the two differ — the erase
+    # tombstone rewrites `conversation_id`, so a NULL here could never afterwards be resolved back to
+    # an owner, and "cost by actor" would grow a join it cannot satisfy.
+    actor_user_id = ctx.principal.user_id if ctx.principal else None
+    try:
+        with store.turn(ctx.tenant_id, ctx.conversation_id, owner_user_id=owner_user_id) as txn:
+            if ctx.owner_user_id is not None and ctx.principal is not None:
+                # A write grantee's run was authorized at turn start, minutes ago. Re-check
+                # inside the persist transaction: an owner who revokes mid-stream expects that to
+                # take effect, and without this the turn still lands — leaving a message in their
+                # transcript that the writer can no longer even see. Only on the grantee branch,
+                # so an owner's own turn (which nobody can revoke) still costs nothing.
+                still_allowed = ConversationShareStore(db).effective_permission(
+                    ctx.tenant_id, ctx.conversation_id, ctx.principal.user_id, is_owner=False
+                )
+                if not still_allowed.can_write:
+                    raise ConversationOwnershipError(
+                        f"write access to conversation {ctx.conversation_id!r} was revoked during the run "
+                        "— refusing to persist into it"
+                    )
+            turn_index = store.next_turn_index(ctx.tenant_id, ctx.conversation_id)
+            store.append_events(ctx.tenant_id, ctx.conversation_id, turn_index, run_id, wire_events)
+            store.append_usage(
+                ctx.tenant_id,
+                ctx.conversation_id,
+                turn_index,
+                ctx.provider,
+                ctx.model,
+                usage,
+                actor_user_id=actor_user_id,
+                channel=ctx.channel_id,
+            )
+            if ctx.blob_refs:
+                store.link_blobs(ctx.tenant_id, ctx.conversation_id, ctx.blob_refs)
+            if ctx.llm_calls:
+                store.append_llm_calls(ctx.tenant_id, ctx.conversation_id, turn_index, ctx.llm_calls)
+            if ctx.new_memory_checkpoint is not None or ctx.new_memory_entries or ctx.new_memory is not None:
+                _persist_journal_memory(db, ctx, memory_cipher, txn)
+            if ctx.new_session_id:
+                store.set_provider_session_id(ctx.tenant_id, ctx.conversation_id, ctx.new_session_id)
+            if title_hint:
+                store.set_title_if_empty(ctx.tenant_id, ctx.conversation_id, title_hint[:MAX_TITLE_LENGTH])
+            # How the run ended, in the same transaction as the run itself. Written before the
+            # extension hooks so a hook reads the status the turn is about to commit, and inside
+            # the transaction because a turn's outcome is part of the turn: a separate write would
+            # cost a third fsync on the process-wide writer, and a crash in the gap between the two
+            # commits would leave a finished conversation reading `active` forever. A dropped turn
+            # (erased/ownership) aborts this along with everything else, which is what we want —
+            # there is no outcome to record for an exchange that was never recorded.
+            store.set_status(ctx.tenant_id, ctx.conversation_id, status)
+            # Extension in-commit hooks: same atomicity as the turn (e.g. the annotations
+            # extension lands the `before`-phase labels with the turn they describe). The view is
+            # re-scoped per hook, so each extension writes only its own tables. A hook that
+            # raises aborts the whole turn's persistence — the documented contract: only raise to
+            # refuse the turn.
+            for ext_id, hooks in turn_hooks:
+                hook_started = time.monotonic()
+                hooks.in_commit(ctx, txn.scoped(ext_id), turn_index)
+                held = time.monotonic() - hook_started
+                if held > IN_COMMIT_BUDGET_S:
+                    # The writer is exclusive and process-wide, so this hook delayed every other
+                    # conversation's persistence by `held`. Name it: the symptom (turns stalling
+                    # everywhere) surfaces nowhere near the extension that caused it.
+                    logger.warning(
+                        "extension %r held the turn transaction for %.2fs in in_commit "
+                        "(conversation=%s, budget=%.2fs) — every other write in the process waited "
+                        "on it; move the slow part to before_turn or after_commit",
+                        ext_id,
+                        held,
+                        ctx.conversation_id,
+                        IN_COMMIT_BUDGET_S,
+                    )
+    except (ConversationErasedError, ConversationOwnershipError) as exc:
+        logger.info("dropping the turn's persistence (conversation=%s): %s", ctx.conversation_id, exc)
+        # Compensating cleanup in a second short write transaction: session rows and blobs were
+        # committed mid-run in their own transactions, *before* the (now aborted) persist that
+        # would have justified them.
+        with db.write_sync(CORE.module_id) as cleanup:
+            session_ids = {ctx.session_id, ctx.new_session_id} - {None}
+            if session_ids:
+                delete_sessions(cleanup, ctx.tenant_id, session_ids)
+            # Blobs dehydrated during this turn would be orphaned forever (their conversation
+            # links never landed, and the dropped turn's events never recorded a mention). GC
+            # each unless the blob_refs reverse index shows any conversation still referencing
+            # it — a byte-identical blob owned by another conversation (content-addressed dedup)
+            # survives. Agent memory lives in memory_journal, not in a blob, so there is no
+            # memory-blob owner to guard against here.
+            for ref in ctx.blob_refs:
+                if not cleanup.prefix(BLOB_REFS, ctx.tenant_id, ref, limit=1):
+                    cleanup.delete(BLOBS, (ctx.tenant_id, ref))
+        return None
+    return turn_index
+
+
+def _persist_journal_memory(db: Database, ctx: TurnContext, cipher: PayloadCipher | None, txn) -> None:
+    """One turn's memory into the journal, inside the caller's turn transaction.
+
+    Precedence: an adapter checkpoint (compaction, adapter-detected divergence) always wins.
+    A moved journal head means a concurrent turn landed first (memory is loaded before the turn
+    lock): appending would concatenate against the wrong base, so the full state
+    (``ctx.new_memory``) is written as a checkpoint instead — last-wins, like the snapshot
+    overwrite this replaced. Adapter entries append next. Finally, an adapter that filled only
+    ``new_memory`` (the ``init_agent`` function shape — consumer code may edit the history it was
+    handed, so the adapter cannot cut a delta) gets the core-side cut: ``journal_delta`` appends
+    the suffix when the turn only added to the loaded state, or a checkpoint when it rewrote it.
+    The per-turn info log is the write-amplification meter for that shape — a conversation logging
+    ``checkpoint`` every turn is paying full-state writes and should be looked at.
+    """
+    journal = MemoryJournalStore(db, cipher)
+    sdk, version = ctx.memory_sdk, ctx.memory_sdk_version
+    if ctx.new_memory_checkpoint is not None:
+        journal.append_checkpoint(ctx.tenant_id, ctx.conversation_id, ctx.new_memory_checkpoint, sdk, version, txn=txn)
+    elif journal.head_seq(ctx.tenant_id, ctx.conversation_id, txn=txn) != ctx.journal_base_seq:
+        journal.append_checkpoint(ctx.tenant_id, ctx.conversation_id, bytes(ctx.new_memory), sdk, version, txn=txn)
+    elif ctx.new_memory_entries:
+        for payload in ctx.new_memory_entries:
+            journal.append_entry(ctx.tenant_id, ctx.conversation_id, payload, sdk, version, txn=txn)
+    else:
+        prior = json.loads(bytes(ctx.memory)) if ctx.memory else []
+        kind, payload = journal_delta(prior, json.loads(bytes(ctx.new_memory)))
+        if kind == "entry":
+            journal.append_entry(ctx.tenant_id, ctx.conversation_id, payload, sdk, version, txn=txn)
+        else:
+            journal.append_checkpoint(ctx.tenant_id, ctx.conversation_id, payload, sdk, version, txn=txn)
+        logger.info("journal write for a served function: %s (conversation=%s)", kind, ctx.conversation_id)

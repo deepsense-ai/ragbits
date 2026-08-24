@@ -20,8 +20,8 @@ from agents import RunResultStreaming
 from agents.stream_events import RawResponsesStreamEvent
 from pydantic_ai import Agent
 from pydantic_ai.models.test import TestModel
-from rb2.serve.agents.base import TurnContext
-from rb2.serve.registration import (
+from rb2.core.adapter import TurnContext
+from rb2.core.registration import (
     adapter_module,
     build_registered_adapters,
     clear_registry,
@@ -258,7 +258,7 @@ async def test_openai_function_without_a_yielded_result_handle_warns_and_loses_m
 
 def test_default_agent_is_first_registration_when_env_unset(monkeypatch):
     monkeypatch.delenv("AGUI_AGENT", raising=False)
-    from rb2.serve.config import default_agent
+    from rb2.core.config import default_agent
 
     assert default_agent() == "pydantic_ai"  # nothing registered: the demo default
 

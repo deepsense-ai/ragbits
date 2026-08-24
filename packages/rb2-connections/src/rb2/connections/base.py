@@ -8,8 +8,8 @@ per-turn tool builder (``tools.py`` — SDK-agnostic, shared by every adapter) n
 ``begin_authorize``/``handle_callback``. A new provider (Slack, ...) or an entirely new credential
 shape (a static API key, a service-account file, ...) is one new class implementing one or both
 protocols — never an edit to the router, the tool builder, or the grant
-store. Mirrors the existing ``AgentAdapter`` protocol (``rb2.serve.agents.base``) and the
-``_FRAMEWORK_MODULES`` registry (``rb2.serve.registration``): one seam, one implementation per
+store. Mirrors the existing ``AgentAdapter`` protocol (``rb2.core.adapter``) and the
+``_FRAMEWORK_MODULES`` registry (``rb2.core.registration``): one seam, one implementation per
 kind, registered by the app author, not hardcoded in core.
 """
 

@@ -1,7 +1,7 @@
 """Pydantic AI adapter for the ragbits AG-UI serving layer.
 
 Installed as its own distribution (``rb2-adapters-pydantic``) so the core serving layer never
-imports the SDK; ``rb2.serve.registration`` resolves this module for ``framework="pydantic_ai"``.
+imports the SDK; ``rb2.core.registration`` resolves this module for ``framework="pydantic_ai"``.
 """
 
 from .adapter import (

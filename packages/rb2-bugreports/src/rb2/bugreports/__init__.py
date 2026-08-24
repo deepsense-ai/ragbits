@@ -24,8 +24,8 @@ from typing import Literal, get_args
 from urllib.parse import urlsplit, urlunsplit
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from rb2.core.extension import Extension
 from rb2.history.config import load_env
-from rb2.serve.extensions import Extension
 
 from .store import SCHEMA, BugReportStore, BugReportThrottled, erase_conversation
 
