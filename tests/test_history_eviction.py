@@ -16,6 +16,7 @@ import logging
 from datetime import timedelta
 
 import pytest
+from rb2.core.store import AguiStore
 from rb2.history import eviction
 from rb2.history.eviction import EvictionSweep, evict
 from rb2.history.tables import (
@@ -27,7 +28,6 @@ from rb2.history.tables import (
     now_utc,
     to_us,
 )
-from rb2.serve.store import AguiStore
 
 
 def _seed_conversation(db_conn, tenant: str, cid: str) -> None:

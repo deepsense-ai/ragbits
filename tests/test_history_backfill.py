@@ -21,7 +21,6 @@ from rb2.history.backfill import (
     JsonlSink,
     OutboxSink,
     backfill,
-    installed_schemas,
 )
 from rb2.history.replication import pending
 from rb2.history.tables import (
@@ -34,6 +33,7 @@ from rb2.history.tables import (
     MESSAGES,
     TURNS,
 )
+from rb2.serve.schemas import installed_schemas
 from rb2.auth import AUTH_SCHEMA
 from rb2.auth.tables import SESSIONS, USERS
 from rb2.db import Database, Schema, TableRef, TableSpec, apply_schemas

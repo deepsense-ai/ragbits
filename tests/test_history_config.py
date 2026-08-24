@@ -1,4 +1,4 @@
-"""Pure tests for the env-reader modules ``history.config`` and ``serve.config`` (no DB, no network).
+"""Pure tests for the env-reader modules ``history.config`` and ``core.config`` (no DB, no network).
 
 Every reader is ``os.getenv`` plus a clamp or a fallback, so each gets: unset → documented default,
 an explicit valid value, a malformed value → default, and the clamp edges.
@@ -9,9 +9,9 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from rb2.core import config as serve_config
+from rb2.core.registration import clear_registry, init_agent
 from rb2.history import config as history_config
-from rb2.serve import config as serve_config
-from rb2.serve.registration import clear_registry, init_agent
 
 HISTORY_VARS = (
     "RAGBITS_TENANT_ID",

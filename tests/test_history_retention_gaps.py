@@ -12,6 +12,7 @@ import uuid
 from datetime import timedelta
 
 import pytest
+from rb2.core.store import AguiStore, ConversationShareStore, Permission
 from rb2.history.memory_journal import MemoryJournalStore
 from rb2.history.replication import enqueue_envelope
 from rb2.history.retention import (
@@ -41,7 +42,6 @@ from rb2.history.tables import (
     now_utc,
     to_us,
 )
-from rb2.serve.store import AguiStore, ConversationShareStore, Permission
 
 
 def _seed(db, tenant: str, cid: str, *, blob: bytes | None = None) -> str | None:
