@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { compactNumber, formatCost, sparklinePoints, timeAgo } from './format'
+import { compactNumber, formatCost, sparklinePoints, timeAgo, formatSpend } from './format'
 
 const NOW = new Date('2026-08-12T12:00:00Z')
 
@@ -61,5 +61,25 @@ describe('sparklinePoints', () => {
     it('keeps the padding clear', () => {
         const points = sparklinePoints([0, 10], 100, 20, 2)
         expect(points).toBe('2,18 98,2')
+    })
+})
+
+describe('formatSpend', () => {
+    it('is a known zero when nothing happened, not an unknown dash', () => {
+        // A quiet project reports `0 conversations`; a dash beside that reads as broken, and it is
+        // also wrong — no turns means no calls means no spend.
+        expect(formatSpend(null, 0)).toBe('$0.00')
+        expect(formatSpend(undefined, 0)).toBe('$0.00')
+    })
+
+    it('stays unknown when there was activity it could not price', () => {
+        // Here the dash is the point: turns happened and this project cannot say what they cost.
+        expect(formatSpend(null, 12)).toBe('—')
+    })
+
+    it('passes a real amount straight through', () => {
+        expect(formatSpend(1.25, 12)).toBe('$1.25')
+        expect(formatSpend(0.004, 3)).toBe('<$0.01')
+        expect(formatSpend(0, 5)).toBe('$0.00')
     })
 })

@@ -420,14 +420,24 @@ pub async fn agent_details(State(state): State<AppState>, Path(name): Path<Strin
     .into_response()
 }
 
-/// The project's own user directory, relayed. Which users a project has is its own record, in its own
-/// database; the launcher holds none of it and only asks.
+/// Who can use this project, and what they have used — the Access tab's one request.
+///
+/// The launcher is the only place this join can happen: identity is the project's own record, behind
+/// its launcher-only directory route, while usage is the aggregate's fold over every instance's turns
+/// (@nb/adr/0036). Neither side grows a copy of the other's fields; they meet here, on `user_id`.
+///
+/// Two asymmetries are reported rather than smoothed over. A directory row with no usage has
+/// `usage: null` — the user signed in and has done nothing yet, or the project replicates nothing;
+/// either way it is not zero. And a *usage* row with no directory row is still listed, flagged
+/// `in_directory: false`: someone driving turns without an auth row — an embed token, or the
+/// no-auth development principal — is exactly who an operator needs to see, and dropping them would
+/// make this tab's spend disagree with the project's own.
 pub async fn agent_users(
     State(state): State<AppState>,
     Path(name): Path<String>,
     Query(target): Query<InstanceQuery>,
 ) -> Response {
-    relay_to_project(
+    let directory = relay_raw(
         &state,
         RelayTarget { project: &name, instance: target.instance.as_deref() },
         Method::GET,
@@ -436,7 +446,119 @@ pub async fn agent_users(
         Scope::Admin,
         DIRECTORY_TIMEOUT,
     )
-    .await
+    .await;
+
+    let (rows, directory_available, truncated, instance) = match directory {
+        Ok(relayed) if relayed.status.is_success() => {
+            let parsed: Vec<serde_json::Value> =
+                serde_json::from_slice(&relayed.bytes).unwrap_or_default();
+            (parsed, true, false, Some(relayed.instance))
+        }
+        // 404 means this project serves no directory route at all — `rb2-auth` is not installed.
+        // Nothing is wrong and nothing is missing; there is simply no identity record here, and a
+        // usage-only listing is still worth showing.
+        Ok(relayed) if relayed.status == StatusCode::NOT_FOUND => {
+            (Vec::new(), false, false, Some(relayed.instance))
+        }
+        Ok(relayed) => return (relayed.status, relayed.bytes).into_response(),
+        Err(response) => return response,
+    };
+
+    let usage = users_from_aggregate(&state, &name).await;
+    let users = join_directory_to_usage(rows, usage.as_ref());
+    Json(serde_json::json!({
+        "users": users,
+        "directory": {
+            // False only when the project serves no directory route at all.
+            "available": directory_available,
+            "truncated": truncated,
+            "instance": instance,
+        },
+        // What the usage column covers, so the tab states its scope instead of implying one.
+        "usage": {
+            "available": usage.is_some(),
+            "source": usage.as_ref().and_then(|u| u.get("source")).cloned(),
+            "exact": usage.as_ref().and_then(|u| u.get("exact")).cloned(),
+            "window": usage.as_ref().and_then(|u| u.get("window")).cloned(),
+            "unattributed": usage.as_ref().and_then(|u| u.get("unattributed")).cloned(),
+        },
+    }))
+    .into_response()
+}
+
+/// Per-user usage from the aggregate, or `None` when there is none to be had — no aggregate
+/// configured, or a project it has never heard from. Absence is a normal answer and must degrade the
+/// usage column rather than fail the listing: the directory is what makes the tab actionable.
+async fn users_from_aggregate(state: &AppState, name: &str) -> Option<serde_json::Value> {
+    let store = state.aggregate.clone()?;
+    let project = name.to_string();
+    let folded = tokio::task::spawn_blocking(move || {
+        if !crate::analytics::knows_project(store.as_ref(), &project) {
+            return None;
+        }
+        crate::analytics::scan(store.as_ref(), &project, crate::analytics::DEFAULT_LIMIT)
+            .ok()
+            .map(|result| crate::analytics::users_payload(&result, chrono::Utc::now()))
+    })
+    .await;
+    match folded {
+        Ok(payload) => payload,
+        Err(err) => {
+            tracing::warn!(project = name, "per-user usage fold failed: {err}");
+            None
+        }
+    }
+}
+
+/// Join per-user usage onto the directory rows, keeping both asymmetries visible.
+fn join_directory_to_usage(
+    directory: Vec<serde_json::Value>,
+    usage: Option<&serde_json::Value>,
+) -> Vec<serde_json::Value> {
+    let rows = usage.and_then(|payload| payload.get("users")).and_then(serde_json::Value::as_array);
+    let mut by_id: std::collections::HashMap<&str, &serde_json::Value> =
+        std::collections::HashMap::new();
+    // Insertion order kept alongside the lookup: the unmatched rows are emitted from it, and
+    // iterating the map instead would order them differently on every request.
+    let mut order: Vec<&str> = Vec::new();
+    for row in rows.map(Vec::as_slice).unwrap_or_default() {
+        if let Some(user_id) = row.get("user_id").and_then(serde_json::Value::as_str) {
+            if by_id.insert(user_id, row).is_none() {
+                order.push(user_id);
+            }
+        }
+    }
+
+    let mut out = Vec::with_capacity(directory.len());
+    let mut joined: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for mut row in directory {
+        let Some(map) = row.as_object_mut() else { continue };
+        let user_id =
+            map.get("user_id").and_then(serde_json::Value::as_str).unwrap_or_default().to_owned();
+        let matched = by_id.get(user_id.as_str()).map(|found| (*found).clone());
+        if matched.is_some() {
+            joined.insert(user_id);
+        }
+        map.insert("in_directory".into(), serde_json::Value::Bool(true));
+        map.insert("usage".into(), matched.unwrap_or(serde_json::Value::Null));
+        out.push(row);
+    }
+    for user_id in order {
+        if joined.contains(user_id) {
+            continue;
+        }
+        let Some(row) = by_id.get(user_id).copied() else { continue };
+        out.push(serde_json::json!({
+            "user_id": user_id,
+            // Accurate rather than invented: no directory row means no roles were granted and no
+            // access was revoked. `in_directory` is what tells the console it cannot manage them.
+            "roles": [],
+            "disabled": false,
+            "in_directory": false,
+            "usage": row.clone(),
+        }));
+    }
+    out
 }
 
 /// The project's analytics read model.
@@ -599,6 +721,14 @@ struct RelayTarget<'a> {
 /// `503` if it is not answering — because its user directory is its own and a silent fallback to
 /// a sibling would edit the wrong one. Without it, the first healthy instance answers, and the
 /// response names it in [`crate::brand::INSTANCE_HEADER`] either way.
+/// One relayed answer, before it becomes a `Response` — so a caller that needs to *read* the
+/// project's reply (to join it to something else) does not have to re-dial the instance.
+struct Relayed {
+    status: StatusCode,
+    bytes: axum::body::Bytes,
+    instance: String,
+}
+
 async fn relay_to_project(
     state: &AppState,
     target: RelayTarget<'_>,
@@ -608,10 +738,33 @@ async fn relay_to_project(
     scope: Scope,
     timeout: std::time::Duration,
 ) -> Response {
+    match relay_raw(state, target, method, path, body, scope, timeout).await {
+        Ok(relayed) => (
+            relayed.status,
+            [
+                ("content-type", "application/json"),
+                (crate::brand::INSTANCE_HEADER, relayed.instance.as_str()),
+            ],
+            relayed.bytes,
+        )
+            .into_response(),
+        Err(response) => response,
+    }
+}
+
+async fn relay_raw(
+    state: &AppState,
+    target: RelayTarget<'_>,
+    method: Method,
+    path: &str,
+    body: Option<serde_json::Value>,
+    scope: Scope,
+    timeout: std::time::Duration,
+) -> Result<Relayed, Response> {
     use http_body_util::BodyExt;
     let RelayTarget { project: name, instance } = target;
     let Some(record) = state.config.read().await.projects.get(name).cloned() else {
-        return (StatusCode::NOT_FOUND, "unknown project\n").into_response();
+        return Err((StatusCode::NOT_FOUND, "unknown project\n").into_response());
     };
     // A reachable instance's upstream, not the record's: a revisioned project has several. Its user
     // directory and its analytics live in that instance's own database — the fragmentation caveat is
@@ -620,24 +773,26 @@ async fn relay_to_project(
         Some(id) => {
             let candidates = state.provider.list_instances(name, &record).await;
             let Some(chosen) = candidates.into_iter().find(|candidate| candidate.id == id) else {
-                return (StatusCode::NOT_FOUND, "unknown instance\n").into_response();
+                return Err((StatusCode::NOT_FOUND, "unknown instance\n").into_response());
             };
             if !state.provider.instance_healthy(&chosen).await {
-                return (StatusCode::SERVICE_UNAVAILABLE, "instance is not running\n")
-                    .into_response();
+                return Err(
+                    (StatusCode::SERVICE_UNAVAILABLE, "instance is not running\n").into_response()
+                );
             }
             chosen
         }
         None => match state.provider.healthy_upstream(name, &record).await {
             Some(first_healthy) => first_healthy,
             None => {
-                return (StatusCode::SERVICE_UNAVAILABLE, "project is not running\n")
-                    .into_response()
+                return Err(
+                    (StatusCode::SERVICE_UNAVAILABLE, "project is not running\n").into_response()
+                )
             }
         },
     };
     let Ok(uri) = instance.upstream.uri(path) else {
-        return (StatusCode::INTERNAL_SERVER_ERROR, "invalid project URI\n").into_response();
+        return Err((StatusCode::INTERNAL_SERVER_ERROR, "invalid project URI\n").into_response());
     };
     let payload = body.map(|value| value.to_string()).unwrap_or_default();
     let request = hyper::Request::builder()
@@ -649,30 +804,25 @@ async fn relay_to_project(
         .header("content-type", "application/json")
         .body(axum::body::Body::from(payload));
     let Ok(request) = request else {
-        return (StatusCode::INTERNAL_SERVER_ERROR, "cannot build project request\n")
-            .into_response();
+        return Err(
+            (StatusCode::INTERNAL_SERVER_ERROR, "cannot build project request\n").into_response()
+        );
     };
     let response = match tokio::time::timeout(timeout, state.client.request(request)).await {
         Ok(Ok(response)) => response,
         _ => {
-            return (StatusCode::BAD_GATEWAY, "the project's endpoint did not answer\n")
-                .into_response()
+            return Err((StatusCode::BAD_GATEWAY, "the project's endpoint did not answer\n")
+                .into_response())
         }
     };
     let status = response.status();
     let bytes = match response.into_body().collect().await {
         Ok(body) => body.to_bytes(),
-        Err(_) => return (StatusCode::BAD_GATEWAY, "invalid project response\n").into_response(),
+        Err(_) => {
+            return Err((StatusCode::BAD_GATEWAY, "invalid project response\n").into_response())
+        }
     };
-    (
-        status,
-        [
-            ("content-type", "application/json"),
-            (crate::brand::INSTANCE_HEADER, instance.id.as_str()),
-        ],
-        bytes,
-    )
-        .into_response()
+    Ok(Relayed { status, bytes, instance: instance.id })
 }
 
 /// `timeout` comes from the active provider: reaching a child process on loopback and reaching a
@@ -1123,4 +1273,75 @@ pub async fn agent_logs(
     let tail: Vec<&str> = content.lines().rev().take(query.tail).collect();
     let tail: Vec<&str> = tail.into_iter().rev().collect();
     (StatusCode::OK, tail.join("\n") + "\n").into_response()
+}
+
+#[cfg(test)]
+mod join_tests {
+    use super::join_directory_to_usage;
+    use serde_json::json;
+
+    /// A directory row with no usage is *unknown*, not zero — the user signed in and has done
+    /// nothing yet, or the project replicates nothing. `$0.00` would claim knowledge the launcher
+    /// does not have.
+    #[test]
+    fn a_directory_row_with_no_usage_is_unknown_not_zero() {
+        let joined = join_directory_to_usage(
+            vec![json!({"user_id": "quiet", "roles": [], "disabled": false})],
+            Some(&json!({"users": []})),
+        );
+        assert_eq!(joined[0]["usage"], serde_json::Value::Null);
+        assert_eq!(joined[0]["in_directory"], json!(true));
+    }
+
+    /// Someone spending without an auth row — an embed token, the no-auth dev principal — is exactly
+    /// who an operator needs to see. Dropping them would make this tab's spend disagree with the
+    /// project's own totals, so they are listed and marked unmanageable instead.
+    #[test]
+    fn a_user_only_analytics_knows_is_listed_but_not_editable() {
+        let joined = join_directory_to_usage(
+            vec![json!({"user_id": "ada", "roles": [], "disabled": false})],
+            Some(&json!({"users": [
+                {"user_id": "ada", "turns": 2},
+                {"user_id": "embedded-guest", "turns": 9},
+            ]})),
+        );
+        let guest = joined.iter().find(|row| row["user_id"] == json!("embedded-guest")).unwrap();
+        assert_eq!(guest["in_directory"], json!(false));
+        assert_eq!(guest["usage"]["turns"], json!(9));
+        let ada = joined.iter().find(|row| row["user_id"] == json!("ada")).unwrap();
+        assert_eq!(ada["in_directory"], json!(true));
+        assert_eq!(ada["usage"]["turns"], json!(2));
+    }
+
+    /// Unmanaged rows keep the order usage reported them in. The console tie-breaks its sort on
+    /// arrival index, so hash-iteration order would reshuffle equal-usage rows between refreshes.
+    #[test]
+    fn unmanaged_rows_keep_a_stable_order() {
+        let usage = json!({"users": [
+            {"user_id": "zoe", "turns": 1},
+            {"user_id": "adam", "turns": 1},
+            {"user_id": "mid", "turns": 1},
+        ]});
+        let ids = |rows: Vec<serde_json::Value>| -> Vec<String> {
+            rows.iter().map(|r| r["user_id"].as_str().unwrap_or_default().to_owned()).collect()
+        };
+        let first = ids(join_directory_to_usage(Vec::new(), Some(&usage)));
+        assert_eq!(first, ["zoe", "adam", "mid"]);
+        for _ in 0..8 {
+            assert_eq!(ids(join_directory_to_usage(Vec::new(), Some(&usage))), first);
+        }
+    }
+
+    /// With no aggregate the tab still lists who may use the project — every row simply has unknown
+    /// usage, which is a different statement from "nobody has used it".
+    #[test]
+    fn the_directory_still_lists_when_there_is_no_usage_at_all() {
+        let joined = join_directory_to_usage(
+            vec![json!({"user_id": "ada", "roles": ["admin"], "disabled": false})],
+            None,
+        );
+        assert_eq!(joined.len(), 1);
+        assert_eq!(joined[0]["usage"], serde_json::Value::Null);
+        assert_eq!(joined[0]["roles"], json!(["admin"]));
+    }
 }

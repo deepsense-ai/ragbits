@@ -1,0 +1,576 @@
+/**
+ * Project user access: who can use this project, what they have used, and the controls that change it.
+ *
+ * One panel, two shells. `AccessPanel` owns the data and every control; `AccessPage` wraps it as a
+ * linkable page at `/ragbits/admin/projects/{name}/access`, and the console's card menu renders the
+ * same panel in a right-hand drawer (`compact`), which is the common case: an operator adjusting one
+ * user should not lose the project list's scroll position and search to a navigation.
+ *
+ * One request feeds everything, including the expanded per-user panel, so opening a row costs
+ * nothing. Every write fans out across the project's instances, so it is applied optimistically and
+ * rolled back on failure rather than left showing a state the project never reached.
+ */
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
+import { compactNumber, formatCost, formatSpend, timeAgo } from '../console/format'
+import { Sparkline } from '../console/Sparkline'
+import {
+    type AccessListing,
+    type AccessUser,
+    type AccessWrite,
+    DEFAULT_DIRECTION,
+    type SortDirection,
+    type SortKey,
+    type UserUsage,
+    bulkTargets,
+    displayName,
+    isEditable,
+    listingNotice,
+    totals,
+    usageAvailability,
+    userState,
+    visibleUsers,
+    withUser,
+} from './accessState'
+
+const COLUMNS: { key: SortKey; label: string; numeric?: boolean }[] = [
+    { key: 'user', label: 'User' },
+    { key: 'state', label: 'Status' },
+    { key: 'conversations', label: 'Conversations', numeric: true },
+    { key: 'turns', label: 'Turns', numeric: true },
+    { key: 'spend', label: 'Spend', numeric: true },
+    { key: 'last', label: 'Last active' },
+]
+
+async function readJson<T>(url: string, init?: RequestInit): Promise<T> {
+    const response = await fetch(url, init)
+    if (!response.ok) throw new Error((await response.text()).trim() || `${response.status}`)
+    return response.json() as Promise<T>
+}
+
+/**
+ * Send an access change and return the project's updated record of the user.
+ *
+ * The launcher relays the PATCH to the instance owning the directory and hands back its answer, so a
+ * non-2xx is the project's own refusal and its body is the useful part — surfacing the bare status
+ * would hide "unknown user" or "invalid roles" behind a number.
+ */
+async function sendWrite(url: string, patch: { roles: string[]; disabled: boolean }): Promise<AccessWrite> {
+    const response = await fetch(url, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(patch),
+    })
+    const text = await response.text()
+    if (!response.ok) {
+        let detail = text.trim()
+        try {
+            detail = (JSON.parse(text) as { detail?: string }).detail ?? detail
+        } catch {
+            // A plain-text refusal from the launcher rather than the project's JSON — use it as-is.
+        }
+        throw new Error(detail || `${response.status}`)
+    }
+    return JSON.parse(text) as AccessWrite
+}
+
+const usersUrl = (project: string) => `/ragbits/api/agents/${encodeURIComponent(project)}/users`
+
+/** A measure that is unknown rather than zero prints as a dash — the rule the payload encodes. */
+const measure = (usage: UserUsage | null | undefined, read: (usage: UserUsage) => number): string =>
+    usage ? compactNumber(read(usage)) : '—'
+
+export function AccessPanel({ project, compact = false }: { project: string; compact?: boolean }) {
+    const [listing, setListing] = useState<AccessListing | null>(null)
+    // Two channels, not one. `notice` is what this listing does not cover (an instance that never
+    // answered, a project with no directory) and survives until the next load; `error` is what a
+    // write did. Sharing one slot meant a successful save silently cleared a standing "one instance
+    // did not answer" warning, which is exactly when an operator most needs to still see it.
+    const [notice, setNotice] = useState('')
+    const [error, setError] = useState('')
+    const [loading, setLoading] = useState(true)
+    const [query, setQuery] = useState('')
+    const [sort, setSort] = useState<{ key: SortKey; direction: SortDirection }>({ key: 'turns', direction: 'desc' })
+    const [expanded, setExpanded] = useState<string | null>(null)
+    const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
+    const [busy, setBusy] = useState<ReadonlySet<string>>(new Set())
+
+    const load = useCallback(async () => {
+        setLoading(true)
+        try {
+            const next = await readJson<AccessListing>(usersUrl(project))
+            setListing(next)
+            setNotice(listingNotice(next))
+            setError('')
+        } catch (cause) {
+            setListing(null)
+            setNotice('')
+            setError(String(cause))
+        } finally {
+            setLoading(false)
+        }
+    }, [project])
+    useEffect(() => {
+        void load()
+    }, [load])
+
+    /**
+     * Apply, then confirm. The write crosses every instance of the project, so the row shows the
+     * intended state immediately and is put back exactly as it was if any instance refused —
+     * leaving the optimistic value on screen would show access the project never granted.
+     *
+     * Returns the failure reason rather than displaying it, so a bulk run can report every failure
+     * instead of each iteration overwriting the last one's message.
+     */
+    const applyWrite = useCallback(
+        async (user: AccessUser, patch: { roles: string[]; disabled: boolean }): Promise<string | null> => {
+            const before = { roles: user.roles, disabled: user.disabled }
+            setBusy((old) => new Set(old).add(user.user_id))
+            setListing((old) => (old ? { ...old, users: withUser(old.users, user.user_id, patch) } : old))
+            try {
+                const confirmed = await sendWrite(`${usersUrl(project)}/${encodeURIComponent(user.user_id)}`, patch)
+                if (confirmed) {
+                    setListing((old) =>
+                        old
+                            ? {
+                                  ...old,
+                                  users: withUser(old.users, user.user_id, {
+                                      roles: confirmed.roles,
+                                      disabled: confirmed.disabled,
+                                      divergent: false,
+                                  }),
+                              }
+                            : old
+                    )
+                }
+                return null
+            } catch (cause) {
+                setListing((old) => (old ? { ...old, users: withUser(old.users, user.user_id, before) } : old))
+                return String(cause instanceof Error ? cause.message : cause)
+            } finally {
+                setBusy((old) => {
+                    const next = new Set(old)
+                    next.delete(user.user_id)
+                    return next
+                })
+            }
+        },
+        [project]
+    )
+
+    const write = useCallback(
+        async (user: AccessUser, patch: { roles: string[]; disabled: boolean }) => {
+            setError((await applyWrite(user, patch)) ?? '')
+        },
+        [applyWrite]
+    )
+
+    const rows = useMemo(
+        () => (listing ? visibleUsers(listing.users, query, sort.key, sort.direction) : []),
+        [listing, query, sort]
+    )
+    const summary = useMemo(() => (listing ? totals(listing) : null), [listing])
+    const targets = useMemo(() => (listing ? bulkTargets(listing.users, selected) : []), [listing, selected])
+
+    const sortBy = (key: SortKey) =>
+        setSort((old) =>
+            old.key === key
+                ? { key, direction: old.direction === 'asc' ? 'desc' : 'asc' }
+                : { key, direction: DEFAULT_DIRECTION[key] }
+        )
+    const toggleSelected = (userId: string) =>
+        setSelected((old) => {
+            const next = new Set(old)
+            if (!next.delete(userId)) next.add(userId)
+            return next
+        })
+    const bulk = async (disabled: boolean) => {
+        // Sequential on purpose: each write already fans out across every instance, and firing a
+        // burst of those at one project would have the operator's bulk action compete with itself.
+        //
+        // Failures are collected and reported once at the end. Reporting per iteration meant a later
+        // success cleared an earlier failure's message, so a bulk disable that half-worked finished
+        // looking clean.
+        const failures: string[] = []
+        for (const user of targets) {
+            const failure = await applyWrite(user, { roles: user.roles, disabled })
+            if (failure) failures.push(`${displayName(user)}: ${failure}`)
+        }
+        setError(failures.join(' '))
+        setSelected(new Set())
+    }
+
+    const usage = listing?.usage
+    const availability = listing ? usageAvailability(listing) : 'no-plugin'
+    return (
+        <div className={compact ? 'accessPanel compact' : 'accessPanel'}>
+            {error && (
+                <p className="error accessNotice" role="alert">
+                    {error}
+                </p>
+            )}
+            {notice && (
+                <p className="accessNotice" role="status">
+                    {notice}
+                </p>
+            )}
+
+            {summary && (
+                <section className="metrics accessMetrics">
+                    <article>
+                        <small>USERS</small>
+                        <b>{summary.users}</b>
+                        <span>
+                            {summary.disabled} disabled
+                            {summary.unmanaged ? ` · ${summary.unmanaged} without a sign-in record` : ''}
+                        </span>
+                    </article>
+                    <article>
+                        <small>TURNS</small>
+                        <b>{compactNumber(summary.turns)}</b>
+                        <span>
+                            {availability === 'ok' ? 'across every user' : 'no usage data available'}
+                        </span>
+                    </article>
+                    <article>
+                        <small>SPEND</small>
+                        <b>{formatSpend(summary.spend, summary.turns)}</b>
+                        <span>{usage?.exact === false ? 'approximate — a scan was truncated' : 'priced calls only'}</span>
+                    </article>
+                </section>
+            )}
+
+            <section className="panel">
+                <div className="panelHead">
+                    <div>
+                        <h2>Users</h2>
+                        <p>
+                            {availability === 'ok'
+                                ? `Usage covers the last ${usage?.window?.days ?? 30} days for the series; totals are lifetime.`
+                                : 'No per-user usage for this project — the launcher’s aggregate holds no record of it, so usage is unknown rather than zero.'}
+                        </p>
+                    </div>
+                    <div className="accessTools">
+                        <input
+                            className="accessSearch"
+                            type="search"
+                            placeholder="Search users…"
+                            aria-label="Search users"
+                            value={query}
+                            onChange={(event) => setQuery(event.target.value)}
+                        />
+                        <button onClick={() => void load()} disabled={loading}>
+                            {loading ? 'Loading…' : 'Refresh'}
+                        </button>
+                    </div>
+                </div>
+
+                {targets.length > 0 && (
+                    <div className="accessBulk" role="group" aria-label="Bulk access actions">
+                        <b>{targets.length} selected</b>
+                        <button onClick={() => void bulk(true)}>Disable selected</button>
+                        <button onClick={() => void bulk(false)}>Enable selected</button>
+                        <button onClick={() => setSelected(new Set())}>Clear</button>
+                    </div>
+                )}
+
+                {!listing && !loading ? (
+                    <div className="empty">
+                        <b>Access is unavailable</b>
+                        <span>The project must be running for its user directory to answer.</span>
+                    </div>
+                ) : !rows.length ? (
+                    <div className="empty">
+                        {loading ? (
+                            'Loading…'
+                        ) : query ? (
+                            <b>No user matches “{query}”</b>
+                        ) : (
+                            <>
+                                <b>No users yet</b>
+                                <span>Nobody has signed in to this project or driven a turn in it.</span>
+                            </>
+                        )}
+                    </div>
+                ) : (
+                    <table className="accessTable">
+                        <thead>
+                            <tr>
+                                <th className="accessPick">
+                                    <span className="visuallyHidden">Select</span>
+                                </th>
+                                {COLUMNS.map((column) => (
+                                    <th
+                                        key={column.key}
+                                        className={column.numeric ? 'numeric' : undefined}
+                                        aria-sort={
+                                            sort.key === column.key
+                                                ? sort.direction === 'asc'
+                                                    ? 'ascending'
+                                                    : 'descending'
+                                                : 'none'
+                                        }
+                                    >
+                                        <button onClick={() => sortBy(column.key)}>
+                                            {column.label}
+                                            {sort.key === column.key && (sort.direction === 'asc' ? ' ↑' : ' ↓')}
+                                        </button>
+                                    </th>
+                                ))}
+                                <th>Access</th>
+                                <th className="numeric">30 days</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {rows.map((user) => {
+                                const state = userState(user)
+                                const editable = isEditable(user)
+                                const working = busy.has(user.user_id)
+                                const open = expanded === user.user_id
+                                return (
+                                    <Fragment key={user.user_id}>
+                                        <tr className={state === 'disabled' ? 'isDisabled' : ''}>
+                                            <td className="accessPick">
+                                                <input
+                                                    type="checkbox"
+                                                    aria-label={`Select ${displayName(user)}`}
+                                                    disabled={!editable}
+                                                    checked={selected.has(user.user_id)}
+                                                    onChange={() => toggleSelected(user.user_id)}
+                                                />
+                                            </td>
+                                            <td>
+                                                <button
+                                                    className="accessName"
+                                                    aria-expanded={open}
+                                                    onClick={() => setExpanded(open ? null : user.user_id)}
+                                                >
+                                                    <b>{displayName(user)}</b>
+                                                    <small>
+                                                        {user.email || user.user_id}
+                                                        {user.provider ? ` · ${user.provider}` : ''}
+                                                    </small>
+                                                </button>
+                                            </td>
+                                            <td>
+                                                <span className={`accessState ${state}`}>{state}</span>
+                                                {user.divergent && (
+                                                    <em
+                                                        className="accessWarn"
+                                                        title="This project's instances disagree about this user; saving settles them."
+                                                    >
+                                                        instances disagree
+                                                    </em>
+                                                )}
+                                            </td>
+                                            <td className="numeric">
+                                                {measure(user.usage, (usage) => usage.conversations_written)}
+                                            </td>
+                                            <td className="numeric">{measure(user.usage, (usage) => usage.turns)}</td>
+                                            <td className="numeric">
+                                                {user.usage ? formatCost(user.usage.cost_usd) : '—'}
+                                            </td>
+                                            <td>
+                                                {user.usage?.last_activity_at
+                                                    ? timeAgo(user.usage.last_activity_at, new Date())
+                                                    : '—'}
+                                            </td>
+                                            <td className="accessRoles">
+                                                <button
+                                                    className="rolePill"
+                                                    role="switch"
+                                                    aria-checked={user.roles.includes('admin')}
+                                                    aria-label={`admin role for ${displayName(user)}`}
+                                                    disabled={!editable || working}
+                                                    title={'The project-local role "admin". It reaches this project\u2019s agents as UserContext.groups and confers no console privilege.'}
+                                                    onClick={() =>
+                                                        void write(user, {
+                                                            roles: user.roles.includes('admin')
+                                                                ? user.roles.filter((role) => role !== 'admin')
+                                                                : [...new Set([...user.roles, 'admin'])],
+                                                            disabled: user.disabled,
+                                                        })
+                                                    }
+                                                >
+                                                    admin
+                                                </button>
+                                                <button
+                                                    className="accessSwitch"
+                                                    role="switch"
+                                                    aria-checked={!user.disabled}
+                                                    aria-label={`allow access for ${displayName(user)}`}
+                                                    disabled={!editable || working}
+                                                    title={user.disabled ? 'Disabled \u2014 click to allow access' : 'Allowed \u2014 click to disable'}
+                                                    onClick={() =>
+                                                        void write(user, { roles: user.roles, disabled: !user.disabled })
+                                                    }
+                                                >
+                                                    <i />
+                                                </button>
+                                            </td>
+                                            <td className="numeric">
+                                                {user.usage ? (
+                                                    <Sparkline
+                                                        values={user.usage.buckets.map((bucket) => bucket.turns)}
+                                                        width={96}
+                                                        height={26}
+                                                        label={`${user.usage.window_turns} turns in the last 30 days`}
+                                                    />
+                                                ) : (
+                                                    <span className="accessUnknown">unknown</span>
+                                                )}
+                                            </td>
+                                        </tr>
+                                        {open && (
+                                            <tr className="accessDetail">
+                                                <td colSpan={9}>
+                                                    <UserDetail user={user} />
+                                                </td>
+                                            </tr>
+                                        )}
+                                    </Fragment>
+                                )
+                            })}
+                        </tbody>
+                    </table>
+                )}
+            </section>
+
+            {usage?.unattributed && usage.unattributed.turns > 0 && (
+                <section className="panel">
+                    <div className="panelHead">
+                        <div>
+                            <h2>Unattributed usage</h2>
+                            <p>
+                                Turns no signed-in user drove — a runner, or history written before the writer was
+                                recorded. Counted here so this page's totals match the project's, and kept out of the
+                                table because there is no user to manage.
+                            </p>
+                        </div>
+                    </div>
+                    <div className="detailRows">
+                        <div>
+                            <small>TURNS</small>
+                            <b>{compactNumber(usage.unattributed.turns)}</b>
+                        </div>
+                        <div>
+                            <small>TOKENS</small>
+                            <b>{compactNumber(usage.unattributed.total_tokens)}</b>
+                        </div>
+                        <div>
+                            <small>SPEND</small>
+                            <b>{formatCost(usage.unattributed.cost_usd)}</b>
+                        </div>
+                        <div>
+                            <small>CONVERSATIONS</small>
+                            <b>{compactNumber(usage.unattributed.conversations_written)}</b>
+                        </div>
+                    </div>
+                </section>
+            )}
+        </div>
+    )
+}
+
+/**
+ * The linkable page shell. Deep links and the browser's back button work here; the drawer opened from
+ * the project list is the quicker path, and both render the same panel.
+ */
+export function AccessPage({ project, onBack }: { project: string; onBack: () => void }) {
+    return (
+        <main>
+            <button className="back" onClick={onBack}>
+                ← {project}
+            </button>
+            <header>
+                <div>
+                    <p className="eyebrow">PROJECT / {project.toUpperCase()}</p>
+                    <h1>User access</h1>
+                    <p>Everyone this project knows, what they have used, and who may keep using it.</p>
+                </div>
+            </header>
+            <AccessPanel project={project} />
+        </main>
+    )
+}
+
+/**
+ * The expanded row. Every number here is already in the listing — opening a row makes no request.
+ * It reports what the read model actually knows: the usage breakdown, which agents the user reached,
+ * and their activity bounds. Deliberately not a conversation list; that would be a different grain
+ * and this page must not imply it can show someone's transcripts.
+ */
+function UserDetail({ user }: { user: AccessUser }) {
+    const usage = user.usage
+    if (!usage) {
+        return (
+            <p className="accessUnknown">
+                {user.in_directory === false
+                    ? 'Analytics saw this user but the project has no sign-in record for them.'
+                    : 'No usage recorded for this user yet.'}
+            </p>
+        )
+    }
+    return (
+        <div className="accessDetailBody">
+            <div className="detailRows">
+                <div>
+                    <small>CONVERSATIONS OWNED</small>
+                    <b>{compactNumber(usage.conversations_owned)}</b>
+                </div>
+                <div>
+                    <small>CONVERSATIONS WRITTEN IN</small>
+                    <b>{compactNumber(usage.conversations_written)}</b>
+                </div>
+                <div>
+                    <small>MESSAGES</small>
+                    <b>{compactNumber(usage.messages)}</b>
+                </div>
+                <div>
+                    <small>TOOL CALLS</small>
+                    <b>{compactNumber(usage.tool_calls)}</b>
+                </div>
+                <div>
+                    <small>INPUT TOKENS</small>
+                    <b>{compactNumber(usage.input_tokens)}</b>
+                </div>
+                <div>
+                    <small>OUTPUT TOKENS</small>
+                    <b>{compactNumber(usage.output_tokens)}</b>
+                </div>
+                <div>
+                    <small>CACHED TOKENS</small>
+                    <b>{compactNumber(usage.cached_tokens)}</b>
+                </div>
+                <div>
+                    <small>FAILED TURNS</small>
+                    <b>{compactNumber(usage.failed_turns)}</b>
+                </div>
+                <div>
+                    <small>AGENTS</small>
+                    <b>{usage.agents.length ? usage.agents.join(', ') : '—'}</b>
+                </div>
+                <div>
+                    <small>FIRST SEEN</small>
+                    <b>{usage.first_activity_at ? new Date(usage.first_activity_at).toLocaleDateString() : '—'}</b>
+                </div>
+                <div>
+                    <small>UNPRICED CALLS</small>
+                    <b>
+                        {compactNumber(usage.unpriced_calls)}
+                        {usage.unpriced_calls > 0 && <em className="accessWarn"> spend is a floor</em>}
+                    </b>
+                </div>
+                <div>
+                    <small>LAST 30 DAYS</small>
+                    <b>{compactNumber(usage.window_turns)} turns</b>
+                </div>
+            </div>
+            <Sparkline
+                values={usage.buckets.map((bucket) => bucket.turns)}
+                width={420}
+                height={54}
+                label={`Daily turns over the last 30 days for ${displayName(user)}`}
+            />
+        </div>
+    )
+}

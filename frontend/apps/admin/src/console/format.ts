@@ -37,6 +37,18 @@ export function formatCost(cost: number | null | undefined): string {
 }
 
 /**
+ * Spend for something that also reports how much happened.
+ *
+ * A null cost means "could not be priced", which is only *unknown* if there was something to price.
+ * With no turns at all there were no calls, so the spend is a known zero — and rendering a dash beside
+ * a confident `0 conversations` is what makes a quiet project look broken rather than quiet.
+ */
+export function formatSpend(cost: number | null | undefined, turns: number | null | undefined): string {
+    if ((cost === null || cost === undefined) && (turns ?? 0) === 0) return '$0.00'
+    return formatCost(cost)
+}
+
+/**
  * Polyline points for a sparkline over `values`, scaled into `width` × `height` with `pad` kept
  * clear on every side. An all-zero series draws a flat baseline (a quiet hour is a real answer);
  * fewer than two points cannot make a line, so the result is ''.

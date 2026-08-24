@@ -283,6 +283,12 @@ impl<'a> Groups<'a> {
 
 struct TurnFact {
     turn_index: i64,
+    /// Who drove this turn — the conversation's owner in the ordinary case, and the *other*
+    /// participant on a shared conversation. This, not the conversation's `user_id`, is the grain
+    /// per-user spend attributes to: folding by the owner would bill them for a guest's tokens.
+    /// `None` for a turn no person drove (a runner), a row predating the column, or — on the
+    /// single-value-or-nothing rule the other scalars use — a turn whose rows disagree.
+    actor_user_id: Option<String>,
     provider: Option<String>,
     model: Option<String>,
     status: Option<String>,
@@ -316,6 +322,7 @@ impl TurnFact {
             "conversation_id": conversation_id,
             "turn_index": self.turn_index,
             "agent": agent,
+            "actor_user_id": self.actor_user_id,
             "provider": self.provider,
             "model": self.model,
             "status": self.status,
@@ -406,6 +413,11 @@ fn turn_facts(
                 models.insert(model.to_string());
             }
         }
+        let actors: BTreeSet<String> = raw_turns
+            .iter()
+            .filter_map(|row| string(row, "actor_user_id"))
+            .map(str::to_string)
+            .collect();
         let statuses: BTreeSet<String> =
             raw_turns.iter().filter_map(|row| string(row, "status")).map(str::to_string).collect();
         let status =
@@ -447,6 +459,7 @@ fn turn_facts(
         let priced: Vec<f64> = costs.iter().flatten().copied().collect();
         facts.push(TurnFact {
             turn_index,
+            actor_user_id: one(&actors),
             provider: one(&providers),
             model: one(&models),
             failed: i64::from(status.as_deref() == Some("error")),
@@ -1072,6 +1085,200 @@ pub fn pulse_payload(result: &ScanResult, now: DateTime<Utc>) -> Value {
     })
 }
 
+/// The Access tab's series covers the last month...
+const USER_WINDOW_DAYS: i64 = 30;
+/// ...at daily grain: a user's activity read at the grain people actually work in.
+const USER_BUCKET_DAYS: i64 = 1;
+
+/// One user's fold. Mutable by design — one per user, alive only inside `users_payload`.
+#[derive(Default)]
+struct UserUsage {
+    conversations_owned: i64,
+    /// `(tenant, conversation)` — a conversation id is unique per tenant, not per project.
+    written: BTreeSet<(String, String)>,
+    agents: BTreeSet<String>,
+    turns: i64,
+    failed_turns: i64,
+    user_messages: i64,
+    assistant_messages: i64,
+    tool_calls: i64,
+    input_tokens: i64,
+    output_tokens: i64,
+    cached_tokens: i64,
+    total_tokens: i64,
+    priced_calls: i64,
+    unpriced_calls: i64,
+    cost_total: f64,
+    first_activity_at: Option<DateTime<Utc>>,
+    last_activity_at: Option<DateTime<Utc>>,
+    window_turns: i64,
+    window_total_tokens: i64,
+    bucket_turns: Vec<i64>,
+    bucket_tokens: Vec<i64>,
+}
+
+impl UserUsage {
+    fn new(buckets: usize) -> Self {
+        Self { bucket_turns: vec![0; buckets], bucket_tokens: vec![0; buckets], ..Self::default() }
+    }
+
+    fn row(&self, user_id: Option<&str>, bucket_starts: &[String]) -> Value {
+        let series: Vec<Value> = bucket_starts
+            .iter()
+            .enumerate()
+            .map(|(index, start)| {
+                json!({
+                    "start": start,
+                    "turns": self.bucket_turns[index],
+                    "total_tokens": self.bucket_tokens[index],
+                })
+            })
+            .collect();
+        json!({
+            "user_id": user_id,
+            "conversations_owned": self.conversations_owned,
+            "conversations_written": self.written.len(),
+            "agents": self.agents.iter().collect::<Vec<_>>(),
+            "turns": self.turns,
+            "failed_turns": self.failed_turns,
+            "user_messages": self.user_messages,
+            "assistant_messages": self.assistant_messages,
+            "messages": self.user_messages + self.assistant_messages,
+            "tool_calls": self.tool_calls,
+            "input_tokens": self.input_tokens,
+            "output_tokens": self.output_tokens,
+            "cached_tokens": self.cached_tokens,
+            "total_tokens": self.total_tokens,
+            "priced_calls": self.priced_calls,
+            "unpriced_calls": self.unpriced_calls,
+            // Unknown, not zero: a user whose calls were all unpriceable has spent an amount this
+            // project cannot state. Rendering 0 would claim it knows they spent nothing.
+            "cost_usd": if self.priced_calls > 0 { json!(self.cost_total) } else { Value::Null },
+            "first_activity_at": iso_opt(self.first_activity_at),
+            "last_activity_at": iso_opt(self.last_activity_at),
+            "window_turns": self.window_turns,
+            "window_total_tokens": self.window_total_tokens,
+            "buckets": series,
+        })
+    }
+}
+
+/// Per-user usage: one row per user, folded from the same scan the facts and pulse payloads fold,
+/// so the Access tab can never disagree with the analytics page about what happened.
+///
+/// **Attribution is at turn grain, by `actor_user_id`.** A conversation has one owner, but a shared
+/// conversation's turns can be written by someone else — folding spend by the conversation's
+/// `user_id` would bill the owner for another person's tokens. Ownership survives as its own count,
+/// so the two questions stay apart: `conversations_owned` beside `conversations_written`.
+///
+/// **Turns no person drove** — a runner, or rows predating `actor_user_id` — are neither dropped nor
+/// folded into somebody's row. They sum once under `unattributed`, outside `users`, because that key
+/// cannot be joined to a directory row and a `user_id: null` entry in the list renders as a ghost.
+///
+/// **Lifetime measures, one windowed series.** Every measure covers every turn the scan saw; only
+/// `buckets` and the `window_*` totals are windowed, to the last [`USER_WINDOW_DAYS`] days in daily
+/// buckets aligned to the window start — not to UTC midnight, which would make the final bucket a
+/// partial day and draw a dip that is an artefact of the clock rather than a drop in usage.
+pub fn users_payload(result: &ScanResult, now: DateTime<Utc>) -> Value {
+    let start = now - ChronoDuration::days(USER_WINDOW_DAYS);
+    let span = ChronoDuration::days(USER_BUCKET_DAYS);
+    let bucket_count = (USER_WINDOW_DAYS / USER_BUCKET_DAYS) as usize;
+    let bucket_starts: Vec<String> =
+        (0..bucket_count).map(|index| iso(start + span * index as i32)).collect();
+
+    let mut users: BTreeMap<String, UserUsage> = BTreeMap::new();
+    let mut unattributed = UserUsage::new(bucket_count);
+
+    // A conversation with no turns still has an owner, and that owner belongs in the join with zero
+    // usage rather than being absent from it.
+    for (conversation, _) in &result.conversations {
+        let owner = string(conversation, "user_id");
+        let entry = match owner {
+            Some(owner) => {
+                users.entry(owner.to_string()).or_insert_with(|| UserUsage::new(bucket_count))
+            }
+            None => &mut unattributed,
+        };
+        entry.conversations_owned += 1;
+    }
+
+    for turn in &result.turns {
+        let Some(at) = datetime(turn, "created_at") else { continue };
+        let entry = match string(turn, "actor_user_id") {
+            Some(actor) => {
+                users.entry(actor.to_string()).or_insert_with(|| UserUsage::new(bucket_count))
+            }
+            None => &mut unattributed,
+        };
+        if let (Some(tenant), Some(conversation)) =
+            (string(turn, "tenant_id"), string(turn, "conversation_id"))
+        {
+            entry.written.insert((tenant.to_string(), conversation.to_string()));
+        }
+        if let Some(agent) = string(turn, "agent") {
+            entry.agents.insert(agent.to_string());
+        }
+        entry.turns += 1;
+        entry.failed_turns += int(turn, "failed");
+        entry.user_messages += int(turn, "user_messages");
+        entry.assistant_messages += int(turn, "assistant_messages");
+        entry.tool_calls += int(turn, "tool_calls");
+        entry.input_tokens += int(turn, "input_tokens");
+        entry.output_tokens += int(turn, "output_tokens");
+        entry.cached_tokens += int(turn, "cached_tokens");
+        entry.total_tokens += int(turn, "total_tokens");
+        entry.priced_calls += int(turn, "priced_calls");
+        entry.unpriced_calls += int(turn, "unpriced_calls");
+        if let Some(cost) = turn.get("cost_usd").and_then(Value::as_f64) {
+            entry.cost_total += cost;
+        }
+        if entry.first_activity_at.is_none_or(|first| at < first) {
+            entry.first_activity_at = Some(at);
+        }
+        if entry.last_activity_at.is_none_or(|last| at > last) {
+            entry.last_activity_at = Some(at);
+        }
+        // A turn outside the window is left out of the series rather than clamped into an edge
+        // bucket, which would draw a spike that never happened.
+        if start <= at && at <= now {
+            let offset = (at - start).num_milliseconds() / span.num_milliseconds();
+            let index = (offset.max(0) as usize).min(bucket_count - 1);
+            entry.window_turns += 1;
+            entry.window_total_tokens += int(turn, "total_tokens");
+            entry.bucket_turns[index] += 1;
+            entry.bucket_tokens[index] += int(turn, "total_tokens");
+        }
+    }
+
+    let mut rows: Vec<Value> =
+        users.iter().map(|(user_id, usage)| usage.row(Some(user_id), &bucket_starts)).collect();
+    // Busiest first, then by id — a stable order, so a client that does not sort still sees the rows
+    // that matter and two identical scans serve an identical payload.
+    rows.sort_by(|left, right| {
+        let turns = |row: &Value| row.get("turns").and_then(Value::as_i64).unwrap_or(0);
+        let id = |row: &Value| string(row, "user_id").unwrap_or_default().to_string();
+        turns(right).cmp(&turns(left)).then_with(|| id(left).cmp(&id(right)))
+    });
+
+    json!({
+        "generated_at": iso(now),
+        "window": {
+            "days": USER_WINDOW_DAYS,
+            "bucket_days": USER_BUCKET_DAYS,
+            "start": iso(start),
+            "end": iso(now),
+        },
+        "users": rows,
+        // Kept out of `users` on purpose — see the fold's doc comment.
+        "unattributed": unattributed.row(None, &bucket_starts),
+        // A truncated scan retained only some rows, so every count here may undercount. Said
+        // outright so the tab can mark itself approximate instead of presenting a sample as the
+        // population.
+        "exact": !result.truncated && result.summary_complete,
+        "source": "aggregate",
+    })
+}
+
 /// A `limit` query value the way the project's route validates it: `1..=MAX_LIMIT`.
 pub fn parse_limit(query: Option<&str>) -> Result<usize> {
     let Some(query) = query else { return Ok(DEFAULT_LIMIT) };
@@ -1085,4 +1292,138 @@ pub fn parse_limit(query: Option<&str>) -> Result<usize> {
         }
     }
     Ok(DEFAULT_LIMIT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scan_of(conversations: Vec<Value>, turns: Vec<Value>) -> ScanResult {
+        ScanResult {
+            conversations: conversations.into_iter().map(|c| (c, BTreeMap::new())).collect(),
+            turns,
+            turn_points: Vec::new(),
+            annotations: Vec::new(),
+            subagents: Vec::new(),
+            dimensions: Vec::new(),
+            agents: Vec::new(),
+            summary: json!({}),
+            totals: json!({}),
+            stats: json!({}),
+            truncated: false,
+            summary_complete: true,
+        }
+    }
+
+    fn turn(actor: Option<&str>, at: &str, tokens: i64, cost: Option<f64>) -> Value {
+        json!({
+            "tenant_id": "t", "conversation_id": "c1", "agent": "billing",
+            "actor_user_id": actor, "created_at": at,
+            "total_tokens": tokens, "priced_calls": if cost.is_some() {1} else {0},
+            "unpriced_calls": if cost.is_some() {0} else {1}, "cost_usd": cost,
+        })
+    }
+
+    fn now() -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(2026, 8, 20, 12, 0, 0).unwrap()
+    }
+
+    fn user<'a>(payload: &'a Value, id: &str) -> &'a Value {
+        payload["users"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["user_id"] == json!(id))
+            .unwrap_or_else(|| panic!("no row for {id} in {payload}"))
+    }
+
+    /// The rule the whole fold exists for: a shared conversation's turns belong to whoever wrote
+    /// them, not to the owner. Folding by the conversation's `user_id` would bill Ada for Grace's
+    /// tokens, which is the difference between a usage report and an invoice for someone else.
+    #[test]
+    fn spend_follows_the_writer_not_the_conversations_owner() {
+        let result = scan_of(
+            vec![json!({"user_id": "ada"})],
+            vec![
+                turn(Some("ada"), "2026-08-19T10:00:00+00:00", 100, Some(0.10)),
+                turn(Some("grace"), "2026-08-19T11:00:00+00:00", 400, Some(0.40)),
+            ],
+        );
+        let payload = users_payload(&result, now());
+
+        assert_eq!(user(&payload, "ada")["total_tokens"], json!(100));
+        assert_eq!(user(&payload, "grace")["total_tokens"], json!(400));
+        // Ownership is still reported — as its own measure, answering its own question.
+        assert_eq!(user(&payload, "ada")["conversations_owned"], json!(1));
+        assert_eq!(user(&payload, "grace")["conversations_owned"], json!(0));
+        assert_eq!(user(&payload, "grace")["conversations_written"], json!(1));
+    }
+
+    /// Turns no person drove are neither dropped nor attributed to somebody. A `user_id: null` row
+    /// inside `users` would render as a ghost user the console cannot manage or explain.
+    #[test]
+    fn turns_no_person_drove_are_summed_apart_from_every_user() {
+        let result = scan_of(
+            vec![],
+            vec![
+                turn(Some("ada"), "2026-08-19T10:00:00+00:00", 100, Some(0.10)),
+                turn(None, "2026-08-19T10:05:00+00:00", 70, Some(0.07)),
+            ],
+        );
+        let payload = users_payload(&result, now());
+
+        assert_eq!(payload["users"].as_array().unwrap().len(), 1);
+        assert_eq!(payload["unattributed"]["turns"], json!(1));
+        assert_eq!(payload["unattributed"]["total_tokens"], json!(70));
+        assert_eq!(payload["unattributed"]["user_id"], Value::Null);
+    }
+
+    /// Unknown is not zero: a user whose calls were all unpriceable has spent an amount this project
+    /// cannot state, and `$0.00` would claim it knows they spent nothing.
+    #[test]
+    fn unpriceable_spend_reports_unknown_rather_than_zero() {
+        let result =
+            scan_of(vec![], vec![turn(Some("ada"), "2026-08-19T10:00:00+00:00", 100, None)]);
+        let payload = users_payload(&result, now());
+
+        assert_eq!(user(&payload, "ada")["cost_usd"], Value::Null);
+        assert_eq!(user(&payload, "ada")["unpriced_calls"], json!(1));
+    }
+
+    /// Lifetime measures count every turn; only the series is windowed. A turn older than the window
+    /// is left out of the buckets rather than clamped into the first one, which would draw a spike
+    /// that never happened.
+    #[test]
+    fn an_old_turn_counts_for_the_lifetime_total_but_not_the_series() {
+        let result = scan_of(
+            vec![],
+            vec![
+                turn(Some("ada"), "2026-01-01T10:00:00+00:00", 500, Some(0.50)),
+                turn(Some("ada"), "2026-08-19T10:00:00+00:00", 100, Some(0.10)),
+            ],
+        );
+        let payload = users_payload(&result, now());
+        let ada = user(&payload, "ada");
+
+        assert_eq!(ada["turns"], json!(2));
+        assert_eq!(ada["total_tokens"], json!(600));
+        assert_eq!(ada["window_turns"], json!(1));
+        assert_eq!(ada["window_total_tokens"], json!(100));
+        let series: i64 =
+            ada["buckets"].as_array().unwrap().iter().map(|b| b["turns"].as_i64().unwrap()).sum();
+        assert_eq!(series, 1, "only the in-window turn belongs to the series");
+        assert_eq!(ada["buckets"].as_array().unwrap().len(), USER_WINDOW_DAYS as usize);
+        // The activity bounds are lifetime, so they still see the old turn.
+        assert_eq!(ada["first_activity_at"], json!("2026-01-01T10:00:00+00:00"));
+    }
+
+    /// A truncated scan is a sample; saying so is what stops the tab presenting it as the population.
+    #[test]
+    fn a_truncated_scan_marks_the_answer_inexact() {
+        let mut result =
+            scan_of(vec![], vec![turn(Some("ada"), "2026-08-19T10:00:00+00:00", 1, None)]);
+        assert_eq!(users_payload(&result, now())["exact"], json!(true));
+        result.truncated = true;
+        assert_eq!(users_payload(&result, now())["exact"], json!(false));
+    }
 }

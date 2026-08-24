@@ -188,6 +188,18 @@ async def callback_google(
         raise HTTPException(status_code=401, detail=auth_response.error_message or "Authentication failed")
 
     redirect = RedirectResponse(url=return_to or "/", status_code=302)
+    scoped = cookie_path()
+    # Clear a legacy root-scoped session first — the same rule `logout` applies, for the same
+    # reason, at the one moment a locked-out user can still reach.
+    #
+    # A cookie set at `/` before path scoping existed (or by an older deployment on this origin)
+    # is *not* replaced by the scoped one: they are two different cookies. Browsers send the
+    # more specific path first (RFC 6265 §5.4), so the stale `/` value arrives last and wins in
+    # every dict-based cookie parser, including Starlette's. The result is a sign-in that
+    # succeeds, issues a good cookie, and still 401s on the very next request — forever, since
+    # the only other thing that clears the stale cookie is a logout the user can never reach.
+    if scoped != "/":
+        redirect.delete_cookie(SESSION_COOKIE, path="/")
     redirect.set_cookie(
         key=SESSION_COOKIE,
         value=auth_response.session_id,
@@ -197,7 +209,7 @@ async def callback_google(
         max_age=COOKIE_MAX_AGE,
         # Scoped to this server's own path so agents proxied onto one origin by the launcher do
         # not overwrite each other's session (see `cookie_path`).
-        path=cookie_path(),
+        path=scoped,
     )
     return redirect
 

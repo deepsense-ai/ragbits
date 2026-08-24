@@ -42,7 +42,9 @@ export default defineConfig({
         setupFiles: ['./vitest.setup.ts'],
         include: [
             'packages/*/__tests__/**/*.test.{ts,tsx}',
-            'apps/admin/src/**/*.test.ts',
+            // `.tsx` too: the console's component tests render real markup, which is the only way
+            // to assert things like "this control does not navigate".
+            'apps/admin/src/**/*.test.{ts,tsx}',
             // Extension UI tests live with their serve extensions, inside the Python packages.
             '../packages/*/src/*/ui/__tests__/**/*.test.{ts,tsx}',
         ],

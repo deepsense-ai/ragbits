@@ -726,6 +726,58 @@ def test_a_standalone_server_keeps_the_root_cookie_path(monkeypatch):
         assert cookie_path() == "/", base
 
 
+def test_a_legacy_root_cookie_cannot_shadow_a_fresh_sign_in(monkeypatch, tenant, db_conn):
+    """A stale `/`-scoped session must not survive a *successful* login.
+
+    Logout already clears both paths, but a user holding a legacy root cookie can never reach logout:
+    the two cookies are distinct, browsers send the more specific path first (RFC 6265 §5.4), and
+    every dict-based parser — Starlette's included — keeps the last one. So the stale value wins on
+    every request, a sign-in that just issued a good cookie still 401s, and the loop has no exit from
+    inside the UI. The callback therefore expires the root cookie at the one moment a locked-out user
+    can still reach.
+    """
+    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "test-client-id")
+    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "test-client-secret")
+    monkeypatch.delenv("RAGBITS_AUTH_DISABLED", raising=False)
+    # Proxied behind the launcher: the cookie is scoped to the project's path, which is precisely
+    # when a legacy root cookie becomes a separate, shadowing cookie rather than one this overwrites.
+    monkeypatch.setenv("BASE_URL", "http://localhost:8000/travel")
+
+    user_id = f"google_{uuid.uuid4().hex[:8]}"
+    app = build_fastapi_app(adapters={}, db=db_conn)
+    with respx.mock(assert_all_called=False) as respx_mock:
+        respx_mock.post("https://oauth2.googleapis.com/token").mock(
+            return_value=httpx.Response(200, json={"access_token": "tok"})
+        )
+        respx_mock.get("https://www.googleapis.com/oauth2/v2/userinfo").mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "id": user_id.removeprefix("google_"),
+                    "email": f"{user_id}@acme-corp.example",
+                    "name": "Shadow Test",
+                    "verified_email": True,
+                },
+            )
+        )
+        with TestClient(app) as client:
+            state = client.get("/api/auth/authorize/google").json()["state"]
+            callback = client.get(f"/api/auth/callback/google?code=fake&state={state}", follow_redirects=False)
+            assert callback.status_code == 302
+
+            by_path = {
+                c.split("Path=")[1].split(";")[0]: c
+                for c in callback.headers.get_list("set-cookie")
+                if "session_id=" in c
+            }
+            # The scoped cookie carries the new session...
+            assert "/travel" in by_path and "session_id=;" not in by_path["/travel"]
+            # ...and the root one is expired in the same response, so it cannot outlive this login.
+            assert "/" in by_path, f"the legacy root cookie was not cleared: {by_path}"
+            assert "session_id=;" in by_path["/"] or "Max-Age=0" in by_path["/"]
+
+
 def test_logout_clears_the_legacy_root_cookie_alongside_the_scoped_one(monkeypatch, tenant, db_conn):
     """Sessions issued before path scoping were set at `/`; a scoped-only delete would leave that
     legacy cookie behind to shadow the next sign-in. Logout must expire the cookie at both paths —
