@@ -244,7 +244,6 @@ mod tests {
             started: std::time::Instant::now(),
             admin_auth: None,
             identity,
-            context_store: None,
             aggregate: None,
             analytics_layouts: std::sync::Arc::new(crate::analytics_layout::Store::new(
                 std::env::temp_dir().join("ragbits-proxy-test-layouts.json"),

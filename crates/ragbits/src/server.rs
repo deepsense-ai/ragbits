@@ -12,6 +12,10 @@ use tracing::{info, warn};
 use crate::config::Config;
 use crate::provider::local::LocalProvider;
 use crate::provider::{InstanceView, Provider, REFRESH_INTERVAL};
+
+/// The largest registration body `POST /ragbits/api/agents` reads: a JSON spec, never a build
+/// context (@nb/adr/0045).
+const SUBMIT_BODY_LIMIT: usize = 2 * 1024 * 1024;
 use crate::proxy::{self, HttpClient};
 use crate::registry::Registry;
 use crate::{admin, brand};
@@ -39,8 +43,6 @@ pub struct AppState {
     pub admin_auth: Option<crate::config::AdminAuthConfig>,
     /// Signs the launcher's calls into a project's launcher-only routes (`crate::identity`).
     pub identity: Arc<crate::identity::LauncherIdentity>,
-    /// Where an uploaded build context goes (`[provider.context_store]`); `None` refuses uploads.
-    pub context_store: Option<Arc<crate::context_store::ContextStore>>,
     /// The aggregate's record when `[aggregate] enabled`: what the launcher's own analytics reads
     /// (`crate::analytics`) instead of relaying to an instance.
     pub aggregate: Option<Arc<dyn crate::aggregate::AggregateStore>>,
@@ -175,27 +177,6 @@ pub async fn up(mut config: Config) -> Result<()> {
             .await?,
         ),
     });
-    // The context store is the remote provider's companion: only a provider that builds has a
-    // use for an uploaded context, and the store's registry must be the one its builder pushes to.
-    let context_store = match &config.provider {
-        crate::config::ProviderConfig::Remote(remote) => match &remote.context_store {
-            Some(store_config) if !provider.capabilities().build => {
-                anyhow::bail!(
-                    "provider.context_store is set ({}) but the {} provider does not build images; \
-                     remove the section or point the launcher at a provider that builds",
-                    store_config.registry,
-                    provider.name()
-                );
-            }
-            Some(store_config) => {
-                let store = crate::context_store::ContextStore::new(store_config.clone())?;
-                info!(registry = %store_config.registry, "build contexts are stored beside their images");
-                Some(Arc::new(store))
-            }
-            None => None,
-        },
-        crate::config::ProviderConfig::Local => None,
-    };
     // Every registered project has to be one the active provider can actually run — checked here
     // rather than as a surprise from the environment when an instance is created. Boot is the only
     // gate it needs: registration writes no revisions, so it cannot produce a record that fails.
@@ -219,7 +200,6 @@ pub async fn up(mut config: Config) -> Result<()> {
         started: std::time::Instant::now(),
         admin_auth,
         identity,
-        context_store,
         aggregate: aggregate_store,
         analytics_layouts: Arc::new(crate::analytics_layout::Store::new(
             crate::config::analytics_layouts_path()?,
@@ -247,9 +227,6 @@ pub async fn up(mut config: Config) -> Result<()> {
     // populated view rather than paying for a miss.
     state.instances.refresh_all(&state.provider, &*state.config.read().await).await;
     tokio::spawn(refresh_instances(state.clone()));
-    if state.context_store.is_some() {
-        tokio::spawn(attach_contexts(state.clone()));
-    }
 
     let admin_router = Router::new()
         // The launcher's own home page lives at the root; agents are one path segment deep, so
@@ -260,7 +237,7 @@ pub async fn up(mut config: Config) -> Result<()> {
             "/ragbits/api/agents",
             get(admin::list_agents)
                 .post(admin::submit_agent)
-                .layer(axum::extract::DefaultBodyLimit::max(context_upload_limit(&state))),
+                .layer(axum::extract::DefaultBodyLimit::max(SUBMIT_BODY_LIMIT)),
         )
         .route("/ragbits/api/overview", get(admin::overview))
         .route("/ragbits/api/provider", get(admin::provider))
@@ -347,84 +324,6 @@ pub async fn up(mut config: Config) -> Result<()> {
 ///
 /// Registry changes refresh the affected project directly (`crate::admin`); this loop covers the
 /// rest — an instance a provider changed on its own, or a mutation path that forgets to refresh.
-/// Room for the largest context the store accepts plus the spec beside it; without a store, the
-/// JSON body of a registration.
-fn context_upload_limit(state: &AppState) -> usize {
-    match &state.context_store {
-        Some(store) => {
-            usize::try_from(store.max_bytes()).unwrap_or(usize::MAX).saturating_add(1024 * 1024)
-        }
-        None => 2 * 1024 * 1024,
-    }
-}
-
-/// Attach every stored build context to the image it was built into, once the provider reports
-/// one (`get_project_status.revisions[].image`). The registry's referrers list is the record of
-/// what is done; a context whose image is not built yet is simply tried again next tick. Runs for
-/// the process lifetime, like `refresh_instances`, because a build ends long after the submit
-/// request that stored its context has returned.
-async fn attach_contexts(state: AppState) {
-    const INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
-    let Some(store) = state.context_store.clone() else { return };
-    loop {
-        tokio::time::sleep(INTERVAL).await;
-        let projects: Vec<(String, Vec<(String, String)>)> = {
-            let config = state.config.read().await;
-            config
-                .projects
-                .iter()
-                .map(|(name, record)| (name.clone(), crate::context_store::stored_contexts(record)))
-                .filter(|(_, contexts)| contexts.iter().any(|(_, reference)| store.owns(reference)))
-                .collect()
-        };
-        for (name, contexts) in projects {
-            let status = match state.provider.status(&name).await {
-                Ok(Some(status)) => status,
-                Ok(None) => return,
-                Err(err) => {
-                    tracing::debug!(project = %name, "status for context attachment: {err:#}");
-                    continue;
-                }
-            };
-            for (revision, context) in
-                contexts.into_iter().filter(|(_, reference)| store.owns(reference))
-            {
-                let Some(image) = status
-                    .revisions
-                    .iter()
-                    .find(|r| r.revision_id == revision)
-                    .and_then(|r| r.image.clone())
-                else {
-                    continue;
-                };
-                match store.is_attached(&context, &image).await {
-                    Ok(true) => continue,
-                    Ok(false) => {}
-                    Err(err) => {
-                        tracing::debug!(project = %name, "referrers of {image}: {err:#}");
-                        continue;
-                    }
-                }
-                match store.attach(&context, &image).await {
-                    Ok(true) => {
-                        info!(project = %name, revision, %image, "build context attached to its image")
-                    }
-                    Ok(false) => warn!(
-                        project = %name,
-                        %image,
-                        "the registry stored the context's referrer manifest but did not acknowledge its \
-                         subject (no OCI-Subject); it will not list the context as a referrer and will not \
-                         delete it with the image — a registry without OCI 1.1 referrers support"
-                    ),
-                    Err(err) => {
-                        warn!(project = %name, %image, "attaching the build context: {err:#}")
-                    }
-                }
-            }
-        }
-    }
-}
-
 async fn refresh_instances(state: AppState) {
     loop {
         tokio::time::sleep(REFRESH_INTERVAL).await;

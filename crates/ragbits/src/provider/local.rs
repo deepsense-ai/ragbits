@@ -79,13 +79,8 @@ impl LocalProvider {
     /// This provider's budgets: every instance it creates is a process on this machine.
     pub const TIMEOUTS: Timeouts = Timeouts::LOOPBACK;
 
-    pub const CAPABILITIES: Capabilities = Capabilities {
-        build: false,
-        storage: false,
-        secrets: false,
-        scaling: true,
-        revisions: true,
-    };
+    pub const CAPABILITIES: Capabilities =
+        Capabilities { storage: false, secrets: false, scaling: true, revisions: true };
 
     /// The schema published for this provider in `contract/execution-provider/v1/`, served from
     /// those exact bytes: the specification and the implementation cannot disagree because they are

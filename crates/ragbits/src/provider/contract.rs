@@ -21,13 +21,18 @@ use crate::brand;
 /// changes never bump it, so a mismatch means a shape changed meaning and no amount of tolerance
 /// would make the two sides agree. The comparison belongs to the HTTP client, which is the only
 /// caller with a remote answer to compare against.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 /// `get_info` — who the provider is and which revision of the contract it speaks.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProviderInfo {
     pub provider: String,
     pub contract_version: u32,
+    /// The registry the provider pulls its images from, as a repository prefix — where
+    /// `ragbits submit` pushes what it built (@nb/adr/0046). Absent for a provider that runs code it
+    /// is pointed at.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registry: Option<String>,
 }
 
 /// `get_capabilities` — what a provider can honour beyond the four core duties.
@@ -36,9 +41,6 @@ pub struct ProviderInfo {
 /// older than the field", which is not the same answer as `false`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Capabilities {
-    /// Takes a build input and produces the image it runs, rather than running code it is
-    /// pointed at.
-    pub build: bool,
     /// Provisions durable per-instance storage from a declaration in the spec, surviving instance
     /// replacement.
     pub storage: bool,

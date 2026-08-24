@@ -221,10 +221,6 @@ pub struct SubmitArgs {
     pub no_start: bool,
     #[command(flatten)]
     pub remote: RemoteArg,
-    /// Upload this directory as the build context (tarred, honouring its .dockerignore) — only
-    /// with --remote, and only to a launcher whose provider builds images.
-    #[arg(long, value_name = "DIR", requires = "remote", conflicts_with = "image")]
-    pub context: Option<PathBuf>,
     /// Register a pre-built image instead of a source to build: `source = {kind: "image", ref}`
     /// in the provider's half (ADR 0034). A tag is accepted; the launcher's provider resolves and
     /// records only its digest. Only with --remote; the CLI hands over the reference and never
@@ -418,12 +414,11 @@ pub async fn submit(args: SubmitArgs) -> Result<()> {
     let mut body = serde_json::to_value(spec)?;
     body["start"] = serde_json::Value::Bool(!args.no_start);
     if let Some(remote) = remote {
-        return submit_remote(remote, body, args.context).await;
+        return submit_remote(remote, body).await;
     }
-    if args.context.is_some() || args.image.is_some() {
+    if args.image.is_some() {
         bail!(
-            "--context and --image only apply with --remote: a local launcher runs the project \
-             from its path"
+            "--image only applies with --remote: a local launcher runs the project from its path"
         );
     }
     let client = proxy::http_client();
@@ -458,69 +453,10 @@ pub async fn submit(args: SubmitArgs) -> Result<()> {
     Ok(())
 }
 
-/// `ragbits submit --remote`: the same route through the edge, as JSON — or, with `--context`, as a
-/// multipart upload of the spec plus the tarred context, preflighted against what the launcher
-/// advertises (its provider must build, and a size cap when it states one).
-async fn submit_remote(
-    remote: Remote,
-    body: serde_json::Value,
-    context: Option<PathBuf>,
-) -> Result<()> {
+/// `ragbits submit --remote`: the same route through the edge, as JSON.
+async fn submit_remote(remote: Remote, body: serde_json::Value) -> Result<()> {
     let client = RemoteClient::open(remote)?;
-    let answer = match context {
-        None => client.post_json("/ragbits/api/agents", &body).await?,
-        Some(dir) => {
-            let provider = client.get("/ragbits/api/provider").await?;
-            if !provider.status.is_success() {
-                bail!(
-                    "{}: the launcher answered {} for its provider",
-                    client.remote.name,
-                    provider.status
-                );
-            }
-            let provider = provider.json()?;
-            if provider["capabilities"]["build"] != serde_json::Value::Bool(true) {
-                bail!(
-                    "{} runs the {} provider, which does not build images — there is nothing to \
-                     upload a context to; submit a spec that names a path on its host instead",
-                    client.remote.name,
-                    provider["info"]["name"].as_str().unwrap_or("?")
-                );
-            }
-            let archive = remote::pack_context(&dir)?;
-            if let Some(cap) = provider["context_upload"]["max_bytes"].as_u64() {
-                if archive.len() as u64 > cap {
-                    bail!(
-                        "the context is {} bytes compressed, over {}'s cap of {cap} — tighten its \
-                         .dockerignore",
-                        archive.len(),
-                        client.remote.name
-                    );
-                }
-            }
-            println!("uploading {} bytes of build context…", archive.len());
-            let spec = serde_json::to_string(&body)?;
-            client
-                .send("/ragbits/api/agents", move |http, url| {
-                    let form = reqwest::multipart::Form::new()
-                        .part(
-                            "spec",
-                            reqwest::multipart::Part::text(spec.clone())
-                                .mime_str("application/json")
-                                .expect("static mime"),
-                        )
-                        .part(
-                            "context",
-                            reqwest::multipart::Part::bytes(archive.clone())
-                                .file_name("context.tar.gz")
-                                .mime_str("application/gzip")
-                                .expect("static mime"),
-                        );
-                    http.post(url).multipart(form)
-                })
-                .await?
-        }
-    };
+    let answer = client.post_json("/ragbits/api/agents", &body).await?;
     if !answer.status.is_success() {
         bail!("submit to {}: {}: {}", client.remote.name, answer.status, answer.text());
     }

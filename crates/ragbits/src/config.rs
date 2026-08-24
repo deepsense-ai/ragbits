@@ -241,11 +241,6 @@ pub struct RemoteProviderConfig {
     /// Budgets for this provider's instances, overriding the cluster defaults field by field.
     #[serde(default)]
     pub timeouts: TimeoutsConfig,
-    /// Where an uploaded build context is stored before the provider builds it: an OCI registry
-    /// the context is pushed to as an artifact and, once the image exists, attached to as its
-    /// referrer (@nb/adr/0031, @nb/adr/0033). Absent means `ragbits submit --context` is refused.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub context_store: Option<crate::context_store::ContextStoreConfig>,
 }
 
 /// Per-provider timeouts as `config.toml` spells them; `None` keeps the provider's default. The
@@ -301,9 +296,6 @@ impl RemoteProviderConfig {
                  (or provider.insecure = true for a development provider that requires none)",
                 brand::ENV_PROVIDER_CREDENTIAL
             );
-        }
-        if let Some(store) = &self.context_store {
-            store.validate()?;
         }
         Ok(())
     }
@@ -598,6 +590,29 @@ pub fn validate_socket_path(path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// `[provider.context_store]` named the registry the launcher stored uploaded build contexts in
+/// (@nb/adr/0031). The launcher no longer builds or stores anything (@nb/adr/0045): the
+/// developer's `ragbits submit` builds and pushes to the *provider's* registry. A file that still
+/// carries the section is refused rather than silently ignored, so the operator learns where the
+/// setting went.
+fn refuse_context_store(raw: &str) -> Result<()> {
+    let table: toml::Table = toml::from_str(raw)?;
+    let present = table
+        .get("provider")
+        .and_then(toml::Value::as_table)
+        .is_some_and(|provider| provider.contains_key("context_store"));
+    if present {
+        bail!(
+            "[provider.context_store] is no longer a setting: the launcher does not store build \
+             contexts — `{} submit` builds on the developer's machine and pushes to the registry \
+             the execution provider reports ({} on the provider); remove the section",
+            brand::BRAND,
+            "RAGBITS_REGISTRY"
+        );
+    }
+    Ok(())
+}
+
 pub fn load() -> Result<Config> {
     let path = config_path()?;
     if !path.exists() {
@@ -606,6 +621,7 @@ pub fn load() -> Result<Config> {
     let raw = fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
     let config: Config =
         toml::from_str(&raw).with_context(|| format!("parsing {}", path.display()))?;
+    refuse_context_store(&raw).with_context(|| format!("parsing {}", path.display()))?;
     if !config.server.bind.is_loopback() {
         if config.server.admin_auth.is_none() {
             bail!("a non-loopback server.bind requires server.admin_auth");

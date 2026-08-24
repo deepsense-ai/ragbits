@@ -46,7 +46,8 @@ user_header = "x-auth-request-email"
 name_header = "x-auth-request-user"
 roles_header = "x-ragbits-roles"
 admin_role = "admin"
-trusted_proxies = ["10.0.0.0/8"] # narrow this to the ingress network
+trusted_proxies = ["10.0.0.0/8"] # narrow this to the ingress network: any host in it can act as
+                                  # an Administrator and deploy an image (the launcher builds nothing)
 ```
 
 The edge must strip client-supplied identity headers before injecting its own, and

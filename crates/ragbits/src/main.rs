@@ -11,7 +11,6 @@ mod brand;
 mod cli;
 mod coding_agent;
 mod config;
-mod context_store;
 mod daemon;
 mod home;
 mod identity;

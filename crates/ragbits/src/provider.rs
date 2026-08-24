@@ -95,6 +95,7 @@ impl Provider {
             Self::Local(_) => contract::ProviderInfo {
                 provider: "local".to_string(),
                 contract_version: contract::VERSION,
+                registry: None,
             },
             Self::Remote(remote) => remote.info().clone(),
         }
@@ -198,15 +199,6 @@ impl Provider {
         match self {
             Self::Local(local) => local.state(name, record).await,
             Self::Remote(remote) => remote.state(name, record).await,
-        }
-    }
-
-    /// `get_project_status` in full, for the parts of the launcher that read more than the state
-    /// (the revision images a remote provider reports). The local provider has none to report.
-    pub async fn status(&self, name: &str) -> Result<Option<contract::ProjectStatus>> {
-        match self {
-            Self::Local(_) => Ok(None),
-            Self::Remote(remote) => remote.status(name).await.map(Some),
         }
     }
 

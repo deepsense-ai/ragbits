@@ -46,9 +46,6 @@ pub const ENV_PROVIDER_CREDENTIAL: &str = "RAGBITS_PROVIDER_CREDENTIAL";
 pub const ENV_AGGREGATE_URL: &str = "RAGBITS_AGGREGATE_URL";
 /// The project-scoped bearer token the launcher minted for that API (`crate::aggregate`).
 pub const ENV_AGGREGATE_TOKEN: &str = "RAGBITS_AGGREGATE_TOKEN";
-/// `user:password` the launcher presents to the registry that stores build contexts
-/// (`[provider.context_store]`, `auth = "basic"`). Environment only — never `config.toml`.
-pub const ENV_CONTEXT_STORE_CREDENTIAL: &str = "RAGBITS_CONTEXT_STORE_CREDENTIAL";
 pub const LAUNCHER_TOKEN_HEADER: &str = "x-ragbits-launcher-token";
 /// Names the instance a relayed admin call reached (`admin::relay_to_project`): a revisioned
 /// project keeps a user directory per instance, so the console must know which one answered.

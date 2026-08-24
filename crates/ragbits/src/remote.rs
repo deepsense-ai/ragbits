@@ -8,7 +8,7 @@
 //! `config.toml`.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -477,8 +477,8 @@ impl RemoteClient {
         self.send(path, |http, url| http.delete(url)).await
     }
 
-    /// `build` is called again for the replay after a refresh, which is what lets a body that
-    /// cannot be cloned (a multipart upload) still be retried once.
+    /// `build` is called again for the replay after a refresh, so a request is constructed fresh
+    /// for each attempt rather than cloned.
     pub async fn send<F>(&self, path: &str, build: F) -> Result<Answer>
     where
         F: Fn(&reqwest::Client, String) -> reqwest::RequestBuilder,
@@ -521,125 +521,4 @@ impl RemoteClient {
         let body = response.bytes().await.context("reading the launcher's answer")?;
         Ok(Answer { status, body })
     }
-}
-
-// --- build context upload --------------------------------------------------------------------
-
-/// Tar + gzip a project root for `ragbits submit --remote --context <dir>`, honouring its
-/// `.dockerignore`. The launcher re-runs the mandatory ignore check and the secret scan on what
-/// arrives (@nb/adr/0033); this is the courtesy pass that keeps `.git` and `.venv` off the wire.
-pub fn pack_context(root: &Path) -> Result<Vec<u8>> {
-    let root = root.canonicalize().with_context(|| format!("context dir {}", root.display()))?;
-    if !root.is_dir() {
-        bail!("{} is not a directory", root.display());
-    }
-    let ignore = DockerIgnore::load(&root)?;
-    let encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
-    let mut archive = tar::Builder::new(encoder);
-    archive.follow_symlinks(false);
-    let mut stack = vec![root.clone()];
-    while let Some(dir) = stack.pop() {
-        let mut entries: Vec<_> = std::fs::read_dir(&dir)
-            .with_context(|| format!("reading {}", dir.display()))?
-            .collect::<std::io::Result<_>>()?;
-        entries.sort_by_key(|entry| entry.file_name());
-        for entry in entries {
-            let path = entry.path();
-            let relative = path.strip_prefix(&root).expect("inside root");
-            let file_type = entry.file_type()?;
-            if ignore.excludes(relative, file_type.is_dir()) {
-                continue;
-            }
-            if file_type.is_dir() {
-                archive.append_dir(relative, &path)?;
-                stack.push(path);
-            } else {
-                archive.append_path_with_name(&path, relative)?;
-            }
-        }
-    }
-    let encoder = archive.into_inner()?;
-    encoder.finish().context("compressing the context")
-}
-
-/// The subset of `.dockerignore` a build context needs: one pattern per line, `#` comments, `!`
-/// negation, `*`, `?`, `**`, patterns anchored at the context root (Go `filepath.Match` with the
-/// `**` extension, as the Docker reference describes). A directory excluded is pruned whole.
-struct DockerIgnore {
-    rules: Vec<(bool, Vec<String>)>,
-}
-
-impl DockerIgnore {
-    fn load(root: &Path) -> Result<Self> {
-        let raw = std::fs::read_to_string(root.join(".dockerignore")).unwrap_or_default();
-        let rules = raw
-            .lines()
-            .map(str::trim)
-            .filter(|line| !line.is_empty() && !line.starts_with('#'))
-            .map(|line| {
-                let (negate, pattern) = match line.strip_prefix('!') {
-                    Some(rest) => (true, rest),
-                    None => (false, line),
-                };
-                let pattern = pattern.trim_start_matches("./").trim_end_matches('/');
-                (negate, pattern.split('/').map(str::to_owned).collect())
-            })
-            .collect();
-        Ok(Self { rules })
-    }
-
-    fn excludes(&self, relative: &Path, _is_dir: bool) -> bool {
-        let segments: Vec<&str> =
-            relative.components().filter_map(|c| c.as_os_str().to_str()).collect();
-        let mut excluded = false;
-        for (negate, pattern) in &self.rules {
-            // A pattern matches a path or any of its parents — that is what prunes a directory and
-            // everything below it.
-            let hit = (1..=segments.len()).any(|n| match_segments(pattern, &segments[..n]));
-            if hit {
-                excluded = !negate;
-            }
-        }
-        excluded
-    }
-}
-
-fn match_segments(pattern: &[String], path: &[&str]) -> bool {
-    match (pattern.first(), path.first()) {
-        (None, None) => true,
-        (None, Some(_)) => false,
-        (Some(_), None) => pattern.iter().all(|segment| segment == "**"),
-        (Some(segment), Some(_)) if segment == "**" => {
-            match_segments(&pattern[1..], path) || match_segments(pattern, &path[1..])
-        }
-        (Some(segment), Some(head)) => {
-            glob_segment(segment, head) && match_segments(&pattern[1..], &path[1..])
-        }
-    }
-}
-
-/// `*` and `?` within one path segment, never crossing a `/`.
-fn glob_segment(pattern: &str, text: &str) -> bool {
-    let (p, t): (Vec<char>, Vec<char>) = (pattern.chars().collect(), text.chars().collect());
-    let (mut pi, mut ti, mut star, mut backtrack) = (0usize, 0usize, None::<usize>, 0usize);
-    while ti < t.len() {
-        if pi < p.len() && (p[pi] == '?' || p[pi] == t[ti]) {
-            pi += 1;
-            ti += 1;
-        } else if pi < p.len() && p[pi] == '*' {
-            star = Some(pi);
-            backtrack = ti;
-            pi += 1;
-        } else if let Some(s) = star {
-            pi = s + 1;
-            backtrack += 1;
-            ti = backtrack;
-        } else {
-            return false;
-        }
-    }
-    while pi < p.len() && p[pi] == '*' {
-        pi += 1;
-    }
-    pi == p.len()
 }

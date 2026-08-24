@@ -143,19 +143,18 @@ fn registry_view(
 
 /// What the active execution provider is and what it accepts: `get_info`, `get_capabilities` and
 /// `get_registration_schema` of `contract/execution-provider/v1.md`, in one response because a
-/// registration form needs all three to render itself for this deployment.
+/// registration form needs all three to render itself for this deployment. `registry` is the
+/// provider's own, relayed verbatim from `get_info` when it reports one: where `ragbits submit`
+/// pushes the image it built before registering it (@nb/adr/0046).
 pub async fn provider(State(state): State<AppState>) -> Json<serde_json::Value> {
+    let info = state.provider.info();
     let mut view = serde_json::json!({
-        "info": state.provider.info(),
+        "info": info,
         "capabilities": state.provider.capabilities(),
         "registration_schema": state.provider.registration_schema(),
     });
-    // Present only when an uploaded context has somewhere to go; the CLI preflights on it.
-    if let Some(store) = &state.context_store {
-        view["context_upload"] = serde_json::json!({
-            "max_bytes": store.max_bytes(),
-            "registry": store.config().registry,
-        });
+    if let Some(registry) = info.registry {
+        view["registry"] = serde_json::Value::String(registry);
     }
     Json(view)
 }
@@ -717,48 +716,28 @@ pub async fn start_agent(State(state): State<AppState>, Path(name): Path<String>
 /// is what lets a launcher pick up a new project without a restart, and the persisted half is what
 /// makes the registration survive one; `ragbits submit` is its CLI face.
 ///
-/// Two bodies: JSON, or — for `ragbits submit --remote --context` — `multipart/form-data` with a
-/// `spec` part (the same JSON) and a `context` part (a tar.gz). An uploaded context is inspected
-/// and stored before the spec is resolved, so what the provider is handed names a context that
-/// already exists in the registry (@nb/adr/0033).
+/// The body is the JSON spec, and only that: the launcher never builds, so nothing but a
+/// reference to what the provider should run crosses this route (@nb/adr/0045).
 pub async fn submit_agent(
     State(state): State<AppState>,
     request: axum::extract::Request,
 ) -> Response {
-    let content_type = request
-        .headers()
-        .get(axum::http::header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or_default()
-        .to_string();
-    let (mut request, stored) = if content_type.starts_with("multipart/form-data") {
-        match receive_upload(&state, request).await {
-            Ok(parts) => parts,
-            Err(response) => return response,
-        }
-    } else {
-        match axum::body::to_bytes(request.into_body(), usize::MAX).await {
-            Ok(bytes) => match serde_json::from_slice::<SubmitRequest>(&bytes) {
-                Ok(parsed) => (parsed, None),
-                Err(err) => {
-                    return (
-                        StatusCode::BAD_REQUEST,
-                        format!("the submission is not a valid spec: {err}\n"),
-                    )
-                        .into_response()
-                }
-            },
+    let request = match axum::body::to_bytes(request.into_body(), usize::MAX).await {
+        Ok(bytes) => match serde_json::from_slice::<SubmitRequest>(&bytes) {
+            Ok(parsed) => parsed,
             Err(err) => {
-                return (StatusCode::BAD_REQUEST, format!("reading the submission: {err}\n"))
+                return (
+                    StatusCode::BAD_REQUEST,
+                    format!("the submission is not a valid spec: {err}\n"),
+                )
                     .into_response()
             }
+        },
+        Err(err) => {
+            return (StatusCode::BAD_REQUEST, format!("reading the submission: {err}\n"))
+                .into_response()
         }
     };
-    if let Some(stored) = &stored {
-        if let Err(err) = crate::context_store::name_context_in(&mut request.agent.config, stored) {
-            return (StatusCode::UNPROCESSABLE_ENTITY, format!("{err:#}\n")).into_response();
-        }
-    }
     let spec = request.agent;
     let start = request.start;
     let (name, record) = {
@@ -827,111 +806,6 @@ pub async fn submit_agent(
         "log_path": agent_log_path(&name).map(|p| p.display().to_string()).ok(),
     }))
     .into_response()
-}
-
-/// The multipart half of `submit_agent`: read both parts, inspect the context, push it. Every
-/// refusal is a response already worded for the uploader; nothing has been registered yet when
-/// one is returned, so there is nothing to roll back.
-async fn receive_upload(
-    state: &AppState,
-    request: axum::extract::Request,
-) -> Result<(SubmitRequest, Option<crate::context_store::StoredContext>), Response> {
-    use axum::extract::FromRequest;
-    let Some(store) = state.context_store.clone() else {
-        return Err((
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "this launcher stores no build contexts (provider.context_store is not configured); \
-             submit a spec whose source is a git ref or a pre-built image\n",
-        )
-            .into_response());
-    };
-    let mut multipart = axum::extract::Multipart::from_request(request, state)
-        .await
-        .map_err(|err| (StatusCode::BAD_REQUEST, format!("{err}\n")).into_response())?;
-    let mut spec: Option<SubmitRequest> = None;
-    let mut archive: Option<axum::body::Bytes> = None;
-    loop {
-        let field = match multipart.next_field().await {
-            Ok(Some(field)) => field,
-            Ok(None) => break,
-            Err(err) => {
-                return Err((StatusCode::BAD_REQUEST, format!("reading the upload: {err}\n"))
-                    .into_response())
-            }
-        };
-        match field.name().unwrap_or_default() {
-            "spec" => {
-                let text = field.text().await.map_err(|err| {
-                    (StatusCode::BAD_REQUEST, format!("the spec part: {err}\n")).into_response()
-                })?;
-                spec = Some(serde_json::from_str(&text).map_err(|err| {
-                    (
-                        StatusCode::BAD_REQUEST,
-                        format!("the submission is not a valid spec: {err}\n"),
-                    )
-                        .into_response()
-                })?);
-            }
-            "context" => {
-                let bytes = field.bytes().await.map_err(|err| {
-                    (StatusCode::PAYLOAD_TOO_LARGE, format!("the context part: {err}\n"))
-                        .into_response()
-                })?;
-                if bytes.len() as u64 > store.max_bytes() {
-                    return Err((
-                        StatusCode::PAYLOAD_TOO_LARGE,
-                        format!(
-                            "the context is {} bytes compressed, over this launcher's cap of {} — tighten its \
-                             .dockerignore\n",
-                            bytes.len(),
-                            store.max_bytes()
-                        ),
-                    )
-                        .into_response());
-                }
-                archive = Some(bytes);
-            }
-            other => {
-                return Err((StatusCode::BAD_REQUEST, format!("unexpected part {other:?}\n"))
-                    .into_response());
-            }
-        }
-    }
-    let (Some(spec), Some(archive)) = (spec, archive) else {
-        return Err((
-            StatusCode::BAD_REQUEST,
-            "a multipart submission carries a `spec` and a `context` part\n",
-        )
-            .into_response());
-    };
-    if let Err(err) = crate::config::validate_name(&spec.agent.name) {
-        return Err((StatusCode::UNPROCESSABLE_ENTITY, format!("{err:#}\n")).into_response());
-    }
-    // Inspection is CPU work over the whole archive; keep it off the executor threads.
-    let inspected = {
-        let archive = archive.clone();
-        tokio::task::spawn_blocking(move || crate::context_store::inspect(&archive))
-            .await
-            .unwrap_or_else(|join| Err(crate::context_store::Refusal::Malformed(join.to_string())))
-    };
-    let inspection = match inspected {
-        Ok(inspection) => inspection,
-        Err(refusal) => {
-            return Err((StatusCode::UNPROCESSABLE_ENTITY, format!("{refusal}\n")).into_response())
-        }
-    };
-    let stored = store.push(&spec.agent.name, &archive, &inspection).await.map_err(|err| {
-        tracing::warn!(project = %spec.agent.name, "storing the build context failed: {err:#}");
-        (StatusCode::BAD_GATEWAY, format!("storing the build context: {err:#}\n")).into_response()
-    })?;
-    tracing::info!(
-        project = %spec.agent.name,
-        context = %stored.reference,
-        entries = inspection.entries,
-        bytes = archive.len(),
-        "build context stored"
-    );
-    Ok((spec, Some(stored)))
 }
 
 #[derive(Deserialize)]

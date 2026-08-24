@@ -135,9 +135,8 @@ impl RemoteProvider {
             aggregate,
             server_port,
             public_url,
-            info: ProviderInfo { provider: String::new(), contract_version: 0 },
+            info: ProviderInfo { provider: String::new(), contract_version: 0, registry: None },
             capabilities: Capabilities {
-                build: false,
                 storage: false,
                 secrets: false,
                 scaling: false,

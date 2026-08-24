@@ -2,60 +2,24 @@
   "config_schema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "title": "Kubernetes provider registration",
-    "description": "One revision's `config` for the Kubernetes execution provider. `source` says where the image comes from; everything else shapes the workload.",
+    "description": "One revision's `config` for the Kubernetes execution provider. `source` names the image to run; everything else shapes the workload.",
     "type": "object",
     "additionalProperties": false,
     "required": ["source"],
     "properties": {
       "source": {
-        "description": "What to build — or, with `image` (ADR 0034), what to run. A `dockerfile` source names a build context the launcher already stored in the registry as an OCI artifact, pinned by digest; a `git` source is cloned by the builder. Both are built by the provider and recorded by the digest of the pushed image, never by tag. An `image` source is a pre-built image the provider resolves to its digest and runs as is: no context is stored beside it and it is never rebuilt.",
-        "oneOf": [
-          {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["kind", "context"],
-            "properties": {
-              "kind": { "const": "dockerfile" },
-              "context": {
-                "type": "string",
-                "pattern": "^[a-z0-9][a-z0-9._:/-]*[a-z0-9]@sha256:[0-9a-f]{64}$",
-                "description": "The stored build context: `<repository>@sha256:<digest>` of the OCI artifact the launcher pushed (artifactType application/vnd.rb2.build-context.v1+tar)."
-              },
-              "dockerfile": { "type": "string", "default": "Dockerfile", "description": "Path of the Dockerfile inside the context." },
-              "source_url": { "type": "string", "description": "Recorded on the image as org.opencontainers.image.source." },
-              "source_revision": { "type": "string", "description": "Recorded on the image as org.opencontainers.image.revision." }
-            }
-          },
-          {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["kind", "repo", "ref"],
-            "properties": {
-              "kind": { "const": "git" },
-              "repo": { "type": "string", "pattern": "^(https://|ssh://|git@)" },
-              "ref": { "type": "string", "minLength": 1, "description": "Branch, tag or commit. Recorded as org.opencontainers.image.revision exactly as given." },
-              "dockerfile": { "type": "string", "default": "Dockerfile" }
-            }
-          },
-          {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["kind", "ref"],
-            "properties": {
-              "kind": { "const": "image" },
-              "ref": {
-                "type": "string",
-                "pattern": "^[a-z0-9][a-z0-9._:/-]*[a-z0-9](:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?(@sha256:[0-9a-f]{64})?$",
-                "description": "A pullable image reference: `<repository>[:<tag>][@sha256:<digest>]`. A tag is accepted and resolved once; only the digest is recorded and run. Any registry the cluster can pull from; the image owes the agent-image contract (contract/agent-image/v1.md) and its own provenance labels. Not rebuildable: with an image source, you own the build."
-              }
-            }
-          }
-        ]
-      },
-      "labels": {
+        "description": "What to run. The only kind is `image` (ADR 0034, ADR 0045): an image the developer built and pushed — `ragbits submit` against the remote launcher does both — which the provider resolves to its digest once and runs as is. The launcher never builds.",
         "type": "object",
-        "additionalProperties": { "type": "string" },
-        "description": "Further OCI labels for the built image. The provenance labels (org.opencontainers.image.revision/.source/.created) are written by the builder and cannot be declared."
+        "additionalProperties": false,
+        "required": ["kind", "ref"],
+        "properties": {
+          "kind": { "const": "image" },
+          "ref": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9._:/-]*[a-z0-9](:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?(@sha256:[0-9a-f]{64})?$",
+            "description": "A pullable image reference: `<repository>[:<tag>][@sha256:<digest>]`. A tag is accepted and resolved once; only the digest is recorded and run. Any registry the cluster can pull from; the image owes the agent-image contract (contract/agent-image/v1.md) and its own provenance labels."
+          }
+        }
       },
       "resources": {
         "type": "object",
