@@ -268,6 +268,10 @@ pub async fn up(mut config: Config) -> Result<()> {
             "/ragbits/api/analytics/layouts/{project}/{scope}",
             axum::routing::put(admin::save_analytics_layout).delete(admin::delete_analytics_layout),
         )
+        .route(
+            "/ragbits/api/revocations",
+            get(admin::revocations).post(admin::revoke).delete(admin::restore),
+        )
         .merge(crate::admin_ui::routes())
         .route_layer(middleware::from_fn_with_state(
             state.clone(),

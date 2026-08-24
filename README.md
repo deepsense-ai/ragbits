@@ -49,8 +49,15 @@ admin_role = "admin"
 trusted_proxies = ["10.0.0.0/8"] # narrow this to the ingress network
 ```
 
-The edge must strip client-supplied identity headers before injecting its own. The React operator
-console is at `/ragbits/admin/`; its project cards include per-project user and role management.
+The edge must strip client-supplied identity headers before injecting its own, and
+`trusted_proxies` is a security boundary rather than a convenience: every host in that range can
+assert an operator identity. The React operator console is at `/ragbits/admin/`; its project cards
+include per-project user and role management.
+
+If an operator's credentials are stolen, you do not have to wait for the identity provider. From a
+shell on the launcher's own host, `ragbits revoke <subject>` denies that subject immediately —
+every session they hold, on every device (@nb/adr/0040). Deliberately unavailable through the
+remote API, because a remote administrator is exactly who might be holding the stolen credential.
 
 Projects run through one **execution provider** (`contract/execution-provider/v1.md`). The default
 runs each project as a child process of the launcher; a `[provider]` section points the launcher at

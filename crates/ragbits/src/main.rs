@@ -19,6 +19,7 @@ mod provider;
 mod proxy;
 mod registry;
 mod remote;
+mod revocation;
 mod routing;
 mod scaffold;
 mod server;
@@ -84,6 +85,9 @@ async fn main() -> Result<()> {
         }
         Some(Command::Login { remote }) => cli::login(remote.as_deref()).await,
         Some(Command::Logout { remote }) => cli::logout(remote.as_deref()).await,
+        Some(Command::Revoke { subject, undo, list }) => {
+            cli::revoke(subject.as_deref(), undo, list).await
+        }
     }
     .context("command failed")
 }

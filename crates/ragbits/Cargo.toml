@@ -42,3 +42,5 @@ chrono = { version = "0.4", default-features = false, features = ["std", "clock"
 
 [dev-dependencies]
 tempfile = "3"
+# Test-only: `ServiceExt::oneshot`, to drive the admin middleware as the edge would call it.
+tower = "0.5"

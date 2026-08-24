@@ -107,6 +107,22 @@ pub enum Command {
     },
     /// Forget the stored tokens for a remote launcher.
     Logout { remote: Option<String> },
+    /// Lock an operator out of this launcher now, without waiting for the identity provider.
+    ///
+    /// For a stolen `credentials.toml`: the launcher never sees the token (the edge validates it
+    /// and asserts an identity), so this denies the *subject* — every session they hold, on every
+    /// device. Runs only against the launcher on this host.
+    Revoke {
+        /// The subject as the edge asserts it — what `ragbits login` printed, and what
+        /// `/ragbits/api/me` reports.
+        subject: Option<String>,
+        /// Let a previously revoked subject back in.
+        #[arg(long)]
+        undo: bool,
+        /// Show who is currently revoked.
+        #[arg(long)]
+        list: bool,
+    },
 }
 
 /// `--remote [NAME|URL]` on every command that talks to a launcher (@nb/adr/0034). Absent: local —
@@ -832,6 +848,160 @@ pub fn skills_install(path: Option<PathBuf>, tool: Option<&str>) -> Result<()> {
         for file in crate::skills::install(&dir, &framework, tool)? {
             println!("installed {file}");
         }
+    }
+    Ok(())
+}
+
+// --- admin revocation ---------------------------------------------------------------------------
+
+/// `ragbits revoke [--undo|--list] <subject>` — the break-glass control of `crate::revocation`.
+///
+/// Talks to the running launcher over loopback when there is one, and opens the registry directly
+/// when there is not: redb admits a single process, so while the daemon holds the file the CLI
+/// cannot, and an operator revoking access at 3am should not have to know which case they are in.
+pub async fn revoke(subject: Option<&str>, undo: bool, list: bool) -> Result<()> {
+    let cfg = config::load()?;
+    if list {
+        return match admin_call(&cfg, hyper::Method::GET, "/ragbits/api/revocations", None).await? {
+            Some((status, body)) => print_revoked(status, &body),
+            None => {
+                print_subjects(crate::revocation::denied(&open_registry()?)?.into_iter().collect())
+            }
+        };
+    }
+    let subject = subject.context("a subject is required — see `ragbits revoke --list`")?;
+    if undo {
+        // The subject rides the body, never the path: an OIDC `sub` is opaque and often
+        // URL-shaped, and a slash in it would miss the route and land in the agent proxy — whose
+        // 404 would then be reported as "your launcher is too old", sending an operator to
+        // restart a healthy launcher mid-incident.
+        return match admin_call(
+            &cfg,
+            hyper::Method::DELETE,
+            "/ragbits/api/revocations",
+            Some(serde_json::json!({"subject": subject})),
+        )
+        .await?
+        {
+            Some((status, body)) => report(status, &body, subject, "restored", "was not revoked"),
+            None => {
+                let changed = crate::revocation::restore(&open_registry()?, subject)?;
+                announce_local(subject, changed, "restored", "was not revoked")
+            }
+        };
+    }
+    match admin_call(
+        &cfg,
+        hyper::Method::POST,
+        "/ragbits/api/revocations",
+        Some(serde_json::json!({"subject": subject})),
+    )
+    .await?
+    {
+        Some((status, body)) => report(status, &body, subject, "revoked", "was already revoked"),
+        None => {
+            let changed = crate::revocation::revoke(&open_registry()?, subject)?;
+            announce_local(subject, changed, "revoked", "was already revoked")
+        }
+    }
+}
+
+/// The offline branch, which names where the write landed.
+///
+/// `admin_call` only ever dials `127.0.0.1:<config port>` and reports a connect error the same way
+/// it reports "no launcher": as `None`. On a laptop pointed at a remote launcher, or when the
+/// running one is bound to a port `config.toml` no longer names, a bare "revoked" would be a lie
+/// about the launcher the operator cares about. Say which registry changed and let them judge.
+fn announce_local(subject: &str, changed: bool, did: &str, already: &str) -> Result<()> {
+    announce(subject, changed, did, already);
+    if changed {
+        println!(
+            "(no launcher answered on 127.0.0.1 — wrote {} directly. A launcher running \
+             elsewhere, or on another port, is unaffected.)",
+            crate::registry::path()?.display()
+        );
+    }
+    Ok(())
+}
+
+fn open_registry() -> Result<crate::registry::Registry> {
+    crate::registry::Registry::open_existing()?
+        .context("this launcher has no registry yet — nothing has ever run here")
+}
+
+fn announce(subject: &str, changed: bool, did: &str, already: &str) {
+    if changed {
+        println!("{subject} {did}.");
+        if did == "revoked" {
+            println!(
+                "Their sessions stop working immediately. Deprovision them at the identity \
+                 provider too — this only binds to launchers that read this registry."
+            );
+        }
+    } else {
+        println!("{subject} {already}; nothing changed.");
+    }
+}
+
+fn report(
+    status: hyper::StatusCode,
+    body: &[u8],
+    subject: &str,
+    did: &str,
+    already: &str,
+) -> Result<()> {
+    if !status.is_success() {
+        return Err(launcher_refused(status, body));
+    }
+    // Not `unwrap_or_default()`: a 2xx whose body will not parse would then read as
+    // `changed: false` and print "was already revoked" for a revocation that did happen — telling
+    // the operator the opposite of the truth, during the one operation where that matters.
+    let answer: serde_json::Value =
+        serde_json::from_slice(body).context("parsing the launcher's answer")?;
+    let changed = answer["changed"]
+        .as_bool()
+        .context("the launcher's answer did not say whether anything changed")?;
+    announce(subject, changed, did, already);
+    Ok(())
+}
+
+/// A running launcher that has never heard of these routes is an old binary, not a broken call —
+/// and saying "404" alone sends an operator hunting for a typo during an incident.
+fn launcher_refused(status: hyper::StatusCode, body: &[u8]) -> anyhow::Error {
+    if status == hyper::StatusCode::NOT_FOUND {
+        return anyhow::anyhow!(
+            "the running launcher has no revocation API — it predates this command. Restart it \
+             with a build that has `{} revoke`, or stop it and run this again to write the \
+             registry directly.",
+            brand::BRAND
+        );
+    }
+    anyhow::anyhow!("the launcher answered {status}: {}", String::from_utf8_lossy(body).trim())
+}
+
+fn print_revoked(status: hyper::StatusCode, body: &[u8]) -> Result<()> {
+    if !status.is_success() {
+        return Err(launcher_refused(status, body));
+    }
+    let answer: serde_json::Value =
+        serde_json::from_slice(body).context("parsing the launcher's answer")?;
+    let subjects = answer["revoked"]
+        .as_array()
+        .map(|values| {
+            values.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    print_subjects(subjects)
+}
+
+fn print_subjects(subjects: Vec<String>) -> Result<()> {
+    if subjects.is_empty() {
+        println!("nobody is revoked on this launcher.");
+        return Ok(());
+    }
+    println!("revoked on this launcher:");
+    for subject in subjects {
+        println!("  {subject}");
     }
     Ok(())
 }

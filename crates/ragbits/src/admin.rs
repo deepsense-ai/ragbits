@@ -18,6 +18,93 @@ pub async fn me(
     Json(serde_json::json!(principal))
 }
 
+// --- admin revocation (`crate::revocation`) ---------------------------------------------------
+
+/// Refuse anyone but a caller on the launcher's own host.
+///
+/// These three routes are the break-glass control for a stolen `credentials.toml`, so they are
+/// deliberately narrower than the admin gate in front of them: a remote administrator is exactly
+/// who might be holding the stolen credential, and letting them reach this would let them
+/// un-revoke themselves the moment they were cut off — or lock out every real operator instead.
+///
+/// Gated on [`LoopbackPeer`], which `require_admin` stamps from the peer address. **Not** on the
+/// subject being `local-admin`: that is a display name taken from `user_header`, and every host
+/// inside `trusted_proxies` can assert it, so a control enforced by comparing it would be
+/// enforced against text the attacker chose.
+fn local_only(loopback: Option<&crate::admin_auth::LoopbackPeer>) -> Option<Response> {
+    loopback.is_none().then(|| {
+        (
+            StatusCode::FORBIDDEN,
+            "revocation is available only on the launcher's own host — open a shell there \
+             (`kubectl exec` for a cluster) and run it from the CLI\n",
+        )
+            .into_response()
+    })
+}
+
+#[derive(Deserialize)]
+pub struct SubjectBody {
+    subject: String,
+}
+
+/// `GET /ragbits/api/revocations` — who is locked out.
+pub async fn revocations(
+    State(state): State<AppState>,
+    loopback: Option<Extension<crate::admin_auth::LoopbackPeer>>,
+) -> Response {
+    if let Some(refused) = local_only(loopback.as_deref()) {
+        return refused;
+    }
+    match crate::revocation::denied(&state.registry) {
+        Ok(subjects) => Json(serde_json::json!({"revoked": subjects})).into_response(),
+        Err(err) => (StatusCode::INTERNAL_SERVER_ERROR, format!("{err:#}\n")).into_response(),
+    }
+}
+
+/// `POST /ragbits/api/revocations` — lock a subject out now.
+pub async fn revoke(
+    State(state): State<AppState>,
+    loopback: Option<Extension<crate::admin_auth::LoopbackPeer>>,
+    Json(body): Json<SubjectBody>,
+) -> Response {
+    if let Some(refused) = local_only(loopback.as_deref()) {
+        return refused;
+    }
+    // Validation and storage answer differently on purpose: "your subject was empty" is the
+    // caller's problem, "this launcher's list is corrupt and the write did not happen" is not,
+    // and an operator mid-incident needs to know which they are looking at.
+    if let Err(err) = crate::revocation::valid_subject(&body.subject) {
+        return (StatusCode::BAD_REQUEST, format!("{err:#}\n")).into_response();
+    }
+    match crate::revocation::revoke(&state.registry, &body.subject) {
+        Ok(changed) => {
+            Json(serde_json::json!({"subject": body.subject.trim(), "changed": changed}))
+                .into_response()
+        }
+        Err(err) => (StatusCode::INTERNAL_SERVER_ERROR, format!("{err:#}\n")).into_response(),
+    }
+}
+
+/// `DELETE /ragbits/api/revocations` — let them back in. The subject rides the body, not the path:
+/// an OIDC `sub` is opaque and often URL-shaped (`https://sts.example/tenant/`), and a slash in a
+/// path segment would miss this route entirely and land in the agent proxy.
+pub async fn restore(
+    State(state): State<AppState>,
+    loopback: Option<Extension<crate::admin_auth::LoopbackPeer>>,
+    Json(body): Json<SubjectBody>,
+) -> Response {
+    if let Some(refused) = local_only(loopback.as_deref()) {
+        return refused;
+    }
+    match crate::revocation::restore(&state.registry, &body.subject) {
+        Ok(changed) => {
+            Json(serde_json::json!({"subject": body.subject.trim(), "changed": changed}))
+                .into_response()
+        }
+        Err(err) => (StatusCode::INTERNAL_SERVER_ERROR, format!("{err:#}\n")).into_response(),
+    }
+}
+
 /// `GET /ragbits/cli-auth`: the `server.admin_auth.cli` block, for `ragbits login`. 404 when the
 /// deployment has not configured one, so the CLI can say what is missing instead of guessing.
 pub async fn cli_auth(State(state): State<AppState>) -> Response {

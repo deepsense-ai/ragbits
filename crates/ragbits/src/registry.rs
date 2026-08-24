@@ -128,6 +128,48 @@ impl Registry {
         Ok(())
     }
 
+    /// A meta value, or `None` when the key was never written.
+    ///
+    /// A read transaction, unlike [`Self::meta_or_insert_with`]: the admin-revocation list is read
+    /// on every administration request and must not take the write lock to answer.
+    pub fn meta(&self, key: &str) -> Result<Option<String>> {
+        let txn = self.db.begin_read()?;
+        let table = match txn.open_table(META) {
+            Ok(table) => table,
+            // Nothing has ever written meta on this launcher.
+            Err(redb::TableError::TableDoesNotExist(_)) => return Ok(None),
+            Err(err) => return Err(err.into()),
+        };
+        Ok(table.get(key)?.map(|value| value.value().to_string()))
+    }
+
+    /// Read a meta value, transform it, and write the result — in ONE write transaction.
+    ///
+    /// A read txn followed by a write txn loses concurrent updates: two revocations arriving
+    /// together both read the same list and the second commit drops the first, silently, while
+    /// both callers are told they succeeded. redb gives one writer at a time, so holding the
+    /// transaction across the transform is what makes the update atomic.
+    pub fn update_meta(
+        &self,
+        key: &str,
+        transform: impl FnOnce(Option<String>) -> Result<Option<String>>,
+    ) -> Result<bool> {
+        let txn = self.db.begin_write()?;
+        let changed = {
+            let mut meta = txn.open_table(META)?;
+            let current = meta.get(key)?.map(|value| value.value().to_string());
+            match transform(current)? {
+                Some(next) => {
+                    meta.insert(key, next.as_str())?;
+                    true
+                }
+                None => false,
+            }
+        };
+        txn.commit()?;
+        Ok(changed)
+    }
+
     /// A meta value, storing the supplied default the first time it is asked for.
     ///
     /// One write transaction, not a read followed by a write: the launcher is the only writer, but
