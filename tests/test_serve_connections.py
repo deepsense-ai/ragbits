@@ -22,6 +22,7 @@ import respx
 from fastapi.testclient import TestClient
 from rb2.core.registration import UserContext
 from rb2.serve.app import build_fastapi_app
+from rb2.web import extension as web_extension
 from rb2.connections import connections
 from rb2.connections import (
     GOOGLE,
@@ -580,7 +581,9 @@ def conn_client(monkeypatch, tenant, db_conn):
             resolver=_resolver([_CONN_CLIENT_SCOPE]),
         )
     }
-    app = build_fastapi_app(adapters={}, db=db_conn, extensions={"connections": _catalog_extension(catalog)})
+    app = build_fastapi_app(
+        adapters={}, db=db_conn, extensions={"web": web_extension(), "connections": _catalog_extension(catalog)}
+    )
     with TestClient(app) as client:
         yield client
 
@@ -693,7 +696,9 @@ def test_list_connections_probes_its_connections_concurrently(monkeypatch, tenan
         )
         for i in (1, 2)
     }
-    app = build_fastapi_app(adapters={}, db=db_conn, extensions={"connections": _catalog_extension(catalog)})
+    app = build_fastapi_app(
+        adapters={}, db=db_conn, extensions={"web": web_extension(), "connections": _catalog_extension(catalog)}
+    )
 
     with TestClient(app) as client:
         body = client.get("/api/connections", headers=_bearer(conn_user)).json()["connections"]
@@ -773,7 +778,9 @@ def test_authorize_non_connectable_connection_404(monkeypatch, tenant, db_conn, 
             id="static-tool", display_name="Static Tool", resolver=StaticApiKeyResolver(env_var="TEST_STATIC_TOOL_KEY")
         )
     }
-    app = build_fastapi_app(adapters={}, db=db_conn, extensions={"connections": _catalog_extension(catalog)})
+    app = build_fastapi_app(
+        adapters={}, db=db_conn, extensions={"web": web_extension(), "connections": _catalog_extension(catalog)}
+    )
     with TestClient(app) as client:
         resp = client.get("/api/connections/static-tool/authorize", headers=_bearer(conn_user))
     assert resp.status_code == 404
@@ -986,7 +993,9 @@ def test_list_reports_a_non_connectable_connection_as_not_connectable(monkeypatc
             resolver=StaticApiKeyResolver(env_var="TEST_STATIC_TOOL_KEY"),
         )
     }
-    app = build_fastapi_app(adapters={}, db=db_conn, extensions={"connections": _catalog_extension(catalog)})
+    app = build_fastapi_app(
+        adapters={}, db=db_conn, extensions={"web": web_extension(), "connections": _catalog_extension(catalog)}
+    )
     with TestClient(app) as client:
         row = client.get("/api/connections", headers=_bearer(conn_user)).json()["connections"][0]
     assert row["connected"] is True  # the env var is set, so it *is* usable
@@ -1008,7 +1017,9 @@ def test_disconnect_non_connectable_connection_404(monkeypatch, tenant, db_conn,
             resolver=StaticApiKeyResolver(env_var="TEST_STATIC_TOOL_KEY"),
         )
     }
-    app = build_fastapi_app(adapters={}, db=db_conn, extensions={"connections": _catalog_extension(catalog)})
+    app = build_fastapi_app(
+        adapters={}, db=db_conn, extensions={"web": web_extension(), "connections": _catalog_extension(catalog)}
+    )
     with TestClient(app) as client:
         resp = client.request("DELETE", "/api/connections/static-tool", headers=_bearer(conn_user))
     assert resp.status_code == 404
@@ -1614,7 +1625,9 @@ def test_connections_reject_when_auth_disabled_even_with_credentials_configured(
     catalog = {
         "google-calendar": ConnectionSpec(id="google-calendar", display_name="Google Calendar", resolver=_resolver())
     }
-    app = build_fastapi_app(adapters={}, db=db_conn, extensions={"connections": _catalog_extension(catalog)})
+    app = build_fastapi_app(
+        adapters={}, db=db_conn, extensions={"web": web_extension(), "connections": _catalog_extension(catalog)}
+    )
     with TestClient(app) as client:
         assert client.get("/api/connections").status_code == 503
         assert client.get("/api/connections/google-calendar/authorize").status_code == 503

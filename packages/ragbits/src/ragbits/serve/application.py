@@ -5,7 +5,8 @@ This is the primary way to build a ragbits server. The app owns its own agent re
 process-global state) and the UI configuration that the frontend reads from ``GET /api/config``:
 the welcome header, the conversation starters, and which themes the theme switcher offers.
 (Which frontend plugins are enabled is not configured here — it is derived from the installed
-extensions that ship UI; see ``rb2.core.extension``.)
+extensions that ship UI; see ``rb2.core.extension``. The UI itself is the web channel's,
+``rb2.web``, which reads this app's settings at build.)
 
     import rb2
 
@@ -180,6 +181,16 @@ class RagbitsApp:
         self._frontend_dir = Path(dist)
         return self
 
+    def frontend_dir(self) -> Path | None:
+        """The dist the web channel serves: ``set_frontend``'s, else one the environment hands
+        down (``RAGBITS_FRONTEND_DIST``, set by the launcher when it starts an agent) so a
+        scaffolded agent chats out of the box instead of 404ing at ``/``; ``None`` is headless."""
+        if self._frontend_dir is not None:
+            return self._frontend_dir
+        from rb2.core.config import default_frontend_dir
+
+        return default_frontend_dir()
+
     # --- auth --------------------------------------------------------------------------------
 
     def set_auth(self, auth_config: AuthConfig) -> RagbitsApp:
@@ -196,6 +207,15 @@ class RagbitsApp:
         """
         self._auth_config = auth_config
         return self
+
+    def auth_config(self) -> AuthConfig | None:
+        """``set_auth``'s config, else the environment's (``rb2.auth.config.default_auth_config``)
+        — resolved once here so the HTTP API and the web channel report the same answer."""
+        if self._auth_config is None:
+            from rb2.auth.config import default_auth_config
+
+            self._auth_config = default_auth_config()
+        return self._auth_config
 
     # --- epilogue ----------------------------------------------------------------------------
 
@@ -274,33 +294,24 @@ class RagbitsApp:
 
         if self._registry:
             overrides.setdefault("adapters", build_adapters_for(self._registry))
-        overrides.setdefault("auth_config", self._auth_config)
+        overrides.setdefault("auth_config", self.auth_config())
         if self._routers:
             overrides.setdefault("extra_routers", list(self._routers))
         if self._epilogue:
             overrides.setdefault("epilogue", self._epilogue)
             overrides.setdefault("classify_inline", self._epilogue_classify_inline)
             overrides.setdefault("epilogue_budget_s", self._epilogue_budget_s)
-        if self._frontend_dir is not None:
-            overrides.setdefault("frontend_dir", self._frontend_dir)
-        else:
-            # No explicit set_frontend: mount a UI the environment hands down (the launcher sets
-            # RAGBITS_FRONTEND_DIST when it starts an agent), so a scaffolded agent chats out of
-            # the box instead of 404ing at `/`.
-            from rb2.core.config import default_frontend_dir
-
-            if (env_frontend := default_frontend_dir()) is not None:
-                overrides.setdefault("frontend_dir", env_frontend)
         if "extensions" not in overrides:
             overrides["extensions"] = self._resolve_extensions()
         else:
             overrides["extensions"] = normalize_extensions(overrides["extensions"])
         # Boot-time introspection: an extension that needs to validate against this app's
-        # configuration gets the app itself, before any request is served.
+        # configuration gets the app itself, before any request is served. The web channel reads
+        # its frontend dist, UI payload and auth config off the app here (``rb2.web``).
         for extension in overrides["extensions"].values():
             if extension.configure is not None:
                 extension.configure(self)
-        return build_fastapi_app(ui_config=self.ui.to_payload(), **overrides)
+        return build_fastapi_app(**overrides)
 
     def run(self, host: str | None = None, port: int | None = None, uds: str | None = None) -> None:
         """Serve with uvicorn — the ``app.run()`` entry point. Binds a unix socket instead of

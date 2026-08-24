@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import copy
 import json
 import logging
 import time
@@ -59,6 +60,7 @@ from .events import (
     new_id,
     user_message_event,
 )
+from .extension import Extension
 from .hooks import TurnHooks
 from .principal import Principal
 from .registration import user_context_from
@@ -262,8 +264,14 @@ async def _no_user_names(_ids: Sequence[str]) -> Mapping[str, str]:
 class AgentRuntime:
     """The agent behind one server, as a channel sees it (@nb/adr/0039).
 
-    Built once in the app lifespan with everything a turn needs; every argument is a plain value
-    or callable, so a test can build one with a database and a stub adapter and nothing else.
+    Constructed once at app build with everything a turn needs, so a channel can mount against
+    it before any request; the database it runs over is attached in the app lifespan through
+    :meth:`open` (a server must not create a database file just by being imported). Every
+    argument is a plain value or callable, so a test can build one with a database and a stub
+    adapter and nothing else — passing ``db`` to the constructor opens it on the spot.
+
+    ``extensions`` is the resolved extension set the runtime runs with (id-sorted); it is what
+    :meth:`feature_config` snapshots and what a channel reads its surfaces off (@nb/adr/0041).
 
     ``auth_disabled`` is the dev escape hatch (``RAGBITS_AUTH_DISABLED``): ownerless conversation
     rows are claimable by whoever asks, and sharing is off (no grant or link can exist, so
@@ -274,18 +282,28 @@ class AgentRuntime:
 
     def __init__(
         self,
-        db: Database,
-        adapters: dict[str, AgentAdapter],
+        db: Database | None = None,
+        adapters: dict[str, AgentAdapter] | None = None,
         *,
-        turn_hooks: Sequence[tuple[str, TurnHooks]] = (),
+        extensions: Mapping[str, Extension] | None = None,
+        turn_hooks: Sequence[tuple[str, TurnHooks]] | None = None,
         epilogue: Sequence[EpilogueProducer] = (),
         epilogue_budget_s: float = DEFAULT_EPILOGUE_BUDGET_S,
         memory_cipher: PayloadCipher | None = None,
         auth_disabled: bool = False,
         user_names: UserNames | None = None,
     ) -> None:
-        self.db = db
-        self.adapters = adapters
+        self._db: Database | None = None
+        self._adapters: dict[str, AgentAdapter] | None = None
+        self.extensions: dict[str, Extension] = dict(extensions or {})
+        # Snapshotted at construction, not per call: the payload is public and an extension
+        # config() that raises must fail the boot that can fix it, not every client's boot
+        # config forever after (@nb/adr/0041 — one payload, whichever channel serves it).
+        self._feature_config: dict[str, dict] = {
+            ext.id: (ext.config() if ext.config else {}) for ext in self.extensions.values()
+        }
+        if turn_hooks is None:
+            turn_hooks = [(ext.id, ext.hooks) for ext in self.extensions.values() if ext.hooks is not None]
         self.turn_hooks = list(turn_hooks)
         self.epilogue = list(epilogue)
         self.epilogue_budget_s = epilogue_budget_s
@@ -293,6 +311,48 @@ class AgentRuntime:
         self.auth_disabled = auth_disabled
         self._user_names: UserNames = user_names or _no_user_names
         self.active_turns = _ActiveTurns()
+        if db is not None:
+            self.open(db, adapters)
+
+    # --- lifecycle -------------------------------------------------------------------------------
+
+    def open(
+        self, db: Database, adapters: dict[str, AgentAdapter] | None = None, *, user_names: UserNames | None = None
+    ) -> None:
+        """Attach the database (and the adapters) the runtime runs over — the app lifespan's
+        call, once the server owns its database. ``adapters`` left ``None`` keeps whatever the
+        constructor was given; a runtime with neither raises at the first turn, not silently.
+        ``user_names`` replaces the directory lookup when it, too, needs the database."""
+        self._db = db
+        if adapters is not None:
+            self._adapters = adapters
+        elif self._adapters is None:
+            self._adapters = {}
+        if user_names is not None:
+            self._user_names = user_names
+
+    @property
+    def db(self) -> Database:
+        if self._db is None:
+            raise RuntimeError("AgentRuntime is not open — the app lifespan opens it with its database")
+        return self._db
+
+    @property
+    def adapters(self) -> dict[str, AgentAdapter]:
+        if self._adapters is None:
+            raise RuntimeError("AgentRuntime is not open — the app lifespan opens it with its adapters")
+        return self._adapters
+
+    @property
+    def is_open(self) -> bool:
+        return self._db is not None
+
+    def feature_config(self) -> dict[str, dict]:
+        """``features[id]`` for every enabled extension — one payload, snapshotted at build
+        (@nb/adr/0041). Key presence is how a surface learns a feature is on; a channel serves
+        it (the web channel under ``/api/config``) or reads it in-process. A fresh copy each
+        call, so a caller editing it cannot poison the snapshot."""
+        return copy.deepcopy(self._feature_config)
 
     # --- the turn --------------------------------------------------------------------------------
 

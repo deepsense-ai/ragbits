@@ -1,10 +1,11 @@
-"""``ragbits-ui build``'s source resolution — which chat app gets built, and where.
+"""``ragbits-ui build``'s source resolution — which host app gets built, and where.
 
 The composition and the Vite build need npm and a real image, so they are checked by building one
 (`infra/docker/agent/Dockerfile`, judged by `ragbits-conform`) rather than here. What is worth pinning
-here is the choice *before* npm runs, because it is the part with a decision in it: an agent image
-builds the app its distribution carries, a developer builds the checkout they are editing, and
-neither should ever silently get the other.
+here is the choice *before* npm runs, because it is the part with a decision in it: the app is the
+one the installed channel declares (@nb/adr/0039), an agent image builds a writable copy of the
+workspace its distribution carries, a developer builds the checkout they are editing — and neither
+should ever silently get the other.
 """
 
 from __future__ import annotations
@@ -14,31 +15,42 @@ from pathlib import Path
 
 import pytest
 from rb2 import ui_build
+from rb2.web import host_app
 
 
-def _app(root: Path) -> Path:
-    """A directory shaped enough like the app for the resolver to recognize it."""
+def _workspace(root: Path, *, installed: bool = False) -> Path:
+    """A directory shaped enough like the app workspace for the resolver to recognize it."""
     app = root / "apps" / "chat"
     app.mkdir(parents=True)
     (app / "package.json").write_text("{}")
+    (root / "package-lock.json").write_text("{}")
+    if installed:
+        (root / "node_modules").mkdir()
     return app
 
 
 def _args(**overrides) -> argparse.Namespace:
-    return argparse.Namespace(**{"app_dir": None, "work_dir": None, "npm": "npm", **overrides})
+    return argparse.Namespace(**{"app_dir": None, "channel": None, "work_dir": None, "npm": "npm", **overrides})
 
 
-def test_a_distribution_carrying_no_app_source_reports_none(monkeypatch, tmp_path):
-    monkeypatch.setattr(ui_build, "SHIPPED_UI", tmp_path / "absent")
-    assert ui_build.shipped_app_source() is None
+def test_a_distribution_carrying_no_app_source_declares_the_checkout(monkeypatch, tmp_path):
+    monkeypatch.setattr(host_app, "SHIPPED_APP", tmp_path / "absent")
+    monkeypatch.delenv("RAGBITS_UI_APP", raising=False)
+    checkout = _workspace(tmp_path / "frontend")
+    (checkout / "src").mkdir()
+    monkeypatch.chdir(checkout / "src")
+    assert host_app.host_app_dir() == checkout
 
 
-def test_the_shipped_app_is_staged_and_wins_over_a_surrounding_checkout(monkeypatch, tmp_path):
+def test_the_shipped_app_wins_over_a_surrounding_checkout_and_is_staged(monkeypatch, tmp_path):
     """An image has no checkout, so this only decides the odd case of both — and there the wheel's
     own app is the one its extensions were resolved against."""
-    _app(tmp_path / "shipped")
-    monkeypatch.setattr(ui_build, "SHIPPED_UI", tmp_path / "shipped")
-    monkeypatch.setattr(ui_build, "checkout_app_dir", lambda: _app(tmp_path / "checkout"))
+    _workspace(tmp_path / "shipped")
+    monkeypatch.setattr(host_app, "SHIPPED_APP", tmp_path / "shipped")
+    monkeypatch.delenv("RAGBITS_UI_APP", raising=False)
+    _workspace(tmp_path / "frontend")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(ui_build, "declared_host_apps", lambda: {"web": host_app.host_app_dir()})
     # `npm` is deliberately a command that cannot exist: node_modules is pre-created, so a resolver
     # that tried to install anyway would fail this test rather than quietly work.
     work = tmp_path / "work"
@@ -50,24 +62,29 @@ def test_the_shipped_app_is_staged_and_wins_over_a_surrounding_checkout(monkeypa
     assert staged is None, "a work directory the caller named is theirs to keep"
 
 
-def test_a_checkout_is_built_in_place_when_the_distribution_ships_nothing(monkeypatch, tmp_path):
-    monkeypatch.setattr(ui_build, "SHIPPED_UI", tmp_path / "absent")
-    checkout = _app(tmp_path / "checkout")
-    monkeypatch.setattr(ui_build, "checkout_app_dir", lambda: checkout)
+def test_an_installed_checkout_is_built_in_place(monkeypatch, tmp_path):
+    checkout = _workspace(tmp_path / "frontend", installed=True)
+    monkeypatch.setattr(ui_build, "declared_host_apps", lambda: {"web": checkout})
     assert ui_build.resolve_app_dir(_args()) == (checkout, None)
 
 
-def test_an_explicit_app_dir_outranks_both(monkeypatch, tmp_path):
-    _app(tmp_path / "shipped")
-    monkeypatch.setattr(ui_build, "SHIPPED_UI", tmp_path / "shipped")
-    monkeypatch.setattr(ui_build, "checkout_app_dir", lambda: _app(tmp_path / "checkout"))
-    chosen = tmp_path / "mine"
+def test_an_explicit_app_dir_outranks_the_channel(monkeypatch, tmp_path):
+    monkeypatch.setattr(ui_build, "declared_host_apps", lambda: {"web": _workspace(tmp_path / "declared")})
+    chosen = _workspace(tmp_path / "mine", installed=True)
     assert ui_build.resolve_app_dir(_args(app_dir=chosen)) == (chosen, None)
 
 
-def test_with_no_app_anywhere_it_says_so_instead_of_guessing(monkeypatch, tmp_path):
-    monkeypatch.setattr(ui_build, "SHIPPED_UI", tmp_path / "absent")
-    monkeypatch.setattr(ui_build, "checkout_app_dir", lambda: None)
+def test_two_declaring_channels_need_a_pick(monkeypatch, tmp_path):
+    apps = {name: _workspace(tmp_path / name, installed=True) for name in ("web", "kiosk")}
+    monkeypatch.setattr(ui_build, "declared_host_apps", lambda: apps)
+    with pytest.raises(SystemExit) as failure:
+        ui_build.resolve_app_dir(_args())
+    assert "--channel" in str(failure.value)
+    assert ui_build.resolve_app_dir(_args(channel="kiosk")) == (apps["kiosk"], None)
+
+
+def test_with_no_app_anywhere_it_says_so_instead_of_guessing(monkeypatch):
+    monkeypatch.setattr(ui_build, "declared_host_apps", dict)
     with pytest.raises(SystemExit) as failure:
         ui_build.resolve_app_dir(_args())
     assert "--app-dir" in str(failure.value)

@@ -13,7 +13,7 @@ The `rb2` distribution installs a `ragbits-ui` console script
 | Command | What it does |
 | --- | --- |
 | `ragbits-ui manifest` | Prints `{id: ui_dir}` for every installed extension that ships UI — the same entry-point discovery the server boots with, so the two cannot disagree. |
-| `ragbits-ui build` | Composes and builds: generates the three files below in the stock chat app, runs `npm run build`, and verifies the dist manifest. `--app-dir` overrides autodetection (`RAGBITS_UI_APP`, or `frontend/apps/chat` found by walking up); `--compose-only` writes the files without building. |
+| `ragbits-ui build` | Composes and builds: generates the three files below in the host app, runs `npm run build`, and verifies the dist manifest. The app is the one the installed channel declares as its host app (`Channel.app_dir` — the web channel declares the copy its wheel carries, or a checkout's `frontend/apps/chat` found by walking up; `RAGBITS_UI_APP` overrides). `--app-dir` overrides the channel, `--channel` picks between several; a workspace without `node_modules` is staged to a writable copy and installed first; `--compose-only` writes the files without building. |
 
 Generated into `frontend/apps/chat` (committed for the in-repo extension set, so a plain
 `npm run build` produces the stock bundle):

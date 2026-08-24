@@ -197,3 +197,25 @@ def validate_return_to(return_to: str | None) -> str | None:
     origin = f"{parsed.scheme}://{parsed.netloc}"
     own = _own_origin()
     return return_to if (own and origin == own) or origin in allowed_origins() else None
+
+
+def default_auth_config():
+    """Build an ``AuthConfig`` from the environment (``GOOGLE_CLIENT_ID`` / ``GOOGLE_CLIENT_SECRET``
+    / ``BASE_URL``); ``None`` when Google OAuth2 isn't configured — auth-requiring endpoints then
+    rely solely on ``RAGBITS_AUTH_DISABLED`` (or 401, once that's off). The one rule both the HTTP
+    API (``rb2.serve``) and the web channel's ``authentication`` block resolve through, so they
+    agree unless an application told only one of them."""
+    from .backends import AuthConfig
+    from .providers import GoogleOAuth2Provider
+
+    client_id, client_secret = google_client_id(), google_client_secret()
+    if not client_id or not client_secret:
+        return None
+    return AuthConfig(
+        provider=GoogleOAuth2Provider,
+        client_id=client_id,
+        client_secret=client_secret,
+        redirect_uri=f"{base_url().rstrip('/')}/api/auth/callback/google",
+        ggg_url=ggg_url(),
+        ggg_token=ggg_token(),
+    )

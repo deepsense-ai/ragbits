@@ -1,12 +1,8 @@
-"""The unified AG-UI server: any adapter-wrapped agent behind one API + the ragbits frontend.
+"""The HTTP API over the runtime (@nb/adr/0040): any adapter-wrapped agent behind one API, plus
+whatever channels the installed extensions mount.
 
-Endpoints (the same surface the mock ``server/server.py`` demoed, now real and persistent):
+Endpoints this layer serves itself, reachable by any deployment:
 
-    POST /agui                        AG-UI ``RunAgentInput`` in, SSE event stream out. Streams and
-                                      *records*: every emitted event lands in ``agui_events``, agent
-                                      memory is saved per SDK, usage lands in ``turns``/``llm_calls``.
-    GET  /api/config                  UI config — ``conversation_history`` is on (history is
-                                      server-side now).
     GET  /api/conversations           the tenant's conversations, latest first.
     GET  /api/conversations/{id}      turn-grouped AG-UI event replay of one conversation, plus the
                                       ratings already given on its messages.
@@ -16,6 +12,10 @@ Endpoints (the same surface the mock ``server/server.py`` demoed, now real and p
     DELETE /api/feedback              un-rate a message (?conversation_id=…&message_id=…).
     POST /api/bug-reports             file a bug report — with or without a conversation attached.
     GET  /health                      liveness probe; reports which instance answered.
+
+``POST /agui`` (the AG-UI run endpoint), ``GET /api/config`` and the chat SPA are the **web
+channel's** (``rb2.web``, @nb/adr/0039) — an extension part mounted here like any other
+channel's, on by default, disabled like any other extension.
 
 Per-turn persistence keeps the history layer's guarantees: everything commits in one transaction
 under the conversation row lock (``AguiStore.turn``), and a failed run is still a recorded turn
@@ -32,55 +32,34 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import copy
 import logging
 import os
 import re
 import signal
 import threading
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Sequence
+from collections import Counter
+from collections.abc import Awaitable, Callable, Iterator, Sequence
 from contextlib import asynccontextmanager
-from pathlib import Path
 from typing import Any
 
-from ag_ui.core import RunAgentInput, RunErrorEvent
-from ag_ui.encoder import EventEncoder
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
 from fastapi.routing import APIRoute
-from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ValidationError
-from rb2.auth import AuthConfig, GoogleOAuth2Provider
+from pydantic import BaseModel
+from rb2.auth import AuthConfig
 from rb2.auth import router as auth_router
-from rb2.auth.config import (
-    auth_disabled,
-    base_url,
-    base_url_is_insecure,
-    ggg_token,
-    ggg_url,
-    google_client_id,
-    google_client_secret,
-)
+from rb2.auth.config import auth_disabled, base_url, base_url_is_insecure, default_auth_config
 from rb2.auth.dependency import get_principal
 from rb2.auth.launcher import INSTANCE_ENV
 from rb2.auth.session_store import AuthSessionStore
 from rb2.db import Database, apply_schemas
-from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from rb2.core.adapter import AgentAdapter
-from rb2.core.config import allowed_origins, cors_origins_defaulted, max_request_bytes
+from rb2.core.config import allowed_origins, cors_origins_defaulted
 from rb2.core.epilogue import DEFAULT_EPILOGUE_BUDGET_S, EpilogueProducer
-from rb2.core.extension import (
-    Extension,
-    discover_extensions,
-    extension_lifespans,
-    normalize_extensions,
-    ui_extension_ids,
-    verify_ui_manifest,
-)
+from rb2.core.extension import Extension, discover_extensions, extension_lifespans, normalize_extensions
 from rb2.core.principal import Principal
-from rb2.core.runtime import MAX_TITLE_LENGTH, AgentRuntime, ConversationBusy, cancel_inflight_runs
+from rb2.core.runtime import MAX_TITLE_LENGTH, AgentRuntime, cancel_inflight_runs
 from rb2.core.store import AguiStore, owned_by
 from rb2.history import replication
 from rb2.history.config import (
@@ -172,10 +151,10 @@ def _iter_api_routes(routes: Sequence[Any], prefix: str = "") -> Iterator[tuple[
 
     Deliberately limited to HTTP routes: WebSocket routes and sub-application mounts are invisible
     here, so the collision guard does not cover them. Today that is exact — ragbits registers no
-    WebSocket routes, and its only mount (the SPA catch-all) is registered *after* the extra
-    routers, where nothing can shadow or be shadowed by it. If a mount ever moves ahead of
-    ``_attach_extra_routers`` (or a WebSocket route appears), extend this walk before relying on
-    the guard for it.
+    WebSocket routes, and the only mount (the web channel's SPA catch-all) is registered by the
+    channel *after* the extra routers, where nothing can shadow or be shadowed by it. If a mount
+    ever moves ahead of ``_attach_extra_routers`` (or a WebSocket route appears), extend this walk
+    before relying on the guard for it.
     """
     for route in routes:
         if isinstance(route, APIRoute):
@@ -241,35 +220,66 @@ def _attach_extra_routers(app: FastAPI, extra_routers: list[tuple[APIRouter, str
         app.include_router(router, prefix=prefix)
 
 
+def _mount_channels(app: FastAPI, runtime: AgentRuntime, extensions: dict[str, Extension]) -> None:
+    """Mount every enabled channel (@nb/adr/0039) — last of all, in extension-id order.
+
+    A channel's routes come after the application's own routers, so a catch-all it mounts (the
+    web channel's SPA) cannot shadow them; the collision guard still applies in the other
+    direction: an HTTP route a channel registers that the app or ragbits already serves is refused,
+    naming it, rather than silently losing the match.
+    """
+    for ext in extensions.values():
+        if ext.channel is None or ext.channel.mount is None:
+            continue
+        ext.channel.mount(runtime, app)
+        # A route registered twice is exactly a collision: count every (method, path) the whole
+        # server now serves, included routers descended into.
+        counts = Counter(_route_key(path, method) for path, method in _iter_api_routes(app.routes))
+        duplicated = sorted(f"{method} {path}" for (method, path), n in counts.items() if n > 1)
+        if duplicated:
+            listed = "\n  ".join(duplicated)
+            raise ValueError(
+                f"channel {ext.id!r} registers routes this server already serves:\n  {listed}\n"
+                "FastAPI matches in registration order, so one of the two would silently never run."
+            )
+
+
+@asynccontextmanager
+async def _channel_tasks(runtime: AgentRuntime, extensions: dict[str, Extension]):
+    """Run every channel's long-lived ``start(runtime)`` for the server's lifetime (a socket-mode
+    style outbound connection, @nb/adr/0039); cancelled on shutdown, a task that exits early
+    is logged, never hidden."""
+    tasks: list[asyncio.Task] = []
+    for ext in extensions.values():
+        if ext.channel is None or ext.channel.start is None:
+            continue
+        task = asyncio.create_task(ext.channel.start(runtime), name=f"channel:{ext.id}")
+        task.add_done_callback(_log_channel_exit(ext.id))
+        tasks.append(task)
+    try:
+        yield
+    finally:
+        for task in tasks:
+            task.cancel()
+        for task in tasks:
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
+
+
+def _log_channel_exit(channel_id: str) -> Callable[[asyncio.Task], None]:
+    def done(task: asyncio.Task) -> None:
+        if task.cancelled():
+            return
+        if (exc := task.exception()) is not None:
+            logger.error("channel %r stopped with an error", channel_id, exc_info=exc)
+        else:
+            logger.warning("channel %r stopped before shutdown", channel_id)
+
+    return done
+
+
 class RenameConversationRequest(BaseModel):
     title: str
-
-
-_CONFIG_RESPONSE = {
-    "customization": None,
-    "user_settings": {"form": None},
-    "supports_upload": False,
-    "debug_mode": False,
-    "conversation_history": True,  # history is server-side now (agui_events)
-    "show_usage": True,
-}
-
-
-def _default_auth_config() -> AuthConfig | None:
-    """Build an ``AuthConfig`` from env (``GOOGLE_CLIENT_ID``/``GOOGLE_CLIENT_SECRET``/``BASE_URL``);
-    ``None`` when Google OAuth2 isn't configured — auth-requiring endpoints then rely solely on
-    ``RAGBITS_AUTH_DISABLED`` (or 401, once that's off)."""
-    client_id, client_secret = google_client_id(), google_client_secret()
-    if not client_id or not client_secret:
-        return None
-    return AuthConfig(
-        provider=GoogleOAuth2Provider,
-        client_id=client_id,
-        client_secret=client_secret,
-        redirect_uri=f"{base_url().rstrip('/')}/api/auth/callback/google",
-        ggg_url=ggg_url(),
-        ggg_token=ggg_token(),
-    )
 
 
 async def _sweep_expired_auth_rows(db: Database) -> None:
@@ -298,11 +308,6 @@ async def _auth_cleanup_loop(db: Database) -> None:
         await asyncio.sleep(3600)
 
 
-#: The web channel's id (@nb/adr/0039) — the extension id the in-wheel chat surface will carry
-#: once it is an ``Extension.channel`` (GitHub #195); until then the ``/agui`` route stamps it.
-WEB_CHANNEL_ID = "web"
-
-
 def _user_names_via(users: AuthSessionStore) -> Callable[[Sequence[str]], Awaitable[dict[str, str]]]:
     """The runtime's user-directory lookup, backed by the auth session store: ``name or email``
     per id, ids with neither left out (the runtime falls back to the raw id)."""
@@ -317,60 +322,50 @@ def _user_names_via(users: AuthSessionStore) -> Callable[[Sequence[str]], Awaita
 def build_fastapi_app(
     adapters: dict[str, AgentAdapter] | None = None,
     db: Database | None = None,
-    ui_config: dict | None = None,
     auth_config: AuthConfig | None = None,
     erase_usage: str = "tombstone",
     memory_cipher: PayloadCipher | None = None,
     epilogue: list[EpilogueProducer] | None = None,
     classify_inline: bool = False,
     epilogue_budget_s: float = DEFAULT_EPILOGUE_BUDGET_S,
-    frontend_dir: str | Path | None = None,
     extensions: dict[str, Extension] | None = None,
     extra_routers: list[tuple[APIRouter, str]] | None = None,
 ) -> FastAPI:
     """FastAPI factory. ``adapters``/``db``/``auth_config`` are injectable for tests (``db``
     ``None`` opens the server's embedded database at startup — see
-    ``rb2.history.db.resolve_db_path``); ``ui_config`` is the ``RagbitsApp`` UI payload served under
-    ``/api/config``'s ``ui`` key (welcome, starters, themes) — ``None`` means the
-    frontend keeps its built-in defaults; The connection catalog the widget
-    lists is the connections extension's (``rb2.connections``), read off app state.
+    ``rb2.history.db.resolve_db_path``). The chat UI's payload, the frontend dist and ``/agui``
+    itself are the web channel's (``rb2.web``): configure them on that extension
+    (``rb2.web.extension(frontend_dir=..., ui=...)``) or through ``RagbitsApp``.
     ``erase_usage`` is the consumer's policy for a deleted conversation's billing rows —
     ``"tombstone"`` (anonymize, keep sums stable) or ``"delete"``
     (see ``rb2.history.retention.erase_conversation``). Write-time annotation is a serve
     extension now (``rb2.annotations.serve.annotations``), riding the generic ``TurnHooks``
     phases like any other installed feature. ``memory_cipher`` is the at-rest encryption seam
     for journal-mode memory payloads (experimental, @nb/adr/0006) — ``None`` stores them as
-    plain bytes. ``frontend_dir`` is a built frontend (a Vite ``dist/``) mounted as a
-    same-origin single-page app behind every API route (``RagbitsApp.set_frontend``);
-    ``None`` serves the API surface only. ``extra_routers`` is the application's own HTTP surface
-    (``RagbitsApp.use_router``) as ``(router, prefix)`` pairs — included after every ragbits route, so a
-    path ragbits already owns is refused rather than silently shadowed."""
+    plain bytes. ``extra_routers`` is the application's own HTTP surface (``RagbitsApp.use_router``)
+    as ``(router, prefix)`` pairs — included after every ragbits route, so a path ragbits already owns
+    is refused rather than silently shadowed. ``extensions`` pins the extension set (tests,
+    ``RagbitsApp``); ``None`` discovers every installed one, the web channel included."""
 
     if erase_usage not in ERASE_USAGE_MODES:
         raise ValueError(f"erase_usage must be one of {ERASE_USAGE_MODES}, got {erase_usage!r}")
-    if frontend_dir is not None:
-        frontend_dir = Path(frontend_dir)
-        # Boot-time validation, like connections: a missing or unbuilt frontend fails loudly at
-        # startup naming the fix, instead of a bare 404 on first visit.
-        if not (frontend_dir / "index.html").is_file():
-            raise ValueError(
-                f"frontend_dir {str(frontend_dir)!r} has no index.html — build the frontend first "
-                "(cd frontend && npm install && npm run build --workspace=apps/chat)"
-            )
-    resolved_auth_config = auth_config if auth_config is not None else _default_auth_config()
+    resolved_auth_config = auth_config if auth_config is not None else default_auth_config()
     # Serve extensions (see rb2.core.extension): every installed rb2.extensions distribution,
     # unless the caller pins an explicit set (RagbitsApp.use()/disable(), tests).
     resolved_extensions = normalize_extensions(extensions) if extensions is not None else discover_extensions()
-    if frontend_dir is not None:
-        # The dist was composed by `ragbits-ui build` for a set of extensions; boot is the one
-        # moment a mismatch with THIS server's set is actionable, so check it here (see
-        # verify_ui_manifest for the exact rules).
-        verify_ui_manifest(frontend_dir, resolved_extensions)
-    # Snapshotted at build, not per request: /api/config is public and unauthenticated, and an
-    # extension config() that raises must fail the boot that can fix it, not every client's boot
-    # config forever after.
-    features_config = {ext.id: (ext.config() if ext.config else {}) for ext in resolved_extensions.values()}
-    ui_plugins = ui_extension_ids(resolved_extensions)
+    # The runtime (@nb/adr/0039): the whole turn lifecycle and the reads over it. Constructed
+    # here so the channels can mount against it; opened in the lifespan, once the server owns
+    # its database. Extension config() is snapshotted by the constructor — at build, where a
+    # raise fails the boot that can fix it. The user directory it needs for display names is
+    # rb2.auth's, handed in as a callable because core cannot import the auth extension
+    # (@nb/adr/0040).
+    runtime = AgentRuntime(
+        extensions=resolved_extensions,
+        epilogue=epilogue or [],
+        epilogue_budget_s=epilogue_budget_s,
+        memory_cipher=memory_cipher,
+        auth_disabled=auth_disabled(),
+    )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -412,23 +407,10 @@ def build_fastapi_app(
         app.state.erase_usage = erase_usage
         app.state.extensions = resolved_extensions
         # (extension id, hooks) pairs: the id scopes the in-commit write view to the extension's
-        # own table namespace.
-        app.state.turn_hooks = [(ext.id, ext.hooks) for ext in resolved_extensions.values() if ext.hooks is not None]
-        # The runtime (@nb/adr/0039): the whole turn lifecycle and the reads over it, built once
-        # from the same objects the extensions see on app.state. The routes below — and, in the
-        # follow-up, the web channel — reach the agent only through it. The user directory it
-        # needs for display names is rb2.auth's, handed in as a callable because core cannot
-        # import the auth extension (@nb/adr/0040).
-        app.state.runtime = AgentRuntime(
-            app.state.db,
-            app.state.adapters,
-            turn_hooks=app.state.turn_hooks,
-            epilogue=app.state.epilogue,
-            epilogue_budget_s=epilogue_budget_s,
-            memory_cipher=memory_cipher,
-            auth_disabled=auth_disabled(),
-            user_names=_user_names_via(AuthSessionStore(app.state.db)),
-        )
+        # own table namespace. The same list the runtime derived; extensions still read it here.
+        app.state.turn_hooks = list(runtime.turn_hooks)
+        runtime.open(app.state.db, app.state.adapters, user_names=_user_names_via(AuthSessionStore(app.state.db)))
+        app.state.runtime = runtime
         if auth_disabled():
             logger.warning(
                 "RAGBITS_AUTH_DISABLED is set — /agui and history endpoints accept unauthenticated "
@@ -495,7 +477,7 @@ def build_fastapi_app(
         app.state.replication_drain = drain
         restore_sigterm = _cancel_inflight_runs_on_sigterm(asyncio.get_running_loop())
         try:
-            async with extension_lifespans(app, resolved_extensions):
+            async with extension_lifespans(app, resolved_extensions), _channel_tasks(runtime, resolved_extensions):
                 yield
         finally:
             restore_sigterm()
@@ -552,71 +534,6 @@ def build_fastapi_app(
     for _ext in resolved_extensions.values():
         for _router in _ext.routers:
             app.include_router(_router)
-
-    # --- the run endpoint -------------------------------------------------------------------
-
-    @app.post("/agui")
-    async def agui(request: Request, principal: Principal = Depends(get_principal)) -> StreamingResponse:
-        """Read the body by hand rather than as a typed parameter, for two reasons: FastAPI buffers
-        a parameter body in full before the route runs, so only a manual ``request.stream()`` read
-        can cut off an oversized body at the cap (uvicorn itself imposes no limit — attachments
-        make this the one endpoint with big legitimate bodies, so the cap lives here, not in
-        middleware); and a malformed body must be the client's 422, not a bare 500 (@nb/task/0008)."""
-        limit = max_request_bytes()
-        declared = request.headers.get("content-length", "")
-        if declared.isdigit() and int(declared) > limit:
-            raise HTTPException(status_code=413, detail="request body too large")
-        body = bytearray()
-        async for chunk in request.stream():
-            body.extend(chunk)
-            if len(body) > limit:
-                raise HTTPException(status_code=413, detail="request body too large")
-        try:
-            payload = RunAgentInput.model_validate_json(bytes(body))
-        except ValidationError as exc:
-            # errors() only — never the input body — so an attachment-laden payload isn't echoed.
-            details = [{"loc": e["loc"], "msg": e["msg"], "type": e["type"]} for e in exc.errors(include_url=False)]
-            raise HTTPException(status_code=422, detail=details[:10]) from None
-        return StreamingResponse(
-            _relay_turn(request.app.state.runtime, payload, principal), media_type="text/event-stream"
-        )
-
-    async def _relay_turn(runtime: AgentRuntime, payload: RunAgentInput, principal: Principal) -> AsyncIterator[str]:
-        """Encode one turn's typed events as SSE frames for the client — the web channel's half of
-        the seam (@nb/adr/0039): AG-UI→SSE is this route's business, the turn is the runtime's.
-
-        The agent run lives on the runtime's producer task and reaches this generator only
-        through the handle. That decoupling is what makes "stop" actually stop the agent
-        (@nb/adr/0013): the UI's stop just aborts the browser fetch, so the *only* backend signal
-        is the disconnect, on which Starlette cancels *this* generator inside an anyio cancel scope
-        that re-delivers cancellation on every ``await``. An SDK's own teardown ``await`` (e.g.
-        terminating the Claude CLI subprocess) run on this call stack would be re-cancelled before
-        it completes, and the process would linger, burning tokens. ``handle.cancel()`` is a plain
-        one-shot cancellation of the producer, whose teardown/persist awaits run to completion.
-        """
-        encoder = EventEncoder()
-        try:
-            handle = await runtime.run_turn(principal, payload, channel=WEB_CHANNEL_ID)
-        except ConversationBusy as busy:
-            # The same wire the frontend has always read — the seam types it, the edge renders it.
-            yield encoder.encode(RunErrorEvent(message=str(busy), code="conversation_busy"))
-            return
-        except Exception:
-            # Pre-turn setup failed (the conversation lookup, the share check) — the seam raises,
-            # the edge keeps its contract: a stream with one generic RUN_ERROR, never str(exc)
-            # to the client (storage failures quote paths and refs).
-            logger.exception("turn refused before it started (thread=%s)", payload.thread_id)
-            yield encoder.encode(RunErrorEvent(message="internal error while running the turn", code="internal_error"))
-            return
-        try:
-            async for event in handle:
-                yield encoder.encode(event)
-        finally:
-            # If the client disconnected, Starlette cancels this generator here. Cancel the turn
-            # so the agent run is torn down (subprocess killed / stream aborted) and recorded as
-            # cancelled — rather than running to completion server-side on a reply nobody will read.
-            # A no-op when the turn already finished.
-            handle.cancel()
 
     # --- history endpoints ---------------------------------------------------------------------
 
@@ -720,45 +637,7 @@ def build_fastapi_app(
             raise HTTPException(status_code=404, detail="unknown conversation")
         return {"conversation_id": conversation_id, "title": title}
 
-    # --- the small endpoints the UI needs to boot ------------------------------------------------
-
-    @app.get("/api/config")
-    async def api_config(request: Request) -> dict:
-        # Deep copy: today only top-level keys are assigned, but an in-place edit of a nested dict on
-        # a shallow copy would mutate the module-level template for every later request.
-        payload = copy.deepcopy(_CONFIG_RESPONSE)
-        payload["authentication"] = {
-            # `auth_disabled()` makes this false even with Google fully configured, because that is
-            # what the flag means to a client: the frontend gates its whole sign-in screen on this
-            # (`ChatWidget`'s `authEnabled`), so reporting "auth is on" under the escape hatch left
-            # the UI demanding a login while `get_principal` was already handing every request the
-            # dev principal — an app you could not use and could not sign into.
-            "enabled": resolved_auth_config is not None and not auth_disabled(),
-            "auth_types": ["oauth2"] if resolved_auth_config is not None else [],
-            "oauth2_providers": [resolved_auth_config.provider.name] if resolved_auth_config is not None else [],
-        }
-        # Catalog only (no per-user status) — this endpoint is unauthenticated and boot-time; the
-        # frontend gets each user's connected/disconnected state from GET /api/connections instead.
-        # State-sourced (duck-typed specs), because the catalog belongs to the connections
-        # extension now — its lifespan populates app.state.connections.
-        payload["connections"] = {
-            "available": [
-                {"id": spec.id, "display_name": spec.display_name, "description": spec.description}
-                for spec in (request.app.state.connections or {}).values()
-            ]
-        }
-        if ui_config is not None:
-            payload["ui"] = copy.deepcopy(ui_config)
-            # The app's set_uploads() knob rides the ui payload; mirror it to the top-level flag the
-            # frontend config reader already consumes.
-            payload["supports_upload"] = bool(ui_config.get("supports_upload", payload["supports_upload"]))
-        # Installed serve extensions announce themselves: key presence under `features` is how the
-        # frontend learns a feature is on. `ui.plugins` is derived — the ids of enabled extensions
-        # that ship UI — so the enable list can never name code the bundle doesn't have (the boot
-        # manifest check holds the other direction).
-        payload["features"] = copy.deepcopy(features_config)
-        payload.setdefault("ui", {})["plugins"] = list(ui_plugins)
-        return payload
+    # --- liveness ----------------------------------------------------------------------------
 
     @app.get("/health")
     async def health() -> dict:
@@ -778,42 +657,11 @@ def build_fastapi_app(
     if extra_routers:
         _attach_extra_routers(app, extra_routers)
 
-    if frontend_dir is not None:
-        # Mounted after every route above, so /agui, /api/*, /blobs/* and /health always win the
-        # match; only what none of them claim reaches the static app. Same-origin serving is the
-        # point: the UI, the OAuth2 callback's session cookie, and every credentialed fetch share
-        # one host, so cookie-based sign-in needs no cross-origin arrangements at all.
-        app.mount("/", _SPAStaticFiles(directory=frontend_dir, html=True), name="frontend")
+    # The channels (@nb/adr/0039), last of all: the web channel's SPA catch-all must come after
+    # every API route, the application's own included.
+    _mount_channels(app, runtime, resolved_extensions)
 
     return app
-
-
-# The server's own URL surface: an unmatched path under these prefixes is a typoed endpoint, never
-# a client-side route, so the SPA fallback below must not answer it with the app shell.
-_API_PREFIXES = ("api", "agui", "blobs", "health")
-
-
-class _SPAStaticFiles(StaticFiles):
-    """Static files with the single-page-app fallback: an unknown extensionless path serves
-    ``index.html`` (the client-side route belongs to the SPA), while a missing *file* — an asset
-    with an extension, or anything under the API prefixes — stays a real 404 so a broken build or a
-    typoed endpoint fails visibly instead of answering with the app shell."""
-
-    @staticmethod
-    def _is_spa_route(path: str) -> bool:
-        return path.split("/", 1)[0] not in _API_PREFIXES and "." not in path.rsplit("/", 1)[-1]
-
-    async def get_response(self, path: str, scope) -> Response:
-        try:
-            response = await super().get_response(path, scope)
-        except StarletteHTTPException as exc:
-            # StaticFiles signals a missing file by *raising* (not returning) a 404.
-            if exc.status_code == 404 and self._is_spa_route(path):
-                return await super().get_response("index.html", scope)
-            raise
-        if response.status_code == 404 and self._is_spa_route(path):
-            return await super().get_response("index.html", scope)
-        return response
 
 
 app = build_fastapi_app()

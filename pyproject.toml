@@ -109,8 +109,7 @@ name = "rb2 layers"
 type = "layers"
 layers = [
     "rb2.ui_build | rb2.conform",
-    # Parenthesised = optional until the web channel lands (GitHub #195); then drop the parens.
-    "(rb2.web)",
+    "rb2.web",
     "rb2.serve",
     "rb2.core",
     "rb2.history",

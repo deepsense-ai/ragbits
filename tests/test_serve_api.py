@@ -33,6 +33,7 @@ from rb2.history.tables import (
     now_utc,
 )
 from rb2.serve.app import build_fastapi_app
+from rb2.web import extension as web_extension
 from rb2.bugreports.store import REPORTS
 from rb2.serve.app import build_fastapi_app
 
@@ -1435,7 +1436,7 @@ def test_diagnostics_url_drops_userinfo_query_and_fragment():
     assert diag.url == "https://example.com/app"
 
 
-# --- consolidated frontend serving (app.set_frontend / build_fastapi_app(frontend_dir=...)) -------
+# --- consolidated frontend serving (app.set_frontend / rb2.web.extension(frontend_dir=...)) ---------
 
 
 def _dist(tmp_path):
@@ -1450,9 +1451,9 @@ def test_frontend_dir_without_a_build_fails_at_boot(tmp_path):
     """A missing/unbuilt dist fails loudly at startup naming the fix — the same boot-time-validation
     policy as connections — instead of 404ing on first visit."""
     with pytest.raises(ValueError, match="index.html"):
-        build_fastapi_app(frontend_dir=tmp_path)  # exists but has no index.html
+        build_fastapi_app(extensions={"web": web_extension(frontend_dir=tmp_path)})  # exists but has no index.html
     with pytest.raises(ValueError, match="index.html"):
-        build_fastapi_app(frontend_dir=tmp_path / "nope")
+        build_fastapi_app(extensions={"web": web_extension(frontend_dir=tmp_path / "nope")})
 
 
 def test_frontend_is_served_same_origin_behind_the_api(db_conn, tenant, monkeypatch, tmp_path):
@@ -1461,7 +1462,11 @@ def test_frontend_is_served_same_origin_behind_the_api(db_conn, tenant, monkeypa
     surface always wins the match — including its 404s, which must never answer with HTML."""
     monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
     monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
-    app = build_fastapi_app(adapters={"stub": StubAdapter()}, db=db_conn, frontend_dir=_dist(tmp_path))
+    app = build_fastapi_app(
+        adapters={"stub": StubAdapter()},
+        db=db_conn,
+        extensions={"web": web_extension(frontend_dir=_dist(tmp_path))},
+    )
     with TestClient(app) as client:
         shell = client.get("/")
         assert shell.status_code == 200 and "ragbits chat" in shell.text
@@ -1551,7 +1556,7 @@ def test_a_raise_after_a_yielded_run_error_is_one_failure_not_two(db_conn, tenan
     app = build_fastapi_app(
         adapters={"yields-then-raises": YieldsErrorThenRaisesAdapter()},
         db=db_conn,
-        extensions={"counter": Extension(id="counter", hooks=hooks)},
+        extensions={"web": web_extension(), "counter": Extension(id="counter", hooks=hooks)},
     )
     with TestClient(app) as client:
         response = client.post("/agui", json=_run_payload("conv-both", "hi", agent="yields-then-raises"))

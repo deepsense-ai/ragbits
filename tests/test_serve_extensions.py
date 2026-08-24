@@ -25,6 +25,7 @@ from rb2.core.extension import (
     ui_extension_ids,
 )
 from rb2.serve.app import build_fastapi_app
+from rb2.web import extension as web_extension
 
 
 @pytest.fixture
@@ -61,22 +62,22 @@ def test_extension_router_config_and_ui_plugins_are_wired(tmp_path: Path, app_db
         config=lambda: {"knob": 7},
         lifespan=lifespan,
     )
-    app = build_fastapi_app(adapters={}, extensions={"demo": ext}, **app_db)
+    app = build_fastapi_app(adapters={}, extensions={"web": web_extension(), "demo": ext}, **app_db)
     with TestClient(app) as client:
         assert events == ["enter"]
         assert client.get("/api/ext-ping").json() == {"pong": True}
         config = client.get("/api/config").json()
-        assert config["features"] == {"demo": {"knob": 7}}
+        assert config["features"] == {"demo": {"knob": 7}, "web": {}}  # the web channel is an extension too
         # ui.plugins is derived: exactly the ids of enabled extensions that ship UI.
         assert config["ui"]["plugins"] == ["demo"]
     assert events == ["enter", "exit"]
 
 
 def test_no_extensions_still_serves_empty_features(app_db):
-    app = build_fastapi_app(adapters={}, extensions={}, **app_db)
+    app = build_fastapi_app(adapters={}, extensions={"web": web_extension()}, **app_db)
     with TestClient(app) as client:
         config = client.get("/api/config").json()
-        assert config["features"] == {}
+        assert config["features"] == {"web": {}}  # only the channel itself
         assert config["ui"]["plugins"] == []
 
 
@@ -87,7 +88,9 @@ def test_extension_config_is_snapshotted_at_build(app_db):
         calls.append(1)
         return {"n": len(calls)}
 
-    app = build_fastapi_app(adapters={}, extensions={"demo": Extension(id="demo", config=config)}, **app_db)
+    app = build_fastapi_app(
+        adapters={}, extensions={"web": web_extension(), "demo": Extension(id="demo", config=config)}, **app_db
+    )
     with TestClient(app) as client:
         assert client.get("/api/config").json()["features"]["demo"] == {"n": 1}
         assert client.get("/api/config").json()["features"]["demo"] == {"n": 1}
@@ -107,18 +110,18 @@ def test_ui_manifest_missing_extension_ui_fails_boot(tmp_path: Path):
     dist = _dist(tmp_path, {"plugins": ["other"]})
     ext = Extension(id="demo", ui_dir=tmp_path / "ui")
     with pytest.raises(ValueError, match="does not bundle the UI of enabled extension"):
-        build_fastapi_app(adapters={}, extensions={"demo": ext}, frontend_dir=dist)
+        build_fastapi_app(adapters={}, extensions={"web": web_extension(frontend_dir=dist), "demo": ext})
 
 
 def test_ui_manifest_superset_and_legacy_dist_boot(tmp_path: Path, caplog):
     ext = Extension(id="demo", ui_dir=tmp_path / "ui")
     # A dist bundling MORE than this server enables is fine — ui.plugins just won't name it.
     dist = _dist(tmp_path, {"plugins": ["demo", "extra"]})
-    build_fastapi_app(adapters={}, extensions={"demo": ext}, frontend_dir=dist)
+    build_fastapi_app(adapters={}, extensions={"web": web_extension(frontend_dir=dist), "demo": ext})
     # A legacy dist (no manifest) warns instead of failing: it predates ragbits-ui build.
     legacy = _dist(tmp_path / "legacy", None)
     with caplog.at_level("WARNING", logger="serve"):
-        build_fastapi_app(adapters={}, extensions={"demo": ext}, frontend_dir=legacy)
+        build_fastapi_app(adapters={}, extensions={"web": web_extension(frontend_dir=legacy), "demo": ext})
     assert any(UI_MANIFEST_NAME in message for message in caplog.messages)
 
 
@@ -154,7 +157,7 @@ def test_extension_maps_are_validated_and_sorted():
 
 def test_fastapi_builder_rejects_extension_aliases():
     with pytest.raises(ValueError, match="does not match Extension.id"):
-        build_fastapi_app(adapters={}, extensions={"alias": Extension(id="actual")})
+        build_fastapi_app(adapters={}, extensions={"web": web_extension(), "alias": Extension(id="actual")})
 
 
 def test_entry_point_name_must_match_extension_id(monkeypatch):

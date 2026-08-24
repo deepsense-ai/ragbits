@@ -33,6 +33,7 @@ from fastapi.testclient import TestClient
 from rb2 import Epilogue, annotations_card, text_message
 from rb2.annotations.serve import annotations as annotations_extension
 from rb2.core.adapter import AppCut, MemoryStamp
+from rb2.web import extension as web_extension
 from rb2.serve.app import build_fastapi_app
 from rb2.web import WebChannel
 
@@ -84,7 +85,9 @@ def _client(
             adapters={"stub": adapter or StubAdapter()},
             db=db_conn,
             # Annotation is a serve extension now (@nb/task/0057); the epilogue stays core.
-            extensions={"annotations": annotations_extension(**annotators)} if annotators else {},
+            extensions={"web": web_extension(), "annotations": annotations_extension(**annotators)}
+            if annotators
+            else {"web": web_extension()},
             epilogue=epilogue,
             classify_inline=classify_inline,
             epilogue_budget_s=budget_s,
@@ -334,7 +337,7 @@ async def test_disconnect_during_inline_classify_cancels_it_and_stores_nothing(d
     app = build_fastapi_app(
         adapters={"stub": StubAdapter()},
         db=db_conn,
-        extensions={"annotations": annotations_extension(**annotators)},
+        extensions={"web": web_extension(), "annotations": annotations_extension(**annotators)},
         epilogue=[annotations_card],
         classify_inline=True,
     )

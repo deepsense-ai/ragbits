@@ -38,8 +38,9 @@ SOURCES = (
 #: Build output, installed dependencies, and tests: none of them belong in a distribution.
 SKIP = shutil.ignore_patterns("node_modules", "dist", "__pycache__", "__tests__", ".env.example")
 
-#: Where the copy lands, relative to each target's root.
-TARGET_PREFIX = {"wheel": "ragbits/_ui", "sdist": "src/rb2/_ui"}
+#: Where the copy lands, relative to each target's root: under the web channel, which declares it
+#: as the host app (`rb2.web.host_app`, @nb/adr/0039).
+TARGET_PREFIX = {"wheel": "rb2/web/_app", "sdist": "src/rb2/web/_app"}
 
 
 class UiSourceHook(BuildHookInterface):
@@ -47,8 +48,8 @@ class UiSourceHook(BuildHookInterface):
 
     def initialize(self, version: str, build_data: dict[str, Any]) -> None:
         # An editable install would copy the app into site-packages while the code is imported from
-        # the source tree, so `shipped_app_source()` would not even find it — and a developer builds
-        # the checkout anyway.
+        # the source tree, so `rb2.web.host_app.shipped_app_dir()` would not even find it — and a
+        # developer builds the checkout anyway.
         if version == "editable":
             return
         prefix = TARGET_PREFIX.get(self.target_name)

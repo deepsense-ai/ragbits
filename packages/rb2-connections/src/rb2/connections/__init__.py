@@ -230,6 +230,17 @@ class ConnectionsExtension(Extension):
             spec.id,
         )
 
+    def _config(self) -> dict:
+        """The catalog (id/name/description, no per-user status) as this extension's public
+        feature payload — what the web channel mirrors to ``/api/config``'s ``connections``
+        key and any other channel reads in-process (@nb/adr/0041)."""
+        return {
+            "available": [
+                {"id": spec.id, "display_name": spec.display_name, "description": spec.description}
+                for spec in self._specs.values()
+            ]
+        }
+
     @asynccontextmanager
     async def _lifespan(self, app: Any):
         # The catalog the routes and /api/config read; the database handle the turn-path tool
@@ -271,6 +282,7 @@ def connections() -> ConnectionsExtension:
     from .router import router
 
     ext.routers = [router]
+    ext.config = ext._config
     ext.configure = ext._configure
     ext.lifespan = ext._lifespan
     return ext

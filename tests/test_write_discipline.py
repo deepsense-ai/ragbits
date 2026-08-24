@@ -39,6 +39,7 @@ from rb2.core.extension import Extension
 from rb2.core.hooks import TurnHooks
 from rb2.db import Database
 from rb2.history.tables import TURNS
+from rb2.web import extension as web_extension
 from rb2.web import WebChannel
 
 # --- instrumentation -----------------------------------------------------------------------------
@@ -208,7 +209,7 @@ async def test_no_write_transaction_is_open_while_the_agent_streams(db_conn, ten
     # immediately at startup — one short `awrite` on a worker thread that can land exactly on the
     # observation point below. That made this test fail ~3 runs in 4 in the full suite and pass
     # alone, purely on thread-pool timing. Nothing here is under test but the serve turn path.
-    app = build_fastapi_app(adapters={"observing": adapter}, db=db_conn, extensions={})
+    app = build_fastapi_app(adapters={"observing": adapter}, db=db_conn, extensions={"web": web_extension()})
 
     async with app.router.lifespan_context(app):
         await _run_turn(app, "conv-solo", "observing")
@@ -236,7 +237,11 @@ async def test_a_second_conversation_commits_while_the_first_agent_streams(db_co
     parked = ObservingAdapter(probe, park=park)
     free = ObservingAdapter(probe)
     # Same reason as above: no unrelated extension background writers while the probe is armed.
-    app = build_fastapi_app(adapters={"parked": parked, "free": free}, db=db_conn, extensions={})
+    app = build_fastapi_app(
+        adapters={"parked": parked, "free": free},
+        db=db_conn,
+        extensions={"web": web_extension()},
+    )
 
     async with app.router.lifespan_context(app):
         a = asyncio.create_task(_run_turn(app, "conv-a", "parked"))
@@ -273,7 +278,7 @@ async def test_a_blocking_extension_hook_trips_the_slow_writer_watchdog(db_conn,
     app = build_fastapi_app(
         adapters={"observing": ObservingAdapter(WriterProbe())},
         db=db_conn,
-        extensions={"blocker": Extension(id="blocker", hooks=hooks)},
+        extensions={"web": web_extension(), "blocker": Extension(id="blocker", hooks=hooks)},
     )
 
     with caplog.at_level(logging.WARNING):

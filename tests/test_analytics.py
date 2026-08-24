@@ -23,6 +23,7 @@ import pytest
 from fastapi.testclient import TestClient
 from launcher_credential import Launcher
 from rb2.analytics.access import SCOPE_ANALYTICS
+from rb2.web import extension as web_extension
 from rb2.analytics.turns import TurnFact, turn_facts
 from rb2.history import pricing
 from rb2.history.tables import CONVERSATIONS, LLM_CALLS, TURN_STATUS_UNHARVESTED, TURNS
@@ -563,7 +564,7 @@ def _client(
     assert extension.configure is not None
     registered = AGENTS if agents is None else agents
     extension.configure(SimpleNamespace(agents=lambda: {agent: object() for agent in registered}))
-    app = build_fastapi_app(adapters={}, db=db, extensions={"analytics": extension})
+    app = build_fastapi_app(adapters={}, db=db, extensions={"web": web_extension(), "analytics": extension})
     headers = stub.headers(SCOPE_ANALYTICS) if signed else {}
     with TestClient(app, client=(host, 5000), headers=headers) as client:
         yield client

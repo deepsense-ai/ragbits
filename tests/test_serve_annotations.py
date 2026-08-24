@@ -21,6 +21,7 @@ from ag_ui.core import (
 from fastapi.testclient import TestClient
 from rb2.annotations.serve import extension as discovered_extension
 from rb2.core.adapter import AppCut, MemoryStamp
+from rb2.web import extension as web_extension
 from rb2.history.tables import CONVERSATIONS, TURNS
 from rb2.serve.app import build_fastapi_app
 
@@ -54,7 +55,9 @@ def _client(db_conn, tenant, monkeypatch, annotators):
         db=db_conn,
         # Annotation is a serve extension now (@nb/task/0057): the same dimensions ride in
         # through the extension seam instead of a core parameter.
-        extensions={"annotations": annotations_extension(**annotators)} if annotators else {},
+        extensions={"web": web_extension(), "annotations": annotations_extension(**annotators)}
+        if annotators
+        else {"web": web_extension()},
     )
     with TestClient(app) as test_client:
         yield test_client

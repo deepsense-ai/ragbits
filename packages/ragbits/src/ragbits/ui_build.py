@@ -6,20 +6,21 @@ the language boundary instead:
 
 - ``ragbits-ui manifest`` prints ``{id: ui_dir}`` for every installed extension that ships UI —
   the same discovery path the server boots with, so the two cannot disagree.
-- ``ragbits-ui build`` writes the generated composition files into the stock chat app
-  (``ragbits-ui.plugins.json``, ``src/plugins.gen.ts``, ``src/plugins.gen.css``), runs the Vite
-  build, and verifies the dist carries the ``ragbits-ui.json`` manifest naming every composed-in
-  id — the manifest ``build_fastapi_app`` checks at boot (``verify_ui_manifest``).
+- ``ragbits-ui build`` writes the generated composition files into the **host app** — the SPA
+  source the installed channel declares (``Channel.app_dir``, @nb/adr/0039; the web channel's is
+  the stock chat app) — (``ragbits-ui.plugins.json``, ``src/plugins.gen.ts``, ``src/plugins.gen.css``),
+  runs the Vite build, and verifies the dist carries the ``ragbits-ui.json`` manifest naming every
+  composed-in id — the manifest the web channel checks at boot (``verify_ui_manifest``).
 
 **This runs where the image is built, not where ragbits is developed.** A project's image serves its
 own frontend — the launcher's copy lives in the launcher's filesystem, which across workloads does
-not exist (@nb/adr/0031) — so a wheel carries the stock app and the three packages it compiles
-(:func:`shipped_app_source`), and one line in an agent's Dockerfile is the whole integration::
+not exist (@nb/adr/0031) — so the wheel carries the web channel's app and the three packages it
+compiles (``rb2.web.host_app``), and one line in an agent's Dockerfile is the whole integration::
 
     RUN ragbits-ui build --out /ui
 
-A developer in this repo needs none of that: the checkout next door is found instead, and built in
-place.
+A developer in this repo needs none of that: the web channel declares the checkout next door
+instead, and it is built in place. This tool knows no app path of its own.
 
 The build deliberately composes **every installed** UI-shipping extension, not the enabled set:
 a dist may bundle more than a server enables (``ui.plugins`` is derived per server), so one build
@@ -79,47 +80,43 @@ def installed_ui_dirs() -> dict[str, Path]:
     return dirs
 
 
-def checkout_app_dir() -> Path | None:
-    """The dev checkout's ``frontend/apps/chat``: ``RAGBITS_UI_APP``, or found by walking up from the
-    current directory. ``None`` outside a checkout."""
-    if env := os.environ.get("RAGBITS_UI_APP"):
-        return Path(env)
-    for base in (Path.cwd(), *Path.cwd().parents):
-        candidate = base / "frontend" / "apps" / "chat"
-        if (candidate / "package.json").is_file():
-            return candidate
-    return None
+def declared_host_apps() -> dict[str, Path]:
+    """``{extension id: app_dir}`` for every installed extension whose channel declares a host app.
+
+    The host app is declared, not hardcoded (@nb/adr/0039): the channel serving an SPA says where
+    its source is, and this tool composes into it. Discovery again — the same path as
+    :func:`installed_ui_dirs` — so a build never depends on server code."""
+    return {
+        ext_id: Path(ext.channel.app_dir)
+        for ext_id, ext in discover_extensions().items()
+        if ext.channel is not None and ext.channel.app_dir is not None
+    }
 
 
-#: Where a built distribution puts the app source it carries (``hatch_build.py`` puts it there). A
-#: module constant so a test can point it somewhere real without building a wheel.
-SHIPPED_UI = Path(__file__).parent / "_ui"
+def workspace_root(app_dir: Path) -> Path:
+    """The npm workspace the app belongs to: the nearest ancestor carrying a ``package-lock.json``
+    (the app itself when it stands alone). That is where ``npm install`` runs, because the host
+    app and the packages it compiles resolve each other only as workspace members."""
+    for base in (app_dir, *app_dir.parents):
+        if (base / "package-lock.json").is_file():
+            return base
+    return app_dir
 
 
-def shipped_app_source() -> Path | None:
-    """The app source this distribution carries, or ``None`` when it carries none.
+def stage_workspace(root: Path, work_dir: Path, *, npm: str) -> Path:
+    """Copy a workspace somewhere writable and install its dependencies; returns the copy's root.
 
-    A built distribution carries the stock app and the three packages it compiles (see
-    ``hatch_build.py``), which is what lets an agent image build a frontend with no ragbits checkout
-    anywhere. An editable install carries none — and wants none, since the checkout it points at is
-    the tree being edited."""
-    return SHIPPED_UI if (SHIPPED_UI / "apps" / "chat" / "package.json").is_file() else None
-
-
-def stage_shipped_app(source: Path, work_dir: Path, *, npm: str) -> Path:
-    """Copy the shipped source somewhere writable, install its dependencies, return the app dir.
-
-    Copied rather than built in place: site-packages may be read-only, and the build writes generated
-    sources, ``node_modules`` and ``dist``. ``npm install`` runs at the *workspace* root, because the
-    shipped ``package.json`` makes the app and its three packages one npm workspace — which is how
-    ``@ragbits/*`` resolve at all without being published to a registry.
+    For a workspace with no ``node_modules`` — the source a wheel carries, which site-packages may
+    not even let us write to — rather than one a developer already installed and builds in place.
+    ``npm install`` runs at the *workspace* root, which is how ``@ragbits/*`` resolve at all without
+    being published to a registry.
 
     Sources are re-copied over an existing work directory while ``node_modules`` is left alone, so
     reusing a ``--work-dir`` skips the install without also building a stale tree."""
-    shutil.copytree(source, work_dir, dirs_exist_ok=True)
+    shutil.copytree(root, work_dir, dirs_exist_ok=True, ignore=shutil.ignore_patterns("node_modules", "dist"))
     if not (work_dir / "node_modules").is_dir():
         _npm([npm, "install", "--no-audit", "--no-fund"], cwd=work_dir)
-    return work_dir / "apps" / "chat"
+    return work_dir
 
 
 def _relative_or_absolute(target: Path, start: Path) -> str:
@@ -191,29 +188,49 @@ def build(app_dir: Path, *, npm: str = "npm", skip_npm: bool = False) -> Path:
 def resolve_app_dir(args: argparse.Namespace) -> tuple[Path, Path | None]:
     """Which app to build, and the staging directory to delete afterwards (``None`` to keep).
 
-    Three sources, in order: an explicit ``--app-dir``; the app this distribution ships, staged
-    somewhere writable; the surrounding checkout, built in place. The last two never both apply — an
-    editable install ships no app, and an image has no checkout — so this is one rule, not a mode
-    switch a caller has to know about."""
+    The app: an explicit ``--app-dir``, else the one host app an installed channel declares
+    (``--channel`` picks when several do). Where it is built: in place when its workspace is
+    already installed (a developer's checkout), else a writable copy with its own install (the
+    source a wheel carries). One observable fact decides the second, not a mode the caller has to
+    know about."""
     if args.app_dir is not None:
-        return args.app_dir, None
-    if (source := shipped_app_source()) is not None:
-        work = args.work_dir or Path(tempfile.mkdtemp(prefix="ragbits-ui-"))
-        try:
-            app_dir = stage_shipped_app(source, work, npm=args.npm)
-        except BaseException:
-            # Staging failed before the caller ever learned the path, so its cleanup cannot run:
-            # remove the app copy and partial node_modules here — unless the caller owns the dir.
-            if args.work_dir is None:
-                shutil.rmtree(work, ignore_errors=True)
-            raise
-        return app_dir, (work if args.work_dir is None else None)
-    if (checkout := checkout_app_dir()) is not None:
-        return checkout, None
-    raise SystemExit(
-        "no chat app to build: this rb2 distribution ships none, and there is no checkout "
-        "(frontend/apps/chat) above the current directory — pass --app-dir or set RAGBITS_UI_APP"
-    )
+        app_dir = args.app_dir
+    else:
+        declared = declared_host_apps()
+        if args.channel is not None:
+            if args.channel not in declared:
+                raise SystemExit(
+                    f"channel {args.channel!r} declares no host app; channels that do: "
+                    f"{', '.join(declared) or '(none)'}"
+                )
+            declared = {args.channel: declared[args.channel]}
+        if not declared:
+            raise SystemExit(
+                "no host app to build: no installed channel declares one (is the `web` channel "
+                "installed, with its app source — or a checkout's frontend/apps/chat above the "
+                "current directory?) — pass --app-dir or set RAGBITS_UI_APP"
+            )
+        if len(declared) > 1:
+            raise SystemExit(
+                f"{len(declared)} channels declare a host app ({', '.join(declared)}) — pass --channel to pick one"
+            )
+        app_dir = next(iter(declared.values()))
+    if not (app_dir / "package.json").is_file():
+        raise SystemExit(f"host app {str(app_dir)!r} has no package.json — nothing to build there")
+
+    root = workspace_root(app_dir)
+    if (root / "node_modules").is_dir():
+        return app_dir, None
+    work = args.work_dir or Path(tempfile.mkdtemp(prefix="ragbits-ui-"))
+    try:
+        staged_root = stage_workspace(root, work, npm=args.npm)
+    except BaseException:
+        # Staging failed before the caller ever learned the path, so its cleanup cannot run:
+        # remove the copy and partial node_modules here — unless the caller owns the dir.
+        if args.work_dir is None:
+            shutil.rmtree(work, ignore_errors=True)
+        raise
+    return staged_root / app_dir.relative_to(root), (work if args.work_dir is None else None)
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -231,14 +248,19 @@ def main(argv: list[str] | None = None) -> None:
         "--app-dir",
         type=Path,
         default=None,
-        help="build this app instead of the shipped or checked-out one",
+        help="build this app instead of the one the installed channel declares",
+    )
+    build_parser.add_argument(
+        "--channel",
+        default=None,
+        help="the channel whose host app to build, when more than one installed channel declares one",
     )
     build_parser.add_argument(
         "--work-dir",
         type=Path,
         default=None,
-        help="where to stage the shipped app (default: a temporary directory, removed afterwards). "
-        "Reusing one keeps its node_modules, so a repeated build skips `npm install`",
+        help="where to stage an uninstalled app workspace (default: a temporary directory, removed "
+        "afterwards). Reusing one keeps its node_modules, so a repeated build skips `npm install`",
     )
     build_parser.add_argument("--npm", default="npm", help="npm executable (default: npm)")
     build_parser.add_argument(
