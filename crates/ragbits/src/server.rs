@@ -14,7 +14,7 @@ use crate::provider::local::LocalProvider;
 use crate::provider::{InstanceView, Provider, REFRESH_INTERVAL};
 
 /// The largest registration body `POST /ragbits/api/agents` reads: a JSON spec, never a build
-/// context (@nb/adr/0045).
+/// context (@nb/adr/0046).
 const SUBMIT_BODY_LIMIT: usize = 2 * 1024 * 1024;
 use crate::proxy::{self, HttpClient};
 use crate::registry::Registry;

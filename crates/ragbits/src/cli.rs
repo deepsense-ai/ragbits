@@ -472,7 +472,7 @@ struct BuildArgs {
     conform: bool,
 }
 
-/// `ragbits submit --remote`: against a remote launcher the project is an image (ADR 0046). Without
+/// `ragbits submit --remote`: against a remote launcher the project is an image (ADR 0047). Without
 /// `--image`, build it here from the embedded Dockerfile and wheelhouse, push it to the registry
 /// the launcher's provider names, and register the digest; with `--image`, register that
 /// reference and build nothing. Either way the registration is the same route through the edge.

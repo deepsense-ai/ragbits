@@ -1,4 +1,4 @@
-//! Embeds the wheelhouse `ragbits submit --remote` builds agent images from (@nb/adr/0046): the
+//! Embeds the wheelhouse `ragbits submit --remote` builds agent images from (@nb/adr/0047): the
 //! wheels of `ragbits`, `rb2-auth` and `rb2-db` at this crate's version, taken from the directory
 //! `RAGBITS_WHEELHOUSE` names (`mise run ragbits:build` fills one). Without it the binary still builds —
 //! `cargo test` and a dev loop need no Python toolchain — but carries an empty wheelhouse, and

@@ -145,7 +145,7 @@ fn registry_view(
 /// `get_registration_schema` of `contract/execution-provider/v1.md`, in one response because a
 /// registration form needs all three to render itself for this deployment. `registry` is the
 /// provider's own, relayed verbatim from `get_info` when it reports one: where `ragbits submit`
-/// pushes the image it built before registering it (@nb/adr/0046).
+/// pushes the image it built before registering it (@nb/adr/0047).
 pub async fn provider(State(state): State<AppState>) -> Json<serde_json::Value> {
     let info = state.provider.info();
     let mut view = serde_json::json!({
@@ -259,7 +259,7 @@ pub async fn list_agents(State(state): State<AppState>) -> Json<serde_json::Valu
 /// The installed `ragbits` version of the project's first healthy instance, read off its `/health`
 /// (`contract/agent-image/v1.md`), so the console can flag a project built on a base older than
 /// this launcher's `CARGO_PKG_VERSION` — the one thing the launcher can still do about a stale
-/// base now that it never builds (@nb/adr/0045, @nb/adr/0046). `None` when the project is not
+/// base now that it never builds (@nb/adr/0046, @nb/adr/0047). `None` when the project is not
 /// running or its image predates the field; both read as "unknown" in the console.
 async fn project_ragbits_version(
     state: &AppState,
@@ -717,7 +717,7 @@ pub async fn start_agent(State(state): State<AppState>, Path(name): Path<String>
 /// makes the registration survive one; `ragbits submit` is its CLI face.
 ///
 /// The body is the JSON spec, and only that: the launcher never builds, so nothing but a
-/// reference to what the provider should run crosses this route (@nb/adr/0045).
+/// reference to what the provider should run crosses this route (@nb/adr/0046).
 pub async fn submit_agent(
     State(state): State<AppState>,
     request: axum::extract::Request,

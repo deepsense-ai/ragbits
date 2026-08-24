@@ -29,7 +29,7 @@ pub struct ProviderInfo {
     pub provider: String,
     pub contract_version: u32,
     /// The registry the provider pulls its images from, as a repository prefix — where
-    /// `ragbits submit` pushes what it built (@nb/adr/0046). Absent for a provider that runs code it
+    /// `ragbits submit` pushes what it built (@nb/adr/0047). Absent for a provider that runs code it
     /// is pointed at.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub registry: Option<String>,

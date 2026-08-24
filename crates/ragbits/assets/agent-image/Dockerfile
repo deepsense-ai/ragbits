@@ -4,7 +4,7 @@
 # This is the shape `contract/agent-image/v1.md` describes. It ships inside the `ragbits` binary:
 # `ragbits submit --remote` writes it (and the wheelhouse it expects) to a temporary build context
 # and runs it against the project root, unless the project carries a `Dockerfile` of its own,
-# which then wins (@nb/adr/0045, @nb/adr/0046). A team building their own has this to copy rather
+# which then wins (@nb/adr/0046, @nb/adr/0047). A team building their own has this to copy rather
 # than a document to interpret. By hand, from the PROJECT root — the minimal one lives in
 # `infra/docker/agent` (server.py, requirements.txt; see its README for the wheelhouse):
 #

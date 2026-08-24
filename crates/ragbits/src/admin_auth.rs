@@ -239,7 +239,6 @@ mod revocation_gate {
                 cli: None,
             }),
             identity,
-            context_store: None,
             aggregate: None,
             // Per-test file: these tests never read layouts back, but a shared path would let
             // two tests running in the same process scribble over each other.

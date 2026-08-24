@@ -19,9 +19,9 @@ type Instance = { id:string; revision:string; replica:number; healthy:boolean; r
 type Detail = Agent & { instances:Instance[]; config:{command:string[];env_file?:string;domain?:string;revisions?:unknown[]}; log_path?:string; live?:Record<string,unknown> }
 type User = { user_id:string; email?:string; name?:string; provider?:string; roles:string[]; disabled:boolean }
 
-// The launcher's own version is the "current base" (@nb/adr/0046): an image answers /health with the
+// The launcher's own version is the "current base" (@nb/adr/0047): an image answers /health with the
 // ragbits it was built on, and one older than the launcher is on a stale base its developer has to
-// `ragbits submit` again — nobody rebuilds it for them since the build left the cluster (@nb/adr/0045).
+// `ragbits submit` again — nobody rebuilds it for them since the build left the cluster (@nb/adr/0046).
 // Images from before the field answer without it and show as "unknown", never as stale.
 type Base = { kind:'unknown' } | { kind:'current'; version:string } | { kind:'stale'; version:string; base:string }
 const versionParts = (v:string) => v.split(/[.+-]/).map(p => /^\d+$/.test(p) ? Number(p) : NaN)

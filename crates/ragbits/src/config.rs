@@ -591,7 +591,7 @@ pub fn validate_socket_path(path: &Path) -> Result<()> {
 }
 
 /// `[provider.context_store]` named the registry the launcher stored uploaded build contexts in
-/// (@nb/adr/0031). The launcher no longer builds or stores anything (@nb/adr/0045): the
+/// (@nb/adr/0031). The launcher no longer builds or stores anything (@nb/adr/0046): the
 /// developer's `ragbits submit` builds and pushes to the *provider's* registry. A file that still
 /// carries the section is refused rather than silently ignored, so the operator learns where the
 /// setting went.

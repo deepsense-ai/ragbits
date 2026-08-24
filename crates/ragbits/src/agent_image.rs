@@ -1,4 +1,4 @@
-//! The build half of `ragbits submit --remote` (@nb/adr/0045 bullets 1–4, @nb/adr/0046): build the
+//! The build half of `ragbits submit --remote` (@nb/adr/0046 bullets 1–4, @nb/adr/0047): build the
 //! project's image on this machine from the Dockerfile and wheelhouse the binary carries, stamp
 //! provenance from the local checkout, push it to the registry the launcher's provider names, and
 //! hand back the digest-pinned reference the registration then carries. The launcher never builds.
@@ -154,7 +154,7 @@ pub async fn build_and_push(request: BuildRequest<'_>) -> Result<String> {
     let pinned = format!("{repository}@{digest}");
     eprintln!("pushed {tagged} as {digest}");
 
-    // Conformance is the gate that replaced the launcher's on-arrival inspection (@nb/adr/0045).
+    // Conformance is the gate that replaced the launcher's on-arrival inspection (@nb/adr/0046).
     if request.conform {
         match which("ragbits-conform") {
             Some(conform) => {
