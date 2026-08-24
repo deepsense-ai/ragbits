@@ -26,8 +26,9 @@ from urllib.parse import urlsplit, urlunsplit
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from rb2.core.extension import Extension
 from rb2.history.config import load_env
+from rb2.web.surface import WebSurface
 
-from .store import SCHEMA, BugReportStore, BugReportThrottled, erase_conversation
+from .store import EXTENSION_ID, SCHEMA, BugReportStore, BugReportThrottled, erase_conversation
 
 logger = logging.getLogger(__name__)
 
@@ -124,11 +125,11 @@ def extension() -> Extension:
     from .router import router
 
     return Extension(
-        id="bugreports",
+        id=EXTENSION_ID,
         schema=SCHEMA,
         on_erase=erase_conversation,
         routers=[router],
-        ui_dir=Path(__file__).parent / "ui",
+        surfaces={"web": WebSurface(ui_dir=Path(__file__).parent / "ui")},
         config=_config,
     )
 

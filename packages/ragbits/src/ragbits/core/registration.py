@@ -29,13 +29,14 @@ Core therefore never imports an SDK; it only carries the registry and this contr
 from __future__ import annotations
 
 import importlib.metadata
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
 from ag_ui.core import RunAgentInput
 
 from .adapter import AgentAdapter, TurnContext
+from .extension import ExtensionRoster, RestPlacement, roster_from
 
 AgentFunction = Callable[..., AsyncIterator[Any]]
 
@@ -63,11 +64,15 @@ class UserContext:
 
 @dataclass(frozen=True)
 class AgentRegistration:
-    """One ``init_agent`` call: the function plus which adapter package can serve it."""
+    """One ``init_agent`` call: the function, which adapter package can serve it, and the
+    agent's extension roster (@nb/adr/0043) — which installed extensions are in *this* agent's
+    agent space and in what order. An undeclared roster is every installed extension,
+    alphabetically."""
 
     name: str
     framework: str
     fn: AgentFunction
+    roster: ExtensionRoster = field(default_factory=ExtensionRoster)
 
 
 _registry: dict[str, AgentRegistration] = {}
@@ -84,19 +89,35 @@ def init_agent(
     *,
     name: str | None = None,
     framework: str = "pydantic_ai",
+    extensions: Sequence[str] | None = None,
+    rest: RestPlacement = "after",
 ) -> Any:
     """Register an agent function under ``name`` (default: the function's name).
 
     Usable bare (``@init_agent``) or with arguments (``@init_agent(name=..., framework=...)``).
     The name is what conversations pin to and what ``forwardedProps.agent`` selects; with a single
     registered agent it is also the server's default.
+
+    ``extensions`` / ``rest`` declare the agent's **extension roster** (@nb/adr/0043,
+    :class:`~rb2.core.extension.ExtensionRoster`): the pinned ids run first, in that order, for
+    every agent-space part — each ``TurnHooks`` phase and the capability merge, so the pin decides
+    which extension's tool wins a name collision — and ``rest`` places every unpinned installed
+    extension ``"after"`` (default) or ``"before"`` them, or ``"skip"``s them for this agent's
+    turns only (their routers, channel, surfaces, config and schema stay). A pin naming an id that
+    is not installed fails the boot. Declaring nothing keeps every installed extension,
+    alphabetically::
+
+        @rb2.init_agent(name="flight_search", extensions=["connections", "annotations"], rest="after")
+        async def flight_search(...): ...
     """
 
     def register(func: AgentFunction) -> AgentFunction:
         agent_name = name or func.__name__
         if agent_name in _registry:
             raise ValueError(f"agent {agent_name!r} is already registered")
-        _registry[agent_name] = AgentRegistration(name=agent_name, framework=framework, fn=func)
+        _registry[agent_name] = AgentRegistration(
+            name=agent_name, framework=framework, fn=func, roster=roster_from(extensions, rest)
+        )
         return func
 
     return register(fn) if fn is not None else register
@@ -123,6 +144,11 @@ def installed_frameworks() -> list[str]:
     that deliberately keeps SDKs out of its import graph — including on the failure path below.
     """
     return sorted({ep.name for ep in importlib.metadata.entry_points(group=ADAPTER_GROUP)})
+
+
+def rosters_for(registry: dict[str, AgentRegistration]) -> dict[str, ExtensionRoster]:
+    """``{agent name: roster}`` — what the runtime resolves each agent's agent space from."""
+    return {name: registration.roster for name, registration in registry.items()}
 
 
 def adapter_module(framework: str) -> Any:

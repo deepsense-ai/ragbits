@@ -18,14 +18,13 @@ import pytest
 from fastapi import APIRouter
 from fastapi.testclient import TestClient
 from rb2.core.extension import (
-    UI_MANIFEST_NAME,
     Extension,
     discover_extensions,
     normalize_extensions,
-    ui_extension_ids,
 )
 from rb2.serve.app import build_fastapi_app
 from rb2.web import extension as web_extension
+from rb2.web.surface import UI_MANIFEST_NAME, WebSurface, web_plugin_ids
 
 
 @pytest.fixture
@@ -58,7 +57,7 @@ def test_extension_router_config_and_ui_plugins_are_wired(tmp_path: Path, app_db
     ext = Extension(
         id="demo",
         routers=[_router()],
-        ui_dir=tmp_path / "ui",
+        surfaces={"web": WebSurface(ui_dir=tmp_path / "ui")},
         config=lambda: {"knob": 7},
         lifespan=lifespan,
     )
@@ -108,13 +107,13 @@ def _dist(tmp_path: Path, manifest: dict | None) -> Path:
 
 def test_ui_manifest_missing_extension_ui_fails_boot(tmp_path: Path):
     dist = _dist(tmp_path, {"plugins": ["other"]})
-    ext = Extension(id="demo", ui_dir=tmp_path / "ui")
+    ext = Extension(id="demo", surfaces={"web": WebSurface(ui_dir=tmp_path / "ui")})
     with pytest.raises(ValueError, match="does not bundle the UI of enabled extension"):
         build_fastapi_app(adapters={}, extensions={"web": web_extension(frontend_dir=dist), "demo": ext})
 
 
 def test_ui_manifest_superset_and_legacy_dist_boot(tmp_path: Path, caplog):
-    ext = Extension(id="demo", ui_dir=tmp_path / "ui")
+    ext = Extension(id="demo", surfaces={"web": WebSurface(ui_dir=tmp_path / "ui")})
     # A dist bundling MORE than this server enables is fine — ui.plugins just won't name it.
     dist = _dist(tmp_path, {"plugins": ["demo", "extra"]})
     build_fastapi_app(adapters={}, extensions={"web": web_extension(frontend_dir=dist), "demo": ext})
@@ -125,14 +124,14 @@ def test_ui_manifest_superset_and_legacy_dist_boot(tmp_path: Path, caplog):
     assert any(UI_MANIFEST_NAME in message for message in caplog.messages)
 
 
-def test_ui_extension_ids_lists_only_ui_shipping_extensions(tmp_path: Path):
+def test_web_plugin_ids_lists_only_ui_shipping_extensions(tmp_path: Path):
     exts = normalize_extensions(
         {
             "a": Extension(id="a"),
-            "b": Extension(id="b", ui_dir=tmp_path),
+            "b": Extension(id="b", surfaces={"web": WebSurface(ui_dir=tmp_path)}),
         }
     )
-    assert ui_extension_ids(exts) == ["b"]
+    assert web_plugin_ids(exts) == ["b"]
 
 
 def test_extension_maps_are_validated_and_sorted():

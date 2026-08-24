@@ -27,9 +27,11 @@ __all__ = [
     "KeyColumn",
     "META_TABLE",
     "Schema",
+    "SchemaOwnerError",
     "SchemaVersionError",
     "TableSpec",
     "apply_schemas",
+    "restamp_owner",
 ]
 
 #: Where per-module format versions live; owned by the schema machinery, not any module.
@@ -38,6 +40,11 @@ META_TABLE = "core/__meta__"
 
 class SchemaVersionError(RuntimeError):
     """The database was written by newer code — refuse to boot rather than corrupt it."""
+
+
+class SchemaOwnerError(RuntimeError):
+    """A module id's rows were stamped by a different distribution — refuse to boot rather than
+    let one distribution read (and upgrade) another's data under a reused id."""
 
 
 def _as_spec(table: TableSpec | TableRef) -> TableSpec:
@@ -80,12 +87,23 @@ class Schema:
         return [spec for spec in self.tables if spec.replicate]
 
 
-def apply_schemas(db: Database, schemas: Mapping[str, Schema]) -> dict[str, str]:
+def apply_schemas(
+    db: Database, schemas: Mapping[str, Schema], owners: Mapping[str, str] | None = None
+) -> dict[str, str]:
     """Create every declared table and reconcile format versions, in ONE write transaction.
 
     Per module: no stored version ⇒ fresh install, stamp it; equal ⇒ nothing; older ⇒ run the
     module's ``upgrade`` then stamp; newer ⇒ :class:`SchemaVersionError` (downgrade refused).
     Returns ``{module_id: action}`` for boot logging.
+
+    ``owners`` names the distribution that owns each module id (``{module_id: distribution}``).
+    The owner is stamped next to the format version, and a module whose stored owner differs
+    from the one offered is refused with :class:`SchemaOwnerError`: a module id is the
+    namespace every row of that module lives under, so a *different* distribution installing
+    under a reused id would read — and ``upgrade`` — the previous owner's rows as its own. A row
+    stamped before owners existed carries none and is stamped with what it finds, so the first
+    boot after the stamp appeared is not a refusal. A deliberate rename that means to keep its
+    data goes through :func:`restamp_owner` once, by hand.
     """
     actions: dict[str, str] = {}
     replicating: set[str] = set()
@@ -103,11 +121,20 @@ def apply_schemas(db: Database, schemas: Mapping[str, Schema]) -> dict[str, str]
 
             row = view.get(META_TABLE, ("format", module_id))
             stored = None if row is None else int(row["version"])
+            owner = owners.get(module_id) if owners else None
+            stored_owner = None if row is None else row.get("owner")
+            if owner is not None and stored_owner is not None and stored_owner != owner:
+                raise SchemaOwnerError(
+                    f"database module {module_id!r} is owned by distribution {stored_owner!r} but "
+                    f"{owner!r} is installed under that id — refusing to read another "
+                    "distribution's rows as its own. If this is a deliberate rename that keeps "
+                    f"its data, run `python -m rb2.history restamp-owner {module_id}` once "
+                    "(with the agent stopped) to accept the new owner."
+                )
             if stored is None:
                 actions[module_id] = f"initialized at v{schema.version}"
             elif stored == schema.version:
                 actions[module_id] = f"current (v{stored})"
-                continue
             elif stored > schema.version:
                 raise SchemaVersionError(
                     f"database format for module {module_id!r} is v{stored} but this build "
@@ -121,9 +148,26 @@ def apply_schemas(db: Database, schemas: Mapping[str, Schema]) -> dict[str, str]
                     )
                 schema.upgrade(view.scoped(module_id), stored)
                 actions[module_id] = f"upgraded v{stored} -> v{schema.version}"
-            view.put(META_TABLE, ("format", module_id), {"version": schema.version})
+            stamp = {"version": schema.version}
+            effective_owner = stored_owner if stored_owner is not None else owner
+            if effective_owner is not None:
+                stamp["owner"] = effective_owner
+            if row is None or row != stamp:
+                view.put(META_TABLE, ("format", module_id), stamp)
     # What the change journal filters on (@nb/adr/0032): the union of every module's
     # declarations, so a turn's outbox row carries exactly the replicating rows it wrote.
     db.replicating = frozenset(replicating)
     db.specs = specs
     return actions
+
+
+def restamp_owner(db: Database, module_id: str, owner: str) -> str | None:
+    """Accept ``owner`` as the distribution owning ``module_id``'s rows — the one-shot
+    :class:`SchemaOwnerError` names. Returns the owner the stamp carried before (``None`` when the
+    module had no stamp; a module that was never applied gets one with no version, which the next
+    :func:`apply_schemas` treats as a fresh install of that id's rows under the accepted owner)."""
+    with db.write_sync() as view:
+        row = view.get(META_TABLE, ("format", module_id)) or {}
+        previous = row.get("owner")
+        view.put(META_TABLE, ("format", module_id), {**row, "owner": owner})
+    return previous

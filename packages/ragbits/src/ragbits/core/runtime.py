@@ -52,7 +52,7 @@ from .artifacts import attachment_parts, blob_ref, dehydrate_attachments, reject
 from .capability import Capability, merge_capabilities, reset_turn_capabilities, set_turn_capabilities
 from .config import default_agent
 from .context import reset_turn_context, set_turn_context
-from .epilogue import DEFAULT_EPILOGUE_BUDGET_S, Epilogue, EpilogueProducer
+from .epilogue import ANNOTATIONS_EXTRA_KEY, DEFAULT_EPILOGUE_BUDGET_S, Epilogue, EpilogueProducer
 from .events import (
     USER_MESSAGE_EVENT,
     assistant_text_from_events,
@@ -61,7 +61,7 @@ from .events import (
     new_id,
     user_message_event,
 )
-from .extension import Extension
+from .extension import Extension, ExtensionRoster
 from .hooks import TurnHooks
 from .principal import Principal
 from .registration import user_context_from
@@ -262,6 +262,20 @@ async def _no_user_names(_ids: Sequence[str]) -> Mapping[str, str]:
     return {}
 
 
+class AgentSpace:
+    """One agent's agent-space resolution (@nb/adr/0043): its ``(extension id, hooks)`` pairs and
+    ``(extension id, provider)`` pairs, in the agent's declared extension order. The id scopes
+    each in-commit write view to the extension's own table namespace."""
+
+    __slots__ = ("capability_providers", "turn_hooks")
+
+    def __init__(self, extensions: Sequence[Extension]) -> None:
+        self.turn_hooks: list[tuple[str, TurnHooks]] = [(e.id, e.hooks) for e in extensions if e.hooks is not None]
+        self.capability_providers: list[tuple[str, Any]] = [
+            (e.id, e.capability) for e in extensions if e.capability is not None
+        ]
+
+
 class AgentRuntime:
     """The agent behind one server, as a channel sees it (@nb/adr/0039).
 
@@ -277,8 +291,9 @@ class AgentRuntime:
     ``auth_disabled`` is the dev escape hatch (``RAGBITS_AUTH_DISABLED``): ownerless conversation
     rows are claimable by whoever asks, and sharing is off (no grant or link can exist, so
     ownership is the whole permission answer). ``user_names`` is the directory lookup described
-    at :data:`UserNames`. ``turn_hooks`` are ``(extension id, hooks)`` pairs in extension-id order;
-    the id scopes each in-commit write view to the extension's own table namespace.
+    at :data:`UserNames`. ``rosters`` is ``{agent name: ExtensionRoster}`` — each agent's declared
+    agent space (@nb/adr/0043), resolved here, at build, so a pin naming an id that is not
+    installed fails the boot; an agent with no roster gets every installed extension in id order.
     """
 
     def __init__(
@@ -287,7 +302,7 @@ class AgentRuntime:
         adapters: dict[str, AgentAdapter] | None = None,
         *,
         extensions: Mapping[str, Extension] | None = None,
-        turn_hooks: Sequence[tuple[str, TurnHooks]] | None = None,
+        rosters: Mapping[str, ExtensionRoster] | None = None,
         epilogue: Sequence[EpilogueProducer] = (),
         epilogue_budget_s: float = DEFAULT_EPILOGUE_BUDGET_S,
         memory_cipher: PayloadCipher | None = None,
@@ -303,14 +318,13 @@ class AgentRuntime:
         self._feature_config: dict[str, dict] = {
             ext.id: (ext.config() if ext.config else {}) for ext in self.extensions.values()
         }
-        if turn_hooks is None:
-            turn_hooks = [(ext.id, ext.hooks) for ext in self.extensions.values() if ext.hooks is not None]
-        # The agent-space capability providers, in id order — resolved once per turn after the
-        # before-turn hooks into ``ctx.capabilities`` (@nb/adr/0042).
-        self.capability_providers: list[tuple[str, Any]] = [
-            (ext.id, ext.capability) for ext in self.extensions.values() if ext.capability is not None
-        ]
-        self.turn_hooks = list(turn_hooks)
+        # Agent space, per agent (@nb/adr/0043): every installed extension in id order is what an
+        # undeclared agent — and the read paths, which have no agent — get; a declared roster is
+        # resolved once here, where a bad pin is a boot error rather than a turn-time surprise.
+        self._every_extension = AgentSpace(list(self.extensions.values()))
+        self._agent_spaces: dict[str, AgentSpace] = {
+            name: AgentSpace(roster.order(self.extensions, agent=name)) for name, roster in (rosters or {}).items()
+        }
         self.epilogue = list(epilogue)
         self.epilogue_budget_s = epilogue_budget_s
         self.memory_cipher = memory_cipher
@@ -360,12 +374,24 @@ class AgentRuntime:
         call, so a caller editing it cannot poison the snapshot."""
         return copy.deepcopy(self._feature_config)
 
+    @property
+    def turn_hooks(self) -> list[tuple[str, TurnHooks]]:
+        """Every installed extension's hooks, in id order — the read paths' set (a conversation
+        read has no agent). A turn's set is :meth:`agent_space`'s."""
+        return self._every_extension.turn_hooks
+
+    def agent_space(self, agent_name: str | None) -> AgentSpace:
+        """The hooks and capability providers ``agent_name``'s turns run, in its declared order;
+        every installed extension, alphabetically, for an agent that declared no roster."""
+        return self._agent_spaces.get(agent_name, self._every_extension) if agent_name else self._every_extension
+
     # --- the turn --------------------------------------------------------------------------------
 
-    async def _resolve_capabilities(self, ctx: TurnContext, db: Database) -> Capability:
-        """Every extension's capability for this turn, merged in id order; a raising provider is dropped."""
+    async def _resolve_capabilities(self, ctx: TurnContext, db: Database, space: AgentSpace) -> Capability:
+        """Every extension's capability for this turn, merged in the agent's extension order; a
+        raising provider is dropped."""
         parts: list[tuple[str, Capability]] = []
-        for ext_id, provider in self.capability_providers:
+        for ext_id, provider in space.capability_providers:
             try:
                 parts.append((ext_id, await provider.for_turn(ctx, db)))
             except Exception:
@@ -513,6 +539,9 @@ class AgentRuntime:
             if adapter is None:
                 await queue.put(RunErrorEvent(message=f"unknown agent adapter: {sdk}", code="unknown_agent"))
                 return
+            # This agent's agent space (@nb/adr/0043): which hooks run, which capabilities merge,
+            # in the order the agent declared. `sdk` is the adapters key — the registered name.
+            space = self.agent_space(sdk)
 
             blobs = RedbBlobStore(db)
             ctx = TurnContext(
@@ -523,6 +552,7 @@ class AgentRuntime:
                 owner_user_id=authorized_owner,
                 blob_store=blobs,
                 channel_id=channel,
+                agent_name=sdk,
             )
             if row:
                 ctx.session_id = row["provider_session_id"]
@@ -580,16 +610,16 @@ class AgentRuntime:
             # so a hook's async work aborts mid-flight if the consumer cancels during this
             # pre-response step.
             ctx.user_text = user[1] if user else None
-            for _ext_id, hooks in self.turn_hooks:
+            for _ext_id, hooks in space.turn_hooks:
                 try:
                     await hooks.before_turn(ctx, db)
                 except Exception:
                     logger.exception("before-turn hook failed (conversation=%s)", conversation_id)
             # Then what the model gets: every extension's capability for this turn, resolved after
-            # the hooks (a provider may read what its own before_turn stashed) and merged in id
-            # order onto the one field adapters read (@nb/adr/0042). Same rule as the hooks: a
-            # provider that raises is dropped, never the turn.
-            ctx.capabilities = await self._resolve_capabilities(ctx, db)
+            # the hooks (a provider may read what its own before_turn stashed) and merged in the
+            # agent's extension order onto the one field adapters read (@nb/adr/0042,
+            # @nb/adr/0043). Same rule as the hooks: a provider that raises is dropped, never the turn.
+            ctx.capabilities = await self._resolve_capabilities(ctx, db, space)
 
             agen = adapter.stream(ctx)
             # The turn's identity and capability set, readable ambiently from agent code
@@ -600,7 +630,7 @@ class AgentRuntime:
             # Extension turn scopes (e.g. an observability span) wrap the whole stream so their
             # duration is the turn's latency; ctx outputs (usage, model) are filled by exit time.
             with contextlib.ExitStack() as turn_scopes:
-                for _ext_id, hooks in self.turn_hooks:
+                for _ext_id, hooks in space.turn_hooks:
                     turn_scopes.enter_context(hooks.turn_scope(ctx))
                 try:
                     async for event in agen:
@@ -613,7 +643,7 @@ class AgentRuntime:
                         # this only classifies — it does not emit a second error event.
                         if isinstance(event, RunErrorEvent) and error is None:
                             error = AdapterReportedError(event.message or "the agent run failed")
-                            for _ext_id, hooks in self.turn_hooks:
+                            for _ext_id, hooks in space.turn_hooks:
                                 try:
                                     hooks.on_turn_error(ctx, error)
                                 except Exception:
@@ -638,7 +668,7 @@ class AgentRuntime:
                         )
                     else:
                         error = exc
-                        for _ext_id, hooks in self.turn_hooks:
+                        for _ext_id, hooks in space.turn_hooks:
                             try:
                                 hooks.on_turn_error(ctx, exc)
                             except Exception:
@@ -709,7 +739,7 @@ class AgentRuntime:
                     user[1] if user else None,
                     "cancelled" if cancelled else ("error" if error else "active"),
                     self.memory_cipher,
-                    self.turn_hooks,
+                    space.turn_hooks,
                 )
             )
             try:
@@ -741,7 +771,7 @@ class AgentRuntime:
                 # turn stays committed. NOTE: epilogue events are emitted live only — not in
                 # `events_to_persist` (already committed), so they do not replay on history reload;
                 # durable state must live elsewhere, e.g. `metadata.annotations` (@nb/task/0047).
-                if self.turn_hooks or self.epilogue:
+                if space.turn_hooks or self.epilogue:
 
                     async def _emit(wire_event: Any) -> None:
                         await queue.put(wire_event)
@@ -749,7 +779,7 @@ class AgentRuntime:
                     async def _emit_epilogue() -> None:
                         # The annotations extension's after-commit handoff: this turn's applied
                         # labels and the stored state before it (for producers that diff).
-                        handoff = ctx.extras.get("annotations") or {}
+                        handoff = ctx.extras.get(ANNOTATIONS_EXTRA_KEY) or {}
                         epi = Epilogue(
                             tenant_id=ctx.tenant_id,
                             conversation_id=ctx.conversation_id,
@@ -771,7 +801,7 @@ class AgentRuntime:
                                 logger.exception("epilogue producer failed (conversation=%s)", conversation_id)
 
                     async def _post_commit() -> None:
-                        for _ext_id, hooks in self.turn_hooks:
+                        for _ext_id, hooks in space.turn_hooks:
                             try:
                                 await hooks.after_commit(ctx, turn_index, _emit)
                             except asyncio.CancelledError:

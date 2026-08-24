@@ -29,8 +29,9 @@ from typing import Any, Literal, Protocol, get_args
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from rb2.core.extension import Extension
 from rb2.core.hooks import TurnHooks
+from rb2.web.surface import WebSurface
 
-from .store import SCHEMA, FeedbackStore, erase_conversation
+from .store import EXTENSION_ID, SCHEMA, FeedbackStore, erase_conversation
 
 logger = logging.getLogger("serve")
 
@@ -222,12 +223,12 @@ def extension() -> Extension:
         yield
 
     return Extension(
-        id="feedback",
+        id=EXTENSION_ID,
         schema=SCHEMA,
         on_erase=erase_conversation,
         routers=[router],
         hooks=_FeedbackHooks(),
-        ui_dir=Path(__file__).parent / "ui",
+        surfaces={"web": WebSurface(ui_dir=Path(__file__).parent / "ui")},
         config=_config,
         configure=_configure,
         lifespan=_lifespan,

@@ -61,7 +61,12 @@ def main(argv: list[str] | None = None) -> None:
     )
     p_purge.add_argument("--tenant", default=None, help="limit to one tenant (default: all)")
     p_purge.add_argument("--dry-run", action="store_true", help="report what would be deleted, delete nothing")
-    sub.add_parser("stats", help="Size on disk, row counts per table, and each module's format version")
+    sub.add_parser("stats", help="Size on disk, row counts per table, and each module's format version and owner")
+    p_restamp = sub.add_parser(
+        "restamp-owner",
+        help="Accept the installed distribution as the owner of one module id's rows (stop the agent first)",
+    )
+    p_restamp.add_argument("module_id", help='the module id the boot error named, e.g. "calendar"')
     sub.add_parser("compact", help="Reclaim the file's free space (deleted rows keep their bytes until this runs)")
     p_dump = sub.add_parser("dump", help="Print rows of one table")
     p_dump.add_argument("table", help='full table name, e.g. "core/conversations" (see `stats`)')
@@ -135,10 +140,15 @@ def main(argv: list[str] | None = None) -> None:
         with db.read() as view:
             tables = view.tables()
             counts = {name: view.count(name) for name in tables}
-            versions = dict(sorted((key[1], row["version"]) for key, row in view.prefix(META_TABLE)))
+            versions = dict(
+                sorted(
+                    (key[1], f"v{row['version']}" + (f" ({row['owner']})" if row.get("owner") else ""))
+                    for key, row in view.prefix(META_TABLE)
+                )
+            )
         print(f"database: {path}")
         print(f"on disk:  {_mb(path.stat().st_size)}")
-        print("formats:  " + (", ".join(f"{module}=v{version}" for module, version in versions.items()) or "none"))
+        print("formats:  " + (", ".join(f"{module}={version}" for module, version in versions.items()) or "none"))
         width = max((len(name) for name in tables), default=5)
         print()
         for name in tables:
@@ -165,6 +175,19 @@ def main(argv: list[str] | None = None) -> None:
         )
         if not converged:
             print(f"stopped at the {MAX_COMPACT_PASSES}-pass cap while still shrinking — run it again for more")
+    elif args.command == "restamp-owner":
+        # The one-shot a SchemaOwnerError names (@nb/adr/0043): the installed set says who owns
+        # the id now; the stamp is rewritten to agree. Same upward edge as backfill — the owner of
+        # a module id is a fact about the server's installed distributions.
+        from rb2.db import restamp_owner
+
+        from rb2.serve.schemas import schema_owners
+
+        owner = schema_owners().get(args.module_id)
+        if owner is None:
+            raise SystemExit(f"no installed distribution declares a schema for module {args.module_id!r}")
+        previous = restamp_owner(db, args.module_id, owner)
+        print(f"module {args.module_id!r}: owner {previous!r} -> {owner!r}")
     elif args.command == "backfill":
         # The one upward import in the storage layer: a backfill must see the schema set the
         # *server* applied (auth + every installed extension), which only the HTTP layer can

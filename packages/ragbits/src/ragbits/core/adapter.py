@@ -45,6 +45,10 @@ class TurnContext:
     # channels can mint principals for one tenant, which surface a turn came through is not
     # derivable from anything else. ``None`` only on rows recorded before the field existed.
     channel_id: str | None = None
+    # Which agent serves this turn — the registered name (``init_agent(name=...)``, the adapters
+    # key). The runtime resolves the agent's extension roster by it (@nb/adr/0043): which hooks
+    # run and in what order, which capabilities merge. ``None`` only on a context built by hand.
+    agent_name: str | None = None
     # Who owns the conversation this turn was authorized against — set only when that is someone
     # other than ``principal`` (a write-shared conversation, @nb/adr/0022). The persist re-checks it
     # under the row lock, so a thread id that gets created and owned by a *different* user mid-run is
@@ -61,7 +65,8 @@ class TurnContext:
     # re-deriving it from run_input.
     user_text: str | None = None
     # what the model gets this turn — every extension's tool specs and context blocks, resolved
-    # by the runtime after the before-turn hooks and merged in extension-id order (@nb/adr/0042).
+    # by the runtime after the before-turn hooks and merged in the agent's extension order
+    # (@nb/adr/0042, @nb/adr/0043).
     # The ONE field an adapter reads capabilities from: never ``extras``, never a catalog argument.
     # Declared after ``__init__`` so the dataclass needs no runtime import of the capability module.
     capabilities: Capability = field(default_factory=lambda: _empty_capability())
@@ -94,7 +99,8 @@ class TurnContext:
     assistant_text: str | None = None
     # per-turn scratch for serve extensions, keyed by extension id (see rb2.core.hooks.TurnHooks):
     # private to one extension's own hooks and capability provider — core reads nothing here
-    # except the documented ``settings`` key (``registration.settings_for``).
+    # except the two documented keys it names itself so the halves cannot drift:
+    # ``registration.SETTINGS_EXTRA_KEY`` and ``epilogue.ANNOTATIONS_EXTRA_KEY``.
     extras: dict[str, Any] = field(default_factory=dict)
 
 

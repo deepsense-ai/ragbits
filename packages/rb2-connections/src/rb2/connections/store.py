@@ -20,6 +20,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from cryptography.fernet import Fernet, InvalidToken
+from rb2.web import CONNECTIONS_FEATURE_KEY
 from rb2.ext.record import now_utc
 
 from .base import ConnectionGrant
@@ -27,7 +28,11 @@ from .config import connection_encryption_key
 
 logger = logging.getLogger(__name__)
 
-CONNECTIONS_MODULE = ModuleHandle("connections")
+#: The extension id — durable, spelled once (@nb/adr/0043): the web channel names it (the
+#: ``features`` key the shipped frontend reads the catalog from), and the entry point,
+#: ``Extension.id`` and the storage module handle all read it from here.
+EXTENSION_ID = CONNECTIONS_FEATURE_KEY
+CONNECTIONS_MODULE = ModuleHandle(EXTENSION_ID)
 
 # -> {credential_data, expires_at, created_at, updated_at}
 # Deliberately NOT keyed by session id: a connection's grant must outlive any single browser

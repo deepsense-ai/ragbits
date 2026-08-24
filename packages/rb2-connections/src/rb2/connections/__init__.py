@@ -53,6 +53,7 @@ from typing import TYPE_CHECKING, Any
 from rb2.core.capability import Capability
 from rb2.core.extension import Extension
 from rb2.core.registration import user_context_from
+from rb2.web.surface import WebSurface
 
 if TYPE_CHECKING:
     from rb2.core.adapter import TurnContext
@@ -69,7 +70,7 @@ from .base import (
 )
 from .oauth2 import GOOGLE, NormalizedToken, OAuth2ProviderConfig, OAuth2Resolver
 from .static_key import StaticApiKeyResolver
-from .store import SCHEMA, ConnectionGrantStore
+from .store import EXTENSION_ID, SCHEMA, ConnectionGrantStore
 from .tools import (
     ConnectedTool,
     ToolDescriptor,
@@ -83,7 +84,6 @@ from .tools import (
 
 logger = logging.getLogger(__name__)
 
-EXTENSION_ID = "connections"
 
 #: How often the extension lifespan sweeps expired step-up CSRF state rows — an abandoned
 #: authorize flow leaves a row behind, and its TTL only marks it expired; this deletes it.
@@ -292,7 +292,7 @@ def connections() -> ConnectionsExtension:
     ext = ConnectionsExtension(
         id=EXTENSION_ID,
         schema=SCHEMA,
-        ui_dir=Path(__file__).parent / "ui",
+        surfaces={"web": WebSurface(ui_dir=Path(__file__).parent / "ui")},
     )
     from .router import router
 

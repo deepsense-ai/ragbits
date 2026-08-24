@@ -42,6 +42,14 @@ ANNOTATIONS_EVENT = "ragbits.annotations"
 DEFAULT_EPILOGUE_BUDGET_S = 15.0
 
 
+#: Where the ``rb2-annotations`` extension leaves this turn's results for the epilogue — its
+#: own ``ctx.extras[<extension id>]`` scratch, ``{"applied": {dimension: [label, ...]},
+#: "previous": ... | None}``. Named here rather than there, like ``registration.SETTINGS_EXTRA_KEY``,
+#: so the extension's id and the key the runtime reads cannot drift apart (a bare literal would be
+#: silently ``{}`` forever after a rename).
+ANNOTATIONS_EXTRA_KEY = "annotations"
+
+
 @dataclass(frozen=True)
 class Epilogue:
     """The committed turn's context handed to each epilogue producer.

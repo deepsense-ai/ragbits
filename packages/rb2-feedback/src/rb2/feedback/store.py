@@ -15,7 +15,10 @@ from rb2.core.store import owned_by
 from rb2.history.tables import CONVERSATIONS, now_utc
 from rb2.ext.record import now_utc
 
-FEEDBACK_MODULE = ModuleHandle("feedback")
+#: The extension id — durable, spelled once (@nb/adr/0043): the entry point, ``Extension.id``
+#: and the storage module handle all read it.
+EXTENSION_ID = "feedback"
+FEEDBACK_MODULE = ModuleHandle(EXTENSION_ID)
 
 # -> {user_id, rating, category, comment, created_at, updated_at}
 # message_id is the AG-UI message id (TEXT_MESSAGE_START.messageId). The key mirrors the old

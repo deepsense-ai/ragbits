@@ -19,7 +19,7 @@ from .database import (
     WriteView,
 )
 from .keys import pack_key, prefix_range, unpack_key
-from .schema import META_TABLE, Schema, SchemaVersionError, apply_schemas
+from .schema import META_TABLE, Schema, SchemaOwnerError, SchemaVersionError, apply_schemas, restamp_owner
 from .tables import KeyColumn, TableRef, TableSpec
 
 __all__ = [
@@ -34,12 +34,14 @@ __all__ = [
     "NamespaceViolationError",
     "ReadView",
     "Schema",
+    "SchemaOwnerError",
     "SchemaVersionError",
     "StorageError",
     "TableRef",
     "TableSpec",
     "WriteView",
     "apply_schemas",
+    "restamp_owner",
     "pack_key",
     "prefix_range",
     "unpack_key",

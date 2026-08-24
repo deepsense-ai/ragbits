@@ -38,7 +38,7 @@ import re
 import signal
 import threading
 from collections import Counter
-from collections.abc import Awaitable, Callable, Iterator, Sequence
+from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -57,7 +57,15 @@ from rb2.db import Database, apply_schemas
 from rb2.core.adapter import AgentAdapter
 from rb2.core.config import allowed_origins, cors_origins_defaulted
 from rb2.core.epilogue import DEFAULT_EPILOGUE_BUDGET_S, EpilogueProducer
-from rb2.core.extension import Extension, discover_extensions, extension_lifespans, normalize_extensions
+from rb2.core.extension import (
+    Extension,
+    ExtensionRoster,
+    discover_extensions,
+    extension_lifespans,
+    installed_extension_ids,
+    normalize_extensions,
+    warn_unknown_surfaces,
+)
 from rb2.core.principal import Principal
 from rb2.core.runtime import MAX_TITLE_LENGTH, AgentRuntime, cancel_inflight_runs
 from rb2.core.store import AguiStore, owned_by
@@ -82,7 +90,7 @@ from rb2.history.memory_journal import PayloadCipher
 from rb2.history.retention import ERASE_USAGE_MODES, aerase_conversation
 
 from .adapters import default_adapters
-from .schemas import installed_schemas
+from .schemas import installed_schemas, schema_owners
 from .shares import shares_router
 
 logger = logging.getLogger("serve")
@@ -330,6 +338,7 @@ def build_fastapi_app(
     epilogue_budget_s: float = DEFAULT_EPILOGUE_BUDGET_S,
     extensions: dict[str, Extension] | None = None,
     extra_routers: list[tuple[APIRouter, str]] | None = None,
+    rosters: Mapping[str, ExtensionRoster] | None = None,
 ) -> FastAPI:
     """FastAPI factory. ``adapters``/``db``/``auth_config`` are injectable for tests (``db``
     ``None`` opens the server's embedded database at startup — see
@@ -345,7 +354,10 @@ def build_fastapi_app(
     plain bytes. ``extra_routers`` is the application's own HTTP surface (``RagbitsApp.use_router``)
     as ``(router, prefix)`` pairs — included after every ragbits route, so a path ragbits already owns
     is refused rather than silently shadowed. ``extensions`` pins the extension set (tests,
-    ``RagbitsApp``); ``None`` discovers every installed one, the web channel included."""
+    ``RagbitsApp``); ``None`` discovers every installed one, the web channel included. ``rosters``
+    is each agent's declared extension roster (``{agent name: ExtensionRoster}``, @nb/adr/0043);
+    ``None`` with no ``adapters`` reads the process-global ``init_agent`` registry's, and an agent
+    without one gets every installed extension in id order."""
 
     if erase_usage not in ERASE_USAGE_MODES:
         raise ValueError(f"erase_usage must be one of {ERASE_USAGE_MODES}, got {erase_usage!r}")
@@ -353,6 +365,14 @@ def build_fastapi_app(
     # Serve extensions (see rb2.core.extension): every installed rb2.extensions distribution,
     # unless the caller pins an explicit set (RagbitsApp.use()/disable(), tests).
     resolved_extensions = normalize_extensions(extensions) if extensions is not None else discover_extensions()
+    # A surface key naming a channel nobody installed is almost certainly a typo (@nb/adr/0041);
+    # one naming an installed-but-disabled channel is the normal multi-channel state, hence the
+    # check against what is installed rather than what is enabled.
+    warn_unknown_surfaces(resolved_extensions, installed_extension_ids())
+    if rosters is None and adapters is None:
+        from rb2.core.registration import registered_agents, rosters_for
+
+        rosters = rosters_for(registered_agents())
     # The runtime (@nb/adr/0039): the whole turn lifecycle and the reads over it. Constructed
     # here so the channels can mount against it; opened in the lifespan, once the server owns
     # its database. Extension config() is snapshotted by the constructor — at build, where a
@@ -361,6 +381,7 @@ def build_fastapi_app(
     # (@nb/adr/0040).
     runtime = AgentRuntime(
         extensions=resolved_extensions,
+        rosters=rosters,
         epilogue=epilogue or [],
         epilogue_budget_s=epilogue_budget_s,
         memory_cipher=memory_cipher,
@@ -375,8 +396,11 @@ def build_fastapi_app(
         # Every module's tables + format version, in ONE write transaction: core, auth, and each
         # installed extension under its own "<id>/..." namespace. An extension may read core
         # tables, never the reverse. (Replaces the .sql apply + advisory lock.)
+        # Each module id is stamped with the distribution that owns it, and a changed owner is
+        # a boot error naming the one-shot re-stamp (@nb/adr/0043) — a reused id must not read
+        # another distribution's rows as its own.
         schemas = installed_schemas(resolved_extensions)
-        actions = await asyncio.to_thread(apply_schemas, app.state.db, schemas)
+        actions = await asyncio.to_thread(apply_schemas, app.state.db, schemas, schema_owners(resolved_extensions))
         # With an aggregate, every committed write to a replicating table queues its envelope in
         # the same transaction (@nb/adr/0038) and the drain below empties the queue. Without one
         # the writer stays uninstalled: a local run owes nothing to anyone, and an outbox nobody
@@ -406,9 +430,6 @@ def build_fastapi_app(
         app.state.connections = {}
         app.state.erase_usage = erase_usage
         app.state.extensions = resolved_extensions
-        # (extension id, hooks) pairs: the id scopes the in-commit write view to the extension's
-        # own table namespace. The same list the runtime derived; extensions still read it here.
-        app.state.turn_hooks = list(runtime.turn_hooks)
         runtime.open(app.state.db, app.state.adapters, user_names=_user_names_via(AuthSessionStore(app.state.db)))
         app.state.runtime = runtime
         if auth_disabled():

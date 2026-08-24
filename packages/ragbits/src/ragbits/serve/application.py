@@ -25,6 +25,7 @@ extensions that ship UI; see ``rb2.core.extension``. The UI itself is the web ch
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -32,8 +33,8 @@ from typing import Any
 from rb2.auth import AuthConfig
 
 from rb2.core.epilogue import DEFAULT_EPILOGUE_BUDGET_S, EpilogueProducer
-from rb2.core.extension import Extension, discover_extensions, normalize_extensions
-from rb2.core.registration import AgentFunction, AgentRegistration, build_adapters_for
+from rb2.core.extension import Extension, RestPlacement, discover_extensions, normalize_extensions, roster_from
+from rb2.core.registration import AgentFunction, AgentRegistration, build_adapters_for, rosters_for
 
 
 @dataclass
@@ -114,8 +115,11 @@ class RagbitsApp:
         *,
         name: str | None = None,
         framework: str = "pydantic_ai",
+        extensions: Sequence[str] | None = None,
+        rest: RestPlacement = "after",
     ) -> Any:
-        """Register an agent function on this app (same contract as ``init_agent``).
+        """Register an agent function on this app (same contract as ``init_agent``, including the
+        agent's extension roster — ``extensions=[...]`` / ``rest=`` — @nb/adr/0043).
 
         Usable bare (``@app.agent``) or with arguments (``@app.agent(name=..., framework=...)``).
         """
@@ -124,7 +128,9 @@ class RagbitsApp:
             agent_name = name or func.__name__
             if agent_name in self._registry:
                 raise ValueError(f"agent {agent_name!r} is already registered")
-            self._registry[agent_name] = AgentRegistration(name=agent_name, framework=framework, fn=func)
+            self._registry[agent_name] = AgentRegistration(
+                name=agent_name, framework=framework, fn=func, roster=roster_from(extensions, rest)
+            )
             return func
 
         return register(fn) if fn is not None else register
@@ -294,6 +300,7 @@ class RagbitsApp:
 
         if self._registry:
             overrides.setdefault("adapters", build_adapters_for(self._registry))
+            overrides.setdefault("rosters", rosters_for(self._registry))
         overrides.setdefault("auth_config", self.auth_config())
         if self._routers:
             overrides.setdefault("extra_routers", list(self._routers))

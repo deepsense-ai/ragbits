@@ -50,18 +50,22 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from rb2.core.channel import Channel
 from rb2.core.config import default_frontend_dir, max_request_bytes
-from rb2.core.extension import Extension, ui_extension_ids, verify_ui_manifest
+from rb2.core.extension import Extension
 from rb2.core.principal import Principal
 from rb2.core.runtime import AgentRuntime, ConversationBusy
 from rb2.web.host_app import host_app_dir
+from rb2.web.surface import WEB_CHANNEL_ID, WebSurface, verify_ui_manifest, web_plugin_ids
 
 if TYPE_CHECKING:
     from rb2.auth import AuthConfig
 
 logger = logging.getLogger("serve")
 
-#: The web channel's extension id — what a turn admitted through ``/agui`` is recorded under.
-WEB_CHANNEL_ID = "web"
+#: The ``features`` key (and the mirrored top-level ``/api/config`` key) the shipped frontend reads
+#: the connection catalog from — the ``rb2-connections`` extension's id. Named here, where it is
+#: read, and imported by that extension as its ``EXTENSION_ID`` so the two halves cannot drift
+#: (the same pattern as ``rb2.core.registration.SETTINGS_EXTRA_KEY``).
+CONNECTIONS_FEATURE_KEY = "connections"
 
 _CONFIG_RESPONSE = {
     "customization": None,
@@ -236,7 +240,7 @@ class WebChannel:
         """The channel's API routes over ``runtime`` — mountable on any app, testable on none."""
         router = APIRouter()
         auth_config = self.resolved_auth_config()
-        ui_plugins = ui_extension_ids(runtime.extensions)
+        ui_plugins = web_plugin_ids(runtime.extensions)
         ui_config = copy.deepcopy(self.ui) if self.ui is not None else None
 
         @router.post("/agui")
@@ -262,7 +266,9 @@ class WebChannel:
             # the frontend gets each user's connected state from GET /api/connections. The catalog
             # is the connections extension's feature payload (`features.connections.available`),
             # mirrored to the top-level key the shipped frontend reads.
-            payload["connections"] = {"available": list(features.get("connections", {}).get("available", []))}
+            payload[CONNECTIONS_FEATURE_KEY] = {
+                "available": list(features.get(CONNECTIONS_FEATURE_KEY, {}).get("available", []))
+            }
             if ui_config is not None:
                 payload["ui"] = copy.deepcopy(ui_config)
                 # The app's set_uploads() knob rides the ui payload; mirror it to the top-level
@@ -298,4 +304,13 @@ def extension(
     return Extension(id=WEB_CHANNEL_ID, configure=web.configure, channel=web.channel())
 
 
-__all__ = ["WEB_CHANNEL_ID", "WebChannel", "extension", "read_run_input", "relay_turn", "resolve_frontend_dir"]
+__all__ = [
+    "CONNECTIONS_FEATURE_KEY",
+    "WEB_CHANNEL_ID",
+    "WebChannel",
+    "WebSurface",
+    "extension",
+    "read_run_input",
+    "relay_turn",
+    "resolve_frontend_dir",
+]

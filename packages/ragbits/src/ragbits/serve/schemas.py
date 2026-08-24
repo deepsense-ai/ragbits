@@ -15,8 +15,13 @@ from typing import Any
 from rb2.auth import AUTH_SCHEMA
 from rb2.db import Schema
 
-from rb2.core.extension import discover_extensions
+from rb2.core.extension import discover_extensions, extension_distribution
 from rb2.db import Database, apply_schemas
+
+#: The owner of an extension's module id when no installed distribution declares its entry point
+#: — a ``use()``-only object or a test double. Stable across boots, and distinct from any real
+#: distribution name, so a later install under the same id is the changed owner it should be.
+UNPACKAGED_OWNER = "<unpackaged>"
 
 
 def installed_schemas(extensions: Mapping[str, Any] | None = None) -> dict[str, Schema]:
@@ -28,3 +33,17 @@ def installed_schemas(extensions: Mapping[str, Any] | None = None) -> dict[str, 
         if getattr(ext, "schema", None) is not None:
             schemas[ext.id] = ext.schema
     return schemas
+
+
+def schema_owners(extensions: Mapping[str, Any] | None = None) -> dict[str, str]:
+    """The distribution owning each module id of :func:`installed_schemas` — what
+    ``apply_schemas`` stamps next to the format version and refuses a change of (@nb/adr/0043).
+    ``core`` is the ``ragbits`` wheel's, ``auth`` is ``rb2-auth``'s, an extension's is the
+    distribution declaring its entry point."""
+    # The two in-wheel modules are named here like their schemas are — by the distribution
+    # that ships them (an editable checkout is invisible to ``packages_distributions()``).
+    owners = {"core": "ragbits", "auth": "rb2-auth"}
+    for ext in (extensions if extensions is not None else discover_extensions()).values():
+        if getattr(ext, "schema", None) is not None:
+            owners[ext.id] = extension_distribution(ext.id) or UNPACKAGED_OWNER
+    return owners

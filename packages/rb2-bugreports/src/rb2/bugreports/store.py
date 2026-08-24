@@ -15,7 +15,10 @@ from rb2.core.store import owned_by
 from rb2.history.tables import CONVERSATIONS, now_utc, to_us
 from rb2.db import Database, KeyColumn, ModuleHandle, Schema, WriteView, pack_key, prefix_range
 
-BUGREPORTS_MODULE = ModuleHandle("bugreports")
+#: The extension id — durable, spelled once (@nb/adr/0043): the entry point, ``Extension.id``
+#: and the storage module handle all read it.
+EXTENSION_ID = "bugreports"
+BUGREPORTS_MODULE = ModuleHandle(EXTENSION_ID)
 
 # -> {kind, conversation_id, message_id, user_id, category, description, include_conversation,
 #     diagnostics, status, external_ref, created_at, updated_at}

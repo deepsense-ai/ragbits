@@ -15,10 +15,15 @@ from __future__ import annotations
 
 from typing import Any
 
+from rb2.core.registration import SETTINGS_EXTRA_KEY
 from rb2.history.tables import now_utc
 from rb2.ext.record import now_utc
 
-SETTINGS_MODULE = ModuleHandle("settings")
+#: The extension id — durable, spelled once (@nb/adr/0043): core names it (the ``ctx.extras`` key
+#: ``settings_for`` reads), and the entry point, ``Extension.id`` and the storage module handle
+#: all read it from here.
+EXTENSION_ID = SETTINGS_EXTRA_KEY
+SETTINGS_MODULE = ModuleHandle(EXTENSION_ID)
 
 # -> {values, updated_at}
 SETTINGS = SETTINGS_MODULE.table("user_settings", key=("tenant_id", "user_id"))

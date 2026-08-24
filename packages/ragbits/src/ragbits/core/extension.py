@@ -10,35 +10,48 @@ The value is a **zero-argument factory** returning an :class:`Extension`. Instal
 distribution is what turns the feature on: ``build_fastapi_app`` discovers every declared
 extension at build time and wires its parts in. Everything an extension contributes is
 declarative — routers, a storage :class:`rb2.db.Schema`, config, a :class:`~rb2.core.channel.Channel`,
-a :class:`~rb2.core.capability.CapabilityProvider` — except :class:`~rb2.core.hooks.TurnHooks`,
-the one deep seam into the turn lifecycle.
+a :class:`~rb2.core.capability.CapabilityProvider`, per-channel surfaces — except
+:class:`~rb2.core.hooks.TurnHooks`, the one deep seam into the turn lifecycle.
+
+An extension's parts fall into three **spaces**, named by who consumes them (@nb/adr/0041):
+*agent space* (``hooks``, ``schema``, ``on_erase``, ``capability`` — the turn lifecycle and the
+erase transaction), *core space* (``routers``, ``config``, ``configure``, ``lifespan`` — the HTTP
+API over the runtime, channel-neutral) and *channel space* (``surfaces``, ``channel`` — what the
+extension contributes to a surface users talk through, or the surface itself).
 
 Storage: the extension id doubles as its **database module id**. An extension's tables live
 under ``"<id>/<table>"`` in the server's one embedded database; it writes only its own
 namespace and may read every module's tables (``core/*`` included — never the reverse: core
 never reads extension tables except through the :attr:`Extension.on_erase` seam).
 
-The extension id is the feature's **only** name, everywhere: the entry-point name, the
-``features[id]`` config key, the ``ui.plugins`` entry, the ``CUSTOM`` event namespace prefix,
-and the disable/override key. An extension that ships UI does so as source (``ui_dir``) compiled
-into the frontend bundle at deploy time (``ragbits-ui build``) — never as strings naming browser
-code it hopes exists.
+**The extension id is a durable identifier; renames are unsupported** (@nb/adr/0043). It is the
+feature's only name everywhere — the entry-point name, the ``features[id]`` config key, the
+``ui.plugins`` entry, the disable/override key — and it is *persisted*: every row the extension
+ever wrote lives under ``"<id>/..."``, replication envelopes carry that name, and the frontend
+plugin is registered under it. Changing an id is a data migration nothing in the tree provides.
+Spell the id **once** per distribution, as one constant the entry point, the ``Extension.id`` and
+the ``rb2.db.ModuleHandle`` all read; ``apply_schemas`` stamps the distribution owning each
+module id and refuses a changed owner at boot. Custom event naming is not the id's business:
+``ragbits.*`` events are governed by @nb/adr/0004, and an extension may prefix its own or not.
 
-Ordering is by extension id (stable, alphabetical) everywhere parts are applied; an extension
-must not depend on running before another.
+Ordering: core-space and channel-space parts are applied in extension-id order (stable,
+alphabetical); that order is not observable, and one server serves every agent. Agent-space parts
+run in the **agent's declared order** — each agent may pin an :class:`ExtensionRoster` on
+``init_agent`` (@nb/adr/0043); an agent that declares nothing gets every installed extension,
+alphabetically. An extension must not depend on running before another: the turn's phase
+boundaries (all ``before_turn``, then capabilities, the stream, ``in_commit``, ``after_commit``)
+are the guarantees.
 """
 
 from __future__ import annotations
 
 import importlib.metadata
-import json
 import logging
 import re
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
-from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from .capability import CapabilityProvider
 from .channel import Channel
@@ -54,17 +67,15 @@ logger = logging.getLogger("serve")
 EXTENSION_GROUP = "rb2.extensions"
 
 #: The one shape an extension id may take. It doubles as a Python identifier, a JSON key, a
-#: ``CUSTOM`` event namespace prefix, and a filename stem — the strictest of those wins.
+#: table-namespace prefix and a filename stem — the strictest of those wins.
 EXTENSION_ID_RE = re.compile(r"[a-z][a-z0-9_]*\Z")
-
-#: Manifest a ``ragbits-ui build`` bakes into the frontend dist: which extension UIs it compiled in.
-UI_MANIFEST_NAME = "ragbits-ui.json"
 
 
 @dataclass
 class Extension:
     """Everything one installed feature contributes to the server. See the module docstring."""
 
+    #: The durable identifier (module docstring): persisted in storage, never renamed.
     id: str
     #: The extension's storage declaration: its tables (created at boot under the
     #: ``"<id>/..."`` namespace) and data-format version, reconciled by
@@ -79,17 +90,18 @@ class Extension:
     routers: list[APIRouter] = field(default_factory=list)
     hooks: TurnHooks | None = None
     #: What this extension hands the *model* each turn — tool specs and context blocks
-    #: (@nb/adr/0042). Resolved by the runtime after every ``before_turn``, in id order, and merged
-    #: into ``TurnContext.capabilities`` for every adapter to read. Not a hook: hooks are lifecycle,
-    #: a capability is what the model gets. ``None`` for an extension the model never sees.
+    #: (@nb/adr/0042). Resolved by the runtime after every ``before_turn``, in the agent's
+    #: extension order (@nb/adr/0043), and merged into ``TurnContext.capabilities`` for every
+    #: adapter to read. Not a hook: hooks are lifecycle, a capability is what the model gets.
+    #: ``None`` for an extension the model never sees.
     capability: CapabilityProvider | None = None
-    #: Directory of this extension's frontend-plugin **source** (a small npm package whose entry
-    #: default-exports a ``ChatPlugin`` named ``id``), shipped inside the Python distribution.
-    #: ``ragbits-ui build`` compiles every installed extension's ``ui_dir`` into the app bundle at
-    #: deploy time; at boot the dist's manifest is checked against the resolved extensions
-    #: (:func:`verify_ui_manifest`). ``/api/config``'s ``ui.plugins`` is derived from this —
-    #: the ids of enabled extensions that ship UI — never hand-authored.
-    ui_dir: Path | None = None
+    #: Channel-space contributions, keyed by the **channel's** extension id (@nb/adr/0041). The
+    #: value type is the channel's to define, not core's — ``surfaces={"web":
+    #: WebSurface(ui_dir=...)}`` (:mod:`rb2.web.surface`) is a frontend plugin compiled into the
+    #: chat SPA at deploy time. Only an enabled channel reads its key; a key naming a channel this
+    #: deployment does not run is ignored (the normal state of a multi-channel extension), and a
+    #: key matching no installed extension at all is a boot warning (almost certainly a typo).
+    surfaces: dict[str, Any] = field(default_factory=dict)
     #: Feature-config payload served under ``/api/config["features"][id]`` (``None`` -> ``{}``).
     #: Key presence is how the frontend learns the feature is on. Evaluated once at app build —
     #: this is a public, unauthenticated payload; only static capability data belongs here.
@@ -119,12 +131,19 @@ def normalize_extensions(extensions: Mapping[str, Extension]) -> dict[str, Exten
         if not isinstance(extension.id, str) or not EXTENSION_ID_RE.fullmatch(extension.id):
             raise ValueError(
                 f"extension id {extension.id!r} is not [a-z][a-z0-9_]* — the id doubles as the "
-                "features key, the ui.plugins entry, and the CUSTOM event namespace prefix"
+                "features key, the ui.plugins entry, and the storage module id"
             )
         if registered_id != extension.id:
             raise ValueError(f"extension map key {registered_id!r} does not match Extension.id {extension.id!r}")
         normalized[extension.id] = extension
     return dict(sorted(normalized.items()))
+
+
+def installed_extension_ids() -> set[str]:
+    """The ids every installed distribution declares, without loading a single factory — what a
+    surface key or a roster pin is checked against when the resolved set is narrower than the
+    installed one (a disabled channel, a test pinning a subset)."""
+    return {ep.name for ep in importlib.metadata.entry_points(group=EXTENSION_GROUP)}
 
 
 def discover_extensions() -> dict[str, Extension]:
@@ -156,44 +175,106 @@ def discover_extensions() -> dict[str, Extension]:
     return normalize_extensions(extensions)
 
 
-def ui_extension_ids(extensions: Mapping[str, Extension]) -> list[str]:
-    """The ids of extensions that ship UI — what ``/api/config`` serves as ``ui.plugins``."""
-    return [ext.id for ext in extensions.values() if ext.ui_dir is not None]
+def extension_distribution(extension_id: str) -> str | None:
+    """The distribution that declares ``extension_id``'s entry point — the owner ``apply_schemas``
+    stamps next to the module's format version. ``None`` for an extension no installed
+    distribution declares (a ``use()``-only object, a test double)."""
+    for ep in importlib.metadata.entry_points(group=EXTENSION_GROUP, name=extension_id):
+        dist = getattr(ep, "dist", None)
+        if dist is not None:
+            return dist.name
+    return None
 
 
-def verify_ui_manifest(frontend_dir: Path, extensions: Mapping[str, Extension]) -> None:
-    """Check the built frontend against the resolved extensions, at the one moment the mismatch
-    is actionable: boot.
+def surface_extension_ids(extensions: Mapping[str, Extension], channel_id: str) -> list[str]:
+    """The ids of extensions contributing a surface to ``channel_id``, in id order — what the web
+    channel serves as ``ui.plugins``."""
+    return [ext.id for ext in extensions.values() if channel_id in ext.surfaces]
 
-    ``ragbits-ui build`` bakes :data:`UI_MANIFEST_NAME` into the dist naming every extension UI it
-    compiled in. An enabled extension that ships UI the dist has never heard of would silently
-    render nothing (the old free-name wire's failure mode, demoted to a browser console line) —
-    so a manifest that is missing one is a boot error naming the fix. A dist with *extra* UIs is
-    fine: the server simply doesn't enable them (``ui.plugins`` is derived from the resolved set).
-    A dist with no manifest predates ``ragbits-ui build``; warn rather than brick it."""
-    wanted = ui_extension_ids(extensions)
-    manifest_path = frontend_dir / UI_MANIFEST_NAME
-    if not manifest_path.is_file():
-        if wanted:
-            logger.warning(
-                "frontend dist %s has no %s — cannot verify it bundles the UI of: %s. "
-                "Rebuild it with `ragbits-ui build`.",
-                frontend_dir,
-                UI_MANIFEST_NAME,
-                ", ".join(wanted),
+
+def warn_unknown_surfaces(extensions: Mapping[str, Extension], installed: Iterable[str]) -> None:
+    """Log every surface key that names no installed extension (@nb/adr/0041: a warning, never an
+    error — a surface for a channel this deployment merely does not *enable* is the normal
+    multi-channel state, so the check is against what is installed, not what is enabled)."""
+    known = set(installed) | set(extensions)
+    for ext in extensions.values():
+        for key in ext.surfaces:
+            if key not in known:
+                logger.warning(
+                    "extension %r declares a surface for %r, which no installed extension declares — "
+                    "it will never be served (a typo?)",
+                    ext.id,
+                    key,
+                )
+
+
+# --- the agent-space roster (@nb/adr/0043) ---------------------------------------------------------
+
+#: Where an agent's roster puts every installed extension it did not pin: ``"after"`` the pinned
+#: block (the default), ``"before"`` it, or ``"skip"`` — not in this agent's agent space at all.
+RestPlacement = Literal["before", "after", "skip"]
+
+
+@dataclass(frozen=True)
+class ExtensionRoster:
+    """Which extensions are in one agent's **agent space**, and in what order (@nb/adr/0043).
+
+    ``extensions`` is a partial pin: those ids run first, in that order, for every agent-space
+    part — each ``TurnHooks`` phase (reverse on exit, so ``turn_scope`` nesting is expressible) and
+    the capability merge, where the order decides which extension's tool wins a name collision and
+    how context blocks line up in the prompt. ``rest`` places every installed extension the pin
+    does not name, alphabetically: ``"after"`` (default) or ``"before"`` the pinned block, or
+    ``"skip"``, which makes the pin a whitelist.
+
+    ``"skip"`` excludes from **agent space only**: an unlisted extension runs no hooks and merges
+    no capability for this agent's turns, but keeps its routers, its channel, its surfaces, its
+    config and its schema — it is loaded and serving while invisible to this agent's turns. A
+    roster declares the *agent's* roster, never the server's, so it can never unmount a channel or
+    take an HTTP API offline; ``RagbitsApp.disable()`` / ``RAGBITS_DISABLE_EXTENSIONS`` remain the only
+    knobs that remove an extension outright.
+
+    A pin naming an id that is not installed is a boot error (:meth:`order`): under ``"skip"`` a
+    typo would otherwise silently shrink the roster.
+    """
+
+    extensions: tuple[str, ...] = ()
+    rest: RestPlacement = "after"
+
+    def __post_init__(self) -> None:
+        if self.rest not in ("before", "after", "skip"):
+            raise ValueError(f"rest must be 'before', 'after' or 'skip', got {self.rest!r}")
+        seen: set[str] = set()
+        for ext_id in self.extensions:
+            if ext_id in seen:
+                raise ValueError(f"extension {ext_id!r} is pinned twice")
+            seen.add(ext_id)
+
+    @property
+    def declared(self) -> bool:
+        """Whether this roster says anything at all — an undeclared one is every installed
+        extension, alphabetically, which is what a bare server gets too."""
+        return bool(self.extensions) or self.rest != "after"
+
+    def order(self, extensions: Mapping[str, Extension], *, agent: str | None = None) -> list[Extension]:
+        """Resolve against the resolved extension set: the agent-space extensions, in this agent's
+        order. Raises ``ValueError`` naming the agent and the id for a pin that is not installed."""
+        missing = [ext_id for ext_id in self.extensions if ext_id not in extensions]
+        if missing:
+            who = f"agent {agent!r}" if agent else "an agent"
+            raise ValueError(
+                f"{who} pins extension(s) {missing} that are not installed (installed: "
+                f"{sorted(extensions)}). Install the distribution, or drop the id from `extensions=`."
             )
-        return
-    try:
-        bundled = set(json.loads(manifest_path.read_text())["plugins"])
-    except (ValueError, KeyError, TypeError) as exc:
-        raise ValueError(f"unreadable UI manifest {manifest_path}: {exc}") from exc
-    missing = [ext_id for ext_id in wanted if ext_id not in bundled]
-    if missing:
-        raise ValueError(
-            f"frontend dist {frontend_dir} does not bundle the UI of enabled extension(s) "
-            f"{missing} (it has: {sorted(bundled)}). Rebuild it with `ragbits-ui build`, or "
-            "disable the extension(s) for this deployment."
-        )
+        pinned = [extensions[ext_id] for ext_id in self.extensions]
+        if self.rest == "skip":
+            return pinned
+        rest = [ext for ext_id, ext in sorted(extensions.items()) if ext_id not in self.extensions]
+        return rest + pinned if self.rest == "before" else pinned + rest
+
+
+def roster_from(extensions: Sequence[str] | None = None, rest: RestPlacement = "after") -> ExtensionRoster:
+    """The ``init_agent`` keywords as a roster (``extensions=None`` is an undeclared pin)."""
+    return ExtensionRoster(extensions=tuple(extensions or ()), rest=rest)
 
 
 @asynccontextmanager

@@ -30,19 +30,15 @@ from typing import Any
 
 from rb2.core.extension import Extension
 from rb2.core.hooks import TurnHooks
-from rb2.core.registration import SETTINGS_EXTRA_KEY, user_settings
+from rb2.core.registration import user_settings
+from rb2.web.surface import WebSurface
 from rb2.db import Database
 
 from .schema import SettingsValidationError, salvage_values, supported_fields, unsupported_fields
-from .store import SCHEMA, SettingsStore
+from .store import EXTENSION_ID, SCHEMA, SettingsStore
 
 logger = logging.getLogger("serve")
 
-#: The extension id — also its database module id, its ``features`` key, and its ``ctx.extras`` key.
-#: Core owns the name (``registration.SETTINGS_EXTRA_KEY``): ``settings_for`` reads the same key
-#: this extension publishes under, and aliasing the constant is what keeps the two halves of that
-#: contract from drifting.
-EXTENSION_ID = SETTINGS_EXTRA_KEY
 
 #: Attribute the declaration is parked on. Not a module global: two apps in one process (tests, an
 #: embedding host) must not see each other's forms.
@@ -147,7 +143,7 @@ def extension() -> Extension:
         schema=SCHEMA,
         routers=[router],
         hooks=hooks,
-        ui_dir=Path(__file__).parent / "ui",
+        surfaces={"web": WebSurface(ui_dir=Path(__file__).parent / "ui")},
         config=_config,
         configure=_configure,
     )

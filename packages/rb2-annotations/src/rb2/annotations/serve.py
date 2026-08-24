@@ -39,6 +39,7 @@ from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from rb2.core.capability import Capability, ContextBlock, current_capabilities
+from rb2.core.epilogue import ANNOTATIONS_EXTRA_KEY
 from rb2.core.events import user_messages_from_log, user_messages_from_run_input
 from rb2.core.extension import Extension
 from rb2.core.hooks import TurnHooks
@@ -60,9 +61,11 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("annotations")
 
-#: The extension id — also the ``ctx.extras`` key the after phase hands its results to the
-#: epilogue under (``{"applied": {dimension: [label, ...]}, "previous": ... | None}``).
-EXTENSION_ID = "annotations"
+#: The extension id — durable, spelled once (@nb/adr/0043). Core names it
+#: (``rb2.core.epilogue.ANNOTATIONS_EXTRA_KEY``): it is also the ``ctx.extras`` key the after
+#: phase hands its results to the epilogue under (``{"applied": {dimension: [label, ...]},
+#: "previous": ... | None}``), and the runtime reads that key by the same constant.
+EXTENSION_ID = ANNOTATIONS_EXTRA_KEY
 
 
 #: The kind of the context block the before-phase labels ride the model on.

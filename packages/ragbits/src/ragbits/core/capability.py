@@ -6,14 +6,14 @@ whose ``for_turn`` answers a :class:`Capability` for the turn in hand: a list of
 :class:`~rb2.core.tools.ToolSpec` (rendered into the SDK's native tool by the adapter package)
 and a list of :class:`ContextBlock` (rendered into prose and spliced into the system prompt or
 ahead of this turn's user message). The runtime resolves every provider once per turn, after
-``before_turn``, in extension-id order, and merges the answers into
+``before_turn``, in the agent's extension order (@nb/adr/0043), and merges the answers into
 ``TurnContext.capabilities`` — the one field every adapter reads, never ``ctx.extras``, never a
 catalog argument threaded through the app.
 
 A block carries **structured** ``data`` plus a provider-owned ``render``, not bare text: a consumer
 that wants the values (annotation labels → agent logic) and one that wants prose (a system-prompt
-paragraph) read the same block. Within a placement, blocks keep extension-id order and declare no
-ordering of their own; a block must not depend on another's position.
+paragraph) read the same block. Within a placement, blocks keep the agent's extension order and
+declare no ordering of their own; a block must not depend on another's position.
 
 Function-path agents read the same set ambiently through :func:`current_capabilities`, a
 ``ContextVar`` installed around the adapter stream exactly like ``rb2.current_context()``; the
@@ -115,13 +115,13 @@ class CapabilityProvider(Protocol):
 
 
 def merge_capabilities(parts: Iterable[tuple[str, Capability]]) -> Capability:
-    """Fold ``(extension id, capability)`` pairs — already in id order — into one.
+    """Fold ``(extension id, capability)`` pairs — already in the agent's extension order — into one.
 
     Tool names are unique across the merged set by construction when every producer qualifies
     its names (:mod:`rb2.core.tools`); a collision that slips through anyway is the later
     extension's tool dropped with an error line, never two tools the model cannot tell apart and
-    never a failed turn. Each producer's own boot-time ``validation_errors`` is where a collision
-    is meant to be caught.
+    never a failed turn — so the agent's roster decides the winner (@nb/adr/0043). Each producer's
+    own boot-time ``validation_errors`` is where a collision is meant to be caught.
     """
     merged = Capability()
     claimed: dict[str, str] = {}

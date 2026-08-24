@@ -1,8 +1,11 @@
 """The turn-hooks seam: an extension's hooks into the turn lifecycle.
 
 Everything else an extension contributes is declarative (:mod:`rb2.core.extension`); this is
-the one deep seam into the turn. Hooks are applied in extension-id order everywhere, and an
-extension must not depend on running before another.
+the one deep seam into the turn. Hooks run in the **agent's declared extension order**
+(@nb/adr/0043: ``init_agent(extensions=[...], rest=...)``; alphabetical by id for an agent that
+declares nothing) — every phase forward, ``turn_scope`` exited in reverse. An extension must not
+depend on running before another: the phase boundaries are the guarantees, the order is the app
+author's.
 """
 
 from __future__ import annotations
@@ -44,11 +47,12 @@ class TurnHooks:
       Runs under the app's epilogue budget; best-effort (exceptions logged and swallowed).
     - ``augment_conversation_list`` / ``augment_conversation`` — awaited on the conversation read
       paths with the :class:`rb2.db.Database`; both return the (possibly modified) payload.
+      A read has no agent, so these run for every installed extension in id order.
     """
 
     def turn_scope(self, ctx: TurnContext) -> AbstractContextManager[None]:
         """A context manager entered around the adapter stream (observability spans etc.).
-        Entered in extension-id order, exited in reverse; ``ctx`` outputs (usage, model) are
+        Entered in the agent's extension order, exited in reverse; ``ctx`` outputs (usage, model) are
         filled by exit time. Stash per-turn handles on ``ctx.extras[<extension id>]``."""
         return nullcontext()
 
