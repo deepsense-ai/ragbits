@@ -235,6 +235,7 @@ pub async fn list_agents(State(state): State<AppState>) -> Json<serde_json::Valu
         let agent_state = state.provider.state(name, record).await;
         agents.push(serde_json::json!({
             "name": name,
+            "ragbits_version": project_ragbits_version(&state, name, record, agent_state).await,
             // Which provider runs it, so the console can tell a project with a local process
             // (path, port, framework) from one whose addresses belong to a provider elsewhere.
             "provider": state.provider.name(),
@@ -254,6 +255,29 @@ pub async fn list_agents(State(state): State<AppState>) -> Json<serde_json::Valu
         }));
     }
     Json(serde_json::json!({ "agents": agents }))
+}
+
+/// The installed `ragbits` version of the project's first healthy instance, read off its `/health`
+/// (`contract/agent-image/v1.md`), so the console can flag a project built on a base older than
+/// this launcher's `CARGO_PKG_VERSION` — the one thing the launcher can still do about a stale
+/// base now that it never builds (@nb/adr/0045, @nb/adr/0046). `None` when the project is not
+/// running or its image predates the field; both read as "unknown" in the console.
+async fn project_ragbits_version(
+    state: &AppState,
+    name: &str,
+    record: &crate::config::ProjectRecord,
+    agent_state: crate::provider::ProjectState,
+) -> Option<String> {
+    if agent_state != crate::provider::ProjectState::Healthy {
+        return None;
+    }
+    let instance = state.provider.healthy_upstream(name, record).await?;
+    crate::upstream::fetch_ragbits_version(
+        &state.client,
+        &instance.upstream,
+        state.provider.timeouts().health,
+    )
+    .await
 }
 
 /// The console deliberately reports only launcher-owned activity. A project may expose richer
@@ -346,19 +370,32 @@ pub async fn agent_details(State(state): State<AppState>, Path(name): Path<Strin
     };
     // One row per instance, probed now: a revisioned project is several processes, each with its
     // own user directory (@nb/adr/0030), and the console's instance picker chooses among them.
+    // The version is per instance too: a rollout in flight has replicas on two bases at once.
     let mut instances = Vec::new();
     for instance in state.provider.list_instances(&name, record).await {
         let healthy = state.provider.instance_healthy(&instance).await;
+        let ragbits_version = if healthy {
+            crate::upstream::fetch_ragbits_version(
+                &state.client,
+                &instance.upstream,
+                state.provider.timeouts().health,
+            )
+            .await
+        } else {
+            None
+        };
         instances.push(serde_json::json!({
             "id": instance.id,
             "revision": instance.revision,
             "replica": instance.replica,
             "healthy": healthy,
+            "ragbits_version": ragbits_version,
         }));
     }
     Json(serde_json::json!({
         "name": name,
         "state": agent_state,
+        "ragbits_version": project_ragbits_version(&state, &name, record, agent_state).await,
         "instances": instances,
         "owner": project_owner(&record.path),
         "chat_url": crate::config::chat_url_at(

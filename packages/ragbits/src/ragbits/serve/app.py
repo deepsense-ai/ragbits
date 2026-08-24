@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import importlib.metadata
 import logging
 import os
 import re
@@ -309,6 +310,15 @@ def _user_names_via(directory: UserDirectory | None) -> Callable[[Sequence[str]]
         return {uid: display for uid, who in found.items() if (display := who.name or who.email)}
 
     return names
+
+
+def _installed_ragbits_version() -> str | None:
+    """``None`` when ragbits runs from a source tree no installer has registered — then there is no
+    distribution to read a version from, and the field answers as an older image would."""
+    try:
+        return importlib.metadata.version("rb2")
+    except importlib.metadata.PackageNotFoundError:
+        return None
 
 
 def build_fastapi_app(
@@ -657,8 +667,17 @@ def build_fastapi_app(
 
         The variable's name is imported from where a launcher token's audience is verified — one
         contract name, one spelling of it.
+
+        ``ragbits_version`` is the installed ``rb2`` distribution's version — a live fact about
+        this image, which is what the console compares against the launcher's own version to
+        flag a project built on a stale base (@nb/adr/0046). Nobody rebuilds it for you since
+        the build left the cluster (@nb/adr/0045); the hint is all the launcher can offer.
         """
-        return {"status": "ok", "instance": os.getenv(INSTANCE_ENV) or None}
+        return {
+            "status": "ok",
+            "instance": os.getenv(INSTANCE_ENV) or None,
+            "ragbits_version": _installed_ragbits_version(),
+        }
 
     # The application's own surface, last of the routes and ahead of the SPA mount: every ragbits
     # endpoint is registered by now, so the collision check below sees the complete server.

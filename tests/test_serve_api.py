@@ -330,11 +330,14 @@ def test_config_flags_and_health(client, monkeypatch):
     config = client.get("/api/config").json()
     assert config["conversation_history"] is True
     # Nothing launched this process, so there is no instance to name.
-    assert client.get("/health").json() == {"status": "ok", "instance": None}
+    # `ragbits_version` is the installed distribution's version — a live fact, whatever it is here.
+    health = client.get("/health").json()
+    assert health["status"] == "ok" and health["instance"] is None
+    assert "ragbits_version" in health  # a string when installed, None from a bare source tree
     # A launcher-started process says which replica answered, so a probe's `200` is attributable to
     # the instance that owns the database behind it (`contract/agent-image/v1.md`).
     monkeypatch.setenv("RAGBITS_INSTANCE_ID", "travel--blue-0")
-    assert client.get("/health").json() == {"status": "ok", "instance": "travel--blue-0"}
+    assert client.get("/health").json()["instance"] == "travel--blue-0"
     # The widget renders the reason/bug vocabularies the server sends rather than a second copy of
     # its own — so the server has to actually send them.
     feedback = config["features"]["feedback"]

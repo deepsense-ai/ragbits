@@ -123,6 +123,31 @@ pub async fn probe_health(
     }
 }
 
+/// What `/health` says beyond "alive": the installed `ragbits` version of the process that answered
+/// (`contract/agent-image/v1.md`), or `None` when the instance is down, answered something other
+/// than JSON, or predates the field. The console turns that `None` into "unknown", never "stale".
+pub async fn fetch_ragbits_version(
+    client: &crate::proxy::HttpClient,
+    upstream: &crate::upstream::Upstream,
+    timeout: Duration,
+) -> Option<String> {
+    use http_body_util::BodyExt;
+
+    let uri: hyper::Uri = upstream.uri("/health").ok()?;
+    let request = hyper::Request::builder()
+        .method(hyper::Method::GET)
+        .uri(uri)
+        .body(axum::body::Body::empty())
+        .ok()?;
+    let response = tokio::time::timeout(timeout, client.request(request)).await.ok()?.ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    let bytes = response.into_body().collect().await.ok()?.to_bytes();
+    let health: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    health.get("ragbits_version")?.as_str().map(str::to_owned)
+}
+
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
 /// A connector that dials `unix://<hex path>` URIs as unix sockets and everything else as TCP.
