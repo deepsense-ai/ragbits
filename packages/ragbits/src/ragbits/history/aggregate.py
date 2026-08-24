@@ -18,7 +18,7 @@ from datetime import datetime
 
 from rb2.db import Database, ReadView
 
-from .pricing import call_cost_usd, resolve_price
+from .pricing import call_row_cost_usd
 from .tables import CONVERSATIONS, LLM_CALLS, MESSAGES, TURNS
 
 # --------------------------------------------------------------------------------------
@@ -31,11 +31,14 @@ def total_tokens(row: dict) -> int:
 
     Public because it is a composition *rule*, not a local convenience: every reader of the turns
     rows — this module's report and the ``rb2-analytics`` turn facts — has to fold the two token sources
-    the same way, or the same database answers two different numbers. Each addend defaults to 0, so
-    a row missing one of them contributes what it does know rather than dropping out of the sum.
+    the same way, or the same database answers two different numbers. Each addend reads 0 when absent
+    *or stored as NULL*, so a row missing one of them contributes what it does know rather than
+    dropping out of the sum — or, before, raising on the addition.
     """
     total = row.get("total_tokens")
-    return total if total is not None else row.get("input_tokens", 0) + row.get("output_tokens", 0)
+    if total is not None:
+        return total
+    return (row.get("input_tokens") or 0) + (row.get("output_tokens") or 0)
 
 
 def _nones_last(value: object) -> tuple[bool, object]:
@@ -56,8 +59,8 @@ def overview(db: Database, tenant_id: str) -> dict:
         "agents": len({row["agent_id"] for _, row in conv_rows if row.get("agent_id") is not None}),
         "turns": len(turns),
         "failed_turns": sum(1 for row in turns if row.get("status") == "error"),
-        "input_tokens": sum(row.get("input_tokens", 0) for row in turns),
-        "output_tokens": sum(row.get("output_tokens", 0) for row in turns),
+        "input_tokens": sum(row.get("input_tokens") or 0 for row in turns),
+        "output_tokens": sum(row.get("output_tokens") or 0 for row in turns),
         "total_tokens": sum(total_tokens(row) for row in turns),
         "tool_calls": sum(row.get("tool_calls") or 0 for row in turns),
         "models": len({row["model"] for row in turns if row.get("model") is not None}),
@@ -84,8 +87,8 @@ def usage_by_conversation(db: Database, tenant_id: str) -> list[dict]:
             "provider": provider,
             "model": model,
             "turns": len(rows),
-            "input_tokens": sum(r.get("input_tokens", 0) for r in rows),
-            "output_tokens": sum(r.get("output_tokens", 0) for r in rows),
+            "input_tokens": sum(r.get("input_tokens") or 0 for r in rows),
+            "output_tokens": sum(r.get("output_tokens") or 0 for r in rows),
             "total_tokens": sum(total_tokens(r) for r in rows),
             "cached_tokens": sum(r.get("cached_tokens") or 0 for r in rows),
             "tool_calls": sum(r.get("tool_calls") or 0 for r in rows),
@@ -105,8 +108,8 @@ def totals_by_sdk(db: Database, tenant_id: str) -> list[dict]:
             {
                 "sdk": sdk,
                 "turns": len(rows),
-                "input_tokens": sum(r.get("input_tokens", 0) for r in rows),
-                "output_tokens": sum(r.get("output_tokens", 0) for r in rows),
+                "input_tokens": sum(r.get("input_tokens") or 0 for r in rows),
+                "output_tokens": sum(r.get("output_tokens") or 0 for r in rows),
                 "total_tokens": sum(total_tokens(r) for r in rows),
                 "tool_calls": sum(r.get("tool_calls") or 0 for r in rows),
                 "avg_latency_ms": round(sum(latencies) / len(latencies)) if latencies else None,
@@ -122,8 +125,8 @@ def totals_by_provider(db: Database, tenant_id: str) -> list[dict]:
         {
             "provider": provider,
             "turns": len(rows),
-            "input_tokens": sum(r.get("input_tokens", 0) for r in rows),
-            "output_tokens": sum(r.get("output_tokens", 0) for r in rows),
+            "input_tokens": sum(r.get("input_tokens") or 0 for r in rows),
+            "output_tokens": sum(r.get("output_tokens") or 0 for r in rows),
             "total_tokens": sum(total_tokens(r) for r in rows),
         }
         for (provider,), rows in groups.items()
@@ -139,8 +142,8 @@ def totals_by_model(db: Database, tenant_id: str) -> list[dict]:
             "provider": provider,
             "model": model,
             "turns": len(rows),
-            "input_tokens": sum(r.get("input_tokens", 0) for r in rows),
-            "output_tokens": sum(r.get("output_tokens", 0) for r in rows),
+            "input_tokens": sum(r.get("input_tokens") or 0 for r in rows),
+            "output_tokens": sum(r.get("output_tokens") or 0 for r in rows),
             "total_tokens": sum(total_tokens(r) for r in rows),
         }
         for (provider, model), rows in groups.items()
@@ -150,19 +153,11 @@ def totals_by_model(db: Database, tenant_id: str) -> list[dict]:
 
 
 def _priced_calls(view: ReadView, tenant_id: str) -> list[tuple[tuple, dict, float | None]]:
-    """Every llm_calls row with its resolved USD cost — the old ``v_cost`` grain."""
-    out = []
-    for key, row in view.prefix(LLM_CALLS, tenant_id):
-        price = resolve_price(row.get("provider"), row.get("model"), row["created_at"])
-        cost = call_cost_usd(
-            price,
-            row.get("input_tokens", 0),
-            row.get("output_tokens", 0),
-            row.get("cached_tokens"),
-            row.get("cache_write_tokens"),
-        )
-        out.append((key, row, cost))
-    return out
+    """Every llm_calls row with its resolved USD cost — the old ``v_cost`` grain.
+
+    Prices through :func:`~.pricing.call_row_cost_usd` rather than unpacking the row here, so this
+    report and the analytics facts cannot answer differently for the same row."""
+    return [(key, row, call_row_cost_usd(row)) for key, row in view.prefix(LLM_CALLS, tenant_id)]
 
 
 def _sum_costs(costs: list[float | None]) -> float | None:
@@ -192,8 +187,8 @@ def cost_by_model(db: Database, tenant_id: str) -> list[dict]:
             "provider": provider,
             "model": model,
             "calls": len(entries),
-            "input_tokens": sum(r.get("input_tokens", 0) for r, _ in entries),
-            "output_tokens": sum(r.get("output_tokens", 0) for r, _ in entries),
+            "input_tokens": sum(r.get("input_tokens") or 0 for r, _ in entries),
+            "output_tokens": sum(r.get("output_tokens") or 0 for r, _ in entries),
             "cached_tokens": sum(r.get("cached_tokens") or 0 for r, _ in entries),
             "cost_usd": _sum_costs([c for _, c in entries]),
         }
@@ -229,8 +224,8 @@ def cost_by_actor(db: Database, tenant_id: str) -> list[dict]:
         {
             "actor_user_id": actor,
             "calls": len(entries),
-            "input_tokens": sum(r.get("input_tokens", 0) for r, _ in entries),
-            "output_tokens": sum(r.get("output_tokens", 0) for r, _ in entries),
+            "input_tokens": sum(r.get("input_tokens") or 0 for r, _ in entries),
+            "output_tokens": sum(r.get("output_tokens") or 0 for r, _ in entries),
             "cached_tokens": sum(r.get("cached_tokens") or 0 for r, _ in entries),
             "cost_usd": _sum_costs([c for _, c in entries]),
         }

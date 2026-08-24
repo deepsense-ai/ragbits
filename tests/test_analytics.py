@@ -388,8 +388,12 @@ def test_chunk_boundaries_do_not_change_the_scan(db, tenant, monkeypatch) -> Non
 
 
 def test_the_scan_prices_calls_and_leaves_the_unpriceable_visible(db, tenant) -> None:
-    """Cross-checks the money against core's own rollup over the same rows. Two independent
-    implementations agreeing is the strongest evidence either is right."""
+    """Cross-checks the money against core's own rollup over the same rows.
+
+    The per-call pricing rule is now shared (``pricing.call_row_cost_usd``), so what this proves is
+    that the two *rollups* — this scan's per-turn fold and the report's group-by-model — arrive at
+    the same total from the same rows. The rule itself, and the two readers' agreement on rows the
+    seeder never writes, are pinned in ``test_cost_is_one_rule.py``."""
     from rb2.history.aggregate import cost_by_model
 
     seed(db, tenant_id=tenant, conversations=40, days=7, now=NOW)

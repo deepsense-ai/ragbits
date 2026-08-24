@@ -20,6 +20,11 @@ class ModelPrice:
 
     ``None`` cache rates mean "bill at the plain input rate", exactly like the old view's
     ``COALESCE(..., input_usd_per_mtok)``.
+
+    ``effective_from`` must be timezone-aware. Stored call instants are UTC-aware (``now_utc``),
+    and :func:`resolve_price` compares the two directly, so one naive price row does not mis-price
+    its own model — it raises on *every* call of *every* model the comparison reaches. Rejecting it
+    here keeps that failure at the registration the consumer can fix, not in a report days later.
     """
 
     provider: str
@@ -29,6 +34,14 @@ class ModelPrice:
     output_usd_per_mtok: float
     cached_input_usd_per_mtok: float | None = None  # cache-read rate; None => bill as input
     cache_write_usd_per_mtok: float | None = None  # cache-creation rate; None => bill as input
+
+    def __post_init__(self) -> None:
+        if self.effective_from.tzinfo is None:
+            raise ValueError(
+                f"effective_from must be timezone-aware: {self.provider}/{self.model} "
+                f"at {self.effective_from!r}. A naive instant has no defined UTC boundary, so the "
+                f"date a price takes effect would depend on the reader's clock."
+            )
 
 
 _SEED_EFFECTIVE = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -64,7 +77,12 @@ def register_pricing(rows: list[ModelPrice]) -> None:
 
 def resolve_price(provider: str | None, model: str | None, at: datetime) -> ModelPrice | None:
     """The price version applicable to a call made at ``at`` — the newest row with
-    ``effective_from <= at`` — or ``None`` when the model has no pricing (cost unknown)."""
+    ``effective_from <= at`` — or ``None`` when the model has no pricing (cost unknown).
+
+    ``at`` must be timezone-aware, like every registered ``effective_from``; a naive one raises
+    rather than being read under an assumed zone. Callers reading a *stored row* should go through
+    :func:`call_row_cost_usd`, which turns an instant it cannot use into an unpriced call.
+    """
     best: ModelPrice | None = None
     for row in MODEL_PRICING:
         if row.provider != provider or row.model != model or row.effective_from > at:
@@ -93,3 +111,33 @@ def call_cost_usd(
         + (cache_write_tokens or 0)
         * (price.cache_write_usd_per_mtok if price.cache_write_usd_per_mtok is not None else price.input_usd_per_mtok)
     ) / 1e6
+
+
+def call_row_cost_usd(row: dict) -> float | None:
+    """One stored ``llm_calls`` row's USD cost — the single rule for reading a call into a price.
+
+    Public and shared because these rows have two readers — the ``ragbits history`` report
+    (:mod:`rb2.history.aggregate`) and the analytics turn facts (``rb2.analytics.turns``) — and
+    @nb/adr/0027 gives cost one implementation. Each used to unpack the row itself, and the two
+    unpackings agreed only on well-formed rows: an undatable call read as unpriced on one side and
+    raised on the other, so the same database answered two different things.
+
+    A call that cannot be dated is *unpriced* (``None``), not free: prices are versioned by
+    ``effective_from``, so with no instant there is no version to apply — the same "visible rather
+    than silently zero" rule as an unknown model. *Cannot be dated* covers a naive datetime too — it
+    is an instant only under an assumed zone, and guessing that zone would move the call across a
+    price boundary. A row read back from the database is never naive (the value codec refuses one),
+    so that arm is for rows built by a caller, a fixture, or an import. A stored ``None`` token count
+    means the provider reported nothing on that axis, which bills as 0 rather than refusing to price
+    the call.
+    """
+    at = row.get("created_at")
+    if not isinstance(at, datetime) or at.tzinfo is None:
+        return None
+    return call_cost_usd(
+        resolve_price(row.get("provider"), row.get("model"), at),
+        row.get("input_tokens") or 0,
+        row.get("output_tokens") or 0,
+        row.get("cached_tokens"),
+        row.get("cache_write_tokens"),
+    )

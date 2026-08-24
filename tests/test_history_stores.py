@@ -13,7 +13,7 @@ from rb2.history.aggregate import conversation_stats, cost_by_model, overview, t
 from rb2.history.blobs import RedbBlobStore, make_ref
 from rb2.history.stores import ClaudeAgentStore, OpenAIAgentsStore, PydanticAIStore
 from rb2.history.stores.base import list_conversations
-from rb2.history.tables import BLOBS, CONVERSATIONS, MESSAGES, TURNS
+from rb2.history.tables import BLOBS, CONVERSATIONS, LLM_CALLS, MESSAGES, TURNS
 
 
 def _turn_rows(db_conn, tenant: str, conversation_id: str | None = None) -> list[tuple[tuple, dict]]:
@@ -428,3 +428,25 @@ def test_report_shows_cost_per_writer_only_when_something_is_attributed(db_conn,
     assert "Cost by writer" in out
     assert "google_bob" in out
     assert "(unattributed)" in out  # the runner turn is a named bucket, not a bare "-"
+
+
+def test_a_null_token_count_from_an_sdk_lands_as_zero_not_as_null(db_conn, tenant):
+    """The stored row is what every rollup reads, so the NULL is normalised at the door.
+
+    An SDK that reports ``{"input_tokens": None}`` used to write that None straight through — a row
+    the token and cost rollups then had to defend against on every read. They still do (see
+    ``test_cost_is_one_rule.py``), but the row itself now matches what ``append_usage``/
+    ``append_llm_calls`` document: normalised counts.
+    """
+    store = PydanticAIStore(db_conn)
+    store.ensure_conversation(tenant, "c1")
+    store.append_usage(tenant, "c1", 0, "openai", "m", {"input_tokens": None, "output_tokens": None})
+    store.append_llm_calls(tenant, "c1", 0, [{"provider": "openai", "model": "m", "input_tokens": None}])
+
+    turn = _turn_rows(db_conn, tenant, "c1")[0][1]
+    assert (turn["input_tokens"], turn["output_tokens"]) == (0, 0)
+    with db_conn.read() as view:
+        call = view.prefix(LLM_CALLS, tenant, "c1")[0][1]
+    assert (call["input_tokens"], call["output_tokens"]) == (0, 0)
+    # The unmodified report of what the SDK said is still there, in `raw`.
+    assert turn["raw"]["input_tokens"] is None

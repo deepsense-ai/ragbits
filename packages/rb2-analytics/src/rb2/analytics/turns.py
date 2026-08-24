@@ -7,7 +7,7 @@ from dataclasses import asdict, dataclass
 from datetime import datetime
 
 from rb2.history.aggregate import total_tokens
-from rb2.history.pricing import call_cost_usd, resolve_price
+from rb2.history.pricing import call_row_cost_usd
 
 USER_MESSAGE_EVENT = "ragbits.user_message"
 SUBAGENTS_ACTIVITY = "SUBAGENTS"
@@ -72,19 +72,6 @@ def _one(values: set[str]) -> str | None:
     return next(iter(values)) if len(values) == 1 else None
 
 
-def _cost(row: dict) -> float | None:
-    created_at = row.get("created_at")
-    if not isinstance(created_at, datetime):
-        return None
-    return call_cost_usd(
-        resolve_price(row.get("provider"), row.get("model"), created_at),
-        row.get("input_tokens") or 0,
-        row.get("output_tokens") or 0,
-        row.get("cached_tokens"),
-        row.get("cache_write_tokens"),
-    )
-
-
 def turn_facts(
     *,
     tenant_id: str,
@@ -122,7 +109,7 @@ def turn_facts(
             continue
 
         latencies = [row["latency_ms"] for row in raw_turns if isinstance(row.get("latency_ms"), int)]
-        costs = [_cost(row) for row in raw_calls]
+        costs = [call_row_cost_usd(row) for row in raw_calls]
         providers = {value for row in [*raw_turns, *raw_calls] if isinstance((value := row.get("provider")), str)}
         models = {value for row in [*raw_turns, *raw_calls] if isinstance((value := row.get("model")), str)}
         statuses = {value for row in raw_turns if isinstance((value := row.get("status")), str)}
