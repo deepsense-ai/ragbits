@@ -76,6 +76,8 @@ def build_adapter(registration):  # -> an AgentAdapter
     ...
 ```
 
-`rb2.serve.registration.adapter_module()` resolves the id through the entry-point group. (A
-legacy fallback still imports `rb2.adapters.<framework>` as a namespace package; it predates
-the entry-point contract and is scheduled for removal.)
+`rb2.serve.registration.adapter_module()` resolves the id through the entry-point group, and
+that group is the only route — there is no import path to fall back on, so a framework id that
+nothing declares fails at startup naming the ids that *are* installed (`installed_frameworks()`
+returns the same list). Reading the entry-point table imports no adapter, which is what keeps a
+server's import graph free of SDKs it does not serve.

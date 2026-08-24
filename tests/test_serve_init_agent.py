@@ -21,7 +21,12 @@ from agents.stream_events import RawResponsesStreamEvent
 from pydantic_ai import Agent
 from pydantic_ai.models.test import TestModel
 from rb2.serve.agents.base import TurnContext
-from rb2.serve.registration import build_registered_adapters, clear_registry
+from rb2.serve.registration import (
+    adapter_module,
+    build_registered_adapters,
+    clear_registry,
+    installed_frameworks,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -262,3 +267,43 @@ def test_default_agent_is_first_registration_when_env_unset(monkeypatch):
         yield  # pragma: no cover
 
     assert default_agent() == "solo"
+
+
+# --- resolving a framework id to its adapter distribution -----------------------------------------
+
+
+def test_every_in_tree_adapter_resolves_through_its_entry_point():
+    """The entry-point group is the whole contract now — there is no import path to fall back on."""
+    assert set(installed_frameworks()) >= {
+        "claude_agent",
+        "openai_agents",
+        "pydantic_ai",
+        "ragbits",
+        "ragbits_chat",
+    }
+    for framework in installed_frameworks():
+        assert callable(adapter_module(framework).build_adapter), framework
+
+
+def test_an_unknown_framework_names_the_group_and_what_is_installed():
+    """A misspelled id is the common case, so the failure has to show the ids that do exist.
+
+    It used to surface as "No module named 'rb2.adapters'" — the chained cause of the removed
+    namespace-package fallback — which pointed at core rather than at the caller's typo.
+    """
+    with pytest.raises(ImportError) as exc_info:
+        adapter_module("pydantic")
+
+    message = str(exc_info.value)
+    assert "rb2.adapters" in message
+    assert "pydantic_ai" in message, message
+    assert exc_info.value.__cause__ is None, "the failure stands on its own now"
+
+
+def test_an_agent_registered_for_a_missing_framework_is_named_in_the_failure():
+    @rb2.init_agent(name="orphan", framework="nope")
+    async def orphan(user_input, agui_history, agent_history, user_context, settings):
+        yield  # pragma: no cover
+
+    with pytest.raises(ImportError, match="agent 'orphan'"):
+        build_registered_adapters()

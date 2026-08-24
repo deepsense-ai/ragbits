@@ -29,7 +29,6 @@ Core therefore never imports an SDK; it only carries the registry and this contr
 
 from __future__ import annotations
 
-import importlib
 import importlib.metadata
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
@@ -120,23 +119,35 @@ def build_registered_adapters() -> dict[str, AgentAdapter]:
     return build_adapters_for(_registry)
 
 
+def installed_frameworks() -> list[str]:
+    """Every framework id an installed distribution declares — what :func:`adapter_module` can serve.
+
+    Reads distribution *metadata* only and imports no adapter, so it is safe to call from a server
+    that deliberately keeps SDKs out of its import graph — including on the failure path below.
+    """
+    return sorted({ep.name for ep in importlib.metadata.entry_points(group=ADAPTER_GROUP)})
+
+
 def adapter_module(framework: str) -> Any:
     """Resolve a framework id to its adapter module via the ``rb2.adapters`` entry-point group.
 
-    Falls back to importing ``rb2.adapters.<framework>`` so out-of-tree namespace-package
-    adapters written before the entry-point contract keep working (to be removed next milestone).
+    Declaring that entry point is the *only* way to make a framework servable: core carries no
+    framework list and no import path to guess from. There used to be a second way — importing
+    ``rb2.adapters.<framework>`` as a namespace package, from before the entry-point contract —
+    but nothing has ever shipped that shape, and all it did was report "No module named
+    'rb2.adapters'" as the cause of a framework id that was simply misspelled.
+
+    The failure names what *is* installed, because the id is usually a typo rather than a missing
+    distribution, and the caller cannot see the entry-point table from where they registered.
     """
-    matches = importlib.metadata.entry_points(group=ADAPTER_GROUP, name=framework)
-    for ep in matches:
+    for ep in importlib.metadata.entry_points(group=ADAPTER_GROUP, name=framework):
         return ep.load()
-    try:
-        return importlib.import_module(f"rb2.adapters.{framework}")
-    except ImportError as exc:
-        raise ImportError(
-            f"no adapter for framework {framework!r}: install a distribution that declares the "
-            f'[project.entry-points."{ADAPTER_GROUP}"] {framework} entry point '
-            f"(e.g. rb2-adapters-{framework.split('_')[0]})"
-        ) from exc
+    installed = ", ".join(installed_frameworks())
+    raise ImportError(
+        f"no adapter for framework {framework!r}: install a distribution that declares the "
+        f'[project.entry-points."{ADAPTER_GROUP}"] {framework} entry point '
+        f"(e.g. rb2-adapters-{framework.split('_')[0]}); installed: {installed or 'none'}"
+    )
 
 
 def build_adapters_for(registry: dict[str, AgentRegistration]) -> dict[str, AgentAdapter]:

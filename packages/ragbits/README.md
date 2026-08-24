@@ -254,7 +254,7 @@ Data ages in independent classes:
 | class | tables | effect of purging |
 |-------|--------|-------------------|
 | replay | `agui_events` (+ the PoC path's `messages`), clears `conversations.title` | conversation no longer replayable in the sidebar; the title goes too, since it is derived from the user's opening message |
-| memory | memory blob + `claude_sessions` + both pointers | conversation no longer resumable, still viewable |
+| memory | `memory_journal` + the mirrored `claude_sessions` + the session pointer on the conversation row | conversation no longer resumable, still viewable |
 | usage  | `turns`, `llm_calls` | **exempt from retention** (decided 2026-07-06): billing/audit data is kept; the `conversations` row also always stays, so the conversation-stats rollup keeps working over purged conversations |
 
 Apply a policy with the CLI — schedule it yourself (cron / k8s CronJob); the framework never runs
