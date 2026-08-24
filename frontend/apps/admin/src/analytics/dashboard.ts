@@ -3,8 +3,9 @@
  *
  * A page of the operator console (`AnalyticsPage.tsx` renders its markup and mounts this module), not
  * a standalone app. It is an operator surface — you open it beside the console's project list, not
- * from inside a conversation — and it reads its data through the launcher's existing reverse proxy,
- * so it needs no new launcher API of its own.
+ * from inside a conversation — and both halves of what it shows come from the launcher: the numbers
+ * through its own analytics route (`launcherAnalytics.ts`), and saved layouts, which are console
+ * state keyed to the operator and so could be held nowhere else (@nb/adr/0039).
  *
  * **The unit is a project, not an agent**, and the distinction matters because this repo overloads the
  * word. A launcher entry is one directory, one port, one process, one database file — a *project*. A
@@ -50,11 +51,18 @@ import { analyticsPath } from '../launcherAnalytics'
 import {
     assertCurrentAnalyticsPayload,
     LoadCoordinator,
+    layoutBadge,
+    parseLayoutValue,
     parseSavedLayout,
+    resettable,
+    resolveLayout,
+    type HeldLayouts,
+    type LayoutBadge,
     type ParsedSavedLayout,
     type SavedDashboardLayout,
     type SavedPanelLayout,
     type SavedTableName,
+    type StoredLayouts,
     type LoadAttempt,
 } from './dashboardState'
 
@@ -230,17 +238,87 @@ const EMPTY_SCHEMAS: Record<TableName, Record<string, PerspectiveType>> = {
 let toolbar: {
     project: HTMLSelectElement
     reload: HTMLButtonElement
-    addTable: HTMLSelectElement
-    add: HTMLButtonElement
-    save: HTMLButtonElement
-    reset: HTMLButtonElement
+    /** Whatever can add a panel, each carrying its fact table in `data-panel-table`. */
+    addPanel: HTMLButtonElement[]
+    /** The `<details>` dropdowns — the layout menu today, queried as a set so a second one would
+        inherit the same open/close behaviour. */
+    menus: HTMLDetailsElement[]
+    savePersonal: HTMLButtonElement
+    saveMain: HTMLButtonElement
+    resetPersonal: HTMLButtonElement
+    resetMain: HTMLButtonElement
+    layoutStatus: HTMLSpanElement
     status: HTMLSpanElement
 }
 let grid: HTMLDivElement
+/** Detaches this module's `document` listeners — see the note in the teardown. */
+let detachDocument: (() => void) | null = null
 
 function setStatus(text: string, warn = false): void {
     toolbar.status.textContent = text
     toolbar.status.classList.toggle('warn', warn)
+}
+
+/** Which layout the panels on screen came from — a standing fact, unlike the per-load summary. */
+function setLayoutStatus(text: string): void {
+    toolbar.layoutStatus.textContent = text
+}
+
+const BADGE_LABELS: Record<LayoutBadge, string> = {
+    personal: 'your layout',
+    browser: 'this browser',
+    main: 'project layout',
+    shipped: 'shipped layout',
+    unavailable: 'layouts unavailable',
+    unreadable: 'saved layout unreadable',
+}
+
+/**
+ * Everything that acts on the dashboard, off in one call.
+ *
+ * Used from the mount and from the top of every load, because a load is exactly when these are
+ * dangerous: `clear()` empties the grid while `live.project` still names the project that was on
+ * screen, so a save armed across that window would write an empty layout over that project's
+ * stored one. Only ever off — `syncLayoutControls` is what decides which come back.
+ */
+function disableLayoutActions(): void {
+    for (const button of toolbar.addPanel) button.disabled = true
+    toolbar.savePersonal.disabled = true
+    toolbar.saveMain.disabled = true
+    toolbar.resetPersonal.disabled = true
+    toolbar.resetMain.disabled = true
+}
+
+/**
+ * What the toolbar can do, given what has loaded and what is stored. The single source of truth for
+ * these five controls once a load has landed.
+ *
+ * Nothing acts on a dashboard that is not on screen: until `live.ready`, there is no payload to
+ * build a panel from and no layout worth saving, so the controls say so by being unavailable rather
+ * than by silently doing nothing when clicked.
+ *
+ * The two reset controls then say what exists to *forget*, not whether the grid has been touched:
+ * "reset" deletes a stored layout, so enabling it when nothing is stored offers an action that
+ * cannot do anything, and discarding an unsaved rearrangement is what reload does. `resettable`
+ * decides which of them have anything to act on.
+ */
+function syncLayoutControls(project: string | null): void {
+    const ready = live.ready && project !== null
+    for (const button of toolbar.addPanel) button.disabled = !ready
+    toolbar.savePersonal.disabled = !ready
+    toolbar.saveMain.disabled = !ready
+    const forgettable = resettable(live.held, project !== null && storage.get(layoutKey(project)) !== null)
+    toolbar.resetPersonal.disabled = !ready || !forgettable.personal
+    toolbar.resetMain.disabled = !ready || !forgettable.main
+}
+
+/** Collapse the dropdown a control lives in, so acting on a menu item also dismisses the menu. */
+function closeMenu(control: HTMLElement): void {
+    control.closest('details')?.removeAttribute('open')
+}
+
+function closeMenus(): void {
+    for (const menu of toolbar.menus) menu.removeAttribute('open')
 }
 
 /**
@@ -250,10 +328,10 @@ function setStatus(text: string, warn = false): void {
  * expressions — round-trips through `save()` / `restore()`, so remembering a layout is a matter of
  * storing what `save()` returns and handing it back next time.
  *
- * **In `localStorage`, deliberately.** This is one person's preferred view of a dev dashboard, not a
- * team artifact: keeping it in the browser needs no table, no write path in the extension, and no
- * answer to "whose default wins" — a shared default is a different feature with a real access-control
- * question behind it.
+ * **This key is now the legacy path.** Layouts live on the launcher, per operator and per project,
+ * with one shared fallback (@nb/adr/0039) — the browser copy is what an operator saved before there
+ * was anywhere else to put one, so resolution still honours it, and saving a personal layout
+ * deletes it.
  *
  * **Keyed per project.** The annotation dimensions are whatever a project's developer declared, so a
  * layout saved against one project may name columns another does not have. Keying by project keeps them
@@ -298,6 +376,56 @@ function savedLayout(project: string): ParsedSavedLayout | null {
         storage.remove(layoutKey(project))
     }
     return parsed
+}
+
+/**
+ * The launcher's saved layouts for one project: this operator's, and the project's shared one.
+ *
+ * Kept by the launcher rather than the project (see `crates/ragbits/src/analytics_layout.rs`): the
+ * console is the launcher's surface, and the operator's identity is only known there.
+ */
+const layoutsUrl = (project: string) => `/ragbits/api/analytics/layouts/${encodeURIComponent(project)}`
+
+async function fetchStoredLayouts(
+    project: string,
+    signal?: AbortSignal
+): Promise<{ layouts: StoredLayouts; held: HeldLayouts }> {
+    const response = await fetch(layoutsUrl(project), { signal })
+    if (!response.ok) {
+        throw new Error(`the launcher did not return saved layouts (HTTP ${response.status})`)
+    }
+    const body = (await response.json()) as { personal?: unknown; main?: unknown }
+    // Validated, not trusted: the file behind this is editable, and one bad half should not cost the
+    // other. An unreadable layout reads as absent, which falls through to the next candidate — but
+    // `held` still records that the launcher has something there, so it stays deletable.
+    return {
+        layouts: {
+            personal: parseLayoutValue(body.personal ?? null),
+            main: parseLayoutValue(body.main ?? null),
+        },
+        held: {
+            personal: (body.personal ?? null) !== null,
+            main: (body.main ?? null) !== null,
+        },
+    }
+}
+
+async function writeStoredLayout(
+    project: string,
+    scope: 'personal' | 'main',
+    layout: SavedDashboardLayout
+): Promise<void> {
+    const response = await fetch(`${layoutsUrl(project)}/${scope}`, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(layout),
+    })
+    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+}
+
+async function deleteStoredLayout(project: string, scope: 'personal' | 'main'): Promise<void> {
+    const response = await fetch(`${layoutsUrl(project)}/${scope}`, { method: 'DELETE' })
+    if (!response.ok) throw new Error(`HTTP ${response.status}`)
 }
 
 /**
@@ -574,6 +702,10 @@ const live: {
     grid: GridStack | null
     ready: boolean
     project: string | null
+    /** The usable layouts the launcher holds, as of the last load — what resolution picks from. */
+    layouts: StoredLayouts
+    /** Which scopes the launcher has an entry under, parseable or not — what `reset` acts on. */
+    held: HeldLayouts
 } = {
     tables: [],
     tableSet: null,
@@ -583,6 +715,8 @@ const live: {
     grid: null,
     ready: false,
     project: null,
+    layouts: { personal: null, main: null },
+    held: { personal: false, main: false },
 }
 
 /**
@@ -618,7 +752,6 @@ function removeLivePanel(panel: LivePanel): void {
     live.grid?.removeWidget(panel.item)
     live.viewers = live.viewers.filter((viewer) => viewer !== panel.viewer)
     live.panels = live.panels.filter((candidate) => candidate !== panel)
-    toolbar.reset.disabled = false
 }
 
 function createLivePanel(
@@ -700,7 +833,6 @@ function createLivePanel(
                 title.textContent = next
                 rename.setAttribute('aria-label', `rename ${next}`)
                 remove.setAttribute('aria-label', `remove ${next}`)
-                toolbar.reset.disabled = false
             }
             input.replaceWith(title)
         }
@@ -745,6 +877,14 @@ async function hydrateLivePanel(panel: LivePanel, tables: TableSet, attempt?: Lo
     })
 }
 
+/**
+ * A new panel lands at the top of the dashboard, not after the last one.
+ *
+ * Appending put it below nine screenfuls of shipped panels — off-screen, so the click looked like
+ * it had done nothing. `x`/`y` of 0 pushes the existing rows down instead (GridStack's own collision
+ * handling does the shifting), and the panel is scrolled into view for the same reason. It also goes
+ * to the front of `live.panels`, so the order a `save` records is the order on screen.
+ */
 function addCustomPanel(table: TableName): void {
     if (live.payload === null || live.tableSet === null || live.grid === null) return
     const number = live.panels.filter((panel) => panel.table === table && panel.id.startsWith('custom-')).length + 1
@@ -755,13 +895,16 @@ function addCustomPanel(table: TableName): void {
             title: `${table} panel ${number}`,
             table,
             config,
+            x: 0,
+            y: 0,
         },
         live.payload,
         config,
         config
     )
+    live.panels = [panel, ...live.panels.filter((candidate) => candidate !== panel)]
+    panel.item.scrollIntoView({ behavior: 'smooth', block: 'start' })
     void hydrateLivePanel(panel, live.tableSet)
-    toolbar.reset.disabled = false
 }
 
 async function load(source: Source): Promise<void> {
@@ -776,6 +919,10 @@ async function load(source: Source): Promise<void> {
 
 async function loadCurrent(source: Source, attempt: LoadAttempt): Promise<void> {
     setStatus('loading…')
+    // The dashboard these act on is about to be torn down and rebuilt; `syncLayoutControls` turns
+    // back on whatever is warranted at the end, once there is a payload, a grid and a project.
+    disableLayoutActions()
+    setLayoutStatus('loading layout…')
     const response = await fetch(analyticsPath(source.name, 'facts'), { signal: attempt.signal })
     if (!response.ok) {
         throw new Error((await response.text()).trim() || `HTTP ${response.status}`)
@@ -830,12 +977,25 @@ async function loadCurrent(source: Source, attempt: LoadAttempt): Promise<void> 
         },
         grid
     )
-    live.grid!.on('change', () => {
-        if (live.ready) toolbar.reset.disabled = false
-    })
     live.grid!.on('resizestop', () => window.dispatchEvent(new Event('resize')))
 
-    const saved = savedLayout(source.name)
+    // Reading the store is best-effort: refusing to draw the dashboard because a *preference* could
+    // not be fetched would be the worse failure. But it is not silent either — the badge says the
+    // layouts are unavailable, because otherwise a reachable store holding a personal layout and an
+    // unreachable one both look like "shipped layout".
+    let storeReadable = true
+    try {
+        const stored = await fetchStoredLayouts(source.name, attempt.signal)
+        live.layouts = stored.layouts
+        live.held = stored.held
+    } catch {
+        if (!loads.isCurrent(attempt)) return
+        live.layouts = { personal: null, main: null }
+        live.held = { personal: false, main: false }
+        storeReadable = false
+    }
+    if (!loads.isCurrent(attempt)) return
+    const { layout: saved, source: layoutSource } = resolveLayout(live.layouts, savedLayout(source.name))
     live.project = source.name
     const defaults = panels(payload)
     const defaultsById = new Map(defaults.map((panel) => [panel.id, panel]))
@@ -867,17 +1027,20 @@ async function loadCurrent(source: Source, attempt: LoadAttempt): Promise<void> 
         `${stats.annotated_conversations} annotated · ` +
         `${stats.annotation_facts} labels` +
         (stats.inexact_time_facts > 0 ? ` · ${stats.inexact_time_facts} undated` : '')
-    // A capped scan that stays quiet reads as the whole population. And a saved layout says so, so
-    // nobody wonders why the panels differ from the ones the docs describe.
-    const layoutNote = saved ? ' · saved layout' : ''
+    // A capped scan that stays quiet reads as the whole population.
     setStatus(
         stats.truncated
-            ? `${summary}${layoutNote} — TRUNCATED: ${stats.stop_reason ?? `row limit ${payload.scope.limit}`}`
-            : `${summary}${layoutNote}`,
+            ? `${summary} — TRUNCATED: ${stats.stop_reason ?? `row limit ${payload.scope.limit}`}`
+            : summary,
         stats.truncated
     )
+    // Which layout is on screen is its own standing fact, not a clause on the scan summary: it
+    // answers "why do my panels differ from the shipped ones", and it must survive the next load
+    // rewriting the summary. `layoutBadge` is what decides between the four sources and the two
+    // ways there can be no usable layout at all.
+    setLayoutStatus(BADGE_LABELS[layoutBadge(layoutSource, live.layouts, live.held, storeReadable)])
     live.ready = true
-    toolbar.reset.disabled = saved === null
+    syncLayoutControls(source.name)
 }
 
 /**
@@ -924,54 +1087,170 @@ async function main(): Promise<void> {
     }
     toolbar.project.addEventListener('change', reload)
     toolbar.reload.addEventListener('click', reload)
-    toolbar.add.addEventListener('click', () => addCustomPanel(toolbar.addTable.value as TableName))
+    for (const button of toolbar.addPanel) {
+        button.addEventListener('click', () => {
+            closeMenu(button)
+            addCustomPanel(button.dataset.panelTable as TableName)
+        })
+    }
 
-    toolbar.save.addEventListener('click', () => {
+    // Two jobs on one event. `toggle` fires on a programmatic `removeAttribute('open')` as well as
+    // a user click, so mirroring the state into `aria-expanded` here covers every path that closes
+    // a menu without each of them having to remember. And a `<details>` does not know about its
+    // siblings, so two of them can sit open at once with the second one's popover on top of the
+    // first — there is one menu today; closing the others on open is what keeps that from becoming
+    // a bug the moment a second one is added.
+    for (const menu of toolbar.menus) {
+        menu.addEventListener('toggle', () => {
+            menu.querySelector('summary')?.setAttribute('aria-expanded', String(menu.open))
+            if (!menu.open) return
+            for (const other of toolbar.menus) {
+                if (other !== menu) other.removeAttribute('open')
+            }
+        })
+    }
+    // Clicking anywhere else dismisses the open menu — the behaviour every other dropdown on the
+    // page has, and without it the popover stays over the panels until clicked again.
+    const onDocumentClick = (event: MouseEvent) => {
+        if (!(event.target instanceof Node)) return
+        if (toolbar.menus.some((menu) => menu.contains(event.target as Node))) return
+        closeMenus()
+    }
+    // Escape is the other half of that: a disclosure opened by keyboard has to be closable by one,
+    // and focus goes back to the trigger rather than being dropped on a popover that just left.
+    const onDocumentKeyDown = (event: KeyboardEvent) => {
+        if (event.key !== 'Escape') return
+        const open = toolbar.menus.find((menu) => menu.open)
+        if (open === undefined) return
+        closeMenus()
+        open.querySelector('summary')?.focus()
+    }
+    document.addEventListener('click', onDocumentClick)
+    document.addEventListener('keydown', onDocumentKeyDown)
+    detachDocument = () => {
+        document.removeEventListener('click', onDocumentClick)
+        document.removeEventListener('keydown', onDocumentKeyDown)
+    }
+
+    /**
+     * The layout on screen, as the launcher stores it.
+     *
+     * `viewer.save()` returns a viewer's whole config — plugin, group-by, split-by, filters, sort,
+     * aggregates, expressions — while GridStack supplies position and size. Read in `live.panels`
+     * order, which `addCustomPanel` keeps matching what the operator sees.
+     */
+    const currentLayout = async (): Promise<SavedDashboardLayout> => {
+        const widgets = (live.grid?.save(false) ?? []) as GridStackWidget[]
+        const geometry = new Map(widgets.map((widget) => [String(widget.id), widget]))
+        const savedPanels: SavedPanelLayout[] = []
+        for (const panel of live.panels) {
+            let config = panel.config
+            try {
+                config = (await panel.viewer.save()) as Record<string, unknown>
+            } catch {
+                // Keep the last known-good config; losing the whole panel would be worse.
+            }
+            panel.config = config
+            const widget = geometry.get(panel.id)
+            savedPanels.push({
+                id: panel.id,
+                title: panel.title,
+                table: panel.table,
+                config,
+                x: widget?.x,
+                y: widget?.y,
+                w: widget?.w,
+                h: widget?.h,
+            })
+        }
+        return { version: 2, panels: savedPanels }
+    }
+
+    const save = (scope: 'personal' | 'main') => {
         void (async () => {
             const project = live.project
-            if (project === null) return
-            // `save()` returns the viewer's whole config — plugin, group-by, split-by, filters, sort,
-            // aggregates, expressions — while GridStack supplies position and size.
-            const widgets = (live.grid?.save(false) ?? []) as GridStackWidget[]
-            const geometry = new Map(widgets.map((widget) => [String(widget.id), widget]))
-            const savedPanels: SavedPanelLayout[] = []
-            for (const panel of live.panels) {
-                let config = panel.config
-                try {
-                    config = (await panel.viewer.save()) as Record<string, unknown>
-                } catch {
-                    // Keep the last known-good config; losing the whole panel would be worse.
-                }
-                panel.config = config
-                const widget = geometry.get(panel.id)
-                savedPanels.push({
-                    id: panel.id,
-                    title: panel.title,
-                    table: panel.table,
-                    config,
-                    x: widget?.x,
-                    y: widget?.y,
-                    w: widget?.w,
-                    h: widget?.h,
-                })
+            // `live.ready` is the real guard, and the reason the buttons are disabled without it:
+            // between `clear()` and the next load landing, `live.project` still names the project
+            // that *was* on screen while the grid is empty, so saving would store no panels at all
+            // over that project's layout.
+            if (project === null || !live.ready) return
+            const layout = await currentLayout()
+            try {
+                await writeStoredLayout(project, scope, layout)
+            } catch (cause: unknown) {
+                setStatus(
+                    `could not save the layout — ${cause instanceof Error ? cause.message : String(cause)}`,
+                    true
+                )
+                return
             }
-            const layout: SavedDashboardLayout = { version: 2, panels: savedPanels }
-            const stored = storage.set(layoutKey(project), JSON.stringify(layout))
-            setStatus(
-                stored
-                    ? `saved this layout as the default for ${project} (this browser)`
-                    : 'could not save — browser storage is unavailable',
-                !stored
-            )
-            toolbar.reset.disabled = !stored
+            // The picker may have moved while that was in flight. The write landed on the right
+            // project, but none of what follows describes the one now on screen.
+            if (live.project !== project) return
+            live.layouts = { ...live.layouts, [scope]: layout }
+            live.held = { ...live.held, [scope]: true }
+            if (scope === 'personal') {
+                // The browser copy has been superseded by a real personal layout, so it stops being
+                // a candidate: leaving it would make "reset personal" fall back to a stale
+                // arrangement instead of revealing the project layout.
+                storage.remove(layoutKey(project))
+                setStatus(`saved this layout as yours for ${project}`)
+                setLayoutStatus(BADGE_LABELS.personal)
+            } else {
+                setStatus(
+                    `saved this layout as the ${project} project layout — it is what operators` +
+                        ' without one of their own now see'
+                )
+                // A personal layout still outranks it, so the badge only changes when there is none.
+                if (live.layouts.personal === null) setLayoutStatus(BADGE_LABELS.main)
+            }
+            syncLayoutControls(project)
         })()
-    })
+    }
 
-    toolbar.reset.addEventListener('click', () => {
-        const project = live.project
-        if (project === null) return
-        storage.remove(layoutKey(project))
-        reload()
+    const reset = (scope: 'personal' | 'main') => {
+        void (async () => {
+            const project = live.project
+            if (project === null || !live.ready) return
+            // Only ask the launcher to forget what it is actually holding. When the browser copy is
+            // all that is left — including when the store could not be read at all, so `held` is
+            // false for both scopes — "reset mine" is a purely local operation, and a request that
+            // had nothing to delete should not be what blocks it.
+            if (live.held[scope]) {
+                try {
+                    await deleteStoredLayout(project, scope)
+                } catch (cause: unknown) {
+                    setStatus(
+                        `could not reset the layout — ${cause instanceof Error ? cause.message : String(cause)}`,
+                        true
+                    )
+                    return
+                }
+                if (live.project !== project) return
+            }
+            live.layouts = { ...live.layouts, [scope]: null }
+            live.held = { ...live.held, [scope]: false }
+            // Resetting yours also drops this browser's copy — see `syncLayoutControls`.
+            if (scope === 'personal') storage.remove(layoutKey(project))
+            reload()
+        })()
+    }
+
+    toolbar.savePersonal.addEventListener('click', () => {
+        closeMenu(toolbar.savePersonal)
+        save('personal')
+    })
+    toolbar.saveMain.addEventListener('click', () => {
+        closeMenu(toolbar.saveMain)
+        save('main')
+    })
+    toolbar.resetPersonal.addEventListener('click', () => {
+        closeMenu(toolbar.resetPersonal)
+        reset('personal')
+    })
+    toolbar.resetMain.addEventListener('click', () => {
+        closeMenu(toolbar.resetMain)
+        reset('main')
     })
 
     reload()
@@ -987,19 +1266,28 @@ export function mountAnalytics(root: HTMLElement): () => void {
     toolbar = {
         project: root.querySelector<HTMLSelectElement>('#project')!,
         reload: root.querySelector<HTMLButtonElement>('#reload')!,
-        addTable: root.querySelector<HTMLSelectElement>('#add-table')!,
-        add: root.querySelector<HTMLButtonElement>('#add-panel')!,
-        save: root.querySelector<HTMLButtonElement>('#save')!,
-        reset: root.querySelector<HTMLButtonElement>('#reset')!,
+        addPanel: Array.from(root.querySelectorAll<HTMLButtonElement>('[data-panel-table]')),
+        menus: Array.from(root.querySelectorAll<HTMLDetailsElement>('.analytics-menu')),
+        savePersonal: root.querySelector<HTMLButtonElement>('#save-personal')!,
+        saveMain: root.querySelector<HTMLButtonElement>('#save-main')!,
+        resetPersonal: root.querySelector<HTMLButtonElement>('#reset-personal')!,
+        resetMain: root.querySelector<HTMLButtonElement>('#reset-main')!,
+        layoutStatus: root.querySelector<HTMLSpanElement>('#layout-status')!,
         status: root.querySelector<HTMLSpanElement>('#status')!,
     }
     grid = root.querySelector<HTMLDivElement>('#grid')!
+    // No dashboard to add to, save or forget until the first load says otherwise.
+    disableLayoutActions()
     main().catch((cause: unknown) => {
         setStatus(`could not start — ${cause instanceof Error ? cause.message : String(cause)}`, true)
     })
     return () => {
         mountGeneration += 1
         loads.begin()
+        // Every other listener sits on a node React is about to discard; these are on `document`
+        // and would outlive the page, acting on a toolbar that no longer exists.
+        detachDocument?.()
+        detachDocument = null
         clear()
     }
 }

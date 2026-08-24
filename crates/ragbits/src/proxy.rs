@@ -246,6 +246,9 @@ mod tests {
             identity,
             context_store: None,
             aggregate: None,
+            analytics_layouts: std::sync::Arc::new(crate::analytics_layout::Store::new(
+                std::env::temp_dir().join("ragbits-proxy-test-layouts.json"),
+            )),
         }
     }
 

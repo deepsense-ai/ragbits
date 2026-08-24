@@ -28,14 +28,146 @@ main.analyticsPage {
     flex: none;
 }
 
-.analyticsPage #toolbar label {
+.analyticsPage .analytics-field {
     display: flex;
     align-items: center;
-    gap: 0.3rem;
+    gap: 0.4rem;
+    flex: none;
 }
 
+/* The caption is quiet on its own element, not on the label: fading the label would fade the
+   control inside it too. */
+.analyticsPage .analytics-field > span {
+    font-size: 0.75rem;
+    opacity: 0.7;
+}
+
+/* Compact, uniform toolbar controls, so the bar reads as one row of peers rather than a mix of
+   browser-default buttons at different sizes. */
+.analyticsPage .analytics-button {
+    flex: none;
+    padding: 0.3rem 0.6rem;
+    font: inherit;
+    font-size: 0.8rem;
+    font-weight: 500;
+    border: 1px solid #8884;
+    border-radius: 0.4rem;
+    background: #8881;
+    color: inherit;
+    cursor: pointer;
+}
+
+.analyticsPage .analytics-button:hover:not(:disabled) {
+    background: #8882;
+}
+
+.analyticsPage .analytics-button:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
+/* The project picker wears the button's chrome so the bar reads as one set of controls. `appearance:
+   none` is what makes that possible — a platform-drawn select ignores most of it — so the arrow has
+   to be drawn back, as a background chevron with room reserved for it on the right. */
+.analyticsPage .analytics-select {
+    flex: none;
+    max-width: 12rem;
+    padding: 0.3rem 1.55rem 0.3rem 0.6rem;
+    font: inherit;
+    font-size: 0.8rem;
+    font-weight: 500;
+    border: 1px solid #8884;
+    border-radius: 0.4rem;
+    color: inherit;
+    cursor: pointer;
+    appearance: none;
+    background-color: #8881;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%2317211b' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 0.5rem center;
+    background-size: 0.6rem;
+    /* Truncate rather than widen: a long project name must not push the scan summary onto a second row. */
+    text-overflow: ellipsis;
+}
+
+.analyticsPage .analytics-select:hover {
+    background-color: #8882;
+}
+
+/* The popover is positioned against this, so the menu — not the toolbar — is the containing block. */
+.analyticsPage .analytics-menu {
+    position: relative;
+    flex: none;
+}
+
+/* The disclosure triangle would read as a second, competing affordance next to the button chrome. */
+.analyticsPage .analytics-menu summary {
+    list-style: none;
+    display: inline-block;
+}
+
+.analyticsPage .analytics-menu summary::-webkit-details-marker {
+    display: none;
+}
+
+.analyticsPage .analytics-menu-popover {
+    position: absolute;
+    z-index: 20;
+    top: calc(100% + 0.3rem);
+    left: 0;
+    min-width: 11rem;
+    padding: 0.3rem;
+    border: 1px solid #8884;
+    border-radius: 0.5rem;
+    /* Opaque: it overlays the panels, and Perspective's grid shows through anything else. */
+    background: #fff;
+    box-shadow: 0 0.5rem 1.5rem #0002;
+}
+
+.analyticsPage .analytics-menu-popover button {
+    display: block;
+    width: 100%;
+    padding: 0.4rem 0.5rem;
+    border: 0;
+    border-radius: 0.3rem;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-size: 0.8rem;
+    text-align: left;
+    cursor: pointer;
+}
+
+.analyticsPage .analytics-menu-popover button:hover:not(:disabled) {
+    background: #8881;
+}
+
+.analyticsPage .analytics-menu-popover button:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+
+/* Icon-only, so it is sized by its box rather than by the glyph's width. */
+.analyticsPage .analytics-reload {
+    width: 2rem;
+    padding-inline: 0;
+    text-align: center;
+}
+
+.analyticsPage #layout-status {
+    flex: none;
+    padding: 0.15rem 0.5rem;
+    border-radius: 999px;
+    background: #8881;
+    font-size: 0.75rem;
+    opacity: 0.8;
+}
+
+/* Takes the rest of the row: it is the longest string in the bar, and letting it flex is what keeps
+   the scan summary on one line instead of wrapping the controls. */
 .analyticsPage #status {
-    margin-left: auto;
+    flex: 1 1 16rem;
+    min-width: 0;
     opacity: 0.75;
 }
 
@@ -168,19 +300,33 @@ main.analyticsPage {
         padding: 0.65rem;
     }
 
-    .analyticsPage #toolbar label {
+    .analyticsPage #toolbar .analytics-field {
         align-items: flex-start;
         flex-direction: column;
     }
 
     .analyticsPage #toolbar select,
-    .analyticsPage #toolbar button {
+    .analyticsPage #toolbar button,
+    .analyticsPage #toolbar summary {
         min-height: 2.75rem;
+    }
+
+    /* A touch target needs its label centred in the taller box, which a plain block button does not do. */
+    .analyticsPage #toolbar :is(.analytics-button, .analytics-menu-popover button) {
+        display: flex;
+        align-items: center;
+    }
+
+    /* Anchored to the trigger's right edge instead of its left: at this width the popover is wider
+       than the gap between a menu and the right edge of the screen, so opening leftwards is what
+       keeps it on screen. */
+    .analyticsPage .analytics-menu-popover {
+        left: auto;
+        right: 0;
     }
 
     .analyticsPage #status {
         flex-basis: 100%;
-        margin-left: 0;
     }
 }
 

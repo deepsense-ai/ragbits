@@ -873,6 +873,183 @@ pub async fn stop_agent(State(state): State<AppState>, Path(name): Path<String>)
     }
 }
 
+/// Which of a project's two layouts a request addresses. A closed set in the path rather than a
+/// free-form owner key: an operator may only ever write their own layout or the shared one, so the
+/// owner is derived from the authenticated principal and never taken from the caller.
+#[derive(Debug, PartialEq)]
+enum LayoutScope {
+    Personal,
+    Main,
+}
+
+impl LayoutScope {
+    fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "personal" => Some(Self::Personal),
+            "main" => Some(Self::Main),
+            _ => None,
+        }
+    }
+
+    /// The key this scope is stored under for `principal`, or `None` when the principal has no
+    /// personal key of its own — see [`personal_owner`].
+    fn owner<'a>(&self, principal: &'a crate::admin_auth::AdminPrincipal) -> Option<&'a str> {
+        match self {
+            Self::Personal => personal_owner(principal),
+            Self::Main => Some(crate::analytics_layout::MAIN_OWNER),
+        }
+    }
+}
+
+/// The key holding `principal`'s own layouts.
+///
+/// `None` when the subject is the literal [`MAIN_OWNER`](crate::analytics_layout::MAIN_OWNER).
+/// @nb/adr/0039 treats `__main__` as a key no real subject can take — but a subject is whatever the
+/// authenticating edge puts in its identity header (@nb/adr/0029), so the invariant is enforced
+/// here rather than assumed. Without this, an operator the edge names `__main__` would read and
+/// overwrite the project's shared layout as their personal one.
+fn personal_owner(principal: &crate::admin_auth::AdminPrincipal) -> Option<&str> {
+    (principal.subject != crate::analytics_layout::MAIN_OWNER).then_some(&principal.subject)
+}
+
+/// The caller has no personal layout key because the edge handed it the reserved subject. Nothing
+/// the caller can do about it, so the log carries the detail for whoever configured that edge.
+fn reserved_subject() -> Response {
+    tracing::warn!(
+        subject = crate::analytics_layout::MAIN_OWNER,
+        "an authenticated subject collides with the reserved shared-layout owner key; \
+         check the identity header the authenticating edge sends"
+    );
+    (StatusCode::FORBIDDEN, "this identity cannot own a layout\n").into_response()
+}
+
+/// Kept beside [`LayoutScope`] rather than in this file's other `mod tests`, which is `cfg(unix)`
+/// for `project_owner`'s sake. This mapping is the whole of the access control on a layout, so it
+/// is worth pinning on every target.
+#[cfg(test)]
+mod layout_scope_tests {
+    use super::{personal_owner, LayoutScope};
+    use crate::admin_auth::AdminPrincipal;
+    use crate::analytics_layout::MAIN_OWNER;
+
+    fn principal(subject: &str) -> AdminPrincipal {
+        AdminPrincipal {
+            subject: subject.to_owned(),
+            display_name: subject.to_owned(),
+            roles: vec!["admin".into()],
+        }
+    }
+
+    #[test]
+    fn only_the_two_named_scopes_are_addressable() {
+        assert_eq!(LayoutScope::parse("personal"), Some(LayoutScope::Personal));
+        assert_eq!(LayoutScope::parse("main"), Some(LayoutScope::Main));
+        // Notably the owner key itself: the wire carries a scope, never an owner.
+        assert_eq!(LayoutScope::parse(MAIN_OWNER), None);
+        assert_eq!(LayoutScope::parse("ada@example.com"), None);
+        assert_eq!(LayoutScope::parse(""), None);
+    }
+
+    #[test]
+    fn a_personal_layout_is_keyed_to_the_caller_and_nobody_else() {
+        let ada = principal("ada@example.com");
+
+        assert_eq!(LayoutScope::Personal.owner(&ada), Some("ada@example.com"));
+        assert_eq!(LayoutScope::Main.owner(&ada), Some(MAIN_OWNER));
+    }
+
+    #[test]
+    fn a_subject_naming_the_shared_key_gets_no_personal_layout_at_all() {
+        let impostor = principal(MAIN_OWNER);
+
+        // Otherwise this operator's "personal" layout *is* the project's shared one, silently.
+        assert_eq!(personal_owner(&impostor), None);
+        assert_eq!(LayoutScope::Personal.owner(&impostor), None);
+        // Publishing the shared layout stays open to them — it is the key they were handed.
+        assert_eq!(LayoutScope::Main.owner(&impostor), Some(MAIN_OWNER));
+    }
+}
+
+/// Reject a project the launcher does not know, so the layout file cannot be grown by naming
+/// arbitrary strings.
+async fn known_project(state: &AppState, name: &str) -> bool {
+    state.config.read().await.projects.contains_key(name)
+}
+
+/// This operator's layout for one project, plus the shared fallback. The dashboard resolves the
+/// precedence itself — see `dashboardState.ts`.
+pub async fn analytics_layouts(
+    State(state): State<AppState>,
+    Extension(principal): Extension<crate::admin_auth::AdminPrincipal>,
+    Path(project): Path<String>,
+) -> Response {
+    if !known_project(&state, &project).await {
+        return (StatusCode::NOT_FOUND, "no such project\n").into_response();
+    }
+    let Some(owner) = personal_owner(&principal) else {
+        return reserved_subject();
+    };
+    match state.analytics_layouts.get(&project, owner).await {
+        Ok(layouts) => Json(layouts).into_response(),
+        Err(err) => {
+            tracing::warn!(project = %project, "reading analytics layouts failed: {err:#}");
+            (StatusCode::SERVICE_UNAVAILABLE, "could not read saved layouts\n").into_response()
+        }
+    }
+}
+
+pub async fn save_analytics_layout(
+    State(state): State<AppState>,
+    Extension(principal): Extension<crate::admin_auth::AdminPrincipal>,
+    Path((project, scope)): Path<(String, String)>,
+    Json(layout): Json<serde_json::Value>,
+) -> Response {
+    let Some(scope) = LayoutScope::parse(&scope) else {
+        return (StatusCode::NOT_FOUND, "no such layout scope\n").into_response();
+    };
+    if !known_project(&state, &project).await {
+        return (StatusCode::NOT_FOUND, "no such project\n").into_response();
+    }
+    if !layout.is_object() {
+        return (StatusCode::UNPROCESSABLE_ENTITY, "a layout must be an object\n").into_response();
+    }
+    let Some(owner) = scope.owner(&principal) else {
+        return reserved_subject();
+    };
+    match state.analytics_layouts.put(&project, owner, layout).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(err) => {
+            tracing::warn!(project = %project, "saving an analytics layout failed: {err:#}");
+            (StatusCode::SERVICE_UNAVAILABLE, "could not save the layout\n").into_response()
+        }
+    }
+}
+
+pub async fn delete_analytics_layout(
+    State(state): State<AppState>,
+    Extension(principal): Extension<crate::admin_auth::AdminPrincipal>,
+    Path((project, scope)): Path<(String, String)>,
+) -> Response {
+    let Some(scope) = LayoutScope::parse(&scope) else {
+        return (StatusCode::NOT_FOUND, "no such layout scope\n").into_response();
+    };
+    if !known_project(&state, &project).await {
+        return (StatusCode::NOT_FOUND, "no such project\n").into_response();
+    }
+    let Some(owner) = scope.owner(&principal) else {
+        return reserved_subject();
+    };
+    match state.analytics_layouts.delete(&project, owner).await {
+        // Deleting what is not there is the state the caller asked for, so it is not an error —
+        // the console disables these controls when there is nothing to forget anyway.
+        Ok(_) => StatusCode::NO_CONTENT.into_response(),
+        Err(err) => {
+            tracing::warn!(project = %project, "deleting an analytics layout failed: {err:#}");
+            (StatusCode::SERVICE_UNAVAILABLE, "could not delete the layout\n").into_response()
+        }
+    }
+}
+
 #[derive(Deserialize)]
 pub struct LogsQuery {
     #[serde(default = "default_tail")]

@@ -557,6 +557,13 @@ pub fn agent_state_dir(name: &str) -> Result<PathBuf> {
     Ok(home_dir()?.join("state").join("agents").join(name))
 }
 
+/// Where the operator console's saved dashboard layouts live (`state/analytics-layouts.json`
+/// under the home). Console state, not operator-edited configuration, so it stays out of
+/// `config.toml` — see `analytics_layout`.
+pub fn analytics_layouts_path() -> Result<PathBuf> {
+    Ok(home_dir()?.join("state").join("analytics-layouts.json"))
+}
+
 /// Default unix socket for an agent (`state/agents/<name>.sock` under the home).
 pub fn agent_socket_path(name: &str) -> Result<PathBuf> {
     Ok(home_dir()?.join("state").join("agents").join(format!("{name}.sock")))

@@ -6,6 +6,7 @@ mod admin_auth;
 mod admin_ui;
 mod aggregate;
 mod analytics;
+mod analytics_layout;
 mod brand;
 mod cli;
 mod coding_agent;

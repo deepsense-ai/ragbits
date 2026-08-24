@@ -44,6 +44,8 @@ pub struct AppState {
     /// The aggregate's record when `[aggregate] enabled`: what the launcher's own analytics reads
     /// (`crate::analytics`) instead of relaying to an instance.
     pub aggregate: Option<Arc<dyn crate::aggregate::AggregateStore>>,
+    /// Saved analytics dashboard layouts, per operator and shared.
+    pub analytics_layouts: Arc<crate::analytics_layout::Store>,
 }
 
 /// `ragbits up`: start autostart agents, serve admin + proxy, tear every child down on ctrl-c or
@@ -202,6 +204,9 @@ pub async fn up(mut config: Config) -> Result<()> {
         identity,
         context_store,
         aggregate: aggregate_store,
+        analytics_layouts: Arc::new(crate::analytics_layout::Store::new(
+            crate::config::analytics_layouts_path()?,
+        )),
     };
 
     for (name, record) in &autostart {
@@ -258,6 +263,11 @@ pub async fn up(mut config: Config) -> Result<()> {
             axum::routing::patch(admin::update_agent_user),
         )
         .route("/ragbits/api/me", get(admin::me))
+        .route("/ragbits/api/analytics/layouts/{project}", get(admin::analytics_layouts))
+        .route(
+            "/ragbits/api/analytics/layouts/{project}/{scope}",
+            axum::routing::put(admin::save_analytics_layout).delete(admin::delete_analytics_layout),
+        )
         .merge(crate::admin_ui::routes())
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
