@@ -7,7 +7,7 @@ move-by-move.
 
 It also demonstrates **`before`-phase annotators**: where the whole-conversation twin classifies
 *after* the turn commits, here all five dimensions are classified by the framework **before the agent
-answers** and handed to the agent via `UserContext.annotations`. The agent classifies nothing itself
+answers** and handed to the agent as a content-free context block (`before_labels()`). The agent classifies nothing itself
 — it reads just `shift` to decide its "start a fresh conversation" suggestion; the labels themselves
 are persisted and shown as a **card after the reply** (a turn epilogue, like the whole-conversation
 twin). This shows a two-level topic model (fine `topic` + coarse `subject_area`) and goal-level shift
@@ -33,12 +33,12 @@ detection (see *Meaningful shift detection* below).
   e.g. `SHIFT_MODEL=openai:gpt-4o` or `SHIFT_MODEL=anthropic:claude-haiku-4-5-20251001`.
 - **`server.py`** — serves the agent through the `ragbits` AG-UI stack and registers all five as
   `phase="before"` `Annotator`s via `app.use(annotations(...))`. The agent reads
-  `user_context.annotations` instead of classifying.
+  `before_labels()` instead of classifying.
 
 ## What it demonstrates
 
 **`before`-phase annotation.** Before the agent answers, the framework classifies the five
-dimensions, hands their labels to the agent (`UserContext.annotations`), and at commit merges them
+dimensions, hands their labels to the agent (`before_labels()`, off the turn's capability set), and at commit merges them
 into `conversations.metadata.annotations`:
 
 ```json
@@ -61,7 +61,7 @@ into `conversations.metadata.annotations`:
 - Only closed-set labels are stored — never the message text.
 
 **The agent does not classify, and the labels render as a card.** The agent streams a short
-acknowledgement and reads only `shift` from `user_context.annotations` (the content-free `{name:
+acknowledgement and reads only `shift` from `before_labels()` (the content-free `{name:
 [labels]}` map the framework filled from the `before` annotators), appending the fresh-conversation
 suggestion when `shift == "new_topic"`. The labels themselves are shown as a card **after** the reply:
 `app.set_epilogue(annotations_card, classify_inline=True)` reuses the turn's `before`-phase labels

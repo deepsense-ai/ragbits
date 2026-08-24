@@ -16,7 +16,7 @@ from .adapter import (
     build_adapter,
     build_openai_adapter,
 )
-from .connected_tools import build_connection_tools
+from .connected_tools import build_context, build_tools
 from .mapper import OpenAIAguiMapper
 
 __all__ = [
@@ -24,6 +24,7 @@ __all__ = [
     "OpenAIAguiMapper",
     "OpenAIFunctionAdapter",
     "build_adapter",
-    "build_connection_tools",
+    "build_context",
+    "build_tools",
     "build_openai_adapter",
 ]

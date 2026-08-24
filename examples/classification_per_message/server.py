@@ -6,10 +6,10 @@ dimensions are classified *before* the agent answers.
 
 1. ``app.use(annotations(...)`` registers ``topic``, ``subject_area``, ``language``, ``sensitive`` and
    ``shift`` as ``phase="before"`` ``Annotator``s. The framework classifies them before the agent
-   runs, exposes the labels via ``UserContext.annotations``, and persists them at commit under
+   runs, exposes the labels via ``before_labels()``, and persists them at commit under
    ``metadata.annotations.<name>`` — ``topic``/``language`` keep ``main``/``additional``, the rest
    store single-label ``main``, all accumulate a sticky ``seen`` set (see ``rb2.annotations``).
-2. ``@app.agent`` does **not** classify. It reads only ``shift`` from ``user_context.annotations`` and,
+2. ``@app.agent`` does **not** classify. It reads only ``shift`` from ``before_labels()`` and,
    when it is ``new_topic``, streams a fresh-conversation suggestion — the ``before`` phase earning its
    keep by letting the agent act on a label. The shift is judged at the GOAL level, not by comparing
    fine intents (a single goal spans many intents, so a label diff over-fires).
@@ -60,7 +60,7 @@ from pydantic_ai import AgentRunResultEvent
 from pydantic_ai.messages import AgentStreamEvent, ModelMessage
 from rb2 import annotations_card, text_message
 from rb2.annotations import Annotator, TurnText, single_label
-from rb2.annotations.serve import annotations
+from rb2.annotations.serve import annotations, before_labels
 
 app = rb2.create_app()
 
@@ -77,11 +77,11 @@ async def classifier(
     fresh-conversation suggestion.
 
     The agent does NOT classify: the five `before`-phase annotators ran before this function. It reads
-    just ``shift`` from ``user_context.annotations`` (single-label; its annotator returns ``continue``
+    just ``shift`` from ``before_labels()`` (single-label; its annotator returns ``continue``
     on turn 1, so the suggestion can never fire on the first turn). The rest of the labels are shown to
     the user by the epilogue's annotations card, not echoed here.
     """
-    changed = (user_context.annotations.get("shift") or ["continue"])[0] == "new_topic"
+    changed = (before_labels().get("shift") or ["continue"])[0] == "new_topic"
 
     async with responder_agent.run_stream_events(user_input, message_history=agent_history) as events:
         async for event in events:
@@ -96,7 +96,7 @@ async def classifier(
 
 
 # All five dimensions are `before`-phase async annotators: the framework classifies them BEFORE the
-# agent answers, hands the labels to the agent via `UserContext.annotations`, and persists them.
+# agent answers, hands the labels to the agent via `before_labels()`, and persists them.
 # `topic`/`subject_area`/`language`/`sensitive` classify the turn's own user message (`turn.user_text`);
 # `shift` needs conversation context, so it reads `turn.conversation` (the framework fills it from the
 # run input for `before`-phase annotators).

@@ -38,7 +38,7 @@ import rb2
 from agent import FlightSearchDeps, flight_agent
 from pydantic_ai import AgentRunResultEvent
 from pydantic_ai.messages import AgentStreamEvent, ModelMessage
-from rb2.adapters.pydantic import build_connection_tools
+from rb2.adapters.pydantic import build_tools
 from rb2.auth.config import google_client_id, google_client_secret
 from rb2.connections.config import google_client_id, google_client_secret
 
@@ -57,8 +57,8 @@ app = rb2.create_app()
 # Google is optional here, and "optional" has to mean the server still starts without it: the
 # framework validates every declared connection at boot, so declaring a Google connection with no
 # GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET fails the build outright. Check once, up front, and simply
-# do not declare the capability when its provider is unconfigured — `conns` then stays None and
-# `build_connection_tools` answers with no tools.
+# do not declare the capability when its provider is unconfigured — nothing is registered, and the
+# turn's capability set simply carries no calendar tools.
 GOOGLE_CONFIGURED = bool(google_client_id() and google_client_secret())
 
 if GOOGLE_CONFIGURED:
@@ -95,10 +95,11 @@ async def flight_search(
     """One turn of the flight-search agent, as a native Pydantic AI event stream.
 
     Calendar tools are attached per turn, only when the current user has connected Google Calendar —
-    the framework does the grant lookup + token refresh and hands back ready-to-use toolsets.
+    the framework did the grant lookup + token refresh before this function ran, and
+    ``build_tools()`` renders this turn's capability set as ready-to-use toolsets.
     """
     deps = FlightSearchDeps()  # per-turn plan scratchpad; the plan itself streams as tool calls
-    toolsets = await build_connection_tools(conns, user_context)
+    toolsets = build_tools()
     async with flight_agent.run_stream_events(
         user_input, deps=deps, message_history=agent_history, toolsets=toolsets or None
     ) as events:

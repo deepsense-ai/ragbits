@@ -1,33 +1,39 @@
-"""Render a turn's resolved connections as OpenAI Agents SDK function tools — the ~3-line SDK edge.
+"""Render a turn's capability tools as OpenAI Agents SDK function tools — the ~3-line SDK edge.
 
-All the SDK-agnostic work (grant lookup, token refresh, per-connection isolation, "skip if not
-connected", tool discovery, naming + schema) lives in ``rb2.connections.tools`` and is shared
-with the Pydantic and Claude adapters. This edge only does the one OpenAI-specific step: wrap each
-connection's bound method as a ``function_tool``. Like Pydantic AI, the SDK infers each tool's schema
-from the handler (``inspect`` + ``griffe`` + pydantic), so ``ToolSpec.parameters`` is unused here.
+Which tools the turn has at all, their names and handlers, is the capability set core resolved
+(``rb2.current_capabilities()``, @nb/adr/0042) and shared with the Pydantic, Claude and ragbits
+adapters. This edge only does the one OpenAI-specific step: wrap each bound handler as a
+``function_tool``. Like Pydantic AI, the SDK infers each tool's schema from the handler (``inspect`` +
+``griffe`` + pydantic), so ``ToolSpec.parameters`` is unused here.
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
-
 from agents import FunctionTool, function_tool
-from rb2.connections import resolve_connected_tools
-
-if TYPE_CHECKING:
-    from rb2.core.registration import UserContext
+from rb2.core.capability import Placement, current_capabilities
 
 
-async def build_connection_tools(catalog: Any, user_context: UserContext | None) -> list[FunctionTool]:
-    """A flat list of OpenAI function tools for every connection with a usable credential this turn.
+def build_tools() -> list[FunctionTool]:
+    """A flat list of OpenAI function tools for every tool in this turn's capability set.
 
-    Attach in an agent function: ``Agent(..., tools=[*base_tools, *connection_tools])``. Returns
-    ``[]`` when there is no identity or nothing is connected.
+    Attach in an agent function: ``Agent(..., tools=[*base_tools, *build_tools()])``. Catalog-free:
+    reads the ambient ``rb2.current_capabilities()``; ``[]`` when the turn has no tools or outside
+    a served turn.
 
-    The list is flat, so each tool takes core's connection-qualified ``spec.name`` (via
-    ``name_override``) rather than the bare method name the SDK would otherwise infer — two
-    connections exposing the same method name would collide into one tool, and the model would
-    silently reach the wrong provider.
+    The list is flat, so each tool takes core's qualified ``spec.name`` (via ``name_override``)
+    rather than the bare method name the SDK would otherwise infer — two producers exposing the
+    same method name would collide into one tool, and the model would silently reach the wrong one.
     """
-    tools = await resolve_connected_tools(catalog, user_context)
-    return [function_tool(spec.handler, name_override=spec.name) for tool in tools for spec in tool.specs]
+    return [function_tool(spec.handler, name_override=spec.name) for spec in current_capabilities().tools]
+
+
+def build_context(placement: Placement | None = None) -> str:
+    """This turn's context blocks rendered as prose — ``"system"``, ``"turn"``, or both (system first).
+
+    For an agent function to splice into its instructions or ahead of the user message. Empty
+    string when there is nothing to say.
+    """
+    capability = current_capabilities()
+    if placement is not None:
+        return capability.render(placement)
+    return "\n\n".join(text for text in (capability.render("system"), capability.render("turn")) if text)

@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from .adapter import ClaudeAgentAdapter
-from .connected_tools import build_connection_tools
+from .connected_tools import build_context, build_tools
 from .mapper import ClaudeAguiMapper
 
 if TYPE_CHECKING:
@@ -29,4 +29,4 @@ def build_adapter(registration: AgentRegistration):
     )
 
 
-__all__ = ["ClaudeAgentAdapter", "ClaudeAguiMapper", "build_adapter", "build_connection_tools"]
+__all__ = ["ClaudeAgentAdapter", "ClaudeAguiMapper", "build_adapter", "build_context", "build_tools"]

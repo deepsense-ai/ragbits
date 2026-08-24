@@ -16,8 +16,10 @@ The extension rides the generic :class:`~rb2.core.extension.TurnHooks` phases; c
 nothing about annotation anymore:
 
 - ``before_turn`` — ``phase="before"`` annotators classify the user's message pre-response;
-  results land on ``ctx.before_annotations``, which the agent reads as
-  ``UserContext.annotations`` to shape its reply. Best-effort (core swallows a raise).
+  results are stashed in the extension's ``ctx.extras`` scratch, and the capability provider
+  (``_AnnotationsCapability``) hands the agent their **labels** as a content-free
+  ``ContextBlock(kind="annotations.before")`` (@nb/adr/0042) — read with :func:`before_labels`
+  to shape the reply. Best-effort (core swallows a raise).
 - ``in_commit`` — the already-classified before-labels are written INSIDE the turn's persist
   transaction, so they commit atomically with the turn they describe — including a turn that
   errored (a ``sensitive`` flag on the user's message must not vanish with a failed reply).
@@ -36,6 +38,7 @@ from contextlib import asynccontextmanager
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
+from rb2.core.capability import Capability, ContextBlock, current_capabilities
 from rb2.core.events import user_messages_from_log, user_messages_from_run_input
 from rb2.core.extension import Extension
 from rb2.core.hooks import TurnHooks
@@ -43,6 +46,7 @@ from rb2.core.store import AguiStore
 
 from . import (
     Annotator,
+    AppliedAnnotation,
     TurnText,
     annotate_turn,
     classify_annotations,
@@ -59,6 +63,55 @@ logger = logging.getLogger("annotations")
 #: The extension id — also the ``ctx.extras`` key the after phase hands its results to the
 #: epilogue under (``{"applied": {dimension: [label, ...]}, "previous": ... | None}``).
 EXTENSION_ID = "annotations"
+
+
+#: The kind of the context block the before-phase labels ride the model on.
+BEFORE_BLOCK = "annotations.before"
+
+
+def _before(ctx: TurnContext) -> dict[str, AppliedAnnotation]:
+    """This turn's ``before``-phase results, stashed in the extension's own ``extras`` scratch —
+    private between its hooks and its capability provider, never read by core."""
+    return ctx.extras.get(EXTENSION_ID, {}).get("before") or {}
+
+
+def _render_before(labels: dict[str, list[str]]) -> str:
+    """The labels as a line the model can read, primary label first, dimensions in name order."""
+    if not labels:
+        return ""
+    parts = [f"{name}: {', '.join(values)}" for name, values in sorted(labels.items()) if values]
+    return "Classification of the user's message — " + "; ".join(parts) + "." if parts else ""
+
+
+def before_labels() -> dict[str, list[str]]:
+    """This turn's ``before``-phase labels (``{name: [labels]}``, primary first), for agent code.
+
+    Reads the ``annotations.before`` block off ``rb2.current_capabilities()`` — so an agent
+    function that wants to *act* on a label (fan out on ``intent``, append a suggestion on
+    ``shift``) reads the same data the class adapters render into the prompt. Content-free by
+    construction: only labels, never the text they were classified from. ``{}`` when no ``before``
+    annotators are configured, the classifier failed, or outside a served turn.
+    """
+    block = current_capabilities().block(BEFORE_BLOCK)
+    return dict(block.data) if block is not None else {}
+
+
+class _AnnotationsCapability:
+    """The agent-space part: the before-phase labels as one content-free context block.
+
+    Rides ahead of this turn's user message (``placement="turn"``): the labels describe *this*
+    message, not the conversation, so a system-prompt paragraph would be the wrong place.
+    """
+
+    async def for_turn(self, ctx: TurnContext, db: Database) -> Capability:
+        applied = _before(ctx)
+        if not applied:
+            return Capability()
+        # Only the labels of each result — never the payload/text — so the model and the agent
+        # get a content-free {name: [labels]} view (an AppliedAnnotation carries `.labels`).
+        labels = {name: list(result.labels) for name, result in applied.items()}
+        block = ContextBlock(kind=BEFORE_BLOCK, data=labels, render=_render_before, placement="turn")
+        return Capability(context=[block])
 
 
 class _AnnotationHooks(TurnHooks):
@@ -85,7 +138,8 @@ class _AnnotationHooks(TurnHooks):
         )
         # classify_annotations runs sync classifiers in a worker thread itself, so a blocking
         # LLM call never stalls the event loop; awaited here so a disconnect cancels mid-flight.
-        ctx.before_annotations = await classify_annotations(before, text, "before", conversation_id=ctx.conversation_id)
+        applied = await classify_annotations(before, text, "before", conversation_id=ctx.conversation_id)
+        ctx.extras.setdefault(EXTENSION_ID, {})["before"] = applied
 
     def in_commit(self, ctx: TurnContext, txn: WriteView, turn_index: int) -> None:
         # Atomic with the turn: the same transaction that lands the events lands the labels the
@@ -97,16 +151,15 @@ class _AnnotationHooks(TurnHooks):
         # re-scoped back to the core namespace and stashed as the store's ambient transaction
         # (the same mechanism `store.turn()` uses inside `_persist_turn`). Never opens its own
         # write transaction here — that would deadlock against the open turn writer.
-        if not ctx.before_annotations:
+        before = _before(ctx)
+        if not before:
             return
         from rb2.history.tables import CORE
 
         store = AguiStore(self._app.state.db)
         store._txn = txn.scoped(CORE.module_id)  # noqa: SLF001 — deliberate ambient-txn binding
         try:
-            store.store_annotations(
-                ctx.tenant_id, ctx.conversation_id, turn_index, ctx.before_annotations, merge=merge_annotations
-            )
+            store.store_annotations(ctx.tenant_id, ctx.conversation_id, turn_index, before, merge=merge_annotations)
         finally:
             store._txn = None  # noqa: SLF001
 
@@ -119,10 +172,12 @@ class _AnnotationHooks(TurnHooks):
         # silently move annotation onto the stream-holding path (@nb/adr/0018 #2).
         if state.epilogue and state.epilogue_classify_inline:
             previous_raw, applied = await self._annotate_turn(ctx, turn_index)
-            ctx.extras[EXTENSION_ID] = {
-                "applied": applied,
-                "previous": normalize_stored_annotations(previous_raw) if previous_raw else None,
-            }
+            # Same scratch dict the before phase uses — updated, not replaced, so the runtime's
+            # epilogue hand-off (`applied`/`previous`) and this extension's own `before` coexist.
+            ctx.extras.setdefault(EXTENSION_ID, {}).update(
+                applied=applied,
+                previous=normalize_stored_annotations(previous_raw) if previous_raw else None,
+            )
             return
         if state.epilogue and not self._hint_logged:
             # Producers will see `annotations={}` because classify_inline is off. The framework
@@ -166,7 +221,7 @@ class _AnnotationHooks(TurnHooks):
             conversation_id=ctx.conversation_id,
             turn_index=turn_index,
             store=partial(store.astore_annotations, ctx.tenant_id, merge=merge_annotations),
-            precomputed=ctx.before_annotations,
+            precomputed=_before(ctx) or None,
         )
         return previous, applied
 
@@ -193,4 +248,4 @@ def annotations(**annotators: Annotator) -> Extension:
         if not isinstance(annotator, Annotator):
             raise TypeError(f"annotator {name!r} must be an annotations.Annotator, got {type(annotator).__name__}")
     hooks = _AnnotationHooks(dict(annotators))
-    return Extension(id=EXTENSION_ID, hooks=hooks, lifespan=hooks.lifespan)
+    return Extension(id=EXTENSION_ID, hooks=hooks, lifespan=hooks.lifespan, capability=_AnnotationsCapability())

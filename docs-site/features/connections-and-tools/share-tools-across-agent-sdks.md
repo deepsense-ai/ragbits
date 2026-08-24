@@ -35,14 +35,13 @@ Each example app declares the same connection identically (see
 differs, because it follows each SDK's own registration shape:
 
 - **Pydantic AI / OpenAI Agents** (function-registration agents, `@app.agent(...)`): inside the
-  agent function, `tools = await build_connection_tools(app, user_context)` and the tools are
-  handed to that turn's run call. The OpenAI example specifically builds a *fresh* `Agent` object
+  agent function, `tools = build_tools()` renders the turn's capability set (resolved by the
+  runtime before the function ran — ADR 0042) and the tools are handed to that turn's run call. The OpenAI example specifically builds a *fresh* `Agent` object
   every turn rather than reusing one built at startup — a startup-built agent can't close over a
   credential that's only known once a request carries an authenticated user.
-- **Claude Agent SDK** (class-adapter agents): the adapter opts in with `needs_connections = True`,
-  which is how the framework knows to inject the running `app` into it — the same mechanism
-  already used for adapters that need the session store. Inside the turn, the adapter builds the
-  MCP server from `build_connection_tools` and attaches it via `mcp_servers`. Registering a Claude
+- **Claude Agent SDK** (class-adapter agents): nothing is handed to the adapter. Inside the turn,
+  it reads `ctx.capabilities`, builds the MCP server from those specs (`build_tools`) and attaches
+  it via `mcp_servers`. Registering a Claude
   agent through `@app.agent(framework="claude_agent")` is deliberately unsupported — Claude's own
   session-resume orchestration lives entirely inside the adapter, and there's no function seam to
   inject connection tools into instead.

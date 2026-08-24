@@ -36,7 +36,7 @@ An `Annotator` bundles the label set with how and when to pick from it:
 ## The two phases
 
 - **`before`** classifies the user's message *before the agent answers*, so the labels can shape
-  the reply: results land on the turn context and reach the agent as `UserContext.annotations`.
+  the reply: the labels reach the model as a content-free context block on the turn's capability set, and agent code reads them with `rb2.annotations.serve.before_labels()`.
   A before-annotator never sees the reply (there is none yet). Best-effort — a raising classifier
   is logged and swallowed, never failing the turn.
 - **`after`** (default) classifies the **whole conversation** post-commit — off the response's

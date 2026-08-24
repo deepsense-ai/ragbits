@@ -9,7 +9,7 @@ One Pydantic AI agent, every seam the framework offers. The guided tour, top to 
 2.  **Connections** (@nb/adr/0006, @nb/adr/0007) — the ``rb2.connections`` catalog declares an
     opt-in Google Calendar capability (``conns.add`` + ``OAuth2Resolver``); ``conns.tools`` registers
     the shared ``GoogleCalendarTools`` class and ``app.use(conns)`` wires the extension.
-    ``build_connection_tools`` attaches the tools per turn, only for
+    ``build_tools()`` attaches the tools per turn, only for
     users who connected — the framework does the grant lookup + token refresh.
 3.  **Multi-run turn + subagent card** (@nb/adr/0008, @nb/adr/0009) — when a message opens a new
     trip, the function fans out one researcher per dimension, yields an ``AgentRunResultEvent``
@@ -22,7 +22,7 @@ One Pydantic AI agent, every seam the framework offers. The guided tour, top to 
     the tenant blob store.
 5.  **Write-time annotations** (@nb/adr/0010, @nb/adr/0014) — three closed-label dimensions:
     ``intent`` runs ``phase="before"`` so the agent function reads it off
-    ``user_context.annotations`` to decide whether to fan out; ``topic`` and ``stage`` run after
+    ``before_labels()`` to decide whether to fan out; ``topic`` and ``stage`` run after
     the turn, off the latency path.
 6.  **Turn epilogue** (@nb/adr/0015) — ``annotations_card`` renders this turn's labels, and the
     custom ``booking_nudge`` producer reacts to the ``stage`` dimension flipping to "deciding" by
@@ -85,9 +85,9 @@ from agent import (
 from pydantic_ai import AgentRunResultEvent
 from pydantic_ai.messages import AgentStreamEvent, BinaryContent, ModelMessage
 from rb2 import Epilogue, annotations_card, text_message
-from rb2.adapters.pydantic import build_connection_tools
+from rb2.adapters.pydantic import build_tools
 from rb2.annotations import Annotator, TurnText, single_label
-from rb2.annotations.serve import annotations
+from rb2.annotations.serve import annotations, before_labels
 from rb2.auth.config import base_url, embed_signing_secret, google_client_id, google_client_secret
 from rb2.connections import connections
 from rb2.connections import GOOGLE, OAuth2Resolver, connections
@@ -174,7 +174,7 @@ async def trip_concierge(
 ) -> AsyncIterator[AgentStreamEvent | AgentRunResultEvent | BaseEvent]:
     """One turn: fan out researchers when a new trip opens, then stream the concierge.
 
-    The before-phase ``intent`` label (already classified — ``user_context.annotations``) decides
+    The before-phase ``intent`` label (already classified — ``before_labels()``) decides
     the shape of the turn: ``plan_trip`` triggers the parallel research fan-out, everything else
     goes straight to the concierge. Uploaded files and connected calendar tools are attached
     per turn either way.
@@ -182,10 +182,10 @@ async def trip_concierge(
     # A missing label (classifier failure is best-effort by design) falls back on the obvious
     # default: a first message plans a trip, a follow-up refines one.
     default_intent = "plan_trip" if not agent_history else "refine_trip"
-    intent = (user_context.annotations.get("intent") or [default_intent])[0]
+    intent = (before_labels().get("intent") or [default_intent])[0]
 
     files = _uploaded_files(agui_history)
-    toolsets = await build_connection_tools(conns, user_context)
+    toolsets = build_tools()
     deps = TripDeps()  # per-turn plan scratchpad; the plan itself streams as tool calls
 
     prompt = user_input
@@ -244,7 +244,7 @@ async def _classify_stage(turn: TurnText) -> str:
 
 app.use(
     annotations(
-        # before: classified pre-response, handed to the agent via UserContext.annotations.
+        # before: classified pre-response, handed to the agent via before_labels().
         intent=Annotator(
             labels=INTENT_LABELS, classify=_classify_intent, render=single_label, phase="before", version="v1"
         ),

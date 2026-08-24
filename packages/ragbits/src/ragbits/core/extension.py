@@ -9,8 +9,9 @@ one entry point in the ``rb2.extensions`` group::
 The value is a **zero-argument factory** returning an :class:`Extension`. Installing the
 distribution is what turns the feature on: ``build_fastapi_app`` discovers every declared
 extension at build time and wires its parts in. Everything an extension contributes is
-declarative — routers, a storage :class:`rb2.db.Schema`, config, a :class:`~rb2.core.channel.Channel`
-— except :class:`~rb2.core.hooks.TurnHooks`, the one deep seam into the turn lifecycle.
+declarative — routers, a storage :class:`rb2.db.Schema`, config, a :class:`~rb2.core.channel.Channel`,
+a :class:`~rb2.core.capability.CapabilityProvider` — except :class:`~rb2.core.hooks.TurnHooks`,
+the one deep seam into the turn lifecycle.
 
 Storage: the extension id doubles as its **database module id**. An extension's tables live
 under ``"<id>/<table>"`` in the server's one embedded database; it writes only its own
@@ -39,6 +40,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from .capability import CapabilityProvider
 from .channel import Channel
 from .hooks import TurnHooks
 
@@ -76,6 +78,11 @@ class Extension:
     on_erase: Callable[[WriteView, str, str], dict[str, int]] | None = None
     routers: list[APIRouter] = field(default_factory=list)
     hooks: TurnHooks | None = None
+    #: What this extension hands the *model* each turn — tool specs and context blocks
+    #: (@nb/adr/0042). Resolved by the runtime after every ``before_turn``, in id order, and merged
+    #: into ``TurnContext.capabilities`` for every adapter to read. Not a hook: hooks are lifecycle,
+    #: a capability is what the model gets. ``None`` for an extension the model never sees.
+    capability: CapabilityProvider | None = None
     #: Directory of this extension's frontend-plugin **source** (a small npm package whose entry
     #: default-exports a ``ChatPlugin`` named ``id``), shipped inside the Python distribution.
     #: ``ragbits-ui build`` compiles every installed extension's ``ui_dir`` into the app bundle at

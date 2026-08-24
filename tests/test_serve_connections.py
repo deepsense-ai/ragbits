@@ -20,6 +20,7 @@ import httpx
 import pytest
 import respx
 from fastapi.testclient import TestClient
+from rb2.core.capability import Capability, reset_turn_capabilities, set_turn_capabilities
 from rb2.core.registration import UserContext
 from rb2.serve.app import build_fastapi_app
 from rb2.web import extension as web_extension
@@ -38,6 +39,19 @@ from rb2.core.principal import Principal
 from rb2.serve.app import _popup_result_response
 from rb2.connections.store import GRANTS, OAUTH_STATES
 from rb2.connections.tools import _credential_for, describe_tools, resolve_connected_tools
+
+
+async def _under_capability(catalog, user_context, render):
+    """The old ``(catalog, user_context)`` edge shape on top of @nb/adr/0042: resolve the turn's
+    connections, install them as the turn's capability set the way the runtime does, and render
+    them with the adapter package's catalog-free ``build_tools()``."""
+    resolved = await resolve_connected_tools(catalog, user_context)
+    token = set_turn_capabilities(Capability(tools=[spec for connected in resolved for spec in connected.specs]))
+    try:
+        return render()
+    finally:
+        reset_turn_capabilities(token)
+
 
 _EMBED_SECRET = "test-connections-secret"
 
@@ -1071,14 +1085,14 @@ def google_creds(monkeypatch):
 
 
 async def test_pydantic_no_grant_is_empty(db_conn, conn_user, google_creds):
-    from rb2.adapters.pydantic import build_connection_tools
+    from rb2.adapters.pydantic import build_tools
 
-    assert await build_connection_tools(_app_with_fake_tools(db_conn), _user_context(conn_user)) == []
-    assert await build_connection_tools(_app_with_fake_tools(db_conn), None) == []
+    assert await _under_capability(_app_with_fake_tools(db_conn), _user_context(conn_user), build_tools) == []
+    assert await _under_capability(_app_with_fake_tools(db_conn), None, build_tools) == []
 
 
 async def test_pydantic_exposes_public_async_methods(db_conn, conn_user, google_creds):
-    from rb2.adapters.pydantic import build_connection_tools
+    from rb2.adapters.pydantic import build_tools
 
     await ConnectionGrantStore(db_conn).upsert_grant(
         scope_key=_scope_of(conn_user),
@@ -1086,14 +1100,14 @@ async def test_pydantic_exposes_public_async_methods(db_conn, conn_user, google_
         credential_data=_credential_data(access_token="live-token"),
         expires_at=_future(hours=1),
     )
-    toolsets = await build_connection_tools(_app_with_fake_tools(db_conn), _user_context(conn_user))
+    toolsets = await _under_capability(_app_with_fake_tools(db_conn), _user_context(conn_user), build_tools)
     assert len(toolsets) == 1
     # Qualified by its connection, in core — so the same name is what every SDK shows the model.
     assert set(toolsets[0].tools) == {"google-calendar__do_thing"}  # self + _private excluded
 
 
 async def test_pydantic_refreshes_expired_token(db_conn, conn_user, google_creds):
-    from rb2.adapters.pydantic import build_connection_tools
+    from rb2.adapters.pydantic import build_tools
 
     store = ConnectionGrantStore(db_conn)
     await store.upsert_grant(
@@ -1106,7 +1120,7 @@ async def test_pydantic_refreshes_expired_token(db_conn, conn_user, google_creds
         respx_mock.post("https://oauth2.googleapis.com/token").mock(
             return_value=httpx.Response(200, json={"access_token": "fresh-token", "expires_in": 3600})
         )
-        toolsets = await build_connection_tools(_app_with_fake_tools(db_conn), _user_context(conn_user))
+        toolsets = await _under_capability(_app_with_fake_tools(db_conn), _user_context(conn_user), build_tools)
     assert len(toolsets) == 1
     refreshed = await store.get_grant(_scope_of(conn_user), "google-calendar")
     assert refreshed is not None
@@ -1116,7 +1130,7 @@ async def test_pydantic_refreshes_expired_token(db_conn, conn_user, google_creds
 
 
 async def test_pydantic_skips_when_refresh_fails(db_conn, conn_user, google_creds):
-    from rb2.adapters.pydantic import build_connection_tools
+    from rb2.adapters.pydantic import build_tools
 
     await ConnectionGrantStore(db_conn).upsert_grant(
         scope_key=_scope_of(conn_user),
@@ -1128,7 +1142,7 @@ async def test_pydantic_skips_when_refresh_fails(db_conn, conn_user, google_cred
         respx_mock.post("https://oauth2.googleapis.com/token").mock(
             return_value=httpx.Response(400, json={"error": "invalid_grant"})
         )
-        toolsets = await build_connection_tools(_app_with_fake_tools(db_conn), _user_context(conn_user))
+        toolsets = await _under_capability(_app_with_fake_tools(db_conn), _user_context(conn_user), build_tools)
     assert toolsets == []  # revoked connection is skipped, never raised
 
 
@@ -1165,7 +1179,7 @@ def _app_with_broken_and_working_tools(db):
 async def test_pydantic_isolates_a_broken_connection(db_conn, conn_user, google_creds):
     """A connection whose tool class raises on construction must not fail the whole turn — every
     OTHER connected connection still has to produce a usable toolset."""
-    from rb2.adapters.pydantic import build_connection_tools
+    from rb2.adapters.pydantic import build_tools
 
     store = ConnectionGrantStore(db_conn)
     for connection_id in ("broken", "working"):
@@ -1175,14 +1189,16 @@ async def test_pydantic_isolates_a_broken_connection(db_conn, conn_user, google_
             credential_data=_credential_data(),
             expires_at=_future(hours=1),
         )
-    toolsets = await build_connection_tools(_app_with_broken_and_working_tools(db_conn), _user_context(conn_user))
+    toolsets = await _under_capability(
+        _app_with_broken_and_working_tools(db_conn), _user_context(conn_user), build_tools
+    )
     assert len(toolsets) == 1
     assert set(toolsets[0].tools) == {"working__do_working_thing"}
 
 
 async def test_pydantic_static_api_key_tool(monkeypatch, db_conn, conn_user):
     """The non-interactive path end to end: no grant row anywhere, just a configured env var."""
-    from rb2.adapters.pydantic import build_connection_tools
+    from rb2.adapters.pydantic import build_tools
 
     class _StaticTool:
         def __init__(self, api_key: str) -> None:
@@ -1198,7 +1214,7 @@ async def test_pydantic_static_api_key_tool(monkeypatch, db_conn, conn_user):
     conns.add("maps", display_name="Maps", resolver=StaticApiKeyResolver(env_var="TEST_STATIC_TOOL_KEY"))
     conns.tools("maps")(_StaticTool)
 
-    toolsets = await build_connection_tools(conns, _user_context(conn_user))
+    toolsets = await _under_capability(conns, _user_context(conn_user), build_tools)
     assert len(toolsets) == 1
     assert set(toolsets[0].tools) == {"maps__geocode"}
 
@@ -1207,17 +1223,17 @@ async def test_pydantic_static_api_key_tool(monkeypatch, db_conn, conn_user):
 
 
 async def test_openai_empty_without_grant(db_conn, conn_user, google_creds):
-    from rb2.adapters.openai import build_connection_tools
+    from rb2.adapters.openai import build_tools
 
-    assert await build_connection_tools(_app_with_fake_tools(db_conn), _user_context(conn_user)) == []
-    assert await build_connection_tools(_app_with_fake_tools(db_conn), None) == []
+    assert await _under_capability(_app_with_fake_tools(db_conn), _user_context(conn_user), build_tools) == []
+    assert await _under_capability(_app_with_fake_tools(db_conn), None, build_tools) == []
 
 
 async def test_openai_wraps_methods_as_function_tools(db_conn, conn_user, google_creds):
     """The OpenAI edge turns each connected tool method into an ``agents`` FunctionTool that attaches
     to an Agent — the executable check that a connection reaches an OpenAI run, not just Pydantic."""
     from agents import Agent
-    from rb2.adapters.openai import build_connection_tools
+    from rb2.adapters.openai import build_tools
 
     await ConnectionGrantStore(db_conn).upsert_grant(
         scope_key=_scope_of(conn_user),
@@ -1225,7 +1241,7 @@ async def test_openai_wraps_methods_as_function_tools(db_conn, conn_user, google
         credential_data=_credential_data(access_token="live-token"),
         expires_at=_future(hours=1),
     )
-    tools = await build_connection_tools(_app_with_fake_tools(db_conn), _user_context(conn_user))
+    tools = await _under_capability(_app_with_fake_tools(db_conn), _user_context(conn_user), build_tools)
     assert [t.name for t in tools] == ["google-calendar__do_thing"]  # qualified by its connection
     assert "x" in tools[0].params_json_schema.get("properties", {})  # schema inferred from the handler
     # list invariance: list[FunctionTool] is runtime-valid for the Agent's tools union.
@@ -1239,7 +1255,7 @@ async def test_openai_connection_tools_do_not_collide_across_connections(db_conn
     `do_thing`) must still arrive as two distinct tools — otherwise the model sees one and silently
     reaches the wrong provider. Claude namespaces its shared MCP server the same way; Pydantic AI
     doesn't need to, since each connection gets its own toolset."""
-    from rb2.adapters.openai import build_connection_tools
+    from rb2.adapters.openai import build_tools
 
     conns = connections_catalog()
     conns._db = db_conn
@@ -1254,7 +1270,7 @@ async def test_openai_connection_tools_do_not_collide_across_connections(db_conn
             expires_at=_future(hours=1),
         )
 
-    tools = await build_connection_tools(conns, _user_context(conn_user))
+    tools = await _under_capability(conns, _user_context(conn_user), build_tools)
     assert sorted(t.name for t in tools) == ["google-calendar__do_thing", "google-drive__do_thing"]
 
 
@@ -1262,17 +1278,17 @@ async def test_openai_connection_tools_do_not_collide_across_connections(db_conn
 
 
 async def test_claude_empty_without_grant(db_conn, conn_user, google_creds):
-    from rb2.adapters.claude import build_connection_tools
+    from rb2.adapters.claude import build_tools
 
-    assert await build_connection_tools(_app_with_fake_tools(db_conn), _user_context(conn_user)) == (None, [])
-    assert await build_connection_tools(_app_with_fake_tools(db_conn), None) == (None, [])
+    assert await _under_capability(_app_with_fake_tools(db_conn), _user_context(conn_user), build_tools) == (None, [])
+    assert await _under_capability(_app_with_fake_tools(db_conn), None, build_tools) == (None, [])
 
 
 async def test_claude_wraps_methods_as_namespaced_mcp_tools(db_conn, conn_user, google_creds):
     """The Claude edge wraps each connected tool method as a namespaced in-process MCP tool and
-    returns its ``mcp__connections__<conn>__<tool>`` allowed_tools identifier — the proof a
+    returns its ``mcp__capabilities__<conn>__<tool>`` allowed_tools identifier — the proof a
     connection reaches a Claude turn, the same core resolution the other two SDKs use."""
-    from rb2.adapters.claude import build_connection_tools
+    from rb2.adapters.claude import build_tools
 
     await ConnectionGrantStore(db_conn).upsert_grant(
         scope_key=_scope_of(conn_user),
@@ -1280,9 +1296,9 @@ async def test_claude_wraps_methods_as_namespaced_mcp_tools(db_conn, conn_user, 
         credential_data=_credential_data(access_token="live-token"),
         expires_at=_future(hours=1),
     )
-    server, allowed = await build_connection_tools(_app_with_fake_tools(db_conn), _user_context(conn_user))
+    server, allowed = await _under_capability(_app_with_fake_tools(db_conn), _user_context(conn_user), build_tools)
     assert server is not None
-    assert allowed == ["mcp__connections__google-calendar__do_thing"]
+    assert allowed == ["mcp__capabilities__google-calendar__do_thing"]
 
 
 async def test_claude_tool_handler_returns_is_error_on_bad_args():
@@ -1301,17 +1317,6 @@ async def test_claude_tool_handler_returns_is_error_on_bad_args():
     bad = await sdk_tool.handler({"wrong_kwarg": "boom"})  # do_thing has no such parameter
     assert bad["is_error"] is True
     assert "failed" in bad["content"][0]["text"]
-
-
-def test_claude_adapter_takes_the_catalog_explicitly():
-    """The Claude adapter is handed the connection catalog at construction (``connections=``) —
-    the explicit replacement for the old ``needs_connections`` back-injection of the whole app."""
-    from rb2.adapters.claude import ClaudeAgentAdapter
-
-    conns = _app_with_fake_tools()
-    adapter = ClaudeAgentAdapter(model="claude-x", connections=conns)
-    assert adapter.connections is conns
-    assert ClaudeAgentAdapter(model="claude-x").connections is None
 
 
 def test_fastapi_refuses_to_start_on_an_untypeable_tool_class(monkeypatch, tenant):
@@ -1346,7 +1351,7 @@ async def test_claude_empty_allowed_tools_stays_empty_when_a_connection_attaches
     --allowedTools when the list is non-empty. Filling an empty list with just the connection tools
     would flip "every tool is permitted" into "only these are", silently disabling the model's
     built-in tools the moment a user connects something."""
-    from rb2.adapters.claude import ClaudeAgentAdapter, build_connection_tools
+    from rb2.adapters.claude import ClaudeAgentAdapter, build_tools
 
     await ConnectionGrantStore(db_conn).upsert_grant(
         scope_key=_scope_of(conn_user),
@@ -1354,7 +1359,7 @@ async def test_claude_empty_allowed_tools_stays_empty_when_a_connection_attaches
         credential_data=_credential_data(access_token="live-token"),
         expires_at=_future(hours=1),
     )
-    _, allowed = await build_connection_tools(_app_with_fake_tools(db_conn), _user_context(conn_user))
+    _, allowed = await _under_capability(_app_with_fake_tools(db_conn), _user_context(conn_user), build_tools)
     assert allowed  # the connection did resolve tools
 
     default = ClaudeAgentAdapter(model="claude-x")
@@ -1389,24 +1394,24 @@ async def test_resolve_skips_a_connection_when_the_identity_has_no_scope_key(db_
 
 
 async def _pydantic_surface(app, user_context) -> set[str]:
-    from rb2.adapters.pydantic import build_connection_tools
+    from rb2.adapters.pydantic import build_tools
 
-    toolsets = await build_connection_tools(app, user_context)
+    toolsets = await _under_capability(app, user_context, build_tools)
     return {name.rsplit("__", 1)[-1] for toolset in toolsets for name in toolset.tools}
 
 
 async def _openai_surface(app, user_context) -> set[str]:
-    from rb2.adapters.openai import build_connection_tools
+    from rb2.adapters.openai import build_tools
 
-    tools = await build_connection_tools(app, user_context)
+    tools = await _under_capability(app, user_context, build_tools)
     return {tool.name.rsplit("__", 1)[-1] for tool in tools}  # strip the <connection_id>__ prefix
 
 
 async def _claude_surface(app, user_context) -> set[str]:
-    from rb2.adapters.claude import build_connection_tools
+    from rb2.adapters.claude import build_tools
 
-    _, allowed = await build_connection_tools(app, user_context)
-    return {name.rsplit("__", 1)[-1] for name in allowed}  # strip the mcp__connections__<conn>__ prefix
+    _, allowed = await _under_capability(app, user_context, build_tools)
+    return {name.rsplit("__", 1)[-1] for name in allowed}  # strip the mcp__capabilities__<conn>__ prefix
 
 
 @pytest.mark.parametrize(
@@ -1462,9 +1467,9 @@ async def test_every_shape_core_accepts_can_be_rendered_by_every_adapter(db_conn
     So: take one class covering every shape core permits, and build it through all three edges. If core
     widens its contract again, this fails before the PR does.
     """
-    from rb2.adapters.claude import build_connection_tools as claude_tools
-    from rb2.adapters.openai import build_connection_tools as openai_tools
-    from rb2.adapters.pydantic import build_connection_tools as pydantic_toolsets
+    from rb2.adapters.claude import build_tools as claude_tools
+    from rb2.adapters.openai import build_tools as openai_tools
+    from rb2.adapters.pydantic import build_tools as pydantic_toolsets
     from rb2.connections.tools import validation_errors
 
     assert validation_errors({"google-calendar": _EveryShapeTools}) == []  # core says: servable
@@ -1482,13 +1487,13 @@ async def test_every_shape_core_accepts_can_be_rendered_by_every_adapter(db_conn
     user = _user_context(conn_user)
     expected = {"primitives", "arrays", "choices", "optionals"}
 
-    toolsets = await pydantic_toolsets(app, user)
+    toolsets = await _under_capability(app, user, pydantic_toolsets)
     assert {name.rsplit("__", 1)[-1] for ts in toolsets for name in ts.tools} == expected
 
-    tools = await openai_tools(app, user)  # this is where `dict` used to blow up
+    tools = await _under_capability(app, user, openai_tools)  # this is where `dict` used to blow up
     assert {t.name.rsplit("__", 1)[-1] for t in tools} == expected
 
-    server, allowed = await claude_tools(app, user)
+    server, allowed = await _under_capability(app, user, claude_tools)
     assert server is not None
     assert {name.rsplit("__", 1)[-1] for name in allowed} == expected
 
@@ -1519,7 +1524,7 @@ async def test_a_resolver_that_raises_does_not_take_down_the_other_connections(d
     """`scope_key_for` is a third-party protocol method like any other. A bug in one connection's
     resolver must not kill the turn for every other connection — the same isolation the constructor
     path already had."""
-    from rb2.adapters.pydantic import build_connection_tools
+    from rb2.adapters.pydantic import build_tools
     from rb2.connections.tools import resolve_connected_tools
 
     class _ExplodingResolver:
@@ -1544,7 +1549,7 @@ async def test_a_resolver_that_raises_does_not_take_down_the_other_connections(d
 
     resolved = await resolve_connected_tools(app, _user_context(conn_user))
     assert [tool.connection_id for tool in resolved] == ["google-calendar"]  # the healthy one survives
-    assert await build_connection_tools(app, _user_context(conn_user))  # and the turn still gets tools
+    assert await _under_capability(app, _user_context(conn_user), build_tools)  # and the turn still gets tools
 
 
 # --- two connections, one method name: the collision every adapter used to get wrong ------------
@@ -1575,11 +1580,11 @@ async def test_pydantic_survives_two_connections_sharing_a_method_name(db_conn, 
     core's qualified names, and this drives a real Agent to prove the merge actually happens."""
     from pydantic_ai import Agent
     from pydantic_ai.models.test import TestModel
-    from rb2.adapters.pydantic import build_connection_tools
+    from rb2.adapters.pydantic import build_tools
 
     app = await _app_with_two_colliding_connections(db_conn, conn_user)
-    toolsets = await build_connection_tools(app, _user_context(conn_user))
-    assert len(toolsets) == 2
+    toolsets = await _under_capability(app, _user_context(conn_user), build_tools)
+    assert len(toolsets) == 1  # one toolset carries the whole capability set — grouping buys nothing
 
     agent = Agent(TestModel(), toolsets=toolsets)
     result = await agent.run("go")  # raised UserError before the tools were qualified
@@ -1589,23 +1594,23 @@ async def test_pydantic_survives_two_connections_sharing_a_method_name(db_conn, 
 async def test_openai_two_connections_sharing_a_method_name_stay_distinct(db_conn, conn_user, google_creds):
     """The OpenAI edge flattens every connection into one list, so an unqualified name would collide
     into a single tool and the model would silently reach the wrong provider."""
-    from rb2.adapters.openai import build_connection_tools
+    from rb2.adapters.openai import build_tools
 
     app = await _app_with_two_colliding_connections(db_conn, conn_user)
-    tools = await build_connection_tools(app, _user_context(conn_user))
+    tools = await _under_capability(app, _user_context(conn_user), build_tools)
     assert sorted(t.name for t in tools) == ["google-calendar__do_thing", "google-drive__do_thing"]
 
 
 async def test_claude_two_connections_sharing_a_method_name_stay_distinct(db_conn, conn_user, google_creds):
     """Both connections share one in-process MCP server, so the same collision applies there."""
-    from rb2.adapters.claude import build_connection_tools
+    from rb2.adapters.claude import build_tools
 
     app = await _app_with_two_colliding_connections(db_conn, conn_user)
-    server, allowed = await build_connection_tools(app, _user_context(conn_user))
+    server, allowed = await _under_capability(app, _user_context(conn_user), build_tools)
     assert server is not None
     assert sorted(allowed) == [
-        "mcp__connections__google-calendar__do_thing",
-        "mcp__connections__google-drive__do_thing",
+        "mcp__capabilities__google-calendar__do_thing",
+        "mcp__capabilities__google-drive__do_thing",
     ]
 
 
@@ -2280,13 +2285,13 @@ async def test_no_catalog_reads_no_credential_either(conn_user):
 async def test_every_adapter_edge_survives_an_app_with_no_connections(conn_user):
     """The reason this belongs in core rather than in each example: one missing guard reached all
     four SDK edges, because every one of them funnels through `resolve_connected_tools`."""
-    from rb2.adapters.claude import build_connection_tools as claude_tools
-    from rb2.adapters.openai import build_connection_tools as openai_tools
-    from rb2.adapters.pydantic import build_connection_tools as pydantic_tools
-    from rb2.adapters.ragbits import build_connection_tools as ragbits_tools
+    from rb2.adapters.claude import build_tools as claude_tools
+    from rb2.adapters.openai import build_tools as openai_tools
+    from rb2.adapters.pydantic import build_tools as pydantic_tools
+    from rb2.adapters.ragbits import build_tools as ragbits_tools
 
     user = _user_context(conn_user)
-    assert await pydantic_tools(None, user) == []
-    assert await openai_tools(None, user) == []
-    assert await ragbits_tools(None, user) == []
-    assert await claude_tools(None, user) == (None, [])  # Claude's edge answers (server, allowed)
+    assert await _under_capability(None, user, pydantic_tools) == []
+    assert await _under_capability(None, user, openai_tools) == []
+    assert await _under_capability(None, user, ragbits_tools) == []
+    assert await _under_capability(None, user, claude_tools) == (None, [])  # Claude's edge answers (server, allowed)

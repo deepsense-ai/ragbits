@@ -22,8 +22,7 @@ Core therefore never imports an SDK; it only carries the registry and this contr
     user_input     str                       newest user message text from the run input
     agui_history   list[ag_ui Message]       the frontend's replayed AG-UI conversation, verbatim
     agent_history  framework-native memory   e.g. Pydantic AI ``list[ModelMessage]`` ([] on turn one)
-    user_context   UserContext               tenant/conversation/run ids + raw forwardedProps +
-                                              ``annotations`` (this turn's ``before``-phase labels)
+    user_context   UserContext               tenant/conversation/run ids + raw forwardedProps
     settings       dict                      user settings sent by the UI (forwardedProps), {} if none
 """
 
@@ -48,10 +47,9 @@ class UserContext:
     ``user_id``/``email``/``groups`` come from the authenticated ``Principal`` (Task 0002) — never
     from client-supplied ``forwardedProps``, which stays available for genuinely app-level settings.
 
-    ``annotations`` holds this turn's ``before``-phase write-time labels (name -> list of closed-set
-    labels), classified by the framework before the agent runs, so an agent can act on them without
-    re-classifying. Empty when no ``before`` annotators are configured. Content-free by construction
-    (only labels, never text) — the same privacy contract as stored annotations.
+    What extensions hand the model this turn — tool specs and context blocks, the ``before``-phase
+    annotation labels among them — is not here: it is ``rb2.current_capabilities()``
+    (@nb/adr/0042), the same set every adapter reads off ``TurnContext.capabilities``.
     """
 
     tenant_id: str
@@ -61,7 +59,6 @@ class UserContext:
     email: str | None = None
     groups: list[str] = field(default_factory=list)
     forwarded_props: dict[str, Any] = field(default_factory=dict)
-    annotations: dict[str, list[str]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -169,9 +166,6 @@ def user_context_from(ctx: TurnContext) -> UserContext:
     run_input = ctx.run_input
     forwarded = run_input.forwarded_props if isinstance(run_input.forwarded_props, dict) else {}
     principal = ctx.principal
-    # Expose only the labels of each `before`-phase result — never the payload/text — so the agent
-    # gets a content-free {name: [labels]} view (an AppliedAnnotation carries `.labels`).
-    annotations = {name: list(applied.labels) for name, applied in (ctx.before_annotations or {}).items()}
     return UserContext(
         tenant_id=ctx.tenant_id,
         conversation_id=ctx.conversation_id,
@@ -180,7 +174,6 @@ def user_context_from(ctx: TurnContext) -> UserContext:
         email=principal.email if principal else None,
         groups=list(principal.groups) if principal else [],
         forwarded_props=forwarded,
-        annotations=annotations,
     )
 
 

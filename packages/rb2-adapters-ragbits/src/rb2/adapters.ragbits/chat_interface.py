@@ -62,13 +62,12 @@ from ragbits.chat.interface.types import ChatContext, ChatResponse, LiveUpdateTy
 from rb2.core.adapter import ContextWindowExceededError, TurnContext
 from rb2.core.artifacts import ArtifactSink, drain_artifacts, emit_artifact, reset_artifact_sink, set_artifact_sink
 from rb2.core.events import SubagentProgress, last_user_message, new_id, usage_event
-from rb2.core.registration import settings_for, user_context_from
+from rb2.core.registration import settings_for
 from rb2.history.memory_journal import journal_delta
 from rb2.history.runners._common import sdk_version
 
 from .compaction import is_context_limit_error, trim_history
 from .confirmations import confirmations_from_resume, run_finished, unanswered_user_text
-from .connections import build_connection_tools, reset_connected_tools, set_connected_tools
 from .state import EXTENSION_ID
 from .uploads import attachments_message, upload_files
 from .usage import model_of, provider_of
@@ -488,10 +487,6 @@ class RagbitsChatAdapter:
     # The interface's v1 ``history_persistence``, moved here by ``serve_chat_interface`` so v1's own
     # pre-commit call cannot fire — the extension runs it post-commit instead (@nb/task/0071).
     history_persistence: Any = None
-    # The app's connection catalog, if it declared one. Each turn's unlocked tools are resolved from
-    # it and published for the interface to pick up via ``connected_tools()`` — the ChatInterface
-    # owns its agent, so there is no argument to pass them through.
-    connections: Any = None
     # setup() is awaited once, lazily. The lock matters: two conversations can open concurrently,
     # and a bare flag around an await would let both run it (v1's own server calls it exactly once).
     _setup_done: bool = field(default=False, init=False, repr=False)
@@ -574,11 +569,10 @@ class RagbitsChatAdapter:
         chat_context = _chat_context(ctx, scratch, approvals)
 
         mapper = ChatResponseMapper(chat_context.message_id or new_id())
+        # This turn's capability tools reach the interface through ``connected_tools()`` /
+        # ``build_context()``, off the ambient set the runtime installed (@nb/adr/0042) — the
+        # ChatInterface owns its agent and its prompt, so there is no argument to pass them through.
         token = set_artifact_sink(ArtifactSink())
-        # Resolved per turn: a grant can be revoked between messages, and the token refreshed.
-        tools_token = set_connected_tools(
-            await build_connection_tools(self.connections, user_context_from(ctx)) if self.connections else ()
-        )
         try:
             try:
                 # `aclosing` because the loop below can leave early: an ErrorResponse ends the run,
@@ -638,7 +632,6 @@ class RagbitsChatAdapter:
                     yield event
         finally:
             reset_artifact_sink(token)
-            reset_connected_tools(tools_token)
         if mapper.error is None:
             yield run_finished(run_input, mapper.confirmations)
 
@@ -821,7 +814,6 @@ def serve_chat_interface(
     interface: type[ChatInterface] | ChatInterface,
     *,
     name: str = "chat",
-    connections: Any = None,
 ) -> Any:
     """Register a v1 ``ChatInterface`` on a ragbits app and mirror its declarative UI config.
 
@@ -834,7 +826,7 @@ def serve_chat_interface(
     (see ``state._StateHooks.after_commit``).
     """
     instance = interface() if isinstance(interface, type) else interface
-    adapter = RagbitsChatAdapter(interface=instance, sdk=name, connections=connections)
+    adapter = RagbitsChatAdapter(interface=instance, sdk=name)
 
     # v1's own `with_chat_metadata` wrapper calls save_interaction in a `finally` — before anything
     # is committed, and even for a turn ragbits then refuses to store. Taking the strategy off the

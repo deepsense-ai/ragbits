@@ -31,12 +31,11 @@ from rb2.core.artifacts import (
     set_artifact_sink,
 )
 from rb2.core.events import last_user_message, usage_by_model_from_calls, usage_event
-from rb2.core.registration import user_context_from
 
 # Shared with the history runner on purpose: per-(turn, model) usage normalisation must not fork.
 from rb2.history.runners._common import CLAUDE_SYSTEM_PROMPT
 
-from .connected_tools import SERVER_NAME, build_connection_tools
+from .connected_tools import SERVER_NAME, build_tools
 from .mapper import ClaudeAguiMapper
 from .runner import _llm_calls, _usage_dict
 
@@ -84,6 +83,18 @@ def _anthropic_source(source: Any, allow_text: bool = False) -> dict[str, Any]:
     return {"type": "base64", "media_type": mime, "data": _b64(source)}
 
 
+def _with_turn_context(ctx: TurnContext, text: str) -> str:
+    """The user's text with this turn's ``turn``-placed context blocks ahead of it.
+
+    Ahead, not behind: the blocks describe the message (a classification, today's date), so the
+    model reads them before the thing they describe. A resume turn carries no text and gets none —
+    a block would then be the whole message, which no extension asked for."""
+    if not text:
+        return text
+    turn_context = ctx.capabilities.render("turn")
+    return f"{turn_context}\n\n{text}" if turn_context else text
+
+
 async def _stream_prompt(content: list[dict[str, Any]]) -> AsyncIterable[dict[str, Any]]:
     """One-shot streaming-input envelope carrying a multimodal user message."""
     yield {"type": "user", "message": {"role": "user", "content": content}, "parent_tool_use_id": None}
@@ -96,11 +107,6 @@ class ClaudeAgentAdapter:
     allowed_tools: list[str] = field(default_factory=list)
     max_turns: int = 8
     permission_mode: str = "bypassPermissions"
-    # The app's connection catalog (``rb2.connections.connections()`` — the same object passed to
-    # ``app.use``): the class adapter has no agent-function seam to build connection tools in, so it
-    # resolves them itself in _stream, per turn, from this explicitly-passed catalog.
-    connections: Any | None = None
-
     sdk = "claude_agent"
     # Tells the app to hand this adapter a database-backed SessionStore per run.
     needs_session_store = True
@@ -115,12 +121,15 @@ class ClaudeAgentAdapter:
         user = last_user_message(run_input)
         # Uploaded files ride the trailing user message as native Anthropic content blocks
         # (@nb/adr/0004); a multimodal message goes through the SDK's streaming-input envelope.
-        content = _content_blocks(run_input, user[1]) if user else ""
+        # Context blocks an extension handed the model this turn (@nb/adr/0042): ``system`` ones
+        # join the system prompt, ``turn`` ones ride ahead of this message's text.
+        content = _content_blocks(run_input, _with_turn_context(ctx, user[1] if user else ""))
         prompt: str | AsyncIterable[dict[str, Any]] = content if isinstance(content, str) else _stream_prompt(content)
+        system_context = ctx.capabilities.render("system")
 
         options_kwargs: dict = dict(
             model=self.model,
-            system_prompt=self.system_prompt,
+            system_prompt=f"{self.system_prompt}\n\n{system_context}" if system_context else self.system_prompt,
             allowed_tools=list(self.allowed_tools),
             max_turns=self.max_turns,
             permission_mode=self.permission_mode,
@@ -134,22 +143,20 @@ class ClaudeAgentAdapter:
         if ctx.session_id:
             options_kwargs["resume"] = ctx.session_id
 
-        # Connection-gated tools: Claude's only Python-tool mechanism is an in-process MCP server, so
-        # (unlike Pydantic/OpenAI, whose agent function attaches tools itself) resolve + wrap them
-        # here, per turn, closing over this turn's fresh credential. No catalog / nothing connected
-        # => no server, and the turn runs exactly as before.
-        if self.connections is not None:
-            server, allowed = await build_connection_tools(self.connections, user_context_from(ctx))
-            if server is not None:
-                # Same constant the allow-list names are built from — see connected_tools.SERVER_NAME.
-                options_kwargs["mcp_servers"] = {SERVER_NAME: server}
-                # `allowed_tools` is an allowlist, and an *empty* one means "no allowlist" — the SDK
-                # only passes --allowedTools when the list is non-empty. So it may only be extended
-                # when it already exists: filling an empty list with just the connection tools would
-                # turn "every tool is permitted" into "only these are", silently disabling the model's
-                # built-in tools the moment a user connects something.
-                if self.allowed_tools:
-                    options_kwargs["allowed_tools"] = [*self.allowed_tools, *allowed]
+        # Capability tools: Claude's only Python-tool mechanism is an in-process MCP server, so
+        # (unlike Pydantic/OpenAI, whose agent function attaches tools itself) wrap this turn's
+        # resolved set here. No tools => no server, and the turn runs exactly as before.
+        server, allowed = build_tools(ctx.capabilities)
+        if server is not None:
+            # Same constant the allow-list names are built from — see connected_tools.SERVER_NAME.
+            options_kwargs["mcp_servers"] = {SERVER_NAME: server}
+            # `allowed_tools` is an allowlist, and an *empty* one means "no allowlist" — the SDK
+            # only passes --allowedTools when the list is non-empty. So it may only be extended
+            # when it already exists: filling an empty list with just the capability tools would
+            # turn "every tool is permitted" into "only these are", silently disabling the model's
+            # built-in tools the moment an extension hands one over.
+            if self.allowed_tools:
+                options_kwargs["allowed_tools"] = [*self.allowed_tools, *allowed]
 
         mapper = ClaudeAguiMapper()
         result: ResultMessage | None = None

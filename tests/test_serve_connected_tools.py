@@ -12,7 +12,7 @@ from __future__ import annotations
 from typing import Literal
 
 import pytest
-from rb2.connections.tools import (
+from rb2.core.tools import (
     UnsupportedAnnotation,
     describe_tools,
     validation_errors,

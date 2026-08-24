@@ -50,9 +50,8 @@ embedded-database `SessionStore`) lives inside the adapter itself, so a `@app.ag
 would have nowhere to plug into that state; `build_adapter` for that framework is a deliberate
 `NotImplementedError` (see @nb/adr/0007).
 
-The adapter takes the connection catalog explicitly (`ClaudeAgentAdapter(..., connections=conns)`) —
-the same mechanism the serving layer already uses to hand the adapter a durable session store
-(`needs_session_store`). Each turn, `ClaudeAgentAdapter._stream` resolves the current user's Google
-Calendar grant, wraps the tool methods as an in-process MCP server, and attaches it via
-`ClaudeAgentOptions(mcp_servers=...)` — only for a user who has connected; everyone else gets a plain
-Claude turn with no calendar tools at all.
+Nothing is handed to the adapter: the connections extension is the turn's capability provider
+(ADR 0042), so each turn the runtime resolves the current user's Google Calendar grant into
+`TurnContext.capabilities`, and `ClaudeAgentAdapter._stream` wraps those tool specs as an in-process
+MCP server attached via `ClaudeAgentOptions(mcp_servers=...)` — only for a user who has connected;
+everyone else gets a plain Claude turn with no calendar tools at all.

@@ -9,7 +9,7 @@ that to AG-UI, streams it over SSE, and harvests the agent memory + usage for pe
 Connections are declared and attached exactly as in the Pydantic example — the same
 ``conns.add`` + ``conns.tools(GoogleCalendarTools)`` lines, the same shared tool class. The
 only SDK-specific step is the one line the agent function calls to render them
-(``build_connection_tools`` -> OpenAI function tools), because the agent function is inherently
+(``build_tools`` -> OpenAI function tools), because the agent function is inherently
 SDK-specific. This is the write-once-runs-on-every-SDK property, demonstrated end to end.
 
 Run (workspace venv — no database service needed; storage is an embedded file created on first run):
@@ -34,7 +34,7 @@ import rb2
 # Runnable as a script: examples/openai_travel/ is sys.path[0], so `agent` imports as a sibling.
 from agent import build_travel_agent
 from agents import Runner
-from rb2.adapters.openai import build_connection_tools
+from rb2.auth import auth
 from rb2.auth.config import google_client_id, google_client_secret
 from rb2.connections.config import google_client_id, google_client_secret
 
@@ -51,8 +51,8 @@ app = rb2.create_app()
 # Google is optional here, and "optional" has to mean the server still starts without it: the
 # framework validates every declared connection at boot, so declaring a Google connection with no
 # GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET fails the build outright. Check once, up front, and simply
-# do not declare the capability when its provider is unconfigured — `conns` then stays None and
-# `build_connection_tools` answers with no tools.
+# do not declare the capability when its provider is unconfigured — nothing is registered, and the
+# turn's capability set simply carries no calendar tools.
 GOOGLE_CONFIGURED = bool(google_client_id() and google_client_secret())
 
 if GOOGLE_CONFIGURED:
@@ -89,9 +89,10 @@ async def flight_search(
     """One turn of the flight-search agent, as a native OpenAI Agents SDK event stream.
 
     Calendar tools are attached per turn, only when the current user has connected Google Calendar —
-    the framework resolves the grant + refreshes the token and hands back ready-to-use function tools.
+    the framework resolved the grant + refreshed the token before this function ran, and
+    ``build_tools()`` renders this turn's capability set as ready-to-use function tools.
     """
-    tools = await build_connection_tools(conns, user_context)
+    tools = build_tools()
     agent = build_travel_agent(extra_tools=tools)
     # OpenAI continuation is input-list replay: the adapter hands back the prior items as
     # agent_history; append the new user turn and let the adapter harvest the updated list for memory.

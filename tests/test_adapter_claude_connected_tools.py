@@ -6,9 +6,8 @@ directly (SdkMcpTool.handler exposes the closure).
 
 from __future__ import annotations
 
+from rb2.adapters.claude.connected_tools import _as_sdk_tool
 from rb2.core.tools import ToolSpec, bind, describe_tools, guarded
-from rb2.connections import ToolSpec
-from rb2.connections.tools import _bind, _guarded, describe_tools
 
 
 def _spec(handler) -> ToolSpec:
@@ -64,14 +63,14 @@ class _Tools:
 async def test_a_spec_built_by_core_still_reaches_this_edges_error_shape():
     """The one the hand-written specs above cannot catch.
 
-    Core binds each tool twice: `handler` is wrapped by `_guarded`, which answers a failure with a
+    Core binds each tool twice: `handler` is wrapped by `guarded`, which answers a failure with a
     plain string so the SDKs that would otherwise tear the turn down get a tool result instead.
     Reading *that* here would mean this edge never sees an exception again — the `except` would be
     dead code, and Claude would get a sentence where it should get `is_error`, the flag its model
     actually reads. So this builds the spec the way core does, and asserts the flag survives.
     """
     described = describe_tools(_Tools, "cal")[0]
-    sdk_tool, _ = _as_sdk_tool(_bind(described, _Tools("tok")))
+    sdk_tool, _ = _as_sdk_tool(bind(described, _Tools("tok")))
 
     result = await sdk_tool.handler({})
 
@@ -92,7 +91,7 @@ async def test_a_spec_without_a_raw_handler_falls_back_to_the_guarded_one():
         method_name="go",
         description="Go.",
         parameters={"type": "object", "properties": {}},
-        handler=_guarded(boom, tool_name="cal__go"),
+        handler=guarded(boom, tool_name="cal__go"),
     )
     assert spec.raw_handler is None
 

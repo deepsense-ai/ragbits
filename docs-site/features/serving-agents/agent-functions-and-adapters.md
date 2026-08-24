@@ -23,7 +23,7 @@ async def flight_search(user_input, agui_history, agent_history, user_context, s
 | `user_input` | `str` | The newest user message text from the run input |
 | `agui_history` | `list` of AG-UI messages | The frontend's replayed conversation, verbatim |
 | `agent_history` | framework-native memory | e.g. Pydantic AI `list[ModelMessage]`; `[]` on turn one |
-| `user_context` | `UserContext` | Tenant / conversation / run ids, the authenticated user (`user_id`, `email`, `groups` — from the `Principal`, never from client props), raw `forwarded_props`, and this turn's content-free `annotations` labels |
+| `user_context` | `UserContext` | Tenant / conversation / run ids, the authenticated user (`user_id`, `email`, `groups` — from the `Principal`, never from client props), and raw `forwarded_props` |
 | `settings` | `dict` | The UI's user-settings payload (`forwardedProps.user_settings`), `{}` if none |
 
 For Pydantic AI the yielded stream is what `Agent.run_stream_events` produces, terminated by
@@ -33,9 +33,9 @@ For Pydantic AI the yielded stream is what `Agent.run_stream_events` produces, t
 ## Adapter distributions
 
 Adapters are installable distributions declaring the `rb2.adapters` entry-point group. The
-entry-point *name* is the framework id; the module exports `build_adapter` (and optionally
-`build_connection_tools`). Installing the distribution is what makes the framework servable —
-core carries no framework list.
+entry-point *name* is the framework id; the module exports `build_adapter` (and its catalog-free
+`build_tools()` / `build_context()` renderers of the turn's capability set). Installing the
+distribution is what makes the framework servable — core carries no framework list.
 
 | Distribution | Framework id | Function path | Class adapter |
 | --- | --- | --- | --- |

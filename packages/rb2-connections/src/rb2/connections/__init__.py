@@ -6,8 +6,10 @@ this distribution: the ``CredentialResolver``/``Connectable`` protocols (``base.
 OAuth2 and static-key resolvers, the grant store and its table schema, the ``/api/connections/*``
 routes, and the SDK-neutral tool builder (``tools.py``) every adapter shares.
 
-The app declares its catalog on the extension's config object and hands the same object to
-whatever builds tools for its agents::
+The app declares its catalog on the extension's config object; the extension is then the turn's
+**capability provider** (@nb/adr/0042) — every turn, it resolves the current user's grants into
+:class:`rb2.core.tools.ToolSpec`\ s on ``TurnContext.capabilities``, and each adapter renders
+them into its SDK's native tools with no wiring in the app::
 
     from rb2.connections import connections, OAuth2Resolver, GOOGLE
 
@@ -20,9 +22,8 @@ whatever builds tools for its agents::
         def __init__(self, access_token: str) -> None: ...
         async def create_calendar_event(self, summary: str, date: str) -> str: ...
 
-    app.use(conns)                                   # routes, schema, catalog, boot validation
-    ClaudeAgentAdapter(..., connections=conns)       # class adapters take it explicitly
-    build_connection_tools(conns, user_context)      # function-path agents pass it the same way
+    app.use(conns)                     # routes, schema, catalog, boot validation, the capability
+    tools = await build_tools()        # a function-path agent renders this turn's set (per adapter package)
 
 An app whose own client already knows how to call the provider (typically one ported from an earlier
 framework) skips ``tools`` and reads the credential directly instead::
@@ -33,10 +34,10 @@ framework) skips ``tools`` and reads the credential directly instead::
 ``credential_only=True`` is what tells the boot check that connection *is* consumed; without it, a
 connection with no tools is reported at startup as a Connect button that unlocks nothing.
 
-Passing the catalog explicitly replaces the old ``needs_connections`` back-injection of the whole
-``RagbitsApp`` into class adapters: the two methods the tool builder ever calls —
-``connections()`` and ``connection_tool_classes()`` — live on this object, and nothing else
-travels with it.
+Nothing is handed to an adapter by hand any more — neither ``connections=`` on a class adapter nor
+a catalog argument in an agent function. The two methods the tool builder ever calls —
+``connections()`` and ``connection_tool_classes()`` — live on this object, and the runtime is the
+only caller.
 """
 
 from __future__ import annotations
@@ -49,9 +50,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from rb2.core.capability import Capability
 from rb2.core.extension import Extension
+from rb2.core.registration import user_context_from
 
 if TYPE_CHECKING:
+    from rb2.core.adapter import TurnContext
     from rb2.db import Database
 
 from .base import (
@@ -70,6 +74,7 @@ from .tools import (
     ConnectedTool,
     ToolDescriptor,
     ToolSpec,
+    UnsupportedAnnotation,
     connection_credential,
     describe_tools,
     resolve_connected_tools,
@@ -95,12 +100,22 @@ async def sweep_expired_states(db: Database) -> None:
     await ConnectionGrantStore(db).cleanup_expired()
 
 
+class _ConnectionsCapability:
+    """The catalog's agent-space part: this turn's unlocked connection tools (tools only, no context)."""
+
+    def __init__(self, catalog: ConnectionCatalog) -> None:
+        self._catalog = catalog
+
+    async def for_turn(self, ctx: TurnContext, db: Database) -> Capability:
+        resolved = await resolve_connected_tools(self._catalog, user_context_from(ctx))
+        return Capability(tools=[spec for connected in resolved for spec in connected.specs])
+
+
 @dataclass
 class ConnectionsExtension(Extension):
     """The connections extension *and* the app's connection catalog, one object.
 
-    Being the catalog is what lets the same object be handed to adapters (class adapters take it
-    as ``connections=``, function-path agents pass it to ``build_connection_tools``) — the tool
+    Being the catalog is what lets :attr:`capability` resolve the turn's tools from it — the tool
     builder only ever calls :meth:`connections` and :meth:`connection_tool_classes` on it.
     """
 
@@ -282,6 +297,7 @@ def connections() -> ConnectionsExtension:
     from .router import router
 
     ext.routers = [router]
+    ext.capability = _ConnectionsCapability(ext)
     ext.config = ext._config
     ext.configure = ext._configure
     ext.lifespan = ext._lifespan
@@ -311,6 +327,7 @@ __all__ = [
     "StaticApiKeyResolver",
     "ToolDescriptor",
     "ToolSpec",
+    "UnsupportedAnnotation",
     "Validatable",
     "connection_credential",
     "connections",

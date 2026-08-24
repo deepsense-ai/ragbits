@@ -24,7 +24,7 @@ from ag_ui.core import BaseEvent, RunAgentInput
 from .principal import Principal
 
 if TYPE_CHECKING:
-    from rb2.core.adapter import TurnContext
+    from .capability import Capability
 
 
 @dataclass
@@ -60,11 +60,11 @@ class TurnContext:
     # which carries no new user input) — so extensions read it off the context instead of each
     # re-deriving it from run_input.
     user_text: str | None = None
-    # `before`-phase annotation results (name -> AppliedAnnotation), classified by the annotations
-    # extension before streaming and exposed to the agent via ``UserContext.annotations``; written
-    # into metadata inside the turn's persist transaction. Typed via TYPE_CHECKING only — no
-    # runtime import of rb2.annotations from here.
-    before_annotations: dict[str, AppliedAnnotation] | None = None
+    # what the model gets this turn — every extension's tool specs and context blocks, resolved
+    # by the runtime after the before-turn hooks and merged in extension-id order (@nb/adr/0042).
+    # The ONE field an adapter reads capabilities from: never ``extras``, never a catalog argument.
+    # Declared after ``__init__`` so the dataclass needs no runtime import of the capability module.
+    capabilities: Capability = field(default_factory=lambda: _empty_capability())
 
     # outputs — filled by the adapter during/after streaming, persisted by the app
     # new_memory is the turn's FULL final state: the head-race checkpoint source, and — when an
@@ -92,8 +92,16 @@ class TurnContext:
     # the reply's plain text, set by the app once the stream ends (before post-commit hooks run)
     # — the input to after-the-fact consumers like classification.
     assistant_text: str | None = None
-    # per-turn scratch for serve extensions, keyed by extension id (see rb2.core.hooks.TurnHooks)
+    # per-turn scratch for serve extensions, keyed by extension id (see rb2.core.hooks.TurnHooks):
+    # private to one extension's own hooks and capability provider — core reads nothing here
+    # except the documented ``settings`` key (``registration.settings_for``).
     extras: dict[str, Any] = field(default_factory=dict)
+
+
+def _empty_capability() -> Capability:
+    from .capability import Capability
+
+    return Capability()
 
 
 class ContextWindowExceededError(RuntimeError):

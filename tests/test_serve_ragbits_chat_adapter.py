@@ -856,7 +856,7 @@ def test_connection_tools_reach_an_interface_that_builds_its_own_agent(db_conn, 
 
     app = rb2.create_app()
     app.use(conns)
-    serve_chat_interface(app, ToolUsing, name="tooling", connections=conns)
+    serve_chat_interface(app, ToolUsing, name="tooling")
     ToolUsing.seen = []
 
     with TestClient(app.fastapi(db=db_conn)) as client:

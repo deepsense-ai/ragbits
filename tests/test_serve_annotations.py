@@ -327,20 +327,35 @@ def test_before_annotator_best_effort(db_conn, tenant, monkeypatch):
     }
 
 
-def test_user_context_exposes_before_labels():
-    """``user_context_from`` copies a turn's held ``before`` results into ``UserContext.annotations``
-    as a labels-only, content-free map — the seam an agent reads them from. No DB."""
+async def test_before_labels_ride_the_turn_capability():
+    """The extension's capability provider turns a turn's held ``before`` results into one
+    content-free ``annotations.before`` block — labels only, never the payload — and
+    ``before_labels()`` is how agent code reads it off the ambient set (@nb/adr/0042). No DB."""
     from ag_ui.core import RunAgentInput
     from rb2.annotations import AppliedAnnotation
-    from rb2.core.registration import user_context_from
+    from rb2.annotations.serve import EXTENSION_ID, _AnnotationsCapability, before_labels
     from rb2.core.adapter import TurnContext
+    from rb2.core.capability import reset_turn_capabilities, set_turn_capabilities
 
     run_input = RunAgentInput(
         thread_id="t", run_id="r", messages=[], tools=[], context=[], state=None, forwarded_props=None
     )
     ctx = TurnContext(tenant_id="t", conversation_id="c", run_input=run_input)
-    ctx.before_annotations = {
-        "topic": AppliedAnnotation(labels=["b", "a"], payload={"main": "b", "additional": ["a"]}, version="v1"),
-        "sensitive": AppliedAnnotation(labels=["sensitive"], payload={"main": "sensitive"}, version="v1"),
+    ctx.extras[EXTENSION_ID] = {
+        "before": {
+            "topic": AppliedAnnotation(labels=["b", "a"], payload={"main": "b", "additional": ["a"]}, version="v1"),
+            "sensitive": AppliedAnnotation(labels=["sensitive"], payload={"main": "sensitive"}, version="v1"),
+        }
     }
-    assert user_context_from(ctx).annotations == {"topic": ["b", "a"], "sensitive": ["sensitive"]}
+    capability = await _AnnotationsCapability().for_turn(ctx, None)
+    block = capability.block("annotations.before")
+    assert block is not None and block.placement == "turn"
+    assert block.data == {"topic": ["b", "a"], "sensitive": ["sensitive"]}
+    assert "payload" not in block.text() and "sensitive: sensitive" in block.text()
+
+    assert before_labels() == {}  # outside a served turn
+    token = set_turn_capabilities(capability)
+    try:
+        assert before_labels() == {"topic": ["b", "a"], "sensitive": ["sensitive"]}
+    finally:
+        reset_turn_capabilities(token)

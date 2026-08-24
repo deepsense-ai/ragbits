@@ -14,6 +14,8 @@ Every seam is its own module, and a seam module holds nothing but the seam:
     channel       Channel — the surface a user talks through (@nb/adr/0039)
     principal     Principal — who a turn is for, vouched by the channel that admitted it
     registration  AgentRegistration, init_agent, build_adapters_for — entry-point loading
+    capability    Capability, ContextBlock, CapabilityProvider — what an extension hands the model
+    tools         ToolSpec, describe_tools, validation_errors — the tool contract every producer shares
 
 ``events``, ``artifacts``, ``epilogue``, ``context``, ``store`` and ``config`` moved here as-is.
 There are no re-exports at this level on purpose: a seam is imported from the module that names it.

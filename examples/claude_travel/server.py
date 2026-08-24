@@ -7,10 +7,10 @@ adapter, not in an agent function.
 
 Connections are declared and registered **identically** to the other two examples — the same
 ``conns.add`` + ``conns.tools(GoogleCalendarTools)`` lines, the same shared tool class. The
-catalog is handed to the adapter explicitly (``connections=conns``), so the adapter resolves the
-user's Google Calendar grant and attaches the calendar tools per turn as an in-process
-MCP server — only for a user who has connected. That is the write-once-runs-on-every-SDK property,
-now including Claude, whose only Python-tool mechanism is an MCP server.
+runtime resolves the user's Google Calendar grant into the turn's capability set, and the adapter
+attaches those tools as an in-process MCP server — only for a user who has connected. That is the
+write-once-runs-on-every-SDK property, now including Claude, whose only Python-tool mechanism is an
+MCP server.
 
 Run (workspace venv — no database service needed; storage is an embedded file created on first run.
 The ``claude`` CLI must be installed + authenticated, since the Claude Agent SDK drives it):
@@ -58,8 +58,8 @@ app = rb2.create_app()
 # Google is optional here, and "optional" has to mean the server still starts without it: the
 # framework validates every declared connection at boot, so declaring a Google connection with no
 # GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET fails the build outright. Check once, up front, and simply
-# do not declare the capability when its provider is unconfigured — `conns` then stays None and
-# `build_connection_tools` answers with no tools.
+# do not declare the capability when its provider is unconfigured — nothing is registered, and the
+# turn's capability set simply carries no calendar tools.
 GOOGLE_CONFIGURED = bool(google_client_id() and google_client_secret())
 
 if GOOGLE_CONFIGURED:
@@ -84,9 +84,9 @@ else:
         flush=True,
     )
 
-# The class adapter carries the model + prompt, and takes the connection catalog explicitly —
-# it resolves + attaches the connection tools per turn as an in-process MCP server.
-adapter = ClaudeAgentAdapter(model=claude_agent_model(), system_prompt=SYSTEM_PROMPT, connections=conns)
+# The class adapter carries the model + prompt; the connection tools reach it through the turn's
+# capability set (the runtime resolves them, the adapter attaches them as an in-process MCP server).
+adapter = ClaudeAgentAdapter(model=claude_agent_model(), system_prompt=SYSTEM_PROMPT)
 
 app.set_welcome(
     title="Where are we flying?",

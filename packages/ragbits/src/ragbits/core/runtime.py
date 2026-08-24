@@ -49,6 +49,7 @@ from rb2.history.tables import BLOB_REFS, BLOBS, CORE
 
 from .adapter import AgentAdapter, ContextWindowExceededError, TurnContext
 from .artifacts import attachment_parts, blob_ref, dehydrate_attachments, reject_attachments
+from .capability import Capability, merge_capabilities, reset_turn_capabilities, set_turn_capabilities
 from .config import default_agent
 from .context import reset_turn_context, set_turn_context
 from .epilogue import DEFAULT_EPILOGUE_BUDGET_S, Epilogue, EpilogueProducer
@@ -304,6 +305,11 @@ class AgentRuntime:
         }
         if turn_hooks is None:
             turn_hooks = [(ext.id, ext.hooks) for ext in self.extensions.values() if ext.hooks is not None]
+        # The agent-space capability providers, in id order — resolved once per turn after the
+        # before-turn hooks into ``ctx.capabilities`` (@nb/adr/0042).
+        self.capability_providers: list[tuple[str, Any]] = [
+            (ext.id, ext.capability) for ext in self.extensions.values() if ext.capability is not None
+        ]
         self.turn_hooks = list(turn_hooks)
         self.epilogue = list(epilogue)
         self.epilogue_budget_s = epilogue_budget_s
@@ -355,6 +361,20 @@ class AgentRuntime:
         return copy.deepcopy(self._feature_config)
 
     # --- the turn --------------------------------------------------------------------------------
+
+    async def _resolve_capabilities(self, ctx: TurnContext, db: Database) -> Capability:
+        """Every extension's capability for this turn, merged in id order; a raising provider is dropped."""
+        parts: list[tuple[str, Capability]] = []
+        for ext_id, provider in self.capability_providers:
+            try:
+                parts.append((ext_id, await provider.for_turn(ctx, db)))
+            except Exception:
+                logger.exception(
+                    "capability provider %r failed — its tools and context are dropped this turn (conversation=%s)",
+                    ext_id,
+                    ctx.conversation_id,
+                )
+        return merge_capabilities(parts)
 
     async def run_turn(self, principal: Principal, run_input: RunAgentInput, *, channel: str) -> TurnHandle:
         """Start one agent turn for ``principal`` and return its handle.
@@ -555,21 +575,28 @@ class AgentRuntime:
                 # look up an sdk that was never registered.
                 await asyncio.to_thread(_register_conversation, db, adapter.sdk, ctx, user[1] if user else None)
 
-            # Pre-stream extension hooks (e.g. the annotations extension's `before`-phase classify,
-            # whose labels the agent reads via `UserContext.annotations`). Best-effort: a failure
-            # here must never break or fail the turn. Awaited on the loop, so a hook's async work
-            # aborts mid-flight if the consumer cancels during this pre-response step.
+            # Pre-stream extension hooks (e.g. the annotations extension's `before`-phase classify).
+            # Best-effort: a failure here must never break or fail the turn. Awaited on the loop,
+            # so a hook's async work aborts mid-flight if the consumer cancels during this
+            # pre-response step.
             ctx.user_text = user[1] if user else None
             for _ext_id, hooks in self.turn_hooks:
                 try:
                     await hooks.before_turn(ctx, db)
                 except Exception:
                     logger.exception("before-turn hook failed (conversation=%s)", conversation_id)
+            # Then what the model gets: every extension's capability for this turn, resolved after
+            # the hooks (a provider may read what its own before_turn stashed) and merged in id
+            # order onto the one field adapters read (@nb/adr/0042). Same rule as the hooks: a
+            # provider that raises is dropped, never the turn.
+            ctx.capabilities = await self._resolve_capabilities(ctx, db)
 
             agen = adapter.stream(ctx)
-            # The turn's identity, readable ambiently from agent tool code (rb2.current_context())
-            # — set here, once for every adapter shape, so bring-your-own-agent tools get it too.
+            # The turn's identity and capability set, readable ambiently from agent code
+            # (rb2.current_context() / rb2.current_capabilities()) — set here, once for every
+            # adapter shape, so bring-your-own-agent tools get them too.
             context_token = set_turn_context(user_context_from(ctx))
+            capabilities_token = set_turn_capabilities(ctx.capabilities)
             # Extension turn scopes (e.g. an observability span) wrap the whole stream so their
             # duration is the turn's latency; ctx outputs (usage, model) are filled by exit time.
             with contextlib.ExitStack() as turn_scopes:
@@ -621,6 +648,7 @@ class AgentRuntime:
                         buffered.append(event_to_wire(error_event))
                         await queue.put(error_event)
                 finally:
+                    reset_turn_capabilities(capabilities_token)
                     reset_turn_context(context_token)
                     # Close the adapter generator chain so each SDK's own cleanup runs now (kill the CLI
                     # subprocess / abort the httpx stream) rather than lingering until GC finalization.

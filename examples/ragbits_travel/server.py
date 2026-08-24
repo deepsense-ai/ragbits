@@ -11,7 +11,7 @@ agent memory + usage for persistence.
 Connections are declared and attached exactly as in the OpenAI and Pydantic examples — the same
 ``conns.add`` + ``conns.tools(GoogleCalendarTools)`` lines, the same shared tool class. The only
 SDK-specific step is the one line the agent function calls to render them
-(``build_connection_tools`` -> ragbits ``Tool``s). This is the write-once-runs-on-every-SDK
+(``build_tools`` -> ragbits ``Tool``s). This is the write-once-runs-on-every-SDK
 property, now including ragbits v1.
 
 Two v1-specific rules the adapter cannot enforce for you, both handled below:
@@ -48,7 +48,7 @@ import rb2
 
 # Runnable as a script: examples/ragbits_travel/ is sys.path[0], so `agent` imports as a sibling.
 from agent import build_travel_agent
-from rb2.adapters.ragbits import build_connection_tools, prepare_agent, run_context
+from rb2.adapters.ragbits import build_tools, prepare_agent, run_context
 from rb2.auth.config import google_client_id, google_client_secret
 from rb2.connections import GOOGLE, OAuth2Resolver, connections
 
@@ -65,8 +65,8 @@ app = rb2.create_app()
 # Google is optional here, and "optional" has to mean the server still starts without it: the
 # framework validates every declared connection at boot, so declaring a Google connection with no
 # GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET fails the build outright. Check once, up front, and simply
-# do not declare the capability when its provider is unconfigured — `conns` then stays None and
-# `build_connection_tools` answers with no tools.
+# do not declare the capability when its provider is unconfigured — nothing is registered, and the
+# turn's capability set simply carries no calendar tools.
 GOOGLE_CONFIGURED = bool(google_client_id() and google_client_secret())
 
 if GOOGLE_CONFIGURED:
@@ -103,9 +103,10 @@ async def flight_search(
     """One turn of the flight-search agent, as a native ragbits v1 item stream.
 
     Calendar tools are attached per turn, only when the current user has connected Google Calendar —
-    the framework resolves the grant + refreshes the token and hands back ready-to-use v1 tools.
+    the framework resolved the grant + refreshed the token before this function ran, and
+    ``build_tools()`` renders this turn's capability set as ready-to-use v1 tools.
     """
-    tools = await build_connection_tools(conns, user_context)
+    tools = build_tools()
     agent = prepare_agent(build_travel_agent(extra_tools=tools), agent_history)
     # run_context() carries any approval the user just gave for a confirmation-guarded tool
     # (`book_flight`). Without it the agent would ask the same question on every turn.

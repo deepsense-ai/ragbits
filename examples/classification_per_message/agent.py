@@ -32,7 +32,7 @@ recent transcript — drilling into or acting on the same subject is ``continue`
 unrelated subject is ``new_topic``.
 
 ``server.py`` wires all five as **``before``-phase** write-time ``Annotator``s: the framework
-classifies them before the agent answers, hands the labels to the agent (``UserContext.annotations``)
+classifies them before the agent answers, hands the labels to the agent (``before_labels()``)
 — which reads only ``shift`` to decide whether to suggest a fresh conversation — and persists them.
 The labels themselves are shown to the user as a **card** after the reply (a turn epilogue's
 ``annotations_card``), so the agent no longer echoes them.
