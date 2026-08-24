@@ -54,13 +54,15 @@ everywhere contributions are applied — an extension must not depend on running
 | Field | What it does |
 | --- | --- |
 | `id` | The feature's one name (above). |
-| `sql_dir` | Idempotent `*.sql` files owned by the extension, applied sorted by filename after the core schema, under the same advisory lock. Extension tables may reference core tables — never the reverse. |
+| `schema` | The extension's `rb2.db.Schema`: its tables, created at boot under the `<id>/...` namespace. Extension code may read core tables — never the reverse. |
+| `on_erase` | Called inside core's erase transaction to delete what the extension keeps about a conversation. |
 | `routers` | FastAPI routers included before requests are served. |
 | `hooks` | One [`TurnHooks`](turn-hooks.md) object. |
 | `ui_dir` | The extension's frontend plugin **source**, shipped inside the wheel — see [Plugin UI](plugin-ui.md). |
 | `config` | Payload served under `features[id]`; `{}` when absent. Key presence is the feature flag. |
 | `configure` | Boot-time validation with the `RagbitsApp` — only called when built through `RagbitsApp.fastapi()`. |
 | `lifespan` | Async context entered inside FastAPI startup in id order, exited in reverse. |
+| `identity` | How this extension recognizes callers: its ordered identity providers, and optionally the user directory sharing reads (see [Browser authentication](../authentication-and-isolation/browser-authentication.md)). **At most one installed extension may set this** — provider precedence decides which credential authenticates a request, and the alphabetical ordering every other part uses is the wrong tiebreak for that, so two contributors is a boot error naming both. |
 
 ## Feature config is public
 

@@ -6,10 +6,16 @@ not something the browser ever has to parse.
 
 ## The package boundary
 
-`rb2-auth` has no dependency on `ragbits` — the dependency runs the other way. It
-duplicates a handful of small helpers (`resolve_dsn`, `default_tenant`, ...) from
-`rb2.history.config` rather than importing them, so the auth layer can be swapped or run
-standalone without pulling in the history stack.
+`rb2-auth` is a **serve extension** and depends on `ragbits`; core depends on no auth package
+(@nb/adr/0045). It once ran the other way, and duplicated a handful of helpers (`load_env`,
+`default_tenant`, `base_url`, ...) by hand to avoid the cycle that would have caused — those
+live in `rb2.config` now and are simply imported.
+
+Core owns the *seam*, in `ragbits.identity`: the `Principal` type, the provider chain
+`get_principal` walks, and the `UserDirectory` protocol sharing reads. `rb2-auth` supplies an
+implementation of that seam and nothing in core knows it is Google. Uninstalling the
+distribution leaves a server that boots, serves no `/api/auth/*`, and 401s every protected
+route — which is the test that keeps the boundary honest.
 
 ## The flow
 
@@ -36,10 +42,16 @@ standalone without pulling in the history stack.
 
 ## Identity: `Principal`
 
-Every protected route depends on `get_principal(request) -> Principal`, which tries — in
-order, each terminal — a bearer embed token, then the session cookie, then (only if neither is
-present) the dev escape hatch. A credential that *is* presented but invalid (garbage bearer,
-unknown or expired cookie) 401s immediately; it never falls through to the escape hatch.
+Every protected route depends on `get_principal(request) -> Principal`. It walks the identity
+providers the installed extension contributed, in the order that extension chose — for
+`rb2-auth`, a bearer embed token, then the session cookie — followed by the dev escape hatch
+when it is switched on.
+
+Each provider answers with one of three outcomes, and the third is the reason this is not a
+`Principal | None`: `Resolved` returns the caller, `Absent` means "no credential of my kind is
+here, try the next one", and `Rejected` **ends the walk immediately**. So a credential that *is*
+presented but invalid (garbage bearer, unknown or expired cookie) 401s; it never falls through
+to the next mechanism, and never to the escape hatch.
 
 ```python
 @dataclass
@@ -48,6 +60,7 @@ class Principal:
     tenant_key: str
     email: str | None = None
     groups: list[str] = field(default_factory=list)
+    anonymous: bool = False  # the dev principal; sharing and connections refuse it
 ```
 
 ## Tenant derivation

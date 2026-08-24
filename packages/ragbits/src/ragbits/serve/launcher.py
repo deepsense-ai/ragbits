@@ -1,5 +1,17 @@
 """Verifying a launcher call — what a project checks instead of trusting its surroundings.
 
+This is the *other* identity: who a call is **from**, not who it is **for**. A launcher proving
+itself to a project it started shares nothing with the end user behind a browser session except
+the word — no cookie, no tenant, no user row — so it sits beside :mod:`rb2.serve.identity` rather
+than inside it. The minting end is `crates/ragbits/src/identity.rs`; this is the verifying end, and
+the two are pinned to each other by a published example token
+(``contract/agent-image/v1/launcher-token.example.json``) that both sides test against.
+
+It lives in core because the surfaces it guards are core's and its extensions' — the project user
+directory, and the cross-tenant analytics read model (``rb2.analytics``). It used to live in
+``rb2.auth``, which meant an extension needing nothing but :func:`launcher_only` had to depend
+on the whole Google OAuth2 package (@nb/task/0059).
+
 A project exposes a few routes only its launcher may call — its user directory, and the cross-tenant
 analytics read model. Authenticating those by where the call appears to come from does not survive an
 execution provider (@nb/adr/0031): off one machine there is no shared loopback to appeal to, and a
@@ -31,7 +43,7 @@ from fastapi import HTTPException, Request
 PREFIX = "ragbits1"
 
 #: Where the token travels. Not ``Authorization``: that header is how a project resolves its *end
-#: users* (:mod:`rb2.auth.dependency`), and a launcher is not one of them.
+#: users* (:func:`rb2.serve.identity.get_principal`), and a launcher is not one of them.
 HEADER = "x-ragbits-launcher-token"
 
 PUBLIC_KEY_ENV = "RAGBITS_LAUNCHER_PUBLIC_KEY"

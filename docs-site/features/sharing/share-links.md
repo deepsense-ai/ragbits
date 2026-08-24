@@ -6,7 +6,7 @@ no per-recipient state, and no email involved — the link row itself is the gra
 every read. Sharing is within-tenant only; for inviting a specific person, see
 [Grants and write access](grants-and-write-access.md).
 
-All sharing routes require real authentication: under `RAGBITS_AUTH_DISABLED` the whole router
+All sharing routes require a real, named principal: for an `anonymous` one the whole router
 answers `503` — "share with a specific user" is meaningless when every caller collapses to the
 one synthetic dev principal.
 

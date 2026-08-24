@@ -22,9 +22,10 @@ from typing import Any, Literal
 from urllib.parse import urlencode
 
 import httpx
-from rb2.auth.config import base_url, google_client_id, google_client_secret
+from rb2.config import base_url
 
 from .base import ConnectionGrant, GrantRefused
+from .config import google_client_id, google_client_secret
 from .store import ConnectionGrantStore
 
 logger = logging.getLogger(__name__)
@@ -103,7 +104,7 @@ class OAuth2Resolver:
 
         A bare ``user_id`` is not a globally unique identity. Google login supplies one (the `sub`
         claim), but an embed token is minted from whatever ``user_id`` the host app sends
-        (``rb2.auth.router.EmbedTokenRequest`` constrains nothing), so two tenants embedding the
+        (``rb2.auth``'s embed-token request constrains nothing), so two tenants embedding the
         widget can each mint ``"alice"`` — and with the grant keyed on ``user_id`` alone, the second
         tenant's ``alice`` reads, refreshes and deletes the first tenant's OAuth access token. The
         tenant has to be *in* the key; checking it somewhere else would leave the key itself

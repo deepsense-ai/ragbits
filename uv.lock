@@ -3703,10 +3703,10 @@ version = "0.1.0"
 source = { editable = "packages/rb2" }
 dependencies = [
     { name = "ag-ui-protocol" },
+    { name = "cryptography" },
     { name = "fastapi" },
     { name = "httpx" },
     { name = "python-dotenv" },
-    { name = "rb2-auth" },
     { name = "rb2-db" },
     { name = "uvicorn" },
 ]
@@ -3714,10 +3714,10 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "ag-ui-protocol", specifier = ">=0.1.19" },
+    { name = "cryptography", specifier = ">=42" },
     { name = "fastapi", specifier = ">=0.115" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "python-dotenv", specifier = ">=1.0" },
-    { name = "rb2-auth", editable = "packages/rb2-auth" },
     { name = "rb2-db", editable = "crates/rb2-db" },
     { name = "uvicorn", specifier = ">=0.30" },
 ]
@@ -3768,7 +3768,6 @@ dependencies = [
     { name = "ag-ui-protocol" },
     { name = "pydantic-ai-slim", extra = ["ag-ui", "anthropic", "openai"] },
     { name = "rb2" },
-    { name = "rb2-auth" },
     { name = "rb2-connections" },
 ]
 
@@ -3777,7 +3776,6 @@ requires-dist = [
     { name = "ag-ui-protocol", specifier = ">=0.1.19" },
     { name = "pydantic-ai-slim", extras = ["anthropic", "openai", "ag-ui"], specifier = ">=2.1.0,<3" },
     { name = "rb2", editable = "packages/rb2" },
-    { name = "rb2-auth", editable = "packages/rb2-auth" },
     { name = "rb2-connections", editable = "packages/rb2-connections" },
 ]
 
@@ -3818,7 +3816,6 @@ source = { editable = "packages/rb2-analytics" }
 dependencies = [
     { name = "fastapi" },
     { name = "rb2" },
-    { name = "rb2-auth" },
     { name = "rb2-db" },
 ]
 
@@ -3826,7 +3823,6 @@ dependencies = [
 requires-dist = [
     { name = "fastapi", specifier = ">=0.115" },
     { name = "rb2", editable = "packages/rb2" },
-    { name = "rb2-auth", editable = "packages/rb2-auth" },
     { name = "rb2-db", editable = "crates/rb2-db" },
 ]
 
@@ -3840,22 +3836,18 @@ name = "rb2-auth"
 version = "0.1.0"
 source = { editable = "packages/rb2-auth" }
 dependencies = [
-    { name = "cryptography" },
     { name = "fastapi" },
     { name = "httpx" },
     { name = "pydantic" },
-    { name = "python-dotenv" },
     { name = "rb2" },
     { name = "rb2-db" },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "cryptography", specifier = ">=42" },
     { name = "fastapi", specifier = ">=0.115" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "pydantic", specifier = ">=2" },
-    { name = "python-dotenv", specifier = ">=1.0" },
     { name = "rb2", editable = "packages/rb2" },
     { name = "rb2-db", editable = "crates/rb2-db" },
 ]
@@ -3867,7 +3859,6 @@ source = { editable = "packages/rb2-bugreports" }
 dependencies = [
     { name = "fastapi" },
     { name = "rb2" },
-    { name = "rb2-auth" },
     { name = "rb2-db" },
 ]
 
@@ -3875,7 +3866,6 @@ dependencies = [
 requires-dist = [
     { name = "fastapi", specifier = ">=0.115" },
     { name = "rb2", editable = "packages/rb2" },
-    { name = "rb2-auth", editable = "packages/rb2-auth" },
     { name = "rb2-db", editable = "crates/rb2-db" },
 ]
 
@@ -3888,7 +3878,6 @@ dependencies = [
     { name = "fastapi" },
     { name = "httpx" },
     { name = "rb2" },
-    { name = "rb2-auth" },
     { name = "rb2-db" },
 ]
 
@@ -3898,7 +3887,6 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.115" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "rb2", editable = "packages/rb2" },
-    { name = "rb2-auth", editable = "packages/rb2-auth" },
     { name = "rb2-db", editable = "crates/rb2-db" },
 ]
 
@@ -3920,7 +3908,6 @@ source = { editable = "packages/rb2-feedback" }
 dependencies = [
     { name = "fastapi" },
     { name = "rb2" },
-    { name = "rb2-auth" },
     { name = "rb2-db" },
 ]
 
@@ -3928,7 +3915,6 @@ dependencies = [
 requires-dist = [
     { name = "fastapi", specifier = ">=0.115" },
     { name = "rb2", editable = "packages/rb2" },
-    { name = "rb2-auth", editable = "packages/rb2-auth" },
     { name = "rb2-db", editable = "crates/rb2-db" },
 ]
 
@@ -3975,7 +3961,6 @@ source = { editable = "packages/rb2-settings" }
 dependencies = [
     { name = "fastapi" },
     { name = "rb2" },
-    { name = "rb2-auth" },
     { name = "rb2-db" },
 ]
 
@@ -3983,7 +3968,6 @@ dependencies = [
 requires-dist = [
     { name = "fastapi", specifier = ">=0.115" },
     { name = "rb2", editable = "packages/rb2" },
-    { name = "rb2-auth", editable = "packages/rb2-auth" },
     { name = "rb2-db", editable = "crates/rb2-db" },
 ]
 

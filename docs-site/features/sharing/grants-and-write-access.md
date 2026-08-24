@@ -3,7 +3,7 @@
 Share a conversation with a specific person by email, at `read` or `write`. Nothing is mailed and
 no token changes hands — the recipient discovers the share **in the app**, under "shared with
 you", badged as new. Sharing is within-tenant; for the whole-organization link, see
-[Share links](share-links.md). Like all sharing, this is `503`'d under `RAGBITS_AUTH_DISABLED`.
+[Share links](share-links.md). Like all sharing, this is `503`'d for an `anonymous` principal.
 
 ## Inviting by email
 

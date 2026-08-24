@@ -343,7 +343,8 @@ pub struct ProjectRecord {
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub env: std::collections::BTreeMap<String, String>,
     /// Optional domain of its own (e.g. `support.acme.com`). When unset, the project is reached
-    /// at the launcher's path route `/{name}/`.
+    /// at the launcher's path route `/{name}/`. A bare host becomes an `https://` origin (see
+    /// [`chat_url_at`]); write a scheme to say otherwise.
     #[serde(default)]
     pub domain: Option<String>,
     /// Explicit deployment revisions with per-revision replicas and traffic weights. Empty means
@@ -428,7 +429,8 @@ pub struct ProjectSpec {
     pub name: String,
     #[serde(default = "default_true")]
     pub autostart: bool,
-    /// Optional domain of its own; unset means the launcher's path route `/{name}/`.
+    /// Optional domain of its own; unset means the launcher's path route `/{name}/`. A bare host
+    /// becomes an `https://` origin (see [`chat_url_at`]); write a scheme to say otherwise.
     #[serde(default)]
     pub domain: Option<String>,
     #[serde(default)]
@@ -459,7 +461,14 @@ pub fn chat_url_at(
     public_url: Option<&str>,
 ) -> String {
     match &record.domain {
-        Some(domain) => format!("http://{domain}/"),
+        // A registered domain is a real, externally-reachable origin, so it defaults to https.
+        // Plain http was never serviceable there: a browser will not return a `Secure` session
+        // cookie to it, Google refuses a non-localhost http `redirect_uri`, and ragbits refuses to
+        // boot the no-auth escape hatch on one (@nb/adr/0045) — a project on its own domain got a
+        // BASE_URL that broke all three. An operator genuinely fronting a plain-http internal host
+        // says so with an explicit scheme, which is honoured as written.
+        Some(domain) if domain.contains("://") => format!("{}/", domain.trim_end_matches('/')),
+        Some(domain) => format!("https://{domain}/"),
         None => match public_url {
             Some(origin) => format!("{}/{name}/", origin.trim_end_matches('/')),
             None => format!("http://127.0.0.1:{server_port}/{name}/"),
@@ -867,14 +876,31 @@ mod tests {
         );
     }
 
+    /// A bare domain is https. It is the address a browser reaches the project at, and plain http
+    /// there breaks the `Secure` session cookie, Google's `redirect_uri` check, and the no-auth
+    /// hatch's boot refusal all at once.
     #[test]
     fn a_domain_backed_agent_keeps_its_own_origin() {
         let record = record_on_port(8102, Some("chat.example.com".into()));
 
         assert_eq!(
             chat_url_at("x", &record, 8000, None).trim_end_matches('/'),
-            "http://chat.example.com"
+            "https://chat.example.com"
         );
+    }
+
+    /// ...unless the operator wrote a scheme, which is the escape hatch for a plain-http internal
+    /// host. Stated explicitly, so it cannot be arrived at by forgetting to configure TLS.
+    #[test]
+    fn an_explicit_scheme_on_a_domain_is_honoured_as_written() {
+        for (domain, expected) in [
+            ("http://box.internal:9000", "http://box.internal:9000"),
+            ("https://chat.example.com", "https://chat.example.com"),
+            ("http://box.internal/", "http://box.internal"),
+        ] {
+            let record = record_on_port(8102, Some(domain.into()));
+            assert_eq!(chat_url_at("x", &record, 8000, None).trim_end_matches('/'), expected);
+        }
     }
 
     /// Configs round-trip through `save` on every submission, so a record that never asked for

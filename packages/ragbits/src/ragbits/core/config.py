@@ -1,4 +1,8 @@
-"""Serve-layer configuration. DSN/tenant/model resolution is reused from ``history.config``."""
+"""Serve-layer configuration: request limits, agent/frontend defaults, and the uvicorn bind.
+
+The CORS allowlist (``allowed_origins``/``cors_origins_defaulted``) and env loading come from
+:mod:`rb2.config` and are re-exported here, where the serve layer has always read them from.
+"""
 
 from __future__ import annotations
 
@@ -6,7 +10,9 @@ import logging
 import os
 from pathlib import Path
 
-from rb2.history.config import load_env
+from rb2.config import allowed_origins as allowed_origins
+from rb2.config import cors_origins_defaulted as cors_origins_defaulted
+from rb2.config import load_env
 
 logger = logging.getLogger("serve")
 
@@ -108,25 +114,3 @@ def serve_bind_kwargs(host: str | None = None, port: int | None = None, uds: str
     if uds or (host is None and port is None and serve_uds()):
         return {"uds": uds or serve_uds()}  # type: ignore[dict-item]
     return {"host": host or serve_host(), "port": port or serve_port()}
-
-
-def allowed_origins() -> list[str]:
-    """CORS origins allowed to send credentials (cookies) to this server.
-
-    Comma-separated; wildcard (``*``) is rejected by browsers together with ``allow_credentials=True``,
-    so this must be an explicit list once auth is live — the default covers every dev server this
-    repo ships (the chat app on :5173 and the embed demo on :5175), so the demos work against a
-    real server out of the box. A rejected preflight is invisible to the page (the widget simply
-    never gets an answer), which is why the default errs on inclusive.
-    """
-    load_env()
-    raw = os.getenv("AGUI_ALLOWED_ORIGINS", "http://localhost:5173,http://localhost:5175")
-    return [origin.strip() for origin in raw.split(",") if origin.strip()]
-
-
-def cors_origins_defaulted() -> bool:
-    """Whether the CORS allowlist is the built-in localhost dev default (``AGUI_ALLOWED_ORIGINS``
-    unset). A production deployment that leaves it unset credential-allows dev origins — the caller
-    warns loudly, mirroring the ``BASE_URL``/``RAGBITS_AUTH_DISABLED`` warnings."""
-    load_env()
-    return os.getenv("AGUI_ALLOWED_ORIGINS") is None

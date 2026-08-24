@@ -18,6 +18,7 @@ import pytest
 import respx
 from fastapi.testclient import TestClient
 from launcher_credential import Launcher
+from rb2.config import validate_return_to
 from rb2.history.tables import (
     AGUI_EVENTS,
     CONVERSATIONS,
@@ -26,15 +27,16 @@ from rb2.history.tables import (
     TURNS,
 )
 from rb2.serve.app import build_fastapi_app
-from rb2.auth.config import validate_return_to
-from rb2.auth.embed_tokens import mint_embed_token, verify_embed_token
-from rb2.auth.launcher import (
+from rb2.serve.launcher import (
     HEADER,
     INSTANCE_ENV,
     PUBLIC_KEY_ENV,
     SCOPE_ADMIN,
     _signed_claims,
 )
+from rb2.web import extension as web_extension
+from rb2.auth import extension as auth_extension
+from rb2.auth.embed_tokens import mint_embed_token, verify_embed_token
 from rb2.auth.session_store import AuthSessionStore
 from rb2.auth.tables import SESSIONS, SESSIONS_BY_EXPIRY, USERS, USERS_BY_EMAIL, to_ms
 from rb2.serve.identity import get_principal
@@ -576,7 +578,7 @@ def test_google_oauth2_callback_denied_consent_redirects_cleanly(monkeypatch, db
 
 
 def test_base_url_is_insecure_flags_only_nonlocal_http(monkeypatch):
-    from rb2.auth.config import base_url_is_insecure
+    from rb2.config import base_url_is_insecure
 
     def _for(url: str) -> bool:
         monkeypatch.setenv("BASE_URL", url)
@@ -660,7 +662,7 @@ def test_a_foreign_origin_is_still_refused(monkeypatch):
 def test_the_session_cookie_is_scoped_to_the_path_the_server_is_served_under(monkeypatch):
     """Agents proxied onto one origin must not share one `session_id` slot — signing into the second
     would overwrite the first's cookie and appear to sign you out of an agent you never left."""
-    from rb2.auth.config import cookie_path
+    from rb2.config import cookie_path
 
     monkeypatch.setenv("BASE_URL", "http://127.0.0.1:8000/trip-concierge")
     assert cookie_path() == "/trip-concierge"
@@ -670,7 +672,7 @@ def test_the_session_cookie_is_scoped_to_the_path_the_server_is_served_under(mon
 
 def test_a_standalone_server_keeps_the_root_cookie_path(monkeypatch):
     """No prefix, no change — or every existing deployment drops its users' sessions on upgrade."""
-    from rb2.auth.config import cookie_path
+    from rb2.config import cookie_path
 
     for base in ("http://localhost:8100", "http://localhost:8100/", "https://chat.example.com"):
         monkeypatch.setenv("BASE_URL", base)
@@ -753,3 +755,271 @@ def test_auth_still_reports_on_when_the_flag_is_absent(app_client, monkeypatch, 
     with TestClient(app) as client:
         assert client.get("/api/config").json()["authentication"]["enabled"] is True
         assert client.get("/api/auth/user").status_code == 401
+
+
+# --- the identity seam: the guarantees the provider chain has to keep (@nb/task/0059) -------------
+
+
+def test_a_forged_bearer_token_401s_even_with_the_escape_hatch_installed(disabled_auth_client):
+    """A presented-but-invalid credential must never fall through to the next provider.
+
+    This is the whole reason ``rb2.serve.identity`` answers with a three-valued outcome rather than
+    ``Principal | None``. ``disabled_auth_client`` has ``RAGBITS_AUTH_DISABLED`` set, so
+    ``NoAuthProvider`` sits at the end of the chain handing out a dev principal to anyone who asks.
+    A request carrying a **forged** embed token must still be refused: the embed provider
+    recognized the credential's shape, could not verify it, and that has to end the walk.
+
+    Get this wrong — collapse "absent" and "rejected" into one falsy value — and a forger is
+    quietly upgraded to the dev principal, which under the escape hatch owns everything.
+    """
+    forged = {"Authorization": "Bearer not-a-real-token.aaaa"}
+
+    assert disabled_auth_client.get("/api/conversations", headers=forged).status_code == 401
+    # ...while presenting nothing at all still gets the dev principal, or the test proves nothing.
+    assert disabled_auth_client.get("/api/conversations").status_code == 200
+
+
+def test_a_tampered_embed_token_401s_rather_than_falling_through(disabled_auth_client, monkeypatch):
+    """The same rule against a token that is *almost* right: this server's own secret, a real user,
+    a payload the widget would send — and one byte of the signature flipped in transit."""
+    monkeypatch.setenv("EMBED_SIGNING_SECRET", "the-real-secret")
+    body, _, signature = mint_embed_token(user_id="someone", tenant_key="someone", secret="the-real-secret").partition(
+        "."
+    )
+    flipped = ("B" if signature[0] == "A" else "A") + signature[1:]
+    assert flipped != signature
+
+    assert (
+        disabled_auth_client.get(
+            "/api/conversations", headers={"Authorization": f"Bearer {body}.{flipped}"}
+        ).status_code
+        == 401
+    )
+    # ...and the untouched token is genuinely good, or the assertion above proves only that some
+    # unrelated thing about the request was wrong.
+    assert (
+        disabled_auth_client.get(
+            "/api/conversations", headers={"Authorization": f"Bearer {body}.{signature}"}
+        ).status_code
+        == 200
+    )
+
+
+def test_the_escape_hatch_refuses_to_boot_on_a_reachable_http_origin(monkeypatch, db_conn, tenant):
+    """``RAGBITS_AUTH_DISABLED`` on a non-localhost ``http://`` origin is a boot error, not a warning.
+
+    That combination is a deployment a browser can reach, accepting every request as a synthetic
+    administrator. It used to log a line and carry on; the boot is the last moment an operator is
+    still listening.
+    """
+    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
+    monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
+    monkeypatch.setenv("BASE_URL", "http://staging.internal:8100")
+
+    with pytest.raises(RuntimeError, match="RAGBITS_AUTH_DISABLED"):
+        build_fastapi_app(adapters={}, db=db_conn)
+
+    # The same flag on a localhost origin is the supported local-dev case and must still work.
+    monkeypatch.setenv("BASE_URL", "http://localhost:8100")
+    build_fastapi_app(adapters={}, db=db_conn)
+
+
+def test_two_identity_extensions_are_a_boot_error_naming_both(db_conn):
+    """Provider precedence decides which credential authenticates a request, and the extension
+    system orders everything else alphabetically — the wrong tiebreak for a security property.
+    Rather than pick silently, refuse the boot."""
+    from rb2.serve.identity import IdentityContribution  # noqa: I001
+    from rb2.core.extension import Extension
+
+    def _contribution() -> IdentityContribution:
+        return IdentityContribution(providers=())
+
+    rival = Extension(id="rival_auth", identity=_contribution)
+
+    with pytest.raises(ValueError, match="auth, rival_auth"):
+        build_fastapi_app(
+            adapters={},
+            db=db_conn,
+            extensions={"auth": auth_extension(), "rival_auth": rival},
+        )
+
+
+def test_a_provider_returning_something_else_is_refused_not_skipped(disabled_auth_client):
+    """A `match` with no matching case falls through silently, and that is the one remaining way
+    the three-valued outcome could be defeated: a provider returning `None` — exactly the shape
+    `IdentityOutcome` exists to outlaw — would match nothing, the walk would continue, and the
+    no-auth hatch waiting at the end would hand the caller a dev principal.
+
+    So an unrecognized outcome is an error, not a skip. Uses the escape-hatch client on purpose:
+    that is the configuration where falling through is a privilege escalation rather than a 401.
+    """
+
+    class _Broken:
+        async def resolve(self, request):
+            return None  # a provider written against the old `Principal | None` contract
+
+    app = disabled_auth_client.app
+    original = app.state.identity_providers
+    app.state.identity_providers = [_Broken(), *original]
+    try:
+        with pytest.raises(TypeError, match="not an IdentityOutcome"):
+            disabled_auth_client.get("/api/conversations")
+    finally:
+        app.state.identity_providers = original
+
+    # ...and with the broken provider gone, the hatch still works as before.
+    assert disabled_auth_client.get("/api/conversations").status_code == 200
+
+
+def test_app_use_google_oauth_is_how_sign_in_gets_configured(monkeypatch, db_conn, tenant):
+    """`app.use(google_oauth(...))` is the only way to configure auth other than the environment.
+
+    `RagbitsApp.set_auth` and `build_fastapi_app(auth_config=...)` are gone (@nb/task/0100), so core
+    has no auth-shaped parameter at all — which is the point of the seam, and also means the
+    replacement path needs a test of its own rather than inheriting the old one's coverage.
+    """
+    from rb2.auth import AuthConfig, GoogleOAuth2Provider, google_oauth
+
+    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
+    monkeypatch.delenv("RAGBITS_AUTH_DISABLED", raising=False)
+    # Deliberately absent from the environment: if the explicit config were ignored, the extension
+    # would fall back to env autodetection, find nothing, and report auth off.
+    monkeypatch.delenv("GOOGLE_CLIENT_ID", raising=False)
+    monkeypatch.delenv("GOOGLE_CLIENT_SECRET", raising=False)
+
+    configured = AuthConfig(
+        provider=GoogleOAuth2Provider,
+        client_id="explicit-client-id",
+        client_secret="explicit-secret",
+        redirect_uri="http://localhost:8100/api/auth/callback/google",
+    )
+    app = build_fastapi_app(
+        adapters={}, db=db_conn, extensions={"auth": google_oauth(configured), "web": web_extension()}
+    )
+    with TestClient(app) as client:
+        assert client.get("/api/config").json()["authentication"] == {
+            "enabled": True,
+            "auth_types": ["oauth2"],
+            "oauth2_providers": ["google"],
+        }
+        # ...and the config that reached app.state is the one handed over, not one from the env.
+        assert app.state.auth_config.client_id == "explicit-client-id"
+        # The authorize URL is built from it, which is what "configured" has to mean in practice.
+        assert "explicit-client-id" in client.get("/api/auth/authorize/google").json()["authorize_url"]
+
+
+def test_without_an_explicit_config_the_extension_reads_the_environment(monkeypatch, db_conn, tenant):
+    """The zero-argument entry-point factory still autodetects, so installing the package is enough."""
+    from rb2.auth import extension as auth_extension
+
+    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
+    monkeypatch.delenv("RAGBITS_AUTH_DISABLED", raising=False)
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "from-the-environment")
+    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "env-secret")
+    monkeypatch.setenv("BASE_URL", "http://localhost:8100")
+
+    app = build_fastapi_app(adapters={}, db=db_conn, extensions={"auth": auth_extension(), "web": web_extension()})
+    with TestClient(app) as client:
+        assert client.get("/api/config").json()["authentication"]["enabled"] is True
+        assert app.state.auth_config.client_id == "from-the-environment"
+
+
+def test_a_second_identity_extension_describes_its_own_sign_in(monkeypatch, db_conn, tenant):
+    """`/api/config`'s `authentication` block belongs to whoever contributes identity.
+
+    Core used to build it from `app.state.auth_config` and `provider.name` — an `AuthConfig`'s
+    shape, which is `rb2.auth`'s alone. Any other identity extension could therefore contribute
+    working providers and *still* be reported as "no sign-in available", leaving `SignInGate` with
+    nothing to render on a server that authenticates people perfectly well. It is published now
+    (`rb2.serve.identity.sign_in_description`), so the extension that runs the flow is the one that
+    describes it, and core serializes what it finds.
+
+    The extension here has no `AuthConfig` anywhere in it, which is the point.
+    """
+    from contextlib import asynccontextmanager
+
+    from rb2.core.extension import Extension
+    from rb2.serve.identity import Absent, IdentityContribution, Principal, Resolved
+
+    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
+    monkeypatch.delenv("RAGBITS_AUTH_DISABLED", raising=False)
+
+    class _SamlProvider:
+        async def resolve(self, request):
+            user = request.headers.get("x-saml-subject")
+            return Resolved(Principal(user_id=user, tenant_key=tenant)) if user else Absent()
+
+    @asynccontextmanager
+    async def _lifespan(app):
+        app.state.authentication = {"enabled": True, "auth_types": ["saml"], "oauth2_providers": []}
+        yield
+
+    saml = Extension(
+        id="saml",
+        lifespan=_lifespan,
+        identity=lambda: IdentityContribution(providers=(_SamlProvider(),)),
+    )
+    app = build_fastapi_app(adapters={}, db=db_conn, extensions={"saml": saml, "web": web_extension()})
+    with TestClient(app) as client:
+        assert client.get("/api/config").json()["authentication"] == {
+            "enabled": True,
+            "auth_types": ["saml"],
+            "oauth2_providers": [],
+        }
+        # ...and it is genuinely authenticating, not merely claiming to.
+        assert client.get("/api/conversations", headers={"x-saml-subject": "alice"}).status_code == 200
+        assert client.get("/api/conversations").status_code == 401
+
+
+def test_an_identity_extension_with_no_sign_in_flow_says_so(monkeypatch, db_conn, tenant):
+    """The other half: contributing identity and offering a sign-in flow are different claims.
+
+    An extension that only *verifies* a credential it was handed — an embed token, a fronting
+    proxy's assertion — has no login screen to send a browser to. Publishing nothing gets the
+    honest default rather than a screen with no flow behind it.
+    """
+    from rb2.core.extension import Extension
+    from rb2.serve.identity import Absent, IdentityContribution, Principal, Resolved
+
+    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
+    monkeypatch.delenv("RAGBITS_AUTH_DISABLED", raising=False)
+
+    class _HeaderProvider:
+        async def resolve(self, request):
+            user = request.headers.get("x-forwarded-user")
+            return Resolved(Principal(user_id=user, tenant_key=tenant)) if user else Absent()
+
+    proxy_auth = Extension(id="proxy_auth", identity=lambda: IdentityContribution(providers=(_HeaderProvider(),)))
+    # `/api/config` is the web channel's route (@nb/adr/0039), so a pinned set has to include it.
+    app = build_fastapi_app(adapters={}, db=db_conn, extensions={"proxy_auth": proxy_auth, "web": web_extension()})
+    with TestClient(app) as client:
+        assert client.get("/api/conversations", headers={"x-forwarded-user": "alice"}).status_code == 200
+        assert client.get("/api/config").json()["authentication"] == {
+            "enabled": False,
+            "auth_types": [],
+            "oauth2_providers": [],
+        }
+
+
+def test_the_escape_hatch_overrides_a_published_sign_in_description(monkeypatch, db_conn, tenant):
+    """Under the no-auth hatch every request is already the dev principal, so a client told auth is
+    on would render a sign-in screen that cannot change the answer — an app you can neither use nor
+    sign into. The hatch is core's, so the override is core's, whatever the extension published."""
+    from contextlib import asynccontextmanager
+
+    from rb2.core.extension import Extension
+    from rb2.serve.identity import IdentityContribution
+
+    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
+    monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
+    monkeypatch.setenv("BASE_URL", "http://localhost:8100")
+
+    @asynccontextmanager
+    async def _lifespan(app):
+        app.state.authentication = {"enabled": True, "auth_types": ["saml"], "oauth2_providers": []}
+        yield
+
+    saml = Extension(id="saml", lifespan=_lifespan, identity=lambda: IdentityContribution(providers=()))
+    app = build_fastapi_app(adapters={}, db=db_conn, extensions={"saml": saml, "web": web_extension()})
+    with TestClient(app) as client:
+        assert client.get("/api/config").json()["authentication"]["enabled"] is False

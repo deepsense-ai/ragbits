@@ -29,12 +29,12 @@ launcher instead: [Serve, proxy, and admin](../launcher/serve-proxy-and-admin.md
 | `AGUI_ALLOWED_ORIGINS` | `http://localhost:5173,http://localhost:5175` | CORS origins allowed to send credentials. The default covers the repo's dev servers; leaving it unset in production logs a loud warning — set it to your real frontend origin(s). A rejected preflight is invisible to the page, so misconfiguration looks like "the widget never gets an answer" |
 | `RAGBITS_FRONTEND_DIST` | unset | A built chat UI to mount when the app never called `set_frontend` (the launcher injects this). A path with no `index.html` is ignored with a warning rather than failing boot |
 | `RAGBITS_DISABLE_EXTENSIONS` | unset | Comma-separated extension ids to drop for this process — the operator's knob for `app.disable()` |
-| `RAGBITS_AUTH_DISABLED` | unset | Dev escape hatch: `/agui` and history endpoints accept unauthenticated requests as a synthetic principal. Warned loudly at boot; never run production like this |
+| `RAGBITS_AUTH_DISABLED` | unset | Dev escape hatch: `/agui` and history endpoints accept unauthenticated requests as a synthetic `anonymous` principal. Warned loudly at boot, and a **boot error** if `BASE_URL` is a non-localhost `http://` origin — that combination is a reachable deployment served as an administrator. Never run production like this |
 | `RAGBITS_MAX_REQUEST_BYTES` | 40 MiB | Hard cap on a `POST /agui` body (sized for the 25 MB attachment budget as base64) |
 | `RAGBITS_TENANT_ID` | `demo-tenant` | The tenant this process serves — see [Tenant and owner isolation](../authentication-and-isolation/tenant-and-owner-isolation.md) |
 | `RAGBITS_DB_PATH` | unset | Explicit path to the embedded database file (overrides everything) |
 | `RAGBITS_STATE_DIR` | unset | Per-agent state dir (the launcher sets this); the database lives at `$RAGBITS_STATE_DIR/ragbits.redb`. With neither set, a bare run uses `./.ragbits/ragbits.redb` |
-| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` / `BASE_URL` | unset | Auto-configures OAuth2 sign-in when the app never called `set_auth` |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` / `BASE_URL` | unset | Auto-configures OAuth2 sign-in when the app never passed a config to `app.use(google_oauth(...))` |
 
 Malformed integer overrides are ignored with a warning naming the variable — a typo configures
 the default, never something else silently.

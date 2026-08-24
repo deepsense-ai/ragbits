@@ -338,17 +338,24 @@ def test_note_tenant_dedups_in_first_seen_order():
     assert report.tenants == ["b", None, "a"]
 
 
-def test_installed_schemas_includes_core_auth_and_extensions_with_a_schema():
+def test_installed_schemas_is_core_plus_whatever_declares_one():
+    """``auth`` used to be named here beside ``core``. It is an extension like any other now
+    (@nb/adr/0045), so it arrives by discovery — which is why a *pinned* set that does not include
+    it gets no ``auth`` tables, and the default (entry-point discovery) does."""
+
     class Ext:
         def __init__(self, id, schema):
             self.id, self.schema = id, schema
 
     ext_schema = Schema(version=1, tables=[TableSpec("t", key=("k",))])
     schemas = installed_schemas({"x": Ext("x", ext_schema), "y": Ext("y", None)})
-    assert schemas == {"core": CORE_SCHEMA, "auth": AUTH_SCHEMA, "x": ext_schema}
-    # Entry-point discovery is the default; whatever is installed, core and auth are always there.
+    assert schemas == {"core": CORE_SCHEMA, "x": ext_schema}
+
+    # Entry-point discovery is the default: core always, and auth because rb2-auth is installed
+    # in this workspace — through the same door as every other extension, not a special case.
     discovered = installed_schemas()
-    assert discovered["core"] is CORE_SCHEMA and discovered["auth"] is AUTH_SCHEMA
+    assert discovered["core"] is CORE_SCHEMA
+    assert discovered["auth"] is AUTH_SCHEMA
 
 
 # --- sinks ---------------------------------------------------------------------------------------

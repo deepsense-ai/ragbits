@@ -78,7 +78,7 @@ and `summary.complete: false`; a capped payload reports `truncated: true` in the
 ## Access
 
 The endpoint is an operator surface: it covers every tenant in the project and answers only a call the
-launcher signed for this instance, scoped to analytics (`rb2.auth.launcher`). It used to answer any
+launcher signed for this instance, scoped to analytics (`rb2.serve.launcher`). It used to answer any
 call from a local peer, which measured the launcher's proxy connection rather than the browser behind
 it. The same module computes turn, conversation and project measures, so there is no second statistics
 endpoint with another interpretation of cost or tokens.

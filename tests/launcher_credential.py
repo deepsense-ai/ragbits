@@ -14,7 +14,7 @@ import time
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from rb2.auth.launcher import HEADER, PREFIX
+from rb2.serve.launcher import HEADER, PREFIX
 
 
 def _b64(raw: bytes) -> str:

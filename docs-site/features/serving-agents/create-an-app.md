@@ -44,7 +44,7 @@ themes values as keyword arguments.
 | `set_themes([...], default=)` | The theme switcher's cycle order and what a fresh browser starts on. Validates non-empty and that `default` is in the list |
 | `set_uploads(True)` | The composer's file picker. Off by default; when on, `/api/config` reports `supports_upload: true` and uploaded files ride the trailing user message as native AG-UI multimodal content |
 | `set_frontend(dist)` | Serve a built frontend (a Vite `dist/`) from this server, same-origin, behind every API route. Off by default — without it the server is API-only and the UI runs wherever it likes, cross-origin. Validated at boot, not at call time: a missing build fails `fastapi()` loudly |
-| `set_auth(AuthConfig)` | Explicit auth configuration, instead of the env-var autodetection (`GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`/`BASE_URL`). See [Browser authentication](../authentication-and-isolation/browser-authentication.md) |
+| `use(google_oauth(AuthConfig(...)))` | Explicit auth configuration, instead of the env-var autodetection (`GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`/`BASE_URL`). Sign-in is a serve extension, configured like any other. See [Browser authentication](../authentication-and-isolation/browser-authentication.md) |
 | `set_epilogue(*producers, classify_inline=, budget_s=)` | Post-turn follow-up events appended to the response stream — see [Turn epilogue](turn-epilogue.md) |
 | `use(extension)` / `disable(id)` | Add a parameterized serve extension, or turn an installed one off for this app — see [Serve extensions](../extensions-and-plugins/serve-extensions.md) |
 

@@ -16,10 +16,11 @@ This router only mints and manages grants; the reading (and the write gate on ``
 in ``app.py``, which asks ``ConversationShareStore.effective_permission`` — the single place the
 owner / grant / org-link sources are combined.
 
-Every route requires a real principal and is **not** supported under ``RAGBITS_AUTH_DISABLED`` (the
-router-level :func:`_reject_if_auth_disabled` 503s the lot): "share with a specific user" is
-meaningless when every caller collapses to the one synthetic ``dev`` principal — exactly the reasoning
-``connections_router`` documents for the same guard.
+Every route requires a real, named principal and a user directory to name others with — the
+router-level :func:`_require_named_principal` 503s the lot otherwise. "Share with a specific user"
+is meaningless when the caller is the one synthetic ``dev`` principal the no-auth escape hatch hands
+out, and unanswerable when no installed extension can say who anyone is (exactly the reasoning
+``connections_router`` documents for the same guard).
 """
 
 from __future__ import annotations
@@ -30,12 +31,9 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
-from rb2.auth.config import auth_disabled
-from rb2.auth.dependency import get_principal
-from rb2.auth.session_store import AuthSessionStore
 
-from rb2.core.principal import Principal
 from rb2.core.store import AguiStore, ConversationShareStore, Permission, owned_by, parse_permission
+from rb2.serve.identity import Principal, UserDirectory, get_principal, user_directory
 
 # A deliberately liberal sanity check — a local part, an ``@``, and a dotted domain, none containing
 # whitespace or ``@``. Not RFC-5322 (that needs a real validator and a dependency); just enough to
@@ -65,18 +63,29 @@ def _outside_org(tenant_key: str, email: str) -> bool:
     return email.rsplit("@", 1)[-1].strip().lower() != tenant_key.strip().lower()
 
 
-def _reject_if_auth_disabled() -> None:
-    """Router-level dependency: 503 every sharing route when auth is disabled. Independent of any
-    per-call check — a server with ``RAGBITS_AUTH_DISABLED`` set would otherwise let anonymous callers
-    share as (and among) the single ``dev`` principal, which shares nothing meaningfully."""
-    if auth_disabled():
+def _require_named_principal(request: Request, principal: Principal = Depends(get_principal)) -> UserDirectory:
+    """Router-level dependency: the caller must be a real person, and this server must be able to
+    name other people. Returns the directory, so no route re-derives it.
+
+    Two ways to fail, one answer. An **anonymous** principal is the no-auth escape hatch's synthetic
+    ``dev`` user: every caller collapses to it, so sharing with "a specific user" grants nothing.
+    A **missing directory** means no installed extension keeps a user table, so there is no one to
+    look an invitee up in. Both are configuration, not a bad request — hence 503 rather than 4xx.
+
+    Evaluated per request, off the principal, rather than read from a process-global env var at
+    import time: the same server can hand out a real principal on one request and an anonymous one
+    on the next, and only the second should be refused.
+    """
+    directory = user_directory(request.app)
+    if principal.anonymous or directory is None:
         raise HTTPException(
             status_code=503,
-            detail="Conversation sharing requires real authentication (RAGBITS_AUTH_DISABLED is set)",
+            detail="Conversation sharing requires real authentication",
         )
+    return directory
 
 
-shares_router = APIRouter(tags=["shares"], dependencies=[Depends(_reject_if_auth_disabled)])
+shares_router = APIRouter(tags=["shares"], dependencies=[Depends(_require_named_principal)])
 
 
 # --- request/response shapes ---------------------------------------------------------------------
@@ -118,6 +127,7 @@ async def invite_to_conversation(
     body: InviteRequest,
     request: Request,
     principal: Principal = Depends(get_principal),
+    directory: UserDirectory = Depends(_require_named_principal),
 ) -> dict:
     """Invite a collaborator by email at ``read`` or ``write`` — owner only; every non-owner outcome
     is a 404, before the email is even looked at.
@@ -145,7 +155,6 @@ async def invite_to_conversation(
     # must not hand a non-owner a fake "granted" for a conversation that reads as 404 to them
     # everywhere else. The store-level owner guards stay as defense-in-depth.
     await _require_owner(db, tenant_id, conversation_id, principal)
-    directory = AuthSessionStore(db)
     shares = ConversationShareStore(db)
     grantee = await directory.get_user_by_email(email)
 
@@ -188,7 +197,10 @@ async def invite_to_conversation(
 
 @shares_router.get("/api/conversations/{conversation_id}/shares")
 async def list_conversation_shares(
-    conversation_id: str, request: Request, principal: Principal = Depends(get_principal)
+    conversation_id: str,
+    request: Request,
+    principal: Principal = Depends(get_principal),
+    directory: UserDirectory = Depends(_require_named_principal),
 ) -> dict:
     """Who and what can reach this conversation (owner only): current grantees with their permission
     (and display name/email where known), addresses still waiting for a first sign-in, and the org
@@ -200,7 +212,7 @@ async def list_conversation_shares(
     grants = await asyncio.to_thread(shares.list_shares, tenant_id, conversation_id, principal.user_id)
     pending = await asyncio.to_thread(shares.list_pending_shares, tenant_id, conversation_id, principal.user_id)
     link = await asyncio.to_thread(shares.get_org_link, tenant_id, conversation_id, principal.user_id)
-    identities = await AuthSessionStore(db).get_users_by_ids([g["grantee_user_id"] for g in grants])
+    identities = await directory.get_users_by_ids([g["grantee_user_id"] for g in grants])
 
     def _grantee(g: dict) -> dict:
         who = identities.get(g["grantee_user_id"])

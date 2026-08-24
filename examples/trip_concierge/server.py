@@ -85,12 +85,14 @@ from agent import (
 from pydantic_ai import AgentRunResultEvent
 from pydantic_ai.messages import AgentStreamEvent, BinaryContent, ModelMessage
 from rb2 import Epilogue, annotations_card, text_message
+from rb2.config import base_url
 from rb2.adapters.pydantic import build_tools
 from rb2.annotations import Annotator, TurnText, single_label
 from rb2.annotations.serve import annotations, before_labels
-from rb2.auth.config import base_url, embed_signing_secret, google_client_id, google_client_secret
+from rb2.config import base_url, configured
 from rb2.connections import connections
 from rb2.connections import GOOGLE, OAuth2Resolver, connections
+from rb2.connections.config import google_client_id, google_client_secret
 
 # GoogleCalendarTools is shared verbatim across the travel examples — add examples/_shared to the path.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))

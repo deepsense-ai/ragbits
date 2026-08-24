@@ -37,7 +37,7 @@ pub const ENV_INSTANCE_ID: &str = "RAGBITS_INSTANCE_ID";
 /// would be a project that chooses which launcher to trust.
 pub const ENV_LAUNCHER_PUBLIC_KEY: &str = "RAGBITS_LAUNCHER_PUBLIC_KEY";
 /// Header carrying a minted launcher token. Deliberately not `Authorization`: that header is where
-/// a project resolves its *end users* (`rb2.auth.dependency`), and a launcher is not one of them.
+/// a project resolves its *end users* (`ragbits.identity.get_principal`), and a launcher is not one of them.
 /// The credential the launcher presents to a remote execution provider, sent unchanged as the
 /// `Authorization` header of every contract call (`contract/execution-provider/v1.md`).
 pub const ENV_PROVIDER_CREDENTIAL: &str = "RAGBITS_PROVIDER_CREDENTIAL";

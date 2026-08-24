@@ -46,14 +46,9 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Respons
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.routing import APIRoute
 from pydantic import BaseModel
-from rb2.auth import AuthConfig
-from rb2.auth import router as auth_router
-from rb2.auth.config import auth_disabled, base_url, base_url_is_insecure, default_auth_config
-from rb2.auth.dependency import get_principal
-from rb2.auth.launcher import INSTANCE_ENV
-from rb2.auth.session_store import AuthSessionStore
 from rb2.db import Database, apply_schemas
 
+from rb2.core import background
 from rb2.core.adapter import AgentAdapter
 from rb2.core.config import allowed_origins, cors_origins_defaulted
 from rb2.core.epilogue import DEFAULT_EPILOGUE_BUDGET_S, EpilogueProducer
@@ -64,6 +59,7 @@ from rb2.core.extension import (
     extension_lifespans,
     installed_extension_ids,
     normalize_extensions,
+    resolve_identity,
     warn_unknown_surfaces,
 )
 from rb2.core.principal import Principal
@@ -90,6 +86,14 @@ from rb2.history.memory_journal import PayloadCipher
 from rb2.history.retention import ERASE_USAGE_MODES, aerase_conversation
 
 from .adapters import default_adapters
+from .identity import (
+    NoAuthProvider,
+    UserDirectory,
+    get_principal,
+    no_auth_enabled,
+    user_directory,
+)
+from .launcher import INSTANCE_ENV
 from .schemas import installed_schemas, schema_owners
 from .shares import shares_router
 
@@ -290,38 +294,18 @@ class RenameConversationRequest(BaseModel):
     title: str
 
 
-async def _sweep_expired_auth_rows(db: Database) -> None:
-    """One cleanup pass over the auth tables that accumulate expired rows: login sessions and
-    their OAuth2 states (``AuthSessionStore``). The connection step-up flow's CSRF states are the
-    connections extension's own sweep now (``rb2.connections``).
+def _user_names_via(directory: UserDirectory | None) -> Callable[[Sequence[str]], Awaitable[dict[str, str]]]:
+    """The runtime's user-directory lookup, backed by whichever extension contributes one:
+    ``name or email`` per id, ids with neither left out (the runtime falls back to the raw id).
 
-    Factored out of the loop below so a test can run a pass without waiting out its sleep.
+    ``None`` — no identity extension installed — answers nothing rather than failing: a server that
+    cannot name users still serves conversations, it just shows raw ids where a name would go.
     """
-    await AuthSessionStore(db).cleanup_expired()
-
-
-async def _auth_cleanup_loop(db: Database) -> None:
-    """Periodically purge expired sessions/OAuth2 states — otherwise those tables grow unbounded, since
-    expired rows are only ever filtered at read time, never deleted.
-
-    The first sweep runs **immediately**, not an hour in. Sleeping first would mean a server that
-    restarts more often than the interval — a deploy, a crash loop, every local dev run — never sweeps
-    at all, which is exactly the unbounded growth this loop exists to prevent.
-    """
-    while True:
-        try:
-            await _sweep_expired_auth_rows(db)
-        except Exception:
-            logger.exception("auth cleanup failed")
-        await asyncio.sleep(3600)
-
-
-def _user_names_via(users: AuthSessionStore) -> Callable[[Sequence[str]], Awaitable[dict[str, str]]]:
-    """The runtime's user-directory lookup, backed by the auth session store: ``name or email``
-    per id, ids with neither left out (the runtime falls back to the raw id)."""
 
     async def names(ids: Sequence[str]) -> dict[str, str]:
-        found = await users.get_users_by_ids(list(ids))
+        if directory is None:
+            return {}
+        found = await directory.get_users_by_ids(list(ids))
         return {uid: display for uid, who in found.items() if (display := who.name or who.email)}
 
     return names
@@ -330,7 +314,6 @@ def _user_names_via(users: AuthSessionStore) -> Callable[[Sequence[str]], Awaita
 def build_fastapi_app(
     adapters: dict[str, AgentAdapter] | None = None,
     db: Database | None = None,
-    auth_config: AuthConfig | None = None,
     erase_usage: str = "tombstone",
     memory_cipher: PayloadCipher | None = None,
     epilogue: list[EpilogueProducer] | None = None,
@@ -340,7 +323,7 @@ def build_fastapi_app(
     extra_routers: list[tuple[APIRouter, str]] | None = None,
     rosters: Mapping[str, ExtensionRoster] | None = None,
 ) -> FastAPI:
-    """FastAPI factory. ``adapters``/``db``/``auth_config`` are injectable for tests (``db``
+    """FastAPI factory. ``adapters``/``db`` are injectable for tests (``db``
     ``None`` opens the server's embedded database at startup — see
     ``rb2.history.db.resolve_db_path``). The chat UI's payload, the frontend dist and ``/agui``
     itself are the web channel's (``rb2.web``): configure them on that extension
@@ -361,7 +344,6 @@ def build_fastapi_app(
 
     if erase_usage not in ERASE_USAGE_MODES:
         raise ValueError(f"erase_usage must be one of {ERASE_USAGE_MODES}, got {erase_usage!r}")
-    resolved_auth_config = auth_config if auth_config is not None else default_auth_config()
     # Serve extensions (see rb2.core.extension): every installed rb2.extensions distribution,
     # unless the caller pins an explicit set (RagbitsApp.use()/disable(), tests).
     resolved_extensions = normalize_extensions(extensions) if extensions is not None else discover_extensions()
@@ -369,6 +351,17 @@ def build_fastapi_app(
     # one naming an installed-but-disabled channel is the normal multi-channel state, hence the
     # check against what is installed rather than what is enabled.
     warn_unknown_surfaces(resolved_extensions, installed_extension_ids())
+    # Who may call this server, resolved once at build (see rb2.core.identity). The
+    # contributing extension states its own provider precedence; the no-auth escape hatch, when the
+    # operator asked for it, goes last — after every real credential has had its say. NoAuthProvider
+    # refuses to construct on a reachable http:// origin, so that misconfiguration fails the boot
+    # that can still fix it rather than serving as an administrator to the internet.
+    identity = resolve_identity(resolved_extensions)
+    identity_providers = [*(identity.providers if identity is not None else ())]
+    no_auth = no_auth_enabled()
+    if no_auth:
+        identity_providers.append(NoAuthProvider())
+    identity_directory = identity.directory if identity is not None else None
     if rosters is None and adapters is None:
         from rb2.core.registration import registered_agents, rosters_for
 
@@ -376,16 +369,15 @@ def build_fastapi_app(
     # The runtime (@nb/adr/0039): the whole turn lifecycle and the reads over it. Constructed
     # here so the channels can mount against it; opened in the lifespan, once the server owns
     # its database. Extension config() is snapshotted by the constructor — at build, where a
-    # raise fails the boot that can fix it. The user directory it needs for display names is
-    # rb2.auth's, handed in as a callable because core cannot import the auth extension
-    # (@nb/adr/0040).
+    # raise fails the boot that can fix it. The user directory it needs for display names comes
+    # from whichever extension contributes identity, handed in as a callable because core imports
+    # no feature distribution (@nb/adr/0040, @nb/adr/0045).
     runtime = AgentRuntime(
         extensions=resolved_extensions,
         rosters=rosters,
         epilogue=epilogue or [],
         epilogue_budget_s=epilogue_budget_s,
         memory_cipher=memory_cipher,
-        auth_disabled=auth_disabled(),
     )
 
     @asynccontextmanager
@@ -424,27 +416,27 @@ def build_fastapi_app(
         app.state.epilogue = epilogue or []
         app.state.epilogue_classify_inline = classify_inline
         app.state.epilogue_budget_s = epilogue_budget_s
-        app.state.auth_config = resolved_auth_config
+        app.state.identity_providers = identity_providers
+        app.state.user_directory = identity_directory
         # The declared connection catalog — populated by the connections extension's lifespan
         # (rb2.connections); empty when the extension isn't installed or declares nothing.
         app.state.connections = {}
         app.state.erase_usage = erase_usage
         app.state.extensions = resolved_extensions
-        runtime.open(app.state.db, app.state.adapters, user_names=_user_names_via(AuthSessionStore(app.state.db)))
+        runtime.open(app.state.db, app.state.adapters, user_names=_user_names_via(user_directory(app)))
         app.state.runtime = runtime
-        if auth_disabled():
+        if no_auth:
             logger.warning(
                 "RAGBITS_AUTH_DISABLED is set — /agui and history endpoints accept unauthenticated "
                 "requests as a synthetic dev principal. Do not run like this in production."
             )
-        elif resolved_auth_config is None:
+        elif not identity_providers:
             logger.warning(
-                "Google OAuth2 is not configured (GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET are unset "
-                "or still the .env.example placeholder) and RAGBITS_AUTH_DISABLED is not set — "
-                "cookie-based sign-in is unavailable; /agui and history endpoints will 401 for any "
-                "request without a valid embed bearer token."
+                "no identity extension is installed and RAGBITS_AUTH_DISABLED is not set — nothing "
+                "can authenticate a caller, so /agui and history endpoints will 401 every request. "
+                "Install rb2-auth (or another identity extension) to enable sign-in."
             )
-        if not auth_disabled() and base_url_is_insecure():
+        if not no_auth and base_url_is_insecure():
             # A real deployment reachable over plain HTTP (BASE_URL unset or http://): the session
             # cookie ships WITHOUT `Secure`. Independent of the checks above — it also bites an
             # embed-only deployment the moment cookie login is turned on. Fix by setting BASE_URL to
@@ -454,7 +446,7 @@ def build_fastapi_app(
                 "WITHOUT the Secure flag. Set BASE_URL to the external https:// origin in production.",
                 base_url(),
             )
-        if not auth_disabled() and cors_origins_defaulted():
+        if not no_auth and cors_origins_defaulted():
             # No AGUI_ALLOWED_ORIGINS set, so CORS falls back to the localhost dev origins with
             # credentials allowed — in production that lets any process on those ports on a signed-in
             # user's machine make credentialed cross-origin calls.
@@ -462,7 +454,6 @@ def build_fastapi_app(
                 "AGUI_ALLOWED_ORIGINS is unset — CORS defaults to localhost dev origins with "
                 "credentials allowed. Set it to your real frontend origin(s) in production."
             )
-        cleanup_task = asyncio.create_task(_auth_cleanup_loop(app.state.db))
         # The replication drain (@nb/adr/0035): only when the launcher handed this instance an
         # aggregate; otherwise every turn stays local and the outbox is never read. Nudged by the
         # database's commit hook, swept on the interval, drained once more under the shutdown
@@ -502,9 +493,6 @@ def build_fastapi_app(
                 yield
         finally:
             restore_sigterm()
-            cleanup_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await cleanup_task
             if eviction is not None:
                 await eviction.stop()
             if uninstall_reader is not None and reader is not None:
@@ -550,7 +538,6 @@ def build_fastapi_app(
         allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["*"],
     )
-    app.include_router(auth_router)
     app.include_router(shares_router)
     for _ext in resolved_extensions.values():
         for _router in _ext.routers:
@@ -620,7 +607,7 @@ def build_fastapi_app(
         db = request.app.state.db
         store = AguiStore(db)
         row = await store.aget_conversation(tenant_id, conversation_id)
-        if row is None or not owned_by(row["user_id"], principal.user_id, allow_null_owner=auth_disabled()):
+        if row is None or not owned_by(row["user_id"], principal.user_id, allow_null_owner=principal.anonymous):
             raise HTTPException(status_code=404, detail="unknown conversation")
         counts = await aerase_conversation(
             db,
@@ -652,7 +639,7 @@ def build_fastapi_app(
             raise HTTPException(status_code=400, detail=f"title must be at most {MAX_TITLE_LENGTH} characters")
         tenant_id = principal.tenant_key
         renamed = await AguiStore(request.app.state.db).arename_conversation(
-            tenant_id, conversation_id, title, principal.user_id, allow_null_owner=auth_disabled()
+            tenant_id, conversation_id, title, principal.user_id, allow_null_owner=principal.anonymous
         )
         if not renamed:
             raise HTTPException(status_code=404, detail="unknown conversation")
@@ -685,4 +672,27 @@ def build_fastapi_app(
     return app
 
 
-app = build_fastapi_app()
+#: Memoized backing store for the module-level ``app`` below. Built on first access, never at import.
+_default_app: FastAPI | None = None
+
+
+def __getattr__(name: str) -> Any:
+    """Build the module-level ``app`` on first access rather than at import (PEP 562).
+
+    ``python -m rb2.serve`` points uvicorn at the import string ``rb2.serve.app:app``, which is
+    the only reason this module has ever had one — every other caller builds its own through
+    :func:`build_fastapi_app`. Constructing it at import made every one of those callers pay for a
+    second, unused app, and turned any construction error into a traceback on *their* import line.
+
+    :class:`rb2.core.identity.NoAuthProvider`'s origin check is the first such error
+    (@nb/adr/0045): with ``RAGBITS_AUTH_DISABLED`` set on a reachable ``http://`` origin,
+    ``from rb2.serve.app import build_fastapi_app`` died before the caller could do anything about
+    it — including the ``RagbitsApp.fastapi()`` import, so every example failed that way. The refusal
+    belongs to the boot, so the boot is where it has to happen.
+    """
+    if name != "app":
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    global _default_app
+    if _default_app is None:
+        _default_app = build_fastapi_app()
+    return _default_app

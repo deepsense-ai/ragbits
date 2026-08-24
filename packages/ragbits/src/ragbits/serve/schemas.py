@@ -1,10 +1,11 @@
-"""The schema set this server applies at boot: core, auth, and every installed extension.
+"""The schema set this server applies at boot: core plus every installed extension.
 
-Lives in the HTTP layer because it names ``rb2.auth``'s tables next to the extensions' — the
-set a *server* boots with, which ``rb2.core`` (no ``rb2.auth``) and ``rb2.history`` (below
-core) may not assemble themselves (@nb/adr/0040). The history CLI's ``backfill`` reaches up here
-for the same set the server it migrates used; that one upward edge is the documented exception
-in the root ``pyproject.toml``'s import-linter contracts.
+It used to name ``rb2.auth``'s tables explicitly, which is why it sits above ``rb2.core``.
+Auth is an extension like any other now (@nb/adr/0045), so the set is *only* core's tables plus
+whatever discovery finds — the special case is gone even though the module has not moved with it.
+What still keeps it here is the extension registry: ``rb2.history`` is below core and cannot ask
+who is installed. The history CLI's ``backfill`` reaches up for the same set the server it migrates
+used; that one upward edge is the documented exception in the root ``pyproject.toml``.
 """
 
 from __future__ import annotations
@@ -12,7 +13,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from rb2.auth import AUTH_SCHEMA
 from rb2.db import Schema
 
 from rb2.core.extension import discover_extensions, extension_distribution
@@ -25,10 +25,11 @@ UNPACKAGED_OWNER = "<unpackaged>"
 
 
 def installed_schemas(extensions: Mapping[str, Any] | None = None) -> dict[str, Schema]:
-    """Every module's schema exactly as the serving app applies them at boot: ``core``, ``auth``
-    and each installed extension that declares one. ``extensions`` defaults to entry-point
-    discovery, so the CLI sees the same modules the server it migrates did."""
-    schemas: dict[str, Schema] = {"core": CORE_SCHEMA, "auth": AUTH_SCHEMA}
+    """Every module's schema exactly as the serving app applies them at boot: ``core`` and each
+    installed extension that declares one — ``auth`` among them, discovered rather than named.
+    ``extensions`` defaults to entry-point discovery, so the CLI sees the same modules the server
+    it migrates did."""
+    schemas: dict[str, Schema] = {"core": CORE_SCHEMA}
     for ext in (extensions if extensions is not None else discover_extensions()).values():
         if getattr(ext, "schema", None) is not None:
             schemas[ext.id] = ext.schema
@@ -38,11 +39,12 @@ def installed_schemas(extensions: Mapping[str, Any] | None = None) -> dict[str, 
 def schema_owners(extensions: Mapping[str, Any] | None = None) -> dict[str, str]:
     """The distribution owning each module id of :func:`installed_schemas` — what
     ``apply_schemas`` stamps next to the format version and refuses a change of (@nb/adr/0043).
-    ``core`` is the ``ragbits`` wheel's, ``auth`` is ``rb2-auth``'s, an extension's is the
-    distribution declaring its entry point."""
-    # The two in-wheel modules are named here like their schemas are — by the distribution
-    # that ships them (an editable checkout is invisible to ``packages_distributions()``).
-    owners = {"core": "ragbits", "auth": "rb2-auth"}
+    ``core`` is the ``rb2`` wheel's; every other module id, ``auth`` included, is owned by the
+    distribution declaring its entry point. ``auth`` was hardcoded here alongside ``core`` while it
+    was in-wheel-adjacent; discovery answers ``rb2-auth`` for it now, which is the same string,
+    so no stamped database sees its owner change."""
+    # `core` stays named: it is the ragbits wheel's own module and declares no entry point.
+    owners = {"core": "rb2"}
     for ext in (extensions if extensions is not None else discover_extensions()).values():
         if getattr(ext, "schema", None) is not None:
             owners[ext.id] = extension_distribution(ext.id) or UNPACKAGED_OWNER

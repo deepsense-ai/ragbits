@@ -4,9 +4,7 @@ became an extension."""
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from rb2.core.principal import Principal
-from rb2.auth.config import auth_disabled
-from rb2.auth.dependency import get_principal
+from rb2.serve.identity import Principal, get_principal
 
 from . import BugReportRequest, bug_reports_per_hour
 from .store import BugReportStore, BugReportThrottled
@@ -37,7 +35,7 @@ async def api_bug_report(
             include_conversation=body.include_conversation,
             diagnostics=body.diagnostics.model_dump(exclude_none=True) if body.diagnostics else None,
             hourly_limit=bug_reports_per_hour(),
-            allow_null_owner=auth_disabled(),
+            allow_null_owner=principal.anonymous,
         )
     except BugReportThrottled:
         raise HTTPException(

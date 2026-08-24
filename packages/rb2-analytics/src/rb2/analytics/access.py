@@ -8,7 +8,7 @@ browser that reached the launcher — so on a launcher bound to anything but loo
 answered whoever asked.
 
 What guards them now is the launcher's signature: a token minted for this instance, scoped to
-analytics, valid for seconds (:mod:`rb2.auth.launcher`). Where the call comes from stopped being a
+analytics, valid for seconds (:mod:`rb2.serve.launcher`). Where the call comes from stopped being a
 claim about anything, which is also what lets a launcher live off this machine at all.
 """
 
@@ -16,13 +16,13 @@ from __future__ import annotations
 
 import os
 
-from rb2.auth.launcher import launcher_only
+from rb2.serve.launcher import launcher_only
 
 LAUNCHER_ENV = "RAGBITS_LAUNCHER"
 _FALSEY = frozenset({"", "0", "false", "no", "off"})
 
 #: The scope a launcher token must carry for these routes. Named here rather than in
-#: :mod:`rb2.auth.launcher`: each launcher-only surface owns its own scope, and the launcher's
+#: :mod:`rb2.serve.launcher`: each launcher-only surface owns its own scope, and the launcher's
 #: ``identity::Scope`` is the registry of them.
 SCOPE_ANALYTICS = "analytics"
 

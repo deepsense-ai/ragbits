@@ -58,4 +58,5 @@ tool class and refuses to start on a broken one.
 - Standalone: `uv run server.py` (port from `AGUI_PORT`, default 8100).
 - Supervised: `ragbits up` (the launcher sets the port, captures logs, proxies at
   `/{agent}/...`, and tears the process group down on stop).
-- Storage is an embedded database file (no services to start); `RAGBITS_AUTH_DISABLED=1` is local-dev only.
+- Storage is an embedded database file (no services to start); `RAGBITS_AUTH_DISABLED=1` is local-dev only
+  — with a non-localhost `http://` `BASE_URL` it is a boot error, not a warning.

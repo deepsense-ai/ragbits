@@ -14,7 +14,7 @@ interface AuthorizeResponse {
  * renders a "Sign in with Google" screen instead. Clicking it asks the backend for a real
  * authorize URL (passing this page's own URL as `return_to`, so the OAuth2 callback sends the
  * browser back here rather than stranding it on the bare API — see
- * `rb2.auth.config.validate_return_to`) and does a full-page redirect to Google.
+ * `rb2.config.validate_return_to`) and does a full-page redirect to Google.
  *
  * Only used for the full/standalone variant with no `token` prop — the embedded-widget case
  * authenticates via that token instead and is never gated here.

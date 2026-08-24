@@ -5,9 +5,7 @@ embedded :class:`rb2.db.Database` (``app.state.db``)."""
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from rb2.core.principal import Principal
-from rb2.auth.config import auth_disabled
-from rb2.auth.dependency import get_principal
+from rb2.serve.identity import Principal, get_principal
 
 from . import FeedbackRequest, notify_sinks
 from .store import FeedbackStore
@@ -31,7 +29,7 @@ async def api_feedback(body: FeedbackRequest, request: Request, principal: Princ
         category=body.category,
         comment=body.comment,
         apply_detail=body.detail_provided,
-        allow_null_owner=auth_disabled(),
+        allow_null_owner=principal.anonymous,
     )
     if not recorded:
         raise HTTPException(status_code=404, detail="unknown conversation")
@@ -61,5 +59,5 @@ async def api_clear_feedback(
         conversation_id,
         message_id,
         principal.user_id,
-        allow_null_owner=auth_disabled(),
+        allow_null_owner=principal.anonymous,
     )

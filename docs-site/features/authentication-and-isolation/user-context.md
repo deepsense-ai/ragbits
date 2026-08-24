@@ -51,9 +51,17 @@ on — gets set, and it is only ever set on a conversation's first turn.
 ## The dev escape hatch
 
 Running without Google OAuth2 configured (local development, CI) doesn't mean running without
-identity. `RAGBITS_AUTH_DISABLED=1` makes `get_principal()` synthesize a dev `Principal` from
-`RAGBITS_USER_ID` / `RAGBITS_TENANT_ID` (defaulting to `dev` / `demo-tenant`) instead of
-rejecting the request. Because those env vars are read per request, tests and local scripts can
+identity. `RAGBITS_AUTH_DISABLED=1` installs `NoAuthProvider` at the end of the identity chain, which
+answers every request with a dev `Principal` built from `RAGBITS_USER_ID` / `RAGBITS_TENANT_ID`
+(defaulting to `dev` / `demo-tenant`) instead of rejecting it. That principal carries
+`anonymous=True`, which is what sharing and connections refuse — and what relaxes the ownership
+checks on conversations written before anyone signed in.
+
+Being a provider rather than a branch matters twice over. With the flag unset the object is
+simply not in the chain, so there is no bypass path in the code at all. And it **refuses to
+construct on a non-localhost `http://` origin** — a deployment a browser can reach, answering
+every request as a synthetic administrator, now fails the boot instead of logging a warning and
+carrying on. Because those env vars are read per request, tests and local scripts can
 simulate two distinct users sharing a tenant just by changing `RAGBITS_USER_ID` between calls —
 this is exactly how the per-user isolation test suite exercises "alice" and "bob" without running
 real OAuth2.

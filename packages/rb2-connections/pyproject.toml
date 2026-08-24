@@ -6,9 +6,6 @@ readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
     "rb2",
-    # Temporary, until the identity seam lands (@nb/task/0059): get_principal and the
-    # auth-required guard still live in rb2-auth.
-    "rb2-auth",
     "fastapi>=0.115",
     "rb2-db",
     "httpx>=0.27",
@@ -27,5 +24,4 @@ packages = ["src/rb2.connections"]
 
 [tool.uv.sources]
 rb2 = { workspace = true }
-rb2-auth = { workspace = true }
 rb2-db = { workspace = true }

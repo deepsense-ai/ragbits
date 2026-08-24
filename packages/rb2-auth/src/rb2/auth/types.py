@@ -1,24 +1,29 @@
-"""Shared types for the auth capability.
+"""Shared types for the auth capability: the records this package owns.
 
 ``User``/``Session``/``AuthenticationResponse``/``SessionStore`` are from the ``feature/google-sso``
-exploration branch's ``packages/auth`` (framework-agnostic, no FastAPI imports). Two deltas from that
-source: ``SessionStore.upsert_user`` gains ``user_id``/``picture``/``hd``/``provider`` params (durable
-profile data that used to live only in the ephemeral session blob — see ``session_store.py``), and
-``Principal`` — the resolved-identity shape ``get_principal`` returns — is core's
-(``rb2.core.principal``, @nb/adr/0039): the web channel *produces* one, it does not define it.
+exploration branch's ``packages/auth`` (framework-agnostic, no FastAPI imports), with one delta:
+``SessionStore.upsert_user`` gains ``user_id``/``picture``/``hd``/``provider`` params (durable
+profile data that used to live only in the ephemeral session blob — see ``session_store.py``).
+
+``Principal`` and ``DirectoryUser`` are **not** here. They are the shapes core reads identity
+through, so they live in :mod:`rb2.core.principal` and :mod:`rb2.core.identity` and are
+re-exported below — this package supplies them, it does not define what they are
+(@nb/task/0059, @nb/adr/0045).
 """
 
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
 from pydantic import BaseModel, Field
 
-# Re-exported: the web channel produces a Principal, core defines it (@nb/adr/0039).
-from rb2.core.principal import Principal  # noqa: F401
+# Re-exported, not defined: this package *supplies* an identity, core says what one is. Taken from
+# `rb2.core.*` rather than the `rb2.serve.identity` bundle every other consumer uses, because
+# this module is deliberately framework-agnostic and that bundle imports FastAPI.
+from rb2.core.identity import DirectoryUser
+from rb2.core.principal import Principal
 
 
 class User(BaseModel):
@@ -84,19 +89,11 @@ class SessionStore(ABC):
     async def cleanup_expired(self) -> None: ...
 
 
-@dataclass(frozen=True)
-class DirectoryUser:
-    """A user resolved from the durable ``auth_users`` directory — e.g. by email, to invite them to a
-    shared conversation (@nb/task/0013). Distinct from ``User`` (the auth-time identity carrying
-    groups/metadata) and ``Principal`` (a request's resolved identity): it holds only what the
-    directory persists, and only what the caller needs to grant access — who they are and which
-    tenant they belong to. ``tenant_key`` is ``None`` for a user who signed in before the column
-    existed and hasn't signed in since. ``email_verified`` mirrors ``auth_users.email_verified`` —
-    ``get_user_by_email`` only ever resolves a *verified* row, so this is ``True`` for any directory
-    user it returns."""
-
-    user_id: str
-    email: str | None
-    name: str | None
-    tenant_key: str | None
-    email_verified: bool = False
+__all__ = [
+    "AuthenticationResponse",
+    "DirectoryUser",
+    "Principal",
+    "Session",
+    "SessionStore",
+    "User",
+]

@@ -18,7 +18,7 @@ about Google, Slack, or any other provider — that lives in each connection's r
 
 Connections require base auth to be configured; they are **not** supported under
 ``RAGBITS_AUTH_DISABLED``, enforced unconditionally by the router-level
-:func:`_reject_if_auth_disabled` dependency below — not just as a side effect of a resolver's own
+:func:`_reject_anonymous` dependency below — not just as a side effect of a resolver's own
 credential check failing. Without that separate, explicit check, a server running with auth disabled
 *and* real provider credentials configured would let every anonymous caller share the one synthetic
 ``user_id="dev"`` principal's connection grants: whoever completed a real consent screen would have
@@ -37,9 +37,8 @@ from urllib.parse import urlparse
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
-from rb2.core.principal import Principal
-from rb2.auth.config import allowed_origins, auth_disabled, validate_return_to
-from rb2.auth.dependency import get_principal
+from rb2.config import allowed_origins, validate_return_to
+from rb2.serve.identity import Principal, get_principal, no_auth_installed
 
 from .base import Connectable, ConnectionSpec, GrantRefused
 from .store import ConnectionGrantStore
@@ -47,21 +46,32 @@ from .store import ConnectionGrantStore
 logger = logging.getLogger(__name__)
 
 
-def _reject_if_auth_disabled() -> None:
-    """Router-level dependency: 503 every connections route when auth is disabled, regardless of
-    whether real provider credentials also happen to be configured (see the module docstring for
-    why this must be independent of any per-resolver check)."""
-    if auth_disabled():
+def _reject_anonymous(request: Request) -> None:
+    """Router-level dependency: 503 every connections route when this server cannot tell users
+    apart, regardless of whether real provider credentials also happen to be configured (see the
+    module docstring for why this must be independent of any per-resolver check).
+
+    A grant is stored against a person; the no-auth escape hatch collapses everyone into one
+    synthetic ``dev`` principal, so every caller would share one set of third-party credentials.
+
+    Asks the *app* rather than the caller, deliberately. ``/api/connections/callback`` is a browser
+    landing from the OAuth2 provider: it carries no cookie and no bearer token, and identifies its
+    user from the signed ``state`` instead. A gate that resolved a principal here would 401 that
+    redirect before it could store the grant the user just consented to — which is why this is not
+    ``Depends(get_principal)``. Every other route in this router resolves a principal of its own,
+    and no principal can be anonymous unless the hatch is installed, so the two agree.
+    """
+    if no_auth_installed(request.app):
         raise HTTPException(
             status_code=503,
-            detail="Connections require real authentication (RAGBITS_AUTH_DISABLED is set)",
+            detail="Connections require real authentication",
         )
 
 
 router = APIRouter(
     prefix="/api/connections",
     tags=["connections"],
-    dependencies=[Depends(_reject_if_auth_disabled)],
+    dependencies=[Depends(_reject_anonymous)],
 )
 
 

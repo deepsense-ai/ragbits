@@ -18,18 +18,14 @@ from rb2.db import Database, apply_schemas
 
 @pytest.fixture(scope="session")
 def db_conn(tmp_path_factory):
-    from rb2.core.extension import discover_extensions
-    from rb2.history.tables import CORE_SCHEMA
-    from rb2.auth import AUTH_SCHEMA
+    from rb2.serve.schemas import installed_schemas
 
     db = Database.open(tmp_path_factory.mktemp("rb2-db") / "test.redb")
-    # Same schema application the server's lifespan does: core, auth, and every installed
-    # extension's declared tables — so the suite runs against the real boot-time schema.
-    schemas = {"core": CORE_SCHEMA, "auth": AUTH_SCHEMA}
-    for _ext in discover_extensions().values():
-        if _ext.schema is not None:
-            schemas[_ext.id] = _ext.schema
-    apply_schemas(db, schemas)
+    # The same schema set the server's lifespan applies: core plus every installed extension's
+    # declared tables — auth among them, since it is an extension like any other (@nb/task/0059).
+    # Asked for by name rather than assembled here, so the fixture cannot drift from the boot path
+    # it is meant to reproduce, and so the shared fixture needs no import of a specific extension.
+    apply_schemas(db, installed_schemas())
     return db
 
 

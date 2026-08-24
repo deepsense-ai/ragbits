@@ -23,6 +23,7 @@ import pytest
 from fastapi.testclient import TestClient
 from launcher_credential import Launcher
 from rb2.analytics.access import SCOPE_ANALYTICS
+from rb2.analytics.conversations import ConversationFact, conversation_fact, label_column
 from rb2.web import extension as web_extension
 from rb2.analytics.turns import TurnFact, turn_facts
 from rb2.history import pricing
@@ -30,7 +31,6 @@ from rb2.history.tables import CONVERSATIONS, LLM_CALLS, TURN_STATUS_UNHARVESTED
 from rb2.serve.app import build_fastapi_app
 from rb2.serve.launcher import HEADER
 from rb2.web import WebChannel
-from rb2.auth.launcher import HEADER
 
 NOW = datetime(2026, 8, 1, 12, 0, tzinfo=timezone.utc)
 
@@ -630,7 +630,7 @@ def test_the_route_serves_flat_rows_a_pivot_engine_can_load(db, tenant, monkeypa
 
     for table in ("conversations", "turns", "annotations", "subagents"):
         for row in body[table]:
-            assert all(not isinstance(value, (dict, list)) for value in row.values()), row
+            assert all(not isinstance(value, dict | list) for value in row.values()), row
         if body[table]:
             assert len({tuple(sorted(row)) for row in body[table]}) == 1
 

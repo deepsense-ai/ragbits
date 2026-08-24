@@ -9,6 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from rb2 import config as ragbits_config
 from rb2.core import config as serve_config
 from rb2.core.registration import clear_registry, init_agent
 from rb2.history import config as history_config
@@ -28,10 +29,13 @@ SERVE_VARS = ("AGUI_AGENT", "RAGBITS_FRONTEND_DIST", "AGUI_HOST", "AGUI_PORT", "
 @pytest.fixture(autouse=True)
 def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
     """Start every test from a bare environment and skip the ``.env`` lookup — ``load_env`` memoizes on
-    the module global, so a real ``.env`` at the repo root would otherwise leak values into the defaults."""
+    the module global, so a real ``.env`` at the repo root would otherwise leak values into the defaults.
+
+    The global lives in :mod:`rb2.config` now: env loading and the tenancy defaults are shared by
+    every layer, and `history.config` re-exports them (@nb/adr/0045)."""
     for name in HISTORY_VARS + SERVE_VARS:
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr(history_config, "_ENV_LOADED", True)
+    monkeypatch.setattr(ragbits_config, "_ENV_LOADED", True)
 
 
 # --- load_env -------------------------------------------------------------------------------------
@@ -39,14 +43,15 @@ def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_load_env_runs_dotenv_once(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[bool] = []
-    monkeypatch.setattr(history_config, "load_dotenv", lambda override: calls.append(override))
-    monkeypatch.setattr(history_config, "_ENV_LOADED", False)
+    monkeypatch.setattr(ragbits_config, "load_dotenv", lambda override: calls.append(override))
+    monkeypatch.setattr(ragbits_config, "_ENV_LOADED", False)
 
+    # Reached through history.config's re-export, which is how most of the tree still calls it.
     history_config.load_env()
     history_config.load_env()
 
     assert calls == [False]  # one call, shell-exported values win over the file
-    assert history_config._ENV_LOADED is True
+    assert ragbits_config._ENV_LOADED is True
 
 
 # --- history.config: strings ----------------------------------------------------------------------

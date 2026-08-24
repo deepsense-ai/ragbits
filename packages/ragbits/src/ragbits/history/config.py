@@ -1,38 +1,16 @@
-"""Configuration: env loading, tenant + model defaults.
+"""Configuration: model defaults per SDK, plus the replication knobs.
 
-Everything the PoC can be pointed at a different model with is centralised here, so the rest of
-the code carries no environment knowledge. (Database location lives in ``history.db`` —
-``RAGBITS_DB_PATH``/``RAGBITS_STATE_DIR``.)
+Env loading and the tenancy defaults live in :mod:`rb2.config` — one home for the settings every
+layer reads. They are re-exported here because ``load_env``/``default_tenant`` have been part of
+this module's surface since before that split, and a good deal of code imports them from here.
 """
 
 from __future__ import annotations
 
 import os
 
-from dotenv import load_dotenv
-
-_ENV_LOADED = False
-
-
-def load_env() -> None:
-    """Load the repo-root ``.env`` once so API keys etc. are visible via ``os.getenv``.
-
-    With no explicit path, ``load_dotenv`` searches upward from this file's directory, so this
-    keeps working regardless of how deep the package lives inside the workspace.
-    Existing environment variables win (``override=False``): shell-exported API keys are not clobbered.
-    """
-    global _ENV_LOADED
-    if _ENV_LOADED:
-        return
-    load_dotenv(override=False)
-    _ENV_LOADED = True
-
-
-# tenant_id is carried in every row because the target system is multi-tenant.
-# Real isolation / PII / retention / forking are out of scope for this PoC.
-def default_tenant() -> str:
-    load_env()
-    return os.getenv("RAGBITS_TENANT_ID", "demo-tenant")
+from rb2.config import default_tenant as default_tenant
+from rb2.config import load_env
 
 
 # --- Model defaults per SDK (env-overridable). Kept cheap; the demo may swap these. -----------------

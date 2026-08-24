@@ -71,9 +71,10 @@ from .store import AguiStore, ConversationShareStore, Permission, owned_by, pars
 logger = logging.getLogger("serve")
 
 #: Resolves user ids to display names (``name or email``) — the directory lookup the runtime
-#: needs to say "shared by Alice" and to stamp a write grantee's turn with its author. The web
-#: channel's producer is ``rb2.auth``'s user directory; core cannot import it (@nb/adr/0040), so
-#: the server hands the lookup in. Ids with no resolvable name are simply absent from the result.
+#: needs to say "shared by Alice" and to stamp a write grantee's turn with its author. It is backed
+#: by whichever extension contributes a :class:`~rb2.core.identity.UserDirectory`; core never
+#: imports one (@nb/adr/0040, @nb/adr/0045), so the server hands the lookup in. Ids with no
+#: resolvable name are simply absent from the result.
 UserNames = Callable[[Sequence[str]], Awaitable[Mapping[str, str]]]
 
 # The turn's agent run is produced off the consumer's call stack (see `AgentRuntime.run_turn`);
@@ -279,21 +280,22 @@ class AgentSpace:
 class AgentRuntime:
     """The agent behind one server, as a channel sees it (@nb/adr/0039).
 
-    Constructed once at app build with everything a turn needs, so a channel can mount against
-    it before any request; the database it runs over is attached in the app lifespan through
-    :meth:`open` (a server must not create a database file just by being imported). Every
-    argument is a plain value or callable, so a test can build one with a database and a stub
-    adapter and nothing else — passing ``db`` to the constructor opens it on the spot.
+        Constructed once at app build with everything a turn needs, so a channel can mount against
+        it before any request; the database it runs over is attached in the app lifespan through
+        :meth:`open` (a server must not create a database file just by being imported). Every
+        argument is a plain value or callable, so a test can build one with a database and a stub
+        adapter and nothing else — passing ``db`` to the constructor opens it on the spot.
 
-    ``extensions`` is the resolved extension set the runtime runs with (id-sorted); it is what
-    :meth:`feature_config` snapshots and what a channel reads its surfaces off (@nb/adr/0041).
+        ``extensions`` is the resolved extension set the runtime runs with (id-sorted); it is what
+        :meth:`feature_config` snapshots and what a channel reads its surfaces off (@nb/adr/0041).
 
-    ``auth_disabled`` is the dev escape hatch (``RAGBITS_AUTH_DISABLED``): ownerless conversation
-    rows are claimable by whoever asks, and sharing is off (no grant or link can exist, so
-    ownership is the whole permission answer). ``user_names`` is the directory lookup described
-    at :data:`UserNames`. ``rosters`` is ``{agent name: ExtensionRoster}`` — each agent's declared
-    agent space (@nb/adr/0043), resolved here, at build, so a pin naming an id that is not
-    installed fails the boot; an agent with no roster gets every installed extension in id order.
+    The dev escape hatch is not a runtime flag: it rides the principal
+        (``principal.anonymous``, @nb/adr/0045), so an ownerless row is claimable, and sharing off,
+        only for the caller the hatch actually produced — a real user signed in on the same server does
+        not inherit either. ``user_names`` is the directory lookup described at :data:`UserNames`.
+    ``rosters`` is ``{agent name: ExtensionRoster}`` — each agent's declared
+        agent space (@nb/adr/0043), resolved here, at build, so a pin naming an id that is not
+        installed fails the boot; an agent with no roster gets every installed extension in id order.
     """
 
     def __init__(
@@ -306,7 +308,6 @@ class AgentRuntime:
         epilogue: Sequence[EpilogueProducer] = (),
         epilogue_budget_s: float = DEFAULT_EPILOGUE_BUDGET_S,
         memory_cipher: PayloadCipher | None = None,
-        auth_disabled: bool = False,
         user_names: UserNames | None = None,
     ) -> None:
         self._db: Database | None = None
@@ -328,7 +329,6 @@ class AgentRuntime:
         self.epilogue = list(epilogue)
         self.epilogue_budget_s = epilogue_budget_s
         self.memory_cipher = memory_cipher
-        self.auth_disabled = auth_disabled
         self._user_names: UserNames = user_names or _no_user_names
         self.active_turns = _ActiveTurns()
         if db is not None:
@@ -425,8 +425,8 @@ class AgentRuntime:
         author: tuple[str, str | None] | None = None  # set only when a write grantee, not the owner, is replying
         authorized_owner: str | None = None  # the conversation's owner, when that is not the writer
         if row is not None:
-            owned = owned_by(row["user_id"], principal.user_id, allow_null_owner=self.auth_disabled)
-            if self.auth_disabled:
+            owned = owned_by(row["user_id"], principal.user_id, allow_null_owner=principal.anonymous)
+            if principal.anonymous:
                 permission = Permission.WRITE if owned else Permission.NONE
             else:
                 permission = await asyncio.to_thread(
@@ -863,7 +863,7 @@ class AgentRuntime:
         ``derive_tenant_key`` applies before letting an ``hd`` claim place someone in a tenant, and
         it is the one check standing between "invite by email" and "claim anyone's invite".
         """
-        if self.auth_disabled or not principal.email or not principal.email_verified:
+        if principal.anonymous or not principal.email or not principal.email_verified:
             return
         await asyncio.to_thread(
             ConversationShareStore(self.db).claim_pending_shares,
@@ -883,11 +883,11 @@ class AgentRuntime:
         # recipient's app loads, which is the whole point of not mailing them a link.
         await self._claim_pending_shares(principal)
         owned = await AguiStore(db).alist_conversations(
-            tenant_id, principal.user_id, allow_null_owner=self.auth_disabled
+            tenant_id, principal.user_id, allow_null_owner=principal.anonymous
         )
         shared = (
             []
-            if self.auth_disabled
+            if principal.anonymous
             else await asyncio.to_thread(ConversationShareStore(db).list_shared_with, tenant_id, principal.user_id)
         )
         # Resolve the sharers' display identities ("shared by Alice", not "shared by
@@ -942,8 +942,8 @@ class AgentRuntime:
         row = await store.aget_conversation(tenant_id, conversation_id)
         if row is None:
             return None
-        owned = owned_by(row["user_id"], principal.user_id, allow_null_owner=self.auth_disabled)
-        if self.auth_disabled:
+        owned = owned_by(row["user_id"], principal.user_id, allow_null_owner=principal.anonymous)
+        if principal.anonymous:
             # Sharing is off under the dev escape hatch, so no grant or link can legitimately
             # exist there; ownership is the whole answer (mirrors the list's skip).
             permission = Permission.WRITE if owned else Permission.NONE
@@ -957,7 +957,7 @@ class AgentRuntime:
             )
         if not permission.can_read:
             return None
-        if not owned and not self.auth_disabled:
+        if not owned and not principal.anonymous:
             # First open clears the "new share" badge. A no-op for a link-only reader, who has no
             # grant row — nothing was addressed to them personally to mark as seen.
             await asyncio.to_thread(
@@ -1006,8 +1006,8 @@ class AgentRuntime:
         db = self.db
         try:
             store = AguiStore(db)
-            can_read = await store.aowns_blob(tenant_id, ref, principal.user_id, allow_null_owner=self.auth_disabled)
-            if not can_read and not self.auth_disabled:
+            can_read = await store.aowns_blob(tenant_id, ref, principal.user_id, allow_null_owner=principal.anonymous)
+            if not can_read and not principal.anonymous:
                 can_read = await asyncio.to_thread(
                     ConversationShareStore(db).blob_is_shared_with, tenant_id, ref, principal.user_id
                 )

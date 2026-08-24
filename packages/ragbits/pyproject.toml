@@ -5,9 +5,11 @@ description = "Wrap an agent, serve it over AG-UI — the ragbits core (rb2.serv
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
-    "rb2-auth",
     "rb2-db",
     "python-dotenv>=1.0",
+    # Ed25519 verification for launcher tokens (rb2.serve.launcher). Came in transitively
+    # via rb2-auth until that package stopped being a core dependency.
+    "cryptography>=42",
     "ag-ui-protocol>=0.1.19",
     "fastapi>=0.115",
     "uvicorn>=0.30",
@@ -34,5 +36,4 @@ packages = ["src/rb2"]
 [tool.hatch.build.hooks.custom]
 
 [tool.uv.sources]
-rb2-auth = { workspace = true }
 rb2-db = { workspace = true }

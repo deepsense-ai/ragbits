@@ -34,9 +34,9 @@ from __future__ import annotations
 import copy
 import logging
 from collections.abc import AsyncIterator, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from ag_ui.core import RunAgentInput, RunErrorEvent
 from ag_ui.encoder import EventEncoder
@@ -44,8 +44,6 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Respons
 from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
-from rb2.auth.config import auth_disabled, default_auth_config
-from rb2.auth.dependency import get_principal
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from rb2.core.channel import Channel
@@ -53,11 +51,9 @@ from rb2.core.config import default_frontend_dir, max_request_bytes
 from rb2.core.extension import Extension
 from rb2.core.principal import Principal
 from rb2.core.runtime import AgentRuntime, ConversationBusy
+from rb2.serve.identity import get_principal, sign_in_description
 from rb2.web.host_app import host_app_dir
 from rb2.web.surface import WEB_CHANNEL_ID, WebSurface, verify_ui_manifest, web_plugin_ids
-
-if TYPE_CHECKING:
-    from rb2.auth import AuthConfig
 
 logger = logging.getLogger("serve")
 
@@ -187,33 +183,26 @@ class WebChannel:
 
     ``frontend_dir`` is a built frontend (a Vite ``dist/``) to serve as the SPA — ``None`` is
     headless. ``ui`` is the application's UI payload served under ``/api/config["ui"]`` (welcome,
-    starters, themes; ``None`` keeps the frontend's built-in defaults). ``auth_config`` is what the
-    ``authentication`` block reports on; ``None`` means "resolve from the environment", the same
-    rule ``rb2.serve`` applies, so the two agree unless an application told only one of them.
+    starters, themes; ``None`` keeps the frontend's built-in defaults).
+
+    Sign-in is **not** here. The ``authentication`` block this channel serves is published by
+    whichever extension contributes identity and read through
+    :func:`rb2.core.identity.sign_in_description` (@nb/adr/0045) — the channel renders it without
+    knowing what an ``AuthConfig`` is, which is what lets a deployment swap sign-in without the web
+    channel hearing about it.
     """
 
     frontend_dir: Path | None = None
     ui: dict | None = None
-    auth_config: AuthConfig | None = None
-    _auth_resolved: bool = field(default=False, repr=False)
 
     # --- configure (core space): read the application that builds the server -----------------
 
     def configure(self, ragbits_app: Any) -> None:
-        """Pick the frontend, the UI payload and the auth config up off the :class:`RagbitsApp`
-        building this server (``set_frontend`` / the UI setters / ``set_auth``). Called by
-        ``RagbitsApp.fastapi()``; a bare ``build_fastapi_app`` caller configures the channel
-        directly through :func:`extension`."""
+        """Pick the frontend and the UI payload up off the :class:`RagbitsApp` building this
+        server (``set_frontend`` / the UI setters). Called by ``RagbitsApp.fastapi()``; a bare
+        ``build_fastapi_app`` caller configures the channel directly through :func:`extension`."""
         self.frontend_dir = ragbits_app.frontend_dir()
         self.ui = ragbits_app.ui.to_payload()
-        self.auth_config = ragbits_app.auth_config()
-        self._auth_resolved = True
-
-    def resolved_auth_config(self) -> AuthConfig | None:
-        if not self._auth_resolved:
-            self.auth_config = self.auth_config if self.auth_config is not None else default_auth_config()
-            self._auth_resolved = True
-        return self.auth_config
 
     # --- the channel part ------------------------------------------------------------------------
 
@@ -239,7 +228,6 @@ class WebChannel:
     def router(self, runtime: AgentRuntime) -> APIRouter:
         """The channel's API routes over ``runtime`` — mountable on any app, testable on none."""
         router = APIRouter()
-        auth_config = self.resolved_auth_config()
         ui_plugins = web_plugin_ids(runtime.extensions)
         ui_config = copy.deepcopy(self.ui) if self.ui is not None else None
 
@@ -249,18 +237,14 @@ class WebChannel:
             return StreamingResponse(relay_turn(runtime, payload, principal), media_type="text/event-stream")
 
         @router.get("/api/config")
-        async def api_config() -> dict:
+        async def api_config(request: Request) -> dict:
             payload = copy.deepcopy(_CONFIG_RESPONSE)
-            payload["authentication"] = {
-                # `auth_disabled()` makes this false even with Google fully configured, because
-                # that is what the flag means to a client: the frontend gates its whole sign-in
-                # screen on this (`ChatWidget`'s `authEnabled`), so reporting "auth is on" under
-                # the escape hatch left the UI demanding a login while `get_principal` was
-                # already handing every request the dev principal.
-                "enabled": auth_config is not None and not auth_disabled(),
-                "auth_types": ["oauth2"] if auth_config is not None else [],
-                "oauth2_providers": [auth_config.provider.name] if auth_config is not None else [],
-            }
+            # Published by the identity extension, served verbatim here (@nb/adr/0045). The
+            # frontend gates its whole sign-in screen on `enabled` (`ChatWidget`'s `authEnabled`),
+            # and `sign_in_description` owns the rule that the no-auth escape hatch reports it off
+            # even with Google fully configured — otherwise the UI demands a login while every
+            # request is already being handed the dev principal.
+            payload["authentication"] = sign_in_description(request.app)
             features = runtime.feature_config()
             # Catalog only (no per-user status) — this endpoint is unauthenticated and boot-time;
             # the frontend gets each user's connected state from GET /api/connections. The catalog
@@ -289,17 +273,15 @@ def extension(
     *,
     frontend_dir: str | Path | None = None,
     ui: Mapping[str, Any] | None = None,
-    auth_config: AuthConfig | None = None,
 ) -> Extension:
     """The web channel as an extension. The zero-argument form is the ``rb2.extensions`` entry
     point: headless unless the environment hands a dist down (``RAGBITS_FRONTEND_DIST``, set by the
-    launcher), UI payload left to the frontend's defaults, auth resolved from the environment. A
-    ``RagbitsApp`` overrides all three at ``configure`` time; a bare ``build_fastapi_app`` caller
-    passes them here."""
+    launcher) and UI payload left to the frontend's defaults. A ``RagbitsApp`` overrides both at
+    ``configure`` time; a bare ``build_fastapi_app`` caller passes them here. Sign-in is an
+    identity extension's business, not this channel's (@nb/adr/0045)."""
     web = WebChannel(
         frontend_dir=Path(frontend_dir) if frontend_dir is not None else default_frontend_dir(),
         ui=dict(ui) if ui is not None else None,
-        auth_config=auth_config,
     )
     return Extension(id=WEB_CHANNEL_ID, configure=web.configure, channel=web.channel())
 

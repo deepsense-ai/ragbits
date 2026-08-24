@@ -49,8 +49,8 @@ import rb2
 # Runnable as a script: examples/ragbits_travel/ is sys.path[0], so `agent` imports as a sibling.
 from agent import build_travel_agent
 from rb2.adapters.ragbits import build_tools, prepare_agent, run_context
-from rb2.auth.config import google_client_id, google_client_secret
 from rb2.connections import GOOGLE, OAuth2Resolver, connections
+from rb2.connections.config import google_client_id, google_client_secret
 
 # GoogleCalendarTools is shared verbatim across the travel examples — add examples/_shared to the path.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))

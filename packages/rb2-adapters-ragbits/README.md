@@ -129,7 +129,7 @@ every colliding `METHOD /path`. Move them (`app.use_router(router, prefix="/app"
 **Identity is not translated.** A carried route keeps the dependencies it was written with, so one
 that resolves a user from v1's auth backend still does exactly that — ragbits will not substitute its
 own principal for one the route never asked for. A route that wants ragbits's identity should depend
-on `rb2.auth.dependency.get_principal` explicitly.
+on `rb2.serve.identity.get_principal` explicitly.
 
 A `Mount` (static files, e.g. a `/mkdocs` directory) cannot ride an `APIRouter`; those are skipped
 with a log line and attach to `app.fastapi()` directly.

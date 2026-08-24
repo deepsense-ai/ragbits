@@ -28,7 +28,6 @@ from ag_ui.core import (
     TextMessageStartEvent,
 )
 from fastapi.testclient import TestClient
-from rb2.core.principal import Principal
 from rb2.core.store import AguiStore, ConversationShareStore, Permission
 from rb2.history import aggregate
 from rb2.history.blobs import RedbBlobStore, record_blob_refs
@@ -45,7 +44,7 @@ from rb2.history.tables import (
     now_utc,
 )
 from rb2.serve.app import build_fastapi_app
-from rb2.auth.dependency import get_principal
+from rb2.serve.identity import Principal, get_principal
 from rb2.connections import connections
 from rb2.auth.session_store import AuthSessionStore
 from rb2.auth.tables import USERS, USERS_BY_EMAIL
@@ -1067,8 +1066,8 @@ def test_a_grant_revoked_during_the_run_stops_the_turn_landing(share_client, db_
     the turn instead."""
     from ag_ui.core import RunAgentInput
     from rb2.core.adapter import TurnContext
-    from rb2.core.principal import Principal
     from rb2.core.runtime import _persist_turn
+    from rb2.serve.identity import Principal
 
     share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
     _grant(db_conn, tenant, permission=Permission.WRITE)

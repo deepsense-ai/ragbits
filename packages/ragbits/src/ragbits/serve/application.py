@@ -30,8 +30,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from rb2.auth import AuthConfig
-
 from rb2.core.epilogue import DEFAULT_EPILOGUE_BUDGET_S, EpilogueProducer
 from rb2.core.extension import Extension, RestPlacement, discover_extensions, normalize_extensions, roster_from
 from rb2.core.registration import AgentFunction, AgentRegistration, build_adapters_for, rosters_for
@@ -73,7 +71,6 @@ class RagbitsApp:
     def __init__(self, ui: UIConfig | None = None) -> None:
         self.ui = ui or UIConfig()
         self._registry: dict[str, AgentRegistration] = {}
-        self._auth_config: AuthConfig | None = None
         self._epilogue: list[EpilogueProducer] = []
         self._epilogue_classify_inline: bool = False
         self._epilogue_budget_s: float = DEFAULT_EPILOGUE_BUDGET_S
@@ -99,7 +96,7 @@ class RagbitsApp:
 
         Ragbits does not touch the routes' dependencies: whatever identity a route asked for is what
         it gets. To read ragbits's authenticated principal, depend on
-        ``rb2.auth.dependency.get_principal`` explicitly.
+        ``rb2.serve.identity.get_principal`` explicitly.
         """
         self._routers.append((router, prefix))
         return self
@@ -197,32 +194,6 @@ class RagbitsApp:
 
         return default_frontend_dir()
 
-    # --- auth --------------------------------------------------------------------------------
-
-    def set_auth(self, auth_config: AuthConfig) -> RagbitsApp:
-        """Configure this app's auth explicitly, instead of ``build_fastapi_app``'s env-var
-        autodetection (``GOOGLE_CLIENT_ID``/``GOOGLE_CLIENT_SECRET``/``BASE_URL``). Build the
-        ``AuthConfig`` yourself, e.g.::
-
-            from rb2.auth import AuthConfig, GoogleOAuth2Provider
-
-            app.set_auth(AuthConfig(provider=GoogleOAuth2Provider, client_id=..., client_secret=...,
-                                     redirect_uri=..., ggg_url=..., ggg_token=...))
-
-        Apps that never call this keep today's env-var-only behavior unchanged.
-        """
-        self._auth_config = auth_config
-        return self
-
-    def auth_config(self) -> AuthConfig | None:
-        """``set_auth``'s config, else the environment's (``rb2.auth.config.default_auth_config``)
-        — resolved once here so the HTTP API and the web channel report the same answer."""
-        if self._auth_config is None:
-            from rb2.auth.config import default_auth_config
-
-            self._auth_config = default_auth_config()
-        return self._auth_config
-
     # --- epilogue ----------------------------------------------------------------------------
 
     def set_epilogue(
@@ -295,13 +266,16 @@ class RagbitsApp:
     # --- serving ---------------------------------------------------------------------------
 
     def fastapi(self, **overrides: Any) -> Any:
-        """The FastAPI app serving this application's agents, UI config, and auth."""
+        """The FastAPI app serving this application's agents and UI config.
+
+        Sign-in is not configured here: it is a serve extension like any other, turned on by
+        installing ``rb2-auth`` and parameterized with ``app.use(google_oauth(...))``.
+        """
         from .app import build_fastapi_app
 
         if self._registry:
             overrides.setdefault("adapters", build_adapters_for(self._registry))
             overrides.setdefault("rosters", rosters_for(self._registry))
-        overrides.setdefault("auth_config", self.auth_config())
         if self._routers:
             overrides.setdefault("extra_routers", list(self._routers))
         if self._epilogue:

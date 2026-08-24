@@ -7,7 +7,6 @@ requires-python = ">=3.10"
 dependencies = [
     "rb2",
     "rb2-connections",
-    "rb2-auth",
     "pydantic-ai-slim[anthropic,openai,ag-ui]>=2.1.0,<3",
     "ag-ui-protocol>=0.1.19",
 ]
@@ -25,4 +24,3 @@ packages = ["src/rb2.adapters.pydantic"]
 [tool.uv.sources]
 rb2 = { workspace = true }
 rb2-connections = { workspace = true }
-rb2-auth = { workspace = true }

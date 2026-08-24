@@ -113,6 +113,11 @@ layers = [
     "rb2.serve",
     "rb2.core",
     "rb2.history",
+    # Deployment-wide settings every layer reads (env, tenancy defaults, this server's origin).
+    # The deepest layer by construction: it imports nothing of ragbits's and everything may read it,
+    # which is what lets `rb2.history` and `rb2.core` share one answer without a cycle
+    # (@nb/adr/0045).
+    "rb2.config",
 ]
 ignore_imports = ["rb2.history.cli -> rb2.serve.schemas"]
 
@@ -141,6 +146,32 @@ forbidden_modules = [
 # The history CLI's `backfill` needs the schema set the *server* applied (auth + every
 # installed extension); that set is assembled in the HTTP layer. One documented upward edge.
 ignore_imports = ["rb2.history.cli -> rb2.serve.schemas"]
+
+[[tool.importlinter.contracts]]
+# The identity seam's central claim, checked on the import graph rather than only in a
+# subprocess test (@nb/adr/0045): no layer of `ragbits` imports an *extension* distribution. Core
+# already could not (the contract above); this extends it up through `serve` and `web`, which
+# imported `rb2.auth` for `get_principal`, `Principal` and the session store. They ask
+# `rb2.core.identity` / `rb2.serve.identity` now, and an installed extension answers.
+#
+# The SDK adapter distributions are deliberately absent from the list below. They are a different
+# seam with a different rule: `rb2.serve.adapters` imports them lazily inside `try/except
+# ImportError`, so a minimal install serves the adapters it has, and `tests/test_core_isolation.py`
+# proves the whole core import graph runs without any of them installed.
+name = "rb2 never imports an extension distribution"
+type = "forbidden"
+source_modules = ["rb2.config", "rb2.history", "rb2.core", "rb2.serve", "rb2.web"]
+forbidden_modules = [
+    "rb2.auth",
+    "rb2.analytics",
+    "rb2.annotations",
+    "rb2.bugreports",
+    "rb2.connections",
+    "rb2.feedback",
+    "rb2.otel",
+    "rb2.provider_kubernetes",
+    "rb2.settings",
+]
 
 # ---- ty ----
 [tool.ty.environment]

@@ -12,7 +12,7 @@ Three layers:
 | Layer | Where | What it is |
 | --- | --- | --- |
 | **Launcher** | `crates/ragbits` | A Rust CLI that registers agent projects, supervises their server processes, reverse-proxies them at `/{agent}/…` (SSE-safe, cancellation-propagating), and serves an admin dashboard. |
-| **Serving core + extensions** | `packages/ragbits*` | `rb2.create_app()`: agent registration behind the adapter seam, conversation history in an embedded redb database file (via the `rb2-db` wheel), and installable features (feedback, bug reports, connections, OpenTelemetry, annotations) as `rb2.extensions` distributions — each shipping its server half *and* its frontend plugin as one package. |
+| **Serving core + extensions** | `packages/ragbits*` | `rb2.create_app()`: agent registration behind the adapter seam, conversation history in an embedded redb database file (via the `rb2-db` wheel), and installable features (sign-in, feedback, bug reports, connections, OpenTelemetry, annotations) as `rb2.extensions` distributions — each shipping its server half *and* its frontend plugin as one package. |
 | **Frontend** | `frontend/` | npm workspace: `@ragbits/agui` (protocol core + pure fold), `@ragbits/agui-react` (timeline components), `@ragbits/chat` (the embeddable `ChatWidget`/`ChatPopup`), and the stock chat app composed from the installed extensions at build time (`ragbits-ui build`). |
 
 ("ragbits" is the working codename; brand strings centralize in `rb2/_brand.py` and
@@ -81,9 +81,9 @@ Then open <http://localhost:5173> and type a message — try keywords like *imag
 | Path | What it is |
 | --- | --- |
 | `crates/ragbits/` | The launcher (Cargo workspace). |
-| `packages/ragbits/` | The core: `rb2.serve` (AG-UI server, extension seam) + `rb2.history` (multi-SDK persistence). |
+| `packages/ragbits/` | The core: `rb2.serve` (AG-UI server, extension seam), `rb2.history` (multi-SDK persistence), `ragbits.identity` (who a request is for, behind a provider seam). |
 | `packages/ragbits-adapters-*/` | One adapter distribution per agent SDK (`pydantic_ai`, `claude_agent`, `openai_agents`). |
-| `packages/ragbits-{feedback,bugreports,connections,otel,annotations,auth}/` | Installable serve extensions (and auth). UI-shipping ones carry their frontend plugin under `src/*/ui/`. |
+| `packages/ragbits-{auth,feedback,bugreports,connections,otel,annotations}/` | Installable serve extensions — `rb2-auth` (Google OAuth2 sign-in) among them, not beside them: core owns the identity *seam* (`ragbits.identity`) and depends on no auth package (@nb/adr/0045). UI-shipping ones carry their frontend plugin under `src/*/ui/`. |
 | `frontend/` | The AG-UI-native frontend workspace ([frontend/README.md](frontend/README.md)). |
 | `examples/` | Runnable agents: the travel agent on three SDKs, classification demos, a multi-agent concierge. |
 | `docs-site/` | **User documentation** — per-feature docs + glossary ([docs-site/README.md](docs-site/README.md)). |

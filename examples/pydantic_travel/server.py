@@ -39,8 +39,8 @@ from agent import FlightSearchDeps, flight_agent
 from pydantic_ai import AgentRunResultEvent
 from pydantic_ai.messages import AgentStreamEvent, ModelMessage
 from rb2.adapters.pydantic import build_tools
-from rb2.auth.config import google_client_id, google_client_secret
 from rb2.connections.config import google_client_id, google_client_secret
+from rb2.skills import skills
 
 # GoogleCalendarTools is shared verbatim across the travel examples — add examples/_shared to the path.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))

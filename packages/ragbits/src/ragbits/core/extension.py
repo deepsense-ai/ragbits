@@ -15,8 +15,8 @@ a :class:`~rb2.core.capability.CapabilityProvider`, per-channel surfaces — exc
 
 An extension's parts fall into three **spaces**, named by who consumes them (@nb/adr/0041):
 *agent space* (``hooks``, ``schema``, ``on_erase``, ``capability`` — the turn lifecycle and the
-erase transaction), *core space* (``routers``, ``config``, ``configure``, ``lifespan`` — the HTTP
-API over the runtime, channel-neutral) and *channel space* (``surfaces``, ``channel`` — what the
+erase transaction), *core space* (``routers``, ``config``, ``configure``, ``lifespan``, ``identity`` — the
+HTTP API over the runtime, channel-neutral) and *channel space* (``surfaces``, ``channel`` — what the
 extension contributes to a surface users talk through, or the surface itself).
 
 Storage: the extension id doubles as its **database module id**. An extension's tables live
@@ -60,6 +60,8 @@ from .hooks import TurnHooks
 if TYPE_CHECKING:
     from fastapi import APIRouter, FastAPI
     from rb2.db import Schema, WriteView
+
+    from .identity import IdentityContribution
 
 logger = logging.getLogger("serve")
 
@@ -111,6 +113,23 @@ class Extension:
     configure: Callable[[Any], None] | None = None
     #: Optional lifespan context entered inside the FastAPI lifespan (cleanup loops etc.).
     lifespan: Callable[[FastAPI], Any] | None = None
+    #: How this extension recognizes callers: a zero-argument factory returning an
+    #: :class:`rb2.core.identity.IdentityContribution` (its ordered identity providers, and
+    #: optionally the user directory core renders shares from). ``None`` — the usual case — means
+    #: the extension has nothing to say about who is calling.
+    #:
+    #: **Core space** (@nb/adr/0041): it produces the principal ``/api/conversations``, ``/blobs``
+    #: and shares authorize against — ``rb2.serve`` routes over the runtime, channel-neutral —
+    #: which is precisely what that ADR meant by naming ``rb2-auth`` the HTTP API's principal
+    #: producer. @nb/adr/0045 makes it a slot rather than a direct import.
+    #:
+    #: **At most one installed extension may set this** (see :func:`resolve_identity`). Every
+    #: other core-space part is applied in alphabetical id order precisely because an extension
+    #: must not depend on running before another; identity providers are the exception that proves
+    #: it, since their order *is* a security property. Rather than invent a priority scheme for the
+    #: single implementation that exists, two contributors is a boot error, and the one contributor
+    #: states its own precedence by the order of the sequence it returns.
+    identity: Callable[[], IdentityContribution] | None = None
     #: The surface this extension lets users talk through (@nb/adr/0039) — at most one per
     #: extension, identified by the extension's own id. ``None`` for a feature that is not a
     #: channel (most of them).
@@ -287,3 +306,29 @@ async def extension_lifespans(app: FastAPI, extensions: dict[str, Extension]) ->
             if ext.lifespan is not None:
                 await stack.enter_async_context(ext.lifespan(app))
         yield
+
+
+def resolve_identity(extensions: Mapping[str, Extension]) -> IdentityContribution | None:
+    """The one identity contribution among these extensions, or ``None`` if none contributes.
+
+    Two contributors is a boot error naming both: their providers would have to be concatenated in
+    *some* order, and the alphabetical rule the rest of the extension system runs on is exactly the
+    wrong tiebreak for a chain where order decides which credential wins. Better to refuse the boot
+    than to pick silently — and when a genuine second implementation appears, this error is where
+    precedence gets designed with two real cases in hand.
+    """
+    # Collected as (id, factory) pairs rather than as extensions, so the factory below is
+    # non-optional by construction instead of by a narrowing a type checker has to reconstruct.
+    contributors: list[tuple[str, Callable[[], IdentityContribution]]] = []
+    for ext in extensions.values():
+        if (factory := ext.identity) is not None:
+            contributors.append((ext.id, factory))
+    if not contributors:
+        return None
+    if len(contributors) > 1:
+        names = ", ".join(sorted(ext_id for ext_id, _ in contributors))
+        raise ValueError(
+            f"extensions {names} both contribute identity, and provider precedence decides which "
+            "credential authenticates a request — install only one, or disable the others."
+        )
+    return contributors[0][1]()

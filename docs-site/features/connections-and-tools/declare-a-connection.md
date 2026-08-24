@@ -40,7 +40,7 @@ it never assumes "one connection, one user."
 ## Declaring one
 
 ```python
-from rb2.auth.connections import OAuth2Resolver, GOOGLE
+from rb2.connections import OAuth2Resolver, GOOGLE
 
 app.add_connection(
     "google-calendar",

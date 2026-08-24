@@ -60,9 +60,11 @@ _SHARE_TOKEN_BYTES = 32  # secrets.token_urlsafe entropy, matching session ids /
 def owned_by(row_user_id: str | None, caller_user_id: str, *, allow_null_owner: bool) -> bool:
     """The one owner-scoping predicate every conversation/blob read below uses.
 
-    ``allow_null_owner`` (pass ``auth_disabled()``) admits rows with no real owner —
-    conversations created while auth was off — but only while auth is *currently* off too;
-    per-user isolation is meaningless without real auth in play."""
+    ``allow_null_owner`` (pass ``principal.anonymous``) admits rows with no real owner —
+    conversations created while auth was off — but only for a caller who is *itself* anonymous;
+    per-user isolation is meaningless without real auth in play. Read off the principal rather
+    than a process-global flag, so a server handing out real principals never relaxes the check
+    for them (@nb/adr/0045)."""
     if row_user_id is None:
         return allow_null_owner
     return row_user_id == caller_user_id
@@ -468,9 +470,8 @@ class ConversationShareStore:
     @staticmethod
     def _owns(view: ReadView, tenant_id: str, conversation_id: str, owner_user_id: str) -> bool:
         """Whether ``owner_user_id`` owns a live conversation — the gate on every mint/grant
-        below. A None owner never passes: sharing is 503'd under ``RAGBITS_AUTH_DISABLED`` (there
-        is no real owner to share as), so unlike the read predicates this never admits ownerless
-        rows."""
+        below. A None owner never passes: sharing is 503'd for an anonymous principal (there is no
+        real owner to share as), so unlike the read predicates this never admits ownerless rows."""
         row = view.get(CONVERSATIONS, (tenant_id, conversation_id))
         return row is not None and row["status"] != "deleted" and row.get("user_id") == owner_user_id
 

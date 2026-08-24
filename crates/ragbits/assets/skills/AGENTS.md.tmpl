@@ -47,5 +47,7 @@ ready chat frontend. The ragbits launcher supervises it and reverse-proxies to i
 - Under the launcher: `ragbits up` starts every registered agent and proxies at
   `http://127.0.0.1:8000/<agent>/`; `ragbits logs <agent> -f` tails this agent's log.
 - No database service needed — conversations land in an embedded database file under the agent's state dir.
-- `RAGBITS_AUTH_DISABLED=1` (in `.env`) is the local-dev escape hatch; never deploy with it.
+- `RAGBITS_AUTH_DISABLED=1` (in `.env`) is the local-dev escape hatch; never deploy with it. It
+  refuses to boot at all once `BASE_URL` is a non-localhost `http://` origin — a project on its own
+  domain must not have it set.
 <!-- ragbits:end -->

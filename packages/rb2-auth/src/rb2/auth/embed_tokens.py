@@ -4,8 +4,8 @@ The widget (``@ragbits/chat`` on a third-party page) can't run the OAuth2 redire
 *host's own backend* (which has already authenticated its own user) calls ``POST /api/auth/embed-token``
 server-to-server with a shared secret to mint one of these for that user, then hands the resulting
 string to ``<ChatWidget token={...} />``. The widget sends it back as ``Authorization: Bearer <token>``
-on every request; ``dependency.py`` verifies it directly — no DB lookup, no session state, so the
-widget stays stateless.
+on every request; :class:`~rb2.auth.identity.EmbedTokenProvider` verifies it directly — no DB
+lookup, no session state, so the widget stays stateless.
 
 Deliberately not a full JWT library: a minimal, self-contained HMAC-signed payload (base64url JSON +
 base64url HMAC-SHA256 signature, dot-separated) is all a short-lived, single-purpose token needs, and

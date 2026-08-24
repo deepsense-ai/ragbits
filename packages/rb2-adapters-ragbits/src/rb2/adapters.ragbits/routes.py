@@ -21,7 +21,7 @@ the server behind:
 **Identity is not translated.** Every harvested route keeps the dependencies it was written with,
 so a route that resolves a user from v1's auth backend still does exactly that — ragbits will not
 quietly substitute its own principal for one the route never asked for. A route that *wants* ragbits's
-identity should depend on ``rb2.auth.dependency.get_principal`` explicitly. This is the one place
+identity should depend on ``rb2.serve.identity.get_principal`` explicitly. This is the one place
 where being helpful would be dangerous: silently rebinding an authorization dependency is how a
 route ends up trusting the wrong user.
 

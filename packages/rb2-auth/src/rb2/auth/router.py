@@ -21,21 +21,19 @@ from typing import Annotated
 from fastapi import APIRouter, Cookie, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel
+from rb2.serve.identity import dev_principal, no_auth_installed
+from rb2.serve.launcher import SCOPE_ADMIN, require_launcher
 
 from .backends import AuthConfig
 from .config import (
-    auth_disabled,
     cookie_path,
     cookies_secure,
-    default_tenant,
-    default_user,
     embed_signing_secret,
     validate_return_to,
 )
 from .embed_tokens import mint_embed_token
-from .launcher import SCOPE_ADMIN, require_launcher
 from .session_store import AuthSessionStore
-from .types import Principal, User
+from .types import User
 
 logger = logging.getLogger(__name__)
 
@@ -211,16 +209,21 @@ async def logout(request: Request, response: Response, session_id: SessionIdCook
 async def get_current_user(request: Request, session_id: SessionIdCookie = None) -> UserResponse:
     """Who the caller is — the one question the frontend asks before rendering anything.
 
-    Honours ``RAGBITS_AUTH_DISABLED`` for the same reason ``get_principal`` does, and this route is
+    Honours the no-auth escape hatch for the same reason the provider chain does, and this route is
     where forgetting it actually hurt: ``SignInGate`` shows its sign-in screen whenever this 401s, so
     under the escape hatch the API accepted every request as the dev principal while the UI refused
     to show the app and offered a login that could not change the answer.
 
-    Answered before the cookie check, not after: under the flag there is no session to validate, and
-    a "not authenticated" 401 is exactly the answer the flag exists to prevent.
+    Asks the *app* whether the hatch is installed rather than re-reading the environment. The chain
+    is built once, at app build; an environment read here would answer a different question on a
+    process where the variable changed afterwards — handing this route a dev user while every
+    protected route 401s, which is the same broken screen inverted.
+
+    Answered before the cookie check, not after: under the hatch there is no session to validate, and
+    a "not authenticated" 401 is exactly the answer it exists to prevent.
     """
-    if auth_disabled():
-        dev = Principal(user_id=default_user(), tenant_key=default_tenant())
+    if no_auth_installed(request.app):
+        dev = dev_principal()
         return UserResponse(user_id=dev.user_id, username=dev.user_id, email=None, full_name=None, groups=[])
 
     if not session_id:

@@ -35,8 +35,8 @@ import rb2
 from agent import build_travel_agent
 from agents import Runner
 from rb2.auth import auth
-from rb2.auth.config import google_client_id, google_client_secret
 from rb2.connections.config import google_client_id, google_client_secret
+from rb2.web import WebChannel
 
 # GoogleCalendarTools is shared verbatim across the travel examples — add examples/_shared to the path.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))

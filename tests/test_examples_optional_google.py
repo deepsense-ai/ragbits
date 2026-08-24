@@ -60,6 +60,32 @@ def test_the_example_checks_whether_google_is_configured(example):
     source = (EXAMPLES / example / "server.py").read_text()
 
     assert "google_client_id()" in source and "google_client_secret()" in source, (
-        f"{example}/server.py must decide on the real credentials (rb2.auth.config.google_client_id"
-        " / google_client_secret), since those are what the resolver validates against"
+        f"{example}/server.py must decide on the real credentials "
+        "(rb2.connections.config.google_client_id / google_client_secret), since those are what "
+        "the resolver validates against"
+    )
+
+
+@pytest.mark.parametrize("example", OPTIONAL_GOOGLE)
+def test_the_credentials_come_from_the_connections_package(example):
+    """A *connection*'s credentials are the connections package's, not the sign-in package's.
+
+    These examples read `google_client_id`/`google_client_secret` to decide whether to declare a
+    Google **Calendar connection** — nothing to do with signing a user in. Borrowing the accessor
+    from `rb2.auth` is what made half the workspace depend on a Google OAuth2 sign-in package it
+    never called, which the identity seam exists to undo (@nb/task/0059); `rb2.connections.config`
+    owns these now. The examples are the shipped reference, so an example that reaches back into
+    `rb2.auth` for them teaches the habit the seam removed.
+    """
+    imports = {
+        f"{node.module}.{alias.name}"
+        for node in ast.walk(_module(example))
+        if isinstance(node, ast.ImportFrom) and node.module
+        for alias in node.names
+    }
+    borrowed = sorted(i for i in imports if i.startswith("rb2.auth.") and "google_client" in i)
+
+    assert not borrowed, (
+        f"{example}/server.py imports {borrowed} — a connection's client credentials come from "
+        "rb2.connections.config, not from the sign-in package"
     )

@@ -33,8 +33,8 @@ import uvicorn
 from rb2.adapters.claude import ClaudeAgentAdapter
 from rb2.history.config import claude_agent_model
 from rb2.connections import GOOGLE, OAuth2Resolver, connections
-from rb2.auth.config import google_client_id, google_client_secret
 from rb2.demo import claude_agent_model
+from rb2.skills import skills
 
 # GoogleCalendarTools is shared verbatim across the travel examples — add examples/_shared to the path.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))

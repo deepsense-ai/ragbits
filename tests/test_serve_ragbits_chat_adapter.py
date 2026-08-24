@@ -419,7 +419,7 @@ async def test_group_membership_reaches_both_places_a_v1_app_may_read_it():
     policy quietly strips a signed-in user's access and for a fail-open one nobody notices at all.
     The adapter cannot know which convention an app chose, so it writes both.
     """
-    from rb2.core.principal import Principal
+    from rb2.serve.identity import Principal
 
     seen: dict = {}
 
@@ -442,7 +442,7 @@ async def test_group_membership_reaches_both_places_a_v1_app_may_read_it():
 async def test_a_user_with_no_groups_still_says_so_rather_than_saying_nothing():
     """`metadata["groups"]` is set even when empty, so an app can tell "ragbits filled this in and
     there are no groups" apart from "nothing filled this in"."""
-    from rb2.core.principal import Principal
+    from rb2.serve.identity import Principal
 
     seen: dict = {}
 

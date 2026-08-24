@@ -413,7 +413,7 @@ FastAPI `APIRouter` alongside the table above (@nb/adr/0020):
 
 ```python
 from fastapi import APIRouter, Depends
-from rb2.auth import Principal, get_principal
+from rb2.serve.identity import Principal, get_principal
 
 router = APIRouter(prefix="/api/reports")
 
