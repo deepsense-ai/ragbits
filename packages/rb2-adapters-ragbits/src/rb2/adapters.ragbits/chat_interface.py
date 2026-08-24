@@ -59,7 +59,14 @@ from pydantic import ValidationError
 from ragbits.chat.auth.types import User
 from ragbits.chat.interface import ChatInterface
 from ragbits.chat.interface.types import ChatContext, ChatResponse, LiveUpdateType
-from rb2.core.adapter import ContextWindowExceededError, TurnContext
+from rb2.core.adapter import (
+    AdapterCut,
+    AppCut,
+    ContextWindowExceededError,
+    MemoryStamp,
+    Rewritten,
+    TurnContext,
+)
 from rb2.core.artifacts import ArtifactSink, drain_artifacts, emit_artifact, reset_artifact_sink, set_artifact_sink
 from rb2.core.events import SubagentProgress, last_user_message, new_id, usage_event
 from rb2.core.registration import settings_for
@@ -75,7 +82,10 @@ from .usage import model_of, provider_of
 logger = logging.getLogger("serve")
 
 _SDK_VERSION = sdk_version("ragbits-chat", "ragbits")
+
 _MEMORY_SDK = "ragbits_chat"
+#: Stamped onto every journal row this adapter writes.
+_STAMP = MemoryStamp(sdk=_MEMORY_SDK, version=_SDK_VERSION)
 
 _COMPACTED_MID_REPLY = (
     "The conversation grew past the model's context window. Its history has been shortened to fit "
@@ -607,9 +617,7 @@ class RagbitsChatAdapter:
                         ctx.conversation_id,
                     )
                     raise ContextWindowExceededError(_TOO_LARGE_TO_COMPACT) from exc
-                ctx.new_memory = json.dumps(shortened).encode()
-                ctx.memory_sdk = _MEMORY_SDK
-                ctx.memory_sdk_version = _SDK_VERSION
+                ctx.memory_outcome = AppCut(full=json.dumps(shortened).encode(), stamp=_STAMP)
                 raise ContextWindowExceededError(_COMPACTED_MID_REPLY) from exc
 
             # Usage is folded in either way — those tokens were really spent — but a turn that ended
@@ -699,16 +707,14 @@ def _finalize(
         history.append({"role": "user", "content": message})
     if mapper.text:
         history.append({"role": "assistant", "content": mapper.text})
-    ctx.new_memory = json.dumps(history).encode()
-    ctx.memory_sdk = _MEMORY_SDK
-    ctx.memory_sdk_version = _SDK_VERSION
+    full = json.dumps(history).encode()
     # The delta is cut against what was STORED, not against what the interface ran on: an uploads
     # message sits in `base` but not in `stored`, and cutting against `base` would drop it.
     kind, payload = journal_delta(stored, history)
     if kind == "entry":
-        ctx.new_memory_entries = [payload]
+        ctx.memory_outcome = AdapterCut(full=full, entries=(payload,), stamp=_STAMP)
     else:  # pragma: no cover - history is append-only here, so the prefix cannot diverge
-        ctx.new_memory_checkpoint = payload
+        ctx.memory_outcome = Rewritten(full=full, stamp=_STAMP)
 
 
 def _llm_calls_from_usage(usage: dict[str, dict[str, Any]]) -> list[dict]:

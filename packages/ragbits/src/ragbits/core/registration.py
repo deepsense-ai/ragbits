@@ -137,6 +137,17 @@ def build_registered_adapters() -> dict[str, AgentAdapter]:
     return build_adapters_for(_registry)
 
 
+def _entry_point_source(ep: importlib.metadata.EntryPoint) -> str:
+    """``distribution (module:attr)`` for an entry point, degrading to the target alone.
+
+    ``EntryPoint.dist`` is not guaranteed across the versions we support, hence the defensive read —
+    this only ever builds an error message, so a missing distribution name must not itself raise.
+    """
+    dist = getattr(ep, "dist", None)
+    name = getattr(dist, "name", None) if dist is not None else None
+    return f"{name} ({ep.value})" if name else ep.value
+
+
 def installed_frameworks() -> list[str]:
     """Every framework id an installed distribution declares — what :func:`adapter_module` can serve.
 
@@ -162,9 +173,22 @@ def adapter_module(framework: str) -> Any:
 
     The failure names what *is* installed, because the id is usually a typo rather than a missing
     distribution, and the caller cannot see the entry-point table from where they registered.
+
+    Two distributions declaring the *same* id is refused rather than resolved. Entry-point order
+    follows metadata scan order, so taking the first would take an arbitrary one, and the symptom —
+    the wrong adapter serving an agent — surfaces nowhere near the cause. Duplicates naming the same
+    target are not a conflict: one distribution discovered twice (an editable install shadowing a
+    regular one) is a messy venv, not an ambiguous one.
     """
-    for ep in importlib.metadata.entry_points(group=ADAPTER_GROUP, name=framework):
-        return ep.load()
+    matches = list(importlib.metadata.entry_points(group=ADAPTER_GROUP, name=framework))
+    if len({ep.value for ep in matches}) > 1:
+        declared = ", ".join(sorted(_entry_point_source(ep) for ep in matches))
+        raise ImportError(
+            f"framework {framework!r} is declared by more than one adapter distribution: {declared} "
+            f"— uninstall the one you do not want; refusing to pick arbitrarily"
+        )
+    if matches:
+        return matches[0].load()
     installed = ", ".join(installed_frameworks())
     raise ImportError(
         f"no adapter for framework {framework!r}: install a distribution that declares the "

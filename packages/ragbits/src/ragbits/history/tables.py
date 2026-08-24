@@ -43,6 +43,13 @@ MESSAGES_BY_NATIVE_ID = CORE.table(
     "messages_by_native_id", key=("tenant", "conversation_id", "native_id"), replicate=False
 )
 
+#: A turn's ``status`` that means the adapter could harvest nothing — an agent function ended
+#: without yielding its result handle, so the reply reached the user but no memory and no usage
+#: were recovered. Named here, beside the row it lives in, because the serve layer writes it and
+#: ``rb2-analytics`` counts it: a loose string on either side could drift without failing.
+#: (The other values — ``ok``, ``error``, ``cancelled`` — are written and read within one package.)
+TURN_STATUS_UNHARVESTED = "unharvested"
+
 # -> {sdk, provider, model, input_tokens, ..., status, error, raw, actor_user_id, created_at}
 # ``sub`` disambiguates multiple rows per turn (SQL never constrained one row per turn_index).
 TURNS = CORE.table(

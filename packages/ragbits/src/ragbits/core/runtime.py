@@ -45,9 +45,22 @@ from rb2.history.blobs import RedbBlobStore
 from rb2.history.memory_journal import MemoryJournalStore, PayloadCipher, journal_delta
 from rb2.history.runners._common import error_summary
 from rb2.history.stores.base import ConversationErasedError, ConversationOwnershipError
-from rb2.history.tables import BLOB_REFS, BLOBS, CORE
+from rb2.history.tables import BLOB_REFS, BLOBS, CORE, TURN_STATUS_UNHARVESTED
 
-from .adapter import AgentAdapter, ContextWindowExceededError, TurnContext
+from .adapter import (
+    AdapterCut,
+    AgentAdapter,
+    ContextWindowExceededError,
+    MemoryOutcome,
+    MemoryPolicy,
+    NoMemory,
+    NoMemoryReason,
+    Rewritten,
+    SelfManaged,
+    TurnContext,
+    memory_outcome_of,
+    memory_policy_of,
+)
 from .artifacts import attachment_parts, blob_ref, dehydrate_attachments, reject_attachments
 from .capability import Capability, merge_capabilities, reset_turn_capabilities, set_turn_capabilities
 from .config import default_agent
@@ -248,7 +261,7 @@ def _run_error_event(exc: Exception) -> RunErrorEvent:
     the *turn* is still recorded as failed; it does not re-emit or re-word them."""
     if isinstance(exc, ContextWindowExceededError):
         # The adapter already wrote the message for the end user (and may have left compacted memory
-        # in ctx.new_memory — persisted below even on error).
+        # in the turn's MemoryOutcome — persisted below even on error).
         return RunErrorEvent(message=str(exc), code="context_limit")
     status = getattr(exc, "status_code", None) or getattr(exc, "status", None)
     name = type(exc).__name__.lower()
@@ -257,6 +270,16 @@ def _run_error_event(exc: Exception) -> RunErrorEvent:
     if "timeout" in name or status in (408, 504):
         return RunErrorEvent(message="The model request timed out — please try again.", code="timeout")
     return RunErrorEvent(message=error_summary(exc), code="agent_error")
+
+
+def _is_unharvested(outcome: MemoryOutcome) -> bool:
+    """Whether this turn's outcome is the lost one — the agent function never yielded its handle.
+
+    A predicate rather than an equality check against a constructed ``NoMemory``: the reason is the
+    only field that decides this, and value equality would start answering ``False`` the day
+    ``NoMemory`` grows a second one.
+    """
+    return isinstance(outcome, NoMemory) and outcome.reason is NoMemoryReason.NOT_HARVESTED
 
 
 async def _no_user_names(_ids: Sequence[str]) -> Mapping[str, str]:
@@ -554,17 +577,19 @@ class AgentRuntime:
                 channel_id=channel,
                 agent_name=sdk,
             )
+            policy = memory_policy_of(adapter)
             if row:
                 ctx.session_id = row["provider_session_id"]
-                # The journal is a conversation's ONLY agent-memory source (blob memory is gone);
-                # an empty journal means a fresh start. Unconditional: adapters that don't use
-                # ctx.memory (the Claude SDK resumes through its native session store) simply
-                # never have journal rows, so this is one empty SELECT for them.
-                journal = MemoryJournalStore(db, self.memory_cipher)
-                materialized = await journal.amaterialize(tenant_id, conversation_id)
-                if materialized is not None:
-                    ctx.memory, ctx.journal_base_seq = materialized
-            if getattr(adapter, "needs_session_store", False):
+                if policy is MemoryPolicy.JOURNALLED:
+                    # The journal is a conversation's ONLY agent-memory source (blob memory is
+                    # gone); an empty journal means a fresh start. Skipped for a SELF_MANAGED
+                    # adapter, which resumes through its SDK's own session store and never reads
+                    # ctx.memory — materializing for it was one empty SELECT per turn.
+                    journal = MemoryJournalStore(db, self.memory_cipher)
+                    materialized = await journal.amaterialize(tenant_id, conversation_id)
+                    if materialized is not None:
+                        ctx.memory, ctx.journal_base_seq = materialized
+            if policy is MemoryPolicy.SELF_MANAGED:
                 # The SDK mirrors transcript entries *during* the run, each append its own small
                 # write transaction — necessarily outside the turn's persist transaction (they
                 # happen while the agent is still streaming), which is why the dropped-turn path
@@ -704,6 +729,16 @@ class AgentRuntime:
                 # and the client's RUN_ERROR; persisted into `turns` it would outlive erasure (usage
                 # rows are tombstoned, not deleted) carrying provider/content fragments.
                 usage = {"status": "error", "error": type(error).__name__}
+            elif _is_unharvested(memory_outcome_of(ctx)):
+                # The agent function never yielded its result handle, so nothing could be harvested
+                # — but it answered the user, and the model call it made cost real tokens. Left
+                # alone this commits as status="ok" with zeroed counters: a free, successful turn,
+                # which is the one reading that is definitely false. Stamped rather than replaced,
+                # the way a cancelled turn is; the counters stay whatever was salvaged (usually
+                # nothing) and `cost_usd` is already honestly NULL, because cost comes from
+                # llm_calls and this turn has none.
+                usage = dict(ctx.usage)
+                usage["status"] = TURN_STATUS_UNHARVESTED
             else:
                 usage = dict(ctx.usage)
             usage["latency_ms"] = int((time.perf_counter() - started) * 1000)
@@ -1110,6 +1145,9 @@ def _persist_turn(
     # tombstone rewrites `conversation_id`, so a NULL here could never afterwards be resolved back to
     # an owner, and "cost by actor" would grow a join it cannot satisfy.
     actor_user_id = ctx.principal.user_id if ctx.principal else None
+    # Read once: both the commit path and the dropped-turn cleanup below branch on it, and it must
+    # be the same answer in both (the adapter is long done by now, so it cannot change under us).
+    turn_outcome = memory_outcome_of(ctx)
     try:
         with store.turn(ctx.tenant_id, ctx.conversation_id, owner_user_id=owner_user_id) as txn:
             if ctx.owner_user_id is not None and ctx.principal is not None:
@@ -1142,10 +1180,11 @@ def _persist_turn(
                 store.link_blobs(ctx.tenant_id, ctx.conversation_id, ctx.blob_refs)
             if ctx.llm_calls:
                 store.append_llm_calls(ctx.tenant_id, ctx.conversation_id, turn_index, ctx.llm_calls)
-            if ctx.new_memory_checkpoint is not None or ctx.new_memory_entries or ctx.new_memory is not None:
-                _persist_journal_memory(db, ctx, memory_cipher, txn)
-            if ctx.new_session_id:
-                store.set_provider_session_id(ctx.tenant_id, ctx.conversation_id, ctx.new_session_id)
+            # _persist_journal_memory is the one place that reads the journalled variants apart;
+            # it no-ops for the two that store nothing, so there is no guard to repeat here.
+            _persist_journal_memory(db, ctx, memory_cipher, txn)
+            if isinstance(turn_outcome, SelfManaged) and turn_outcome.session_id:
+                store.set_provider_session_id(ctx.tenant_id, ctx.conversation_id, turn_outcome.session_id)
             if title_hint:
                 store.set_title_if_empty(ctx.tenant_id, ctx.conversation_id, title_hint[:MAX_TITLE_LENGTH])
             # How the run ended, in the same transaction as the run itself. Written before the
@@ -1184,7 +1223,8 @@ def _persist_turn(
         # committed mid-run in their own transactions, *before* the (now aborted) persist that
         # would have justified them.
         with db.write_sync(CORE.module_id) as cleanup:
-            session_ids = {ctx.session_id, ctx.new_session_id} - {None}
+            rotated = turn_outcome.session_id if isinstance(turn_outcome, SelfManaged) else None
+            session_ids = {ctx.session_id, rotated} - {None}
             if session_ids:
                 delete_sessions(cleanup, ctx.tenant_id, session_ids)
             # Blobs dehydrated during this turn would be orphaned forever (their conversation
@@ -1203,29 +1243,39 @@ def _persist_turn(
 def _persist_journal_memory(db: Database, ctx: TurnContext, cipher: PayloadCipher | None, txn) -> None:
     """One turn's memory into the journal, inside the caller's turn transaction.
 
+    A no-op for the two outcomes that journal nothing — ``NoMemory`` (there was none) and
+    ``SelfManaged`` (the SDK stored its own) — so the caller needs no guard of its own.
+
     Precedence: an adapter checkpoint (compaction, adapter-detected divergence) always wins.
     A moved journal head means a concurrent turn landed first (memory is loaded before the turn
     lock): appending would concatenate against the wrong base, so the full state
-    (``ctx.new_memory``) is written as a checkpoint instead — last-wins, like the snapshot
-    overwrite this replaced. Adapter entries append next. Finally, an adapter that filled only
-    ``new_memory`` (the ``init_agent`` function shape — consumer code may edit the history it was
+    (the outcome's ``full``) is written as a checkpoint instead — last-wins, like the snapshot
+    overwrite this replaced. Adapter entries append next. Finally, an adapter that answered with
+    ``AppCut`` (the ``init_agent`` function shape — consumer code may edit the history it was
     handed, so the adapter cannot cut a delta) gets the core-side cut: ``journal_delta`` appends
     the suffix when the turn only added to the loaded state, or a checkpoint when it rewrote it.
     The per-turn info log is the write-amplification meter for that shape — a conversation logging
     ``checkpoint`` every turn is paying full-state writes and should be looked at.
     """
+    outcome = memory_outcome_of(ctx)
+    if isinstance(outcome, NoMemory | SelfManaged):
+        return
     journal = MemoryJournalStore(db, cipher)
-    sdk, version = ctx.memory_sdk, ctx.memory_sdk_version
-    if ctx.new_memory_checkpoint is not None:
-        journal.append_checkpoint(ctx.tenant_id, ctx.conversation_id, ctx.new_memory_checkpoint, sdk, version, txn=txn)
-    elif journal.head_seq(ctx.tenant_id, ctx.conversation_id, txn=txn) != ctx.journal_base_seq:
-        journal.append_checkpoint(ctx.tenant_id, ctx.conversation_id, bytes(ctx.new_memory), sdk, version, txn=txn)
-    elif ctx.new_memory_entries:
-        for payload in ctx.new_memory_entries:
+    sdk, version = outcome.stamp.sdk, outcome.stamp.version
+
+    def head_moved() -> bool:
+        """A concurrent turn landed while this one streamed. Called only when the outcome is not
+        already a rewrite, so a compaction turn does not pay the read to learn what it knows."""
+        return journal.head_seq(ctx.tenant_id, ctx.conversation_id, txn=txn) != ctx.journal_base_seq
+
+    if isinstance(outcome, Rewritten) or head_moved():
+        journal.append_checkpoint(ctx.tenant_id, ctx.conversation_id, outcome.full, sdk, version, txn=txn)
+    elif isinstance(outcome, AdapterCut):
+        for payload in outcome.entries:
             journal.append_entry(ctx.tenant_id, ctx.conversation_id, payload, sdk, version, txn=txn)
     else:
         prior = json.loads(bytes(ctx.memory)) if ctx.memory else []
-        kind, payload = journal_delta(prior, json.loads(bytes(ctx.new_memory)))
+        kind, payload = journal_delta(prior, json.loads(outcome.full))
         if kind == "entry":
             journal.append_entry(ctx.tenant_id, ctx.conversation_id, payload, sdk, version, txn=txn)
         else:

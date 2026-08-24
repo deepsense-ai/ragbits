@@ -2,7 +2,7 @@
 
 The Pydantic side drives the real adapter with ``FunctionModel``; the ``journal_delta`` tests
 cover the pure prefix logic both adapters (and the serve layer's function-shape cut) share. The
-integrity oracle everywhere: concatenating the journal chunks must reproduce ``ctx.new_memory``
+integrity oracle everywhere: concatenating the journal chunks must reproduce the outcome's ``full`` state
 (the full state).
 """
 
@@ -15,7 +15,7 @@ from ag_ui.core import EventType
 from pydantic_ai import Agent, ModelMessagesTypeAdapter
 from pydantic_ai.exceptions import ModelHTTPError
 from pydantic_ai.models.function import FunctionModel
-from rb2.core.adapter import ContextWindowExceededError
+from rb2.adapters.pydantic.adapter import PydanticAgentAdapter
 from rb2.core.adapter import AdapterCut, ContextWindowExceededError, Rewritten
 from rb2.history.memory_journal import journal_delta
 
@@ -47,16 +47,17 @@ async def test_journal_turn_emits_only_the_new_messages():
     events = [event async for event in adapter.stream(ctx)]
 
     assert any(e.type == EventType.RUN_FINISHED for e in events)
-    assert ctx.new_memory_checkpoint is None
-    assert ctx.new_memory_entries is not None and len(ctx.new_memory_entries) == 1
-    delta = _entries_as_messages(ctx.new_memory_entries)
-    full = json.loads(ctx.new_memory)
+    outcome = ctx.memory_outcome
+    assert isinstance(outcome, AdapterCut)  # the adapter cut this turn's delta itself
+    assert len(outcome.entries) == 1
+    delta = _entries_as_messages(outcome.entries)
+    full = json.loads(outcome.full)
     # integrity oracle: stored history + this turn's delta == the full state
     assert json.loads(bytes(ModelMessagesTypeAdapter.dump_json(history))) + delta == full
     assert len(delta) < len(full)  # it is a delta, not a rewrite
     # journal rows are stamped with the producing wire format: family + dist version
-    assert ctx.memory_sdk == "pydantic_ai"
-    assert ctx.memory_sdk_version
+    assert outcome.stamp.sdk == "pydantic_ai"
+    assert outcome.stamp.version
 
 
 # --- Pydantic AI: compaction rewrites history -> checkpoint ------------------------------------------
@@ -79,9 +80,9 @@ async def test_compaction_retry_lands_as_a_checkpoint():
     events = [event async for event in adapter.stream(ctx)]
 
     assert calls["runs"] == 2 and EventType.RUN_ERROR not in [e.type for e in events]
-    assert ctx.new_memory_entries is None  # the old journal rows no longer prefix this history
-    assert ctx.new_memory_checkpoint is not None
-    assert ctx.new_memory_checkpoint == bytes(ctx.new_memory)  # checkpoint IS the full history
+    # the old journal rows no longer prefix this history, so the whole state is checkpointed —
+    # one variant now says what three coupled assertions used to
+    assert isinstance(ctx.memory_outcome, Rewritten)
 
 
 async def test_mid_reply_give_up_also_checkpoints():
@@ -97,7 +98,7 @@ async def test_mid_reply_give_up_also_checkpoints():
     with pytest.raises(ContextWindowExceededError):
         async for _ in adapter.stream(ctx):
             pass
-    assert ctx.new_memory_checkpoint == bytes(ctx.new_memory)  # compacted history, checkpoint-shaped
+    assert isinstance(ctx.memory_outcome, Rewritten)  # compacted history, checkpoint-shaped
 
 
 # --- OpenAI: the pure prefix logic -------------------------------------------------------------------

@@ -15,6 +15,7 @@ class ProjectAccumulator:
     assistant_messages: int = 0
     turns: int = 0
     failed_turns: int = 0
+    unharvested_turns: int = 0
     tool_calls: int = 0
     input_tokens: int = 0
     output_tokens: int = 0
@@ -40,6 +41,7 @@ class ProjectAccumulator:
             "assistant_messages",
             "turns",
             "failed_turns",
+            "unharvested_turns",
             "tool_calls",
             "input_tokens",
             "output_tokens",
@@ -71,6 +73,7 @@ class ProjectAccumulator:
             "messages": self.user_messages + self.assistant_messages,
             "turns": self.turns,
             "failed_turns": self.failed_turns,
+            "unharvested_turns": self.unharvested_turns,
             "tool_calls": self.tool_calls,
             "input_tokens": self.input_tokens,
             "output_tokens": self.output_tokens,

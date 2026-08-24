@@ -18,6 +18,7 @@ from ag_ui.core import RunAgentInput
 from ag_ui.core.types import UserMessage as AguiUserMessage
 from agents import RunResultStreaming
 from agents.stream_events import RawResponsesStreamEvent
+from memory_helpers import memory_full
 from pydantic_ai import Agent
 from pydantic_ai.models.test import TestModel
 from rb2.core.adapter import TurnContext
@@ -87,7 +88,7 @@ async def test_registered_function_streams_agui_events_and_round_trips_memory():
     assert types[-1] == "RUN_FINISHED"
     assert "TEXT_MESSAGE_CONTENT" in types
     assert any(t == "CUSTOM" and e.name == "ragbits.usage" for t, e in zip(types, events))
-    assert ctx.new_memory is not None
+    assert memory_full(ctx) is not None
     assert ctx.usage["output_tokens"] > 0
 
     call = calls[0]
@@ -102,7 +103,7 @@ async def test_registered_function_streams_agui_events_and_round_trips_memory():
         tenant_id="t",
         conversation_id="c1",
         run_input=_run_input([AguiUserMessage(id="u2", role="user", content="again")], run_id="r2"),
-        memory=ctx.new_memory,
+        memory=memory_full(ctx),
     )
     [event async for event in adapter.stream(second)]
     assert len(calls[1]["agent_history"]) >= 2  # turn one's request + response
@@ -199,7 +200,7 @@ async def test_registered_openai_function_streams_agui_events_and_round_trips_me
     assert types[-1] == "RUN_FINISHED"
     assert "TEXT_MESSAGE_CONTENT" in types
     assert any(t == "CUSTOM" and e.name == "ragbits.usage" for t, e in zip(types, events))
-    assert ctx.new_memory is not None
+    assert memory_full(ctx) is not None
     assert ctx.provider == "openai"
     assert ctx.model == "gpt-stub"  # sniffed off response.created, not a configured model
     assert ctx.usage["output_tokens"] == 7
@@ -217,10 +218,10 @@ async def test_registered_openai_function_streams_agui_events_and_round_trips_me
         tenant_id="t",
         conversation_id="c1",
         run_input=_run_input([AguiUserMessage(id="u2", role="user", content="again")], run_id="r2"),
-        memory=ctx.new_memory,
+        memory=memory_full(ctx),
     )
     [event async for event in adapter.stream(second)]
-    assert calls[1]["agent_history"] == json.loads(ctx.new_memory)  # turn one's items, decoded
+    assert calls[1]["agent_history"] == json.loads(memory_full(ctx))  # turn one's items, decoded
     assert len(calls[1]["agent_history"]) >= 2  # turn one's user + assistant items
 
 
@@ -251,7 +252,7 @@ async def test_openai_function_without_a_yielded_result_handle_warns_and_loses_m
     assert types[0] == "RUN_STARTED" and types[-1] == "RUN_FINISHED"
     assert "TEXT_MESSAGE_CONTENT" in types
     # ...but memory/usage are lost, and that loss is logged rather than silent.
-    assert ctx.new_memory is None
+    assert memory_full(ctx) is None
     assert ctx.usage == {}
     assert any("without yielding its RunResultStreaming handle" in r.message for r in caplog.records)
 
@@ -307,3 +308,33 @@ def test_an_agent_registered_for_a_missing_framework_is_named_in_the_failure():
 
     with pytest.raises(ImportError, match="agent 'orphan'"):
         build_registered_adapters()
+
+
+def test_adapter_module_refuses_two_distributions_claiming_one_framework(monkeypatch):
+    """Two distributions declaring the same framework id is refused, not resolved arbitrarily.
+
+    Entry-point iteration order follows metadata scan order, so taking the first would take an
+    arbitrary one — and the symptom (the wrong adapter serving an agent) surfaces nowhere near the
+    cause. Same-target duplicates are a shadowed install, not a conflict, and must still resolve.
+    """
+    from importlib.metadata import EntryPoint
+
+    from rb2.core import registration
+
+    def _entry_points(eps):
+        return lambda **kwargs: eps
+
+    conflicting = [
+        EntryPoint("pydantic_ai", "rb2.adapters.pydantic", registration.ADAPTER_GROUP),
+        EntryPoint("pydantic_ai", "some_forked_adapter", registration.ADAPTER_GROUP),
+    ]
+    monkeypatch.setattr(registration.importlib.metadata, "entry_points", _entry_points(conflicting))
+    with pytest.raises(ImportError, match="declared by more than one adapter distribution"):
+        registration.adapter_module("pydantic_ai")
+
+    shadowed = [
+        EntryPoint("pydantic_ai", "rb2.adapters.pydantic", registration.ADAPTER_GROUP),
+        EntryPoint("pydantic_ai", "rb2.adapters.pydantic", registration.ADAPTER_GROUP),
+    ]
+    monkeypatch.setattr(registration.importlib.metadata, "entry_points", _entry_points(shadowed))
+    assert registration.adapter_module("pydantic_ai").__name__ == "rb2.adapters.pydantic"

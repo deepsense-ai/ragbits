@@ -23,11 +23,15 @@ from ag_ui.core import (
     TextMessageStartEvent,
 )
 from fastapi.testclient import TestClient
+from rb2.core.adapter import AdapterCut, AppCut, MemoryStamp
 from rb2.core.store import AguiStore
 from rb2.feedback import FeedbackStore
 from rb2.feedback import extension as feedback_extension
 from rb2.feedback.store import FEEDBACK
 from rb2.serve.app import build_fastapi_app
+
+#: Stamp for this file's stub adapters — the app records it, nothing asserts on it.
+_STUB_STAMP = MemoryStamp(sdk="stub", version="1")
 
 
 class ProbingAdapter:
@@ -71,7 +75,7 @@ class ProbingAdapter:
         )
 
         yield TextMessageEndEvent(message_id="m1")
-        ctx.new_memory = json.dumps([{"turn": 1}]).encode()
+        ctx.memory_outcome = AppCut(full=json.dumps([{"turn": 1}]).encode(), stamp=_STUB_STAMP)
         yield RunFinishedEvent(thread_id=ctx.run_input.thread_id, run_id=ctx.run_input.run_id)
 
 
@@ -87,9 +91,11 @@ class DeltaAdapter:
         yield RunStartedEvent(thread_id=ctx.run_input.thread_id, run_id=ctx.run_input.run_id)
         prior = json.loads(ctx.memory) if ctx.memory else []
         turn_items = [{"role": "assistant", "content": f"turn {len(prior)}"}]
-        ctx.new_memory = json.dumps([*prior, *turn_items]).encode()
-        ctx.new_memory_entries = [json.dumps(turn_items).encode()]
-        ctx.memory_sdk = "delta_family"
+        ctx.memory_outcome = AdapterCut(
+            full=json.dumps([*prior, *turn_items]).encode(),
+            entries=(json.dumps(turn_items).encode(),),
+            stamp=MemoryStamp(sdk="delta_family", version=""),
+        )
         yield RunFinishedEvent(thread_id=ctx.run_input.thread_id, run_id=ctx.run_input.run_id)
 
 

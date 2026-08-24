@@ -28,6 +28,7 @@ from ag_ui.core import (
     TextMessageStartEvent,
 )
 from fastapi.testclient import TestClient
+from rb2.core.adapter import AppCut, MemoryStamp
 from rb2.core.store import AguiStore, ConversationShareStore, Permission
 from rb2.history import aggregate
 from rb2.history.blobs import RedbBlobStore, record_blob_refs
@@ -48,6 +49,9 @@ from rb2.serve.identity import Principal, get_principal
 from rb2.connections import connections
 from rb2.auth.session_store import AuthSessionStore
 from rb2.auth.tables import USERS, USERS_BY_EMAIL
+
+#: Stamp for this file's stub adapters — the app records it, nothing asserts on it.
+_STUB_STAMP = MemoryStamp(sdk="stub", version="1")
 
 _EMBED_SECRET = "test-shares-secret"
 
@@ -548,7 +552,7 @@ def stub_adapter():
             yield TextMessageStartEvent(message_id="m1", role="assistant")
             yield TextMessageContentEvent(message_id="m1", delta="hi")
             yield TextMessageEndEvent(message_id="m1")
-            ctx.new_memory = b"[]"
+            ctx.memory_outcome = AppCut(full=b"[]", stamp=_STUB_STAMP)
             ctx.usage = {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}
             ctx.provider, ctx.model = "stub", "stub-1"
             yield RunFinishedEvent(thread_id=ctx.run_input.thread_id, run_id=ctx.run_input.run_id)

@@ -13,9 +13,10 @@ import json
 import pytest
 from ag_ui.core import EventType, RunAgentInput
 from ag_ui.core.types import UserMessage as AguiUserMessage
+from memory_helpers import memory_full
 from ragbits.agents.exceptions import AgentMaxTokensExceededError
 from ragbits.core.llms.base import Usage, UsageItem
-from rb2.core.adapter import ContextWindowExceededError, TurnContext
+from rb2.core.adapter import ContextWindowExceededError, Rewritten, TurnContext
 from rb2.adapters.ragbits import RagbitsAgentAdapter, RagbitsFunctionAdapter
 from rb2.adapters.ragbits.compaction import (
     _SUMMARY_HEADER,
@@ -203,7 +204,7 @@ async def test_the_class_adapter_compacts_and_retries_once():
     assert agent.runs == 2  # it really retried
     assert next(e for e in events if e.type == EventType.TEXT_MESSAGE_CONTENT).delta == "ok"
     # a rewritten history cannot be a delta against the old journal rows
-    assert ctx.new_memory_checkpoint is not None
+    assert isinstance(ctx.memory_outcome, Rewritten)
     # the summarizer is billed even though the turn recovered
     assert any(call.get("agent_id") == "compaction" for call in ctx.llm_calls)
 
@@ -240,9 +241,9 @@ async def test_the_function_shape_shortens_memory_and_fails_readably():
     with pytest.raises(ContextWindowExceededError):
         await _collect(RagbitsFunctionAdapter(fn=fn), ctx)
 
-    shortened = json.loads(ctx.new_memory)
+    shortened = json.loads(memory_full(ctx))
     assert len(shortened) < len(prior)
-    assert ctx.memory_sdk == "ragbits"
+    assert ctx.memory_outcome.stamp.sdk == "ragbits"
 
 
 # --- the overflow compaction cannot fix -----------------------------------------------------
@@ -268,7 +269,7 @@ async def test_the_class_adapter_does_not_retry_a_request_compaction_cannot_shri
         await _collect(RagbitsAgentAdapter(agent_factory=lambda: agent), ctx)
 
     assert agent.runs == 1  # it did NOT buy a second doomed run
-    assert ctx.new_memory is None  # and did not rewrite memory to itself
+    assert memory_full(ctx) is None  # and did not rewrite memory to itself
 
 
 async def test_the_function_shape_leaves_memory_alone_when_it_cannot_shorten_it():
@@ -284,7 +285,7 @@ async def test_the_function_shape_leaves_memory_alone_when_it_cannot_shorten_it(
     with pytest.raises(ContextWindowExceededError, match="too large"):
         await _collect(RagbitsFunctionAdapter(fn=fn), ctx)
 
-    assert ctx.new_memory is None
+    assert memory_full(ctx) is None
 
 
 async def test_the_chat_shape_leaves_memory_alone_when_it_cannot_shorten_it():
@@ -302,7 +303,7 @@ async def test_the_chat_shape_leaves_memory_alone_when_it_cannot_shorten_it():
     with pytest.raises(ContextWindowExceededError, match="too large"):
         await _collect_chat(Overflowing, ctx)
 
-    assert ctx.new_memory is None
+    assert memory_full(ctx) is None
 
 
 async def test_the_function_shape_summarizes_when_given_an_llm():
@@ -370,7 +371,7 @@ async def test_a_failed_summarizer_in_the_function_shape_reports_the_overflow():
 
     assert "context window" in str(raised.value)
     # nothing was compacted, so the stored history must not have been rewritten
-    assert ctx.new_memory is None
+    assert memory_full(ctx) is None
 
 
 # --- the summarizer is billed however compaction ends ---------------------------------------------

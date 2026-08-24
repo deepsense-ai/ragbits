@@ -154,7 +154,7 @@ async def test_an_upload_reaches_the_agents_history_and_the_journal_exactly_once
     # ...and the text still rides the input, which is the only shape v1 accepts
     assert agent.seen_input == "what is this?"
     # the journal delta is cut against STORED memory, so the uploads message is in it exactly once
-    (entry,) = ctx.new_memory_entries
+    (entry,) = ctx.memory_outcome.entries
     assert json.loads(entry) == final[len(prior) :]
 
 

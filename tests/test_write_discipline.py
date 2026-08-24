@@ -35,12 +35,16 @@ from ag_ui.core import (
     TextMessageEndEvent,
     TextMessageStartEvent,
 )
+from rb2.core.adapter import AppCut, MemoryStamp
 from rb2.core.extension import Extension
 from rb2.core.hooks import TurnHooks
 from rb2.db import Database
 from rb2.history.tables import TURNS
 from rb2.web import extension as web_extension
 from rb2.web import WebChannel
+
+#: Stamp for this file's stub adapters — the app records it, nothing asserts on it.
+_STUB_STAMP = MemoryStamp(sdk="stub", version="1")
 
 # --- instrumentation -----------------------------------------------------------------------------
 
@@ -112,7 +116,7 @@ class ObservingAdapter:
 
         yield TextMessageContentEvent(message_id="m1", delta="hello")
         yield TextMessageEndEvent(message_id="m1")
-        ctx.new_memory = json.dumps([{"turn": 1}]).encode()
+        ctx.memory_outcome = AppCut(full=json.dumps([{"turn": 1}]).encode(), stamp=_STUB_STAMP)
         ctx.usage = {"input_tokens": 7, "output_tokens": 3, "total_tokens": 10}
         ctx.provider, ctx.model = "observing", "observing-1"
         yield RunFinishedEvent(thread_id=thread_id, run_id=run_id)

@@ -33,7 +33,14 @@ from pydantic_ai.agent import AgentRunResult
 from pydantic_ai.messages import ModelResponse
 from pydantic_ai.ui import NativeEvent
 from pydantic_ai.ui.ag_ui import AGUIAdapter, AGUIEventStream
-from rb2.core.adapter import ContextWindowExceededError, TurnContext
+from rb2.core.adapter import (
+    AdapterCut,
+    AppCut,
+    ContextWindowExceededError,
+    MemoryStamp,
+    Rewritten,
+    TurnContext,
+)
 from rb2.core.artifacts import ArtifactSink, drain_artifacts, reset_artifact_sink, set_artifact_sink
 from rb2.core.events import (
     last_user_message,
@@ -139,22 +146,22 @@ def _finalize(
     only the model's response and a delta built from it would silently drop the user's message
     from the journal (found live by this experiment's integrity oracle). ``prior_count=None``
     (the function shape — several last-wins finalizes per turn make a per-run cut wrong) leaves
-    the cut to the serve layer's prefix check on the final ``new_memory``. ``history_rewritten``
+    the cut to the serve layer's prefix check on the final state. ``history_rewritten``
     (a compaction happened this turn) forces a checkpoint: the old journal rows no longer prefix
-    this history. ``new_memory`` always carries the full state — the checkpoint/head-race source.
+    this history. Every journalled variant carries ``full`` — the checkpoint/head-race source.
     """
     responses = [m for m in result.new_messages() if isinstance(m, ModelResponse)]
     # last-wins: the final run's history is the conversation's continuation memory
-    ctx.new_memory = ModelMessagesTypeAdapter.dump_json(result.all_messages())
-    ctx.memory_sdk = "pydantic_ai"
-    ctx.memory_sdk_version = _SDK_VERSION
+    full = bytes(ModelMessagesTypeAdapter.dump_json(result.all_messages()))
+    stamp = MemoryStamp(sdk="pydantic_ai", version=_SDK_VERSION)
     if history_rewritten:
-        ctx.new_memory_checkpoint = bytes(ctx.new_memory)
-        ctx.new_memory_entries = None
+        ctx.memory_outcome = Rewritten(full=full, stamp=stamp)
     elif prior_count is not None:
         delta = result.all_messages()[prior_count:]
-        ctx.new_memory_entries = [bytes(ModelMessagesTypeAdapter.dump_json(delta))]
-        ctx.new_memory_checkpoint = None
+        entries = (bytes(ModelMessagesTypeAdapter.dump_json(delta)),)
+        ctx.memory_outcome = AdapterCut(full=full, entries=entries, stamp=stamp)
+    else:
+        ctx.memory_outcome = AppCut(full=full, stamp=stamp)
     if responses:
         ctx.provider = responses[-1].provider_name
         ctx.model = responses[-1].model_name
@@ -265,12 +272,12 @@ class PydanticAgentAdapter:
                 )
                 raise ContextWindowExceededError(_TOO_LARGE_TO_COMPACT)
             history = list(compacted_history)
-            # Persisted even if this turn stays failed — the app stores new_memory on error turns,
+            # Persisted even if this turn stays failed — the app stores memory on error turns,
             # so the user's next message runs against the shortened history.
-            ctx.new_memory = bytes(ModelMessagesTypeAdapter.dump_json(history))
-            ctx.memory_sdk = "pydantic_ai"
-            ctx.memory_sdk_version = _SDK_VERSION
-            ctx.new_memory_checkpoint = bytes(ctx.new_memory)  # compaction rewrote history
+            ctx.memory_outcome = Rewritten(  # compaction rewrote history
+                full=bytes(ModelMessagesTypeAdapter.dump_json(history)),
+                stamp=MemoryStamp(sdk="pydantic_ai", version=_SDK_VERSION),
+            )
             if emitted_content:
                 # Part of the reply already reached the user; re-running would duplicate it.
                 raise ContextWindowExceededError(_COMPACTED_MID_REPLY)
@@ -301,9 +308,9 @@ class PydanticFunctionAdapter:
     sdk: str = "pydantic_ai"
 
     # The function shape journals too — but the delta cut happens in the serve layer (a prefix
-    # check of new_memory against the loaded memory): a multi-run turn finalizes last-wins per
+    # check of the full state against the loaded memory): a multi-run turn finalizes last-wins per
     # sub-run, so only the final state is delta-worthy, and consumer code may have edited the
-    # history it was handed. Hence this adapter fills only ctx.new_memory, never
+    # history it was handed. Hence this adapter answers with AppCut and never cuts a delta,
     # entries/checkpoint.
 
     def stream(self, ctx: TurnContext) -> AsyncIterator[BaseEvent]:
@@ -375,9 +382,11 @@ class PydanticFunctionAdapter:
                     ctx.conversation_id,
                 )
                 raise ContextWindowExceededError(_TOO_LARGE_TO_COMPACT)
-            ctx.new_memory = bytes(ModelMessagesTypeAdapter.dump_json(compacted))
-            ctx.memory_sdk = "pydantic_ai"
-            ctx.memory_sdk_version = _SDK_VERSION
+            # The function shape cuts no delta of its own: the serve layer prefix-checks this state.
+            ctx.memory_outcome = AppCut(
+                full=bytes(ModelMessagesTypeAdapter.dump_json(compacted)),
+                stamp=MemoryStamp(sdk="pydantic_ai", version=_SDK_VERSION),
+            )
             raise ContextWindowExceededError(_COMPACTED_MID_REPLY)
 
 

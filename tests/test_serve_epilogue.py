@@ -31,11 +31,15 @@ from ag_ui.core import (
 )
 from fastapi.testclient import TestClient
 from rb2 import Epilogue, annotations_card, text_message
+from rb2.annotations import Annotator, TurnText, normalize_stored_annotations, single_label
 from rb2.annotations.serve import annotations as annotations_extension
 from rb2.core.adapter import AppCut, MemoryStamp
 from rb2.web import extension as web_extension
 from rb2.serve.app import build_fastapi_app
 from rb2.web import WebChannel
+
+#: Stamp for this file's stub adapters — the app records it, nothing asserts on it.
+_STUB_STAMP = MemoryStamp(sdk="stub", version="1")
 
 ANNOTATIONS_EVENT = "ragbits.annotations"
 
@@ -51,7 +55,7 @@ class StubAdapter:
         yield TextMessageStartEvent(message_id="m1", role="assistant")
         yield TextMessageContentEvent(message_id="m1", delta="the salary range is confidential")
         yield TextMessageEndEvent(message_id="m1")
-        ctx.new_memory = json.dumps([{"t": 1}]).encode()
+        ctx.memory_outcome = AppCut(full=json.dumps([{"t": 1}]).encode(), stamp=_STUB_STAMP)
         ctx.usage = {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}
         ctx.provider, ctx.model = "stub", "stub-1"
         yield RunFinishedEvent(thread_id=ctx.run_input.thread_id, run_id=ctx.run_input.run_id)

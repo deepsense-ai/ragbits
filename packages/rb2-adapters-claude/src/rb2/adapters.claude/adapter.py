@@ -4,7 +4,7 @@ Continuation is the SDK's native mechanism — resume by session id — but made
 transcript is mirrored to the server's embedded database via ``options.session_store``
 (``rb2/core/session_store.py``),
 so ``resume`` works across processes and machines, not just against local CLI files. The
-conversation's ``memory``/``new_memory`` blob is unused here; the session store *is* the agent-native
+conversation's journalled memory is unused here; the session store *is* the agent-native
 memory for this SDK.
 
 Lifecycle events (RUN_STARTED/RUN_FINISHED) are emitted here because, unlike Pydantic AI's adapter,
@@ -22,7 +22,7 @@ from typing import Any
 
 from ag_ui.core import BaseEvent, RunAgentInput, RunFinishedEvent, RunStartedEvent
 from claude_agent_sdk import ClaudeAgentOptions, ResultMessage, query
-from rb2.core.adapter import TurnContext
+from rb2.core.adapter import MemoryPolicy, SelfManaged, TurnContext
 from rb2.core.artifacts import (
     ArtifactSink,
     attachment_parts,
@@ -108,8 +108,9 @@ class ClaudeAgentAdapter:
     max_turns: int = 8
     permission_mode: str = "bypassPermissions"
     sdk = "claude_agent"
-    # Tells the app to hand this adapter a database-backed SessionStore per run.
-    needs_session_store = True
+    # The SDK writes its own transcript: the app hands it a database-backed SessionStore per run
+    # (ctx.session_store) and materializes no memory journal for it.
+    memory_policy = MemoryPolicy.SELF_MANAGED
 
     def stream(self, ctx: TurnContext) -> AsyncIterator[BaseEvent]:
         return self._stream(ctx)
@@ -175,7 +176,7 @@ class ClaudeAgentAdapter:
                 # semantics: a zero-token error turn is not a "free failure"; it may hide real spend.
                 raise RuntimeError("Claude Agent SDK produced no ResultMessage for this run")
 
-            ctx.new_session_id = result.session_id
+            ctx.memory_outcome = SelfManaged(session_id=result.session_id)
             ctx.provider = "anthropic"
             ctx.model = mapper.last_model or self.model
             ctx.llm_calls = _llm_calls(result, ctx.model)

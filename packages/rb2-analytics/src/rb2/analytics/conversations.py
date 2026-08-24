@@ -73,6 +73,7 @@ class ConversationFact:
     # --- additive measures ----------------------------------------------------------------------
     turns: int
     failed_turns: int
+    unharvested_turns: int
     user_messages: int
     assistant_messages: int
     messages: int
@@ -184,6 +185,7 @@ def conversation_fact(
         duration_seconds=round(((last_activity_at or created_at) - created_at).total_seconds()),
         turns=len(turns),
         failed_turns=sum(turn.failed for turn in turns),
+        unharvested_turns=sum(turn.unharvested for turn in turns),
         user_messages=sum(turn.user_messages for turn in turns),
         assistant_messages=sum(turn.assistant_messages for turn in turns),
         messages=sum(turn.messages for turn in turns),

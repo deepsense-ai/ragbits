@@ -8,6 +8,7 @@ from datetime import datetime
 
 from rb2.history.aggregate import total_tokens
 from rb2.history.pricing import call_row_cost_usd
+from rb2.history.tables import TURN_STATUS_UNHARVESTED
 
 USER_MESSAGE_EVENT = "ragbits.user_message"
 SUBAGENTS_ACTIVITY = "SUBAGENTS"
@@ -28,6 +29,10 @@ class TurnFact:
     duration_ms: int | None
     source_rows: int
     failed: int
+    #: 1 when the adapter harvested nothing for this turn (see TURN_STATUS_UNHARVESTED).
+    #: Deliberately not folded into ``failed``: the reply was delivered and the user saw it, so
+    #: counting it as a failure would report a failed turn for an exchange that looked fine.
+    unharvested: int
     user_messages: int
     assistant_messages: int
     messages: int
@@ -152,6 +157,7 @@ def turn_facts(
                 duration_ms=max(latencies) if latencies else None,
                 source_rows=len(raw_turns),
                 failed=int(status == "error"),
+                unharvested=int(status == TURN_STATUS_UNHARVESTED),
                 user_messages=user_messages,
                 assistant_messages=assistant_messages,
                 messages=user_messages + assistant_messages,

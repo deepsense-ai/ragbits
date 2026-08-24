@@ -16,10 +16,11 @@ import pytest
 from ag_ui.core import EventType, RunAgentInput
 from ag_ui.core.types import AssistantMessage as AguiAssistantMessage
 from ag_ui.core.types import UserMessage as AguiUserMessage
+from memory_helpers import memory_full
 from ragbits.agents.confirmation import ConfirmationRequest
 from ragbits.chat.interface import ChatInterface
 from ragbits.chat.interface.types import ChatContext, ConfirmationRequestContent, ConfirmationRequestResponse
-from rb2.core.adapter import TurnContext
+from rb2.adapters.ragbits import RagbitsAgentAdapter, RagbitsChatAdapter, RagbitsFunctionAdapter, run_context
 from rb2.adapters.ragbits.confirmations import confirmations_from_resume, unanswered_user_text
 from rb2.core.adapter import NoMemory, NoMemoryReason, TurnContext
 
@@ -162,10 +163,7 @@ async def test_an_interrupted_turn_stores_no_memory_but_still_records_its_cost()
     ctx = _ctx(_run_input(), memory=json.dumps(prior).encode())
     await _collect(RagbitsAgentAdapter(agent_factory=lambda: agent), ctx)
 
-    assert ctx.new_memory is None
-    assert ctx.new_memory_entries is None
-    assert ctx.new_memory_checkpoint is None
-    assert ctx.memory_sdk is None
+    assert ctx.memory_outcome == NoMemory(reason=NoMemoryReason.WITHHELD)
     assert len(ctx.llm_calls) == 1  # the attempt cost real tokens
 
 
@@ -180,7 +178,7 @@ async def test_a_resume_run_feeds_the_answer_back_and_recovers_the_question():
     # the question is not in memory (the interrupted turn stored none), so it comes off the replay
     assert agent.seen_input == "book it"
     # a completed resume turn journals normally again
-    assert ctx.new_memory is not None
+    assert memory_full(ctx) is not None
 
 
 async def test_an_ordinary_turn_finishes_without_an_outcome():
@@ -229,7 +227,7 @@ async def test_the_function_shape_also_withholds_memory_on_an_interrupt():
     ctx = _ctx(_run_input())
     events = await _collect(RagbitsFunctionAdapter(fn=fn), ctx)
 
-    assert ctx.new_memory is None
+    assert memory_full(ctx) is None
     assert next(e for e in events if e.type == EventType.RUN_FINISHED).outcome.interrupts[0].id == "c-1"
 
 
@@ -283,7 +281,7 @@ async def test_chat_interface_confirmation_round_trip():
     finished = next(e for e in events if e.type == EventType.RUN_FINISHED)
     assert finished.outcome.interrupts[0].metadata["tool_name"] == "send_email"
     # the text-only stand-in is not the answer, so it must not become the conversation's memory
-    assert asked.new_memory is None
+    assert memory_full(asked) is None
 
     resume = [{"interruptId": "c-1", "status": "resolved", "payload": {"approved": True}}]
     answered = _ctx(_run_input(text="book it", resume=resume))
@@ -292,7 +290,7 @@ async def test_chat_interface_confirmation_round_trip():
     assert next(e for e in events if e.type == EventType.TEXT_MESSAGE_CONTENT).delta == "sent"
     assert next(e for e in events if e.type == EventType.RUN_FINISHED).outcome is None
     # the completed exchange journals the question it recovered from the replay
-    assert json.loads(answered.new_memory) == [
+    assert json.loads(memory_full(answered)) == [
         {"role": "user", "content": "book it"},
         {"role": "assistant", "content": "sent"},
     ]
@@ -350,7 +348,7 @@ async def test_a_chat_confirmation_resume_keeps_the_uploaded_file():
     expected_part = {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{payload}"}}
     assert interface.seen_history == [{"role": "user", "content": [expected_part]}]
     # the file is part of the conversation the next turn continues from, not just this rerun's view
-    stored = json.loads(ctx.new_memory)
+    stored = json.loads(memory_full(ctx))
     assert stored[0] == {"role": "user", "content": [expected_part]}
 
 

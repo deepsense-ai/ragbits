@@ -11,6 +11,7 @@ import httpx
 import pytest
 from ag_ui.core import EventType, RunAgentInput
 from ag_ui.core.types import UserMessage as AguiUserMessage
+from memory_helpers import memory_full
 from openai import BadRequestError
 from pydantic_ai import ModelMessagesTypeAdapter
 from pydantic_ai.exceptions import ModelHTTPError
@@ -194,7 +195,7 @@ async def test_context_rejection_compacts_and_retries_invisibly():
     assert EventType.RUN_ERROR not in types
     assert "recovered" in "".join(e.delta for e in events if e.type == EventType.TEXT_MESSAGE_CONTENT)
     assert calls["runs"] == 2 and summarizer_calls  # failed, compacted, retried
-    assert b"SUMMARY#" in ctx.new_memory  # the retried run's memory builds on the summary
+    assert b"SUMMARY#" in memory_full(ctx)  # the retried run's memory builds on the summary
     # the summarizer is a billable call: it must land in llm_calls, tagged and separable from
     # the agent's own rows, or v_cost under-reports the conversations that trigger compaction
     compaction_rows = [c for c in ctx.llm_calls if c.get("agent_id") == "compaction"]
@@ -235,7 +236,7 @@ async def test_the_class_adapter_does_not_retry_a_request_compaction_cannot_shri
 
     assert calls["runs"] == 1  # it did NOT buy a second doomed run
     assert summarizer_calls == []  # and never called the summarizer
-    assert ctx.new_memory is None  # nor rewrote memory to itself
+    assert memory_full(ctx) is None  # nor rewrote memory to itself
 
 
 def _dying_summarizer(ok_windows: int = 0) -> FunctionModel:
@@ -303,7 +304,7 @@ async def test_the_function_shape_leaves_memory_alone_when_it_cannot_shorten_it(
         async for _ in PydanticFunctionAdapter(fn=fn).stream(ctx):
             pass
 
-    assert ctx.new_memory is None
+    assert memory_full(ctx) is None
 
 
 async def test_the_function_shape_also_reports_an_unavailable_summarizer_as_itself(monkeypatch):
@@ -341,7 +342,7 @@ async def test_the_function_shape_also_reports_an_unavailable_summarizer_as_itse
 
     assert "could not be summarized" in str(raised.value)
     assert "shorter message" not in str(raised.value)
-    assert ctx.new_memory is None  # nothing was compacted, so nothing may be persisted as if it was
+    assert memory_full(ctx) is None  # nothing was compacted, so nothing may be persisted as if it was
 
 
 async def test_mid_reply_rejection_compacts_memory_and_fails_readably():
@@ -366,6 +367,6 @@ async def test_mid_reply_rejection_compacts_memory_and_fails_readably():
             pass
 
     assert calls["runs"] == 1  # never re-run once content reached the client
-    assert ctx.new_memory is not None and b"SUMMARY#1" in bytes(ctx.new_memory)
+    assert memory_full(ctx) is not None and b"SUMMARY#1" in bytes(memory_full(ctx))
     # the turn fails by design, so llm_calls is the only channel still carrying this spend
     assert [c.get("agent_id") for c in ctx.llm_calls] == ["compaction"]

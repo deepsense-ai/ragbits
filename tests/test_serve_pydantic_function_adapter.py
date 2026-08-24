@@ -11,6 +11,7 @@ import json
 
 from ag_ui.core import EventType, RunAgentInput
 from ag_ui.core.types import UserMessage as AguiUserMessage
+from memory_helpers import memory_full
 from pydantic_ai import Agent, AgentRunResultEvent
 from pydantic_ai.models.test import TestModel
 from rb2.core.adapter import TurnContext
@@ -48,7 +49,7 @@ async def test_single_run_function_finalizes_like_before():
 
     assert ctx.usage["output_tokens"] > 0
     assert len(ctx.llm_calls) == 1
-    assert ctx.new_memory is not None
+    assert memory_full(ctx) is not None
 
 
 async def test_multi_run_turn_accumulates_usage_and_takes_last_memory():
@@ -79,7 +80,7 @@ async def test_multi_run_turn_accumulates_usage_and_takes_last_memory():
     assert ctx.usage["output_tokens"] > 0
 
     # last-wins: memory is the synthesizer's history, containing its output, not the reviewers'
-    memory = json.loads(ctx.new_memory)
+    memory = json.loads(memory_full(ctx))
     texts = [
         part.get("content")
         for message in memory

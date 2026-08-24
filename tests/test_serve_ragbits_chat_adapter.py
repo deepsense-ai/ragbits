@@ -16,6 +16,7 @@ from collections.abc import AsyncGenerator
 import pytest
 from ag_ui.core import EventType, RunAgentInput
 from ag_ui.core.types import UserMessage as AguiUserMessage
+from memory_helpers import memory_full
 from ragbits.chat.interface import ChatInterface
 from ragbits.chat.interface.types import (
     ChatContext,
@@ -24,7 +25,7 @@ from ragbits.chat.interface.types import (
     LiveUpdateType,
 )
 from ragbits.chat.interface.ui_customization import HeaderCustomization, UICustomization
-from rb2.core.adapter import TurnContext
+from rb2.core.adapter import NoMemory, NoMemoryReason, TurnContext, memory_outcome_of
 from rb2.core.artifacts import ArtifactSink, reset_artifact_sink, set_artifact_sink
 from rb2.core.events import ARTIFACT_EVENT
 from rb2.adapters.ragbits.state import STATE
@@ -86,11 +87,11 @@ async def test_text_streams_as_one_assistant_block_and_lands_in_memory():
         EventType.RUN_FINISHED,
     ]
     # a ChatInterface never hands a history back — the adapter appends the exchange itself
-    assert json.loads(ctx.new_memory) == [
+    assert json.loads(memory_full(ctx)) == [
         {"role": "user", "content": "hi"},
         {"role": "assistant", "content": "you said: hi"},
     ]
-    assert ctx.memory_sdk == "ragbits_chat"
+    assert ctx.memory_outcome.stamp.sdk == "ragbits_chat"
 
 
 async def test_the_interface_receives_the_stored_history_and_only_the_new_message():
@@ -109,7 +110,7 @@ async def test_the_interface_receives_the_stored_history_and_only_the_new_messag
     assert seen["history"] == prior
     assert seen["message"] == "hi"
     # only the turn's own exchange is journalled, not the whole history again
-    assert [json.loads(entry) for entry in ctx.new_memory_entries] == [
+    assert [json.loads(entry) for entry in ctx.memory_outcome.entries] == [
         [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "ok"}]
     ]
 
@@ -291,9 +292,9 @@ async def test_a_failed_turn_stores_no_memory():
     ctx = _ctx(memory=json.dumps([{"role": "user", "content": "earlier"}]).encode())
     await _collect(Failing, ctx)
 
-    assert ctx.new_memory is None
-    assert ctx.new_memory_entries is None
-    assert ctx.new_memory_checkpoint is None
+    # nothing ran that produced a history: the adapter sets no outcome at all, and the canonical
+    # reader (what the app itself uses) resolves that to NOTHING_RAN
+    assert memory_outcome_of(ctx) == NoMemory(reason=NoMemoryReason.NOTHING_RAN)
 
 
 # --- mounting ------------------------------------------------------------------------------------
@@ -787,7 +788,7 @@ async def test_reasoning_is_not_stored_as_the_assistants_reply():
     ctx = _ctx()
     await _collect(Thinking, ctx)
 
-    assert json.loads(ctx.new_memory)[-1] == {"role": "assistant", "content": "Here is the answer."}
+    assert json.loads(memory_full(ctx))[-1] == {"role": "assistant", "content": "Here is the answer."}
 
 
 class OddReasoning(ChatInterface):

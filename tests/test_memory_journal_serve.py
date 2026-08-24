@@ -16,6 +16,7 @@ import json
 import pytest
 from ag_ui.core import RunFinishedEvent, RunStartedEvent
 from fastapi.testclient import TestClient
+from rb2.core.adapter import AdapterCut, AppCut, MemoryStamp
 from rb2.history.memory_journal import MemoryJournalStore
 from rb2.history.tables import BLOBS, MEMORY_JOURNAL
 from rb2.serve.app import build_fastapi_app
@@ -37,10 +38,11 @@ class JournalStubAdapter:
         yield RunStartedEvent(thread_id=ctx.run_input.thread_id, run_id=ctx.run_input.run_id)
         prior = json.loads(ctx.memory) if ctx.memory else []
         turn_items = [{"role": "user", "content": f"turn {len(prior)}"}]
-        ctx.new_memory = json.dumps([*prior, *turn_items]).encode()
-        ctx.new_memory_entries = [json.dumps(turn_items).encode()]
-        ctx.memory_sdk = "stub_family"
-        ctx.memory_sdk_version = "9.9"
+        ctx.memory_outcome = AdapterCut(
+            full=json.dumps([*prior, *turn_items]).encode(),
+            entries=(json.dumps(turn_items).encode(),),
+            stamp=MemoryStamp(sdk="stub_family", version="9.9"),
+        )
         yield RunFinishedEvent(thread_id=ctx.run_input.thread_id, run_id=ctx.run_input.run_id)
 
 
@@ -63,7 +65,9 @@ class WholeStateAdapter:
         if self.rewrite and prior:
             prior = [{"role": "system", "content": "rewritten"}, *prior[1:]]
         turn_items = [{"role": "user", "content": f"turn {len(prior)}"}]
-        ctx.new_memory = json.dumps([*prior, *turn_items]).encode()
+        ctx.memory_outcome = AppCut(
+            full=json.dumps([*prior, *turn_items]).encode(), stamp=MemoryStamp(sdk=self.sdk, version="1")
+        )
         yield RunFinishedEvent(thread_id=ctx.run_input.thread_id, run_id=ctx.run_input.run_id)
 
 
@@ -127,7 +131,7 @@ def test_journal_turns_append_entries_and_feed_the_next_turn(journal_client, db_
 
 
 def test_whole_state_adapter_gets_the_serve_side_cut(journal_client, db_conn, tenant):
-    """A function-shape adapter fills only new_memory: an append-only turn lands as an entry."""
+    """A function-shape adapter answers with AppCut: an append-only turn lands as an entry."""
     journal_client.post("/agui", json=_run_payload("conv-w", "first", agent="whole"))
     journal_client.post("/agui", json=_run_payload("conv-w", "second", agent="whole", run_id="run-2"))
 

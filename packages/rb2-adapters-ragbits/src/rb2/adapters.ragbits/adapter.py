@@ -39,7 +39,16 @@ from typing import Any
 from ag_ui.core import BaseEvent, RunStartedEvent
 from ragbits.agents import Agent, AgentResultStreaming, AgentRunContext
 from ragbits.core.prompt.prompt import Prompt
-from rb2.core.adapter import ContextWindowExceededError, TurnContext
+from rb2.core.adapter import (
+    AdapterCut,
+    AppCut,
+    ContextWindowExceededError,
+    MemoryStamp,
+    NoMemory,
+    NoMemoryReason,
+    Rewritten,
+    TurnContext,
+)
 from rb2.core.artifacts import ArtifactSink, drain_artifacts, reset_artifact_sink, set_artifact_sink
 from rb2.core.events import last_user_message, usage_event
 from rb2.core.registration import AgentFunction, AgentRegistration, settings_for, user_context_from
@@ -64,7 +73,10 @@ logger = logging.getLogger("serve")
 #: version that produced them (the same rule the other adapters follow).
 _SDK_VERSION = sdk_version("ragbits-agents", "ragbits")
 
+
 _MEMORY_SDK = "ragbits"
+#: Stamped onto every journal row this adapter writes.
+_STAMP = MemoryStamp(sdk=_MEMORY_SDK, version=_SDK_VERSION)
 
 _COMPACTED_MID_REPLY = (
     "The conversation grew past the model's context window mid-reply. Its history has been "
@@ -117,7 +129,9 @@ async def _compacted(ctx: TurnContext, history: list[dict], llm: Any) -> list[di
     return shortened
 
 
-def _finalize(ctx: TurnContext, handle: AgentResultStreaming, mapper: RagbitsAguiMapper) -> list[dict]:
+def _finalize(
+    ctx: TurnContext, handle: AgentResultStreaming, mapper: RagbitsAguiMapper
+) -> tuple[list[dict], bytes | None]:
     """Fold one drained run into the TurnContext outputs, and return its final history.
 
     A turn may span several runs — a function that fans out sequentially yields a handle per run —
@@ -126,7 +140,11 @@ def _finalize(ctx: TurnContext, handle: AgentResultStreaming, mapper: RagbitsAgu
     the one the conversation continues from (the same rule as @nb/adr/0008).
 
     ``history`` is only assigned once a run yields its prompt-with-history, so a run that died early
-    has none — the caller then has nothing to persist and the turn keeps its prior memory.
+    has none — the caller then has nothing to persist and the turn keeps its prior memory. That case
+    is what the second element reports: the encoded history when there was one, ``None`` when there
+    was not. Handed back rather than read off ``ctx.memory_outcome`` because that attribute is a
+    union — three of its five variants carry no ``full`` at all, so reaching through it for one is
+    exactly the invalid state the union exists to rule out.
     """
     history = without_instructions(list(getattr(handle, "history", None) or []))
     calls = llm_calls(getattr(handle, "usage", None))
@@ -135,11 +153,11 @@ def _finalize(ctx: TurnContext, handle: AgentResultStreaming, mapper: RagbitsAgu
     if calls:
         ctx.provider = calls[-1]["provider"]
         ctx.model = calls[-1]["model"]
-    if history:
-        ctx.new_memory = json.dumps(history).encode()
-        ctx.memory_sdk = _MEMORY_SDK
-        ctx.memory_sdk_version = _SDK_VERSION
-    return history
+    if not history:
+        return history, None
+    full = json.dumps(history).encode()
+    ctx.memory_outcome = AppCut(full=full, stamp=_STAMP)
+    return history, full
 
 
 def _bill_partial_run(ctx: TurnContext, handle: AgentResultStreaming | None, mapper: RagbitsAguiMapper) -> None:
@@ -200,11 +218,7 @@ def _discard_memory(ctx: TurnContext) -> None:
     already answered, so it would never re-issue the call (see ``confirmations``). Usage is
     deliberately left alone — the attempt cost real tokens.
     """
-    ctx.new_memory = None
-    ctx.new_memory_entries = None
-    ctx.new_memory_checkpoint = None
-    ctx.memory_sdk = None
-    ctx.memory_sdk_version = None
+    ctx.memory_outcome = NoMemory(reason=NoMemoryReason.WITHHELD)
 
 
 async def _drain(handle: AgentResultStreaming, mapper: RagbitsAguiMapper) -> AsyncIterator[BaseEvent]:
@@ -362,30 +376,31 @@ class RagbitsAgentAdapter:
                     base = shortened
                     if streamed_content:
                         # Part of the reply already reached the user; re-running would duplicate it.
-                        # Persist the shortened history anyway (the app stores new_memory even for
+                        # Persist the shortened history anyway (the app stores memory even for
                         # error turns) so the user's next message fits.
-                        ctx.new_memory = json.dumps(base).encode()
-                        ctx.memory_sdk = _MEMORY_SDK
-                        ctx.memory_sdk_version = _SDK_VERSION
-                        ctx.new_memory_checkpoint = bytes(ctx.new_memory)  # history rewritten
+                        ctx.memory_outcome = Rewritten(  # history rewritten
+                            full=json.dumps(base).encode(), stamp=_STAMP
+                        )
                         raise ContextWindowExceededError(_COMPACTED_MID_REPLY) from exc
                     mapper = RagbitsAguiMapper()  # a fresh run must not inherit the dead one's state
 
-            history = _finalize(ctx, handle, mapper)
+            # `full is None` is exactly "this run yielded no history" — the condition the branches
+            # below used to spell as `history`, kept in the one value that also carries the payload.
+            history, full = _finalize(ctx, handle, mapper)
             if mapper.confirmations:
                 _discard_memory(ctx)
-            elif compacted and history:
+            elif compacted and full is not None:
                 # Compaction rewrote history, so the stored journal rows no longer prefix it.
-                ctx.new_memory_checkpoint = bytes(ctx.new_memory or b"")
-            elif history:
+                ctx.memory_outcome = Rewritten(full=full, stamp=_STAMP)
+            elif full is not None:
                 # Delta against the ORIGINAL loaded history so the turn's user message rides the
                 # entry. A prompt rewrite (v1 replaces the system message in place) diverges the
                 # prefix and degrades to a checkpoint — still correct, just larger.
                 kind, payload = journal_delta(prior, history)
                 if kind == "entry":
-                    ctx.new_memory_entries = [payload]
+                    ctx.memory_outcome = AdapterCut(full=full, entries=(payload,), stamp=_STAMP)
                 else:
-                    ctx.new_memory_checkpoint = payload
+                    ctx.memory_outcome = Rewritten(full=full, stamp=_STAMP)
             yield usage_event(usage_by_model(ctx.llm_calls))
             # Files a tool produced via rb2.emit_artifact ride out just before RUN_FINISHED.
             async for event in drain_artifacts(ctx):
@@ -422,9 +437,9 @@ class RagbitsFunctionAdapter:
     compaction_llm: Any = None
 
     # The function shape journals too, but the delta cut happens in the serve layer (a prefix check
-    # of new_memory against the loaded memory): consumer code may have edited the history it was
+    # of the full state against the loaded memory): consumer code may have edited the history it was
     # handed, and only the serve layer sees both states at persist time. So this adapter fills only
-    # ctx.new_memory, never entries/checkpoint.
+    # AppCut, never cutting a delta itself.
 
     def stream(self, ctx: TurnContext) -> AsyncIterator[BaseEvent]:
         return self._stream(ctx)
@@ -497,18 +512,19 @@ class RagbitsFunctionAdapter:
                         ctx.conversation_id,
                     )
                     raise ContextWindowExceededError(_TOO_LARGE_TO_COMPACT) from exc
-                ctx.new_memory = json.dumps(shortened).encode()
-                ctx.memory_sdk = _MEMORY_SDK
-                ctx.memory_sdk_version = _SDK_VERSION
+                ctx.memory_outcome = AppCut(full=json.dumps(shortened).encode(), stamp=_STAMP)
                 raise ContextWindowExceededError(_COMPACTED_MID_REPLY) from exc
             for event in mapper.finish():
                 yield event
 
-            if mapper.confirmations:
-                # The turn is awaiting approval — its history holds v1's "⏳ Awaiting user
-                # confirmation" placeholder, which must not become the conversation's memory.
-                _discard_memory(ctx)
+            # One branch, because both arms decide the turn's MemoryOutcome and the last writer would
+            # win: a confirmation turn that also lost its handle has nothing to withhold, so
+            # NOT_HARVESTED is the honest answer for it and _discard_memory must not run.
             if handles:
+                if mapper.confirmations:
+                    # The turn is awaiting approval — its history holds v1's "⏳ Awaiting user
+                    # confirmation" placeholder, which must not become the conversation's memory.
+                    _discard_memory(ctx)
                 yield usage_event(usage_by_model(ctx.llm_calls))
             else:
                 # Without the handle there is no memory or usage to harvest: the reply reached the
@@ -521,6 +537,9 @@ class RagbitsFunctionAdapter:
                     self.sdk,
                     ctx.conversation_id,
                 )
+                # Recorded, not merely absent: NOT_HARVESTED is what lets a reader tell a lost turn
+                # from one that legitimately had nothing to store.
+                ctx.memory_outcome = NoMemory(reason=NoMemoryReason.NOT_HARVESTED)
             async for event in drain_artifacts(ctx):
                 yield event
         finally:

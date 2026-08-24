@@ -81,3 +81,8 @@ that group is the only route — there is no import path to fall back on, so a f
 nothing declares fails at startup naming the ids that *are* installed (`installed_frameworks()`
 returns the same list). Reading the entry-point table imports no adapter, which is what keeps a
 server's import graph free of SDKs it does not serve.
+
+Two distributions declaring the same id is refused rather than resolved: entry-point order follows
+metadata scan order, so picking one would pick arbitrarily, and the symptom — the wrong adapter
+serving an agent — surfaces nowhere near the cause. Duplicates naming the same target (an editable
+install shadowing a regular one) are a messy venv, not an ambiguity, and still resolve.

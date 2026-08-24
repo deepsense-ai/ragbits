@@ -17,10 +17,19 @@ import json
 
 from ag_ui.core import EventType, RunAgentInput
 from ag_ui.core.types import UserMessage as AguiUserMessage
+from memory_helpers import memory_full
 from ragbits.agents import AgentResultStreaming
 from ragbits.core.llms.base import ToolCall, Usage, UsageItem
 from ragbits.core.prompt.base import SimplePrompt
-from rb2.core.adapter import TurnContext
+from rb2.core.adapter import (
+    AdapterCut,
+    AppCut,
+    NoMemory,
+    NoMemoryReason,
+    Rewritten,
+    TurnContext,
+    memory_outcome_of,
+)
 from rb2.adapters.ragbits import RagbitsAgentAdapter, RagbitsFunctionAdapter
 
 
@@ -120,9 +129,9 @@ async def test_function_turn_streams_events_and_harvests_memory_and_usage():
         EventType.CUSTOM,  # ragbits.usage
         EventType.RUN_FINISHED,
     ]
-    assert json.loads(ctx.new_memory) == history
-    assert ctx.memory_sdk == "ragbits"
-    assert ctx.memory_sdk_version is not None
+    assert json.loads(memory_full(ctx)) == history
+    assert ctx.memory_outcome.stamp.sdk == "ragbits"
+    assert ctx.memory_outcome.stamp.version
     assert ctx.usage == {
         "input_tokens": 10,
         "output_tokens": 5,
@@ -147,9 +156,8 @@ async def test_function_shape_leaves_the_journal_cut_to_the_serve_layer():
     ctx = _ctx()
     await _collect(RagbitsFunctionAdapter(fn=fn), ctx)
 
-    assert ctx.new_memory is not None
-    assert ctx.new_memory_entries is None
-    assert ctx.new_memory_checkpoint is None
+    # the function shape leaves the cut to the serve layer — that is exactly what AppCut means
+    assert isinstance(ctx.memory_outcome, AppCut)
 
 
 async def test_function_receives_the_stored_history_as_chatformat():
@@ -190,7 +198,7 @@ async def test_a_multi_run_turn_accumulates_usage_and_takes_the_last_runs_memory
     assert ctx.usage["total_tokens"] == 30
     assert ctx.usage["estimated_cost"] == 0.02
     # last-wins: the conversation continues from the final run's history
-    assert json.loads(ctx.new_memory) == final
+    assert json.loads(memory_full(ctx)) == final
     assert ctx.model == "b"
 
 
@@ -206,7 +214,7 @@ async def test_function_that_never_yields_its_handle_loses_memory_loudly(caplog)
     with caplog.at_level("WARNING", logger="serve"):
         await _collect(RagbitsFunctionAdapter(fn=fn), ctx)
 
-    assert ctx.new_memory is None
+    assert memory_full(ctx) is None
     assert ctx.llm_calls == []
     assert "without yielding its AgentResultStreaming handle" in caplog.text
 
@@ -234,8 +242,8 @@ async def test_class_adapter_journals_only_the_turns_delta():
     ctx = _ctx(memory=json.dumps(prior).encode())
     await _collect(RagbitsAgentAdapter(agent_factory=lambda: agent), ctx)
 
-    assert ctx.new_memory_checkpoint is None
-    assert [json.loads(entry) for entry in ctx.new_memory_entries] == [new]
+    assert isinstance(ctx.memory_outcome, AdapterCut)
+    assert [json.loads(entry) for entry in ctx.memory_outcome.entries] == [new]
 
 
 async def test_changing_the_agents_prompt_does_not_disturb_stored_memory():
@@ -253,8 +261,8 @@ async def test_changing_the_agents_prompt_does_not_disturb_stored_memory():
     ctx = _ctx(memory=json.dumps(prior).encode())
     await _collect(RagbitsAgentAdapter(agent_factory=lambda: agent), ctx)
 
-    assert ctx.new_memory_checkpoint is None
-    assert [json.loads(entry) for entry in ctx.new_memory_entries] == [
+    assert isinstance(ctx.memory_outcome, AdapterCut)
+    assert [json.loads(entry) for entry in ctx.memory_outcome.entries] == [
         [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "ok"}]
     ]
 
@@ -277,8 +285,8 @@ async def test_a_conversation_stored_before_the_instructions_rule_self_heals():
 
     # the agent still saw the earlier exchange — only the instructions were dropped
     assert agent.seen_history == [{"role": "user", "content": "earlier"}]
-    assert ctx.new_memory_entries is None
-    assert json.loads(ctx.new_memory_checkpoint) == run_history[1:]
+    assert isinstance(ctx.memory_outcome, Rewritten)
+    assert json.loads(ctx.memory_outcome.full) == run_history[1:]
 
 
 async def test_a_run_that_produced_no_history_keeps_the_conversations_prior_memory():
@@ -289,9 +297,9 @@ async def test_a_run_that_produced_no_history_keeps_the_conversations_prior_memo
     ctx = _ctx(memory=json.dumps(prior).encode())
     await _collect(RagbitsAgentAdapter(agent_factory=lambda: agent), ctx)
 
-    assert ctx.new_memory is None
-    assert ctx.new_memory_entries is None
-    assert ctx.new_memory_checkpoint is None
+    # nothing ran that produced a history: the adapter sets no outcome at all, and the canonical
+    # reader (what the app itself uses) resolves that to NOTHING_RAN
+    assert memory_outcome_of(ctx) == NoMemory(reason=NoMemoryReason.NOTHING_RAN)
     # the run still cost money, and that is still recorded
     assert len(ctx.llm_calls) == 1
 

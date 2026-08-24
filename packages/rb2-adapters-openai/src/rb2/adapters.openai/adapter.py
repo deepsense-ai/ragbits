@@ -4,8 +4,8 @@ Continuation is provider-agnostic input-list replay (the same mechanism the hist
 the prior turn's input-item list is materialized from the conversation's memory journal, fed back
 into the run, and the turn's delta (``journal_delta`` against ``result.to_input_list()``) is
 appended as a journal entry — a checkpoint when compaction rewrote the history. So this SDK uses
-the journal path (like Pydantic AI), not the native session store (like Claude) — it does not set
-``needs_session_store`` and ignores ``ctx.session_id``.
+the journal path (like Pydantic AI), not the native session store (like Claude) — it leaves
+``memory_policy`` at the default ``JOURNALLED`` and ignores ``ctx.session_id``.
 
 Lifecycle events (RUN_STARTED/RUN_FINISHED) are emitted here because, like the Claude adapter, the
 mapper only covers message content — the OpenAI Agents SDK has no native AG-UI machinery. The SDK
@@ -35,7 +35,16 @@ from typing import Any
 
 from ag_ui.core import BaseEvent, RunAgentInput, RunFinishedEvent, RunStartedEvent
 from agents import Agent, Runner, RunResultStreaming
-from rb2.core.adapter import ContextWindowExceededError, TurnContext
+from rb2.core.adapter import (
+    AdapterCut,
+    AppCut,
+    ContextWindowExceededError,
+    MemoryStamp,
+    NoMemory,
+    NoMemoryReason,
+    Rewritten,
+    TurnContext,
+)
 from rb2.core.artifacts import (
     ArtifactSink,
     attachment_parts,
@@ -74,6 +83,9 @@ _COMPACTED_MID_REPLY = (
 # Stamped onto every journal row this adapter writes: entries freeze the wire format of the SDK
 # version that produced them (same rule as messages.sdk_version on the runner path).
 _SDK_VERSION = sdk_version("openai-agents")
+
+#: Stamped onto every journal row this adapter writes.
+_STAMP = MemoryStamp(sdk="openai_agents", version=_SDK_VERSION)
 
 
 def _data_uri(source: Any) -> str:
@@ -124,19 +136,24 @@ def _finalize(
     result: RunResultStreaming,
     mapper: OpenAIAguiMapper,
     fallback_model: str | None = None,
-) -> None:
+) -> tuple[list[Any], bytes]:
     """Fill the TurnContext outputs (memory, usage, llm_calls) from a drained streaming run.
 
     Read off the ``RunResultStreaming`` handle after ``stream_events()`` is exhausted, since the
     OpenAI SDK's native stream has no result-carrying terminal event.
+
+    Returns the turn's final input-item list and its encoded form — the same pair that went into the
+    ``AppCut``. Handed back rather than read off ``ctx.memory_outcome`` because that attribute is a
+    union: three of its five variants carry no ``full`` at all, so reaching through it for one is
+    exactly the invalid state the union exists to rule out.
     """
-    # ctx.new_memory is the full input-item list — the in-RAM round-trip the SDK's whole-in/
-    # whole-out API imposes. Only the turn's DELTA is persisted (journal_delta cuts it; the class
-    # adapter below, or the serve layer for the function shape); the full state is also the
-    # head-race checkpoint source in _persist_journal_memory.
-    ctx.new_memory = json.dumps(result.to_input_list()).encode()
-    ctx.memory_sdk = "openai_agents"
-    ctx.memory_sdk_version = _SDK_VERSION
+    # `full` is the whole input-item list — the in-RAM round-trip the SDK's whole-in/whole-out API
+    # imposes. Only the turn's DELTA is persisted (journal_delta cuts it: the class adapter below,
+    # or the serve layer for the function shape); the full state is also the head-race checkpoint
+    # source in _persist_journal_memory, which is why every journalled variant carries it.
+    items = result.to_input_list()
+    full = json.dumps(items).encode()
+    ctx.memory_outcome = AppCut(full=full, stamp=_STAMP)
     ctx.provider = "openai"
     ctx.model = mapper.last_model or fallback_model
     # A handoff run bills several models across several responses, but _llm_calls stamps the one model
@@ -152,6 +169,7 @@ def _finalize(
     usage = _usage_dict(result.context_wrapper.usage)
     usage["tool_calls"] = mapper.tool_calls
     ctx.usage = usage
+    return items, full
 
 
 @dataclass
@@ -166,7 +184,7 @@ class OpenAIAgentAdapter:
     autocompact: bool = True
 
     sdk = "openai_agents"
-    # No needs_session_store: agent memory is an opaque input-item list, not a native session.
+    # memory_policy stays JOURNALLED: agent memory is an opaque input-item list, not a native session.
 
     def stream(self, ctx: TurnContext) -> AsyncIterator[BaseEvent]:
         return self._stream(ctx)
@@ -215,23 +233,22 @@ class OpenAIAgentAdapter:
                     input_items = await compact_input_items(input_items, self.model)
                     if streamed_content:
                         # Part of the reply already reached the user; re-running would duplicate
-                        # it. Persist the compacted memory (the app stores new_memory even for
+                        # it. Persist the compacted memory (the app stores memory even for
                         # error turns) so the next message fits, and fail this turn readably.
-                        ctx.new_memory = json.dumps(input_items).encode()
-                        ctx.memory_sdk = "openai_agents"
-                        ctx.memory_sdk_version = _SDK_VERSION
-                        ctx.new_memory_checkpoint = bytes(ctx.new_memory)  # history rewritten
+                        ctx.memory_outcome = Rewritten(  # history rewritten
+                            full=json.dumps(input_items).encode(), stamp=_STAMP
+                        )
                         raise ContextWindowExceededError(_COMPACTED_MID_REPLY) from exc
                     mapper = OpenAIAguiMapper()  # a fresh run must not dedup against the dead one
 
-            _finalize(ctx, result, mapper, fallback_model=self.model)
+            items, full = _finalize(ctx, result, mapper, fallback_model=self.model)
             # Delta vs the ORIGINAL loaded prior (not input_items) so the turn's user message
             # rides the entry; a compaction this turn diverges the prefix -> checkpoint.
-            kind, payload = journal_delta(prior, json.loads(ctx.new_memory))
+            kind, payload = journal_delta(prior, items)
             if kind == "entry":
-                ctx.new_memory_entries = [payload]
+                ctx.memory_outcome = AdapterCut(full=full, entries=(payload,), stamp=_STAMP)
             else:
-                ctx.new_memory_checkpoint = payload
+                ctx.memory_outcome = Rewritten(full=full, stamp=_STAMP)
                 if not compacted:
                     # Tripwire: outside compaction the prior items must prefix to_input_list().
                     # Firing means the SDK started rewriting echoed items (normalizing fields,
@@ -272,9 +289,9 @@ class OpenAIFunctionAdapter:
     sdk: str = "openai_agents"
 
     # The function shape journals too — but the delta cut happens in the serve layer (a prefix
-    # check of new_memory against the loaded memory), because consumer code may have edited the
+    # check of the full state against the loaded memory), because consumer code may have edited the
     # history it was handed and only the serve layer sees both states at persist time. Hence this
-    # adapter fills only ctx.new_memory, never entries/checkpoint.
+    # adapter answers with AppCut and never cuts a delta itself.
 
     def stream(self, ctx: TurnContext) -> AsyncIterator[BaseEvent]:
         return self._stream(ctx)
@@ -319,9 +336,8 @@ class OpenAIFunctionAdapter:
                 if not is_context_limit_error(exc) or not mapper.last_model:
                     raise
                 logger.info("context window exceeded (conversation=%s) — compacting", ctx.conversation_id)
-                ctx.new_memory = json.dumps(await compact_input_items(prior, mapper.last_model)).encode()
-                ctx.memory_sdk = "openai_agents"
-                ctx.memory_sdk_version = _SDK_VERSION
+                compacted_items = await compact_input_items(prior, mapper.last_model)
+                ctx.memory_outcome = AppCut(full=json.dumps(compacted_items).encode(), stamp=_STAMP)
                 raise ContextWindowExceededError(_COMPACTED_MID_REPLY) from exc
 
             if result is not None:
@@ -342,6 +358,9 @@ class OpenAIFunctionAdapter:
                     self.sdk,
                     ctx.conversation_id,
                 )
+                # Recorded, not merely absent: NOT_HARVESTED is what lets a reader tell a lost turn
+                # from one that legitimately had nothing to store.
+                ctx.memory_outcome = NoMemory(reason=NoMemoryReason.NOT_HARVESTED)
             async for event in drain_artifacts(ctx):
                 yield event
         finally:

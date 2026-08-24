@@ -6,17 +6,19 @@ the context's output fields while (or right after) streaming. Whatever the SDK, 
 is identical:
 
     events_out = adapter.stream(ctx)   # async iterator of ag_ui BaseEvents, RUN_STARTED..RUN_FINISHED
-    ctx.new_memory / ctx.new_session_id / ctx.usage / ctx.llm_calls   # filled once the stream ends
+    ctx.memory_outcome / ctx.usage / ctx.llm_calls                    # filled once the stream ends
 
-Memory is deliberately opaque here: Pydantic AI round-trips a serialized ModelMessages payload via
-``memory``/``new_memory`` (persisted per turn in the memory journal); the Claude Agent SDK ignores
-that payload and uses ``session_id`` + ``session_store`` (its native resume mechanism, mirrored to Postgres).
+Memory is deliberately opaque here: a JOURNALLED adapter reads ``ctx.memory`` and answers with a
+``MemoryOutcome`` the app journals; a SELF_MANAGED one (the Claude Agent SDK) ignores that payload
+and resumes through ``session_id`` + ``session_store``, its own mechanism, mirrored to the embedded
+database. Which of the two an adapter is, it declares as its :class:`MemoryPolicy`.
 """
 
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
+from enum import Enum
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from ag_ui.core import BaseEvent, RunAgentInput
@@ -72,21 +74,10 @@ class TurnContext:
     capabilities: Capability = field(default_factory=lambda: _empty_capability())
 
     # outputs — filled by the adapter during/after streaming, persisted by the app
-    # new_memory is the turn's FULL final state: the head-race checkpoint source, and — when an
-    # adapter sets neither entries nor checkpoint (the init_agent function shape) — the input to
-    # the serve layer's own prefix-cut.
-    new_memory: bytes | None = None
-    # the turn's delta (each element one JSON array chunk) / a full-state checkpoint (compaction,
-    # prefix divergence). Mutually exclusive; checkpoint wins when both are set.
-    new_memory_entries: list[bytes] | None = None
-    new_memory_checkpoint: bytes | None = None
-    # which wire format (family + dist version) produced this turn's memory payloads — stamped
-    # onto the journal rows (entries freeze the format they were written in). The family is
-    # stamped per row because conversations.sdk holds the registration NAME for init_agent
-    # functions, not the format family.
-    memory_sdk: str | None = None
-    memory_sdk_version: str | None = None
-    new_session_id: str | None = None
+    #: What this turn did with its agent memory — see :data:`MemoryOutcome`. One discriminated
+    #: value: which variant it is decides how (and whether) the turn is journalled. Left ``None``
+    #: by an adapter with nothing to say, which :func:`memory_outcome_of` reads as ``NOTHING_RAN``.
+    memory_outcome: MemoryOutcome | None = None
     usage: dict = field(default_factory=dict)
     llm_calls: list[dict] = field(default_factory=list)
     provider: str | None = None
@@ -115,15 +106,156 @@ class ContextWindowExceededError(RuntimeError):
     rescued by automatic compaction (it already streamed content, compaction was disabled, or
     compaction itself failed). The serve app maps this to a RUN_ERROR with ``code="context_limit"``
     and the exception text verbatim — so raise it with a message written for the end user, not the
-    operator. An adapter that compacted memory before raising should leave the compacted bytes in
-    ``ctx.new_memory``: the app persists memory even for error turns, so the user's next message
-    runs against the shortened history."""
+    operator. An adapter that compacted memory before raising should still set ``ctx.memory_outcome``
+    to the shortened state: the app persists memory even for error turns, so the user's next message
+    runs against it."""
+
+
+class MemoryPolicy(Enum):
+    """Who persists a conversation's agent memory — the adapter's answer, declared up front.
+
+    Read *before* the run, because it decides what the app has to do to prepare the turn: whether to
+    materialize the memory journal into ``TurnContext.memory``, and whether to hand the adapter a
+    session store. It is a property of the SDK, not of a turn, so it never varies per conversation.
+    """
+
+    #: The app owns persistence: it materializes ``memory_journal`` into ``TurnContext.memory``
+    #: before the run and journals whatever ``MemoryOutcome`` the adapter answers with.
+    #: Pydantic AI, the OpenAI Agents SDK, and both ragbits levels — every snapshot-shaped SDK.
+    JOURNALLED = "journalled"
+    #: The SDK owns persistence: it writes its own transcript through the session store the app
+    #: injects (``TurnContext.session_store``) and resumes from ``session_id``, so there is no
+    #: journal to materialize and no journalled outcome to write back. The Claude Agent SDK.
+    SELF_MANAGED = "self_managed"
+
+
+class NoMemoryReason(Enum):
+    """Why a turn stored no agent memory. The distinction is the point: all three used to look
+    identical to the app (every output field left at ``None``), so a lost turn was indistinguishable
+    from a legitimate one and committed as a clean success."""
+
+    #: No run produced a history — a class adapter whose run yielded none, or any adapter that
+    #: answered with no outcome at all (what :func:`memory_outcome_of` reads a missing one as).
+    #: Nothing was lost; there was nothing to store.
+    #:
+    #: Note what this reason canNOT cover: an agent *function* that legitimately runs no agent
+    #: (a canned reply, an artifact-only producer) is indistinguishable from one that ran an agent
+    #: and lost its handle — the yielded handle is the only signal either way — so the ragbits and
+    #: OpenAI function adapters report ``NOT_HARVESTED`` for both. Telling them apart would need a
+    #: second signal from the function, which the contract does not have.
+    NOTHING_RAN = "nothing_ran"
+    #: A run produced memory and the adapter deliberately dropped it. The confirmation-interrupt
+    #: path: storing v1's "awaiting confirmation" tool result would tell the resume run the tool had
+    #: already answered. Usage is still real and still billed.
+    WITHHELD = "withheld"
+    #: A run produced memory and it was **lost** — the agent function never yielded its result
+    #: handle, so there was nothing to harvest. The reply reached the user; the conversation will
+    #: not remember it. This is a contract violation, not an outcome.
+    NOT_HARVESTED = "not_harvested"
+
+
+@dataclass(frozen=True)
+class MemoryStamp:
+    """Which wire format produced a turn's memory payloads — frozen onto every journal row.
+
+    ``version`` is optional because its source is ``runners._common.sdk_version()``, which answers
+    ``None`` when the distribution it names is not installed. The journal stores that as NULL: the
+    format family is still known, the version that wrote it simply is not.
+    """
+
+    sdk: str
+    version: str | None
+
+
+@dataclass(frozen=True)
+class AppCut:
+    """The adapter hands back the whole state; the app cuts the turn's delta against what it loaded.
+
+    The ``init_agent`` function shape: consumer code may edit the history it was handed, so the
+    adapter cannot know what the delta is.
+    """
+
+    full: bytes
+    stamp: MemoryStamp
+
+
+@dataclass(frozen=True)
+class AdapterCut:
+    """The adapter already cut this turn's delta. ``full`` is still required: if the journal head
+    moved while the run was streaming, the app falls back to writing the whole state instead."""
+
+    full: bytes
+    entries: tuple[bytes, ...]
+    stamp: MemoryStamp
+
+
+@dataclass(frozen=True)
+class Rewritten:
+    """History no longer prefixes the stored journal — compaction, or a prompt rewrite — so the
+    whole state is written as a checkpoint and reads restart from it.
+
+    Carries no separate checkpoint payload: the checkpoint has always been byte-identical to the
+    full state at every producing site, and two fields that must agree are a bug waiting to happen
+    (the old shape needed a defensive ``or b""`` to guard exactly that coupling).
+    """
+
+    full: bytes
+    stamp: MemoryStamp
+
+
+@dataclass(frozen=True)
+class SelfManaged:
+    """The SDK persisted its own memory; the app records only the session to resume from."""
+
+    session_id: str | None = None
+
+
+@dataclass(frozen=True)
+class NoMemory:
+    """This turn stored no memory, and why."""
+
+    reason: NoMemoryReason
+
+
+#: What a turn did with its agent memory. One discriminated value replaces five independent optional
+#: fields whose valid combinations were a runtime convention ("mutually exclusive; checkpoint wins")
+#: rather than a type.
+MemoryOutcome = AppCut | AdapterCut | Rewritten | SelfManaged | NoMemory
 
 
 @runtime_checkable
 class AgentAdapter(Protocol):
-    """One per SDK. ``sdk`` tags the conversation and its usage rows."""
+    """One per SDK. ``sdk`` tags the conversation and its usage rows.
+
+    An adapter may also declare ``memory_policy: MemoryPolicy`` to say who persists its agent
+    memory; omitting it means :data:`MemoryPolicy.JOURNALLED`, which is what four of the five
+    shipped framework ids want. It is deliberately *not* a member of this protocol: it is optional
+    by design, and a required data member would make ``isinstance(x, AgentAdapter)`` false for
+    every adapter that correctly omits it. Read it through :func:`memory_policy_of`, never directly.
+    """
 
     sdk: str
 
     def stream(self, ctx: TurnContext) -> AsyncIterator[BaseEvent]: ...
+
+
+def memory_outcome_of(ctx: TurnContext) -> MemoryOutcome:
+    """This turn's :data:`MemoryOutcome`, canonicalized.
+
+    An adapter that never set one had nothing to store, which is :data:`NoMemoryReason.NOTHING_RAN`
+    — a real outcome, not an absence. Reading through here rather than off the attribute is what
+    keeps "nothing ran" from being confused with "memory was lost" (:data:`NoMemoryReason`).
+    """
+    return ctx.memory_outcome if ctx.memory_outcome is not None else NoMemory(reason=NoMemoryReason.NOTHING_RAN)
+
+
+def memory_policy_of(adapter: object) -> MemoryPolicy:
+    """The adapter's declared :class:`MemoryPolicy`, defaulting to ``JOURNALLED``.
+
+    Defaulting rather than requiring the attribute is deliberate: ``AgentAdapter`` is a structural
+    Protocol, so a bring-your-own adapter (and every stub in the test suite) conforms without
+    inheriting anything and cannot be given a class-level default by the Protocol itself.
+    ``JOURNALLED`` is the safe default — it is the behaviour those adapters already get.
+    """
+    policy = getattr(adapter, "memory_policy", None)
+    return policy if isinstance(policy, MemoryPolicy) else MemoryPolicy.JOURNALLED

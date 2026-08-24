@@ -6,6 +6,7 @@ import json
 
 from ag_ui.core import RunAgentInput
 from ag_ui.core.types import UserMessage as AguiUserMessage
+from memory_helpers import memory_full
 from pydantic_ai import Agent
 from pydantic_ai.models.test import TestModel
 from rb2.adapters.pydantic import PydanticAgentAdapter
@@ -40,8 +41,8 @@ async def test_first_turn_streams_agui_events_and_produces_memory():
     assert any(t == "CUSTOM" and e.name == "ragbits.usage" for t, e in zip(types, events))
 
     # agent-native memory blob: a serialized ModelMessage list containing this turn
-    assert ctx.new_memory is not None
-    memory = json.loads(ctx.new_memory)
+    assert memory_full(ctx) is not None
+    memory = json.loads(memory_full(ctx))
     assert isinstance(memory, list) and len(memory) >= 2  # request + response
     assert ctx.usage["output_tokens"] > 0
     assert ctx.llm_calls and ctx.llm_calls[0]["model"] == "test"
@@ -64,12 +65,12 @@ async def test_second_turn_replays_memory_and_drops_frontend_history():
         tenant_id="t",
         conversation_id="c1",
         run_input=_run_input(replayed_history, run_id="r2"),
-        memory=first.new_memory,
+        memory=memory_full(first),
     )
     events = await _collect(adapter, second)
     assert [e.type.value for e in events][0] == "RUN_STARTED"
 
-    memory = json.loads(second.new_memory)
+    memory = json.loads(memory_full(second))
     user_prompts = [
         part["content"]
         for message in memory

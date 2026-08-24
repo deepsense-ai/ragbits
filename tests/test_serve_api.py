@@ -24,6 +24,7 @@ from ag_ui.core import (
 )
 from fastapi import APIRouter
 from fastapi.testclient import TestClient
+from rb2.core.adapter import AppCut, MemoryStamp
 from rb2.history.tables import (
     AGUI_EVENTS,
     CONVERSATIONS,
@@ -36,6 +37,9 @@ from rb2.serve.app import build_fastapi_app
 from rb2.web import extension as web_extension
 from rb2.bugreports.store import REPORTS
 from rb2.serve.app import build_fastapi_app
+
+#: Stamp for this file's stub adapters — the app records it, nothing asserts on it.
+_STUB_STAMP = MemoryStamp(sdk="stub", version="1")
 
 
 class StubAdapter:
@@ -56,7 +60,7 @@ class StubAdapter:
         if self.fail:
             raise RuntimeError("stub exploded")
         yield TextMessageEndEvent(message_id="m1")
-        ctx.new_memory = json.dumps([{"turn": len(self.seen_memory)}]).encode()
+        ctx.memory_outcome = AppCut(full=json.dumps([{"turn": len(self.seen_memory)}]).encode(), stamp=_STUB_STAMP)
         ctx.usage = {"input_tokens": 7, "output_tokens": 3, "total_tokens": 10}
         ctx.llm_calls = [{"provider": "stub", "model": "stub-1", "input_tokens": 7, "output_tokens": 3}]
         ctx.provider, ctx.model = "stub", "stub-1"
@@ -296,7 +300,7 @@ def test_retry_after_cancelling_a_run_is_new_input(client):
 def test_context_limit_failure_reports_readably_and_persists_compacted_memory(db_conn, tenant, monkeypatch):
     """The autocompact floor (@nb/adr/0015): when an adapter gives up on a context-window
     rejection, the client gets a user-facing RUN_ERROR with code=context_limit — and the
-    compacted memory the adapter left in ctx.new_memory is persisted despite the error turn,
+    compacted memory the adapter left in its MemoryOutcome is persisted despite the error turn,
     so the user's next message runs against the shortened history."""
     from rb2.core.adapter import ContextWindowExceededError
 
@@ -305,7 +309,7 @@ def test_context_limit_failure_reports_readably_and_persists_compacted_memory(db
 
         async def _gen(self, ctx):
             yield RunStartedEvent(thread_id=ctx.run_input.thread_id, run_id=ctx.run_input.run_id)
-            ctx.new_memory = json.dumps(["compacted history"]).encode()
+            ctx.memory_outcome = AppCut(full=json.dumps(["compacted history"]).encode(), stamp=_STUB_STAMP)
             raise ContextWindowExceededError("The conversation grew too long — please send your message again.")
 
     monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)

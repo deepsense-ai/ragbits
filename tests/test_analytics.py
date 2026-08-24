@@ -22,6 +22,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 from launcher_credential import Launcher
+from rb2.history.tables import TURN_STATUS_UNHARVESTED
 from rb2.analytics.access import SCOPE_ANALYTICS
 from rb2.analytics.conversations import ConversationFact, conversation_fact, label_column
 from rb2.web import extension as web_extension
@@ -85,6 +86,7 @@ def _fact(conversation: dict, turns: list[dict], costs: list[float | None]) -> C
                 duration_ms=latency,
                 source_rows=1,
                 failed=int(row.get("status") == "error"),
+                unharvested=int(row.get("status") == TURN_STATUS_UNHARVESTED),
                 user_messages=0,
                 assistant_messages=0,
                 messages=0,
@@ -710,6 +712,7 @@ def _pulse_turn(
         duration_ms=None,
         source_rows=1,
         failed=failed,
+        unharvested=0,
         user_messages=1,
         assistant_messages=1,
         messages=2,
@@ -808,3 +811,31 @@ def test_the_pulse_route_serves_the_card_rollup(db, tenant, monkeypatch) -> None
     assert body["exact"] is True
     # A rollup, not a fact dump: none of the four tables crosses this route.
     assert not any(key in body for key in ("conversations", "turns", "annotations", "subagents"))
+
+
+def test_an_unharvested_turn_is_counted_apart_from_a_failed_one() -> None:
+    """A turn the adapter could harvest nothing for gets its own counter, not `failed`.
+
+    The reply was delivered and the user saw it, so folding it into `failed` would report a failed
+    turn for an exchange that looked fine — and would change the meaning of a metric dashboards
+    already read. It has no `llm_calls`, so `cost_usd` stays honestly None rather than $0, and it is
+    invisible in both the priced and unpriced counters; `unharvested` is the only thing that says
+    the exchange was lost.
+    """
+    turns, _ = turn_facts(
+        tenant_id="t",
+        conversation_id="c",
+        agent="agent",
+        turn_rows=[(("t", "c", 0, 0), _turn(status=TURN_STATUS_UNHARVESTED, provider=None, model=None))],
+        call_rows=[],
+        event_rows=[],
+    )
+
+    assert len(turns) == 1
+    assert (turns[0].unharvested, turns[0].failed) == (1, 0)
+    assert turns[0].cost_usd is None  # unknown, not zero
+    assert (turns[0].priced_calls, turns[0].unpriced_calls) == (0, 0)
+
+    fact = conversation_fact(tenant_id="t", conversation_id="c", conversation=_conversation(), turns=turns)
+    assert (fact.unharvested_turns, fact.failed_turns) == (1, 0)
+    assert fact.turns == 1  # still a real turn — it happened and the user saw it

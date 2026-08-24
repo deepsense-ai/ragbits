@@ -24,6 +24,7 @@ from typing import Any
 
 import pytest
 from ag_ui.core import EventType, RunAgentInput
+from memory_helpers import memory_full
 from pydantic import BaseModel
 from ragbits.agents import Agent
 from ragbits.agents.hooks import create_confirmation_hook
@@ -156,7 +157,7 @@ async def test_a_string_prompt_agent_remembers_across_turns():
 
     first = _ctx(_run_input("hello"))
     await _collect(adapter, first)
-    second = _ctx(_run_input("and again?"), memory=first.new_memory)
+    second = _ctx(_run_input("and again?"), memory=memory_full(first))
     await _collect(adapter, second)
 
     # the model really was handed the whole conversation, reconstructed from stored memory alone
@@ -167,7 +168,7 @@ async def test_a_string_prompt_agent_remembers_across_turns():
         {"role": "user", "content": "and again?"},
     ]
     # ...and only the new exchange was journalled
-    assert [json.loads(e) for e in second.new_memory_entries] == [
+    assert [json.loads(e) for e in second.memory_outcome.entries] == [
         [{"role": "user", "content": "and again?"}, {"role": "assistant", "content": "Second."}]
     ]
 
@@ -181,8 +182,8 @@ async def test_stored_memory_holds_conversation_not_the_agents_instructions():
     ctx = _ctx()
     await _collect(adapter, ctx)
 
-    assert "system" not in _roles(ctx.new_memory)
-    assert _roles(ctx.new_memory) == ["user", "assistant"]
+    assert "system" not in _roles(memory_full(ctx))
+    assert _roles(memory_full(ctx)) == ["user", "assistant"]
     # the model still sees the instructions — the agent supplies them
     assert llm.seen_prompts[-1][0] == {"role": "system", "content": "Be terse."}
 
@@ -207,7 +208,7 @@ async def test_a_prompt_class_agent_does_not_accumulate_system_messages():
     for turn in range(4):
         ctx = _ctx(_run_input(f"q{turn}"), memory=memory)
         await _collect(adapter, ctx)
-        memory = ctx.new_memory
+        memory = memory_full(ctx)
         assert _roles(memory).count("system") == 0, f"turn {turn} stored the agent's instructions"
 
     # and the model is handed exactly one system message on the final turn
@@ -230,7 +231,7 @@ async def test_a_prompt_class_agent_still_remembers():
     adapter = RagbitsFunctionAdapter(fn=fn)
     first = _ctx(_run_input("first"))
     await _collect(adapter, first)
-    second = _ctx(_run_input("second"), memory=first.new_memory)
+    second = _ctx(_run_input("second"), memory=memory_full(first))
     await _collect(adapter, second)
 
     rendered = llm.seen_prompts[-1]
@@ -261,7 +262,7 @@ async def test_an_input_factory_lets_the_class_adapter_serve_a_prompt_class_agen
 
     assert next(e for e in events if e.type == EventType.TEXT_MESSAGE_CONTENT).delta == "Paris."
     assert llm.seen_prompts[-1][-1] == {"role": "user", "content": "capital of France?"}
-    assert _roles(ctx.new_memory) == ["user", "assistant"]
+    assert _roles(memory_full(ctx)) == ["user", "assistant"]
 
 
 # --- the real tool loop -----------------------------------------------------------------------
@@ -290,7 +291,7 @@ async def test_a_real_tool_call_streams_and_lands_in_memory():
     assert [e.type for e in events].count(EventType.TOOL_CALL_RESULT) == 1
     assert next(e for e in events if e.type == EventType.TOOL_CALL_RESULT).content == "18C in Lisbon"
     # v1 records the call and its result in history, so the next turn knows the tool already ran
-    assert _roles(ctx.new_memory) == ["user", "assistant", "tool", "assistant"]
+    assert _roles(memory_full(ctx)) == ["user", "assistant", "tool", "assistant"]
     # both model calls are billed (usage accumulates across the tool loop)
     assert len(ctx.llm_calls) == 2
     assert ctx.usage["tool_calls"] == 1
@@ -320,7 +321,7 @@ async def test_confirmation_asks_then_runs_once_approved():
     assert outcome.interrupts[0].metadata["tool_name"] == "book"
     # an interrupted turn must leave the conversation where it was, or the resume run would believe
     # the tool had already answered and never re-issue it
-    assert ask.new_memory is None
+    assert memory_full(ask) is None
     assert ask.llm_calls  # the attempt still cost tokens
 
     resume_llm = FakeLLM([[call, USAGE], [{"response": "Booked."}, USAGE]])
@@ -334,7 +335,7 @@ async def test_confirmation_asks_then_runs_once_approved():
 
     assert BOOKED == [("LOT",)]  # approved, and actually executed
     assert next(e for e in events if e.type == EventType.RUN_FINISHED).outcome is None
-    assert resumed.new_memory is not None
+    assert memory_full(resumed) is not None
 
 
 async def test_a_declined_confirmation_does_not_run_the_tool():
