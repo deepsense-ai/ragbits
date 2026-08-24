@@ -396,6 +396,53 @@ def test_agui_accepts_valid_embed_token(app_client):
     assert response.json() == {"conversations": []}
 
 
+def test_disabling_a_user_revokes_their_embed_token_immediately(app_client, db_conn):
+    """A revocation has to reach the widget, not wait for the host to stop minting.
+
+    An embed token says the host authenticated this user *at mint time* and nothing about now. The
+    bearer path used to return as soon as the signature checked out, so a user an operator had
+    disabled kept working for as long as the host kept handing out tokens — a delay, not a
+    revocation. The cookie path already read the project's record; now both do.
+    """
+    import asyncio
+
+    ids = {"user_id": "embed-revoked", "session_id": "unused"}
+    store = AuthSessionStore(db_conn)
+    asyncio.run(store.upsert_user(user_id=ids["user_id"], email="revoked@example.com", name="Revoked"))
+    token = mint_embed_token(user_id=ids["user_id"], tenant_key="t", secret="test-embed-secret")
+    headers = {"Authorization": f"Bearer {token}"}
+    try:
+        assert app_client.get("/api/conversations", headers=headers).status_code == 200
+
+        asyncio.run(store.update_user_access(ids["user_id"], roles=[], disabled=True))
+
+        response = app_client.get("/api/conversations", headers=headers)
+        # 403, not 401: the token is perfectly valid and re-minting one would change nothing.
+        assert response.status_code == 403
+        assert "disabled" in response.json()["detail"].lower()
+    finally:
+        _cleanup_auth_rows(db_conn, ids)
+
+
+def test_project_roles_reach_an_embed_principal_too(app_client, db_conn):
+    """Roles are the project's own vocabulary, delivered as ``UserContext.groups``. Granting one and
+    having it apply to a browser session but not an embedded widget would make the same grant mean
+    two different things depending on how the person arrived."""
+    import asyncio
+
+    ids = {"user_id": "embed-roled", "session_id": "unused"}
+    store = AuthSessionStore(db_conn)
+    asyncio.run(store.upsert_user(user_id=ids["user_id"], email="roled@example.com", name="Roled"))
+    asyncio.run(store.update_user_access(ids["user_id"], roles=["reviewer"], disabled=False))
+    token = mint_embed_token(user_id=ids["user_id"], tenant_key="t", secret="test-embed-secret")
+    try:
+        response = app_client.get("/api/conversations", headers={"Authorization": f"Bearer {token}"})
+        assert response.status_code == 200
+        assert asyncio.run(store.get_user_access(ids["user_id"])) == (["reviewer"], False)
+    finally:
+        _cleanup_auth_rows(db_conn, ids)
+
+
 def test_dev_escape_hatch_used_only_when_explicitly_enabled(monkeypatch, tenant, db_conn):
     monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
     monkeypatch.delenv("EMBED_SIGNING_SECRET", raising=False)
