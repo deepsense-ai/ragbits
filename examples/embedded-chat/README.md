@@ -1,9 +1,9 @@
 # Embedded chat
 
 The ragbits chat rendered inside a *host* application instead of as a standalone page. A fake
-"acmedocs" app (`frontend/apps/embed-demo`) mounts `@ragbits/chat` the three ways a host can:
+"acmedocs" app (`channels/web/apps/embed-demo`) mounts `@ragbits/chat` the three ways a host can:
 
-1. **Full standalone app** — `<ChatWidget variant="full" />`; what `frontend/apps/chat` ships.
+1. **Full standalone app** — `<ChatWidget variant="full" />`; what `channels/web/apps/chat` ships.
 2. **Docked sidebar panel** — `<ChatWidget variant="embedded" />` inside a host-sized column,
    shown/hidden by host chrome.
 3. **Messenger-style popup** — `<ChatPopup />`, a floating launcher pinned to a viewport corner;
@@ -42,4 +42,4 @@ import { ChatPopup, ChatWidget } from '@ragbits/chat'
 ```
 
 Hosts using Tailwind must `@source` the widget package so its utility classes are generated —
-see `frontend/apps/embed-demo/src/index.css` and the [frontend README](../../frontend/README.md).
+see `channels/web/apps/embed-demo/src/index.css` and the [web channel README](../../channels/web/README.md).

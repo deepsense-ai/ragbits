@@ -126,7 +126,7 @@ def test_unacknowledged_sees_only_this_conversations_envelopes(db, tenant, tenan
 
 
 def test_unacknowledged_matches_a_conversationless_change_by_its_row_keys(db, tenant, outbox_ids):
-    """A ``change`` written outside a turn carries no conversation_id (@nb/adr/0038); it still
+    """A ``change`` written outside a turn carries no conversation_id (ADR 0033); it still
     pins the conversation when one of its rows is keyed under it."""
     outbox_ids.append(
         _queue(db, tenant, None, kind="change", rows=[{"table": "core/agui_events", "key": [tenant, "c-other", 0, 0]}])

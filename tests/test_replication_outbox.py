@@ -1,9 +1,9 @@
-"""The DB-writing side of the replication outbox (@nb/adr/0032, @nb/adr/0038).
+"""The DB-writing side of the replication outbox (ADR 0027, ADR 0033).
 
 Every journaled write transaction ends with :func:`outbox_writer` putting its envelope(s) into
 ``core/replication_outbox`` *inside the same transaction*; an erase first drops the scope's
 pending rows and then queues the command; ids are strictly increasing across the life of the
-file. The drain side (``pending`` / ``acknowledge`` / ``depth``) is what @nb/adr/0035's
+file. The drain side (``pending`` / ``acknowledge`` / ``depth``) is what ADR 0030's
 background task consumes. The pure wire helpers (``tenant_of``, ``_wire_rows``,
 ``strip_blob_bytes``) are covered elsewhere.
 """

@@ -11,7 +11,7 @@ Files flowing **both ways** between the user and the agent:
   and streams a `ragbits.artifact` event, which the frontend renders as a download card backed by
   the `GET /blobs/{id}` endpoint.
 
-See `@nb/adr/0006` for the design (uploads ride native multimodal; produced files ride
+See [ADR 0011](../../docs/adr/0011-artifacts-and-blobs.md) for the design (uploads ride native multimodal; produced files ride
 `ragbits.artifact` over a blob endpoint).
 
 ## Run it

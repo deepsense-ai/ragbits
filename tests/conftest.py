@@ -22,7 +22,7 @@ def db_conn(tmp_path_factory):
 
     db = Database.open(tmp_path_factory.mktemp("rb2-db") / "test.redb")
     # The same schema set the server's lifespan applies: core plus every installed extension's
-    # declared tables — auth among them, since it is an extension like any other (@nb/task/0059).
+    # declared tables — auth among them, since it is an extension like any other (ADR 0039).
     # Asked for by name rather than assembled here, so the fixture cannot drift from the boot path
     # it is meant to reproduce, and so the shared fixture needs no import of a specific extension.
     apply_schemas(db, installed_schemas())

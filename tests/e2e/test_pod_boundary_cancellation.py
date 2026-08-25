@@ -1,4 +1,4 @@
-"""Cancellation propagation across the pod boundary (@nb/adr/0031, PR #95 item 28).
+"""Cancellation propagation across the pod boundary (ADR 0026, PR #95 item 28).
 
 With the local provider, cancellation is free by construction: a client disconnect unwinds the proxy's
 response future and a stop is a signal to the child's process group. Behind the Kubernetes provider
@@ -6,7 +6,7 @@ the same two promises cross a pod boundary and become weaker guarantees that hav
 
 * **Disconnect** — the user stops a run; the launcher drops its upstream connection; the only thing
   that reaches the pod is a closed TCP socket. The run behind it must stop and be recorded
-  ``cancelled`` (@nb/constitution: "user cancellation propagates to the work").
+  ``cancelled`` (the constitution: "user cancellation propagates to the work").
 * **Termination** — a revision is removed or rolled; the kubelet sends SIGTERM to PID 1, waits
   ``terminationGracePeriodSeconds`` and then SIGKILLs. A run mid-stream must be torn down and
   recorded *inside* the grace period: a process still streaming when the SIGKILL lands loses the

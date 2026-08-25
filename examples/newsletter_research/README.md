@@ -66,9 +66,10 @@ scheduling (that's a gap — below).
 `ragbits` is a serving + persistence + observability layer over third-party agent SDKs, not an
 agent-authoring framework. The multi-agent orchestration above lives in the SDK, which is fine. But
 this pipeline deliberately stresses four capabilities the framework does **not** have — each is
-stubbed here (`profile.py`, `budget.py`, `evals.py`) and written up as a task to close it.
+stubbed here (`profile.py`, `budget.py`, `evals.py`). None of the four is planned — they are
+recorded here as what a production version would need from the framework.
 
-### Persistent typed interest profile + coverage ledger — [`@nb/task/0050`](../../noboard/tasks/0050-typed-cross-run-agent-profile-store.md)
+### Persistent typed interest profile + coverage ledger
 
 The profile (topics, reader feedback, house style) and the coverage ledger (everything already
 shipped, so a paper is never sent twice) are cross-run, cross-conversation state the agent reads and
@@ -78,21 +79,21 @@ conversation blob, the opposite contract — plus an untyped `metadata JSONB` co
 everything at process exit (which is exactly why dedupe never catches anything: the ledger is empty
 every run).
 
-### Scheduling + pipeline-grain idempotency / checkpointing — [`@nb/task/0051`](../../noboard/tasks/0051-scheduled-and-event-triggered-runs-with-pipeline-grain-idempotency-and-checkpointing.md)
+### Scheduling + pipeline-grain idempotency / checkpointing
 
 There is no module for this at all — a run can only be triggered by an inbound HTTP request. The
 intended design is a cron trigger ("every Monday 08:00") plus event triggers, with idempotency at
 the pipeline grain so a crashed Monday run doesn't double-cover a paper the following week. The
 framework has strong idempotency at the *turn* grain but nothing for a resumable multi-step pipeline.
 
-### Evaluation harness (LLM-as-judge + golden dataset + regression) — [`@nb/task/0052`](../../noboard/tasks/0052-evaluation-harness-llm-as-judge-scoring-golden-datasets-and-model-prompt-regression.md)
+### Evaluation harness (LLM-as-judge + golden dataset + regression)
 
 The writer's summaries must stay faithful to their sources. `evals.py` sketches the intended
 harness — `judge_summary(source, summary)` returning a typed verdict, and a `run_regression(model)`
 gate over the golden set in `golden/issues.jsonl` — but both raise, because the framework ships no
 eval surface. Its tests are ordinary pytest over the persistence/serve layers.
 
-### Enforced per-run token/cost budget + graceful degradation — [`@nb/task/0053`](../../noboard/tasks/0053-per-run-token-and-cost-budgets-enforced-at-the-orchestrator-with-graceful-degradation.md)
+### Enforced per-run token/cost budget + graceful degradation
 
 Deep-read fan-out scales with how many papers clear the bar, so cost is unbounded. `budget.py`
 sketches a `RunBudget` the orchestrator would consult to degrade gracefully (budget low → fewer deep

@@ -1,4 +1,4 @@
-"""The conversation row is written at turn start, and nothing else moved with it (@nb/task/0020).
+"""The conversation row is written at turn start, and nothing else moved with it.
 
 The point of this suite is the *boundary*: registering the row early must close the feedback
 persist race without dragging any of the turn's other writes forward with it. Each test below pins
@@ -146,7 +146,7 @@ def test_the_conversation_row_is_committed_before_the_reply_finishes(client, pro
 
 
 def test_rating_the_reply_being_streamed_is_accepted(client, probe, db_conn, tenant):
-    """The race @nb/task/0016 worked around: the feedback write's conversation-exists predicate now
+    """The race feedback capture once worked around: the feedback write's conversation-exists predicate now
     passes while the reply is still streaming, so the client's retry has nothing left to rescue."""
     assert client.post("/agui", json=_payload("conv-rate")).status_code == 200
 

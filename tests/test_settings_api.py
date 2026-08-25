@@ -1,4 +1,4 @@
-"""The ``/api/settings`` routes and the feature announcement (@nb/task/0073).
+"""The ``/api/settings`` routes and the feature announcement.
 
 `PUT` is a trust boundary: the payload is client-supplied and its values end up in the prompt of a
 served agent, so most of what is asserted here is what the endpoint *refuses*.

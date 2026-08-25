@@ -54,17 +54,17 @@ uv run examples/product_review/server.py   # AG-UI server on http://127.0.0.1:81
 cd frontend && npm run dev:chat            # ragbits chat UI on http://localhost:5173
 ```
 
-One served turn spans **several** agent runs (@nb/adr/0008): the planner and each reviewer run
+One served turn spans **several** agent runs ([ADR 0008](../../docs/adr/0008-a-turn-may-span-several-runs.md)): the planner and each reviewer run
 non-streamed and are yielded as `AgentRunResultEvent`s so their token usage is counted. The fan-out
-is shown live as a **subagent-progress card** (@nb/adr/0009) — each subagent's status flips as it
+is shown live as a **subagent-progress card** ([ADR 0009](../../docs/adr/0009-a-served-function-may-interleave-ag-ui-events.md)) — each subagent's status flips as it
 runs, and a completed reviewer's row expands to its recurring praise / complaints / cited sources.
 The **synthesizer runs last**; its structured verdict is rendered to Markdown (the same
-`render_markdown` the CLI uses) and emitted as the answer (@nb/adr/0009), rather than streamed as a
+`render_markdown` the CLI uses) and emitted as the answer ([ADR 0009](../../docs/adr/0009-a-served-function-may-interleave-ag-ui-events.md)), rather than streamed as a
 raw `final_result` tool call. The `rb2-adapters-pydantic` adapter accumulates usage/`llm_calls`
 across every run, so the whole turn's cost is recorded — not just the visible one.
 
 > **One-shot, by design.** The conversation's persisted memory is the *synthesizer's* history only
-> (@nb/adr/0008), and only the synthesizer sees it on the next turn — the planner and reviewers start
+> ([ADR 0008](../../docs/adr/0008-a-turn-may-span-several-runs.md)), and only the synthesizer sees it on the next turn — the planner and reviewers start
 > fresh. So a follow-up message is treated as a **new product query** (it re-runs the whole pipeline)
 > rather than continuing the prior research from a structured record. Good for a "name a product →
-> get a summary" demo; making continuation robust is tracked in @nb/task/0027.
+> get a summary" demo; continuation is one-shot by design.

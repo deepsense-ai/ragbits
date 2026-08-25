@@ -49,6 +49,6 @@ Thumbs.db
 # maturin build output: the compiled rb2-db extension module lands inside the package's
 # python-source dir, so it is in the tree but is not source — it is per-platform machine code,
 # rebuilt by `uv sync` / `mise run db:dev` on every machine.
-crates/rb2-db/python/rb2.db/*.so
-crates/rb2-db/python/rb2.db/*.pyd
+core/rb2-db/python/rb2/db/*.so
+core/rb2-db/python/rb2/db/*.pyd
 infra/docker/agent/wheels/

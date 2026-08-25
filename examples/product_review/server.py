@@ -1,6 +1,6 @@
 """Serve the product-review aggregator from ``agent.py`` through the ragbits AG-UI server.
 
-This is a **multi-run turn** (@nb/adr/0008): one served turn spans several Pydantic AI runs.
+This is a **multi-run turn** (ADR 0008): one served turn spans several Pydantic AI runs.
 
 1. ``rb2.create_app()`` builds the application; ``@app.agent`` registers a plain
    async-generator function. It receives the turn's ``user_input``, the frontend's replayed
@@ -10,7 +10,7 @@ This is a **multi-run turn** (@nb/adr/0008): one served turn spans several Pydan
    ``AgentRunResultEvent`` for each of those non-streamed sub-runs. The ``rb2-adapters-pydantic``
    adapter finalizes on every result event, *accumulating* usage + ``llm_calls`` so the whole turn's
    cost is recorded (not just the visible run).
-3. The fan-out is made **visible** as a live subagent-progress card (@nb/adr/0009): the function
+3. The fan-out is made **visible** as a live subagent-progress card (ADR 0009): the function
    also yields native ``ACTIVITY_SNAPSHOT``/``ACTIVITY_DELTA`` events that the adapter forwards
    verbatim, so the timeline shows each subagent's status (and, on expand, its findings) as the
    research happens instead of a blank wait.
@@ -18,7 +18,7 @@ This is a **multi-run turn** (@nb/adr/0008): one served turn spans several Pydan
    finalized, its history is the memory persisted for the conversation — so a follow-up turn
    (``agent_history``) continues from it. Its structured verdict is rendered to Markdown (the same
    ``render_markdown`` the CLI uses) and emitted as the visible answer, rather than streaming the raw
-   ``final_result`` tool call as JSON (@nb/adr/0009).
+   ``final_result`` tool call as JSON (ADR 0009).
 5. ``app.set_*`` configures the frontend (welcome, starters, themes), served from ``GET /api/config``.
 6. ``app.run()`` serves it on the ragbits frontend API (default :8100).
 
@@ -90,11 +90,11 @@ async def product_review(
 ) -> AsyncIterator[AgentRunResultEvent | BaseEvent]:
     """One turn: plan source types, research each in parallel, then stream the synthesis.
 
-    The fan-out is made visible via a live subagent-progress card (@nb/adr/0009): the function
+    The fan-out is made visible via a live subagent-progress card (ADR 0009): the function
     yields native ``ACTIVITY_*`` events inline with the pydantic-ai stream, and the adapter forwards
     them. Rows flip pending → in_progress → completed/failed as each subagent runs; each reviewer's
     findings ride along as the row's ``detail`` for the reader to expand. Usage still accumulates
-    from the ``AgentRunResultEvent`` yielded per sub-run (@nb/adr/0008).
+    from the ``AgentRunResultEvent`` yielded per sub-run (ADR 0008).
     """
     # The buyer's product query (with any priorities expressed in prose) is the newest user message.
     product = user_input
@@ -153,11 +153,11 @@ async def product_review(
         )
 
     # Rebuild in planner order (source_types) so the "What each source said" section and the synth
-    # prompt match the CLI's gather-order output — chat and CLI never disagree (@nb/adr/0009).
+    # prompt match the CLI's gather-order output — chat and CLI never disagree (ADR 0009).
     findings_by_source = [findings_by_type[st] for st in source_types if st in findings_by_type]
 
     # Synthesizer runs last: its history is the memory the conversation continues from (threaded back
-    # in as agent_history on the next turn — @nb/adr/0008). It has output_type=Synthesis, so its
+    # in as agent_history on the next turn — ADR 0008). It has output_type=Synthesis, so its
     # answer is structured; streaming it raw would surface a `final_result` tool call showing JSON.
     synth_result = await synthesizer_agent.run(
         _synth_prompt(product, findings_by_source, priorities), message_history=agent_history
@@ -165,7 +165,7 @@ async def product_review(
     yield AgentRunResultEvent(result=synth_result)
 
     # Render the *same* structured verdict the CLI produces to Markdown and emit it as the visible
-    # answer (@nb/adr/0009). One structured synthesis, rendered — chat and CLI never disagree.
+    # answer (ADR 0009). One structured synthesis, rendered — chat and CLI never disagree.
     summary = build_summary(product, findings_by_source, synth_result.output)
     for event in rb2.text_message(render_markdown(summary)):
         yield event

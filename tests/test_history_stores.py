@@ -293,7 +293,7 @@ def test_turn_is_atomic(db_conn, tenant):
 
 
 def test_runner_path_turns_carry_no_actor(db_conn, tenant):
-    """The runners have no principal in scope, so their turns record no writer (@nb/task/0055) —
+    """The runners have no principal in scope, so their turns record no writer —
     None reads as "not attributable to a person", the same as a tombstoned row. Only the serve path,
     which holds a Principal, can attribute one."""
     store = PydanticAIStore(db_conn)
@@ -405,7 +405,7 @@ def test_message_level_agent_id(db_conn, tenant):
 
 
 def test_report_shows_cost_per_writer_only_when_something_is_attributed(db_conn, tenant, capsys):
-    """`print_report` is the only consumer of `turns.actor_user_id` (@nb/task/0055). The section is
+    """`print_report` is the only consumer of `turns.actor_user_id`. The section is
     conditional on purpose: a runner-only deployment attributes nothing, and a section holding a
     single "unattributed" row is worse than no section."""
     from rb2.history.aggregate import print_report

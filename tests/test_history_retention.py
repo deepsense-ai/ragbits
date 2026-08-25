@@ -88,7 +88,7 @@ def test_purge_classes_are_independent_and_usage_survives(db_conn, tenant):
     assert after_memory["turns"] == 1
     assert after_memory["conv"] == 1
 
-    # Deliberate asymmetry with erasure (@nb/task/0055): a purge ages *content*, and the conversation
+    # Deliberate asymmetry with erasure: a purge ages *content*, and the conversation
     # row and its owner both survive it, so keeping the turn's writer exposes nothing new. Only an
     # outright erase scrubs the attribution.
     with db_conn.read() as view:

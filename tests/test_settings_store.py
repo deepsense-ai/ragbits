@@ -1,4 +1,4 @@
-"""Per-user settings storage (@nb/task/0073).
+"""Per-user settings storage.
 
 The storage decision under test is the *scope*: these rows belong to a user, not a conversation.
 That is what reproduces ragbits v1, where the values lived in the browser and were resent on every

@@ -1,0 +1,1347 @@
+//! The launcher's own surface: authenticated `/ragbits/api/*` JSON for the CLI and React console.
+//! Remote access is guarded by `admin_auth`; loopback keeps the local-development principal.
+
+use axum::extract::{Extension, Path, Query, RawQuery, State};
+use axum::http::{Method, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use serde::Deserialize;
+
+use crate::brand;
+use crate::config::agent_log_path;
+use crate::identity::Scope;
+use crate::server::AppState;
+
+pub async fn me(
+    Extension(principal): Extension<crate::admin_auth::AdminPrincipal>,
+) -> Json<serde_json::Value> {
+    Json(serde_json::json!(principal))
+}
+
+// --- admin revocation (`crate::revocation`) ---------------------------------------------------
+
+/// Refuse anyone but a caller on the launcher's own host.
+///
+/// These three routes are the break-glass control for a stolen `credentials.toml`, so they are
+/// deliberately narrower than the admin gate in front of them: a remote administrator is exactly
+/// who might be holding the stolen credential, and letting them reach this would let them
+/// un-revoke themselves the moment they were cut off — or lock out every real operator instead.
+///
+/// Gated on [`LoopbackPeer`], which `require_admin` stamps from the peer address. **Not** on the
+/// subject being `local-admin`: that is a display name taken from `user_header`, and every host
+/// inside `trusted_proxies` can assert it, so a control enforced by comparing it would be
+/// enforced against text the attacker chose.
+fn local_only(loopback: Option<&crate::admin_auth::LoopbackPeer>) -> Option<Response> {
+    loopback.is_none().then(|| {
+        (
+            StatusCode::FORBIDDEN,
+            "revocation is available only on the launcher's own host — open a shell there \
+             (`kubectl exec` for a cluster) and run it from the CLI\n",
+        )
+            .into_response()
+    })
+}
+
+#[derive(Deserialize)]
+pub struct SubjectBody {
+    subject: String,
+}
+
+/// `GET /ragbits/api/revocations` — who is locked out.
+pub async fn revocations(
+    State(state): State<AppState>,
+    loopback: Option<Extension<crate::admin_auth::LoopbackPeer>>,
+) -> Response {
+    if let Some(refused) = local_only(loopback.as_deref()) {
+        return refused;
+    }
+    match crate::revocation::denied(&state.registry) {
+        Ok(subjects) => Json(serde_json::json!({"revoked": subjects})).into_response(),
+        Err(err) => (StatusCode::INTERNAL_SERVER_ERROR, format!("{err:#}\n")).into_response(),
+    }
+}
+
+/// `POST /ragbits/api/revocations` — lock a subject out now.
+pub async fn revoke(
+    State(state): State<AppState>,
+    loopback: Option<Extension<crate::admin_auth::LoopbackPeer>>,
+    Json(body): Json<SubjectBody>,
+) -> Response {
+    if let Some(refused) = local_only(loopback.as_deref()) {
+        return refused;
+    }
+    // Validation and storage answer differently on purpose: "your subject was empty" is the
+    // caller's problem, "this launcher's list is corrupt and the write did not happen" is not,
+    // and an operator mid-incident needs to know which they are looking at.
+    if let Err(err) = crate::revocation::valid_subject(&body.subject) {
+        return (StatusCode::BAD_REQUEST, format!("{err:#}\n")).into_response();
+    }
+    match crate::revocation::revoke(&state.registry, &body.subject) {
+        Ok(changed) => {
+            Json(serde_json::json!({"subject": body.subject.trim(), "changed": changed}))
+                .into_response()
+        }
+        Err(err) => (StatusCode::INTERNAL_SERVER_ERROR, format!("{err:#}\n")).into_response(),
+    }
+}
+
+/// `DELETE /ragbits/api/revocations` — let them back in. The subject rides the body, not the path:
+/// an OIDC `sub` is opaque and often URL-shaped (`https://sts.example/tenant/`), and a slash in a
+/// path segment would miss this route entirely and land in the agent proxy.
+pub async fn restore(
+    State(state): State<AppState>,
+    loopback: Option<Extension<crate::admin_auth::LoopbackPeer>>,
+    Json(body): Json<SubjectBody>,
+) -> Response {
+    if let Some(refused) = local_only(loopback.as_deref()) {
+        return refused;
+    }
+    match crate::revocation::restore(&state.registry, &body.subject) {
+        Ok(changed) => {
+            Json(serde_json::json!({"subject": body.subject.trim(), "changed": changed}))
+                .into_response()
+        }
+        Err(err) => (StatusCode::INTERNAL_SERVER_ERROR, format!("{err:#}\n")).into_response(),
+    }
+}
+
+/// `GET /ragbits/cli-auth`: the `server.admin_auth.cli` block, for `ragbits login`. 404 when the
+/// deployment has not configured one, so the CLI can say what is missing instead of guessing.
+pub async fn cli_auth(State(state): State<AppState>) -> Response {
+    match state.admin_auth.as_ref().and_then(|auth| auth.cli.as_ref()) {
+        Some(cli) => Json(cli).into_response(),
+        None => {
+            (StatusCode::NOT_FOUND, "this launcher has no CLI login configured\n").into_response()
+        }
+    }
+}
+
+/// `GET /ragbits/api/registry`: the project map exactly as the launcher holds it.
+///
+/// The CLI's read path. While a launcher runs it is the *only* read path, because the registry admits
+/// one process at a time (ADR 0014) — so `ragbits list` and the home menu ask here instead of
+/// opening the file. Deliberately raw records, unlike `list_agents`, which enriches them with health
+/// and activity for the console — with one exception: `env` is stripped, because it legitimately
+/// holds credentials and every loopback peer is admitted here without a token. No caller of this
+/// route reads env values; `known()` deserializes records with `#[serde(default)]` on the field.
+pub async fn registry(State(state): State<AppState>) -> Json<serde_json::Value> {
+    Json(registry_view(&state.config.read().await.projects))
+}
+
+/// The registry as the API serves it: every record verbatim, minus `env`. Cleared rather than
+/// mapped to a second shape so the CLI keeps deserializing plain [`ProjectRecord`]s; an empty map
+/// is skipped by serde, so the key disappears from the JSON entirely.
+fn registry_view(
+    projects: &std::collections::BTreeMap<String, crate::config::ProjectRecord>,
+) -> serde_json::Value {
+    let mut projects = projects.clone();
+    for record in projects.values_mut() {
+        record.env.clear();
+    }
+    serde_json::json!(projects)
+}
+
+/// What the active execution provider is and what it accepts: `get_info`, `get_capabilities` and
+/// `get_registration_schema` of `contract/execution-provider/v1.md`, in one response because a
+/// registration form needs all three to render itself for this deployment. `registry` is the
+/// provider's own, relayed verbatim from `get_info` when it reports one: where `ragbits submit`
+/// pushes the image it built before registering it (ADR 0028).
+pub async fn provider(State(state): State<AppState>) -> Json<serde_json::Value> {
+    let info = state.provider.info();
+    let mut view = serde_json::json!({
+        "info": info,
+        "capabilities": state.provider.capabilities(),
+        "registration_schema": state.provider.registration_schema(),
+    });
+    if let Some(registry) = info.registry {
+        view["registry"] = serde_json::Value::String(registry);
+    }
+    Json(view)
+}
+
+/// Everything the home page shows besides the agent list: overall stats and the (read-only)
+/// launcher settings. Settings are edited in config.toml / via the CLI, so the page only points
+/// at them.
+pub async fn overview(State(state): State<AppState>) -> Json<serde_json::Value> {
+    // Clone the registry out of the lock before the health probes — each probe can take up to
+    // its 2s timeout, and a submission must not wait behind that.
+    let agents = state.config.read().await.projects.clone();
+    let mut running = 0usize;
+    for (name, record) in &agents {
+        if state.provider.state(name, record).await == crate::provider::ProjectState::Healthy {
+            running += 1;
+        }
+    }
+    let home = crate::config::home_dir().map(|p| p.display().to_string()).unwrap_or_default();
+    let config_path =
+        crate::config::config_path().map(|p| p.display().to_string()).unwrap_or_default();
+    Json(serde_json::json!({
+        "stats": {
+            "agents": agents.len(),
+            "running": running,
+            "uptime_secs": state.started.elapsed().as_secs(),
+        },
+        "settings": {
+            "version": env!("CARGO_PKG_VERSION"),
+            "server_port": state.server_port,
+            "home_dir": home,
+            "config_path": config_path,
+        },
+        "docs_url": brand::DOCS_URL,
+    }))
+}
+
+/// Who owns a project, for the console: the Unix owner of its project root. The launcher is a
+/// local supervisor, so filesystem ownership is the one ownership fact that actually exists —
+/// there is no owner column to invent. `None` when the path is gone or the uid has no name.
+pub fn project_owner(path: &std::path::Path) -> Option<String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let uid = std::fs::metadata(path).ok()?.uid();
+        let mut buf = vec![0u8; 512];
+        let mut pwd: libc::passwd = unsafe { std::mem::zeroed() };
+        let mut found: *mut libc::passwd = std::ptr::null_mut();
+        loop {
+            let rc = unsafe {
+                libc::getpwuid_r(uid, &mut pwd, buf.as_mut_ptr().cast(), buf.len(), &mut found)
+            };
+            if rc == libc::ERANGE {
+                buf.resize(buf.len() * 2, 0);
+                continue;
+            }
+            if rc != 0 || found.is_null() {
+                return None;
+            }
+            let name = unsafe { std::ffi::CStr::from_ptr(pwd.pw_name) };
+            return name.to_str().ok().map(str::to_owned);
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        None
+    }
+}
+
+pub async fn list_agents(State(state): State<AppState>) -> Json<serde_json::Value> {
+    let config = state.config.read().await;
+    let registry = config.projects.clone();
+    let public_url = config.server.public_url.clone();
+    drop(config);
+    let mut agents = Vec::new();
+    for (name, record) in &registry {
+        let agent_state = state.provider.state(name, record).await;
+        agents.push(serde_json::json!({
+            "name": name,
+            "ragbits_version": project_ragbits_version(&state, name, record, agent_state).await,
+            // Which provider runs it, so the console can tell a project with a local process
+            // (path, port, framework) from one whose addresses belong to a provider elsewhere.
+            "provider": state.provider.name(),
+            "framework": record.framework,
+            "port": record.port,
+            "socket": record.socket,
+            "path": record.path,
+            "autostart": record.autostart,
+            "state": agent_state,
+            "owner": project_owner(&record.path),
+            "chat_url": crate::config::chat_url_at(name, record, state.server_port, public_url.as_deref()),
+            "chat_label": match &record.domain {
+                Some(domain) => domain.clone(),
+                None => format!("/{name}/"),
+            },
+            "activity": agent_activity(name),
+        }));
+    }
+    Json(serde_json::json!({ "agents": agents }))
+}
+
+/// The installed `ragbits` version of the project's first healthy instance, read off its `/health`
+/// (`contract/agent-image/v1.md`), so the console can flag a project built on a base older than
+/// this launcher's `CARGO_PKG_VERSION` — the one thing the launcher can still do about a stale
+/// base now that it never builds (ADR 0028). `None` when the project is not
+/// running or its image predates the field; both read as "unknown" in the console.
+async fn project_ragbits_version(
+    state: &AppState,
+    name: &str,
+    record: &crate::config::ProjectRecord,
+    agent_state: crate::provider::ProjectState,
+) -> Option<String> {
+    if agent_state != crate::provider::ProjectState::Healthy {
+        return None;
+    }
+    let instance = state.provider.healthy_upstream(name, record).await?;
+    crate::upstream::fetch_ragbits_version(
+        &state.client,
+        &instance.upstream,
+        state.provider.timeouts().health,
+    )
+    .await
+}
+
+/// The console deliberately reports only launcher-owned activity. A project may expose richer
+/// usage telemetry through its own analytics extension, but the launcher must not invent it.
+fn agent_activity(name: &str) -> serde_json::Value {
+    let Ok(path) = agent_log_path(name) else { return serde_json::Value::Null };
+    let Ok(metadata) = std::fs::metadata(&path) else { return serde_json::Value::Null };
+    let updated_at = metadata.modified().ok().and_then(|time| {
+        time.duration_since(std::time::UNIX_EPOCH).ok().map(|duration| duration.as_secs())
+    });
+    let last_line = std::fs::read_to_string(path).ok().and_then(|content| {
+        content.lines().rev().find(|line| !line.trim().is_empty()).map(str::to_owned)
+    });
+    serde_json::json!({ "updated_at": updated_at, "last_line": last_line })
+}
+
+/// Return the installed extension announcements from all reachable projects. The launcher has no
+/// package index, so "available" means available in a running project's server contract; this is
+/// honest for local and air-gapped deployments and leaves Marketplace discovery to a future API.
+pub async fn plugins(State(state): State<AppState>) -> Json<serde_json::Value> {
+    let registry = state.config.read().await.projects.clone();
+    let mut by_id: std::collections::BTreeMap<String, (Vec<String>, bool)> =
+        std::collections::BTreeMap::new();
+    for (name, record) in &registry {
+        if state.provider.state(name, record).await != crate::provider::ProjectState::Healthy {
+            continue;
+        }
+        let Some(instance) = state.provider.healthy_upstream(name, record).await else {
+            continue;
+        };
+        let Some(config) =
+            fetch_agent_config(&state.client, &instance.upstream, state.provider.timeouts().health)
+                .await
+        else {
+            continue;
+        };
+        let features = config.get("features").and_then(serde_json::Value::as_object);
+        let ui_plugins =
+            config.get("ui").and_then(|ui| ui.get("plugins")).and_then(serde_json::Value::as_array);
+        if let Some(features) = features {
+            for id in features.keys() {
+                let entry = by_id.entry(id.clone()).or_insert_with(|| (Vec::new(), false));
+                entry.0.push(name.clone());
+            }
+        }
+        if let Some(ui_plugins) = ui_plugins {
+            for id in ui_plugins.iter().filter_map(serde_json::Value::as_str) {
+                let entry = by_id.entry(id.to_owned()).or_insert_with(|| (Vec::new(), false));
+                entry.1 = true;
+                if !entry.0.contains(name) {
+                    entry.0.push(name.clone());
+                }
+            }
+        }
+    }
+    let plugins = by_id
+        .into_iter()
+        .map(|(id, (projects, ui_enabled))| {
+            serde_json::json!({ "id": id, "projects": projects, "ui_enabled": ui_enabled })
+        })
+        .collect::<Vec<_>>();
+    Json(serde_json::json!({ "plugins": plugins, "source": "live-project-config" }))
+}
+
+/// One agent in full: the registry record, live state, and — when the agent answers — its own
+/// `/api/config`, which is where installed serve extensions announce themselves (`features`),
+/// along with auth, connections, and UI configuration. The launcher reports it verbatim under
+/// `live`; a stopped or unreachable agent yields `live: null`.
+pub async fn agent_details(State(state): State<AppState>, Path(name): Path<String>) -> Response {
+    let Some(record) = state.config.read().await.projects.get(&name).cloned() else {
+        return (StatusCode::NOT_FOUND, "unknown agent\n").into_response();
+    };
+    let record = &record;
+    let agent_state = state.provider.state(&name, record).await;
+    let live = match agent_state {
+        crate::provider::ProjectState::Healthy => {
+            match state.provider.healthy_upstream(&name, record).await {
+                Some(instance) => {
+                    fetch_agent_config(
+                        &state.client,
+                        &instance.upstream,
+                        state.provider.timeouts().health,
+                    )
+                    .await
+                }
+                None => None,
+            }
+        }
+        _ => None,
+    };
+    // One row per instance, probed now: a revisioned project is several processes, each with its
+    // own user directory (ADR 0025), and the console's instance picker chooses among them.
+    // The version is per instance too: a rollout in flight has replicas on two bases at once.
+    let mut instances = Vec::new();
+    for instance in state.provider.list_instances(&name, record).await {
+        let healthy = state.provider.instance_healthy(&instance).await;
+        let ragbits_version = if healthy {
+            crate::upstream::fetch_ragbits_version(
+                &state.client,
+                &instance.upstream,
+                state.provider.timeouts().health,
+            )
+            .await
+        } else {
+            None
+        };
+        instances.push(serde_json::json!({
+            "id": instance.id,
+            "revision": instance.revision,
+            "replica": instance.replica,
+            "healthy": healthy,
+            "ragbits_version": ragbits_version,
+        }));
+    }
+    Json(serde_json::json!({
+        "name": name,
+        "state": agent_state,
+        "ragbits_version": project_ragbits_version(&state, &name, record, agent_state).await,
+        "instances": instances,
+        "owner": project_owner(&record.path),
+        "chat_url": crate::config::chat_url_at(
+            &name,
+            record,
+            state.server_port,
+            state.config.read().await.server.public_url.as_deref(),
+        ),
+        "log_path": agent_log_path(&name).map(|p| p.display().to_string()).ok(),
+        "config": {
+            "path": record.path,
+            "framework": record.framework,
+            "command": record.command,
+            "port": record.port,
+            "socket": record.socket,
+            "autostart": record.autostart,
+            "env_file": record.env_file,
+            "domain": record.domain,
+            "revisions": record.revisions,
+        },
+        "live": live,
+    }))
+    .into_response()
+}
+
+/// Who can use this project, and what they have used — the Access tab's one request.
+///
+/// The launcher is the only place this join can happen: identity is the project's own record, behind
+/// its launcher-only directory route, while usage is the aggregate's fold over every instance's turns
+/// (ADR 0031). Neither side grows a copy of the other's fields; they meet here, on `user_id`.
+///
+/// Two asymmetries are reported rather than smoothed over. A directory row with no usage has
+/// `usage: null` — the user signed in and has done nothing yet, or the project replicates nothing;
+/// either way it is not zero. And a *usage* row with no directory row is still listed, flagged
+/// `in_directory: false`: someone driving turns without an auth row — an embed token, or the
+/// no-auth development principal — is exactly who an operator needs to see, and dropping them would
+/// make this tab's spend disagree with the project's own.
+pub async fn agent_users(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    Query(target): Query<InstanceQuery>,
+) -> Response {
+    let directory = relay_raw(
+        &state,
+        RelayTarget { project: &name, instance: target.instance.as_deref() },
+        Method::GET,
+        "/api/auth/admin/users",
+        None,
+        Scope::Admin,
+        DIRECTORY_TIMEOUT,
+    )
+    .await;
+
+    let (rows, directory_available, truncated, instance) = match directory {
+        Ok(relayed) if relayed.status.is_success() => {
+            let parsed: Vec<serde_json::Value> =
+                serde_json::from_slice(&relayed.bytes).unwrap_or_default();
+            (parsed, true, false, Some(relayed.instance))
+        }
+        // 404 means this project serves no directory route at all — `rb2-auth` is not installed.
+        // Nothing is wrong and nothing is missing; there is simply no identity record here, and a
+        // usage-only listing is still worth showing.
+        Ok(relayed) if relayed.status == StatusCode::NOT_FOUND => {
+            (Vec::new(), false, false, Some(relayed.instance))
+        }
+        Ok(relayed) => return (relayed.status, relayed.bytes).into_response(),
+        Err(response) => return response,
+    };
+
+    let usage = users_from_aggregate(&state, &name).await;
+    let users = join_directory_to_usage(rows, usage.as_ref());
+    Json(serde_json::json!({
+        "users": users,
+        "directory": {
+            // False only when the project serves no directory route at all.
+            "available": directory_available,
+            "truncated": truncated,
+            "instance": instance,
+        },
+        // What the usage column covers, so the tab states its scope instead of implying one.
+        "usage": {
+            "available": usage.is_some(),
+            "source": usage.as_ref().and_then(|u| u.get("source")).cloned(),
+            "exact": usage.as_ref().and_then(|u| u.get("exact")).cloned(),
+            "window": usage.as_ref().and_then(|u| u.get("window")).cloned(),
+            "unattributed": usage.as_ref().and_then(|u| u.get("unattributed")).cloned(),
+        },
+    }))
+    .into_response()
+}
+
+/// Per-user usage from the aggregate, or `None` when there is none to be had — no aggregate
+/// configured, or a project it has never heard from. Absence is a normal answer and must degrade the
+/// usage column rather than fail the listing: the directory is what makes the tab actionable.
+async fn users_from_aggregate(state: &AppState, name: &str) -> Option<serde_json::Value> {
+    let store = state.aggregate.clone()?;
+    let project = name.to_string();
+    let folded = tokio::task::spawn_blocking(move || {
+        if !crate::analytics::knows_project(store.as_ref(), &project) {
+            return None;
+        }
+        crate::analytics::scan(store.as_ref(), &project, crate::analytics::DEFAULT_LIMIT)
+            .ok()
+            .map(|result| crate::analytics::users_payload(&result, chrono::Utc::now()))
+    })
+    .await;
+    match folded {
+        Ok(payload) => payload,
+        Err(err) => {
+            tracing::warn!(project = name, "per-user usage fold failed: {err}");
+            None
+        }
+    }
+}
+
+/// Join per-user usage onto the directory rows, keeping both asymmetries visible.
+fn join_directory_to_usage(
+    directory: Vec<serde_json::Value>,
+    usage: Option<&serde_json::Value>,
+) -> Vec<serde_json::Value> {
+    let rows = usage.and_then(|payload| payload.get("users")).and_then(serde_json::Value::as_array);
+    let mut by_id: std::collections::HashMap<&str, &serde_json::Value> =
+        std::collections::HashMap::new();
+    // Insertion order kept alongside the lookup: the unmatched rows are emitted from it, and
+    // iterating the map instead would order them differently on every request.
+    let mut order: Vec<&str> = Vec::new();
+    for row in rows.map(Vec::as_slice).unwrap_or_default() {
+        if let Some(user_id) = row.get("user_id").and_then(serde_json::Value::as_str) {
+            if by_id.insert(user_id, row).is_none() {
+                order.push(user_id);
+            }
+        }
+    }
+
+    let mut out = Vec::with_capacity(directory.len());
+    let mut joined: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for mut row in directory {
+        let Some(map) = row.as_object_mut() else { continue };
+        let user_id =
+            map.get("user_id").and_then(serde_json::Value::as_str).unwrap_or_default().to_owned();
+        let matched = by_id.get(user_id.as_str()).map(|found| (*found).clone());
+        if matched.is_some() {
+            joined.insert(user_id);
+        }
+        map.insert("in_directory".into(), serde_json::Value::Bool(true));
+        map.insert("usage".into(), matched.unwrap_or(serde_json::Value::Null));
+        out.push(row);
+    }
+    for user_id in order {
+        if joined.contains(user_id) {
+            continue;
+        }
+        let Some(row) = by_id.get(user_id).copied() else { continue };
+        out.push(serde_json::json!({
+            "user_id": user_id,
+            // Accurate rather than invented: no directory row means no roles were granted and no
+            // access was revoked. `in_directory` is what tells the console it cannot manage them.
+            "roles": [],
+            "disabled": false,
+            "in_directory": false,
+            "usage": row.clone(),
+        }));
+    }
+    out
+}
+
+/// The project's analytics read model.
+///
+/// With an aggregate on (ADR 0031), the answer comes from the launcher's own record of the
+/// project — every instance's turns, not the one that happens to answer, and a stopped project
+/// still has analytics — computed in process by `crate::analytics`. Without one, or for a project
+/// the aggregate has never heard from, the call is relayed to a healthy instance as before.
+///
+/// The console reads it here rather than through `/{project}/api/analytics/...`, which is a public
+/// proxy path: the proxy serves it to anyone who can reach the launcher, while everything under
+/// `/ragbits/api/` sits behind `admin_auth::require_admin`. So an operator's identity is checked here,
+/// on the browser's own request, and a relayed project separately requires a launcher token for the
+/// same routes — the two questions being *who is asking* and *did this really come from the launcher*.
+///
+/// The query string passes through verbatim, so the launcher knows the resource without having to
+/// know its parameters.
+pub async fn agent_analytics_facts(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    RawQuery(query): RawQuery,
+) -> Response {
+    let limit = match crate::analytics::parse_limit(query.as_deref()) {
+        Ok(limit) => limit,
+        Err(err) => return (StatusCode::UNPROCESSABLE_ENTITY, format!("{err}\n")).into_response(),
+    };
+    if let Some(answer) =
+        analytics_from_aggregate(&state, &name, limit, crate::analytics::facts_payload).await
+    {
+        return answer;
+    }
+    let path =
+        format!("/api/analytics/facts{}", query.map(|q| format!("?{q}")).unwrap_or_default());
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::GET,
+        &path,
+        None,
+        Scope::Analytics,
+        SCAN_TIMEOUT,
+    )
+    .await
+}
+
+/// The rollup behind the console's project cards — same read model, same source rules as
+/// [`agent_analytics_facts`], folded to a payload small enough to poll.
+pub async fn agent_analytics_pulse(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+) -> Response {
+    let now = chrono::Utc::now();
+    let fold = move |result: &crate::analytics::ScanResult, _limit: usize| {
+        crate::analytics::pulse_payload(result, now)
+    };
+    if let Some(answer) =
+        analytics_from_aggregate(&state, &name, crate::analytics::DEFAULT_LIMIT, fold).await
+    {
+        return answer;
+    }
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::GET,
+        "/api/analytics/pulse",
+        None,
+        Scope::Analytics,
+        SCAN_TIMEOUT,
+    )
+    .await
+}
+
+/// Answer an analytics call from the aggregate, or `None` when it cannot: no aggregate configured,
+/// or a project whose tables the aggregate has never seen — each the relay's case, not an error.
+/// The scan is blocking work on the record; it runs off the runtime.
+async fn analytics_from_aggregate<F>(
+    state: &AppState,
+    name: &str,
+    limit: usize,
+    fold: F,
+) -> Option<Response>
+where
+    F: FnOnce(&crate::analytics::ScanResult, usize) -> serde_json::Value + Send + 'static,
+{
+    let store = state.aggregate.clone()?;
+    if !state.config.read().await.projects.contains_key(name) {
+        return Some((StatusCode::NOT_FOUND, "unknown project\n").into_response());
+    }
+    let project = name.to_string();
+    let outcome = tokio::task::spawn_blocking(move || {
+        if !crate::analytics::knows_project(store.as_ref(), &project) {
+            return Ok(None);
+        }
+        crate::analytics::scan(store.as_ref(), &project, limit)
+            .map(|result| Some(fold(&result, limit)))
+    })
+    .await;
+    match outcome {
+        Ok(Ok(Some(payload))) => Some(Json(payload).into_response()),
+        Ok(Ok(None)) => None,
+        Ok(Err(err)) => {
+            tracing::error!(project = name, "analytics over the aggregate failed: {err:#}");
+            Some((StatusCode::SERVICE_UNAVAILABLE, "analytics scan failed\n").into_response())
+        }
+        Err(err) => {
+            tracing::error!(project = name, "analytics scan task failed: {err}");
+            Some((StatusCode::SERVICE_UNAVAILABLE, "analytics scan failed\n").into_response())
+        }
+    }
+}
+
+pub async fn update_agent_user(
+    State(state): State<AppState>,
+    Path((name, user_id)): Path<(String, String)>,
+    Query(target): Query<InstanceQuery>,
+    Json(body): Json<serde_json::Value>,
+) -> Response {
+    if user_id.is_empty()
+        || !user_id.chars().all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.'))
+    {
+        return (StatusCode::UNPROCESSABLE_ENTITY, "invalid user id\n").into_response();
+    }
+    let path = format!("/api/auth/admin/users/{user_id}");
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: target.instance.as_deref() },
+        Method::PATCH,
+        &path,
+        Some(body),
+        Scope::Admin,
+        DIRECTORY_TIMEOUT,
+    )
+    .await
+}
+
+/// A user-directory lookup is an indexed read of a handful of rows.
+const DIRECTORY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// An analytics request scans the project's whole database, under a deadline the project itself
+/// enforces (`ragbits_analytics.router.DEADLINE_SECONDS`, 10s). The launcher has to outwait that, or
+/// it would turn a scan that finished into a gateway error.
+const SCAN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// `?instance=<id>` on a relayed admin call: which of a project's instances to reach.
+#[derive(Debug, Default, serde::Deserialize)]
+pub struct InstanceQuery {
+    pub instance: Option<String>,
+}
+
+/// Where a relayed admin call goes: a project, and optionally one named instance of it.
+#[derive(Clone, Copy)]
+struct RelayTarget<'a> {
+    project: &'a str,
+    instance: Option<&'a str>,
+}
+
+/// Call one of a project's launcher-only routes, signed for the instance that answers.
+///
+/// With `instance`, exactly that instance is reached — `404` if the project has no such instance,
+/// `503` if it is not answering — because its user directory is its own and a silent fallback to
+/// a sibling would edit the wrong one. Without it, the first healthy instance answers, and the
+/// response names it in [`crate::brand::INSTANCE_HEADER`] either way.
+/// One relayed answer, before it becomes a `Response` — so a caller that needs to *read* the
+/// project's reply (to join it to something else) does not have to re-dial the instance.
+struct Relayed {
+    status: StatusCode,
+    bytes: axum::body::Bytes,
+    instance: String,
+}
+
+async fn relay_to_project(
+    state: &AppState,
+    target: RelayTarget<'_>,
+    method: Method,
+    path: &str,
+    body: Option<serde_json::Value>,
+    scope: Scope,
+    timeout: std::time::Duration,
+) -> Response {
+    match relay_raw(state, target, method, path, body, scope, timeout).await {
+        Ok(relayed) => (
+            relayed.status,
+            [
+                ("content-type", "application/json"),
+                (crate::brand::INSTANCE_HEADER, relayed.instance.as_str()),
+            ],
+            relayed.bytes,
+        )
+            .into_response(),
+        Err(response) => response,
+    }
+}
+
+async fn relay_raw(
+    state: &AppState,
+    target: RelayTarget<'_>,
+    method: Method,
+    path: &str,
+    body: Option<serde_json::Value>,
+    scope: Scope,
+    timeout: std::time::Duration,
+) -> Result<Relayed, Response> {
+    use http_body_util::BodyExt;
+    let RelayTarget { project: name, instance } = target;
+    let Some(record) = state.config.read().await.projects.get(name).cloned() else {
+        return Err((StatusCode::NOT_FOUND, "unknown project\n").into_response());
+    };
+    // A reachable instance's upstream, not the record's: a revisioned project has several. Its user
+    // directory and its analytics live in that instance's own database — the fragmentation caveat is
+    // the revisions ADR's, not this handler's.
+    let instance = match instance {
+        Some(id) => {
+            let candidates = state.provider.list_instances(name, &record).await;
+            let Some(chosen) = candidates.into_iter().find(|candidate| candidate.id == id) else {
+                return Err((StatusCode::NOT_FOUND, "unknown instance\n").into_response());
+            };
+            if !state.provider.instance_healthy(&chosen).await {
+                return Err(
+                    (StatusCode::SERVICE_UNAVAILABLE, "instance is not running\n").into_response()
+                );
+            }
+            chosen
+        }
+        None => match state.provider.healthy_upstream(name, &record).await {
+            Some(first_healthy) => first_healthy,
+            None => {
+                return Err(
+                    (StatusCode::SERVICE_UNAVAILABLE, "project is not running\n").into_response()
+                )
+            }
+        },
+    };
+    let Ok(uri) = instance.upstream.uri(path) else {
+        return Err((StatusCode::INTERNAL_SERVER_ERROR, "invalid project URI\n").into_response());
+    };
+    let payload = body.map(|value| value.to_string()).unwrap_or_default();
+    let request = hyper::Request::builder()
+        .method(method)
+        .uri(uri)
+        // Minted for this instance and this scope only, and valid for seconds: a project handed
+        // one cannot present it to a sibling, and cannot keep it (`crate::identity`).
+        .header(crate::brand::LAUNCHER_TOKEN_HEADER, state.identity.mint(&instance.id, scope))
+        .header("content-type", "application/json")
+        .body(axum::body::Body::from(payload));
+    let Ok(request) = request else {
+        return Err(
+            (StatusCode::INTERNAL_SERVER_ERROR, "cannot build project request\n").into_response()
+        );
+    };
+    let response = match tokio::time::timeout(timeout, state.client.request(request)).await {
+        Ok(Ok(response)) => response,
+        _ => {
+            return Err((StatusCode::BAD_GATEWAY, "the project's endpoint did not answer\n")
+                .into_response())
+        }
+    };
+    let status = response.status();
+    let bytes = match response.into_body().collect().await {
+        Ok(body) => body.to_bytes(),
+        Err(_) => {
+            return Err((StatusCode::BAD_GATEWAY, "invalid project response\n").into_response())
+        }
+    };
+    Ok(Relayed { status, bytes, instance: instance.id })
+}
+
+/// `timeout` comes from the active provider: reaching a child process on loopback and reaching a
+/// pod across a cluster network are not the same budget (`provider::Timeouts`).
+async fn fetch_agent_config(
+    client: &crate::proxy::HttpClient,
+    upstream: &crate::upstream::Upstream,
+    timeout: std::time::Duration,
+) -> Option<serde_json::Value> {
+    use http_body_util::BodyExt;
+
+    let uri: hyper::Uri = upstream.uri("/api/config").ok()?;
+    let request = hyper::Request::builder()
+        .method(hyper::Method::GET)
+        .uri(uri)
+        .body(axum::body::Body::empty())
+        .ok()?;
+    let response = tokio::time::timeout(timeout, client.request(request)).await.ok()?.ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    let bytes = response.into_body().collect().await.ok()?.to_bytes();
+    serde_json::from_slice(&bytes).ok()
+}
+
+pub async fn start_agent(State(state): State<AppState>, Path(name): Path<String>) -> Response {
+    let Some(record) = state.config.read().await.projects.get(&name).cloned() else {
+        return (StatusCode::NOT_FOUND, "unknown agent\n").into_response();
+    };
+    match state.provider.start(&name, &record).await {
+        Ok(()) => {
+            state.instances.refresh(&state.provider, &name, &record).await;
+            Json(serde_json::json!({"status": "starting"})).into_response()
+        }
+        Err(err) => (StatusCode::INTERNAL_SERVER_ERROR, format!("{err:#}\n")).into_response(),
+    }
+}
+
+/// `POST /ragbits/api/agents`: submit an agent to the *running* server — register it in the live map,
+/// persist it to the registry, and (unless `start: false`) start it and wait for its `/health`. This
+/// is what lets a launcher pick up a new project without a restart, and the persisted half is what
+/// makes the registration survive one; `ragbits submit` is its CLI face.
+///
+/// The body is the JSON spec, and only that: the launcher never builds, so nothing but a
+/// reference to what the provider should run crosses this route (ADR 0028).
+pub async fn submit_agent(
+    State(state): State<AppState>,
+    request: axum::extract::Request,
+) -> Response {
+    let request = match axum::body::to_bytes(request.into_body(), usize::MAX).await {
+        Ok(bytes) => match serde_json::from_slice::<SubmitRequest>(&bytes) {
+            Ok(parsed) => parsed,
+            Err(err) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    format!("the submission is not a valid spec: {err}\n"),
+                )
+                    .into_response()
+            }
+        },
+        Err(err) => {
+            return (StatusCode::BAD_REQUEST, format!("reading the submission: {err}\n"))
+                .into_response()
+        }
+    };
+    let spec = request.agent;
+    let start = request.start;
+    let (name, record) = {
+        // Resolve and persist under the write lock, so two concurrent submissions cannot
+        // allocate the same port or interleave their registry saves.
+        let mut config = state.config.write().await;
+        let (name, record) = match state.provider.resolve(&config, spec) {
+            Ok(resolved) => resolved,
+            Err(err) => {
+                return (StatusCode::UNPROCESSABLE_ENTITY, format!("{err:#}\n")).into_response()
+            }
+        };
+        config.projects.insert(name.clone(), record.clone());
+        // Still under the write lock — that is the exclusion two concurrent submissions need — but
+        // off the runtime: a redb commit fsyncs, and a blocking fsync on an executor thread stalls
+        // every task scheduled behind it.
+        let saved = {
+            let registry = state.registry.clone();
+            let (name, record) = (name.clone(), record.clone());
+            tokio::task::spawn_blocking(move || registry.put(&name, &record))
+                .await
+                .unwrap_or_else(|join| Err(anyhow::anyhow!("registry write panicked: {join}")))
+        };
+        if let Err(err) = saved {
+            // The registry is the durable record; a submission that only lives in memory would
+            // silently vanish on restart. Roll back and refuse.
+            config.projects.remove(&name);
+            return (StatusCode::INTERNAL_SERVER_ERROR, format!("saving the registry: {err:#}\n"))
+                .into_response();
+        }
+        (name, record)
+    };
+
+    state.instances.refresh(&state.provider, &name, &record).await;
+
+    let mut agent_state = crate::provider::ProjectState::Stopped;
+    if start {
+        if let Err(err) = state.provider.start(&name, &record).await {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("registered, but failed to start: {err:#}\n"),
+            )
+                .into_response();
+        }
+        agent_state = match state.provider.await_healthy(&name, &record).await {
+            Ok(()) => crate::provider::ProjectState::Healthy,
+            Err(err) => {
+                tracing::warn!(agent = %name, "submitted agent not healthy: {err:#}");
+                crate::provider::ProjectState::Starting
+            }
+        };
+    }
+    Json(serde_json::json!({
+        "name": name,
+        "port": record.port,
+        "socket": record.socket,
+        "upstream": record.upstream().to_string(),
+        "framework": record.framework,
+        "state": agent_state,
+        "chat_url": crate::config::chat_url_at(
+            &name,
+            &record,
+            state.server_port,
+            state.config.read().await.server.public_url.as_deref(),
+        ),
+        "log_path": agent_log_path(&name).map(|p| p.display().to_string()).ok(),
+    }))
+    .into_response()
+}
+
+#[derive(Deserialize)]
+pub struct SubmitRequest {
+    #[serde(flatten)]
+    pub agent: crate::config::ProjectSpec,
+    /// Start the agent right after registering it (default). `false` registers only.
+    #[serde(default = "default_start")]
+    pub start: bool,
+}
+
+fn default_start() -> bool {
+    true
+}
+
+/// `DELETE /ragbits/api/agents/{name}`: end the project's instances and take it out of the registry.
+/// Locally its files and state directory are left alone — unregistering is not deleting data. A
+/// remote provider has no such distinction: its `delete_project` removes storage too
+/// (`Provider::remove`).
+///
+/// Only reachable while the launcher runs, which is the point: the registry admits one process at a
+/// time, so removing a project through a running launcher is what also stops it.
+pub async fn remove_agent(State(state): State<AppState>, Path(name): Path<String>) -> Response {
+    let Some(record) = state.config.read().await.projects.get(&name).cloned() else {
+        return (StatusCode::NOT_FOUND, "unknown agent\n").into_response();
+    };
+    if let Err(err) = state.provider.remove(&name, &record).await {
+        return (StatusCode::INTERNAL_SERVER_ERROR, format!("removing {name:?}: {err:#}\n"))
+            .into_response();
+    }
+    {
+        let mut config = state.config.write().await;
+        // Same shape as `submit_agent`: the lock stays (removal and submission must not
+        // interleave), the fsync moves off the runtime.
+        let removed = {
+            let registry = state.registry.clone();
+            let name = name.clone();
+            tokio::task::spawn_blocking(move || registry.remove(&name))
+                .await
+                .unwrap_or_else(|join| Err(anyhow::anyhow!("registry write panicked: {join}")))
+        };
+        if let Err(err) = removed {
+            return (StatusCode::INTERNAL_SERVER_ERROR, format!("saving the registry: {err:#}\n"))
+                .into_response();
+        }
+        config.projects.remove(&name);
+    }
+    state.instances.record(&name, Vec::new()).await;
+    Json(serde_json::json!({"name": name, "status": "removed"})).into_response()
+}
+
+pub async fn stop_agent(State(state): State<AppState>, Path(name): Path<String>) -> Response {
+    let Some(record) = state.config.read().await.projects.get(&name).cloned() else {
+        return (StatusCode::NOT_FOUND, "unknown agent\n").into_response();
+    };
+    match state.provider.stop(&name, &record).await {
+        Ok(stopped) => {
+            state.instances.refresh(&state.provider, &name, &record).await;
+            Json(serde_json::json!({"status": if stopped { "stopped" } else { "not-running" }}))
+                .into_response()
+        }
+        Err(err) => (StatusCode::INTERNAL_SERVER_ERROR, format!("{err:#}\n")).into_response(),
+    }
+}
+
+/// Which of a project's two layouts a request addresses. A closed set in the path rather than a
+/// free-form owner key: an operator may only ever write their own layout or the shared one, so the
+/// owner is derived from the authenticated principal and never taken from the caller.
+#[derive(Debug, PartialEq)]
+enum LayoutScope {
+    Personal,
+    Main,
+}
+
+impl LayoutScope {
+    fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "personal" => Some(Self::Personal),
+            "main" => Some(Self::Main),
+            _ => None,
+        }
+    }
+
+    /// The key this scope is stored under for `principal`, or `None` when the principal has no
+    /// personal key of its own — see [`personal_owner`].
+    fn owner<'a>(&self, principal: &'a crate::admin_auth::AdminPrincipal) -> Option<&'a str> {
+        match self {
+            Self::Personal => personal_owner(principal),
+            Self::Main => Some(crate::analytics_layout::MAIN_OWNER),
+        }
+    }
+}
+
+/// The key holding `principal`'s own layouts.
+///
+/// `None` when the subject is the literal [`MAIN_OWNER`](crate::analytics_layout::MAIN_OWNER).
+/// ADR 0035 treats `__main__` as a key no real subject can take — but a subject is whatever the
+/// authenticating edge puts in its identity header (ADR 0024), so the invariant is enforced
+/// here rather than assumed. Without this, an operator the edge names `__main__` would read and
+/// overwrite the project's shared layout as their personal one.
+fn personal_owner(principal: &crate::admin_auth::AdminPrincipal) -> Option<&str> {
+    (principal.subject != crate::analytics_layout::MAIN_OWNER).then_some(&principal.subject)
+}
+
+/// The caller has no personal layout key because the edge handed it the reserved subject. Nothing
+/// the caller can do about it, so the log carries the detail for whoever configured that edge.
+fn reserved_subject() -> Response {
+    tracing::warn!(
+        subject = crate::analytics_layout::MAIN_OWNER,
+        "an authenticated subject collides with the reserved shared-layout owner key; \
+         check the identity header the authenticating edge sends"
+    );
+    (StatusCode::FORBIDDEN, "this identity cannot own a layout\n").into_response()
+}
+
+/// Kept beside [`LayoutScope`] rather than in this file's other `mod tests`, which is `cfg(unix)`
+/// for `project_owner`'s sake. This mapping is the whole of the access control on a layout, so it
+/// is worth pinning on every target.
+#[cfg(test)]
+mod layout_scope_tests {
+    use super::{personal_owner, LayoutScope};
+    use crate::admin_auth::AdminPrincipal;
+    use crate::analytics_layout::MAIN_OWNER;
+
+    fn principal(subject: &str) -> AdminPrincipal {
+        AdminPrincipal {
+            subject: subject.to_owned(),
+            display_name: subject.to_owned(),
+            roles: vec!["admin".into()],
+        }
+    }
+
+    #[test]
+    fn only_the_two_named_scopes_are_addressable() {
+        assert_eq!(LayoutScope::parse("personal"), Some(LayoutScope::Personal));
+        assert_eq!(LayoutScope::parse("main"), Some(LayoutScope::Main));
+        // Notably the owner key itself: the wire carries a scope, never an owner.
+        assert_eq!(LayoutScope::parse(MAIN_OWNER), None);
+        assert_eq!(LayoutScope::parse("ada@example.com"), None);
+        assert_eq!(LayoutScope::parse(""), None);
+    }
+
+    #[test]
+    fn a_personal_layout_is_keyed_to_the_caller_and_nobody_else() {
+        let ada = principal("ada@example.com");
+
+        assert_eq!(LayoutScope::Personal.owner(&ada), Some("ada@example.com"));
+        assert_eq!(LayoutScope::Main.owner(&ada), Some(MAIN_OWNER));
+    }
+
+    #[test]
+    fn a_subject_naming_the_shared_key_gets_no_personal_layout_at_all() {
+        let impostor = principal(MAIN_OWNER);
+
+        // Otherwise this operator's "personal" layout *is* the project's shared one, silently.
+        assert_eq!(personal_owner(&impostor), None);
+        assert_eq!(LayoutScope::Personal.owner(&impostor), None);
+        // Publishing the shared layout stays open to them — it is the key they were handed.
+        assert_eq!(LayoutScope::Main.owner(&impostor), Some(MAIN_OWNER));
+    }
+}
+
+/// Reject a project the launcher does not know, so the layout file cannot be grown by naming
+/// arbitrary strings.
+async fn known_project(state: &AppState, name: &str) -> bool {
+    state.config.read().await.projects.contains_key(name)
+}
+
+/// This operator's layout for one project, plus the shared fallback. The dashboard resolves the
+/// precedence itself — see `dashboardState.ts`.
+pub async fn analytics_layouts(
+    State(state): State<AppState>,
+    Extension(principal): Extension<crate::admin_auth::AdminPrincipal>,
+    Path(project): Path<String>,
+) -> Response {
+    if !known_project(&state, &project).await {
+        return (StatusCode::NOT_FOUND, "no such project\n").into_response();
+    }
+    let Some(owner) = personal_owner(&principal) else {
+        return reserved_subject();
+    };
+    match state.analytics_layouts.get(&project, owner).await {
+        Ok(layouts) => Json(layouts).into_response(),
+        Err(err) => {
+            tracing::warn!(project = %project, "reading analytics layouts failed: {err:#}");
+            (StatusCode::SERVICE_UNAVAILABLE, "could not read saved layouts\n").into_response()
+        }
+    }
+}
+
+pub async fn save_analytics_layout(
+    State(state): State<AppState>,
+    Extension(principal): Extension<crate::admin_auth::AdminPrincipal>,
+    Path((project, scope)): Path<(String, String)>,
+    Json(layout): Json<serde_json::Value>,
+) -> Response {
+    let Some(scope) = LayoutScope::parse(&scope) else {
+        return (StatusCode::NOT_FOUND, "no such layout scope\n").into_response();
+    };
+    if !known_project(&state, &project).await {
+        return (StatusCode::NOT_FOUND, "no such project\n").into_response();
+    }
+    if !layout.is_object() {
+        return (StatusCode::UNPROCESSABLE_ENTITY, "a layout must be an object\n").into_response();
+    }
+    let Some(owner) = scope.owner(&principal) else {
+        return reserved_subject();
+    };
+    match state.analytics_layouts.put(&project, owner, layout).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(err) => {
+            tracing::warn!(project = %project, "saving an analytics layout failed: {err:#}");
+            (StatusCode::SERVICE_UNAVAILABLE, "could not save the layout\n").into_response()
+        }
+    }
+}
+
+pub async fn delete_analytics_layout(
+    State(state): State<AppState>,
+    Extension(principal): Extension<crate::admin_auth::AdminPrincipal>,
+    Path((project, scope)): Path<(String, String)>,
+) -> Response {
+    let Some(scope) = LayoutScope::parse(&scope) else {
+        return (StatusCode::NOT_FOUND, "no such layout scope\n").into_response();
+    };
+    if !known_project(&state, &project).await {
+        return (StatusCode::NOT_FOUND, "no such project\n").into_response();
+    }
+    let Some(owner) = scope.owner(&principal) else {
+        return reserved_subject();
+    };
+    match state.analytics_layouts.delete(&project, owner).await {
+        // Deleting what is not there is the state the caller asked for, so it is not an error —
+        // the console disables these controls when there is nothing to forget anyway.
+        Ok(_) => StatusCode::NO_CONTENT.into_response(),
+        Err(err) => {
+            tracing::warn!(project = %project, "deleting an analytics layout failed: {err:#}");
+            (StatusCode::SERVICE_UNAVAILABLE, "could not delete the layout\n").into_response()
+        }
+    }
+}
+
+#[derive(Deserialize)]
+pub struct LogsQuery {
+    #[serde(default = "default_tail")]
+    tail: usize,
+}
+
+fn default_tail() -> usize {
+    200
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::{project_owner, registry_view};
+
+    #[test]
+    fn the_registry_route_never_serves_a_projects_env() {
+        let mut record = crate::config::ProjectRecord {
+            config: serde_json::Value::Null,
+            path: "/tmp".into(),
+            framework: "pydantic_ai".into(),
+            command: crate::config::default_command(),
+            port: 8101,
+            socket: None,
+            autostart: true,
+            env_file: None,
+            env: std::collections::BTreeMap::new(),
+            domain: None,
+            revisions: Vec::new(),
+        };
+        record.env.insert("OPENAI_API_KEY".into(), "sk-secret".into());
+        let projects = std::collections::BTreeMap::from([("travel".to_string(), record)]);
+
+        let served = registry_view(&projects);
+
+        let raw = served.to_string();
+        assert!(!raw.contains("sk-secret"), "a declared secret leaked into the registry route");
+        assert!(served["travel"].get("env").is_none(), "the env key should vanish, not empty out");
+        // The rest of the record is still the raw shape the CLI deserializes.
+        assert_eq!(served["travel"]["port"], 8101);
+    }
+
+    #[test]
+    fn the_project_owner_is_the_paths_unix_owner() {
+        // A directory this process creates is owned by this process's user.
+        let dir = std::env::temp_dir().join(format!("ragbits-owner-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let owner = project_owner(&dir);
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(owner.as_deref().is_some_and(|name| !name.is_empty()), "no owner for {dir:?}");
+    }
+
+    #[test]
+    fn a_missing_path_has_no_owner() {
+        assert_eq!(project_owner(std::path::Path::new("/nonexistent/ragbits-test-path")), None);
+    }
+}
+
+pub async fn agent_logs(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    Query(query): Query<LogsQuery>,
+) -> Response {
+    if !state.config.read().await.projects.contains_key(&name) {
+        return (StatusCode::NOT_FOUND, "unknown agent\n").into_response();
+    }
+    let path = match agent_log_path(&name) {
+        Ok(path) => path,
+        Err(err) => {
+            return (StatusCode::INTERNAL_SERVER_ERROR, format!("{err:#}\n")).into_response()
+        }
+    };
+    let content = std::fs::read_to_string(&path).unwrap_or_default();
+    let tail: Vec<&str> = content.lines().rev().take(query.tail).collect();
+    let tail: Vec<&str> = tail.into_iter().rev().collect();
+    (StatusCode::OK, tail.join("\n") + "\n").into_response()
+}
+
+#[cfg(test)]
+mod join_tests {
+    use super::join_directory_to_usage;
+    use serde_json::json;
+
+    /// A directory row with no usage is *unknown*, not zero — the user signed in and has done
+    /// nothing yet, or the project replicates nothing. `$0.00` would claim knowledge the launcher
+    /// does not have.
+    #[test]
+    fn a_directory_row_with_no_usage_is_unknown_not_zero() {
+        let joined = join_directory_to_usage(
+            vec![json!({"user_id": "quiet", "roles": [], "disabled": false})],
+            Some(&json!({"users": []})),
+        );
+        assert_eq!(joined[0]["usage"], serde_json::Value::Null);
+        assert_eq!(joined[0]["in_directory"], json!(true));
+    }
+
+    /// Someone spending without an auth row — an embed token, the no-auth dev principal — is exactly
+    /// who an operator needs to see. Dropping them would make this tab's spend disagree with the
+    /// project's own totals, so they are listed and marked unmanageable instead.
+    #[test]
+    fn a_user_only_analytics_knows_is_listed_but_not_editable() {
+        let joined = join_directory_to_usage(
+            vec![json!({"user_id": "ada", "roles": [], "disabled": false})],
+            Some(&json!({"users": [
+                {"user_id": "ada", "turns": 2},
+                {"user_id": "embedded-guest", "turns": 9},
+            ]})),
+        );
+        let guest = joined.iter().find(|row| row["user_id"] == json!("embedded-guest")).unwrap();
+        assert_eq!(guest["in_directory"], json!(false));
+        assert_eq!(guest["usage"]["turns"], json!(9));
+        let ada = joined.iter().find(|row| row["user_id"] == json!("ada")).unwrap();
+        assert_eq!(ada["in_directory"], json!(true));
+        assert_eq!(ada["usage"]["turns"], json!(2));
+    }
+
+    /// Unmanaged rows keep the order usage reported them in. The console tie-breaks its sort on
+    /// arrival index, so hash-iteration order would reshuffle equal-usage rows between refreshes.
+    #[test]
+    fn unmanaged_rows_keep_a_stable_order() {
+        let usage = json!({"users": [
+            {"user_id": "zoe", "turns": 1},
+            {"user_id": "adam", "turns": 1},
+            {"user_id": "mid", "turns": 1},
+        ]});
+        let ids = |rows: Vec<serde_json::Value>| -> Vec<String> {
+            rows.iter().map(|r| r["user_id"].as_str().unwrap_or_default().to_owned()).collect()
+        };
+        let first = ids(join_directory_to_usage(Vec::new(), Some(&usage)));
+        assert_eq!(first, ["zoe", "adam", "mid"]);
+        for _ in 0..8 {
+            assert_eq!(ids(join_directory_to_usage(Vec::new(), Some(&usage))), first);
+        }
+    }
+
+    /// With no aggregate the tab still lists who may use the project — every row simply has unknown
+    /// usage, which is a different statement from "nobody has used it".
+    #[test]
+    fn the_directory_still_lists_when_there_is_no_usage_at_all() {
+        let joined = join_directory_to_usage(
+            vec![json!({"user_id": "ada", "roles": ["admin"], "disabled": false})],
+            None,
+        );
+        assert_eq!(joined.len(), 1);
+        assert_eq!(joined[0]["usage"], serde_json::Value::Null);
+        assert_eq!(joined[0]["roles"], json!(["admin"]));
+    }
+}

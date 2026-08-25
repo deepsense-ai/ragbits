@@ -179,7 +179,7 @@ async def test_function_receives_the_stored_history_as_chatformat():
 
 
 async def test_a_multi_run_turn_accumulates_usage_and_takes_the_last_runs_memory():
-    """A function may run several agents in sequence, yielding a handle per run (@nb/adr/0008)."""
+    """A function may run several agents in sequence, yielding a handle per run (ADR 0008)."""
     first = [{"role": "assistant", "content": "draft"}]
     final = [{"role": "assistant", "content": "FINAL"}]
 

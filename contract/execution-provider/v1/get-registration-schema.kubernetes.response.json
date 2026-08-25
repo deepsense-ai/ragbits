@@ -8,7 +8,7 @@
     "required": ["source"],
     "properties": {
       "source": {
-        "description": "What to run. The only kind is `image` (ADR 0034, ADR 0046): an image the developer built and pushed — `ragbits submit` against the remote launcher does both — which the provider resolves to its digest once and runs as is. The launcher never builds.",
+        "description": "What to run. The only kind is `image` (ADR 0028): an image the developer built and pushed — `ragbits submit` against the remote launcher does both — which the provider resolves to its digest once and runs as is. The launcher never builds.",
         "type": "object",
         "additionalProperties": false,
         "required": ["kind", "ref"],

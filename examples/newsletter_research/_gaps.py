@@ -3,12 +3,12 @@
 This example is an *executable spec* as much as a demo: the multi-agent research pipeline itself is
 real Pydantic AI, but the four things a production version needs from the framework — a typed
 cross-run profile store, scheduling with pipeline-grain idempotency, an eval harness, and enforced
-per-run budgets — do not exist yet (see the tasks referenced below). The stub modules
+per-run budgets — do not exist yet, and none is planned; the README names each gap. The stub modules
 (``profile.py``, ``budget.py``, ``evals.py``) raise :class:`FrameworkGap` at exactly the points
 where the framework would take over.
 
 Callers that want to still see the pipeline run wrap those calls in :func:`degraded`, which catches
-the gap, prints a loud banner naming the missing feature and its task, and lets the caller fall back
+the gap, prints a loud banner naming the missing feature and what would close it, and lets the caller fall back
 to an announced, in-process stand-in — never a silent fake.
 """
 
@@ -25,21 +25,21 @@ T = TypeVar("T")
 class FrameworkGap(NotImplementedError):
     """Raised by a stub to mark behavior that belongs in the framework, not this example.
 
-    ``task`` is the noboard reference (e.g. ``@nb/task/0050``) that would close the gap.
+    ``needs`` names the framework capability that would close the gap.
     """
 
-    def __init__(self, feature: str, task: str, detail: str = "") -> None:
+    def __init__(self, feature: str, needs: str, detail: str = "") -> None:
         self.feature = feature
-        self.task = task
+        self.needs = needs
         self.detail = detail
-        super().__init__(f"{feature} — needs {task}. {detail}".strip())
+        super().__init__(f"{feature} — needs {needs}. {detail}".strip())
 
 
 def announce(gap: FrameworkGap, *, fallback: str) -> None:
     """Print a one-time banner explaining the gap and what the example is doing instead."""
     print(
         f"\n  ┌─ FRAMEWORK GAP: {gap.feature}\n"
-        f"  │  would be provided by {gap.task}\n"
+        f"  │  would be provided by {gap.needs}\n"
         f"  │  {gap.detail}\n"
         f"  └─ example fallback: {fallback}\n",
         file=sys.stderr,

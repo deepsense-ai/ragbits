@@ -73,7 +73,7 @@ def test_the_credentials_come_from_the_connections_package(example):
     These examples read `google_client_id`/`google_client_secret` to decide whether to declare a
     Google **Calendar connection** — nothing to do with signing a user in. Borrowing the accessor
     from `rb2.auth` is what made half the workspace depend on a Google OAuth2 sign-in package it
-    never called, which the identity seam exists to undo (@nb/task/0059); `rb2.connections.config`
+    never called, which the identity seam exists to undo (ADR 0039); `rb2.connections.config`
     owns these now. The examples are the shipped reference, so an example that reaches back into
     `rb2.auth` for them teaches the habit the seam removed.
     """

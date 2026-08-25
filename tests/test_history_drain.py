@@ -1,4 +1,4 @@
-"""The replication drain (@nb/adr/0035): ``AggregateClient`` over the aggregate routes and
+"""The replication drain (ADR 0030): ``AggregateClient`` over the aggregate routes and
 ``ReplicationDrain`` emptying the outbox with at-least-once delivery.
 
 The aggregate is an ``httpx.MockTransport`` scripted per test; the outbox lives in a private

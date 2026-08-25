@@ -3,7 +3,7 @@
 The composition and the Vite build need npm and a real image, so they are checked by building one
 (`infra/docker/agent/Dockerfile`, judged by `ragbits-conform`) rather than here. What is worth pinning
 here is the choice *before* npm runs, because it is the part with a decision in it: the app is the
-one the installed channel declares (@nb/adr/0039), an agent image builds a writable copy of the
+one the installed channel declares (ADR 0034), an agent image builds a writable copy of the
 workspace its distribution carries, a developer builds the checkout they are editing — and neither
 should ever silently get the other.
 """
@@ -36,7 +36,7 @@ def _args(**overrides) -> argparse.Namespace:
 def test_a_distribution_carrying_no_app_source_declares_the_checkout(monkeypatch, tmp_path):
     monkeypatch.setattr(host_app, "SHIPPED_APP", tmp_path / "absent")
     monkeypatch.delenv("RAGBITS_UI_APP", raising=False)
-    checkout = _workspace(tmp_path / "frontend")
+    checkout = _workspace(tmp_path / "channels" / "web")
     (checkout / "src").mkdir()
     monkeypatch.chdir(checkout / "src")
     assert host_app.host_app_dir() == checkout
@@ -48,7 +48,7 @@ def test_the_shipped_app_wins_over_a_surrounding_checkout_and_is_staged(monkeypa
     _workspace(tmp_path / "shipped")
     monkeypatch.setattr(host_app, "SHIPPED_APP", tmp_path / "shipped")
     monkeypatch.delenv("RAGBITS_UI_APP", raising=False)
-    _workspace(tmp_path / "frontend")
+    _workspace(tmp_path / "channels" / "web")
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(ui_build, "declared_host_apps", lambda: {"web": host_app.host_app_dir()})
     # `npm` is deliberately a command that cannot exist: node_modules is pre-created, so a resolver
@@ -63,7 +63,7 @@ def test_the_shipped_app_wins_over_a_surrounding_checkout_and_is_staged(monkeypa
 
 
 def test_an_installed_checkout_is_built_in_place(monkeypatch, tmp_path):
-    checkout = _workspace(tmp_path / "frontend", installed=True)
+    checkout = _workspace(tmp_path / "channels" / "web", installed=True)
     monkeypatch.setattr(ui_build, "declared_host_apps", lambda: {"web": checkout})
     assert ui_build.resolve_app_dir(_args()) == (checkout, None)
 

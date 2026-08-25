@@ -19,14 +19,13 @@ WHAT THIS CAN'T DO YET (framework gaps — the point of this example)
 - **A run is HTTP-triggered only.** This serves a *manual* "draft an issue now" turn. The intended
   design is a scheduled run ("every Monday 08:00") plus event triggers, with pipeline-grain
   idempotency so a crashed run doesn't double-cover a paper — none of which the framework can
-  express. See @nb/task/0051.
+  express.
 - **No persistent interest profile / coverage ledger.** The pipeline falls back to an ephemeral
-  in-memory profile, so each served turn starts from zero and cannot dedupe against last week. See
-  @nb/task/0050.
+  in-memory profile, so each served turn starts from zero and cannot dedupe against last week.
 - **No enforced budget.** Deep-read fan-out is capped by a fixed constant, not degraded against a
-  live per-run token/cost budget. See @nb/task/0053.
+  live per-run token/cost budget.
 - **No eval harness.** Nothing scores the drafted summaries against their sources or gates a model
-  swap. See @nb/task/0052. (The stubs print a banner each time they fall back — watch stderr.)
+  swap. (The stubs print a banner each time they fall back — watch stderr.)
 
 Run (workspace venv — no database service needed; storage is an embedded file created on first run):
 
@@ -63,7 +62,7 @@ async def newsletter(
 ) -> AsyncIterator[AgentStreamEvent | AgentRunResultEvent]:
     """One turn: research the reader's interests, then stream the writer drafting the issue.
 
-    The tenant would scope the (currently ephemeral) profile store once @nb/task/0050 lands; today it
+    The tenant would scope the (currently ephemeral) profile store if a typed cross-run store ever lands; today it
     only labels the run.
     """
     interests = [t.strip() for t in user_input.split(",") if t.strip()] or ["large language models"]

@@ -5,7 +5,7 @@ description = "Ragbits V2 development workspace"
 readme = "README.md"
 requires-python = ">=3.10"
 # The workspace root depends on every first-party package so a plain `uv sync` installs the
-# whole workspace (editable) into one shared venv — see `packages/ragbits`.
+# whole workspace (editable) into one shared venv — see `core/rb2`.
 dependencies = [
     "rb2",
     "rb2-db",
@@ -34,7 +34,13 @@ dependencies = [
 override-dependencies = ["griffelib ; sys_platform == 'never'"]
 
 [tool.uv.workspace]
-members = ["packages/*", "crates/rb2-db"]
+members = [
+    "core/*",
+    "extensions/*",
+    "identity/*",
+    "analytics/*",
+    "launcher/provider-kubernetes",
+]
 
 [tool.uv.sources]
 rb2 = { workspace = true }
@@ -80,7 +86,7 @@ ignore = []
 [tool.ruff.format]
 quote-style = "double"
 
-# ---- import-linter (@nb/adr/0040) ----
+# ---- import-linter (ADR 0037) ----
 # The core/serve boundary is a module split inside the one `rb2` wheel, so packaging cannot
 # enforce it; this does. Configured at the workspace root because the forbidden contract must
 # see every `rb2-*` distribution, not one wheel. `lint-imports` runs in `mise run check`.
@@ -116,7 +122,7 @@ layers = [
     # Deployment-wide settings every layer reads (env, tenancy defaults, this server's origin).
     # The deepest layer by construction: it imports nothing of ragbits's and everything may read it,
     # which is what lets `rb2.history` and `rb2.core` share one answer without a cycle
-    # (@nb/adr/0045).
+    # (ADR 0039).
     "rb2.config",
 ]
 ignore_imports = ["rb2.history.cli -> rb2.serve.schemas"]
@@ -149,7 +155,7 @@ ignore_imports = ["rb2.history.cli -> rb2.serve.schemas"]
 
 [[tool.importlinter.contracts]]
 # The identity seam's central claim, checked on the import graph rather than only in a
-# subprocess test (@nb/adr/0045): no layer of `ragbits` imports an *extension* distribution. Core
+# subprocess test (ADR 0039): no layer of `ragbits` imports an *extension* distribution. Core
 # already could not (the contract above); this extends it up through `serve` and `web`, which
 # imported `rb2.auth` for `get_principal`, `Principal` and the session store. They ask
 # `rb2.core.identity` / `rb2.serve.identity` now, and an installed extension answers.

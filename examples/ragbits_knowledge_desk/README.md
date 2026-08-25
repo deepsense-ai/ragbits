@@ -76,4 +76,4 @@ cd frontend && npm run dev:chat                    # chat UI on http://localhost
 - **`generate_conversation_summary`** — ragbits titles conversations itself, and two title sources
   would disagree.
 
-See [`../../packages/rb2-adapters-ragbits/README.md`](../../packages/rb2-adapters-ragbits/README.md).
+See [`../../extensions/rb2-adapters-ragbits/README.md`](../../extensions/rb2-adapters-ragbits/README.md).

@@ -102,7 +102,7 @@ async def test_claude_session_store_is_tenant_scoped(db_conn, tenant, tenant2):
     assert await RedbSessionStore(db_conn, tenant2).load(key) is None
 
 
-# --- per-user isolation internals (@nb/task/0034) --------------------------------------------------
+# --- per-user isolation internals --------------------------------------------------
 
 
 def test_owned_by_corner_cases():

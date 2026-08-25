@@ -3314,21 +3314,21 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "rb2", editable = "packages/rb2" },
-    { name = "rb2-adapters-claude", editable = "packages/rb2-adapters-claude" },
-    { name = "rb2-adapters-openai", editable = "packages/rb2-adapters-openai" },
-    { name = "rb2-adapters-pydantic", editable = "packages/rb2-adapters-pydantic" },
-    { name = "rb2-adapters-ragbits", editable = "packages/rb2-adapters-ragbits" },
-    { name = "rb2-analytics", editable = "packages/rb2-analytics" },
-    { name = "rb2-annotations", editable = "packages/rb2-annotations" },
-    { name = "rb2-auth", editable = "packages/rb2-auth" },
-    { name = "rb2-bugreports", editable = "packages/rb2-bugreports" },
-    { name = "rb2-connections", editable = "packages/rb2-connections" },
-    { name = "rb2-db", editable = "crates/rb2-db" },
-    { name = "rb2-feedback", editable = "packages/rb2-feedback" },
-    { name = "rb2-otel", editable = "packages/rb2-otel" },
-    { name = "rb2-provider-kubernetes", editable = "packages/rb2-provider-kubernetes" },
-    { name = "rb2-settings", editable = "packages/rb2-settings" },
+    { name = "rb2", editable = "core/rb2" },
+    { name = "rb2-adapters-claude", editable = "extensions/rb2-adapters-claude" },
+    { name = "rb2-adapters-openai", editable = "extensions/rb2-adapters-openai" },
+    { name = "rb2-adapters-pydantic", editable = "extensions/rb2-adapters-pydantic" },
+    { name = "rb2-adapters-ragbits", editable = "extensions/rb2-adapters-ragbits" },
+    { name = "rb2-analytics", editable = "analytics/rb2-analytics" },
+    { name = "rb2-annotations", editable = "analytics/rb2-annotations" },
+    { name = "rb2-auth", editable = "identity/rb2-auth" },
+    { name = "rb2-bugreports", editable = "extensions/rb2-bugreports" },
+    { name = "rb2-connections", editable = "extensions/rb2-connections" },
+    { name = "rb2-db", editable = "core/rb2-db" },
+    { name = "rb2-feedback", editable = "extensions/rb2-feedback" },
+    { name = "rb2-otel", editable = "extensions/rb2-otel" },
+    { name = "rb2-provider-kubernetes", editable = "launcher/provider-kubernetes" },
+    { name = "rb2-settings", editable = "extensions/rb2-settings" },
 ]
 
 [package.metadata.requires-dev]
@@ -3700,7 +3700,7 @@ wheels = [
 [[package]]
 name = "rb2"
 version = "0.1.0"
-source = { editable = "packages/rb2" }
+source = { editable = "core/rb2" }
 dependencies = [
     { name = "ag-ui-protocol" },
     { name = "cryptography" },
@@ -3718,14 +3718,14 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.115" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "python-dotenv", specifier = ">=1.0" },
-    { name = "rb2-db", editable = "crates/rb2-db" },
+    { name = "rb2-db", editable = "core/rb2-db" },
     { name = "uvicorn", specifier = ">=0.30" },
 ]
 
 [[package]]
 name = "rb2-adapters-claude"
 version = "0.1.0"
-source = { editable = "packages/rb2-adapters-claude" }
+source = { editable = "extensions/rb2-adapters-claude" }
 dependencies = [
     { name = "ag-ui-protocol" },
     { name = "claude-agent-sdk" },
@@ -3737,14 +3737,14 @@ dependencies = [
 requires-dist = [
     { name = "ag-ui-protocol", specifier = ">=0.1.19" },
     { name = "claude-agent-sdk", specifier = ">=0.2.110" },
-    { name = "rb2", editable = "packages/rb2" },
-    { name = "rb2-connections", editable = "packages/rb2-connections" },
+    { name = "rb2", editable = "core/rb2" },
+    { name = "rb2-connections", editable = "extensions/rb2-connections" },
 ]
 
 [[package]]
 name = "rb2-adapters-openai"
 version = "0.1.0"
-source = { editable = "packages/rb2-adapters-openai" }
+source = { editable = "extensions/rb2-adapters-openai" }
 dependencies = [
     { name = "ag-ui-protocol" },
     { name = "openai-agents" },
@@ -3756,14 +3756,14 @@ dependencies = [
 requires-dist = [
     { name = "ag-ui-protocol", specifier = ">=0.1.19" },
     { name = "openai-agents", specifier = ">=0.17.7" },
-    { name = "rb2", editable = "packages/rb2" },
-    { name = "rb2-connections", editable = "packages/rb2-connections" },
+    { name = "rb2", editable = "core/rb2" },
+    { name = "rb2-connections", editable = "extensions/rb2-connections" },
 ]
 
 [[package]]
 name = "rb2-adapters-pydantic"
 version = "0.1.0"
-source = { editable = "packages/rb2-adapters-pydantic" }
+source = { editable = "extensions/rb2-adapters-pydantic" }
 dependencies = [
     { name = "ag-ui-protocol" },
     { name = "pydantic-ai-slim", extra = ["ag-ui", "anthropic", "openai"] },
@@ -3775,14 +3775,14 @@ dependencies = [
 requires-dist = [
     { name = "ag-ui-protocol", specifier = ">=0.1.19" },
     { name = "pydantic-ai-slim", extras = ["anthropic", "openai", "ag-ui"], specifier = ">=2.1.0,<3" },
-    { name = "rb2", editable = "packages/rb2" },
-    { name = "rb2-connections", editable = "packages/rb2-connections" },
+    { name = "rb2", editable = "core/rb2" },
+    { name = "rb2-connections", editable = "extensions/rb2-connections" },
 ]
 
 [[package]]
 name = "rb2-adapters-ragbits"
 version = "0.1.0"
-source = { editable = "packages/rb2-adapters-ragbits" }
+source = { editable = "extensions/rb2-adapters-ragbits" }
 dependencies = [
     { name = "ag-ui-protocol" },
     { name = "ragbits-agents" },
@@ -3802,17 +3802,17 @@ requires-dist = [
     { name = "ag-ui-protocol", specifier = ">=0.1.19" },
     { name = "ragbits-agents", specifier = ">=1.4.0.dev0" },
     { name = "ragbits-chat", marker = "extra == 'chat'", specifier = ">=1.4.0.dev0" },
-    { name = "rb2", editable = "packages/rb2" },
-    { name = "rb2-connections", editable = "packages/rb2-connections" },
-    { name = "rb2-feedback", marker = "extra == 'chat'", editable = "packages/rb2-feedback" },
-    { name = "rb2-settings", marker = "extra == 'chat'", editable = "packages/rb2-settings" },
+    { name = "rb2", editable = "core/rb2" },
+    { name = "rb2-connections", editable = "extensions/rb2-connections" },
+    { name = "rb2-feedback", marker = "extra == 'chat'", editable = "extensions/rb2-feedback" },
+    { name = "rb2-settings", marker = "extra == 'chat'", editable = "extensions/rb2-settings" },
 ]
 provides-extras = ["chat"]
 
 [[package]]
 name = "rb2-analytics"
 version = "0.1.0"
-source = { editable = "packages/rb2-analytics" }
+source = { editable = "analytics/rb2-analytics" }
 dependencies = [
     { name = "fastapi" },
     { name = "rb2" },
@@ -3822,19 +3822,19 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "fastapi", specifier = ">=0.115" },
-    { name = "rb2", editable = "packages/rb2" },
-    { name = "rb2-db", editable = "crates/rb2-db" },
+    { name = "rb2", editable = "core/rb2" },
+    { name = "rb2-db", editable = "core/rb2-db" },
 ]
 
 [[package]]
 name = "rb2-annotations"
 version = "0.1.0"
-source = { editable = "packages/rb2-annotations" }
+source = { editable = "analytics/rb2-annotations" }
 
 [[package]]
 name = "rb2-auth"
 version = "0.1.0"
-source = { editable = "packages/rb2-auth" }
+source = { editable = "identity/rb2-auth" }
 dependencies = [
     { name = "fastapi" },
     { name = "httpx" },
@@ -3848,14 +3848,14 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.115" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "pydantic", specifier = ">=2" },
-    { name = "rb2", editable = "packages/rb2" },
-    { name = "rb2-db", editable = "crates/rb2-db" },
+    { name = "rb2", editable = "core/rb2" },
+    { name = "rb2-db", editable = "core/rb2-db" },
 ]
 
 [[package]]
 name = "rb2-bugreports"
 version = "0.1.0"
-source = { editable = "packages/rb2-bugreports" }
+source = { editable = "extensions/rb2-bugreports" }
 dependencies = [
     { name = "fastapi" },
     { name = "rb2" },
@@ -3865,14 +3865,14 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "fastapi", specifier = ">=0.115" },
-    { name = "rb2", editable = "packages/rb2" },
-    { name = "rb2-db", editable = "crates/rb2-db" },
+    { name = "rb2", editable = "core/rb2" },
+    { name = "rb2-db", editable = "core/rb2-db" },
 ]
 
 [[package]]
 name = "rb2-connections"
 version = "0.1.0"
-source = { editable = "packages/rb2-connections" }
+source = { editable = "extensions/rb2-connections" }
 dependencies = [
     { name = "cryptography" },
     { name = "fastapi" },
@@ -3886,14 +3886,14 @@ requires-dist = [
     { name = "cryptography", specifier = ">=42" },
     { name = "fastapi", specifier = ">=0.115" },
     { name = "httpx", specifier = ">=0.27" },
-    { name = "rb2", editable = "packages/rb2" },
-    { name = "rb2-db", editable = "crates/rb2-db" },
+    { name = "rb2", editable = "core/rb2" },
+    { name = "rb2-db", editable = "core/rb2-db" },
 ]
 
 [[package]]
 name = "rb2-db"
 version = "0.1.0"
-source = { editable = "crates/rb2-db" }
+source = { editable = "core/rb2-db" }
 dependencies = [
     { name = "msgpack" },
 ]
@@ -3904,7 +3904,7 @@ requires-dist = [{ name = "msgpack", specifier = ">=1" }]
 [[package]]
 name = "rb2-feedback"
 version = "0.1.0"
-source = { editable = "packages/rb2-feedback" }
+source = { editable = "extensions/rb2-feedback" }
 dependencies = [
     { name = "fastapi" },
     { name = "rb2" },
@@ -3914,14 +3914,14 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "fastapi", specifier = ">=0.115" },
-    { name = "rb2", editable = "packages/rb2" },
-    { name = "rb2-db", editable = "crates/rb2-db" },
+    { name = "rb2", editable = "core/rb2" },
+    { name = "rb2-db", editable = "core/rb2-db" },
 ]
 
 [[package]]
 name = "rb2-otel"
 version = "0.1.0"
-source = { editable = "packages/rb2-otel" }
+source = { editable = "extensions/rb2-otel" }
 dependencies = [
     { name = "opentelemetry-exporter-otlp-proto-http" },
     { name = "opentelemetry-sdk" },
@@ -3932,13 +3932,13 @@ dependencies = [
 requires-dist = [
     { name = "opentelemetry-exporter-otlp-proto-http", specifier = ">=1.27" },
     { name = "opentelemetry-sdk", specifier = ">=1.27" },
-    { name = "rb2", editable = "packages/rb2" },
+    { name = "rb2", editable = "core/rb2" },
 ]
 
 [[package]]
 name = "rb2-provider-kubernetes"
 version = "0.1.0"
-source = { editable = "packages/rb2-provider-kubernetes" }
+source = { editable = "launcher/provider-kubernetes" }
 dependencies = [
     { name = "fastapi" },
     { name = "jsonschema" },
@@ -3957,7 +3957,7 @@ requires-dist = [
 [[package]]
 name = "rb2-settings"
 version = "0.1.0"
-source = { editable = "packages/rb2-settings" }
+source = { editable = "extensions/rb2-settings" }
 dependencies = [
     { name = "fastapi" },
     { name = "rb2" },
@@ -3967,8 +3967,8 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "fastapi", specifier = ">=0.115" },
-    { name = "rb2", editable = "packages/rb2" },
-    { name = "rb2-db", editable = "crates/rb2-db" },
+    { name = "rb2", editable = "core/rb2" },
+    { name = "rb2-db", editable = "core/rb2-db" },
 ]
 
 [[package]]

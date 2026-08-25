@@ -1,6 +1,6 @@
 """The annotation contract's host seam: storage is injected, classify speaks sync and async.
 
-The portability proof for the ``rb2-annotations`` package (@nb/task/0028): everything in
+The portability proof for the ``rb2-annotations`` package: everything in
 ``rb2.annotations`` runs here against a plain in-memory store — no database, no serving layer.
 The one DB-backed test at the bottom pins this repo's own ``AnnotationStore`` implementation
 (``AguiStore.store_annotations``) to the same merge semantics.

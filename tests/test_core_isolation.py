@@ -24,7 +24,7 @@ BLOCKED_PREFIXES = (
     # ragbits v1: core is the v2 serving layer and must never reach back into v1
     "ragbits",
     # the auth capability: core resolves identity through rb2.serve.identity and the Extension
-    # seam, never by importing a sign-in provider (@nb/task/0059)
+    # seam, never by importing a sign-in provider (ADR 0039)
     "rb2.auth",
     # adapter distributions — core must resolve them only through entry points, on demand
     "rb2.adapters.pydantic",
@@ -109,7 +109,7 @@ def test_ragbits_adapter_boot_does_not_import_ragbits():
 
 
 #: Every feature distribution that plugs into core. None of them authenticates anyone, so none of
-#: them has any business importing the auth package (@nb/task/0059).
+#: them has any business importing the auth package (ADR 0039).
 EXTENSION_DISTRIBUTIONS = (
     "rb2.analytics",
     "rb2.bugreports",
@@ -208,7 +208,7 @@ def test_a_server_boots_with_no_identity_extension_installed():
 
 #: Top-level packages core is allowed to import at module scope, and why each is available.
 #:
-#: Every entry is either declared in ``packages/ragbits/pyproject.toml`` or guaranteed by something
+#: Every entry is either declared in ``core/rb2/pyproject.toml`` or guaranteed by something
 #: that is. Adding a module-scope import of anything else means core needs a dependency it does
 #: not declare — which works in this workspace (a sibling package supplies it) and fails for
 #: anyone who installs ``ragbits`` on its own.
@@ -262,7 +262,7 @@ def test_core_imports_nothing_it_does_not_declare():
     import pathlib
     import sys
 
-    root = pathlib.Path(__file__).resolve().parent.parent / "packages/ragbits/src/rb2"
+    root = pathlib.Path(__file__).resolve().parent.parent / "core/rb2/src/rb2"
     assert root.is_dir(), root
 
     undeclared: dict[str, set[str]] = {}
@@ -275,7 +275,7 @@ def test_core_imports_nothing_it_does_not_declare():
     assert not undeclared, (
         "core imports these at module scope without rb2 declaring them (or CORE_RUNTIME_IMPORTS "
         f"vouching for them): { {k: sorted(v) for k, v in undeclared.items()} }. Add the "
-        "dependency to packages/ragbits/pyproject.toml, make the import lazy, or record why it is "
+        "dependency to core/rb2/pyproject.toml, make the import lazy, or record why it is "
         "already guaranteed."
     )
 
@@ -292,7 +292,7 @@ def test_core_imports_nothing_it_does_not_declare():
     missing = sorted(vouched - declared)
     assert not missing, (
         f"CORE_RUNTIME_IMPORTS names {missing} as core dependencies, but "
-        "packages/ragbits/pyproject.toml does not declare them"
+        "core/rb2/pyproject.toml does not declare them"
     )
 
 

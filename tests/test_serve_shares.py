@@ -1,4 +1,4 @@
-"""Conversation sharing (@nb/task/0013, reshaped by @nb/adr/0022): the ``ConversationShareStore``
+"""Conversation sharing (ADR 0017): the ``ConversationShareStore``
 grant/link/pending logic and the ``/api/conversations/{id}/…`` + ``/api/share-links/{token}`` routes.
 
 Runs against the shared embedded database (``db_conn`` fixture). Three layers of test:
@@ -249,7 +249,7 @@ def test_list_shared_with_lists_personal_grants_not_org_links(db_conn, tenant):
     anyone in the tenant holding the URL, so listing it here would push every link-shared
     conversation at every member of the organization unasked — which is not what the share modal
     promises ("anyone in your organization *with the link*"), and under embed tokens the tenant is
-    whatever the host chose. The link still resolves for anyone who has it; see @nb/adr/0022."""
+    whatever the host chose. The link still resolves for anyone who has it; see ADR 0017."""
     store = ConversationShareStore(db_conn)
     _make_conv(db_conn, tenant, "granted", owner="alice")
     _make_conv(db_conn, tenant, "linked", owner="alice")
@@ -416,7 +416,7 @@ def test_reinviting_a_pending_address_updates_it_in_place(db_conn, tenant):
 
 
 def test_an_expired_pending_share_is_neither_claimable_nor_shown_as_waiting(db_conn, tenant):
-    """A pending share bounds its own wait (@nb/task/0055 review): the email-bound invite links it
+    """A pending share bounds its own wait: the email-bound invite links it
     replaced expired, and an address that never signs in would otherwise sit in the owner's panel as
     "waiting for first sign-in" forever."""
     store = ConversationShareStore(db_conn)
@@ -1008,7 +1008,7 @@ def test_a_write_grantees_turn_records_who_wrote_it(share_client, db_conn, tenan
 
 
 def test_a_write_grantees_spend_is_billed_to_them_not_the_owner(share_client, db_conn, tenant):
-    """The billing half of attribution (@nb/task/0055). Unlike the transcript author — which is
+    """The billing half of attribution. Unlike the transcript author — which is
     omitted for the owner, since absent means "the owner" there — every serve turn records its
     writer, so "cost by actor" is a plain grouping that survives the conversation being erased
     out from under it."""
@@ -1224,7 +1224,7 @@ def test_an_org_linked_conversation_does_not_appear_in_another_members_sidebar(s
     """An org-wide door is a standing affordance, not something addressed to anyone. Listing it
     would put the conversation in every tenant member's sidebar the moment any link is minted —
     including people who were never given the URL. Bob reaches it by following the link, not by
-    finding it (@nb/adr/0022)."""
+    finding it (ADR 0017)."""
     share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
     share_client.post(
         "/api/conversations/c1/share-links", json={"permission": "read"}, headers=_bearer("alice", tenant)

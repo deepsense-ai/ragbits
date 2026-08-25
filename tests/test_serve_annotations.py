@@ -51,13 +51,13 @@ class StubAdapter:
 def _client(db_conn, tenant, monkeypatch, annotators):
     monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
     # No auth configured for this stub-adapter suite: exercise the pipeline via the explicit dev
-    # escape hatch, same as the `client` fixture in test_serve_api.py (@nb/task/0034 made auth
+    # escape hatch, same as the `client` fixture in test_serve_api.py (the per-user isolation baseline made auth
     # mandatory on /agui, so without this every run here 401s before a turn ever persists).
     monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
     app = build_fastapi_app(
         adapters={"stub": StubAdapter()},
         db=db_conn,
-        # Annotation is a serve extension now (@nb/task/0057): the same dimensions ride in
+        # Annotation is a serve extension now: the same dimensions ride in
         # through the extension seam instead of a core parameter.
         extensions={"web": web_extension(), "annotations": annotations_extension(**annotators)}
         if annotators
@@ -334,7 +334,7 @@ def test_before_annotator_best_effort(db_conn, tenant, monkeypatch):
 async def test_before_labels_ride_the_turn_capability():
     """The extension's capability provider turns a turn's held ``before`` results into one
     content-free ``annotations.before`` block — labels only, never the payload — and
-    ``before_labels()`` is how agent code reads it off the ambient set (@nb/adr/0042). No DB."""
+    ``before_labels()`` is how agent code reads it off the ambient set (ADR 0038). No DB."""
     from ag_ui.core import RunAgentInput
     from rb2.annotations import AppliedAnnotation
     from rb2.annotations.serve import EXTENSION_ID, _AnnotationsCapability, before_labels

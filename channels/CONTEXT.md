@@ -1,0 +1,60 @@
+# Channels
+
+What a user talks to an agent *through*: the channel seam, the web channel that ships, and the
+things it composes — host app, web surfaces, widget, popup, starters. Home of `channels/web`;
+also speaks for `rb2.core.channel` and `rb2.web`. The fold and the timeline items the widget
+renders are Conversation's words.
+
+## Language
+
+**Channel**:
+The extension part a user talks to an agent through — a transport that admits a user, feeds the
+runtime one user message per turn and renders the resulting events however its medium can. One
+extension is at most one channel, named by the extension's id; it imports only the runtime and
+never vouches for a principal.
+_Avoid_: endpoint, transport (bare), adapter (how an agent runs), frontend
+
+**Channel parts**:
+What a channel may contribute — `mount` (routes on the HTTP app) and `start` (a long-lived task
+for the server's lifetime, cancelled on shutdown); either or both.
+_Avoid_: capability, hooks, lifecycle
+
+**Web channel**:
+The channel that ships: AG-UI over HTTP and SSE at `/agui`, plus the host app it serves.
+_Avoid_: the frontend, chat backend, HTTP channel
+
+**Headless**:
+The web channel with no built widget — AG-UI still served for a client that brings its own UI.
+Not a separate channel.
+_Avoid_: API-only mode, backend mode
+
+**Host app**:
+The SPA the enabled web channel declares and serves — built once at image build with every
+installed web surface compiled in. The stock chat app is one; a deployment may declare another.
+_Avoid_: host page (the page that embeds a widget), shell, frontend app
+
+**Host page**:
+A third-party web page that embeds the built widget or popup and may hand it an embed token.
+_Avoid_: host app, parent page, iframe
+
+**Web surface**:
+What an extension contributes to the web channel: a browser-side plugin that may *fold* chosen
+events into its own timeline items and may *render* — a custom event's element, an override of a
+built-in block, feature UI beside the conversation. Enabled per deployment by the server, or
+unconditionally by the host page.
+_Avoid_: plugin (`plugins.ts` is the file name), event plugin, frontend plugin, UI extension
+
+**Widget**:
+The embeddable chat UI, mounted *full* (page-owning) or *embedded* (box-filling); each mounted
+widget owns its own conversation, state, theme and scrolling.
+_Avoid_: chat component, ChatWidget (the code name), embed
+
+**Popup**:
+A messenger-style corner launcher that opens an embedded widget in a floating card whose
+conversation survives closing and reopening.
+_Avoid_: bubble, chat launcher, modal
+
+**Conversation starter**:
+A server-configured prompt chip offered before the first message — part of the UI configuration
+the server owns, beside welcome text, themes and enabled web surfaces.
+_Avoid_: suggestion, quick reply, prompt template

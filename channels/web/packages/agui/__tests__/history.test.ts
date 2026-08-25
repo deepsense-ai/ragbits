@@ -1,0 +1,296 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { HistoryApiError, HistoryClient } from '../src/history'
+
+function mockFetch(status: number, body?: unknown) {
+    const fn = vi.fn(async () => ({
+        ok: status >= 200 && status < 300,
+        status,
+        json: async () => body,
+    }))
+    vi.stubGlobal('fetch', fn)
+    return fn
+}
+
+afterEach(() => vi.unstubAllGlobals())
+
+describe('HistoryClient.delete', () => {
+    it('sends DELETE with credentials and the configured headers', async () => {
+        const fetchMock = mockFetch(204)
+        const client = new HistoryClient({
+            baseUrl: 'http://x/',
+            headers: { Authorization: 'Bearer t' },
+        })
+        await client.delete('conv/1')
+        expect(fetchMock).toHaveBeenCalledWith(
+            'http://x/api/conversations/conv%2F1',
+            {
+                method: 'DELETE',
+                credentials: 'include',
+                headers: { Authorization: 'Bearer t' },
+            }
+        )
+    })
+
+    it('treats 404 as already gone — a repeated delete is not an error', async () => {
+        mockFetch(404)
+        await expect(
+            new HistoryClient({ baseUrl: 'http://x' }).delete('c1')
+        ).resolves.toBeUndefined()
+    })
+
+    it('surfaces server failures', async () => {
+        mockFetch(500)
+        await expect(
+            new HistoryClient({ baseUrl: 'http://x' }).delete('c1')
+        ).rejects.toThrow('HTTP 500')
+    })
+})
+
+describe('HistoryClient.rename', () => {
+    it('sends PATCH with credentials, headers, and a JSON title body', async () => {
+        const fetchMock = mockFetch(200, { conversation_id: 'conv/1', title: 'New name' })
+        const client = new HistoryClient({
+            baseUrl: 'http://x/',
+            headers: { Authorization: 'Bearer t' },
+        })
+        await client.rename('conv/1', 'New name')
+        expect(fetchMock).toHaveBeenCalledWith(
+            'http://x/api/conversations/conv%2F1',
+            {
+                method: 'PATCH',
+                credentials: 'include',
+                headers: { Authorization: 'Bearer t', 'Content-Type': 'application/json' },
+                body: JSON.stringify({ title: 'New name' }),
+            }
+        )
+    })
+
+    it('resolves with the server-echoed title', async () => {
+        mockFetch(200, { conversation_id: 'c1', title: 'Trimmed name' })
+        await expect(
+            new HistoryClient({ baseUrl: 'http://x' }).rename('c1', '  Trimmed name  ')
+        ).resolves.toEqual({ title: 'Trimmed name' })
+    })
+
+    it('throws a HistoryApiError carrying the status on 404 — unlike delete, there is no already-gone equivalence for rename', async () => {
+        mockFetch(404)
+        const client = new HistoryClient({ baseUrl: 'http://x' })
+        await expect(client.rename('c1', 'name')).rejects.toBeInstanceOf(HistoryApiError)
+        await expect(client.rename('c1', 'name')).rejects.toMatchObject({ status: 404 })
+    })
+
+    it('surfaces the server-provided detail message instead of a bare status code', async () => {
+        mockFetch(400, { detail: 'title must be at most 80 characters' })
+        await expect(
+            new HistoryClient({ baseUrl: 'http://x' }).rename('c1', 'x'.repeat(81))
+        ).rejects.toThrow('title must be at most 80 characters')
+    })
+
+    it('falls back to a generic message when the server sends no detail', async () => {
+        mockFetch(500)
+        await expect(
+            new HistoryClient({ baseUrl: 'http://x' }).rename('c1', 'name')
+        ).rejects.toThrow('HTTP 500')
+    })
+
+    it('falls back to a generic message when the error body is not valid JSON', async () => {
+        const fn = vi.fn(async () => ({
+            ok: false,
+            status: 500,
+            json: async () => {
+                throw new SyntaxError('Unexpected end of JSON input')
+            },
+        }))
+        vi.stubGlobal('fetch', fn)
+        await expect(
+            new HistoryClient({ baseUrl: 'http://x' }).rename('c1', 'name')
+        ).rejects.toThrow('HTTP 500')
+    })
+})
+
+describe('HistoryClient.rate', () => {
+    it('sends the rating without category or comment when no detail is given, so an in-flight note survives', async () => {
+        const fetchMock = mockFetch(200)
+        await new HistoryClient({ baseUrl: 'http://x' }).rate('c1', 'm1', 'up')
+        const body = JSON.parse((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body as string)
+        expect(body).toEqual({ conversation_id: 'c1', message_id: 'm1', rating: 'up' })
+    })
+
+    it('does not retry a 404 — the persist race it used to paper over is gone (the row is written at turn start)', async () => {
+        // The server writes the conversation row at turn start now, so a 404 can no longer mean
+        // "the turn has not been persisted yet". It means the conversation is not the caller's,
+        // and a second identical request would only fail again 700ms later.
+        const fetchMock = mockFetch(404)
+        await expect(
+            new HistoryClient({ baseUrl: 'http://x' }).rate('c1', 'm1', 'up')
+        ).rejects.toThrow('POST /api/feedback failed: HTTP 404')
+        expect(fetchMock).toHaveBeenCalledTimes(1)
+    })
+})
+
+describe('HistoryClient sharing (ADR 0017)', () => {
+    it('list marks owned vs shared conversations and defaults owned when the server omits the flag', async () => {
+        mockFetch(200, {
+            conversations: [
+                { conversation_id: 'mine', owned: true, shared_by: null },
+                { conversation_id: 'theirs', owned: false, shared_by: 'alice' },
+                { conversation_id: 'legacy' }, // an older server without sharing
+            ],
+        })
+        const rows = await new HistoryClient({ baseUrl: 'http://x' }).list()
+        expect(rows.map((r) => [r.conversationId, r.owned, r.sharedBy])).toEqual([
+            ['mine', true, null],
+            ['theirs', false, 'alice'],
+            ['legacy', true, null],
+        ])
+    })
+
+    it('list carries permission and the unseen badge, defaulting each safely', async () => {
+        mockFetch(200, {
+            conversations: [
+                { conversation_id: 'mine', owned: true },
+                { conversation_id: 'reply', owned: false, permission: 'write', unseen: true },
+                { conversation_id: 'view', owned: false, permission: 'read', unseen: false },
+                // A server predating permissions: a shared row must not be assumed writable.
+                { conversation_id: 'legacy-shared', owned: false },
+            ],
+        })
+        const rows = await new HistoryClient({ baseUrl: 'http://x' }).list()
+        expect(rows.map((r) => [r.conversationId, r.permission, r.unseen])).toEqual([
+            ['mine', 'write', false],
+            ['reply', 'write', true],
+            ['view', 'read', false],
+            ['legacy-shared', 'read', false],
+        ])
+    })
+
+    it('load reports ownership and permission separately, so a write grantee can reply', async () => {
+        mockFetch(200, { turns: [], feedback: {}, owned: false, permission: 'write' })
+        const replay = await new HistoryClient({ baseUrl: 'http://x' }).load('c1')
+        expect(replay.owned).toBe(false)
+        expect(replay.permission).toBe('write')
+    })
+
+    it('load degrades an unrecognised permission to read rather than to write', async () => {
+        mockFetch(200, { turns: [], feedback: {}, owned: false, permission: 'admin' })
+        const replay = await new HistoryClient({ baseUrl: 'http://x' }).load('c1')
+        expect(replay.permission).toBe('read')
+    })
+
+    it('load carries the author of a turn written by someone other than the owner', async () => {
+        mockFetch(200, {
+            turns: [
+                {
+                    user: { message_id: 'u1', content: 'from bob', author_name: 'Bob Chen' },
+                    events: [],
+                },
+                { user: { message_id: 'u2', content: 'from the owner' }, events: [] },
+            ],
+            feedback: {},
+            owned: false,
+            permission: 'write',
+        })
+        const replay = await new HistoryClient({ baseUrl: 'http://x' }).load('c1')
+        expect(replay.entries).toEqual([
+            { type: 'USER_MESSAGE', id: 'u1', content: 'from bob', authorName: 'Bob Chen' },
+            { type: 'USER_MESSAGE', id: 'u2', content: 'from the owner' },
+        ])
+    })
+
+    it('invite returns a granted result for a known user', async () => {
+        mockFetch(200, { status: 'granted', grantee_user_id: 'bob', permission: 'write' })
+        await expect(
+            new HistoryClient({ baseUrl: 'http://x' }).invite('c1', 'bob@acme.com', 'write')
+        ).resolves.toEqual({ status: 'granted', granteeUserId: 'bob', permission: 'write' })
+    })
+
+    it('invite parks a pending share for an invitee with no account, handing back no token', async () => {
+        mockFetch(200, { status: 'pending', email: 'new@acme.com', permission: 'read' })
+        const result = await new HistoryClient({ baseUrl: 'http://x' }).invite(
+            'c1',
+            'new@acme.com'
+        )
+        expect(result).toEqual({
+            status: 'pending',
+            email: 'new@acme.com',
+            permission: 'read',
+            outsideOrg: false,
+        })
+        expect(result).not.toHaveProperty('token')
+    })
+
+    it('invite carries the warning that an address cannot join this org', async () => {
+        mockFetch(200, {
+            status: 'pending',
+            email: 'out@elsewhere.com',
+            permission: 'read',
+            outside_org: true,
+        })
+        const result = await new HistoryClient({ baseUrl: 'http://x' }).invite('c1', 'out@elsewhere.com')
+        expect(result).toMatchObject({ status: 'pending', outsideOrg: true })
+    })
+
+    it('invite surfaces the server reason for a cross-tenant address', async () => {
+        mockFetch(400, { detail: 'that user belongs to another organization' })
+        await expect(
+            new HistoryClient({ baseUrl: 'http://x' }).invite('c1', 'out@other.com')
+        ).rejects.toThrow('another organization')
+    })
+
+    it('resolveShareLink resolves with the conversation to open', async () => {
+        mockFetch(200, { conversation_id: 'c1' })
+        await expect(
+            new HistoryClient({ baseUrl: 'http://x' }).resolveShareLink('tok-1')
+        ).resolves.toEqual({ conversationId: 'c1' })
+    })
+
+    it('resolveShareLink surfaces a revoked link as a HistoryApiError carrying the status', async () => {
+        mockFetch(404, { detail: 'this link is no longer valid' })
+        const client = new HistoryClient({ baseUrl: 'http://x' })
+        // The status matters, not just the message: the widget keeps the token across a 401 (sign in
+        // first) and strips it on a 404, so a bare Error would collapse the two.
+        await expect(client.resolveShareLink('tok-1')).rejects.toBeInstanceOf(HistoryApiError)
+        await expect(client.resolveShareLink('tok-1')).rejects.toThrow('no longer valid')
+    })
+
+    it('createShareLink sends the permission and returns the token unchanged', async () => {
+        mockFetch(200, { token: 'tok-3', permission: 'write' })
+        await expect(
+            new HistoryClient({ baseUrl: 'http://x' }).createShareLink('c1', 'write')
+        ).resolves.toEqual({ token: 'tok-3', permission: 'write' })
+    })
+
+    it('listShares maps grantees, pending invites, and the org link', async () => {
+        mockFetch(200, {
+            shares: [
+                {
+                    grantee_user_id: 'bob',
+                    name: 'Bob',
+                    email: 'bob@acme.com',
+                    permission: 'write',
+                },
+            ],
+            pending: [{ email: 'new@acme.com', permission: 'read' }],
+            link: { token: 'tok-3', permission: 'read' },
+        })
+        const shares = await new HistoryClient({ baseUrl: 'http://x' }).listShares('c1')
+        expect(shares).toEqual({
+            shares: [
+                {
+                    granteeUserId: 'bob',
+                    name: 'Bob',
+                    email: 'bob@acme.com',
+                    permission: 'write',
+                },
+            ],
+            pending: [{ email: 'new@acme.com', permission: 'read' }],
+            link: { token: 'tok-3', permission: 'read' },
+        })
+    })
+
+    it('listShares reports no link when none is live', async () => {
+        mockFetch(200, { shares: [], pending: [], link: null })
+        const shares = await new HistoryClient({ baseUrl: 'http://x' }).listShares('c1')
+        expect(shares.link).toBeNull()
+    })
+})

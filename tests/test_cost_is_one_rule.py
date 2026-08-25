@@ -1,6 +1,6 @@
 """One cost rule, two readers: the CLI report and the analytics dashboard price a call identically.
 
-@nb/adr/0027 puts cost behind *one* implementation. Both readers do resolve the price through
+ADR 0022 puts cost behind *one* implementation. Both readers do resolve the price through
 :mod:`rb2.history.pricing`, but each used to read the raw ``llm_calls`` row itself — and the two
 readings disagreed on exactly the rows a seeder never produces: a missing or malformed
 ``created_at``, an explicit ``None`` token count. There the dashboard reported an unpriced call and

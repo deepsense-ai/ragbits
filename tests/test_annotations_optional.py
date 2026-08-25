@@ -1,6 +1,6 @@
 """``rb2-annotations`` is an optional dependency: the serve layer imports and runs without it.
 
-Since the pivot (@nb/task/0057) the annotation *wiring* lives in the distribution itself
+Since the pivot the annotation *wiring* lives in the distribution itself
 (``rb2.annotations.serve`` — a serve extension the app enables with ``app.use(annotations(...))``),
 so core carries no annotation code at all. The contract to pin is simply that ``import rb2`` and
 building an app work with the package absent — annotation is on only when its extension is used,

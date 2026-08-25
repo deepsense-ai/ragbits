@@ -54,7 +54,7 @@ load_dotenv()  # before constructing the Agents below, so a .env-only PYDANTIC_A
 MODEL = os.getenv("PYDANTIC_AI_MODEL", "openai:gpt-4o-mini")
 MAX_SEARCH_RESULTS = 5
 
-# Served, produced files ride out as downloadable artifacts (@nb/adr/0011). Standalone there is no
+# Served, produced files ride out as downloadable artifacts (ADR 0011). Standalone there is no
 # serving layer to carry them, so the fallback just shows what would be delivered.
 try:
     from rb2 import emit_artifact

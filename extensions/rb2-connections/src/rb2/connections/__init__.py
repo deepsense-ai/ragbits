@@ -1,0 +1,338 @@
+"""Optional per-user (or per-tenant) *connections* for the ragbits serving layer — a serve extension.
+
+A connection is a capability an app declares, gating a class of tools behind whatever credential
+the connection's resolver produces. Since the pivot the whole framework lives in
+this distribution: the ``CredentialResolver``/``Connectable`` protocols (``base.py``), the built-in
+OAuth2 and static-key resolvers, the grant store and its table schema, the ``/api/connections/*``
+routes, and the SDK-neutral tool builder (``tools.py``) every adapter shares.
+
+The app declares its catalog on the extension's config object; the extension is then the turn's
+**capability provider** (ADR 0038) — every turn, it resolves the current user's grants into
+:class:`rb2.core.tools.ToolSpec`\ s on ``TurnContext.capabilities``, and each adapter renders
+them into its SDK's native tools with no wiring in the app::
+
+    from rb2.connections import connections, OAuth2Resolver, GOOGLE
+
+    conns = connections()
+    conns.add("google-calendar", display_name="Google Calendar",
+              resolver=OAuth2Resolver(provider=GOOGLE, scopes=[...]))
+
+    @conns.tools("google-calendar")
+    class GoogleCalendarTools:
+        def __init__(self, access_token: str) -> None: ...
+        async def create_calendar_event(self, summary: str, date: str) -> str: ...
+
+    app.use(conns)                     # routes, schema, catalog, boot validation, the capability
+    tools = await build_tools()        # a function-path agent renders this turn's set (per adapter package)
+
+An app whose own client already knows how to call the provider (typically one ported from an earlier
+framework) skips ``tools`` and reads the credential directly instead::
+
+    conns.add("google-drive", display_name="Google Drive", resolver=..., credential_only=True)
+    token = await connection_credential(conns, "google-drive", rb2.current_context())
+
+``credential_only=True`` is what tells the boot check that connection *is* consumed; without it, a
+connection with no tools is reported at startup as a Connect button that unlocks nothing.
+
+Nothing is handed to an adapter by hand any more — neither ``connections=`` on a class adapter nor
+a catalog argument in an agent function. The two methods the tool builder ever calls —
+``connections()`` and ``connection_tool_classes()`` — live on this object, and the runtime is the
+only caller.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Callable
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from rb2.core.capability import Capability
+from rb2.core.extension import Extension
+from rb2.core.registration import user_context_from
+from rb2.web.surface import WebSurface
+
+if TYPE_CHECKING:
+    from rb2.core.adapter import TurnContext
+    from rb2.ext import TurnContext
+
+from .base import (
+    Connectable,
+    ConnectionCatalog,
+    ConnectionGrant,
+    ConnectionSpec,
+    CredentialResolver,
+    GrantRefused,
+    Validatable,
+)
+from .oauth2 import GOOGLE, NormalizedToken, OAuth2ProviderConfig, OAuth2Resolver
+from .static_key import StaticApiKeyResolver
+from .store import EXTENSION_ID, SCHEMA, ConnectionGrantStore
+from .tools import (
+    ConnectedTool,
+    ToolDescriptor,
+    ToolSpec,
+    UnsupportedAnnotation,
+    connection_credential,
+    describe_tools,
+    resolve_connected_tools,
+    validation_errors,
+)
+
+logger = logging.getLogger(__name__)
+
+
+#: How often the extension lifespan sweeps expired step-up CSRF state rows — an abandoned
+#: authorize flow leaves a row behind, and its TTL only marks it expired; this deletes it.
+_CLEANUP_INTERVAL_S = 3600
+
+
+async def sweep_expired_states(db: Database) -> None:
+    """One pass deleting expired step-up CSRF state rows — an abandoned authorize flow leaves a
+    row behind, and its TTL only makes it unreadable, never deletes it.
+
+    Connection *grants* are deliberately not swept: there, ``expires_at`` means "refresh this
+    before use", not "this row is garbage". Factored out of the lifespan loop so a test can run a
+    pass without waiting out its sleep."""
+    await ConnectionGrantStore(db).cleanup_expired()
+
+
+class _ConnectionsCapability:
+    """The catalog's agent-space part: this turn's unlocked connection tools (tools only, no context)."""
+
+    def __init__(self, catalog: ConnectionCatalog) -> None:
+        self._catalog = catalog
+
+    async def for_turn(self, ctx: TurnContext, db: Database) -> Capability:
+        resolved = await resolve_connected_tools(self._catalog, user_context_from(ctx))
+        return Capability(tools=[spec for connected in resolved for spec in connected.specs])
+
+
+@dataclass
+class ConnectionsExtension(Extension):
+    """The connections extension *and* the app's connection catalog, one object.
+
+    Being the catalog is what lets :attr:`capability` resolve the turn's tools from it — the tool
+    builder only ever calls :meth:`connections` and :meth:`connection_tool_classes` on it.
+    """
+
+    _specs: dict[str, ConnectionSpec] = field(default_factory=dict)
+    _tool_classes: dict[str, type] = field(default_factory=dict)
+    #: The app's embedded database, captured by the extension lifespan (``app.state.db``) — what
+    #: :func:`resolve_connected_tools` reads through :meth:`database` on the turn path, where no
+    #: request object is in scope.
+    _db: Any = None
+
+    # --- the app-author surface (was RagbitsApp.add_connection / connection_tools) -------------
+
+    def add(
+        self,
+        connection_id: str,
+        *,
+        display_name: str,
+        resolver: CredentialResolver,
+        description: str | None = None,
+        credential_only: bool = False,
+    ) -> ConnectionsExtension:
+        """Declare an optional capability a signed-in user (or their tenant) can opt into later
+        from the widget.
+
+        ``resolver`` is what actually knows how to get a credential for this connection — an
+        :class:`OAuth2Resolver` for an interactive, incremental-authorization capability (e.g.
+        Google Calendar: extra scopes on the same identity, never a second login), a
+        :class:`StaticApiKeyResolver` for a project-level secret with no per-user consent at all,
+        or any other class implementing :class:`CredentialResolver`. Until a resolver reports a
+        usable credential, the capability is simply absent.
+
+        ``connection_id`` is a stable key (e.g. ``"google-calendar"``) used in URLs and grant
+        rows. Attach the tools a connection unlocks with :meth:`tools`.
+
+        Pass ``credential_only=True`` when the app reads the credential itself with
+        :func:`connection_credential` instead of registering tools — otherwise :meth:`_configure`
+        warns at boot that connecting this does nothing, which is the whole point of that check.
+        """
+        if connection_id in self._specs:
+            raise ValueError(f"connection {connection_id!r} is already declared")
+        self._specs[connection_id] = ConnectionSpec(
+            id=connection_id,
+            display_name=display_name,
+            description=description,
+            resolver=resolver,
+            credential_only=credential_only,
+        )
+        return self
+
+    def tools(self, connection_id: str) -> Callable[[type], type]:
+        """Register a class of tools gated behind a declared connection.
+
+        The decorated class's ``__init__`` must accept exactly one positional argument — the
+        credential its resolver produced; every public ``async def`` method becomes an agent tool
+        once the current identity has a usable credential. The framework does the grant lookup,
+        refresh, and tool assembly — SDK-agnostically, in ``tools.py``, so the same class runs on
+        every served SDK. Validated at boot (``configure``), not at the first turn.
+        """
+
+        def register(cls: type) -> type:
+            if connection_id in self._tool_classes:
+                raise ValueError(f"connection tools already registered for {connection_id!r}")
+            self._tool_classes[connection_id] = cls
+            return cls
+
+        return register
+
+    # --- what the tool builder reads (the whole capability protocol) -------------------------
+
+    def connections(self) -> dict[str, ConnectionSpec]:
+        return dict(self._specs)
+
+    def connection_tool_classes(self) -> dict[str, type]:
+        return dict(self._tool_classes)
+
+    def database(self) -> Database:
+        """The app's :class:`rb2.db.Database`, available once the app lifespan has started —
+        how the tool builder reaches the grant store from a turn (no request in scope there)."""
+        if self._db is None:
+            raise RuntimeError(
+                "the connections catalog has no database yet — it is captured from app.state.db "
+                "when the app lifespan starts; app.use(connections()) it into a running app"
+            )
+        return self._db
+
+    # --- extension wiring --------------------------------------------------------------------
+
+    def _configure(self, app: Any) -> None:
+        """Boot-time validation (was ``RagbitsApp.fastapi()``): a broken tool class or resolver
+        fails the server start, naming every problem at once, instead of surfacing mid-turn."""
+        unknown = set(self._tool_classes) - set(self._specs)
+        if unknown:
+            raise ValueError(
+                f"connection tools registered for undeclared connection(s): {sorted(unknown)} — call add(...) first"
+            )
+        if problems := validation_errors(self._tool_classes):
+            raise ValueError("invalid connection tools:\n  - " + "\n  - ".join(problems))
+        for connection_id, spec in self._specs.items():
+            if isinstance(spec.resolver, Validatable):
+                try:
+                    spec.resolver.validate()
+                except Exception as exc:
+                    raise ValueError(f"connection {connection_id!r} failed validation: {exc}") from exc
+            self._warn_if_nothing_consumes(spec)
+
+    def _warn_if_nothing_consumes(self, spec: ConnectionSpec) -> None:
+        """Name a connection whose Connect button cannot do anything.
+
+        Declaring a connection and never registering tools for it is legal — an app may read the
+        credential itself with :func:`connection_credential` — but the two cases are
+        indistinguishable from here, and the second is a silent no-op of the worst kind: the user
+        completes a real consent screen, the panel says "connected", and the agent gains nothing.
+        Every visible signal reports success, which is why ``credential_only`` has to be *said*
+        rather than inferred.
+
+        A warning, not an error, and once at boot (mirroring ``tools._warn_about_skipped``): an app
+        mid-development may legitimately declare a connection before wiring its tools.
+        """
+        if spec.credential_only or spec.id in self._tool_classes:
+            return
+        logger.warning(
+            "connection %r is declared but nothing consumes it: no tool class is registered and it is "
+            "not marked credential_only. Connecting it will complete an OAuth flow and unlock nothing. "
+            "Register tools with conns.tools(%r)(YourTools), or pass credential_only=True if the app "
+            "reads the credential itself via connection_credential().",
+            spec.id,
+            spec.id,
+        )
+
+    def _config(self) -> dict:
+        """The catalog (id/name/description, no per-user status) as this extension's public
+        feature payload — what the web channel mirrors to ``/api/config``'s ``connections``
+        key and any other channel reads in-process (ADR 0020)."""
+        return {
+            "available": [
+                {"id": spec.id, "display_name": spec.display_name, "description": spec.description}
+                for spec in self._specs.values()
+            ]
+        }
+
+    @asynccontextmanager
+    async def _lifespan(self, app: Any):
+        # The catalog the routes and /api/config read; the database handle the turn-path tool
+        # builder reads back off this object; the sweep keeps abandoned authorize flows from
+        # accumulating expired CSRF state rows.
+        app.state.connections = dict(self._specs)
+        self._db = app.state.db
+
+        async def sweep() -> None:
+            # The first sweep runs immediately, not an interval in: a server that restarts more
+            # often than the interval would otherwise never sweep at all.
+            while True:
+                try:
+                    await sweep_expired_states(app.state.db)
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    logger.exception("connection-state cleanup failed")
+                await asyncio.sleep(_CLEANUP_INTERVAL_S)
+
+        task = asyncio.create_task(sweep())
+        try:
+            yield
+        finally:
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+
+
+def connections() -> ConnectionsExtension:
+    """The connections extension with an empty catalog — declare on it, then ``app.use(...)`` it."""
+    ext = ConnectionsExtension(
+        id=EXTENSION_ID,
+        schema=SCHEMA,
+        surfaces={"web": WebSurface(ui_dir=Path(__file__).parent / "ui")},
+    )
+    from .router import router
+
+    ext.routers = [router]
+    ext.capability = _ConnectionsCapability(ext)
+    ext.config = ext._config
+    ext.configure = ext._configure
+    ext.lifespan = ext._lifespan
+    return ext
+
+
+def extension() -> Extension:
+    """The zero-config entry point: installed with no declared connections, the routes exist and
+    answer with an empty catalog, and ``app.use(connections())`` overrides this by id."""
+    return connections()
+
+
+__all__ = [
+    "GOOGLE",
+    "Connectable",
+    "ConnectedTool",
+    "ConnectionCatalog",
+    "ConnectionGrant",
+    "ConnectionGrantStore",
+    "ConnectionSpec",
+    "ConnectionsExtension",
+    "CredentialResolver",
+    "GrantRefused",
+    "NormalizedToken",
+    "OAuth2ProviderConfig",
+    "OAuth2Resolver",
+    "StaticApiKeyResolver",
+    "ToolDescriptor",
+    "ToolSpec",
+    "UnsupportedAnnotation",
+    "Validatable",
+    "connection_credential",
+    "connections",
+    "describe_tools",
+    "extension",
+    "resolve_connected_tools",
+    "validation_errors",
+]

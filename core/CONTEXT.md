@@ -1,0 +1,219 @@
+# Conversation
+
+The turn record and everything derived from it: how a served conversation is run, recorded,
+remembered, replayed and deleted. Home of `core/rb2` and `core/rb2-db`; also speaks for the
+fold in `channels/web/packages/agui*` and the adapters under `extensions/rb2-adapters-*`.
+
+## Language
+
+### The conversation
+
+**Conversation**:
+The whole exchange between one user and one agent, identified within a tenant and pinned for
+life to the agent that started it.
+_Avoid_: thread (on the wire it is `thread_id`), chat, session
+
+**Turn**:
+One user message and everything the agent does in response — its events, usage, model calls,
+memory and extension state — recorded as one unit or not at all.
+_Avoid_: exchange, request, step
+
+**Turn status**:
+The one persisted outcome of a turn that reached the record: `active`, `error`, `cancelled` or
+`deleted`.
+_Avoid_: state, result
+
+**Run**:
+One agent execution on the wire, opened and closed by lifecycle events. A turn is normally one
+run; a resume run is a recorded turn that carries no new user input.
+_Avoid_: invocation, call, request
+
+**Delivered prefix**:
+The events the client had received when a turn was cancelled; what a cancelled turn records.
+_Avoid_: buffer, partial response
+
+**Interrupt**:
+A run finishing early because the agent needs the user — a confirmation or an escalation —
+answered by a resume on the next run.
+_Avoid_: pause, human-in-the-loop stop
+
+**Resume**:
+The client's answer to the interrupts of the run that just ended, carried on the next run's
+input; the user decided something, they did not type something.
+_Avoid_: continue, retry
+
+**Confirmation**:
+The user's approval gate on a tool call, pending until confirmed or declined.
+_Avoid_: approval, consent
+
+**Escalation**:
+The hand-off of a conversation out of the agent to a human; the agent's part of the exchange
+ends there.
+_Avoid_: handover, transfer
+
+### The wire
+
+**Wire event**:
+An AG-UI protocol event streamed from server to client during a run and stored verbatim in the
+event log.
+_Avoid_: message, frame, packet
+
+**Custom event**:
+A `ragbits.*` CUSTOM wire event, reserved only where AG-UI has no native shape. The reserved
+names are `reference`, `usage`, `followup_messages`, `conversation_summary`, `image`,
+`artifact` and `annotations`; the namespace stays `ragbits` on the wire whatever the product
+is called.
+_Avoid_: app event, signal
+
+**Local entry**:
+A log entry the client appends itself rather than receives: the user's message, a confirmation
+response, a cancellation.
+_Avoid_: client event, synthetic event
+
+**Event log**:
+The ordered record of a conversation's entries — what the user saw — and the only source its
+state is folded from.
+_Avoid_: transcript, history (bare), message list
+
+**Fold**:
+The pure, deterministic reduction of an event log into conversation state, the same during
+live streaming and replay. Nothing outside the fold invents state.
+_Avoid_: mapper, translation layer (`reducer` is the file name, not the term)
+
+**Timeline item**:
+One visible block of the rendered conversation produced by the fold — a message, a tool call, a
+plan, a card. Many events collapse into one item; none is stored.
+_Avoid_: message (for a block), component
+
+**Subagent card**:
+The timeline item that makes a multi-agent fan-out visible, one row per subagent, folded from
+the activity events an agent emits about its own sub-runs.
+_Avoid_: agent tree, task list
+
+**Scenario**:
+A pre-recorded event log replayable through the fold without a server; the executable examples
+of the protocol.
+_Avoid_: fixture, recording
+
+### The two histories
+
+**Agent memory**:
+The SDK-native, opaque record the agent reasons over, kept per conversation, never derived
+from the event log and never shown to the user.
+_Avoid_: context, state, transcript, history (bare)
+
+**Memory journal**:
+The storage model for agent memory: an append-only sequence of entries and checkpoints per
+conversation, one seq per turn, whatever SDK produced it.
+_Avoid_: memory blob, snapshot store, journal-shaped SDK (the shape is the SDK's, the journal is
+ours)
+
+**Memory snapshot**:
+The shape in which an SDK hands memory over whole after every turn; stored as a delta against
+the state that was loaded.
+_Avoid_: snapshot (for a checkpoint), dump
+
+**Entry**:
+A native per-turn memory delta appended after the newest checkpoint.
+_Avoid_: row, delta (bare), event (an event-log entry is a different thing)
+
+**Checkpoint**:
+A full rewrite of a conversation's memory at a seq, written by an adapter after compaction or by
+the runtime after a head race; reads restart from the newest one and earlier rows are kept.
+_Avoid_: snapshot, save point
+
+**Compaction**:
+An adapter shrinking the SDK's context after a context-limit error, then writing a checkpoint;
+it never touches the event log.
+_Avoid_: summarisation, aggregate compaction (a different concern, Serving & Ops avoids the word)
+
+**Session mirror**:
+The durable mirror of an SDK-native transcript that an adapter opts into beside the journal; the
+core sees an opaque append/load contract, not the SDK.
+_Avoid_: session store (the auth one is Identity's), Claude sessions (the table name)
+
+**Memory policy**:
+An adapter's declaration of who persists its agent memory — journalled by the core (the default)
+or self-managed by the SDK through the session mirror; read before the run, never per turn.
+_Avoid_: needs_session_store, capability flag
+
+**Memory outcome**:
+What one turn did with its agent memory, as one discriminated value: an app-cut or adapter-cut
+delta, a rewrite, self-managed, or no memory with its reason.
+_Avoid_: new_memory, checkpoint field, memory output fields
+
+**Unharvested turn**:
+A turn whose agent function never yielded the result handle its memory and usage live on; the
+reply was delivered, nothing was recorded, and the turn is stamped rather than counted as a free
+success.
+_Avoid_: failed turn, free turn, lost turn (bare)
+
+### Adapters and agents
+
+**Adapter**:
+The seam that makes one agent SDK servable: a run request plus stored memory in, wire events
+plus new memory and usage out. It may end a run with a terminal `RUN_ERROR`, hands over produced
+artifacts before `RUN_FINISHED`, and reports usage per model.
+_Avoid_: framework, integration, driver, connector
+
+**SDK**:
+The agent framework family an adapter serves — Claude Agent SDK, OpenAI Agents, Pydantic AI,
+ragbits v1; the shape of memory belongs to it.
+_Avoid_: provider, framework (the code field `framework` names the adapter)
+
+**Agent**:
+The registration name an adapter answers to — what `init_agent` registers, what a conversation
+is pinned to, the roster unit. The launcher's *agent* is a different word (Serving & Ops).
+_Avoid_: `sdk` (the column name), project, model, bot
+
+**Model provider**:
+The LLM vendor behind an SDK for one call; it may change mid-conversation without changing the
+agent.
+_Avoid_: provider (bare), backend
+
+**Usage**:
+The tokens and model calls a turn reports per model, emitted by the adapter as `ragbits.usage`
+and accumulated across a turn's runs.
+_Avoid_: cost (Analytics' spend), metrics
+
+**Turn epilogue**:
+The post-commit phase of a turn — epilogue producers and after-commit hooks — appended to the
+live stream and never persisted.
+_Avoid_: follow-up, post-processing
+
+**Epilogue budget**:
+The one wall-clock allowance the post-commit phase, producers and hooks together, runs under.
+_Avoid_: timeout
+
+### Files
+
+**Blob**:
+Bytes kept outside the event log under a content-addressed, per-tenant reference; access follows
+links the server wrote, never transcript text.
+_Avoid_: file (bare), attachment (a kind of blob), upload
+
+**Attachment**:
+A file the user uploads *to* the agent, riding native AG-UI multimodal content; the log keeps
+only the blob reference.
+_Avoid_: upload, input file
+
+**Artifact**:
+A file the agent produces *for* the user, riding the `ragbits.artifact` custom event and stored
+as a blob.
+_Avoid_: output file, `ragbits.artifact` (the wire name is `ragbits.artifact`)
+
+### Lifecycle
+
+**Retention**:
+Ageing conversation content out by an opt-in time-to-live from last activity; replay and memory
+age independently, and usage, billing and the conversation row survive.
+_Avoid_: expiry, purge, cleanup
+
+**Erasure**:
+The deliberate deletion of one conversation or one tenant scope — both histories, blobs,
+extension state and shares — leaving a gravestone behind.
+_Avoid_: delete (soft), purge, wipe
+
+**Gravestone**:
+The `deleted` status left on an erased conversation so a late persist is refused.
+_Avoid_: tombstone (the aggregate's counterpart, Serving & Ops), marker row

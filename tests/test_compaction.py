@@ -1,4 +1,4 @@
-"""Pure tests for the context-window autocompact path (@nb/adr/0015, issue #34) — no DB, no
+"""Pure tests for the context-window autocompact path (ADR 0015, issue #34) — no DB, no
 network. The provider's rejection is simulated (openai ``BadRequestError`` / Pydantic AI
 ``ModelHTTPError``), the summarizer is a ``FunctionModel``, and the OpenAI compaction endpoint is
 a fake client."""

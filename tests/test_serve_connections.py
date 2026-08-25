@@ -43,7 +43,7 @@ from rb2.connections.tools import _credential_for, describe_tools, resolve_conne
 
 
 async def _under_capability(catalog, user_context, render):
-    """The old ``(catalog, user_context)`` edge shape on top of @nb/adr/0042: resolve the turn's
+    """The old ``(catalog, user_context)`` edge shape on top of ADR 0038: resolve the turn's
     connections, install them as the turn's capability set the way the runtime does, and render
     them with the adapter package's catalog-free ``build_tools()``."""
     resolved = await resolve_connected_tools(catalog, user_context)
@@ -59,7 +59,7 @@ _EMBED_SECRET = "test-connections-secret"
 
 def _catalog_extension(catalog):
     """The connections extension carrying an already-built spec dict — how a test app declares
-    its connections since the extraction (@nb/task/0058)."""
+    its connections since the extraction."""
     ext = connections_catalog()
     for spec in catalog.values():
         ext.add(spec.id, display_name=spec.display_name, resolver=spec.resolver, description=spec.description)
@@ -576,7 +576,7 @@ async def test_fake_resolver_full_roundtrip_through_store(db_conn, conn_user):
 def _with_identity(extensions: dict) -> dict:
     """Add the auth extension to a pinned extension set.
 
-    Identity is contributed by an extension now (@nb/task/0059), so an app built with an explicit
+    Identity is contributed by an extension now (ADR 0039), so an app built with an explicit
     ``extensions=`` set — as these tests do, to pin one connection catalog — has no way to
     recognize a caller unless one is installed. Without it every route below would 401 on the
     embed bearer token the fixture mints, which is correct behaviour and not what is under test.

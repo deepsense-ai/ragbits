@@ -1,17 +1,17 @@
 """The persistent interest profile + coverage ledger — the pipeline's cross-run memory.
 
-FRAMEWORK GAP (@nb/task/0050): this is the one piece of state that is emphatically *not* a chat
+FRAMEWORK GAP — a typed cross-run store: this is the one piece of state that is emphatically *not* a chat
 transcript. It is a typed record the pipeline reads at the start of every weekly run and writes back
 at the end — the reader's evolving interests, accumulated feedback, house style, and the ledger of
 everything already covered so a paper is never sent twice. That is a cross-conversation,
 tenant-scoped, schema-validated, migratable store.
 
 The framework has no such thing. Agent memory (``TurnContext.memory``,
-``packages/ragbits/src/rb2/core/adapter.py``) is an opaque per-conversation blob — the
+``core/rb2/src/rb2/core/adapter.py``) is an opaque per-conversation blob — the
 opposite contract. The only structured slot beside a conversation is an untyped ``metadata JSONB``
 column. So the store methods below raise ``FrameworkGap``; ``agent.py`` catches it and falls back to
 an ephemeral in-memory profile for the duration of one run (which, by definition, forgets everything
-the moment the process exits — exactly the behavior @nb/task/0050 exists to fix).
+the moment the process exits — exactly what a typed cross-run store would fix).
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from __future__ import annotations
 from _gaps import FrameworkGap
 from pydantic import BaseModel, Field
 
-_TASK = "@nb/task/0050"
+_NEEDS = "a typed cross-run agent profile store"
 
 
 class InterestProfile(BaseModel):
@@ -35,13 +35,13 @@ class InterestProfile(BaseModel):
 
 
 class ProfileStore:
-    """Intended interface of the typed cross-run store. Every method is a @nb/task/0050 gap today."""
+    """Intended interface of the typed cross-run store. Every method is a framework gap today."""
 
     def load(self, tenant: str, key: str = "default") -> InterestProfile:
         """Load the profile for a tenant, or create a default one. (Read side of the store.)"""
         raise FrameworkGap(
             "typed cross-run profile store (read)",
-            _TASK,
+            _NEEDS,
             "No tenant-scoped, schema-validated record store exists beside conversations.",
         )
 
@@ -49,7 +49,7 @@ class ProfileStore:
         """Persist the profile back under schema validation. (Write side of the store.)"""
         raise FrameworkGap(
             "typed cross-run profile store (write)",
-            _TASK,
+            _NEEDS,
             "Writes would need schema validation + a migrations story the framework lacks.",
         )
 
@@ -57,7 +57,7 @@ class ProfileStore:
         """Append shipped item ids to the coverage ledger so future runs dedupe against them."""
         raise FrameworkGap(
             "durable coverage ledger",
-            _TASK,
+            _NEEDS,
             "Cross-run dedupe needs a persisted ledger; nowhere to put it today.",
         )
 

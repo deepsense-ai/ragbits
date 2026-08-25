@@ -22,5 +22,5 @@ Endpoints:
 ## Scenarios
 
 Selected from `forwardedProps.scenario`, or inferred from a keyword in the last user message
-(`image`, `think`, `plan`, `confirm`, `escalate`, `demo`); the default is `text`. See
-[`docs/ag-ui.md`](../docs/ag-ui.md) for the full table of events each scenario exercises.
+(`image`, `think`, `plan`, `confirm`, `escalate`, `demo`); the default is `text`. See the
+[example README](../README.md) for the full table of events each scenario exercises.

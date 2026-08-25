@@ -1,4 +1,4 @@
-"""The HTTP reader half of ``rb2.history.local_first`` (@nb/adr/0032): ``AggregateReader``
+"""The HTTP reader half of ``rb2.history.local_first`` (ADR 0027): ``AggregateReader``
 against a mocked ``/ragbits/aggregate/*`` launcher, the ``tolerant`` swallow-and-fall-back
 contract, and the ``install``/``reader_for``/``supplemented_*`` seam the stores read through.
 

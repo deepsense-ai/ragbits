@@ -1,0 +1,120 @@
+# Identity
+
+Who a request is for and what it may reach: principals and identity providers, the tenant and
+owner boundaries, shares, embed tokens — and the launcher side, where an administrator is a
+subject the edge asserts. One context for both halves so the identity seam has a single home.
+Home of `identity/rb2-auth`; also speaks for `rb2.core.identity`, `rb2.core.principal`,
+`rb2.serve.identity`, `rb2.serve.shares` and the launcher's `admin_auth`, `identity` and
+`revocation` modules.
+
+## Language
+
+### Who is asking
+
+**Principal**:
+Who one request is *for*, resolved fresh on every request: a user id, the tenant it reads and
+writes under, an email and whether it was verified, and its groups.
+_Avoid_: user (bare), caller, identity (bare), `tenant_key` / `tenant_id` (code names)
+
+**Identity provider**:
+One mechanism for recognising a caller — an embed bearer token or a session cookie — tried in an
+order the contributing extension states as a security property.
+_Avoid_: provider (bare), auth backend, IdP (that is the upstream sign-in service)
+
+**Identity outcome**:
+What an identity provider answers, one of three: **Resolved** (mine, and it checks out),
+**Absent** (no credential of my kind — try the next), **Rejected** (mine, and it failed — stop).
+_Avoid_: `Principal | None`, auth result
+
+**Anonymous principal**:
+The synthetic caller a deployment with authentication switched off hands out — one dev user,
+one shared tenant — marked `anonymous` so ownership checks relax and sharing refuses it.
+_Avoid_: dev principal, no-auth escape hatch, `RAGBITS_AUTH_DISABLED`, guest
+
+**User directory**:
+The durable who's-who the server reads to *name* people — which user owns an address, what a
+user id is called — never to admit a caller.
+_Avoid_: user store, accounts, auth database
+
+**Embed token**:
+A host-minted HMAC bearer, short-lived, carrying a user id and tenant and no email, by which a
+host application vouches for its own users to an embedded widget.
+_Avoid_: widget token, API key, session
+
+**Disabled user**:
+An agent's end user whose `disabled` bit an administrator set; refused on every request, on
+every identity provider. Not a revocation.
+_Avoid_: revoked user, banned, locked out
+
+### The boundary
+
+**Tenant**:
+The outer isolation boundary for everything stored — conversations, events, memory, blobs,
+extension state: a verified Workspace domain, a personal account, or whatever a host application
+says. Stamped once at sign-in and never re-derived; `auth/*` is the one namespace outside it.
+_Avoid_: organisation, workspace, account, `tenant_key` / `tenant_id` (code names)
+
+**Owner**:
+The user within a tenant a conversation belongs to, stamped once from the authorised principal on
+the first turn and never reassigned; only the owner administers — renames, deletes, grants.
+_Avoid_: creator, author (a turn's author may be a grantee), admin
+
+**Role**:
+An agent-local label an administrator assigns to a user; agent vocabulary that nothing in ragbits
+compares. Analytics' *role* (a fact row's `main` / `additional` / `seen_only`) is a different
+word.
+_Avoid_: permission, platform role, admin role
+
+**Group**:
+What the principal carries to the agent as `UserContext.groups`: the identity provider's groups
+merged with the user's roles.
+_Avoid_: team, audience
+
+### Sharing
+
+**Share**:
+A within-tenant grant that widens who can reach one conversation without changing who owns it;
+it carries a permission and is swept by erasure.
+_Avoid_: invite (the act), link (one kind of share), collaboration
+
+**Permission**:
+What a share allows — `read` (view and download) or `write` (also continue the conversation).
+Write means converse, never administer.
+_Avoid_: role, access level, ownership
+
+**Grantee**:
+A user a conversation has been shared with, named by user id and resolved by email at invite
+time.
+_Avoid_: collaborator, member, recipient
+
+**Org link**:
+A conversation's one live, opaque link for everyone in the owner's tenant, carrying its own
+permission; the link *is* the grant, so revoking it withdraws everyone at once.
+_Avoid_: public link, share URL, invite link
+
+**Pending share**:
+A share addressed to an email with no account yet; claimed on the first verified sign-in with
+that address, never consulted when deciding access, and expiring unclaimed.
+_Avoid_: invitation, pending invite
+
+### The launcher side
+
+**Administrator**:
+The launcher-wide principal the deployment's edge asserts: registers and deletes agents,
+administers the launcher, and reads every agent's cross-tenant analytics and user directory.
+_Avoid_: operator (a person, not a principal), superuser, root
+
+**Local administrator**:
+An administrator by virtue of a direct loopback connection — a fact about the peer address, never
+a credential; the string `local-admin` grants nothing.
+_Avoid_: `local-admin` (as a credential), localhost user
+
+**Subject**:
+The edge-asserted identity string of an administrator — the launcher's only key for a person,
+used by the revocation denylist and personal analytics layouts; not promised stable or unique.
+_Avoid_: username, user id, account
+
+**Revocation**:
+Denying an administrator subject on one launcher immediately, without waiting for the sign-in
+service — break-glass, loopback-only, undone with `ragbits revoke --undo`. Not a disabled user.
+_Avoid_: ban, disable, lockout, logout

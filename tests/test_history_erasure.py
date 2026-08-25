@@ -162,7 +162,7 @@ def test_tombstoned_usage_rows_are_scrubbed_to_pure_billing(db_conn, tenant):
         [(_, call)] = view.prefix(LLM_CALLS, tenant)
     assert turn["error"] is None and turn["raw"] is None
     # Per-writer attribution is deliberately NOT survivable: it names a person, and the tombstone's
-    # whole promise is that nothing links these rows to one (@nb/task/0055).
+    # whole promise is that nothing links these rows to one.
     assert turn["actor_user_id"] is None
     assert turn["input_tokens"] == 10 and turn["model"] == "m"  # billing survives
     assert call["raw"] is None and call["provider_response_id"] is None and call["agent_id"] is None

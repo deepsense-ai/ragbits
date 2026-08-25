@@ -1,6 +1,6 @@
 """Turn epilogue + async/cancellable classification.
 
-Covers the seam added on top of write-time annotations (@nb/adr/0019):
+Covers the seam added on top of write-time annotations (ADR 0018):
 
 * an ``Annotator.classify`` may be **async** (awaited on the loop) or a **sync callable that returns
   a coroutine** (awaited via the ``isawaitable`` fallback) — both land labels;
@@ -8,7 +8,7 @@ Covers the seam added on top of write-time annotations (@nb/adr/0019):
   (``annotations_card`` → a ``ragbits.annotations`` CUSTOM frame; arbitrary producers too), and a
   producer that raises is dropped best-effort;
 * an **errored** turn skips after-phase classification and emits no card, but still persists its
-  already-computed ``before``-phase labels (@nb/adr/0019);
+  already-computed ``before``-phase labels (ADR 0018);
 * a client disconnect **during the inline classify** cancels it mid-flight and stores nothing.
 
 Runs on the shared embedded database (``db_conn`` fixture). The agent is a stub adapter and the
@@ -88,7 +88,7 @@ def _client(
         build_fastapi_app(
             adapters={"stub": adapter or StubAdapter()},
             db=db_conn,
-            # Annotation is a serve extension now (@nb/task/0057); the epilogue stays core.
+            # Annotation is a serve extension now; the epilogue stays core.
             extensions={"web": web_extension(), "annotations": annotations_extension(**annotators)}
             if annotators
             else {"web": web_extension()},
@@ -216,7 +216,7 @@ def test_epilogue_emits_no_card_when_no_labels(db_conn, tenant, monkeypatch):
     assert _cards(_sse_events(response.text)) == []
 
 
-# --- errored turn (documented skip, @nb/adr/0019) --------------------------------------------------
+# --- errored turn (documented skip, ADR 0018) --------------------------------------------------
 
 
 def test_errored_turn_skips_after_phase_and_emits_no_card(db_conn, tenant, monkeypatch):
@@ -243,7 +243,7 @@ def test_errored_turn_skips_after_phase_and_emits_no_card(db_conn, tenant, monke
 def test_errored_turn_still_stores_before_phase_labels(db_conn, tenant, monkeypatch):
     """An errored turn keeps its ``before``-phase labels — they were classified pre-response and
     describe the user's message (a `sensitive` policy flag must survive a failed reply) — while still
-    skipping the after phase and emitting no card (@nb/adr/0019)."""
+    skipping the after phase and emitting no card (ADR 0018)."""
     annotators = {
         "sensitive": Annotator(
             labels=("sensitive", "other"),
@@ -353,7 +353,7 @@ async def test_disconnect_during_inline_classify_cancels_it_and_stores_nothing(d
     assert _annotations(db_conn, tenant, "c1") is None  # no store — the classify never returned
 
 
-# --- classify_inline decoupling (@nb/adr/0019 amended, @nb/task/0048) ------------------------------
+# --- classify_inline decoupling (ADR 0018) ------------------------------
 
 
 def test_epilogue_without_classify_inline_keeps_background_and_empty_labels(db_conn, tenant, monkeypatch):
@@ -391,7 +391,7 @@ def test_forgot_classify_inline_warns_once(db_conn, tenant, monkeypatch, caplog)
     assert len(hints) == 1  # once per app, not once per turn
 
 
-# --- per-turn budget (@nb/adr/0019 amended, @nb/task/0049) -----------------------------------------
+# --- per-turn budget (ADR 0018) -----------------------------------------
 
 
 def test_epilogue_budget_drops_a_slow_producer_and_closes_the_stream(db_conn, tenant, monkeypatch, caplog):
@@ -414,7 +414,7 @@ def test_epilogue_budget_drops_a_slow_producer_and_closes_the_stream(db_conn, te
     assert _turn_statuses(db_conn, tenant, "c1") == ["ok"]
 
 
-# --- normalized previous_annotations (@nb/adr/0019 amended, @nb/task/0015) --------------------------
+# --- normalized previous_annotations (ADR 0018) --------------------------
 
 
 def _topic(text: TurnText) -> str:

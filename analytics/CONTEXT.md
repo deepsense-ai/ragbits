@@ -1,0 +1,91 @@
+# Analytics
+
+The launcher-only read model and the labelling vocabulary it exists to count: annotations written
+in the turn transaction, and the facts, pulse and spend read back from the embedded history
+in-process or from the aggregate in the launcher. Home of `analytics/rb2-analytics` and
+`analytics/rb2-annotations`; also speaks for the launcher's `analytics.rs`,
+`analytics_layout.rs` and the console's analytics page.
+
+## Language
+
+### Labels
+
+**Annotation**:
+A content-free label attached to a conversation at write time, always a value from a closed set,
+so it survives a retention purge and never quotes the user.
+_Avoid_: tag, metadata (the column it lives in today), classification (the act)
+
+**Dimension**:
+One closed label set an app declares — topic, language, sensitivity — with its classifier,
+renderer, phase and taxonomy version.
+_Avoid_: `Annotator` (the code name), category, taxonomy (bare)
+
+**Label**:
+One value from a dimension's set; a dimension may carry several at once.
+_Avoid_: tag, value, class
+
+**Classifier**:
+The callable a dimension runs over a turn's text to pick its labels; out-of-set results are
+dropped before anything is stored.
+_Avoid_: model (bare), annotator, labeller
+
+**Classification**:
+Computing a turn's annotations — *before* the reply, so the labels may shape it, or *after* it,
+over the whole conversation; best-effort, never failing the turn.
+_Avoid_: annotation (the result), tagging, inference
+
+**Role**:
+A label's relationship to its dimension on a fact row — `main`, `additional`, or `seen_only` (held
+at some earlier turn, no longer, and not precisely datable). Identity's *role* is a different
+word.
+_Avoid_: primary/secondary (the code says `main`/`additional`), permission, user role
+
+### Facts
+
+**Fact**:
+One row of the read model at one of its grains — a **conversation fact** (tokens, spend, latency,
+turns, each dimension's main label), a **turn fact** (messages, duration, usage, cost) or a
+**subagent fact**; every measure on a row is additive at that grain and nowhere else.
+_Avoid_: metric, record, event
+
+**Scan**:
+One full, index-free read of an agent's database across every tenant that produces the fact
+tables and a summary computed over the whole scan; bounded by a deadline and a row cap.
+_Avoid_: query, report, aggregation
+
+**Analytics port**:
+The launcher's Rust re-implementation of the scan over the aggregate, which follows the Python
+module as the reference and is kept in sync by hand.
+_Avoid_: launcher analytics, second implementation
+
+**Pulse**:
+A small rollup of one scan for the console's agent card — totals, a last-hour usage series,
+latest activity — folded from the same scan the facts come from.
+_Avoid_: health, stats, summary (the scan's own block)
+
+**Panel**:
+One viewer on the analytics page — a pivot, a chart — with its own pivots, filters and sort;
+the announcement in feature config that says a panel exists is also called the panel.
+_Avoid_: widget (Channels' word), chart (one kind of panel), report
+
+**Dashboard layout**:
+The arrangement of panels an operator saved for one agent — personal per subject, plus one
+shared fallback — stored by the launcher as console state.
+_Avoid_: dashboard (bare), view, workspace
+
+### Money
+
+**Spend**:
+The cost in USD of a conversation's or turn's priced model calls; `None`, never zero, when
+nothing could be priced.
+_Avoid_: cost (bare), billing, usage (Conversation's tokens)
+
+**Billable call**:
+A model call with a price row for its model at its time, so it contributes to spend; an
+unpriced call is counted beside spend, never priced at zero.
+_Avoid_: paid call, priced request
+
+**Pricing**:
+The per-model, dated price rows spend is computed from; seeded in the Python module and
+duplicated by the analytics port.
+_Avoid_: rates, tariff, cost table

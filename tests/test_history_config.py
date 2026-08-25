@@ -32,7 +32,7 @@ def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
     the module global, so a real ``.env`` at the repo root would otherwise leak values into the defaults.
 
     The global lives in :mod:`rb2.config` now: env loading and the tenancy defaults are shared by
-    every layer, and `history.config` re-exports them (@nb/adr/0045)."""
+    every layer, and `history.config` re-exports them (ADR 0039)."""
     for name in HISTORY_VARS + SERVE_VARS:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(ragbits_config, "_ENV_LOADED", True)

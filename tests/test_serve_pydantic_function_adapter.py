@@ -1,4 +1,4 @@
-"""Pydantic AI *function* adapter tests — the multi-run turn accounting from @nb/adr/0008.
+"""Pydantic AI *function* adapter tests — the multi-run turn accounting from ADR 0008.
 
 A function may fan out and yield an ``AgentRunResultEvent`` per sub-run before streaming a final
 run. The adapter must accumulate usage/llm_calls across every run and take memory from the last.
@@ -91,7 +91,7 @@ async def test_multi_run_turn_accumulates_usage_and_takes_last_memory():
 
 
 async def test_passthrough_activity_events_reach_the_wire_and_usage_still_accounts():
-    """A function may yield its own AG-UI events (a subagent-progress card, @nb/adr/0009).
+    """A function may yield its own AG-UI events (a subagent-progress card, ADR 0009).
 
     The adapter forwards those ``ACTIVITY_*`` events verbatim inside the run lifecycle while the
     ``AgentRunResultEvent``s still drive usage accounting.

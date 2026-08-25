@@ -1,4 +1,4 @@
-"""Uploaded files → ragbits v1 message content (@nb/adr/0004, @nb/adr/0006).
+"""Uploaded files → ragbits v1 message content (ADR 0004, ADR 0011).
 
 The ragbits sibling of ``test_adapter_multimodal_input``, plus the two adapter-level facts that
 translation alone does not prove: an upload has to reach the agent's *history* (v1's

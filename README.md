@@ -11,12 +11,12 @@ Three layers:
 
 | Layer | Where | What it is |
 | --- | --- | --- |
-| **Launcher** | `crates/ragbits` | A Rust CLI that registers agent projects, supervises their server processes, reverse-proxies them at `/{agent}/…` (SSE-safe, cancellation-propagating), and serves an admin dashboard. |
-| **Serving core + extensions** | `packages/ragbits*` | `rb2.create_app()`: agent registration behind the adapter seam, conversation history in an embedded redb database file (via the `rb2-db` wheel), and installable features (sign-in, feedback, bug reports, connections, OpenTelemetry, annotations) as `rb2.extensions` distributions — each shipping its server half *and* its frontend plugin as one package. |
-| **Frontend** | `frontend/` | npm workspace: `@ragbits/agui` (protocol core + pure fold), `@ragbits/agui-react` (timeline components), `@ragbits/chat` (the embeddable `ChatWidget`/`ChatPopup`), and the stock chat app composed from the installed extensions at build time (`ragbits-ui build`). |
+| **Launcher** | `launcher/ragbits` | A Rust CLI that registers agent projects, supervises their server processes, reverse-proxies them at `/{agent}/…` (SSE-safe, cancellation-propagating), and serves an admin dashboard. |
+| **Serving core + extensions** | `core/rb2`, `extensions/`, `identity/`, `analytics/` | `rb2.create_app()`: agent registration behind the adapter seam, conversation history in an embedded redb database file (via the `rb2-db` wheel), and installable features (sign-in, feedback, bug reports, connections, OpenTelemetry, annotations) as `rb2.extensions` distributions — each shipping its server half *and* its frontend plugin as one package. |
+| **Frontend** | `channels/web/` | npm workspace: `@ragbits/agui` (protocol core + pure fold), `@ragbits/agui-react` (timeline components), `@ragbits/chat` (the embeddable `ChatWidget`/`ChatPopup`), and the stock chat app composed from the installed extensions at build time (`ragbits-ui build`). |
 
 ("ragbits" is the working codename; brand strings centralize in `rb2/_brand.py` and
-`crates/ragbits/src/brand.rs`.)
+`launcher/ragbits/src/brand.rs`.)
 
 ## Quick start
 
@@ -57,7 +57,7 @@ include per-project user and role management.
 
 If an operator's credentials are stolen, you do not have to wait for the identity provider. From a
 shell on the launcher's own host, `ragbits revoke <subject>` denies that subject immediately —
-every session they hold, on every device (@nb/adr/0040). Deliberately unavailable through the
+every session they hold, on every device ([ADR 0036](docs/adr/0036-an-operator-can-be-locked-out-without-waiting-for-the-idp.md)). Deliberately unavailable through the
 remote API, because a remote administrator is exactly who might be holding the stolen credential.
 
 Projects run through one **execution provider** (`contract/execution-provider/v1.md`). The default
@@ -88,27 +88,30 @@ Then open <http://localhost:5173> and type a message — try keywords like *imag
 
 | Path | What it is |
 | --- | --- |
-| `crates/ragbits/` | The launcher (Cargo workspace). |
-| `packages/ragbits/` | The core: `rb2.serve` (AG-UI server, extension seam), `rb2.history` (multi-SDK persistence), `ragbits.identity` (who a request is for, behind a provider seam). |
-| `packages/ragbits-adapters-*/` | One adapter distribution per agent SDK (`pydantic_ai`, `claude_agent`, `openai_agents`). |
-| `packages/ragbits-{auth,feedback,bugreports,connections,otel,annotations}/` | Installable serve extensions — `rb2-auth` (Google OAuth2 sign-in) among them, not beside them: core owns the identity *seam* (`ragbits.identity`) and depends on no auth package (@nb/adr/0045). UI-shipping ones carry their frontend plugin under `src/*/ui/`. |
-| `frontend/` | The AG-UI-native frontend workspace ([frontend/README.md](frontend/README.md)). |
+| `launcher/ragbits/` | The launcher (Rust). `launcher/console/` is its operator console (own npm workspace, compiled into the binary); `launcher/provider-kubernetes/` the Kubernetes execution provider. |
+| `core/rb2/` | The core: `rb2.serve` (AG-UI server, extension seam), `rb2.history` (multi-SDK persistence), `ragbits.identity` (who a request is for, behind a provider seam). |
+| `core/rb2-db/` | The core's storage seam: the `rb2-db` wheel (redb behind PyO3). |
+| `extensions/rb2-adapters-*/` | One adapter distribution per agent SDK (`pydantic_ai`, `claude_agent`, `openai_agents`). |
+| `extensions/ragbits-{feedback,bugreports,connections,settings,otel}/`, `identity/rb2-auth/`, `analytics/ragbits-{analytics,annotations}/` | Installable serve extensions, one directory per bounded context — `rb2-auth` (Google OAuth2 sign-in) among them, not beside them: core owns the identity *seam* (`ragbits.identity`) and depends on no auth package ([ADR 0039](docs/adr/0039-identity-is-a-core-seam-with-a-three-valued-provider-chain.md)). UI-shipping ones carry their frontend plugin under `src/*/ui/`. |
+| `channels/web/` | The web channel: the AG-UI-native frontend workspace ([channels/web/README.md](channels/web/README.md)). |
 | `examples/` | Runnable agents: the travel agent on three SDKs, classification demos, a multi-agent concierge. |
-| `docs-site/` | **User documentation** — per-feature docs + glossary ([docs-site/README.md](docs-site/README.md)). |
-| `docs/` | The AG-UI demo guide, the plugin-system overview, and historical design pages. |
-| `noboard/` | Development documentation: ADRs, devlogs, tasks, domain glossaries (managed by the `noboard` CLI). |
+| `docs/features/` | **User documentation** — one page per shipped capability slice ([docs/features/README.md](docs/features/README.md)). |
+| `docs/concepts/`, `docs/adr/` | **Design record** — the constitution, one concept page per area, and the decision record ([docs/README.md](docs/README.md)). |
+| `CONTEXT-MAP.md`, `*/CONTEXT.md` | **Vocabulary** — the six bounded contexts and one glossary per context, next to its code. |
+| `docs/*.html` | The hand-written stakeholder site (`mise run docs`, `mise run docs:deploy`). |
 
 ## Documentation
 
-- **[docs-site/README.md](docs-site/README.md)** — the documentation index: serving agents, the
+- **[docs/features/README.md](docs/features/README.md)** — the documentation index: serving agents, the
   launcher, extensions & plugins, embedding the widget, history, sharing, auth, connections,
   observability, annotations.
-- **[docs/plugin-system.md](docs/plugin-system.md)** — the plugin system in one page: one
-  extension identity, UI shipped as source, composed at deploy time.
-- **[docs/ag-ui.md](docs/ag-ui.md)** — the demo guide: architecture, scenario table, the
-  `ragbits.*` custom events, a no-UI smoke test.
-- **`noboard/`** — why things are the way they are: the constitution, ADRs, devlogs
-  (`noboard browse`).
+- **[docs/concepts/](docs/README.md)** — how ragbits is shaped and why: the constitution, one
+  document per area as built (the turn record and the AG-UI wire, extensions and channels, the
+  launcher, the aggregate, identity, analytics) and where next.
+- **[docs/adr/README.md](docs/adr/README.md)** — why things are the way they are: the decision
+  record, indexed by bounded context.
+- **[CONTEXT-MAP.md](CONTEXT-MAP.md)** — the bounded contexts and the words that change meaning
+  across a line; each context's `CONTEXT.md` is its glossary.
 
 ## Tests
 

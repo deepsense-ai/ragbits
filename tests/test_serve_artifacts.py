@@ -1,4 +1,4 @@
-"""Artifacts core (@nb/adr/0006): the sink → ragbits.artifact drain, and inbound dehydration.
+"""Artifacts core (ADR 0011): the sink → ragbits.artifact drain, and inbound dehydration.
 
 No database: a fake blob store stands in for PostgresBlobStore, so these exercise the pure
 serve-layer logic all three adapters and the app reduce through.
@@ -174,7 +174,7 @@ def test_attachment_parts_only_for_trailing_user_with_list_content():
     assert len(attachment_parts(_run_input([_user(parts)]))) == 1
     # Plain-text trailing message → no attachments.
     assert attachment_parts(_run_input([_user("just text")])) == []
-    # A trailing assistant message means the run carries no new input (@nb/adr/0005).
+    # A trailing assistant message means the run carries no new input (ADR 0005).
     assert attachment_parts(_run_input([_user(parts), {"id": "a", "role": "assistant", "content": "hi"}])) == []
 
 

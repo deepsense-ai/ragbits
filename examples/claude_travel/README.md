@@ -48,10 +48,10 @@ Claude's adapter is a *class* adapter (`ClaudeAgentAdapter`), served via
 the Pydantic and OpenAI examples use. Its session-resume orchestration (mirrored to an
 embedded-database `SessionStore`) lives inside the adapter itself, so a `@app.agent(framework="claude_agent")` function
 would have nowhere to plug into that state; `build_adapter` for that framework is a deliberate
-`NotImplementedError` (see @nb/adr/0007).
+`NotImplementedError` (see [ADR 0007](../../docs/adr/0007-the-adapter-seam.md)).
 
 Nothing is handed to the adapter: the connections extension is the turn's capability provider
-(ADR 0042), so each turn the runtime resolves the current user's Google Calendar grant into
+(ADR 0038), so each turn the runtime resolves the current user's Google Calendar grant into
 `TurnContext.capabilities`, and `ClaudeAgentAdapter._stream` wraps those tool specs as an in-process
 MCP server attached via `ClaudeAgentOptions(mcp_servers=...)` — only for a user who has connected;
 everyone else gets a plain Claude turn with no calendar tools at all.

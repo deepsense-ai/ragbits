@@ -30,10 +30,12 @@ The multi-agent research pipeline is real Pydantic AI and runs end to end. The f
 production version needs *from the framework* do not exist yet, so this example stubs them and
 prints a loud banner (never a silent fake) each time it falls back:
 
-- persistent typed interest profile + coverage ledger  → @nb/task/0050  (``profile.py``)
-- scheduling + pipeline-grain idempotency / dedupe      → @nb/task/0051  (no module — see README)
-- eval harness (LLM-as-judge over a golden set)         → @nb/task/0052  (``evals.py``)
-- enforced per-run token/cost budget + degradation      → @nb/task/0053  (``budget.py``)
+- persistent typed interest profile + coverage ledger  (``profile.py``)
+- scheduling + pipeline-grain idempotency / dedupe      (no module — see README)
+- eval harness (LLM-as-judge over a golden set)         (``evals.py``)
+- enforced per-run token/cost budget + degradation      (``budget.py``)
+
+None of the four is planned; the README's *Framework gaps* section records each one.
 
 This file carries its own PEP 723 dependency block, so ``uv run`` can execute it standalone with no
 prior ``uv sync`` — it does not depend on the rest of the ragbits workspace.
@@ -209,12 +211,12 @@ async def research(
     Returns the (ephemeral, today) profile, the ids of what was covered this run, and the deep reads.
     Shared by the standalone ``run_issue`` and the served turn in ``server.py`` so both drive the same
     pipeline. The profile store, coverage ledger, and budget enforcement are stubbed and fall back
-    with announced banners (see the module docstring and the referenced tasks).
+    with announced banners (see the module docstring and the README's *Framework gaps*).
     """
     store = ProfileStore()
     budget = RunBudget(limit_usd=budget_usd)
 
-    # 1. Load the persistent interest profile — @nb/task/0050 gap → ephemeral, one-run-only profile.
+    # 1. Load the persistent interest profile — typed-store gap → ephemeral, one-run-only profile.
     profile: InterestProfile = with_fallback(
         lambda: store.load(tenant),
         fallback_value=ephemeral(tenant, interests),
@@ -232,7 +234,7 @@ async def research(
     print(f"\n[monitor] {len(candidates)} candidate(s)", file=sys.stderr)
 
     # 3. Dedupe against the coverage ledger. The dedupe logic is real; the ledger is empty every run
-    #    because there is no persistence (@nb/task/0051 provides cross-run idempotency).
+    #    because there is no persistence (cross-run idempotency is the scheduling gap).
     fresh = [c for c in candidates if c.id not in profile.covered_ids]
     if len(fresh) < len(candidates):
         print(f"[dedupe] dropped {len(candidates) - len(fresh)} already-covered", file=sys.stderr)
@@ -252,7 +254,7 @@ async def research(
     )
     print(f"[score] {len(ranked)} above cutoff", file=sys.stderr)
 
-    # 5. Budget-aware fan-out — @nb/task/0053 gap → fixed cap instead of live-budget degradation.
+    # 5. Budget-aware fan-out — budget gap → fixed cap instead of live-budget degradation.
     n = with_fallback(
         lambda: budget.deep_read_count(len(ranked)),
         fallback_value=min(len(ranked), DEFAULT_MAX_DEEP_READS),
@@ -269,7 +271,7 @@ async def research(
         )
         deep_reads.append(dr.output)
 
-    # 7. Record coverage so next week dedupes — @nb/task/0050 + @nb/task/0051 gap → announced no-op.
+    # 7. Record coverage so next week dedupes — typed-store + scheduling gap → announced no-op.
     with degraded(fallback="not recording coverage; next run cannot dedupe against this issue"):
         store.mark_covered(tenant, [s.candidate.id for s in top])
 

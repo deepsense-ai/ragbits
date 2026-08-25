@@ -156,7 +156,7 @@ def test_agui_streams_sse_and_records_everything(client, db_conn, tenant):
     # the log-only user-message event is stored but never streamed
     assert not any(e.get("name") == "ragbits.user_message" for e in events)
 
-    # conversation list — a conversation you started is your own (@nb/task/0013)
+    # conversation list — a conversation you started is your own (ADR 0017)
     listed = client.get("/api/conversations").json()["conversations"]
     assert [c["conversation_id"] for c in listed] == ["conv-1"]
     assert listed[0]["title"] == "What's the weather in Warsaw?"
@@ -214,7 +214,7 @@ def test_failed_run_emits_run_error_and_records_error_turn(client, db_conn, tena
 
 def test_rerun_without_new_user_input_does_not_duplicate_history(client, db_conn, tenant):
     """A re-post whose trailing entry is the assistant's reply carries no new input — the old
-    user message must not be logged again (nor re-fed to the agent). See @nb/adr/0005."""
+    user message must not be logged again (nor re-fed to the agent). See ADR 0005."""
     client.post("/agui", json=_run_payload("conv-d", "hello"))
 
     replayed = _run_payload("conv-d", "hello", run_id="run-2")
@@ -232,13 +232,13 @@ def _user_turns(client, conversation_id: str) -> list[dict]:
 
 
 # The `resume` array the widget posts to answer a tool confirmation — see
-# `ChatStore.respondToConfirmation` in frontend/packages/agui/src/store.ts.
+# `ChatStore.respondToConfirmation` in channels/web/packages/agui/src/store.ts.
 _CONFIRMATION_RESUME = [{"interruptId": "conf-1", "status": "resolved", "payload": {"approved": True}}]
 
 
 @pytest.mark.parametrize("preamble", [None, "This action needs your approval:"])
 def test_resume_after_a_confirmation_carries_no_new_user_input(client, preamble):
-    """Both real interrupt-resume wire shapes (@nb/adr/0022, verified against `ChatStore`).
+    """Both real interrupt-resume wire shapes (ADR 0017, verified against `ChatStore`).
 
     The widget answers a confirmation by re-posting the conversation plus a `resume` entry; the
     user typed nothing new. `messagesOfConversation` emits only user and assistant-text items —
@@ -265,7 +265,7 @@ def test_resume_after_a_confirmation_carries_no_new_user_input(client, preamble)
 
 def test_resume_still_records_the_turn_and_advances_memory(client):
     """A resume run carries no new input but is still a real turn: it runs on stored memory and
-    persists its own events and memory (@nb/adr/0005 — no-new-input is not an error)."""
+    persists its own events and memory (ADR 0005 — no-new-input is not an error)."""
     client.post("/agui", json=_run_payload("conv-resume-turn", "delete the file"))
     resumed = _run_payload("conv-resume-turn", "delete the file", run_id="run-2")
     resumed["resume"] = _CONFIRMATION_RESUME
@@ -283,7 +283,7 @@ def test_retry_after_cancelling_a_run_is_new_input(client):
     """Cancel-then-retry: the widget's stop() appends only a local RUN_CANCELLED entry (no
     message), so a retry re-posts with the user's message trailing and no `resume`. That is new
     input by both halves of the rule — a cancelled turn deliberately does not advance memory
-    (@nb/adr/0013), so the message must reach the agent again rather than be dropped as replay."""
+    (ADR 0013), so the message must reach the agent again rather than be dropped as replay."""
     client.post("/agui", json=_run_payload("conv-cancel", "first"))
 
     retried = _run_payload("conv-cancel", "first", run_id="run-2")
@@ -298,7 +298,7 @@ def test_retry_after_cancelling_a_run_is_new_input(client):
 
 
 def test_context_limit_failure_reports_readably_and_persists_compacted_memory(db_conn, tenant, monkeypatch):
-    """The autocompact floor (@nb/adr/0015): when an adapter gives up on a context-window
+    """The autocompact floor (ADR 0015): when an adapter gives up on a context-window
     rejection, the client gets a user-facing RUN_ERROR with code=context_limit — and the
     compacted memory the adapter left in its MemoryOutcome is persisted despite the error turn,
     so the user's next message runs against the shortened history."""
@@ -486,7 +486,7 @@ def test_rating_rejects_unknown_and_foreign_conversations(client, tenant2, monke
 
 
 def test_rating_is_scoped_to_the_callers_user(client, monkeypatch):
-    """@nb/task/0035: a rating route must check ownership, not just tenant+existence."""
+    """Owner-scoped reads: a rating route must check ownership, not just tenant+existence."""
     monkeypatch.setenv("RAGBITS_USER_ID", "alice")
     client.post("/agui", json=_run_payload("conv-mine", "hello"))
 
@@ -605,7 +605,7 @@ def test_bug_report_cannot_attach_someone_elses_conversation(client, tenant2, mo
 
 
 def test_bug_report_cannot_attach_a_same_tenant_strangers_conversation(client, monkeypatch):
-    """@nb/task/0035: the same protection, one level down from tenant — a same-tenant stranger's
+    """Owner-scoped reads: the same protection, one level down from tenant — a same-tenant stranger's
     conversation must be rejected too, not just a cross-tenant one."""
     monkeypatch.setenv("RAGBITS_USER_ID", "alice")
     client.post("/agui", json=_run_payload("conv-secret", "my private question"))
@@ -649,7 +649,7 @@ def test_bug_report_rejects_empty_text_and_throttles_floods(client, monkeypatch)
     assert throttled.headers["Retry-After"] == "3600"
 
 
-# --- cancel propagation: client disconnect tears the agent down (@nb/adr/0006) ---------------------
+# --- cancel propagation: client disconnect tears the agent down (ADR 0013) ---------------------
 
 
 class ForeverAdapter:
@@ -657,7 +657,7 @@ class ForeverAdapter:
 
     ``teardown_completed`` only flips true if the generator's ``finally`` await runs to completion —
     the exact await Starlette's anyio cancellation would otherwise interrupt, leaving a real SDK's
-    subprocess alive. See @nb/adr/0006.
+    subprocess alive. See ADR 0013.
     """
 
     sdk = "forever"
@@ -742,7 +742,7 @@ async def _wait_for(predicate, *, deadline: float = 5.0) -> bool:
 
 async def test_client_disconnect_cancels_run_and_records_cancelled(db_conn, tenant, monkeypatch):
     """Stop → disconnect must tear the agent down (its awaiting teardown completes) and record the
-    interrupted turn as ``cancelled`` — not run to completion server-side. See @nb/adr/0006."""
+    interrupted turn as ``cancelled`` — not run to completion server-side. See ADR 0013."""
     monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
     monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
     adapter = ForeverAdapter()
@@ -933,7 +933,7 @@ async def test_disconnect_during_persist_still_records_the_turn(db_conn, tenant,
         await _post_agui_receive_until_then_disconnect(
             app, _run_payload("conv-persist", "hi", agent="stub"), marker=b"RUN_FINISHED"
         )
-        # Wait on the turn's own usage row, not on the conversation row: since @nb/task/0020 the
+        # Wait on the turn's own usage row, not on the conversation row: the
         # registry row is written at turn start, so its presence — and its default 'active' status —
         # say nothing about whether the shielded persist worker ever finished. The `turns` row is
         # written only inside that worker's transaction, so it is the honest barrier here.
@@ -952,7 +952,7 @@ def test_blob_download_forces_attachment(client, db_conn, tenant):
     from rb2.core.store import AguiStore
     from rb2.history.blobs import RedbBlobStore
 
-    # A blob is only downloadable through a conversation that references it (@nb/task/0034) — link
+    # A blob is only downloadable through a conversation that references it (per-user isolation) — link
     # it to the dev principal's own conversation before downloading.
     client.post("/agui", json=_run_payload("conv-blob", "hi"))
     data = b"# report\n\nhi"
@@ -1071,7 +1071,7 @@ def test_rename_of_an_erased_conversation_404s(client):
     assert response.status_code == 404
 
 
-# --- per-user isolation (@nb/task/0034): same tenant, different owner ------------------------------
+# --- per-user isolation: same tenant, different owner ------------------------------
 # RAGBITS_USER_ID mirrors RAGBITS_TENANT_ID's role in the tenant-scoping tests above — the dev
 # escape hatch's only way to simulate "a different caller" within the same tenant.
 
@@ -1201,7 +1201,7 @@ def test_upload_grants_download_to_the_uploader_only(client, monkeypatch):
 
 
 def test_mentioning_a_blob_ref_grants_nothing(client, monkeypatch):
-    """@nb/task/0034's threat model: learning a blob id must never be sufficient. Writing the
+    """Per-user isolation's threat model: learning a blob id must never be sufficient. Writing the
     ref into your own transcript — as message text, or smuggled as a url-source attachment —
     must not make someone else's blob downloadable."""
     data = b"alice's secret attachment"
@@ -1509,7 +1509,7 @@ class YieldsErrorAdapter(StubAdapter):
 
 
 def test_an_adapter_that_yields_run_error_still_records_a_failed_turn(db_conn, tenant, monkeypatch):
-    """@nb/task/0077: without this the turn recorded as `active` and collected post-commit hooks
+    """Without this the turn recorded as `active` and collected post-commit hooks
     and an epilogue for a reply that never landed — the error was on the wire but nowhere else."""
     monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
     monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
@@ -1580,7 +1580,7 @@ def test_a_raise_after_a_yielded_run_error_is_one_failure_not_two(db_conn, tenan
     assert type(hooks.errors[0]).__name__ == "AdapterReportedError"
 
 
-# --- the application's own HTTP surface (@nb/task/0075) --------------------------------------
+# --- the application's own HTTP surface --------------------------------------
 
 
 def _app_router() -> APIRouter:

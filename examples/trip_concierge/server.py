@@ -6,35 +6,35 @@ One Pydantic AI agent, every seam the framework offers. The guided tour, top to 
     registers a plain async-generator function that yields the *native* Pydantic AI event stream
     (``Agent.run_stream_events``). The ``rb2-adapters-pydantic`` package translates it to
     AG-UI events over SSE and captures memory + usage for persistence.
-2.  **Connections** (@nb/adr/0006, @nb/adr/0007) — the ``rb2.connections`` catalog declares an
+2.  **Connections** (ADR 0006) — the ``rb2.connections`` catalog declares an
     opt-in Google Calendar capability (``conns.add`` + ``OAuth2Resolver``); ``conns.tools`` registers
     the shared ``GoogleCalendarTools`` class and ``app.use(conns)`` wires the extension.
     ``build_tools()`` attaches the tools per turn, only for
     users who connected — the framework does the grant lookup + token refresh.
-3.  **Multi-run turn + subagent card** (@nb/adr/0008, @nb/adr/0009) — when a message opens a new
+3.  **Multi-run turn + subagent card** (ADR 0008, ADR 0009) — when a message opens a new
     trip, the function fans out one researcher per dimension, yields an ``AgentRunResultEvent``
     per sub-run (usage *accumulates* across runs), and streams a live subagent-progress card
     (``rb2.SubagentProgress``) inline with the native stream.
-4.  **Artifacts, both directions** (@nb/adr/0011) — ``app.set_uploads(True)`` enables the
+4.  **Artifacts, both directions** (ADR 0011) — ``app.set_uploads(True)`` enables the
     composer's file picker; uploads ride the trailing user message as multimodal parts, which
     ``_uploaded_files`` hands to the agent as ``BinaryContent``. The ``save_itinerary`` tool emits
     the finished itinerary via ``rb2.emit_artifact`` — streamed as a download card, stored in
     the tenant blob store.
-5.  **Write-time annotations** (@nb/adr/0010, @nb/adr/0014) — three closed-label dimensions:
+5.  **Write-time annotations** (ADR 0010) — three closed-label dimensions:
     ``intent`` runs ``phase="before"`` so the agent function reads it off
     ``before_labels()`` to decide whether to fan out; ``topic`` and ``stage`` run after
     the turn, off the latency path.
-6.  **Turn epilogue** (@nb/adr/0015) — ``annotations_card`` renders this turn's labels, and the
+6.  **Turn epilogue** (ADR 0018) — ``annotations_card`` renders this turn's labels, and the
     custom ``booking_nudge`` producer reacts to the ``stage`` dimension flipping to "deciding" by
     suggesting the itinerary file + calendar connection. ``classify_inline=True`` lets both see
     this turn's after-phase labels.
 7.  **UI config** — welcome, starter chips, themes, the ``plan_tool`` frontend plugin (folds
     ``update_plan`` calls into a live plan card), and uploads — all served from ``GET /api/config``.
 8.  **Zero-code features** you get by serving at all: embedded-database-backed dual history + replay
-    (@nb/adr/0002), message feedback + bug reports (@nb/adr/0016), Google SSO when
+    (ADR 0002), message feedback + bug reports (ADR 0016), Google SSO when
     ``GOOGLE_CLIENT_ID``/``GOOGLE_CLIENT_SECRET``/``BASE_URL`` are set, OpenTelemetry/Langfuse
-    when ``rb2-otel`` is installed and ``OTEL_ENABLED`` is truthy (@nb/adr/0012), reactive
-    context-window compaction, and client-disconnect cancellation (@nb/adr/0013).
+    when ``rb2-otel`` is installed and ``OTEL_ENABLED`` is truthy (ADR 0012), reactive
+    context-window compaction, and client-disconnect cancellation (ADR 0013).
 
 Run (workspace venv — no database service needed; storage is an embedded file created on first
 run. Build the chat UI once via ``cd frontend && npm run build --workspace=apps/chat``):
@@ -140,7 +140,7 @@ def _uploaded_files(agui_history: list[Any]) -> list[BinaryContent]:
     """Uploaded files, as Pydantic AI ``BinaryContent`` the agent can read.
 
     Uploads ride the trailing user message as AG-UI multimodal parts with inline ``data`` sources
-    (@nb/adr/0011); only the trailing position carries new input (@nb/adr/0005). The serving layer
+    (ADR 0011); only the trailing position carries new input (ADR 0005). The serving layer
     dehydrates the event-log copy to blob refs, but hands the live run the inline bytes.
     """
     message = agui_history[-1] if agui_history else None
@@ -193,8 +193,8 @@ async def trip_concierge(
     prompt = user_input
     if intent == "plan_trip" and user_input:
         # Fan out the researchers, one per dimension, and keep the wait visible: a live subagent
-        # card (@nb/adr/0009) plus an AgentRunResultEvent per sub-run so usage accumulates
-        # (@nb/adr/0008). Results are consumed as they complete — no researcher waits on another.
+        # card (ADR 0009) plus an AgentRunResultEvent per sub-run so usage accumulates
+        # (ADR 0008). Results are consumed as they complete — no researcher waits on another.
         progress = rb2.SubagentProgress()
         for dimension, label in RESEARCH_DIMENSIONS.items():
             progress.add(dimension, label, status="in_progress", summary="searching…")
@@ -219,7 +219,7 @@ async def trip_concierge(
             prompt = concierge_brief(user_input, findings)
 
     # The concierge runs last, streamed — and because it is the final run finalized, its history is
-    # the memory this conversation continues from (@nb/adr/0008).
+    # the memory this conversation continues from (ADR 0008).
     concierge_input = [prompt, *files] if files else prompt
     async with concierge_agent.run_stream_events(
         concierge_input, deps=deps, message_history=agent_history, toolsets=toolsets or None
@@ -228,7 +228,7 @@ async def trip_concierge(
             yield event
 
 
-# --- Write-time annotations: three closed-label dimensions across both phases (@nb/adr/0014) -----
+# --- Write-time annotations: three closed-label dimensions across both phases (ADR 0010) -----
 
 
 async def _classify_intent(turn: TurnText) -> str:
@@ -260,7 +260,7 @@ app.use(
 async def booking_nudge(epilogue: Epilogue) -> list[BaseEvent]:
     """Nudge once, the turn the planning flips to "deciding": tie the stage label back to features.
 
-    An epilogue producer runs post-commit, best-effort, inside the epilogue budget (@nb/adr/0015);
+    An epilogue producer runs post-commit, best-effort, inside the epilogue budget (ADR 0018);
     firing only on the transition keeps it from nagging every turn.
     """
     current = (epilogue.annotations.get("stage") or [None])[0]

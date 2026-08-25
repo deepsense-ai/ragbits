@@ -1,5 +1,5 @@
 """The backfill walk (``history/backfill.py``): rows on disk re-read as the turn envelopes the
-aggregate expects (@nb/adr/0037).
+aggregate expects (ADR 0032).
 
 Every test seeds its own fresh file so the counts in a :class:`BackfillReport` are exact: scoped
 rows become per-turn envelopes plus one snapshot per conversation, scope-less rows become per-tenant
@@ -340,7 +340,7 @@ def test_note_tenant_dedups_in_first_seen_order():
 
 def test_installed_schemas_is_core_plus_whatever_declares_one():
     """``auth`` used to be named here beside ``core``. It is an extension like any other now
-    (@nb/adr/0045), so it arrives by discovery — which is why a *pinned* set that does not include
+    (ADR 0039), so it arrives by discovery — which is why a *pinned* set that does not include
     it gets no ``auth`` tables, and the default (entry-point discovery) does."""
 
     class Ext:

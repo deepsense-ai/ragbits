@@ -87,4 +87,4 @@ Three v1-specific rules the adapter cannot enforce, all visible in `server.py`:
   puts the file in the agent's history as its own user message — see the package README.
 - **Let the conversation run long.** When it outgrows the model's window the adapter compacts the
   old history into a summary and retries the turn once, instead of dead-ending
-  (@nb/adr/0015).
+  ([ADR 0015](../../docs/adr/0015-agent-memory-is-an-append-only-journal-with-checkpoints.md)).

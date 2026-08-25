@@ -29,10 +29,10 @@ Every framework feature, and where it lives in this example:
 | Live subagent-progress card (ADR 0009) | `server.py` — `ragbits.SubagentProgress` |
 | Artifacts out: downloadable files (ADR 0011) | `agent.py` — `save_itinerary` → `emit_artifact` |
 | Artifacts in: file uploads (ADR 0011) | `server.py` — `set_uploads(True)` + `_uploaded_files` → `BinaryContent` |
-| Connections + per-user OAuth tools (ADR 0006/0007) | `server.py` — `conns.add` + `conns.tools` + `build_tools()`; class in [`../_shared/calendar_tools.py`](../_shared/calendar_tools.py) |
-| Write-time annotations, `before` phase (ADR 0014) | `server.py` — `intent`; read from `before_labels()` to pick the turn's shape |
+| Connections + per-user OAuth tools (ADR 0006) | `server.py` — `conns.add` + `conns.tools` + `build_tools()`; class in [`../_shared/calendar_tools.py`](../_shared/calendar_tools.py) |
+| Write-time annotations, `before` phase (ADR 0010) | `server.py` — `intent`; read from `before_labels()` to pick the turn's shape |
 | Write-time annotations, `after` phase (ADR 0010) | `server.py` — `topic` (ranked), `stage` (single label) |
-| Turn epilogue + custom producer (ADR 0015) | `server.py` — `annotations_card` + `booking_nudge`, `classify_inline=True` |
+| Turn epilogue + custom producer (ADR 0018) | `server.py` — `annotations_card` + `booking_nudge`, `classify_inline=True` |
 | Inline `text_message` events | `server.py` — `booking_nudge` |
 | UI config from `GET /api/config` | `server.py` — `set_welcome` / `set_conversation_starters` / `set_themes` / `set_uploads` |
 | Structured outputs | `agent.py` — `ResearchFindings`, classifier `Literal` labels |

@@ -856,7 +856,7 @@ def test_auth_still_reports_on_when_the_flag_is_absent(app_client, monkeypatch, 
         assert client.get("/api/auth/user").status_code == 401
 
 
-# --- the identity seam: the guarantees the provider chain has to keep (@nb/task/0059) -------------
+# --- the identity seam: the guarantees the provider chain has to keep (ADR 0039) -------------
 
 
 def test_a_forged_bearer_token_401s_even_with_the_escape_hatch_installed(disabled_auth_client):
@@ -973,7 +973,7 @@ def test_a_provider_returning_something_else_is_refused_not_skipped(disabled_aut
 def test_app_use_google_oauth_is_how_sign_in_gets_configured(monkeypatch, db_conn, tenant):
     """`app.use(google_oauth(...))` is the only way to configure auth other than the environment.
 
-    `RagbitsApp.set_auth` and `build_fastapi_app(auth_config=...)` are gone (@nb/task/0100), so core
+    `RagbitsApp.set_auth` and `build_fastapi_app(auth_config=...)` are gone, so core
     has no auth-shaped parameter at all — which is the point of the seam, and also means the
     replacement path needs a test of its own rather than inheriting the old one's coverage.
     """
@@ -1089,7 +1089,7 @@ def test_an_identity_extension_with_no_sign_in_flow_says_so(monkeypatch, db_conn
             return Resolved(Principal(user_id=user, tenant_key=tenant)) if user else Absent()
 
     proxy_auth = Extension(id="proxy_auth", identity=lambda: IdentityContribution(providers=(_HeaderProvider(),)))
-    # `/api/config` is the web channel's route (@nb/adr/0039), so a pinned set has to include it.
+    # `/api/config` is the web channel's route (ADR 0034), so a pinned set has to include it.
     app = build_fastapi_app(adapters={}, db=db_conn, extensions={"proxy_auth": proxy_auth, "web": web_extension()})
     with TestClient(app) as client:
         assert client.get("/api/conversations", headers={"x-forwarded-user": "alice"}).status_code == 200

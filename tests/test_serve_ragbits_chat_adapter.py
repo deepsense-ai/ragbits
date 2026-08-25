@@ -327,7 +327,7 @@ async def test_serve_chat_interface_registers_the_agent_and_mirrors_the_v1_ui_co
 
 async def test_a_v1_history_persistence_strategy_is_staged_as_an_export():
     """It is not a second source of truth — the extension runs it *after* the turn commits, so it
-    can never describe a turn ragbits itself dropped (@nb/task/0071)."""
+    can never describe a turn ragbits itself dropped."""
     from ragbits.chat.persistence.base import HistoryPersistenceStrategy
 
     saved: list[dict] = []
@@ -394,7 +394,7 @@ async def test_user_settings_and_timezone_reach_the_interface():
 
 
 async def test_settings_the_user_saved_reach_the_interface():
-    """@nb/task/0073: on v2 the values live server-side, so they arrive with no client involvement
+    """On v2 the values live server-side, so they arrive with no client involvement
     at all — where v1 relied on the browser resending them every request."""
     seen: dict = {}
 
@@ -641,7 +641,7 @@ async def test_an_upload_handler_with_an_async_call_still_runs():
 
 
 def _upload_run_input() -> RunAgentInput:
-    """A run whose trailing user message carries one inline document (@nb/adr/0005)."""
+    """A run whose trailing user message carries one inline document (ADR 0005)."""
     return RunAgentInput.model_validate(
         {
             "threadId": "t1",

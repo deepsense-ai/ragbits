@@ -1,0 +1,78 @@
+# Context Map
+
+ragbits's ubiquitous language is split across six bounded contexts. Each context owns its words in
+a `CONTEXT.md` at its home directory, next to the code it names; this map says which context owns
+which words, which other directories each speaks for, and how the contexts touch. The
+[constitution](docs/concepts/constitution.md) is the frame every context is written under.
+
+*ragbits* is a working name; the tree is written so a rename is a search-and-replace.
+
+## Contexts
+
+- [Conversation](./core/CONTEXT.md): the turn record and everything derived from it — runs, wire
+  events, the two histories, agent memory, blobs, adapters, retention, erasure
+- [Serving & Ops](./launcher/CONTEXT.md): the launcher, execution providers, deployment, the
+  served instance's operational face, and replication at both ends — the instance writes the
+  outbox, the launcher hosts the aggregate
+- [Identity](./identity/CONTEXT.md): who a request is for and what it may reach — principals,
+  identity providers, tenants, owners, shares — and the launcher-side administrator, subject and
+  revocation
+- [Extensions](./extensions/CONTEXT.md): the mechanism an installed feature plugs in through —
+  extension, spaces, roster, capability, slots, surfaces, hooks — plus each shipped extension's
+  own vocabulary
+- [Channels](./channels/CONTEXT.md): what a user talks to an agent *through* — the channel seam,
+  the web channel, host app, web surface, widget, popup
+- [Analytics](./analytics/CONTEXT.md): the launcher-only read model and the labelling vocabulary
+  it exists to count — annotations, dimensions, labels, facts, pulse, spend
+
+## Coverage
+
+A context's home is where its file sits. Each also speaks for code that lives elsewhere; an
+agent editing one of these paths reads the context named here.
+
+| Context | Home | Also covers |
+| --- | --- | --- |
+| Conversation | `core/` | `channels/web/packages/agui`, `channels/web/packages/agui-react` (the fold, timeline items, scenarios); `extensions/rb2-adapters-*` |
+| Serving & Ops | `launcher/` | `core/rb2/src/rb2/history/{replication,drain,lease,eviction,backfill}.py`, `core/rb2/src/rb2/serve/launcher.py`; `infra/`, `docker/`, `contract/` |
+| Identity | `identity/` | `core/rb2/src/rb2/core/{identity,principal}.py`, `core/rb2/src/rb2/serve/{identity,shares}.py`; `launcher/ragbits/src/{admin_auth,identity,revocation}.rs` |
+| Extensions | `extensions/` | `core/rb2/src/rb2/core/{extension,capability,hooks,registration,epilogue}.py` |
+| Channels | `channels/` | `core/rb2/src/rb2/core/channel.py`, `core/rb2/src/rb2/web/` |
+| Analytics | `analytics/` | `launcher/ragbits/src/{analytics,analytics_layout}.rs` (the analytics port); `launcher/console/src/analytics` |
+
+Identity and Analytics are *contexts*, not packages: `rb2-auth`, `rb2-analytics` and
+`rb2-annotations` are extensions by packaging and contexts by vocabulary. Adapters live under
+`extensions/` because they install the same way (entry points), but their words are Conversation's.
+
+## Relationships
+
+- **Channels → Conversation**: a channel opens runs and delivers wire events; it imports only the
+  runtime.
+- **Extensions → Conversation**: the roster, the per-turn capability, epilogue producers and turn
+  hooks reach the turn; an extension's tables live under its own namespace.
+- **Extensions ↔ Channels**: a surface is an extension part keyed by a channel id; the channel
+  defines the surface's shape.
+- **Identity → Conversation**: the principal, tenant, owner and shares gate every store read and
+  write; the tenant comes only from the principal.
+- **Identity → Serving & Ops**: the administrator gates the launcher API; the user directory is
+  read through the launcher by the console.
+- **Conversation → Serving & Ops**: the instance writes the replication outbox, the launcher hosts
+  the aggregate; the envelope is the shared type.
+- **Analytics → Conversation**: writes annotations inside the turn transaction (through
+  `rb2-annotations`); reads turns, usage and messages in-process from the embedded history.
+- **Analytics ← Serving & Ops**: the launcher's analytics port answers the same questions from the
+  aggregate; launcher-supervised access to it comes from Identity.
+
+## One word, two contexts
+
+- **Agent** changes meaning across the Conversation / Serving & Ops line, on purpose. In
+  Conversation an agent is the registration name an adapter answers to (`init_agent`, the roster
+  unit, what a conversation is pinned to). In Serving & Ops an agent is the unit the launcher
+  registers, runs and routes — one URL prefix, one database file per instance. One launcher agent
+  may register several Conversation agents.
+- **Role** has two owners: Identity's role is a project-local label an administrator assigns to a
+  user; Analytics' role is a label's relationship to its dimension on a fact row. Each context's
+  `_Avoid_` names the other.
+- **Provider** is never bare: *execution provider* (Serving & Ops), *identity provider*
+  (Identity), *model provider* (Conversation).
+- **Gravestone** (Conversation, the instance's `deleted` status) and **tombstone** (Serving & Ops,
+  the aggregate's refusal row) are the two halves of one erasure.

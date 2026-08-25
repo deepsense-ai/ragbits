@@ -1,6 +1,6 @@
 """Per-run token/cost budget with graceful degradation.
 
-FRAMEWORK GAP (@nb/task/0053): the pipeline fans out one deep-read subagent per top candidate, so
+FRAMEWORK GAP — enforced per-run budgets: the pipeline fans out one deep-read subagent per top candidate, so
 cost scales with how many papers clear the relevance bar — an unlucky week could run up an unbounded
 bill. The right behavior is a budget the orchestrator watches and *degrades against*: as it runs
 low, deep-read fewer papers and shorten the issue rather than overspend or hard-fail mid-run.
@@ -19,7 +19,7 @@ from dataclasses import dataclass
 
 from _gaps import FrameworkGap
 
-_TASK = "@nb/task/0053"
+_NEEDS = "orchestrator-enforced per-run token/cost budgets"
 
 # Fallback used when there is no enforced budget: how many candidates we deep-read regardless of cost.
 DEFAULT_MAX_DEEP_READS = 3
@@ -27,7 +27,7 @@ DEFAULT_MAX_DEEP_READS = 3
 
 @dataclass
 class RunBudget:
-    """Intended per-run budget guard. Spend accounting is a @nb/task/0053 gap today."""
+    """Intended per-run budget guard. Live spend accounting is a framework gap today."""
 
     limit_usd: float
     soft_threshold: float = 0.8  # fraction of the budget at which we start degrading
@@ -36,7 +36,7 @@ class RunBudget:
         """Live spend for this run so far, read from the billing-normalized usage accounting."""
         raise FrameworkGap(
             "live per-run cost accounting",
-            _TASK,
+            _NEEDS,
             "Cost is only measured after the fact (v_cost); no live spend is exposed to a run.",
         )
 
@@ -44,7 +44,7 @@ class RunBudget:
         """Budget still available. Would be ``limit_usd - spend()``."""
         raise FrameworkGap(
             "orchestrator-level budget enforcement",
-            _TASK,
+            _NEEDS,
             "Nothing caps or aborts a run when a token/cost threshold is crossed.",
         )
 

@@ -31,8 +31,13 @@ description = "Run fast unit/contract tests"
 run = "uv run pytest tests/test_core_isolation.py tests/test_annotations_optional.py tests/test_serve_extensions.py -q"
 
 [tasks."test:frontend"]
-description = "Typecheck, test, and build every frontend app"
-dir = "frontend"
+description = "Typecheck, test, and build every web-channel app (channels/web)"
+dir = "channels/web"
+run = "npm run typecheck && npm test && npm run build"
+
+[tasks."test:console"]
+description = "Typecheck, test, and build the launcher's operator console (launcher/console)"
+dir = "launcher/console"
 run = "npm run typecheck && npm test && npm run build"
 
 [tasks."test:launcher"]
@@ -82,7 +87,7 @@ rm -rf "$wheels"
 uv build --wheel --package rb2 --out-dir "$wheels"
 uv build --wheel --package rb2-auth --out-dir "$wheels"
 uv build --wheel --package rb2-db --out-dir "$wheels"
-docker buildx build infra/docker/agent -f crates/ragbits/assets/agent-image/Dockerfile \
+docker buildx build infra/docker/agent -f launcher/ragbits/assets/agent-image/Dockerfile \
   --build-context wheelhouse="$wheels" \
   --build-arg GIT_REVISION="$(git rev-parse HEAD)" \
   --build-arg GIT_SOURCE="$(git remote get-url origin 2>/dev/null || echo local)" \
@@ -100,7 +105,7 @@ rm -rf "$wheels"
 uv build --wheel --package rb2 --out-dir "$wheels"
 uv build --wheel --package rb2-auth --out-dir "$wheels"
 uv build --wheel --package rb2-db --out-dir "$wheels"
-docker buildx build infra/docker/agent -f crates/ragbits/assets/agent-image/Dockerfile \
+docker buildx build infra/docker/agent -f launcher/ragbits/assets/agent-image/Dockerfile \
   --build-context wheelhouse="$wheels" \
   --build-arg GIT_REVISION="$(git rev-parse HEAD)" \
   --build-arg GIT_SOURCE="$(git remote get-url origin 2>/dev/null || echo local)" \
@@ -128,8 +133,12 @@ grep -q '^trip-concierge ' <<<"$listing" || \
 exec ./target/debug/ragbits up
 """
 
+[tasks."docs:check"]
+description = "Check the docs tree: relative markdown links, ADR NNNN mentions, no leftover noboard references"
+run = "python3 bin/check_docs_refs.py"
+
 [tasks.docs]
-description = "Serve the docs site (landing, capabilities, design, decision guide)"
+description = "Serve the stakeholder site (the six hand-written pages in docs/)"
 run = "python -m http.server 8200 --directory docs"
 
 [tasks."langfuse:up"]
@@ -172,7 +181,7 @@ export RAGBITS_TENANT_ID="${RAGBITS_TENANT_ID:-demo-tenant}"
 export ANALYTICS_SEED_AGENT="${ANALYTICS_SEED_AGENT:-classifier}"
 export RAGBITS_AUTH_DISABLED=1
 mise run analytics:seed
-(cd frontend && npm install --no-audit --no-fund && npm run build --workspace=apps/admin)
+(cd launcher/console && npm install --no-audit --no-fund && npm run build)
 cargo build -p ragbits
 # Captured, not piped, for the same SIGPIPE/pipefail reason ragbits:demo documents.
 listing="$(./target/debug/ragbits list 2>/dev/null || true)"
@@ -190,7 +199,7 @@ set -euo pipefail
 uv run examples/pydantic_travel/server.py &
 server_pid=$!
 trap 'kill "$server_pid" 2>/dev/null' EXIT
-cd frontend && npm run dev:chat
+cd channels/web && npm run dev:chat
 """
 
 [tasks."examples:openai-travel"]
@@ -201,7 +210,7 @@ set -euo pipefail
 uv run examples/openai_travel/server.py &
 server_pid=$!
 trap 'kill "$server_pid" 2>/dev/null' EXIT
-cd frontend && npm run dev:chat
+cd channels/web && npm run dev:chat
 """
 
 [tasks."examples:ragbits-travel"]
@@ -212,7 +221,7 @@ set -euo pipefail
 uv run examples/ragbits_travel/server.py &
 server_pid=$!
 trap 'kill "$server_pid" 2>/dev/null' EXIT
-cd frontend && npm run dev:chat
+cd channels/web && npm run dev:chat
 """
 
 [tasks."examples:ragbits-knowledge-desk"]
@@ -223,7 +232,7 @@ set -euo pipefail
 uv run examples/ragbits_knowledge_desk/server.py &
 server_pid=$!
 trap 'kill "$server_pid" 2>/dev/null' EXIT
-cd frontend && npm run dev:chat
+cd channels/web && npm run dev:chat
 """
 
 [tasks."examples:claude-travel"]
@@ -234,7 +243,7 @@ set -euo pipefail
 uv run examples/claude_travel/server.py &
 server_pid=$!
 trap 'kill "$server_pid" 2>/dev/null' EXIT
-cd frontend && npm run dev:chat
+cd channels/web && npm run dev:chat
 """
 
 [tasks."examples:newsletter-research"]
@@ -245,7 +254,7 @@ set -euo pipefail
 uv run examples/newsletter_research/server.py &
 server_pid=$!
 trap 'kill "$server_pid" 2>/dev/null' EXIT
-cd frontend && npm run dev:chat
+cd channels/web && npm run dev:chat
 """
 
 [tasks."examples:agent-artifacts"]
@@ -256,7 +265,7 @@ set -euo pipefail
 uv run examples/agent_artifacts/server.py &
 server_pid=$!
 trap 'kill "$server_pid" 2>/dev/null' EXIT
-cd frontend && npm run dev:chat
+cd channels/web && npm run dev:chat
 """
 
 [tasks."examples:product-review"]
@@ -267,7 +276,7 @@ set -euo pipefail
 uv run examples/product_review/server.py &
 server_pid=$!
 trap 'kill "$server_pid" 2>/dev/null' EXIT
-cd frontend && npm run dev:chat
+cd channels/web && npm run dev:chat
 """
 
 [tasks."examples:classification"]
@@ -278,7 +287,7 @@ set -euo pipefail
 uv run examples/classification/server.py &
 server_pid=$!
 trap 'kill "$server_pid" 2>/dev/null' EXIT
-cd frontend && npm run dev:chat
+cd channels/web && npm run dev:chat
 """
 
 [tasks."examples:classification-per-message"]
@@ -289,7 +298,7 @@ set -euo pipefail
 uv run examples/classification_per_message/server.py &
 server_pid=$!
 trap 'kill "$server_pid" 2>/dev/null' EXIT
-cd frontend && npm run dev:chat
+cd channels/web && npm run dev:chat
 """
 
 [tasks."examples:trip-concierge"]
@@ -299,7 +308,7 @@ run = """
 set -euo pipefail
 # One consolidated server: the built chat UI is served same-origin with the API
 # (app.set_frontend), so the OAuth2 session cookie and every fetch share one host.
-(cd frontend && npm install --no-audit --no-fund && npm run build --workspace=apps/chat)
+(cd channels/web && npm install --no-audit --no-fund && npm run build --workspace=apps/chat)
 uv run examples/trip_concierge/server.py
 """
 
@@ -311,7 +320,7 @@ set -euo pipefail
 (cd examples/agui-components/server && uv run uvicorn server:app --reload --port 8100) &
 server_pid=$!
 trap 'kill "$server_pid" 2>/dev/null' EXIT
-cd frontend && npm run dev:embed
+cd channels/web && npm run dev:embed
 """
 
 [tasks."examples:agui-components"]
@@ -322,5 +331,5 @@ set -euo pipefail
 (cd examples/agui-components/server && uv run uvicorn server:app --reload --port 8100) &
 server_pid=$!
 trap 'kill "$server_pid" 2>/dev/null' EXIT
-cd frontend && npm run dev:browser
+cd channels/web && npm run dev:browser
 """

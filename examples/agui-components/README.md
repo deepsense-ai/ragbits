@@ -35,11 +35,40 @@ Endpoints:
   instead of rolling back mid-demo. `rb2.serve` is what actually persists them.
 - `GET /health` — liveness probe.
 
-See [`docs/ag-ui.md`](../../docs/ag-ui.md) for the full scenario table and architecture.
+### Scenarios
+
+With `server/` and the chat app running, type a message; the agent picks a scenario from a
+keyword (default `text`):
+
+| Type…                       | Scenario       | AG-UI events exercised                                                  |
+| --------------------------- | -------------- | ----------------------------------------------------------------------- |
+| _(anything)_                | `text`         | `TEXT_MESSAGE_*`, `CUSTOM ragbits.usage`, `CUSTOM ragbits.followup_messages` |
+| "show me an **image**"      | `image`        | `TEXT_MESSAGE_*`, `CUSTOM ragbits.image`, `CUSTOM ragbits.reference`     |
+| "**think** about it"        | `thinking`     | `REASONING_*` then `TEXT_MESSAGE_*`                                      |
+| "make a **plan**"           | `planning`     | `ACTIVITY_SNAPSHOT (PLAN)` ×3 + `TOOL_CALL_*`                            |
+| "**confirm** first"         | `confirmation` | `CUSTOM ragbits.confirmation_request`, round-trips via `forwardedProps.tool_confirmations` |
+| "**escalate** this"         | `escalation`   | `CUSTOM ragbits.escalation` (structured)                                |
+| "**demo**"                  | `demo`         | several of the above in one run                                         |
+
+The event browser shows the same flows without a backend: every event type with its wire payload
+and rendered card, every `ragbits.*` custom name, and each scenario as a recorded log with a
+replay button (the conversation is re-folded event by event).
+
+### Smoke test (no UI)
+
+```bash
+curl -N -X POST http://localhost:8100/agui \
+  -H 'content-type: application/json' \
+  -d '{"threadId":"t1","runId":"r1","messages":[{"id":"1","role":"user","content":"make a plan"}],"tools":[],"context":[],"state":{},"forwardedProps":{}}'
+```
+
+You'll see `data: {...}` SSE frames: `RUN_STARTED`, `ACTIVITY_SNAPSHOT`, `TOOL_CALL_*`,
+`TEXT_MESSAGE_*`, `RUN_FINISHED`. How the wire and the browser-side fold work is described in
+[Serving core and the turn record](../../docs/concepts/serving-core-and-turn-record.md).
 
 ## Frontend
 
-The event browser (`frontend/apps/event-browser`) is fully static and needs no backend on its
+The event browser (`channels/web/apps/event-browser`) is fully static and needs no backend on its
 own — it replays recorded fixtures. Pairing it with `server/` here lets you also drive it live
 and compare against the same events rendered in the chat app:
 

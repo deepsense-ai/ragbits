@@ -1,6 +1,6 @@
-"""Context-window rescue for the ragbits adapters (@nb/adr/0015, @nb/task/0070).
+"""Context-window rescue for the ragbits adapters (ADR 0015).
 
-The promise @nb/adr/0015 makes is not "compaction happens" — it is that a conversation which
+The promise ADR 0015 makes is not "compaction happens" — it is that a conversation which
 outgrows the model does not dead-end. So these check both halves: the history really gets shorter,
 and the *next* turn can therefore run. Detection is checked as tightly as the rescue, because a
 false positive silently rewrites a user's history over an unrelated 400.

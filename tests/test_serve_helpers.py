@@ -84,7 +84,7 @@ def test_newest_user_messages_keeps_only_the_new_input():
 
 
 def test_a_resume_run_never_carries_new_input():
-    """@nb/adr/0022: the resume answering an interrupt is not new input, wherever the replayed
+    """ADR 0017: the resume answering an interrupt is not new input, wherever the replayed
     user message happens to sit. A tool-first confirmation (the agent interrupted before streaming
     any assistant text) leaves the already-answered message trailing — position alone would read
     it as new and duplicate it into the log and into snapshot agent memory."""

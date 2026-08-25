@@ -132,7 +132,7 @@ def test_downstream_agent_items_render_as_a_subagent_card_and_still_stream():
 
 
 def test_confirmation_requests_are_collected_not_dropped():
-    """The approval round-trip is unimplemented (@nb/task/0069), so the adapter must at least be
+    """The approval round-trip is unimplemented (#274), so the adapter must at least be
     able to report what was asked."""
     request = ConfirmationRequest(
         confirmation_id="x1", tool_name="send_email", tool_description="Sends mail", arguments={"to": "a@b.c"}

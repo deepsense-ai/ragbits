@@ -1,4 +1,4 @@
-"""Lifting a v1 application's own routes off its ``RagbitsAPI`` (@nb/task/0075).
+"""Lifting a v1 application's own routes off its ``RagbitsAPI``.
 
 These drive a **real** ``RagbitsAPI`` subclass — so v1's own server routes, its lifespan and its UI
 mount are all genuinely present — and assert that what comes back is the application's surface and

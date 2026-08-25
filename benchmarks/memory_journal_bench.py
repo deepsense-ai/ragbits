@@ -1,4 +1,4 @@
-"""Snapshot vs journal: what each persistence shape actually writes and reads (@nb/adr/0006).
+"""Snapshot vs journal: what each persistence shape actually writes and reads (ADR 0015).
 
 The snapshot path rewrites the FULL history blob every turn; the journal appends only the turn's
 delta (plus a full checkpoint every K turns — compaction, divergence, migration). This bench
