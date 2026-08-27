@@ -51,7 +51,7 @@ from rb2.db import Database, apply_schemas
 
 from rb2.core import background
 from rb2.core.adapter import AgentAdapter
-from rb2.core.config import allowed_origins, cors_origins_defaulted
+from rb2.core.config import allowed_origins, base_url_is_local, cors_origins_defaulted
 from rb2.core.epilogue import DEFAULT_EPILOGUE_BUDGET_S, EpilogueProducer
 from rb2.core.extension import (
     Extension,
@@ -456,14 +456,6 @@ def build_fastapi_app(
                 "WITHOUT the Secure flag. Set BASE_URL to the external https:// origin in production.",
                 base_url(),
             )
-        if not no_auth and cors_origins_defaulted():
-            # No AGUI_ALLOWED_ORIGINS set, so CORS falls back to the localhost dev origins with
-            # credentials allowed — in production that lets any process on those ports on a signed-in
-            # user's machine make credentialed cross-origin calls.
-            logger.warning(
-                "AGUI_ALLOWED_ORIGINS is unset — CORS defaults to localhost dev origins with "
-                "credentials allowed. Set it to your real frontend origin(s) in production."
-            )
         # The replication drain (ADR 0030): only when the launcher handed this instance an
         # aggregate; otherwise every turn stays local and the outbox is never read. Nudged by the
         # database's commit hook, swept on the interval, drained once more under the shutdown
@@ -538,6 +530,22 @@ def build_fastapi_app(
         raise RuntimeError(
             "AGUI_ALLOWED_ORIGINS cannot include '*' — wildcard origins are incompatible with "
             "credentialed CORS (cookies). List explicit origins instead."
+        )
+    # The other half of that misconfiguration, and the quieter one (ADR 0052): the allowlist left at
+    # its default on a deployment. The default names this repo's Vite dev origins with credentials
+    # allowed, so any process holding :5173/:5175 on a signed-in user's machine — another project's
+    # dev server, anything that can bind a loopback port — can make credentialed cross-origin calls
+    # to production. Confined to a local BASE_URL it is exactly right, which is why the condition is
+    # the origin rather than the allowlist alone, and why `ragbits run` and every example still boot
+    # with nothing set. Not gated on the no-auth hatch: that combination is already refused on a
+    # reachable http:// origin, and on an https:// one there is no session to steal.
+    if not no_auth and cors_origins_defaulted() and not base_url_is_local():
+        raise RuntimeError(
+            f"AGUI_ALLOWED_ORIGINS is unset, but BASE_URL is not a local origin ({base_url()}) — "
+            "CORS would default to this repo's localhost dev origins with credentials allowed, "
+            "letting any process on those ports on a signed-in user's machine call this server as "
+            "them. Set AGUI_ALLOWED_ORIGINS to your frontend origin(s), or to an empty string if "
+            "nothing calls this server cross-origin."
         )
     app.add_middleware(
         CORSMiddleware,
@@ -703,8 +711,9 @@ def __getattr__(name: str) -> Any:
     :func:`build_fastapi_app`. Constructing it at import made every one of those callers pay for a
     second, unused app, and turned any construction error into a traceback on *their* import line.
 
-    :class:`rb2.core.identity.NoAuthProvider`'s origin check is the first such error
-    (ADR 0039): with ``RAGBITS_AUTH_DISABLED`` set on a reachable ``http://`` origin,
+    :class:`rb2.core.identity.NoAuthProvider`'s origin check was the first such error, and the
+    CORS allowlist guard in :func:`build_fastapi_app` is the second (ADR 0039, ADR 0052): with
+    ``RAGBITS_AUTH_DISABLED`` set on a reachable ``http://`` origin,
     ``from rb2.serve.app import build_fastapi_app`` died before the caller could do anything about
     it — including the ``RagbitsApp.fastapi()`` import, so every example failed that way. The refusal
     belongs to the boot, so the boot is where it has to happen.

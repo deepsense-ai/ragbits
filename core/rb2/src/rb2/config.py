@@ -15,6 +15,7 @@ belongs to, and what URL a browser reaches this server at.
 from __future__ import annotations
 
 import os
+from ipaddress import ip_address
 from urllib.parse import urlparse
 
 from dotenv import load_dotenv
@@ -108,22 +109,51 @@ def cookies_secure() -> bool:
 
 # Hosts a browser treats as a Secure-cookie exception over plain HTTP; anything else on http:// is a
 # real deployment that will ship a non-Secure session cookie (see base_url_is_insecure).
-_LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "[::1]"}
+#
+# The literal names, plus every loopback address rather than `127.0.0.1` alone: a browser's rule is
+# the whole of 127.0.0.0/8 and ::1 (W3C Secure Contexts, "potentially trustworthy origin"), and a
+# dev server bound to 127.0.0.2 is no more reachable from elsewhere than .1 is. Mirrored in the
+# launcher's `same_origin_allowlist_for` (launcher/ragbits/src/config.rs), which asks the same
+# question about the URL it hands an agent.
+_LOCAL_HOSTS = {"localhost"}
+
+
+def _host_is_local(host: str) -> bool:
+    """Whether ``host`` is a name or address only this machine can reach."""
+    if host in _LOCAL_HOSTS:
+        return True
+    try:
+        # An IPv6 host arrives from urlparse without its brackets; a hostname raises and is not local.
+        return ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def base_url_is_local() -> bool:
+    """True when ``base_url()``'s host is one a browser treats as local (:func:`_host_is_local`),
+    whatever the scheme — i.e. a laptop, not a deployment.
+
+    The weaker of the two questions this module asks about ``BASE_URL``.
+    :func:`base_url_is_insecure` asks whether a *cookie* is safe here, so it also passes an
+    ``https://`` deployment; this asks whether anyone but the developer can reach the server at
+    all, which is what a defaulted allowlist turns on (see ``rb2.serve.app``'s CORS guard).
+    """
+    load_env()
+    return _host_is_local(urlparse(base_url()).hostname or "")
 
 
 def base_url_is_insecure() -> bool:
     """True when ``base_url()`` is a non-localhost ``http://`` origin — i.e. a real deployment that
     forgot to set ``BASE_URL`` (or set it to plain HTTP), so ``cookies_secure()`` is silently False
-    and a session cookie ships without ``Secure``. localhost/127.0.0.1 (a browser's Secure-cookie
-    exception) and any ``https://`` origin are fine.
+    and a session cookie ships without ``Secure``. A loopback host (a browser's Secure-cookie
+    exception, :func:`_host_is_local`) and any ``https://`` origin are fine.
 
     Also the condition under which the no-auth escape hatch refuses to start
     (:class:`rb2.core.identity.NoAuthProvider`): a server a browser can reach over plain HTTP from
     somewhere else is not a laptop.
     """
     load_env()
-    parsed = urlparse(base_url())
-    return parsed.scheme == "http" and (parsed.hostname or "") not in _LOCAL_HOSTS
+    return urlparse(base_url()).scheme == "http" and not base_url_is_local()
 
 
 # --- CORS / redirect allowlist ------------------------------------------------------------------
@@ -137,6 +167,10 @@ def allowed_origins() -> list[str]:
     repo ships (the chat app on :5173 and the embed demo on :5175), so the demos work against a
     real server out of the box. A rejected preflight is invisible to the page (the widget simply
     never gets an answer), which is why the default errs on inclusive.
+
+    That inclusiveness is why the default is confined to a local ``BASE_URL``: on a deployment it
+    is a boot error (:func:`cors_origins_defaulted`). Set the variable to an empty string to say
+    "same-origin only" — an explicit answer, and an empty allowlist.
     """
     load_env()
     raw = os.getenv("AGUI_ALLOWED_ORIGINS", "http://localhost:5173,http://localhost:5175")
@@ -145,8 +179,12 @@ def allowed_origins() -> list[str]:
 
 def cors_origins_defaulted() -> bool:
     """Whether the CORS allowlist is the built-in localhost dev default (``AGUI_ALLOWED_ORIGINS``
-    unset). A production deployment that leaves it unset credential-allows dev origins — the caller
-    warns loudly, mirroring the ``BASE_URL`` warning."""
+    unset) rather than an operator's answer — including the empty one.
+
+    A deployment that leaves it unset credential-allows the dev origins, so any process holding one
+    of those ports on a signed-in user's machine can make credentialed cross-origin calls to it.
+    ``rb2.serve.app`` refuses the boot on that combination when ``BASE_URL`` is not local
+    (ADR 0052)."""
     load_env()
     return os.getenv("AGUI_ALLOWED_ORIGINS") is None
 

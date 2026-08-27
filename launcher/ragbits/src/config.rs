@@ -468,6 +468,55 @@ pub fn chat_url_at(
     }
 }
 
+/// The CORS allowlist to hand an agent whose chat URL a browser reaches from somewhere other than
+/// the developer's own machine — `None` on a local one, where the serve layer's dev default is
+/// already right and nothing needs saying.
+///
+/// The launcher proxies every agent onto one origin, so same-origin is the whole truth here and the
+/// answer is that origin. ragbits refuses to boot with the allowlist left at its localhost dev default
+/// off a local `BASE_URL` (ADR 0052) — credential-allowing two ports anything on a signed-in user's
+/// machine can bind — and this is the launcher answering for the deployment whose URL it just
+/// computed, rather than handing every domain-backed agent a boot error. Exported before the
+/// project's env file merges, like `BASE_URL` itself, so a project that also embeds its widget on
+/// another origin replaces it with the full list.
+pub fn same_origin_allowlist_for(chat_url: &str) -> Option<String> {
+    let uri: hyper::Uri = chat_url.parse().ok()?;
+    let host = uri.host()?;
+    if host_is_local(host) {
+        return None;
+    }
+    let scheme = uri.scheme_str()?;
+    // An ORIGIN, not the URL: scheme, host and a port only when it is not the scheme's default.
+    // `Uri::port_u16` reports the port as written and normalizes nothing, so a domain registered as
+    // `https://host:443` would otherwise be allowlisted as `https://host:443` while the browser
+    // sends `Origin: https://host` — no match, a rejected preflight, and a page that is told
+    // nothing at all. The path is dropped for the same reason: an origin has none.
+    let port =
+        uri.port_u16().filter(|port| !matches!((scheme, port), ("https", 443) | ("http", 80)));
+    Some(match port {
+        Some(port) => format!("{scheme}://{host}:{port}"),
+        None => format!("{scheme}://{host}"),
+    })
+}
+
+/// Whether a chat URL's host is one only this machine can reach.
+///
+/// The same question — and the same answer — as `_LOCAL_HOSTS`/`_host_is_local` in
+/// `core/rb2/src/rb2/config.py`, which decides whether the agent refuses to boot on a defaulted
+/// CORS allowlist (ADR 0052). The two are coupled: this side deciding "local" where the Python side
+/// decides "not local" means the launcher exports no allowlist to an agent that then refuses to
+/// start. Edit them together — `the_two_locality_judgements_agree`, on both sides, is what notices.
+fn host_is_local(host: &str) -> bool {
+    // Every loopback address, not `127.0.0.1` alone (browsers trust all of 127.0.0.0/8 and ::1).
+    // `Uri::host` keeps an IPv6 host's brackets; `IpAddr` will not parse them.
+    host == "localhost"
+        || host
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
+}
+
 /// The longest a registry name may be: charset and length together make it a DNS label, because an
 /// execution provider maps a registered name onto workload resources named that way (ADR 0026).
 /// Enforced at registration so an over-long name fails here rather than later, as an opaque
@@ -916,6 +965,66 @@ mod tests {
         ] {
             let record = record_on_port(8102, Some(domain.into()));
             assert_eq!(chat_url_at("x", &record, 8000, None).trim_end_matches('/'), expected);
+        }
+    }
+
+    /// The allowlist rides the same computed URL: nothing on a laptop, this origin off one. Without
+    /// it every domain-backed agent would meet ADR 0052's boot refusal on the launcher's own
+    /// `BASE_URL`, which is the one address the launcher knows is right.
+    #[test]
+    fn the_cors_allowlist_answers_only_for_a_reachable_chat_url() {
+        for local in LOCAL_CHAT_URLS {
+            assert_eq!(same_origin_allowlist_for(local), None, "{local}");
+        }
+        for (url, expected) in [
+            ("https://chat.example.com/", "https://chat.example.com"),
+            ("https://acme.example.com/travel/", "https://acme.example.com"),
+            ("http://box.internal:9000/x/", "http://box.internal:9000"),
+            // A default port is stripped: the browser never puts one in `Origin`, so keeping it
+            // would allowlist a string no request can match — invisibly, from the page's side.
+            ("https://chat.example.com:443/", "https://chat.example.com"),
+            ("http://box.internal:80/x/", "http://box.internal"),
+            // ...and a non-default one is preserved, or the entry names a different origin.
+            ("https://chat.example.com:8443/", "https://chat.example.com:8443"),
+            ("http://box.internal:8080/", "http://box.internal:8080"),
+        ] {
+            assert_eq!(same_origin_allowlist_for(url).as_deref(), Some(expected), "{url}");
+        }
+        // not a URL at all: say nothing rather than guess an origin
+        assert_eq!(same_origin_allowlist_for("not a url"), None);
+    }
+
+    /// The chat URLs this side must judge local, and `tests/test_history_config.py` must judge
+    /// local too. Two implementations of one question (see `host_is_local`): this side deciding
+    /// "local" where the Python side decides "not local" hands an agent no allowlist and then
+    /// refuses its boot, so the sets are pinned here and asserted there against the same strings.
+    pub(crate) const LOCAL_CHAT_URLS: [&str; 5] = [
+        "http://127.0.0.1:8000/trip-concierge/",
+        "http://localhost:8000/x/",
+        "http://[::1]:8000/x/",
+        "http://127.0.0.2:8000/x/",
+        "http://127.1.2.3:8000/x/",
+    ];
+
+    /// ...and the ones both must judge reachable. `0.0.0.0` is every interface, not the loopback
+    /// one, and a LAN address is reachable by everyone on that LAN — neither is a laptop.
+    pub(crate) const REACHABLE_CHAT_URLS: [&str; 5] = [
+        "https://chat.example.com/",
+        "http://staging.internal:8100/",
+        "http://0.0.0.0:8000/x/",
+        "http://192.168.1.10:8000/x/",
+        "http://10.0.0.7:8000/x/",
+    ];
+
+    /// The coupling made mechanical: every URL in both tables, run through this side. The Python
+    /// suite reads these same two lists out of this file and runs them through its own predicate.
+    #[test]
+    fn the_two_locality_judgements_agree() {
+        for url in LOCAL_CHAT_URLS {
+            assert_eq!(same_origin_allowlist_for(url), None, "expected local: {url}");
+        }
+        for url in REACHABLE_CHAT_URLS {
+            assert!(same_origin_allowlist_for(url).is_some(), "expected reachable: {url}");
         }
     }
 

@@ -314,9 +314,9 @@ def test_run_error_event_classifies_provider_failures():
     assert "slow down" not in _run_error_event(RateLimitError("slow down")).message
 
 
-def test_cors_wildcard_is_rejected_at_build_and_default_is_flagged(monkeypatch):
+def test_cors_wildcard_is_rejected_at_build(monkeypatch):
     """Credentialed CORS can't use a wildcard origin (browsers refuse it), so the app fails loudly
-    at construction; and an unset AGUI_ALLOWED_ORIGINS is detectable so the lifespan can warn."""
+    at construction rather than serving a config that can never work."""
     from rb2.core.config import cors_origins_defaulted
     from rb2.serve.app import build_fastapi_app
 
@@ -328,6 +328,69 @@ def test_cors_wildcard_is_rejected_at_build_and_default_is_flagged(monkeypatch):
     assert cors_origins_defaulted() is True
     monkeypatch.setenv("AGUI_ALLOWED_ORIGINS", "https://app.example")
     assert cors_origins_defaulted() is False
+
+
+# --- the allowlist left at its default (ADR 0052) ------------------------------------------------
+#
+# The default names this repo's Vite dev origins WITH credentials allowed. On a laptop that is the
+# whole reason the examples run; on a deployment it means any process that can hold :5173 or :5175
+# on a signed-in user's machine can call the server as them. It used to be a startup WARNING.
+
+
+def test_a_defaulted_cors_allowlist_is_a_boot_error_off_a_local_origin(monkeypatch):
+    from rb2.serve.app import build_fastapi_app
+
+    monkeypatch.delenv("AGUI_ALLOWED_ORIGINS", raising=False)
+    monkeypatch.delenv("RAGBITS_AUTH_DISABLED", raising=False)
+    monkeypatch.setenv("BASE_URL", "https://app.example")
+
+    with pytest.raises(RuntimeError, match="AGUI_ALLOWED_ORIGINS"):
+        build_fastapi_app(adapters={})
+
+
+@pytest.mark.parametrize(
+    "base_url",
+    [None, "http://localhost:8100", "http://127.0.0.1:8100/travel", "http://[::1]:8100"],
+)
+def test_the_dev_default_still_boots_on_a_local_origin(monkeypatch, base_url):
+    """The condition is the origin, not the allowlist alone — `ragbits run` and every example must
+    still start with nothing configured. That is what the default is for."""
+    from rb2.serve.app import build_fastapi_app
+
+    monkeypatch.delenv("AGUI_ALLOWED_ORIGINS", raising=False)
+    monkeypatch.delenv("RAGBITS_AUTH_DISABLED", raising=False)
+    for var in ("BASE_URL", "AGUI_HOST", "AGUI_PORT"):
+        monkeypatch.delenv(var, raising=False)
+    if base_url is not None:
+        monkeypatch.setenv("BASE_URL", base_url)
+
+    build_fastapi_app(adapters={})
+
+
+@pytest.mark.parametrize("origins", ["https://app.example", ""])
+def test_an_operator_who_answers_boots_including_the_empty_answer(monkeypatch, origins):
+    """An empty allowlist is a deployment saying "nothing calls me cross-origin" — an answer, and
+    the right one for a server that ships its own UI. Only the *unset* variable is refused."""
+    from rb2.serve.app import build_fastapi_app
+
+    monkeypatch.setenv("BASE_URL", "https://app.example")
+    monkeypatch.delenv("RAGBITS_AUTH_DISABLED", raising=False)
+    monkeypatch.setenv("AGUI_ALLOWED_ORIGINS", origins)
+
+    build_fastapi_app(adapters={})
+
+
+def test_the_no_auth_hatch_is_not_gated_on_the_cors_answer(monkeypatch):
+    """`RAGBITS_AUTH_DISABLED` already refuses a reachable `http://` origin (ADR 0039), and on an
+    `https://` one there is no session cookie for a dev origin to steal — so the CORS guard, which
+    exists to protect a credential, does not fire on top of it."""
+    from rb2.serve.app import build_fastapi_app
+
+    monkeypatch.delenv("AGUI_ALLOWED_ORIGINS", raising=False)
+    monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
+    monkeypatch.setenv("BASE_URL", "https://app.example")
+
+    build_fastapi_app(adapters={})
 
 
 def test_mask_email_keeps_domain_and_masks_local_part():

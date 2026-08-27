@@ -1,7 +1,8 @@
 """Serve-layer configuration: request limits, agent/frontend defaults, and the uvicorn bind.
 
-The CORS allowlist (``allowed_origins``/``cors_origins_defaulted``) and env loading come from
-:mod:`rb2.config` and are re-exported here, where the serve layer has always read them from.
+The CORS allowlist (``allowed_origins``/``cors_origins_defaulted``), the ``BASE_URL`` predicates
+the serve layer reads with it, and env loading come from :mod:`rb2.config` and are re-exported
+here, where the serve layer has always read them from.
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ import os
 from pathlib import Path
 
 from rb2.config import allowed_origins as allowed_origins
+from rb2.config import base_url_is_local as base_url_is_local
 from rb2.config import cors_origins_defaulted as cors_origins_defaulted
 from rb2.config import load_env
 

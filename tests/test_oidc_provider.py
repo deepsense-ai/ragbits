@@ -67,6 +67,9 @@ def _clean_env(monkeypatch, tenant):
     for var in SIGN_IN_ENV:
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("BASE_URL", "https://app.example.com")
+    # A deployment-shaped BASE_URL has to name its own CORS origins (ADR 0052) — the localhost dev
+    # default is a boot error off a local origin, and these tests build real apps.
+    monkeypatch.setenv("AGUI_ALLOWED_ORIGINS", "https://app.example.com")
 
 
 # -- what a provider refuses to be ---------------------------------------------------------------

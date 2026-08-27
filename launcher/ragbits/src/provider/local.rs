@@ -246,6 +246,11 @@ impl LocalProvider {
         let state_dir = crate::config::agent_state_dir(&instance.id)?;
         create_private_dir(&state_dir)?;
 
+        // The address users chat with this agent at — its BASE_URL, and the one origin the browser
+        // calls it from (see the export below, and `same_origin_allowlist_for`).
+        let chat_url =
+            crate::config::chat_url_at(name, record, self.server_port, self.public_url.as_deref());
+
         let mut cmd = Command::new(program);
         cmd.args(args)
             .current_dir(run_path)
@@ -266,16 +271,7 @@ impl LocalProvider {
             // Each agent therefore has its own callback URL, registered per agent with the
             // provider. Set before the env-file merge below (like the state dir and frontend dist)
             // so a project can still override it — a deployment behind a real domain does.
-            .env(
-                "BASE_URL",
-                crate::config::chat_url_at(
-                    name,
-                    record,
-                    self.server_port,
-                    self.public_url.as_deref(),
-                )
-                .trim_end_matches('/'),
-            )
+            .env("BASE_URL", chat_url.trim_end_matches('/'))
             .stdout(Stdio::from(log.try_clone()?))
             .stderr(Stdio::from(log))
             .stdin(Stdio::null())
@@ -290,6 +286,13 @@ impl LocalProvider {
         // Set before the env file merges, so a project can still point at its own build.
         if let Some(dist) = default_frontend_dist() {
             cmd.env(brand::ENV_FRONTEND_DIST, dist);
+        }
+        // Off a local origin the agent will not boot with its CORS allowlist left at the serve
+        // layer's localhost dev default (ADR 0052), and the launcher knows the answer: it serves
+        // every agent on one origin, so same-origin is the whole of it. Set before the env file
+        // merges, like BASE_URL, so a project embedding its widget elsewhere states the full list.
+        if let Some(origins) = crate::config::same_origin_allowlist_for(&chat_url) {
+            cmd.env("AGUI_ALLOWED_ORIGINS", origins);
         }
         if let Some(env_file) = env_file {
             for (key, value) in read_env_file(&run_path.join(env_file))? {

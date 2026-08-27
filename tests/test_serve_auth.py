@@ -1160,6 +1160,8 @@ def provisioning_client(monkeypatch, tenant, db_conn):
     monkeypatch.setenv("GOOGLE_CLIENT_ID", "test-client-id")
     monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "test-client-secret")
     monkeypatch.setenv("BASE_URL", "https://example.test")
+    # Off a local origin the CORS allowlist is the operator's to state (ADR 0052).
+    monkeypatch.setenv("AGUI_ALLOWED_ORIGINS", "https://example.test")
     monkeypatch.setenv("AUTH_ROLES", "reviewer")
     for var in ("GGG_URL", "GGG_TOKEN"):
         monkeypatch.delenv(var, raising=False)

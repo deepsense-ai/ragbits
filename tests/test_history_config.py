@@ -6,7 +6,9 @@ an explicit valid value, a malformed value → default, and the clamp edges.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
+from urllib.parse import urlparse
 
 import pytest
 from rb2 import config as ragbits_config
@@ -316,3 +318,75 @@ def test_allowed_origins(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("AGUI_ALLOWED_ORIGINS", " https://a.example ,, https://b.example ")
     assert serve_config.allowed_origins() == ["https://a.example", "https://b.example"]
     assert serve_config.cors_origins_defaulted() is False
+    # An empty value is an answer — "nothing calls me cross-origin" — not the default (ADR 0052).
+    monkeypatch.setenv("AGUI_ALLOWED_ORIGINS", "")
+    assert serve_config.allowed_origins() == []
+    assert serve_config.cors_origins_defaulted() is False
+
+
+@pytest.mark.parametrize(
+    ("base_url", "is_local", "is_insecure"),
+    [
+        # the default bind, and the localhost family a browser exempts from Secure-cookie rules
+        (None, True, False),
+        ("http://localhost:5173", True, False),
+        ("http://127.0.0.1:8100/travel", True, False),
+        ("http://[::1]:8100", True, False),
+        ("https://localhost:8100", True, False),
+        # the whole loopback range, not .1 alone: a browser trusts all of 127.0.0.0/8, and a server
+        # bound to .2 is no more reachable from elsewhere than one bound to .1
+        ("http://127.0.0.2:8100", True, False),
+        ("http://127.1.2.3:8100", True, False),
+        # a deployment: local is False either way, insecure only over plain HTTP
+        ("http://staging.internal:8100", False, True),
+        ("https://app.example.com", False, False),
+        # every interface is not the loopback interface, and a LAN address is reachable by the LAN
+        ("http://0.0.0.0:8100", False, True),
+        ("http://192.168.1.10:8100", False, True),
+        ("http://10.0.0.7:8100", False, True),
+        ("http://172.16.0.9:8100", False, True),
+        # a lookalike host is not the local one
+        ("http://localhost.evil.example", False, True),
+        ("http://127.0.0.1.evil.example", False, True),
+    ],
+)
+def test_base_url_locality_and_cookie_safety_are_two_questions(
+    monkeypatch: pytest.MonkeyPatch, base_url: str | None, is_local: bool, is_insecure: bool
+) -> None:
+    """``base_url_is_local`` asks who can reach the server (the CORS guard's question, ADR 0052);
+    ``base_url_is_insecure`` asks whether a cookie is safe here (the no-auth hatch's, ADR 0039).
+    An ``https://`` deployment separates them: reachable by anyone, but fine for a cookie."""
+    for var in ("BASE_URL", "AGUI_HOST", "AGUI_PORT"):
+        monkeypatch.delenv(var, raising=False)
+    if base_url is not None:
+        monkeypatch.setenv("BASE_URL", base_url)
+
+    assert serve_config.base_url_is_local() is is_local
+    assert ragbits_config.base_url_is_insecure() is is_insecure
+
+
+# --- one question, two implementations -----------------------------------------------------------
+
+
+def test_the_two_locality_judgements_agree() -> None:
+    """The launcher asks this same question in Rust, about the chat URL it hands an agent.
+
+    They are coupled in one direction that hurts: the launcher deciding "local" where this side
+    decides "not local" exports no ``AGUI_ALLOWED_ORIGINS`` to an agent that then refuses to boot on
+    the defaulted allowlist. Rather than restate the cases and hope they stay in step, this reads the
+    launcher's own tables and runs them through the Python predicate — so deleting or narrowing a
+    case on that side is what fails here, which is the point.
+    """
+    source = (Path(__file__).resolve().parents[1] / "launcher/ragbits/src/config.rs").read_text()
+
+    def urls(const: str) -> list[str]:
+        block = re.search(rf"const {const}: \[&str; \d+\] = \[(.*?)\];", source, re.S)
+        assert block is not None, f"{const} is gone from launcher/ragbits/src/config.rs"
+        found = re.findall(r'"([^"]+)"', block.group(1))
+        assert found, f"{const} is empty"
+        return found
+
+    for url in urls("LOCAL_CHAT_URLS"):
+        assert ragbits_config._host_is_local(urlparse(url).hostname or "") is True, url
+    for url in urls("REACHABLE_CHAT_URLS"):
+        assert ragbits_config._host_is_local(urlparse(url).hostname or "") is False, url
