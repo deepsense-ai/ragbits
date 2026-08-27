@@ -247,7 +247,10 @@ pub async fn up(mut config: Config) -> Result<()> {
         .route("/ragbits/api/agents/{name}/start", post(admin::start_agent))
         .route("/ragbits/api/agents/{name}/stop", post(admin::stop_agent))
         .route("/ragbits/api/agents/{name}/logs", get(admin::agent_logs))
-        .route("/ragbits/api/agents/{name}/users", get(admin::agent_users))
+        .route(
+            "/ragbits/api/agents/{name}/users",
+            get(admin::agent_users).post(admin::create_agent_user),
+        )
         // The console reads a project's analytics through here, not through the public proxy path:
         // see `admin::agent_analytics_facts`.
         .route("/ragbits/api/agents/{name}/analytics/facts", get(admin::agent_analytics_facts))

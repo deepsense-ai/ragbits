@@ -7,8 +7,11 @@
  * user should not lose the project list's scroll position and search to a navigation.
  *
  * One request feeds everything, including the expanded per-user panel, so opening a row costs
- * nothing. Every write fans out across the project's instances, so it is applied optimistically and
- * rolled back on failure rather than left showing a state the project never reached.
+ * nothing. Every write reaches ONE instance — the one that answered the listing — because a
+ * revisioned project keeps a separate user directory per instance (ADR 0025); the panel names
+ * that instance rather than implying a project-wide change. Edits are applied optimistically and
+ * rolled back on failure rather than left showing a state the project never reached; creating a
+ * user is not, because the row's id is the project's to mint.
  */
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import { compactNumber, formatCost, formatSpend, timeAgo } from '../console/format'
@@ -18,17 +21,27 @@ import {
     type AccessUser,
     type AccessWrite,
     DEFAULT_DIRECTION,
+    type DraftErrors,
+    type NewUserDraft,
     type SortDirection,
     type SortKey,
     type UserUsage,
+    assignableRoles,
     bulkTargets,
+    MIN_PASSWORD_LENGTH,
+    canCreateUsers,
+    confirmedAccess,
     displayName,
+    emptyDraft,
     isEditable,
+    isLocalProvider,
     listingNotice,
     totals,
     usageAvailability,
     userState,
+    validateNewUser,
     visibleUsers,
+    withNewUser,
     withUser,
 } from './accessState'
 
@@ -73,6 +86,47 @@ async function sendWrite(url: string, patch: { roles: string[]; disabled: boolea
     return JSON.parse(text) as AccessWrite
 }
 
+/**
+ * Pre-provision a user and return the row the project actually wrote.
+ *
+ * Shares the refusal handling with {@link sendWrite} for the same reason: the launcher relays the
+ * project's own answer, and "that address is already in the directory" is the useful part of a 409.
+ */
+async function sendCreate(url: string, draft: NewUserDraft): Promise<AccessWrite> {
+    // Only the chosen provider's half is sent. The project ignores the rest, but a password typed
+    // into a form that was then switched to Google has no business crossing the wire at all.
+    const body = isLocalProvider(draft.provider)
+        ? {
+              provider: draft.provider,
+              roles: draft.roles,
+              username: draft.username.trim().toLowerCase(),
+              password: draft.password,
+              must_change_password: draft.mustChangePassword,
+          }
+        : {
+              provider: draft.provider,
+              roles: draft.roles,
+              email: draft.email.trim(),
+              name: draft.name.trim(),
+          }
+    const response = await fetch(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+    })
+    const text = await response.text()
+    if (!response.ok) {
+        let detail = text.trim()
+        try {
+            detail = (JSON.parse(text) as { detail?: string }).detail ?? detail
+        } catch {
+            // A plain-text refusal from the launcher rather than the project's JSON — use it as-is.
+        }
+        throw new Error(detail || `${response.status}`)
+    }
+    return JSON.parse(text) as AccessWrite
+}
+
 const usersUrl = (project: string) => `/ragbits/api/agents/${encodeURIComponent(project)}/users`
 
 /** A measure that is unknown rather than zero prints as a dash — the rule the payload encodes. */
@@ -93,6 +147,9 @@ export function AccessPanel({ project, compact = false }: { project: string; com
     const [expanded, setExpanded] = useState<string | null>(null)
     const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
     const [busy, setBusy] = useState<ReadonlySet<string>>(new Set())
+    const [draft, setDraft] = useState<NewUserDraft | null>(null)
+    const [draftErrors, setDraftErrors] = useState<DraftErrors>({})
+    const [creating, setCreating] = useState(false)
 
     const load = useCallback(async () => {
         setLoading(true)
@@ -112,11 +169,17 @@ export function AccessPanel({ project, compact = false }: { project: string; com
     useEffect(() => {
         void load()
     }, [load])
+    // A half-typed draft belongs to the project it was opened against; carrying it to another one
+    // would offer roles and a provider that project may not have.
+    useEffect(() => {
+        setDraft(null)
+        setDraftErrors({})
+    }, [project])
 
     /**
-     * Apply, then confirm. The write crosses every instance of the project, so the row shows the
-     * intended state immediately and is put back exactly as it was if any instance refused —
-     * leaving the optimistic value on screen would show access the project never granted.
+     * Apply, then confirm. The row shows the intended state immediately and is put back exactly as
+     * it was if the project refused — leaving the optimistic value on screen would show access the
+     * project never granted.
      *
      * Returns the failure reason rather than displaying it, so a bulk run can report every failure
      * instead of each iteration overwriting the last one's message.
@@ -128,20 +191,17 @@ export function AccessPanel({ project, compact = false }: { project: string; com
             setListing((old) => (old ? { ...old, users: withUser(old.users, user.user_id, patch) } : old))
             try {
                 const confirmed = await sendWrite(`${usersUrl(project)}/${encodeURIComponent(user.user_id)}`, patch)
-                if (confirmed) {
-                    setListing((old) =>
-                        old
-                            ? {
-                                  ...old,
-                                  users: withUser(old.users, user.user_id, {
-                                      roles: confirmed.roles,
-                                      disabled: confirmed.disabled,
-                                      divergent: false,
-                                  }),
-                              }
-                            : old
-                    )
-                }
+                setListing((old) =>
+                    old
+                        ? {
+                              ...old,
+                              users: withUser(old.users, user.user_id, {
+                                  ...confirmedAccess(confirmed, patch),
+                                  divergent: false,
+                              }),
+                          }
+                        : old
+                )
                 return null
             } catch (cause) {
                 setListing((old) => (old ? { ...old, users: withUser(old.users, user.user_id, before) } : old))
@@ -164,11 +224,40 @@ export function AccessPanel({ project, compact = false }: { project: string; com
         [applyWrite]
     )
 
+    /**
+     * Create the drafted user.
+     *
+     * Not optimistic, unlike {@link applyWrite}. A toggle has a known outcome to show immediately,
+     * but a create's row is *minted by the project* — its `user_id` above all — so there is nothing
+     * truthful to render until it answers. Inserting a guess would put a row on screen that no
+     * PATCH could address if the create then failed.
+     */
+    const create = useCallback(async () => {
+        if (!listing || !draft) return
+        const problems = validateNewUser(draft, listing)
+        setDraftErrors(problems)
+        if (Object.keys(problems).length) return
+        setCreating(true)
+        try {
+            const created = await sendCreate(usersUrl(project), draft)
+            setListing((old) => (old ? { ...old, users: withNewUser(old.users, created) } : old))
+            setDraft(null)
+            setDraftErrors({})
+            setError('')
+        } catch (cause) {
+            setError(String(cause instanceof Error ? cause.message : cause))
+        } finally {
+            setCreating(false)
+        }
+    }, [draft, listing, project])
+
     const rows = useMemo(
         () => (listing ? visibleUsers(listing.users, query, sort.key, sort.direction) : []),
         [listing, query, sort]
     )
     const summary = useMemo(() => (listing ? totals(listing) : null), [listing])
+    const roleChoices = useMemo(() => (listing ? assignableRoles(listing) : ['admin']), [listing])
+    const canCreate = listing ? canCreateUsers(listing) : false
     const targets = useMemo(() => (listing ? bulkTargets(listing.users, selected) : []), [listing, selected])
 
     const sortBy = (key: SortKey) =>
@@ -184,8 +273,8 @@ export function AccessPanel({ project, compact = false }: { project: string; com
             return next
         })
     const bulk = async (disabled: boolean) => {
-        // Sequential on purpose: each write already fans out across every instance, and firing a
-        // burst of those at one project would have the operator's bulk action compete with itself.
+        // Sequential on purpose: firing a burst of writes at one project would have the operator's
+        // bulk action compete with itself for that instance's write transaction.
         //
         // Failures are collected and reported once at the end. Reporting per iteration meant a later
         // success cleared an earlier failure's message, so a bulk disable that half-worked finished
@@ -221,6 +310,7 @@ export function AccessPanel({ project, compact = false }: { project: string; com
                         <b>{summary.users}</b>
                         <span>
                             {summary.disabled} disabled
+                            {summary.pending ? ` · ${summary.pending} invited` : ''}
                             {summary.unmanaged ? ` · ${summary.unmanaged} without a sign-in record` : ''}
                         </span>
                     </article>
@@ -258,11 +348,176 @@ export function AccessPanel({ project, compact = false }: { project: string; com
                             value={query}
                             onChange={(event) => setQuery(event.target.value)}
                         />
+                        {canCreate && (
+                            <button
+                                onClick={() => {
+                                    setDraftErrors({})
+                                    setDraft((old) => (old ? null : listing ? emptyDraft(listing) : null))
+                                }}
+                                aria-expanded={draft !== null}
+                            >
+                                {draft ? 'Cancel' : 'Add user'}
+                            </button>
+                        )}
                         <button onClick={() => void load()} disabled={loading}>
                             {loading ? 'Loading…' : 'Refresh'}
                         </button>
                     </div>
                 </div>
+
+                {draft && listing && (
+                    <form
+                        className="accessCreate"
+                        aria-label="Add a user"
+                        onSubmit={(event) => {
+                            event.preventDefault()
+                            void create()
+                        }}
+                    >
+                        <p className="accessCreateNote">
+                            {isLocalProvider(draft.provider)
+                                ? 'This creates an account that can sign in straight away, with the roles set below.'
+                                : 'Access granted here applies the first time this address signs in — the roles are held for them until then.'}{' '}
+                            It is written to <b>{listing.directory.instance ?? 'the instance that answered'}</b>{' '}
+                            only; a project running several instances keeps a separate directory per instance.
+                        </p>
+                        <div className="accessCreateFields">
+                            {/* The hint and the error sit OUTSIDE the <label>, deliberately: nested
+                                they become part of the field's accessible name, so a field would
+                                stop being addressable by its own label the moment it went invalid —
+                                for a screen reader and for a test alike. */}
+                            <div className="accessField">
+                                <label>
+                                    <span>Signs in with</span>
+                                    <select
+                                        value={draft.provider}
+                                        onChange={(event) => setDraft({ ...draft, provider: event.target.value })}
+                                    >
+                                        {(listing.directory.providers ?? []).map((provider) => (
+                                            <option key={provider} value={provider}>
+                                                {provider}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </label>
+                                {draftErrors.provider && <em className="accessFieldError">{draftErrors.provider}</em>}
+                            </div>
+                            {isLocalProvider(draft.provider) ? (
+                                <>
+                                    <div className="accessField">
+                                        <label>
+                                            <span>Username</span>
+                                            <input
+                                                type="text"
+                                                value={draft.username}
+                                                autoFocus
+                                                autoComplete="off"
+                                                aria-invalid={Boolean(draftErrors.username)}
+                                                onChange={(event) =>
+                                                    setDraft({ ...draft, username: event.target.value })
+                                                }
+                                            />
+                                        </label>
+                                        {draftErrors.username && (
+                                            <em className="accessFieldError">{draftErrors.username}</em>
+                                        )}
+                                    </div>
+                                    <div className="accessField">
+                                        <label>
+                                            <span>Password</span>
+                                            <input
+                                                type="password"
+                                                value={draft.password}
+                                                // Never offered to the browser's password manager: this
+                                                // is a secret the operator is setting *for someone else*,
+                                                // and saving it would attach another person's credential
+                                                // to this login.
+                                                autoComplete="new-password"
+                                                aria-invalid={Boolean(draftErrors.password)}
+                                                onChange={(event) =>
+                                                    setDraft({ ...draft, password: event.target.value })
+                                                }
+                                            />
+                                        </label>
+                                        {draftErrors.password ? (
+                                            <em className="accessFieldError">{draftErrors.password}</em>
+                                        ) : (
+                                            <em className="accessFieldHint">
+                                                At least {MIN_PASSWORD_LENGTH} characters.
+                                            </em>
+                                        )}
+                                    </div>
+                                </>
+                            ) : (
+                                <>
+                                    <div className="accessField">
+                                        <label>
+                                            <span>Email</span>
+                                            <input
+                                                type="email"
+                                                value={draft.email}
+                                                autoFocus
+                                                aria-invalid={Boolean(draftErrors.email)}
+                                                onChange={(event) => setDraft({ ...draft, email: event.target.value })}
+                                            />
+                                        </label>
+                                        {draftErrors.email && <em className="accessFieldError">{draftErrors.email}</em>}
+                                    </div>
+                                    <div className="accessField">
+                                        <label>
+                                            <span>Name</span>
+                                            <input
+                                                type="text"
+                                                value={draft.name}
+                                                aria-invalid={Boolean(draftErrors.name)}
+                                                onChange={(event) => setDraft({ ...draft, name: event.target.value })}
+                                            />
+                                        </label>
+                                        {draftErrors.name && <em className="accessFieldError">{draftErrors.name}</em>}
+                                    </div>
+                                </>
+                            )}
+                        </div>
+                        <fieldset className="accessCreateRoles">
+                            <legend>Roles</legend>
+                            {roleChoices.map((role) => (
+                                <label key={role}>
+                                    <input
+                                        type="checkbox"
+                                        checked={draft.roles.includes(role)}
+                                        onChange={() =>
+                                            setDraft({
+                                                ...draft,
+                                                roles: draft.roles.includes(role)
+                                                    ? draft.roles.filter((held) => held !== role)
+                                                    : [...draft.roles, role],
+                                            })
+                                        }
+                                    />
+                                    {role}
+                                </label>
+                            ))}
+                            {draftErrors.roles && <em className="accessFieldError">{draftErrors.roles}</em>}
+                        </fieldset>
+                        {isLocalProvider(draft.provider) && (
+                            <label className="accessCreateToggle">
+                                <input
+                                    type="checkbox"
+                                    checked={draft.mustChangePassword}
+                                    onChange={() =>
+                                        setDraft({ ...draft, mustChangePassword: !draft.mustChangePassword })
+                                    }
+                                />
+                                Make them choose a new password at first sign-in
+                            </label>
+                        )}
+                        <div className="accessCreateActions">
+                            <button type="submit" disabled={creating}>
+                                {creating ? 'Adding…' : 'Add user'}
+                            </button>
+                        </div>
+                    </form>
+                )}
 
                 {targets.length > 0 && (
                     <div className="accessBulk" role="group" aria-label="Bulk access actions">
@@ -287,7 +542,10 @@ export function AccessPanel({ project, compact = false }: { project: string; com
                         ) : (
                             <>
                                 <b>No users yet</b>
-                                <span>Nobody has signed in to this project or driven a turn in it.</span>
+                                <span>
+                                    Nobody has signed in to this project or driven a turn in it.
+                                    {canCreate ? ' Add one to grant access ahead of their first sign-in.' : ''}
+                                </span>
                             </>
                         )}
                     </div>
@@ -375,24 +633,27 @@ export function AccessPanel({ project, compact = false }: { project: string; com
                                                     : '—'}
                                             </td>
                                             <td className="accessRoles">
-                                                <button
-                                                    className="rolePill"
-                                                    role="switch"
-                                                    aria-checked={user.roles.includes('admin')}
-                                                    aria-label={`admin role for ${displayName(user)}`}
-                                                    disabled={!editable || working}
-                                                    title={'The project-local role "admin". It reaches this project\u2019s agents as UserContext.groups and confers no console privilege.'}
-                                                    onClick={() =>
-                                                        void write(user, {
-                                                            roles: user.roles.includes('admin')
-                                                                ? user.roles.filter((role) => role !== 'admin')
-                                                                : [...new Set([...user.roles, 'admin'])],
-                                                            disabled: user.disabled,
-                                                        })
-                                                    }
-                                                >
-                                                    admin
-                                                </button>
+                                                {roleChoices.map((role) => (
+                                                    <button
+                                                        key={role}
+                                                        className="rolePill"
+                                                        role="switch"
+                                                        aria-checked={user.roles.includes(role)}
+                                                        aria-label={`${role} role for ${displayName(user)}`}
+                                                        disabled={!editable || working}
+                                                        title={`The project-local role "${role}". It reaches this project\u2019s agents as UserContext.groups and confers no console privilege.`}
+                                                        onClick={() =>
+                                                            void write(user, {
+                                                                roles: user.roles.includes(role)
+                                                                    ? user.roles.filter((held) => held !== role)
+                                                                    : [...new Set([...user.roles, role])],
+                                                                disabled: user.disabled,
+                                                            })
+                                                        }
+                                                    >
+                                                        {role}
+                                                    </button>
+                                                ))}
                                                 <button
                                                     className="accessSwitch"
                                                     role="switch"

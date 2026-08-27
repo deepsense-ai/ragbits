@@ -58,7 +58,13 @@ const listing = (overrides: Partial<AccessListing> = {}): AccessListing => ({
             usage: usage({ turns: 3, cost_usd: 0.5 }),
         },
     ],
-    directory: { available: true, truncated: false, instance: 'travel' },
+    directory: {
+        available: true,
+        truncated: false,
+        instance: 'travel',
+        roles: ['admin', 'reviewer'],
+        providers: ['google'],
+    },
     usage: {
         available: true,
         source: 'aggregate',
@@ -70,8 +76,16 @@ const listing = (overrides: Partial<AccessListing> = {}): AccessListing => ({
 })
 
 /** Route fetch by method + path, so a test says what the server does rather than call-order. */
-function serve(handlers: { list?: () => Response | Promise<Response>; patch?: () => Response | Promise<Response> }) {
+function serve(handlers: {
+    list?: () => Response | Promise<Response>
+    patch?: () => Response | Promise<Response>
+    post?: (body: unknown) => Response | Promise<Response>
+}) {
     return vi.fn(async (url: string, init?: RequestInit) => {
+        if ((init?.method ?? 'GET') === 'POST') {
+            if (!handlers.post) throw new Error(`unexpected POST ${url}`)
+            return handlers.post(JSON.parse(String(init?.body ?? '{}')))
+        }
         if ((init?.method ?? 'GET') === 'PATCH') {
             if (!handlers.patch) throw new Error(`unexpected PATCH ${url}`)
             return handlers.patch()
@@ -82,6 +96,18 @@ function serve(handlers: { list?: () => Response | Promise<Response>; patch?: ()
 }
 
 const ok = (body: unknown) => new Response(JSON.stringify(body), { status: 200 })
+
+/** A project serving both kinds of sign-in — the deployment the add-user form has to cover. */
+const bothProviders = () =>
+    listing({
+        directory: {
+            available: true,
+            truncated: false,
+            instance: 'travel',
+            roles: ['admin', 'reviewer'],
+            providers: ['google', 'password'],
+        },
+    })
 
 beforeEach(() => {
     vi.stubGlobal('fetch', serve({ list: () => ok(listing()) }))
@@ -211,13 +237,8 @@ describe('AccessPage', () => {
         expect(screen.queryByText(/covers the last/i)).not.toBeInTheDocument()
     })
 
-    it('keeps a fully applied change and clears the error', async () => {
-        const confirmed = {
-            user: { user_id: 'ada', roles: [], disabled: true, in_directory: true },
-            applied: 1,
-            absent: 0,
-            failed: [],
-        }
+    it('keeps a confirmed change and clears the error', async () => {
+        const confirmed = { user_id: 'ada', roles: [], disabled: true, in_directory: true }
         vi.stubGlobal('fetch', serve({ list: () => ok(listing()), patch: () => ok(confirmed) }))
         render(<AccessPage project="classify" onBack={() => {}} />)
 
@@ -297,5 +318,272 @@ describe('AccessPage', () => {
 
         expect(screen.getByText('CONVERSATIONS WRITTEN IN')).toBeInTheDocument()
         expect(fetchMock).toHaveBeenCalledTimes(1)
+    })
+})
+
+describe('adding a user', () => {
+    const created = {
+        user_id: 'pending_deadbeef',
+        email: 'grace@example.com',
+        name: 'Grace Hopper',
+        provider: 'google',
+        roles: ['admin'],
+        disabled: false,
+        pending: true,
+        in_directory: true,
+        usage: null,
+    }
+
+    const openForm = async () => {
+        render(<AccessPage project="classify" onBack={() => {}} />)
+        fireEvent.click(await screen.findByRole('button', { name: 'Add user' }))
+        return screen.getByRole('form', { name: 'Add a user' })
+    }
+
+
+    const fill = (form: HTMLElement, email: string, name: string) => {
+        fireEvent.change(within(form).getByLabelText('Email'), { target: { value: email } })
+        fireEvent.change(within(form).getByLabelText('Name'), { target: { value: name } })
+    }
+
+    it('offers a checkbox per declared role rather than only admin', async () => {
+        const form = await openForm()
+        const roles = within(form).getByRole('group', { name: 'Roles' })
+        expect(within(roles).getByRole('checkbox', { name: 'admin' })).toBeInTheDocument()
+        expect(within(roles).getByRole('checkbox', { name: 'reviewer' })).toBeInTheDocument()
+    })
+
+    it('falls back to admin on a project that declares no roles', async () => {
+        vi.stubGlobal(
+            'fetch',
+            serve({
+                list: () =>
+                    ok(listing({ directory: { available: true, truncated: false, instance: 'travel', providers: ['google'] } })),
+            })
+        )
+        const form = await openForm()
+        const roles = within(form).getByRole('group', { name: 'Roles' })
+        expect(within(roles).getByRole('checkbox', { name: 'admin' })).toBeInTheDocument()
+        expect(within(roles).queryByRole('checkbox', { name: 'reviewer' })).not.toBeInTheDocument()
+    })
+
+    it('is not offered at all when the project serves no sign-in provider', async () => {
+        // A pre-created grant is claimed at sign-in, so with no provider there is nothing to claim
+        // it — offering the form would only produce a 422.
+        vi.stubGlobal(
+            'fetch',
+            serve({
+                list: () =>
+                    ok(listing({ directory: { available: true, truncated: false, instance: 'travel', providers: [] } })),
+            })
+        )
+        render(<AccessPage project="classify" onBack={() => {}} />)
+        await screen.findByRole('checkbox', { name: 'Select Ada Lovelace' })
+        expect(screen.queryByRole('button', { name: 'Add user' })).not.toBeInTheDocument()
+    })
+
+    it('says which instance the user is written to', async () => {
+        // The directory is per instance (ADR 0025) and this write reaches exactly one of them.
+        const form = await openForm()
+        expect(within(form).getByText('travel')).toBeInTheDocument()
+    })
+
+    it('sends the drafted user and puts the new row at the top', async () => {
+        const post = vi.fn((_body: unknown) => new Response(JSON.stringify(created), { status: 201 }))
+        vi.stubGlobal('fetch', serve({ list: () => ok(listing()), post }))
+
+        const form = await openForm()
+        fill(form, 'grace@example.com', 'Grace Hopper')
+        fireEvent.click(within(within(form).getByRole('group', { name: 'Roles' })).getByRole('checkbox', { name: 'admin' }))
+        fireEvent.submit(form)
+
+        await waitFor(() => expect(post).toHaveBeenCalled())
+        expect(post.mock.calls[0][0]).toEqual({
+            email: 'grace@example.com',
+            name: 'Grace Hopper',
+            roles: ['admin'],
+            provider: 'google',
+        })
+
+        const grace = await row('Grace Hopper')
+        expect(chip(grace, 'pending')).toBeInTheDocument()
+        // The form closes on success, so a second submit cannot repeat the create.
+        expect(screen.queryByRole('form', { name: 'Add a user' })).not.toBeInTheDocument()
+    })
+
+    it('trims what the operator typed before sending it', async () => {
+        const post = vi.fn((_body: unknown) => new Response(JSON.stringify(created), { status: 201 }))
+        vi.stubGlobal('fetch', serve({ list: () => ok(listing()), post }))
+
+        const form = await openForm()
+        fill(form, '  grace@example.com  ', '  Grace Hopper  ')
+        fireEvent.submit(form)
+
+        await waitFor(() => expect(post).toHaveBeenCalled())
+        expect(post.mock.calls[0][0]).toMatchObject({ email: 'grace@example.com', name: 'Grace Hopper' })
+    })
+
+    it('names the bad field instead of spending a round trip on it', async () => {
+        const post = vi.fn((_body: unknown) => new Response(JSON.stringify(created), { status: 201 }))
+        vi.stubGlobal('fetch', serve({ list: () => ok(listing()), post }))
+
+        const form = await openForm()
+        fill(form, 'not-an-address', '')
+        fireEvent.submit(form)
+
+        expect(await within(form).findByText(/does not look like an email/i)).toBeInTheDocument()
+        expect(within(form).getByText(/name is required/i)).toBeInTheDocument()
+        expect(post).not.toHaveBeenCalled()
+    })
+
+    it('catches a duplicate address against the listing it already has', async () => {
+        const form = await openForm()
+        fill(form, 'ADA@example.com', 'Ada Again')
+        fireEvent.submit(form)
+        expect(await within(form).findByText(/already has a user with that address/i)).toBeInTheDocument()
+    })
+
+    it('surfaces the project’s refusal and keeps the draft to fix', async () => {
+        vi.stubGlobal(
+            'fetch',
+            serve({
+                list: () => ok(listing()),
+                post: () =>
+                    new Response(JSON.stringify({ detail: 'That address is already in the directory' }), {
+                        status: 409,
+                    }),
+            })
+        )
+
+        const form = await openForm()
+        fill(form, 'grace@example.com', 'Grace Hopper')
+        fireEvent.submit(form)
+
+        await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/already in the directory/i))
+        // Nothing was inserted, and the form is still there with what was typed.
+        expect(screen.queryByRole('checkbox', { name: 'Select Grace Hopper' })).not.toBeInTheDocument()
+        expect(within(form).getByLabelText('Email')).toHaveValue('grace@example.com')
+    })
+
+    it('closes the form without creating anything on cancel', async () => {
+        const post = vi.fn((_body: unknown) => new Response(JSON.stringify(created), { status: 201 }))
+        vi.stubGlobal('fetch', serve({ list: () => ok(listing()), post }))
+
+        const form = await openForm()
+        fill(form, 'grace@example.com', 'Grace Hopper')
+        fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+
+        expect(screen.queryByRole('form', { name: 'Add a user' })).not.toBeInTheDocument()
+        expect(post).not.toHaveBeenCalled()
+    })
+})
+
+describe('adding a local password account', () => {
+    const createdLocal = {
+        user_id: 'ada.lovelace',
+        email: null,
+        name: 'ada.lovelace',
+        provider: 'password',
+        roles: ['admin'],
+        disabled: false,
+        pending: false,
+        in_directory: true,
+        usage: null,
+    }
+
+    const openWith = async (post?: (body: unknown) => Response) => {
+        vi.stubGlobal('fetch', serve({ list: () => ok(bothProviders()), post }))
+        render(<AccessPage project="classify" onBack={() => {}} />)
+        fireEvent.click(await screen.findByRole('button', { name: 'Add user' }))
+        const form = screen.getByRole('form', { name: 'Add a user' })
+        fireEvent.change(within(form).getByLabelText('Signs in with'), { target: { value: 'password' } })
+        return form
+    }
+
+    it('swaps the address fields for a username and a secret', async () => {
+        const form = await openWith()
+        expect(within(form).getByLabelText('Username')).toBeInTheDocument()
+        expect(within(form).getByLabelText('Password')).toBeInTheDocument()
+        // The OAuth2 half's fields are gone, not merely ignored — an operator filling in an email
+        // for an account that will never have one is a form telling them something untrue.
+        expect(within(form).queryByLabelText('Email')).not.toBeInTheDocument()
+        expect(within(form).queryByLabelText('Name')).not.toBeInTheDocument()
+    })
+
+    it('masks the secret and keeps it out of the browser’s password manager', async () => {
+        const form = await openWith()
+        const password = within(form).getByLabelText('Password')
+        expect(password).toHaveAttribute('type', 'password')
+        // The operator is setting someone else's credential; offering to save it would attach
+        // another person's password to this login.
+        expect(password).toHaveAttribute('autocomplete', 'new-password')
+    })
+
+    it('sends the local half only, never the untouched address fields', async () => {
+        const post = vi.fn((_body: unknown) => new Response(JSON.stringify(createdLocal), { status: 201 }))
+        const form = await openWith(post)
+        fireEvent.change(within(form).getByLabelText('Username'), { target: { value: '  ADA.Lovelace ' } })
+        fireEvent.change(within(form).getByLabelText('Password'), { target: { value: 'a-long-enough-secret' } })
+        fireEvent.click(within(within(form).getByRole('group', { name: 'Roles' })).getByRole('checkbox', { name: 'admin' }))
+        fireEvent.submit(form)
+
+        await waitFor(() => expect(post).toHaveBeenCalled())
+        expect(post.mock.calls[0][0]).toEqual({
+            provider: 'password',
+            roles: ['admin'],
+            username: 'ada.lovelace',
+            password: 'a-long-enough-secret',
+            must_change_password: true,
+        })
+    })
+
+    it('offers the forced password change, on by default', async () => {
+        const post = vi.fn((_body: unknown) => new Response(JSON.stringify(createdLocal), { status: 201 }))
+        const form = await openWith(post)
+        const toggle = within(form).getByRole('checkbox', { name: /choose a new password/i })
+        expect(toggle).toBeChecked()
+
+        fireEvent.click(toggle)
+        fireEvent.change(within(form).getByLabelText('Username'), { target: { value: 'ada.lovelace' } })
+        fireEvent.change(within(form).getByLabelText('Password'), { target: { value: 'a-long-enough-secret' } })
+        fireEvent.submit(form)
+
+        await waitFor(() => expect(post).toHaveBeenCalled())
+        expect(post.mock.calls[0][0]).toMatchObject({ must_change_password: false })
+    })
+
+    it('names a bad username or a short secret without spending a round trip', async () => {
+        const post = vi.fn((_body: unknown) => new Response(JSON.stringify(createdLocal), { status: 201 }))
+        const form = await openWith(post)
+        fireEvent.change(within(form).getByLabelText('Username'), { target: { value: 'x' } })
+        fireEvent.change(within(form).getByLabelText('Password'), { target: { value: 'short' } })
+        fireEvent.submit(form)
+
+        expect(await within(form).findByText(/starting with a letter/i)).toBeInTheDocument()
+        expect(within(form).getByText(/At least 12 characters\./)).toBeInTheDocument()
+        expect(post).not.toHaveBeenCalled()
+    })
+
+    it('inserts the new account as active, not pending — it can sign in now', async () => {
+        const post = vi.fn((_body: unknown) => new Response(JSON.stringify(createdLocal), { status: 201 }))
+        const form = await openWith(post)
+        fireEvent.change(within(form).getByLabelText('Username'), { target: { value: 'ada.lovelace' } })
+        fireEvent.change(within(form).getByLabelText('Password'), { target: { value: 'a-long-enough-secret' } })
+        fireEvent.submit(form)
+
+        const row = await screen.findByRole('checkbox', { name: 'Select ada.lovelace' })
+        // eslint-disable-next-line testing-library/no-node-access -- the row is the assertion target
+        expect(chip(row.closest('tr') as HTMLElement, 'active')).toBeInTheDocument()
+    })
+
+    it('keeps what was typed when the provider is switched back', async () => {
+        // Switching is how an operator discovers which half they wanted; discarding their input
+        // would punish them for looking.
+        const form = await openWith()
+        fireEvent.change(within(form).getByLabelText('Username'), { target: { value: 'ada.lovelace' } })
+        fireEvent.change(within(form).getByLabelText('Signs in with'), { target: { value: 'google' } })
+        expect(within(form).getByLabelText('Email')).toHaveValue('')
+        fireEvent.change(within(form).getByLabelText('Signs in with'), { target: { value: 'password' } })
+        expect(within(form).getByLabelText('Username')).toHaveValue('ada.lovelace')
     })
 })

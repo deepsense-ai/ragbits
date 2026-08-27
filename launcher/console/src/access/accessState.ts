@@ -48,6 +48,8 @@ export interface AccessUser {
     disabled: boolean
     /** False when analytics saw them but the directory has no row — usage without manageable access. */
     in_directory?: boolean
+    /** True while this is a grant an operator pre-created and nobody has signed in against yet. */
+    pending?: boolean
     /** True when the project's instances disagreed about this user's access. */
     divergent?: boolean
     usage?: UserUsage | null
@@ -62,6 +64,12 @@ export interface AccessListing {
         truncated: boolean
         /** Which instance answered; the directory is that instance's own record. */
         instance: string | null
+        /** The roles this project declares. Empty on a project whose `ragbits` predates declared
+         *  roles — see {@link assignableRoles}, which is what the UI should read. */
+        roles?: string[]
+        /** The sign-in providers a new user may be pre-provisioned against. Empty means none is
+         *  configured, and creating a user would have nothing to claim the grant. */
+        providers?: string[]
     }
     usage: {
         /** False when there is no per-user usage to be had: no aggregate, or a project it has never
@@ -108,7 +116,7 @@ export function listingNotice(listing: AccessListing): string {
 /** What a write returns: the project's own updated record of the user. */
 export type AccessWrite = AccessUser
 
-export type UserState = 'active' | 'disabled' | 'unmanaged'
+export type UserState = 'active' | 'disabled' | 'pending' | 'unmanaged'
 
 /** Whoever the operator would recognise: a real name, else an address, else the opaque id. */
 export function displayName(user: AccessUser): string {
@@ -122,7 +130,11 @@ export function displayName(user: AccessUser): string {
  */
 export function userState(user: AccessUser): UserState {
     if (user.in_directory === false) return 'unmanaged'
-    return user.disabled ? 'disabled' : 'active'
+    if (user.disabled) return 'disabled'
+    // `pending` before `active` for the same reason `unmanaged` is its own state: the access exists
+    // but nobody has authenticated against it, and calling that "active" would report a sign-in that
+    // has not happened. An operator checking whether an invite landed needs to see the difference.
+    return user.pending ? 'pending' : 'active'
 }
 
 export function isEditable(user: AccessUser): boolean {
@@ -150,7 +162,7 @@ export const DEFAULT_DIRECTION: Record<SortKey, SortDirection> = {
     last: 'desc',
 }
 
-const STATE_ORDER: Record<UserState, number> = { disabled: 0, active: 1, unmanaged: 2 }
+const STATE_ORDER: Record<UserState, number> = { disabled: 0, pending: 1, active: 2, unmanaged: 3 }
 
 /** The sort value, or `null` for genuinely unknown — which sorts last in *both* directions. */
 function sortValue(user: AccessUser, key: SortKey): string | number | null {
@@ -209,6 +221,7 @@ export function visibleUsers(
 export interface AccessTotals {
     users: number
     disabled: number
+    pending: number
     unmanaged: number
     turns: number | null
     /** Null when nothing here was priceable — an unpriced project must not read as a free one. */
@@ -233,15 +246,158 @@ export function totals(listing: AccessListing): AccessTotals {
     return {
         users: rows.length,
         disabled: rows.filter((user) => userState(user) === 'disabled').length,
+        pending: rows.filter((user) => userState(user) === 'pending').length,
         unmanaged: rows.filter((user) => userState(user) === 'unmanaged').length,
         turns,
         spend,
     }
 }
 
+/**
+ * The roles the UI may offer, which is never an empty set.
+ *
+ * A project that declares none — or one on a `ragbits` old enough not to send the header at all —
+ * falls back to `admin`, the role that has always existed and the only one the console ever
+ * offered. Without the fallback an upgrade of the console against an older project would silently
+ * remove the admin checkbox.
+ */
+export function assignableRoles(listing: AccessListing): string[] {
+    const declared = listing.directory.roles ?? []
+    return declared.length ? declared : ['admin']
+}
+
+/** Whether this project can pre-provision at all: a grant is claimed at sign-in, so with no sign-in
+ *  provider there would be nothing to claim it, and the launcher refuses the create. */
+export function canCreateUsers(listing: AccessListing): boolean {
+    return listing.directory.available && (listing.directory.providers ?? []).length > 0
+}
+
+/** The one provider whose accounts this project stores itself, rather than delegating to an IdP. */
+export const PASSWORD_PROVIDER = 'password'
+
+/** True when the chosen provider needs a username and a secret rather than an address. */
+export function isLocalProvider(provider: string): boolean {
+    return provider === PASSWORD_PROVIDER
+}
+
+/**
+ * What the operator has typed into the add-user form.
+ *
+ * One draft covers both provider kinds, and the fields the chosen one does not use are simply
+ * ignored — switching the provider selector must not throw away what was already typed, because an
+ * operator who picks the wrong one first should not be punished for it.
+ */
+export interface NewUserDraft {
+    provider: string
+    roles: string[]
+    /** OAuth2 providers. */
+    email: string
+    name: string
+    /** The local password provider. */
+    username: string
+    password: string
+    mustChangePassword: boolean
+}
+
+export function emptyDraft(listing: AccessListing): NewUserDraft {
+    return {
+        provider: (listing.directory.providers ?? [])[0] ?? '',
+        roles: [],
+        email: '',
+        name: '',
+        username: '',
+        password: '',
+        // A password an administrator chose is a password an administrator knows, so the account is
+        // not really the holder's until they have replaced it. Matches the project's own default.
+        mustChangePassword: true,
+    }
+}
+
+/** Mirrors `ragbits_auth.credentials.USERNAME_PATTERN` — the project is the authority, this only
+ *  names the problem beside the field instead of spending a round trip on it. */
+const USERNAME_PATTERN = /^[a-z][a-z0-9.-]{2,63}$/
+
+/** Mirrors `ragbits_auth.credentials.MIN_PASSWORD_LENGTH`. */
+export const MIN_PASSWORD_LENGTH = 12
+
+/** Per-field complaints, keyed by field; an empty object means the draft is submittable. */
+export type DraftErrors = Partial<Record<keyof NewUserDraft, string>>
+
+/**
+ * Check a draft before it costs a round trip.
+ *
+ * Every rule here is also enforced by the project, which is the authority — this exists to name the
+ * problem next to the field the operator can fix, not to be the gate. The duplicate check is the
+ * one worth having client-side: the project answers a repeat address with a 409 whose text cannot
+ * say *which* existing row it collided with, and the listing already knows.
+ */
+export function validateNewUser(draft: NewUserDraft, listing: AccessListing): DraftErrors {
+    const errors: DraftErrors = {}
+
+    if (isLocalProvider(draft.provider)) {
+        // A local account's id *is* its username, so a clash is a clash on `user_id`, not on an
+        // address — a different row to look for than the OAuth2 half checks.
+        const username = draft.username.trim().toLowerCase()
+        if (!username) errors.username = 'A username is required.'
+        else if (!USERNAME_PATTERN.test(username))
+            errors.username =
+                '3–64 characters: lowercase letters, digits, "." or "-", starting with a letter.'
+        else if (listing.users.some((user) => user.user_id.toLowerCase() === username))
+            errors.username = 'This project already has a user with that username.'
+
+        if (draft.password.length < MIN_PASSWORD_LENGTH)
+            errors.password = `At least ${MIN_PASSWORD_LENGTH} characters.`
+    } else {
+        const email = draft.email.trim()
+        if (!email) errors.email = 'An email address is required.'
+        else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
+            errors.email = 'That does not look like an email address.'
+        else if (listing.users.some((user) => user.email?.trim().toLowerCase() === email.toLowerCase()))
+            errors.email = 'This project already has a user with that address.'
+
+        if (!draft.name.trim()) errors.name = 'A name is required.'
+    }
+
+    const allowed = new Set(assignableRoles(listing))
+    const undeclared = draft.roles.filter((role) => !allowed.has(role))
+    if (undeclared.length) errors.roles = `This project does not declare: ${undeclared.join(', ')}.`
+
+    const providers = listing.directory.providers ?? []
+    if (!draft.provider) errors.provider = 'Choose a sign-in provider.'
+    else if (!providers.includes(draft.provider))
+        errors.provider = `This project does not serve ${draft.provider}.`
+
+    return errors
+}
+
+/**
+ * The fields to keep from a write's confirmation, falling back to what was asked for.
+ *
+ * The project's answer is parsed JSON from another process, so it is validated rather than trusted:
+ * a body missing `roles`, or carrying something that is not an array, must not overwrite a row with
+ * `undefined` — every consumer of `AccessUser.roles` reads it as an array, and one bad response
+ * would take the panel down on its next render.
+ */
+export function confirmedAccess(
+    confirmed: Partial<AccessWrite> | null | undefined,
+    requested: { roles: string[]; disabled: boolean }
+): { roles: string[]; disabled: boolean } {
+    const roles = confirmed?.roles
+    const disabled = confirmed?.disabled
+    return {
+        roles: Array.isArray(roles) && roles.every((role) => typeof role === 'string') ? roles : requested.roles,
+        disabled: typeof disabled === 'boolean' ? disabled : requested.disabled,
+    }
+}
+
 /** Replace one user's row, leaving every other row identically referenced (React sees one change). */
 export function withUser(users: AccessUser[], userId: string, patch: Partial<AccessUser>): AccessUser[] {
     return users.map((user) => (user.user_id === userId ? { ...user, ...patch } : user))
+}
+
+/** Add a freshly created row to the listing, newest first so the operator sees what they just did. */
+export function withNewUser(users: AccessUser[], created: AccessUser): AccessUser[] {
+    return [created, ...users.filter((user) => user.user_id !== created.user_id)]
 }
 
 /** The users a bulk action may actually touch — never the unmanaged ones, whose write would 404. */

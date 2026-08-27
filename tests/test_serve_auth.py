@@ -1012,6 +1012,8 @@ def test_app_use_google_oauth_is_how_sign_in_gets_configured(monkeypatch, db_con
             "enabled": True,
             "auth_types": ["oauth2"],
             "oauth2_providers": ["google"],
+            # A config that declares no roles still offers the one this package defines itself.
+            "roles": ["admin"],
         }
         # ...and the config that reached app.state is the one handed over, not one from the env.
         assert app.state.auth_config.client_id == "explicit-client-id"
@@ -1134,3 +1136,144 @@ def test_the_escape_hatch_overrides_a_published_sign_in_description(monkeypatch,
     app = build_fastapi_app(adapters={}, db=db_conn, extensions={"saml": saml, "web": web_extension()})
     with TestClient(app) as client:
         assert client.get("/api/config").json()["authentication"]["enabled"] is False
+
+
+# ----------------------------------------------------------------------------
+# Creating a user from the console: POST /api/auth/admin/users
+# ----------------------------------------------------------------------------
+
+
+@pytest.fixture
+def provisioning_client(monkeypatch, tenant, db_conn):
+    """An app with a sign-in provider and a declared role vocabulary.
+
+    Distinct from ``app_client``, which deliberately strips Google credentials: pre-provisioning is
+    a grant claimed at a future sign-in, so it is only meaningful on a project that serves one.
+    """
+    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
+    monkeypatch.setenv("EMBED_SIGNING_SECRET", "test-embed-secret")
+    monkeypatch.delenv("RAGBITS_AUTH_DISABLED", raising=False)
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "test-client-id")
+    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "test-client-secret")
+    monkeypatch.setenv("BASE_URL", "https://example.test")
+    monkeypatch.setenv("AUTH_ROLES", "reviewer")
+    for var in ("GGG_URL", "GGG_TOKEN"):
+        monkeypatch.delenv(var, raising=False)
+    app = build_fastapi_app(adapters={}, db=db_conn)
+    with TestClient(app) as client:
+        yield client
+
+
+@pytest.fixture
+def address(request):
+    """A distinct address per test. ``db_conn`` is session-scoped, so a directory row written by one
+    test is still there for the next — and pre-creating an address twice is a 409 by design."""
+    return f"{request.node.name.replace('_', '-')[:60]}@example.com"
+
+
+def _create(client, launcher, address, **body):
+    payload = {"email": address, "name": "Ada Lovelace", "roles": [], "provider": "google"}
+    payload.update(body)
+    return client.post("/api/auth/admin/users", headers=launcher.headers(SCOPE_ADMIN), json=payload)
+
+
+def test_creating_a_user_requires_a_launcher_admin_token(provisioning_client, address):
+    response = provisioning_client.post(
+        "/api/auth/admin/users",
+        json={"email": address, "name": "Ada", "roles": [], "provider": "google"},
+    )
+    assert response.status_code == 401
+
+
+def test_creating_a_user_returns_a_pending_directory_row(provisioning_client, launcher, address):
+    response = _create(provisioning_client, launcher, address, roles=["admin"])
+    assert response.status_code == 201
+    created = response.json()
+    assert created["pending"] is True
+    assert created["roles"] == ["admin"]
+    assert created["email"] == address
+    assert created["email_verified"] is False
+
+    listed = provisioning_client.get("/api/auth/admin/users", headers=launcher.headers(SCOPE_ADMIN))
+    assert any(user["user_id"] == created["user_id"] and user["pending"] for user in listed.json())
+
+
+def test_a_created_user_is_editable_through_the_existing_patch_route(provisioning_client, launcher, address):
+    """The id a create hands back has to survive the launcher's `[A-Za-z0-9_.-]` path check, or the
+    console would list a row it could never edit."""
+    created = _create(provisioning_client, launcher, address).json()
+    assert all(char.isalnum() or char in "_-." for char in created["user_id"])
+    updated = provisioning_client.patch(
+        f"/api/auth/admin/users/{created['user_id']}",
+        headers=launcher.headers(SCOPE_ADMIN),
+        json={"roles": ["admin"], "disabled": False},
+    )
+    assert updated.status_code == 200
+    assert updated.json()["roles"] == ["admin"]
+
+
+def test_creating_the_same_address_twice_is_a_conflict(provisioning_client, launcher, address):
+    assert _create(provisioning_client, launcher, address).status_code == 201
+    conflict = _create(provisioning_client, launcher, address.upper())
+    assert conflict.status_code == 409
+
+
+def test_an_undeclared_role_is_refused(provisioning_client, launcher, address):
+    refused = _create(provisioning_client, launcher, address, roles=["wizard"])
+    assert refused.status_code == 422
+    assert "wizard" in refused.json()["detail"]
+
+
+def test_a_declared_role_is_accepted(provisioning_client, launcher, address):
+    accepted = _create(provisioning_client, launcher, address, roles=["reviewer", "admin"])
+    assert accepted.status_code == 201
+    assert accepted.json()["roles"] == ["admin", "reviewer"]
+
+
+def test_a_provider_the_project_does_not_serve_is_refused(provisioning_client, launcher, address):
+    """The seam a local-credential provider fills in: refused because nothing here could ever
+    authenticate that row, not because the shape is wrong."""
+    refused = _create(provisioning_client, launcher, address, provider="password")
+    assert refused.status_code == 422
+    assert "password" in refused.json()["detail"]
+
+
+def test_creating_a_user_is_refused_when_the_project_serves_no_sign_in(app_client, launcher, address):
+    refused = _create(app_client, launcher, address)
+    assert refused.status_code == 422
+
+
+@pytest.mark.parametrize("email", ["", "   ", "not-an-address", "a" * 310 + "@example.com"])
+def test_a_malformed_address_is_refused(provisioning_client, launcher, email):
+    assert _create(provisioning_client, launcher, email).status_code == 422
+
+
+@pytest.mark.parametrize("name", ["", "   ", "n" * 201])
+def test_a_malformed_name_is_refused(provisioning_client, launcher, address, name):
+    assert _create(provisioning_client, launcher, address, name=name).status_code == 422
+
+
+def test_an_undeclared_role_already_held_stays_editable(provisioning_client, launcher, db_conn, address):
+    """A project that assigned roles through this API before declaring any must not have its users
+    frozen: the admin toggle would be un-saveable while the legacy role rode along in the payload."""
+    import asyncio
+
+    store = AuthSessionStore(db_conn)
+    asyncio.run(store.upsert_user(user_id="google_legacy", email="grace@example.com", name="Grace"))
+    asyncio.run(store.update_user_access("google_legacy", roles=["wizard"], disabled=False))
+
+    updated = provisioning_client.patch(
+        "/api/auth/admin/users/google_legacy",
+        headers=launcher.headers(SCOPE_ADMIN),
+        json={"roles": ["wizard", "admin"], "disabled": False},
+    )
+    assert updated.status_code == 200
+    assert updated.json()["roles"] == ["admin", "wizard"]
+
+    # But it cannot be handed to somebody new.
+    assert _create(provisioning_client, launcher, address, roles=["wizard"]).status_code == 422
+
+
+def test_the_declared_roles_reach_the_console_through_api_config(provisioning_client):
+    published = provisioning_client.get("/api/config").json()
+    assert published["authentication"]["roles"] == ["admin", "reviewer"]

@@ -11,6 +11,7 @@ from datetime import timedelta
 
 import pytest
 from rb2.auth import AUTH_SCHEMA, AuthSessionStore, Session, User
+from rb2.auth.session_store import pending_user_id
 from rb2.auth.tables import OAUTH_STATES, SESSIONS, SESSIONS_BY_EXPIRY, USERS_BY_EMAIL, now_utc
 from rb2.db import Database, apply_schemas
 
@@ -199,3 +200,183 @@ async def test_cleanup_expired_sweeps_sessions_and_states(db, store):
         assert len(view.prefix(SESSIONS_BY_EXPIRY)) == 1  # only the live session's index row
         assert view.get(OAUTH_STATES, ("state-dead",)) is None
         assert view.get(OAUTH_STATES, ("state-live",)) is not None
+
+
+# ----------------------------------------------------------------------------
+# Pre-created ("pending") directory rows and their adoption at first sign-in
+# ----------------------------------------------------------------------------
+
+
+async def test_create_pending_user_lists_as_a_directory_row(store):
+    created = await store.create_pending_user(
+        email="Ada@Example.com", name="Ada Lovelace", roles=["admin"], provider="google"
+    )
+    assert created is not None
+    assert created["user_id"] == pending_user_id("ada@example.com")
+    assert created["roles"] == ["admin"]
+    assert created["pending"] is True
+    # Nobody has proved they own the address yet.
+    assert created["email_verified"] is False
+
+    users, truncated = await store.list_users()
+    assert truncated is False
+    assert [(user["user_id"], user["pending"]) for user in users] == [(created["user_id"], True)]
+
+
+async def test_create_pending_user_normalizes_the_address_for_its_key(store):
+    first = await store.create_pending_user(email="  ADA@example.com ", name="Ada", roles=[], provider="google")
+    assert first is not None
+    assert first["user_id"] == pending_user_id("ada@example.com")
+    # The display value keeps the operator's spelling, only trimmed.
+    assert first["email"] == "ADA@example.com"
+
+
+async def test_create_pending_user_conflicts_with_an_existing_pending_row(store):
+    assert await store.create_pending_user(email="ada@example.com", name="Ada", roles=[], provider="google")
+    assert await store.create_pending_user(email="ADA@EXAMPLE.COM", name="Ada", roles=[], provider="google") is None
+
+
+async def test_create_pending_user_conflicts_with_someone_who_already_signed_in(store):
+    await store.upsert_user(
+        user_id="google_1", email="ada@example.com", name="Ada", provider="google", email_verified=True
+    )
+    assert await store.create_pending_user(email="ada@example.com", name="Ada", roles=[], provider="google") is None
+
+
+async def test_create_pending_user_conflicts_even_when_the_existing_row_is_unverified(store):
+    """An unverified signed-in row is still a row: a second one for the same address would give the
+    operator two entries for one person, only one of which their next sign-in refreshes."""
+    await store.upsert_user(
+        user_id="google_1", email="ada@example.com", name="Ada", provider="google", email_verified=False
+    )
+    assert await store.create_pending_user(email="ada@example.com", name="Ada", roles=[], provider="google") is None
+
+
+async def test_first_sign_in_adopts_the_pending_row_and_keeps_its_roles(store):
+    """The heart of pre-provisioning: the provider's opaque id is unknowable in advance, so the
+    pending row is what carries the operator's grant until a sign-in can claim it."""
+    pending = await store.create_pending_user(
+        email="ada@example.com", name="Ada Lovelace", roles=["admin", "reviewer"], provider="google"
+    )
+    assert pending is not None
+
+    await store.upsert_user(
+        user_id="google_sub_1",
+        email="ada@example.com",
+        name="Ada L",
+        provider="google",
+        email_verified=True,
+    )
+
+    users, _ = await store.list_users()
+    assert len(users) == 1, "the pending row must be consumed, not left beside the real one"
+    (adopted,) = users
+    assert adopted["user_id"] == "google_sub_1"
+    assert adopted["roles"] == ["admin", "reviewer"]
+    assert adopted["pending"] is False
+    # The profile is the IdP's now, not the operator's guess at it.
+    assert adopted["name"] == "Ada L"
+    assert adopted["email_verified"] is True
+    # Access predates the sign-in, and the row says so.
+    assert adopted["created_at"] == pending["created_at"]
+
+
+async def test_adoption_matches_the_address_case_insensitively(store):
+    await store.create_pending_user(email="Ada@Example.com", name="Ada", roles=["admin"], provider="google")
+    await store.upsert_user(
+        user_id="google_sub_1", email="ADA@EXAMPLE.COM", name="Ada", provider="google", email_verified=True
+    )
+    users, _ = await store.list_users()
+    assert len(users) == 1
+    assert users[0]["roles"] == ["admin"]
+
+
+async def test_adoption_never_overrides_the_access_of_someone_already_in_the_directory(store):
+    """A returning user's own row is authoritative. Nothing should be adopted onto it — and there is
+    nothing to adopt, because pre-creating that address was refused in the first place."""
+    await store.upsert_user(
+        user_id="google_sub_1", email="ada@example.com", name="Ada", provider="google", email_verified=True
+    )
+    await store.update_user_access("google_sub_1", roles=["admin"], disabled=True)
+
+    await store.upsert_user(
+        user_id="google_sub_1", email="ada@example.com", name="Ada", provider="google", email_verified=True
+    )
+    roles, disabled = await store.get_user_access("google_sub_1")
+    assert (roles, disabled) == (["admin"], True)
+
+
+async def test_a_pending_row_is_not_resolvable_by_email(store):
+    """The security half of the design. `get_user_by_email` widens conversation shares, so it must
+    only ever resolve an address someone has *proved* they own. Typing an address into the console
+    grants that address roles when its owner signs in — it must not, on its own, hand whoever
+    eventually claims it anything a share was pointed at."""
+    await store.create_pending_user(email="ada@example.com", name="Ada", roles=["admin"], provider="google")
+    assert await store.get_user_by_email("ada@example.com") is None
+
+
+async def test_a_pending_row_becomes_resolvable_only_once_it_is_adopted(store):
+    await store.create_pending_user(email="ada@example.com", name="Ada", roles=["admin"], provider="google")
+    await store.upsert_user(
+        user_id="google_sub_1", email="ada@example.com", name="Ada", provider="google", email_verified=True
+    )
+    resolved = await store.get_user_by_email("ada@example.com")
+    assert resolved is not None and resolved.user_id == "google_sub_1"
+
+
+async def test_a_pending_row_takes_role_edits_like_any_other(store):
+    """It is a real directory row, so the console's existing PATCH works on it unchanged."""
+    created = await store.create_pending_user(email="ada@example.com", name="Ada", roles=[], provider="google")
+    assert created is not None
+    updated = await store.update_user_access(created["user_id"], roles=["admin"], disabled=True)
+    assert updated is not None and updated["roles"] == ["admin"] and updated["disabled"] is True
+
+    await store.upsert_user(
+        user_id="google_sub_1", email="ada@example.com", name="Ada", provider="google", email_verified=True
+    )
+    roles, disabled = await store.get_user_access("google_sub_1")
+    assert (roles, disabled) == (["admin"], True), "an edit made before sign-in must survive it"
+
+
+async def test_pending_user_ids_do_not_collide_across_addresses(store):
+    assert pending_user_id("ada@example.com") != pending_user_id("grace@example.com")
+
+
+async def test_a_pending_id_is_safe_in_a_url_path(store):
+    """The launcher relays `/admin/users/{user_id}` only for `[A-Za-z0-9_.-]`, so an id outside that
+    set would produce a row the console lists and can never edit."""
+    generated = pending_user_id("ada+tag@example.com")
+    assert all(char.isalnum() or char in "_-." for char in generated)
+
+
+async def test_only_a_verified_address_claims_a_pending_grant(store):
+    """The operator named an address, not a person, so the provider's assertion that this signer
+    owns it is the entire basis of the match. Without it there is nothing tying the two together."""
+    await store.create_pending_user(email="ada@example.com", name="Ada", roles=["admin"], provider="google")
+    await store.upsert_user(
+        user_id="google_sub_1", email="ada@example.com", name="Ada", provider="google", email_verified=False
+    )
+
+    roles, _ = await store.get_user_access("google_sub_1")
+    assert roles == [], "an unverified sign-in must not inherit the grant"
+
+    users, _ = await store.list_users()
+    # The grant is still there, unclaimed, and still says so.
+    pending = [user for user in users if user["pending"]]
+    assert len(pending) == 1 and pending[0]["roles"] == ["admin"]
+
+
+async def test_a_later_verified_sign_in_still_claims_the_grant(store):
+    """Refusing an unverified claim must not burn the grant — it stays until someone proves the
+    address, which is the point of keeping the row rather than deleting it."""
+    await store.create_pending_user(email="ada@example.com", name="Ada", roles=["admin"], provider="google")
+    await store.upsert_user(
+        user_id="google_unverified", email="ada@example.com", name="Ada", provider="google", email_verified=False
+    )
+    await store.upsert_user(
+        user_id="google_verified", email="ada@example.com", name="Ada", provider="google", email_verified=True
+    )
+
+    roles, _ = await store.get_user_access("google_verified")
+    assert roles == ["admin"]
+    assert not [user for user in (await store.list_users())[0] if user["pending"]]

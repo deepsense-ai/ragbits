@@ -20,6 +20,7 @@ from urllib.parse import urlencode
 import httpx
 from rb2.db import Database
 
+from .config import ADMIN_ROLE
 from .google_groups import fetch_google_groups
 from .providers import OAuth2Provider
 from .session_store import AuthSessionStore
@@ -219,6 +220,10 @@ class AuthConfig:
     session_expiry_hours: int = 24
     ggg_url: str | None = None
     ggg_token: str | None = None
+    #: The project-local roles an operator may assign, ``ADMIN_ROLE`` first. Carried here rather
+    #: than re-read from the environment per request so an explicitly-constructed config (a test,
+    #: an app that builds its own) declares its vocabulary the same way a deployed one does.
+    roles: tuple[str, ...] = (ADMIN_ROLE,)
 
     def backend(self, db: Database) -> OAuth2AuthenticationBackend:
         return OAuth2AuthenticationBackend(

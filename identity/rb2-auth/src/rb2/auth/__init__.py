@@ -39,8 +39,10 @@ from rb2.serve.identity import IdentityContribution
 
 from .backends import AuthConfig, OAuth2AuthenticationBackend, derive_tenant_key, new_session
 from .config import (
+    ADMIN_ROLE,
     PASSWORD_AUTH_ENV,
     base_url,
+    declared_roles,
     ggg_token,
     ggg_url,
     google_client_id,
@@ -90,6 +92,7 @@ def auth_config_from_env() -> AuthConfig | None:
         redirect_uri=f"{base_url().rstrip('/')}/api/auth/callback/google",
         ggg_url=ggg_url(),
         ggg_token=ggg_token(),
+        roles=declared_roles(),
     )
 
 
@@ -163,6 +166,14 @@ def google_oauth(auth_config: AuthConfig | None = None, *, password_auth: bool |
                 "oauth2_providers": (
                     [app.state.auth_config.provider.name] if app.state.auth_config is not None else []
                 ),
+                # The roles an operator may hand out, published for the same reason the provider
+                # list is: the launcher's console renders a checkbox per declared role when adding
+                # or editing a user, and it has no other way to learn what this project's roles are.
+                #
+                # Read off the OAuth2 config when there is one and from the environment otherwise —
+                # a password-only deployment has no `AuthConfig` at all, and its directory still
+                # hands out roles.
+                "roles": list(app.state.auth_config.roles if app.state.auth_config is not None else declared_roles()),
             }
         else:
             # Nothing here can start a sign-in a browser could complete. Left unpublished, so a
@@ -206,6 +217,7 @@ def extension() -> Extension:
 
 
 __all__ = [
+    "ADMIN_ROLE",
     "AUTH_SCHEMA",
     "PASSWORD_AUTH_ENV",
     "PASSWORD_PROVIDER",

@@ -15,6 +15,7 @@ to own. Write bodies are factored as ``_x_in(txn, ...)`` helpers so they compose
 
 from __future__ import annotations
 
+import hashlib
 from datetime import datetime, timedelta
 
 from rb2.ext.identity import ACCOUNT_ORIGINS, ORIGIN_UNKNOWN
@@ -34,6 +35,27 @@ from .tables import (
 from .types import DirectoryUser, Session, SessionStore, User
 
 _STATE_TTL_MINUTES = 10
+
+#: Marks the ``user_id`` of a directory row an operator created before its owner ever signed in.
+PENDING_PREFIX = "pending_"
+
+
+def pending_user_id(email: str) -> str:
+    """The directory id a pre-created row for ``email`` takes until its owner first signs in.
+
+    *Derived from the address*, which is the whole point: an OAuth provider mints its own opaque id
+    (Google's is ``google_<sub>``) that nobody can know in advance, so a pre-created row can only be
+    found again by the one identifier the operator does know. Deriving it also means pre-creating
+    the same address twice is the same key rather than a second row.
+
+    A hash rather than the address itself, for two reasons. This id travels as a path segment on
+    ``/admin/users/{user_id}`` — which the launcher restricts to ``[A-Za-z0-9_.-]`` before relaying
+    — and an address contains ``@``, so the literal form would produce a row the console could list
+    and never edit. It also keeps an address out of launcher URLs and access logs.
+    """
+    digest = hashlib.sha256(email.strip().lower().encode("utf-8")).hexdigest()
+    return f"{PENDING_PREFIX}{digest[:32]}"
+
 
 #: Ceiling on one unfiltered directory listing. Deliberately far above any directory an operator
 #: would page through by eye — it is a backstop against an unbounded read, not a page size, and the
@@ -88,6 +110,31 @@ class AuthSessionStore(SessionStore):
             AUTH.module_id,
         )
 
+    async def create_pending_user(
+        self,
+        *,
+        email: str,
+        name: str,
+        roles: list[str],
+        provider: str,
+    ) -> dict | None:
+        """Pre-create a directory row for someone who has never signed in, or ``None`` if that
+        address already has one.
+
+        This is how an operator grants access ahead of time. The row is a real ``auth/users`` row —
+        so it lists, edits, replicates and erases exactly like any other — under a
+        :func:`pending_user_id`, and it is *adopted* by :meth:`upsert_user` the first time that
+        address authenticates, which is where the roles set here become the roles the real row
+        carries.
+
+        It is deliberately written ``email_verified=False``: nobody has proved they own this
+        address yet. That is what keeps :meth:`get_user_by_email` from resolving it, so typing an
+        address here can never widen a conversation share to whoever eventually claims it.
+        """
+        return await self.db.awrite(
+            lambda txn: self._create_pending_user_in(txn, email, name, roles, provider), AUTH.module_id
+        )
+
     async def get_user_by_email(self, email: str) -> DirectoryUser | None:
         """Resolve an invited collaborator by email (conversation sharing, ADR 0017).
 
@@ -130,7 +177,13 @@ class AuthSessionStore(SessionStore):
                 if len(rows) >= limit:
                     return (rows, True)
                 rows.append(
-                    {"user_id": key[0], **row, "roles": row.get("roles", []), "disabled": bool(row.get("disabled"))}
+                    {
+                        "user_id": key[0],
+                        **row,
+                        "roles": row.get("roles", []),
+                        "disabled": bool(row.get("disabled")),
+                        "pending": bool(row.get("pending")),
+                    }
                 )
             return (rows, False)
 
@@ -188,6 +241,41 @@ class AuthSessionStore(SessionStore):
             self._set_credential_in(txn, user_id, username, password_hash, must_change_password)
 
         await self.db.awrite(write, AUTH.module_id)
+
+    async def create_local_user(
+        self, user_id: str, *, username: str, password_hash: str, roles: list[str], must_change_password: bool
+    ) -> dict | None:
+        """Create a local account *and* its roles in one transaction, or ``None`` if the id is taken.
+
+        The create-shaped sibling of :meth:`set_password`, which is deliberately create-or-replace so
+        an administrator can reset a forgotten password. "Add a user" must not silently reset an
+        existing one, so this refuses instead — and it is the difference between a 201 and a 409 on
+        the console's form.
+
+        Roles are written in the same transaction rather than by a following ``update_user_access``:
+        a local account that exists but has not got the roles the operator asked for is a wrong
+        answer, and a second call is a second chance to fail between them.
+        """
+
+        def write(txn: WriteView) -> dict | None:
+            if txn.get(USERS, (user_id,)) is not None:
+                return None
+            self._upsert_user_in(
+                txn,
+                user_id,
+                None,  # email: a local account has none until the console can set one
+                username,
+                None,  # picture
+                None,  # hd — the Google Workspace claim; meaningless here
+                PASSWORD_PROVIDER,
+                # A local user is their own tenant, exactly as `set_password` decides it.
+                user_id,
+                False,  # email_verified: nothing verified an address that was never collected
+            )
+            self._set_credential_in(txn, user_id, username, password_hash, must_change_password)
+            return self._update_user_access_in(txn, user_id, roles, disabled=False)
+
+        return await self.db.awrite(write, AUTH.module_id)
 
     async def replace_password(self, user_id: str, *, password_hash: str) -> bool:
         """The self-service change: a new secret, chosen by the user. ``False`` if no such account.
@@ -294,6 +382,18 @@ class AuthSessionStore(SessionStore):
         now = now_utc()
         existing = txn.get(USERS, (user_id,))
         created_at = existing["created_at"] if existing is not None else now
+        # A first sign-in adopts whatever an operator pre-granted to this address, in the same
+        # transaction that creates the real row: the provider's opaque id is only knowable now, so
+        # this is the one moment the pending row and its owner can be connected. For a row that
+        # already exists there is nothing to adopt — its own access is authoritative.
+        #
+        # Only a *verified* address may claim a grant. The operator named an address, not a person,
+        # so the provider's assertion that this signer owns it is the whole basis of the match; an
+        # unverified sign-in leaves the pending row in place, where it still reads as unclaimed.
+        adopted = AuthSessionStore._adopt_pending_in(txn, email) if existing is None and email_verified else None
+        if adopted is not None:
+            created_at = adopted.get("created_at", created_at)
+        access_from = existing if existing is not None else adopted
         txn.put(
             USERS,
             (user_id,),
@@ -308,8 +408,8 @@ class AuthSessionStore(SessionStore):
                 "created_at": created_at,
                 "updated_at": now,
                 # Access is project-local and managed separately from the IdP profile refresh.
-                "roles": existing.get("roles", []) if existing is not None else [],
-                "disabled": bool(existing.get("disabled")) if existing is not None else False,
+                "roles": access_from.get("roles", []) if access_from is not None else [],
+                "disabled": bool(access_from.get("disabled")) if access_from is not None else False,
             },
         )
         old_email = existing.get("email") if existing is not None else None
@@ -319,6 +419,59 @@ class AuthSessionStore(SessionStore):
             txn.delete(USERS_BY_EMAIL, (old_lower, user_id))
         if new_lower is not None:
             txn.put(USERS_BY_EMAIL, (new_lower, user_id), {"updated_at": now, "email_verified": email_verified})
+
+    @staticmethod
+    def _adopt_pending_in(txn: WriteView, email: str | None) -> dict | None:
+        """Claim and remove the pending row for ``email``, returning it, or ``None`` if there is none.
+
+        A keyed lookup, not an index scan: :func:`pending_user_id` derives the id from the address,
+        which is precisely why pre-creation keys rows that way.
+        """
+        if not email:
+            return None
+        row = txn.get(USERS, (pending_user_id(email),))
+        if row is None or not row.get("pending"):
+            return None
+        txn.delete(USERS, (pending_user_id(email),))
+        return row
+
+    @staticmethod
+    def _create_pending_user_in(txn: WriteView, email: str, name: str, roles: list[str], provider: str) -> dict | None:
+        normalized = email.strip().lower()
+        if not normalized or AuthSessionStore._email_taken_in(txn, normalized):
+            return None
+        now = now_utc()
+        user_id = pending_user_id(normalized)
+        row = {
+            "email": email.strip(),
+            "name": name,
+            "picture": None,
+            "hd": None,
+            "provider": provider,
+            "tenant_key": None,
+            # Nobody has proved they own this address yet — see create_pending_user.
+            "email_verified": False,
+            "created_at": now,
+            "updated_at": now,
+            "roles": sorted(set(roles)),
+            "disabled": False,
+            "pending": True,
+        }
+        txn.put(USERS, (user_id,), row)
+        # No ``users_by_email`` entry on purpose. That index answers "which signed-in user owns this
+        # address" and every read of it requires a verified row, so a pending entry could only ever
+        # be skipped; leaving it out keeps upsert_user the index's single maintainer (tables.py).
+        return {"user_id": user_id, **row}
+
+    @staticmethod
+    def _email_taken_in(view: ReadView, email_lower: str) -> bool:
+        """Whether the directory already knows this address — as a signed-in user (verified or not)
+        or as a row someone already pre-created. Both make a second pre-creation a conflict."""
+        if view.get(USERS, (pending_user_id(email_lower),)) is not None:
+            return True
+        for _key, _entry in view.prefix(USERS_BY_EMAIL, email_lower):
+            return True
+        return False
 
     @staticmethod
     def _update_user_access_in(txn: WriteView, user_id: str, roles: list[str], disabled: bool) -> dict | None:

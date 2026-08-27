@@ -12,6 +12,7 @@ provision one account and tests reuse it wherever the password itself is not wha
 from __future__ import annotations
 
 import asyncio
+import json
 import uuid
 
 import pytest
@@ -28,6 +29,7 @@ from rb2.auth.credentials import (
     verify_password,
 )
 from rb2.auth.password import LoginAccepted, LoginRefused, PasswordAuthenticationBackend
+from ragbits_auth.router import AdminUserResponse
 from rb2.auth.session_store import AuthSessionStore
 from rb2.auth.tables import CREDENTIALS, USERS, USERS_BY_EMAIL
 from rb2.auth.throttle import LoginThrottle, LoginThrottles
@@ -411,3 +413,132 @@ def test_changing_a_password_without_a_session_is_401(password_client):
         "/api/auth/password", json={"current_password": PASSWORD, "new_password": "a-brand-new-password"}
     )
     assert response.status_code == 401
+
+
+# --- adding a local account from the operator console ---------------------------------------------
+
+
+def _create(client, launcher, **body):
+    payload = {"provider": "password", "roles": [], "must_change_password": True}
+    payload.update(body)
+    return client.post("/api/auth/admin/users", headers=launcher.headers(SCOPE_ADMIN), json=payload)
+
+
+def _cleanup_local(db_conn, username: str) -> None:
+    with db_conn.write_sync("auth") as txn:
+        txn.delete(CREDENTIALS, (username,))
+        txn.delete(USERS, (username,))
+
+
+def test_the_console_creates_a_local_account_with_roles_in_one_call(password_client, launcher, db_conn):
+    """The operator's whole intent in one request: an account that can sign in, already carrying the
+    access they meant to grant. Two calls would leave a window where it has neither."""
+    try:
+        created = _create(
+            password_client, launcher, username="ada.lovelace", password="a-long-enough-secret", roles=["admin"]
+        )
+        assert created.status_code == 201
+        row = created.json()
+        assert row["user_id"] == "ada.lovelace"
+        assert row["provider"] == "password"
+        assert row["roles"] == ["admin"]
+        assert row["disabled"] is False
+        # Not a pending grant: there is nothing to adopt, the account is real now.
+        assert row["pending"] is False
+
+        # And it signs in immediately, with the roles the console set.
+        signed_in = password_client.post(
+            "/api/auth/login", json={"username": "ada.lovelace", "password": "a-long-enough-secret"}
+        )
+        assert signed_in.status_code == 200
+        assert signed_in.json()["must_change_password"] is True
+        assert password_client.get("/api/auth/user").json()["groups"] == ["admin"]
+    finally:
+        _cleanup_local(db_conn, "ada.lovelace")
+
+
+def test_a_created_account_never_leaks_its_secret(password_client, launcher, db_conn):
+    try:
+        row = _create(password_client, launcher, username="grace.hopper", password="another-long-secret").json()
+        # The one response in this package that could plausibly be shaped like a credential record.
+        # `provider: "password"` is the account's kind and is fine; a secret or a digest is not.
+        assert "another-long-secret" not in json.dumps(row)
+        assert not any("hash" in key or key == "password" for key in row)
+        assert set(row) <= set(AdminUserResponse.model_fields)
+    finally:
+        _cleanup_local(db_conn, "grace.hopper")
+
+
+def test_adding_an_existing_username_is_refused_rather_than_a_silent_reset(password_client, launcher, db_conn):
+    """`PUT .../password` is the route that overwrites a secret, and it says so. "Add a user"
+    resetting somebody's password by accident is the surprise this exists to prevent."""
+    try:
+        first = _create(password_client, launcher, username="ada.lovelace", password="the-first-secret")
+        assert first.status_code == 201
+        clash = _create(password_client, launcher, username="ADA.Lovelace", password="a-different-secret")
+        assert clash.status_code == 409
+
+        # The original secret still works — nothing was overwritten.
+        assert (
+            password_client.post(
+                "/api/auth/login", json={"username": "ada.lovelace", "password": "the-first-secret"}
+            ).status_code
+            == 200
+        )
+    finally:
+        _cleanup_local(db_conn, "ada.lovelace")
+
+
+@pytest.mark.parametrize("password", ["", "short", "x" * 11])
+def test_a_password_below_the_floor_is_refused(password_client, launcher, password):
+    assert _create(password_client, launcher, username="ada.lovelace", password=password).status_code == 422
+
+
+@pytest.mark.parametrize("username", ["", "ab", "1alice", "has_underscore", "UPPER!"])
+def test_a_malformed_username_is_refused(password_client, launcher, username):
+    assert _create(password_client, launcher, username=username, password="a-long-enough-secret").status_code == 422
+
+
+def test_a_local_account_cannot_be_created_onto_an_oauth2_id(password_client, launcher):
+    """The id spaces cannot overlap — `_` is not a legal local username, so `google_<sub>` is
+    unreachable from this route however an administrator spells it."""
+    refused = _create(password_client, launcher, username="google_1234", password="a-long-enough-secret")
+    assert refused.status_code == 422
+
+
+def test_creating_a_password_user_is_refused_when_the_provider_is_off(no_password_client, launcher):
+    refused = _create(no_password_client, launcher, username="ada.lovelace", password="a-long-enough-secret")
+    assert refused.status_code == 422
+    assert "password" in refused.json()["detail"]
+
+
+def test_the_console_is_told_the_password_provider_is_available(password_client, launcher):
+    listing = password_client.get("/api/auth/admin/users", headers=launcher.headers(SCOPE_ADMIN))
+    assert listing.headers["x-ragbits-directory-providers"] == "password"
+    # With no Google client configured, `password` is the only thing that could sign anyone in.
+    assert listing.headers["x-ragbits-directory-roles"] == "admin"
+
+
+def test_a_local_account_can_be_banned_and_its_roles_changed(password_client, launcher, db_conn):
+    """The two things the console's row controls do, against a local account: they go through the
+    same PATCH every other row uses, because the local id is path-safe by construction."""
+    try:
+        created = _create(
+            password_client, launcher, username="ada.lovelace", password="a-long-enough-secret", roles=["admin"]
+        ).json()
+
+        patched = password_client.patch(
+            f"/api/auth/admin/users/{created['user_id']}",
+            headers=launcher.headers(SCOPE_ADMIN),
+            json={"roles": [], "disabled": True},
+        )
+        assert patched.status_code == 200
+        assert patched.json() == {**patched.json(), "roles": [], "disabled": True}
+
+        # Banned means it cannot sign in — refused at the door, distinguishably from a bad password.
+        refused = password_client.post(
+            "/api/auth/login", json={"username": "ada.lovelace", "password": "a-long-enough-secret"}
+        )
+        assert refused.status_code == 403
+    finally:
+        _cleanup_local(db_conn, "ada.lovelace")

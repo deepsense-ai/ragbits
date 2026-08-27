@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hmac
 import logging
+from collections.abc import Sequence
 from typing import Annotated
 
 from fastapi import APIRouter, Cookie, HTTPException, Request, Response
@@ -28,6 +29,7 @@ from .backends import AuthConfig
 from .config import (
     cookie_path,
     cookies_secure,
+    declared_roles,
     embed_signing_secret,
     validate_return_to,
 )
@@ -50,6 +52,15 @@ logger = logging.getLogger(__name__)
 #: Set when ``GET /admin/users`` returned the front of the directory rather than all of it. Absent
 #: means the listing is complete — a caller that ignores the header is wrong only when it is capped.
 DIRECTORY_TRUNCATED_HEADER = "x-ragbits-directory-truncated"
+
+#: The roles an operator may assign here, comma-separated, on ``GET /admin/users``. A header for the
+#: same reason truncation is one: the body array *is* this route's wire contract, and the console
+#: needs to know what to offer as checkboxes without a second round trip to ``/api/config``.
+DIRECTORY_ROLES_HEADER = "x-ragbits-directory-roles"
+
+#: The sign-in providers a user may be created against, comma-separated — every provider that could
+#: later sign them in. Empty when the project serves none, which is also when creation is refused.
+DIRECTORY_PROVIDERS_HEADER = "x-ragbits-directory-providers"
 
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -182,6 +193,35 @@ class AdminUserAccess(BaseModel):
     disabled: bool = False
 
 
+class AdminUserCreate(BaseModel):
+    """Add a user from the console, for either kind of provider this server serves.
+
+    The two halves are genuinely different acts, which is why one body carries both rather than
+    pretending they are the same shape:
+
+    - An **OAuth2** provider mints its own id at first sign-in and nobody can know it in advance, so
+      only ``email``/``name`` are given and the row is *pre-created* under the address, to be adopted
+      when its owner arrives.
+    - The **password** provider has no such round trip. ``username``/``password`` create a complete,
+      immediately usable account — there is nothing to wait for and nothing to adopt.
+
+    Unused fields for the chosen provider are ignored rather than rejected, so a console that keeps
+    both sets of inputs in one form does not have to clear the hidden half before submitting.
+    """
+
+    provider: str
+    roles: list[str] = []
+    #: OAuth2 providers only.
+    email: str | None = None
+    name: str | None = None
+    #: The password provider only.
+    username: str | None = None
+    password: str | None = None
+    #: Password provider only. Defaults to ``True`` for the reason `SetPasswordRequest` documents:
+    #: a password an administrator chose is one an administrator knows.
+    must_change_password: bool = True
+
+
 class AdminUserResponse(BaseModel):
     user_id: str
     email: str | None = None
@@ -192,6 +232,8 @@ class AdminUserResponse(BaseModel):
     email_verified: bool | None = None
     roles: list[str] = []
     disabled: bool = False
+    #: True while this row is a pre-created grant nobody has signed in against yet.
+    pending: bool = False
 
 
 # ------------------------------------------------------------------
@@ -202,6 +244,56 @@ class AdminUserResponse(BaseModel):
 def _require_launcher(request: Request) -> None:
     """Authenticate the launcher's private project-administration channel."""
     require_launcher(request, SCOPE_ADMIN)
+
+
+def _role_vocabulary(request: Request) -> tuple[str, ...]:
+    """The roles this project declares, ``admin`` always among them.
+
+    Read from the running config when there is one, and from the environment otherwise, because the
+    admin routes serve a project whose sign-in is not configured too — its directory still lists and
+    still edits.
+    """
+    auth_config = getattr(request.app.state, "auth_config", None)
+    return auth_config.roles if auth_config is not None else declared_roles()
+
+
+def _oauth_providers(request: Request) -> tuple[str, ...]:
+    """The OAuth2 sign-in providers this project serves. Empty when none is configured."""
+    auth_config = getattr(request.app.state, "auth_config", None)
+    return (auth_config.provider.name,) if auth_config is not None else ()
+
+
+def _password_enabled(request: Request) -> bool:
+    """Whether this deployment asked for local password sign-in.
+
+    Reads the same app-state flag :func:`_password_backend` gates on, so "the console offers it" and
+    "the login route answers it" cannot disagree.
+    """
+    return getattr(request.app.state, "password_throttles", None) is not None
+
+
+def _sign_in_providers(request: Request) -> tuple[str, ...]:
+    """Every provider a user may be *created against* — which is exactly every provider that could
+    later sign them in. Creating against anything else leaves an account nobody can reach."""
+    return _oauth_providers(request) + ((PASSWORD_PROVIDER,) if _password_enabled(request) else ())
+
+
+def _validated_roles(request: Request, roles: list[str], *, already_held: Sequence[str] = ()) -> list[str]:
+    """The one place a role list is checked, so the create and update routes cannot drift apart.
+
+    Beyond the size bounds, a role must be one the project declared — the check that turns a
+    misspelled role from a silently-stored string into a 422 at the boundary. ``already_held``
+    exempts roles a row *currently* carries: a project that assigned roles through this API before
+    it declared any must stay editable, or an undeclared legacy role would make its user's admin
+    toggle permanently un-saveable.
+    """
+    if len(roles) > 32 or any(not role or len(role) > 64 for role in roles):
+        raise HTTPException(status_code=422, detail="Invalid roles")
+    allowed = set(_role_vocabulary(request)) | set(already_held)
+    unknown = sorted(set(roles) - allowed)
+    if unknown:
+        raise HTTPException(status_code=422, detail=f"Undeclared roles: {', '.join(unknown)}")
+    return sorted(set(roles))
 
 
 @router.get("/admin/users", response_model=list[AdminUserResponse])
@@ -217,17 +309,18 @@ async def list_admin_users(request: Request, response: Response) -> list[dict]:
     users, truncated = await AuthSessionStore(request.app.state.db).list_users()
     if truncated:
         response.headers[DIRECTORY_TRUNCATED_HEADER] = "true"
+    response.headers[DIRECTORY_ROLES_HEADER] = ",".join(_role_vocabulary(request))
+    response.headers[DIRECTORY_PROVIDERS_HEADER] = ",".join(_sign_in_providers(request))
     return users
 
 
 @router.patch("/admin/users/{user_id}", response_model=AdminUserResponse)
 async def update_admin_user(user_id: str, body: AdminUserAccess, request: Request) -> dict:
     _require_launcher(request)
-    if len(body.roles) > 32 or any(not role or len(role) > 64 for role in body.roles):
-        raise HTTPException(status_code=422, detail="Invalid roles")
-    updated = await AuthSessionStore(request.app.state.db).update_user_access(
-        user_id, roles=body.roles, disabled=body.disabled
-    )
+    store = AuthSessionStore(request.app.state.db)
+    held, _ = await store.get_user_access(user_id)
+    roles = _validated_roles(request, body.roles, already_held=held)
+    updated = await store.update_user_access(user_id, roles=roles, disabled=body.disabled)
     if updated is None:
         raise HTTPException(status_code=404, detail="Unknown user")
     return updated
@@ -339,6 +432,75 @@ async def change_own_password(
         raise HTTPException(status_code=404, detail="No local credential for this account")
     logger.info("Local password changed by user '%s'", session.user.user_id)
     return Response(status_code=204)
+
+
+@router.post("/admin/users", response_model=AdminUserResponse, status_code=201)
+async def create_admin_user(body: AdminUserCreate, request: Request) -> dict:
+    """Add a user to this project's directory, with roles, from the console.
+
+    Two shapes behind one route, because "add a user" is one operator intent:
+
+    - ``provider="password"`` writes a complete local account — profile, secret and roles in one
+      transaction — that can sign in immediately.
+    - an OAuth2 provider writes a *pending* row keyed by address, adopted with its roles by the
+      first sign-in from it.
+
+    Either way the provider must be one this project actually serves, checked before anything is
+    written: an account against a provider that cannot sign anyone in is a row nobody can ever
+    reach, and for the OAuth2 half a grant nothing will ever adopt.
+    """
+    _require_launcher(request)
+    providers = _sign_in_providers(request)
+    if body.provider not in providers:
+        served = ", ".join(providers) if providers else "none"
+        raise HTTPException(
+            status_code=422, detail=f"Unsupported provider: {body.provider} (this project serves: {served})"
+        )
+    roles = _validated_roles(request, body.roles)
+    store = AuthSessionStore(request.app.state.db)
+
+    if body.provider == PASSWORD_PROVIDER:
+        return await _create_local_user(store, body, roles)
+    return await _create_pending_user(store, body, roles)
+
+
+async def _create_local_user(store: AuthSessionStore, body: AdminUserCreate, roles: list[str]) -> dict:
+    """A complete local account: username, secret and roles, usable the moment this returns."""
+    try:
+        username = validate_username(body.username or "")
+        validate_password(body.password or "")
+    except InvalidCredentialError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    created = await store.create_local_user(
+        user_id_for(username),
+        username=username,
+        password_hash=await hash_password(body.password or ""),
+        roles=roles,
+        must_change_password=body.must_change_password,
+    )
+    if created is None:
+        # Refused rather than reset. `set_password` is the route that overwrites an existing
+        # secret, and it says so; "add a user" quietly resetting someone's password would be the
+        # worst kind of surprise on this surface.
+        raise HTTPException(status_code=409, detail="That username is already taken")
+    logger.info("Local account '%s' created from the console (roles=%d)", username, len(roles))
+    return created
+
+
+async def _create_pending_user(store: AuthSessionStore, body: AdminUserCreate, roles: list[str]) -> dict:
+    """A grant held against an address until its owner first signs in."""
+    email = (body.email or "").strip()
+    name = (body.name or "").strip()
+    if not email or "@" not in email or len(email) > 320:
+        raise HTTPException(status_code=422, detail="Invalid email")
+    if not name or len(name) > 200:
+        raise HTTPException(status_code=422, detail="Invalid name")
+
+    created = await store.create_pending_user(email=email, name=name, roles=roles, provider=body.provider)
+    if created is None:
+        raise HTTPException(status_code=409, detail="That address is already in the directory")
+    return created
 
 
 @router.get("/authorize/google", response_model=AuthorizeResponse)

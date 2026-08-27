@@ -25,8 +25,11 @@ from rb2.db import KeyColumn, ModuleHandle, Schema
 
 AUTH = ModuleHandle("auth")
 
-# -> {email, name, picture, hd, provider, tenant_key, email_verified, created_at, updated_at}
+# -> {email, name, picture, hd, provider, tenant_key, email_verified, created_at, updated_at,
+#     roles, disabled, pending?}
 # One row per known user, refreshed on every sign-in (was ``auth_users`` + ON CONFLICT upsert).
+# ``pending`` marks a row an operator pre-created for someone who has not signed in yet; the first
+# sign-in from that address adopts its access and deletes it (AuthSessionStore.create_pending_user).
 USERS = AUTH.table("users", key=("user_id",))
 # (index) -> {updated_at, email_verified} — the invite-by-email lookup (was
 # ``idx_auth_users_email`` on lower(email)). Maintained ONLY by AuthSessionStore.upsert_user

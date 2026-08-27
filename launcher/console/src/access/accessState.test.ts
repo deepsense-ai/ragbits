@@ -3,7 +3,11 @@ import {
     type AccessListing,
     type AccessUser,
     type UserUsage,
+    assignableRoles,
     bulkTargets,
+    canCreateUsers,
+    confirmedAccess,
+    emptyDraft,
     displayName,
     isEditable,
     listingNotice,
@@ -12,7 +16,10 @@ import {
     totals,
     usageAvailability,
     userState,
+    isLocalProvider,
+    validateNewUser,
     visibleUsers,
+    withNewUser,
     withUser,
 } from './accessState'
 
@@ -51,9 +58,20 @@ const user = (overrides: Partial<AccessUser> = {}): AccessUser => ({
     ...overrides,
 })
 
-const listing = (users: AccessUser[], unattributed: UserUsage | null = null): AccessListing => ({
+const listing = (
+    users: AccessUser[],
+    unattributed: UserUsage | null = null,
+    directory: Partial<AccessListing['directory']> = {}
+): AccessListing => ({
     users,
-    directory: { available: true, truncated: false, instance: 'travel' },
+    directory: {
+        available: true,
+        truncated: false,
+        instance: 'travel',
+        roles: ['admin', 'reviewer'],
+        providers: ['google'],
+        ...directory,
+    },
     usage: { available: true, source: 'aggregate', exact: true, window: null, unattributed },
 })
 
@@ -173,7 +191,7 @@ describe('totals', () => {
                 usage({ turns: 3, cost_usd: 0.25 })
             )
         )
-        expect(summary).toEqual({ users: 3, disabled: 1, unmanaged: 1, turns: 10, spend: 1.75 })
+        expect(summary).toEqual({ users: 3, disabled: 1, pending: 0, unmanaged: 1, turns: 10, spend: 1.75 })
     })
 
     it('reports unknown spend as unknown rather than zero', () => {
@@ -184,7 +202,7 @@ describe('totals', () => {
 
     it('reports unknown usage as unknown, not an empty project', () => {
         const summary = totals(listing([user({ usage: null })]))
-        expect(summary).toEqual({ users: 1, disabled: 0, unmanaged: 0, turns: null, spend: null })
+        expect(summary).toEqual({ users: 1, disabled: 0, pending: 0, unmanaged: 0, turns: null, spend: null })
     })
 })
 
@@ -238,5 +256,232 @@ describe('listingNotice', () => {
         })
         expect(notice).toMatch(/no user directory/i)
         expect(notice).toMatch(/capped/i)
+    })
+})
+
+describe('userState for a pre-created row', () => {
+    it('separates an invited user from one who has actually signed in', () => {
+        // The access exists, but nobody has authenticated against it. Reporting that as "active"
+        // would tell an operator an invite landed when it has not.
+        expect(userState(user({ pending: true }))).toBe('pending')
+        expect(userState(user({ pending: false }))).toBe('active')
+        expect(userState(user({}))).toBe('active')
+    })
+
+    it('still reports disabled ahead of pending — a revoked invite is revoked', () => {
+        expect(userState(user({ pending: true, disabled: true }))).toBe('disabled')
+    })
+
+    it('counts invited rows in the header tiles', () => {
+        const summary = totals(listing([user({ user_id: 'a', pending: true }), user({ user_id: 'b' })]))
+        expect(summary.pending).toBe(1)
+        expect(summary.users).toBe(2)
+    })
+
+    it('is editable like any other directory row', () => {
+        expect(isEditable(user({ pending: true }))).toBe(true)
+    })
+})
+
+describe('assignableRoles', () => {
+    it('offers what the project declares', () => {
+        expect(assignableRoles(listing([]))).toEqual(['admin', 'reviewer'])
+    })
+
+    it('falls back to admin when the project declares nothing', () => {
+        // A project on a `ragbits` that predates declared roles sends no vocabulary. Without the
+        // fallback, upgrading the console would silently remove the admin checkbox.
+        expect(assignableRoles(listing([], null, { roles: [] }))).toEqual(['admin'])
+        expect(assignableRoles(listing([], null, { roles: undefined }))).toEqual(['admin'])
+    })
+})
+
+describe('canCreateUsers', () => {
+    it('needs both a directory to write to and a provider to claim the grant', () => {
+        expect(canCreateUsers(listing([]))).toBe(true)
+        expect(canCreateUsers(listing([], null, { providers: [] }))).toBe(false)
+        expect(canCreateUsers(listing([], null, { providers: undefined }))).toBe(false)
+        expect(canCreateUsers(listing([], null, { available: false }))).toBe(false)
+    })
+})
+
+describe('emptyDraft', () => {
+    it('preselects the project’s only provider so the common case needs no choice', () => {
+        expect(emptyDraft(listing([]))).toEqual({
+            provider: 'google',
+            roles: [],
+            email: '',
+            name: '',
+            username: '',
+            password: '',
+            mustChangePassword: true,
+        })
+    })
+
+    it('leaves the provider blank when there is none to preselect', () => {
+        expect(emptyDraft(listing([], null, { providers: [] })).provider).toBe('')
+    })
+})
+
+describe('validateNewUser', () => {
+    const draft = (overrides: Partial<ReturnType<typeof emptyDraft>> = {}) => ({
+        provider: 'google',
+        roles: ['admin'],
+        email: 'grace@example.com',
+        name: 'Grace Hopper',
+        username: '',
+        password: '',
+        mustChangePassword: true,
+        ...overrides,
+    })
+
+    it('passes a complete draft', () => {
+        expect(validateNewUser(draft(), listing([]))).toEqual({})
+    })
+
+    it('requires an address that looks like one', () => {
+        expect(validateNewUser(draft({ email: '' }), listing([])).email).toBeDefined()
+        expect(validateNewUser(draft({ email: '   ' }), listing([])).email).toBeDefined()
+        expect(validateNewUser(draft({ email: 'grace' }), listing([])).email).toBeDefined()
+        expect(validateNewUser(draft({ email: 'grace@example' }), listing([])).email).toBeDefined()
+    })
+
+    it('catches a duplicate address before it costs a 409', () => {
+        // The project refuses this too, but its answer cannot name which row was hit.
+        const errors = validateNewUser(draft({ email: 'ADA@Example.com' }), listing([user()]))
+        expect(errors.email).toContain('already')
+    })
+
+    it('ignores surrounding whitespace when matching an existing address', () => {
+        const existing = listing([user({ email: '  ada@example.com  ' })])
+        expect(validateNewUser(draft({ email: 'ada@example.com' }), existing).email).toBeDefined()
+    })
+
+    it('requires a name', () => {
+        expect(validateNewUser(draft({ name: '  ' }), listing([])).name).toBeDefined()
+    })
+
+    it('refuses a role the project does not declare', () => {
+        const errors = validateNewUser(draft({ roles: ['admin', 'wizard'] }), listing([]))
+        expect(errors.roles).toContain('wizard')
+    })
+
+    it('accepts no roles at all — access without a role is still access', () => {
+        expect(validateNewUser(draft({ roles: [] }), listing([]))).toEqual({})
+    })
+
+    it('refuses a provider the project does not serve', () => {
+        expect(validateNewUser(draft({ provider: 'password' }), listing([])).provider).toContain('password')
+        expect(validateNewUser(draft({ provider: '' }), listing([])).provider).toBeDefined()
+    })
+
+    it('reports every bad field at once rather than one at a time', () => {
+        const errors = validateNewUser(draft({ email: '', name: '', provider: 'nope' }), listing([]))
+        expect(Object.keys(errors).sort()).toEqual(['email', 'name', 'provider'])
+    })
+})
+
+describe('withNewUser', () => {
+    it('puts the new row first, where the operator is looking', () => {
+        const created = user({ user_id: 'new', pending: true })
+        expect(withNewUser([user({ user_id: 'ada' })], created).map((row) => row.user_id)).toEqual(['new', 'ada'])
+    })
+
+    it('replaces rather than duplicates a row the listing already had', () => {
+        const created = user({ user_id: 'ada', roles: ['admin'] })
+        const merged = withNewUser([user({ user_id: 'ada' }), user({ user_id: 'bob' })], created)
+        expect(merged.map((row) => row.user_id)).toEqual(['ada', 'bob'])
+        expect(merged[0].roles).toEqual(['admin'])
+    })
+})
+
+describe('confirmedAccess', () => {
+    const requested = { roles: ['admin'], disabled: true }
+
+    it('takes the project’s answer when it is well formed', () => {
+        expect(confirmedAccess({ roles: ['reviewer'], disabled: false }, requested)).toEqual({
+            roles: ['reviewer'],
+            disabled: false,
+        })
+    })
+
+    it('falls back to what was asked for when a field is missing', () => {
+        // The row must never end up holding `undefined` where every reader expects an array — one
+        // unexpected body would otherwise take the whole panel down on its next render.
+        expect(confirmedAccess({}, requested)).toEqual(requested)
+        expect(confirmedAccess(null, requested)).toEqual(requested)
+        expect(confirmedAccess(undefined, requested)).toEqual(requested)
+    })
+
+    it('rejects a field of the wrong shape rather than storing it', () => {
+        expect(confirmedAccess({ roles: 'admin' } as never, requested).roles).toEqual(['admin'])
+        expect(confirmedAccess({ roles: [1, 2] } as never, requested).roles).toEqual(['admin'])
+        expect(confirmedAccess({ disabled: 'yes' } as never, requested).disabled).toBe(true)
+    })
+})
+
+describe('validateNewUser for a local password account', () => {
+    const local = (overrides: Partial<ReturnType<typeof emptyDraft>> = {}) => ({
+        provider: 'password',
+        roles: ['admin'],
+        email: '',
+        name: '',
+        username: 'ada.lovelace',
+        password: 'a-long-enough-secret',
+        mustChangePassword: true,
+        ...overrides,
+    })
+    const withPassword = (users: AccessUser[] = []) =>
+        listing(users, null, { providers: ['google', 'password'] })
+
+    it('passes a complete local draft, needing no address or display name', () => {
+        // The OAuth2 half's required fields are not this half's — a local account has no address
+        // until somebody collects one.
+        expect(validateNewUser(local(), withPassword())).toEqual({})
+    })
+
+    it('enforces the username shape the project will enforce anyway', () => {
+        expect(validateNewUser(local({ username: '' }), withPassword()).username).toBeDefined()
+        expect(validateNewUser(local({ username: 'ab' }), withPassword()).username).toBeDefined()
+        expect(validateNewUser(local({ username: '1alice' }), withPassword()).username).toBeDefined()
+        // `_` is banned so a local username can never be spelled onto a `google_<sub>` row.
+        expect(validateNewUser(local({ username: 'google_1' }), withPassword()).username).toBeDefined()
+    })
+
+    it('catches a username already taken, matching on the id a local account owns', () => {
+        const taken = withPassword([user({ user_id: 'ada.lovelace', email: null })])
+        expect(validateNewUser(local({ username: 'ADA.Lovelace' }), taken).username).toContain('already')
+    })
+
+    it('holds the password floor', () => {
+        expect(validateNewUser(local({ password: '' }), withPassword()).password).toBeDefined()
+        expect(validateNewUser(local({ password: 'x'.repeat(11) }), withPassword()).password).toBeDefined()
+        expect(validateNewUser(local({ password: 'x'.repeat(12) }), withPassword()).password).toBeUndefined()
+    })
+
+    it('does not hold the local draft to the OAuth2 half’s rules, or the reverse', () => {
+        // Switching provider must not surface errors about fields the chosen half never reads.
+        const localErrors = validateNewUser(local({ email: 'nonsense', name: '' }), withPassword())
+        expect(localErrors.email).toBeUndefined()
+        expect(localErrors.name).toBeUndefined()
+
+        const oauthErrors = validateNewUser(
+            local({ provider: 'google', email: 'grace@example.com', name: 'Grace', username: '!!', password: '' }),
+            withPassword()
+        )
+        expect(oauthErrors.username).toBeUndefined()
+        expect(oauthErrors.password).toBeUndefined()
+    })
+
+    it('still validates roles for both kinds', () => {
+        expect(validateNewUser(local({ roles: ['wizard'] }), withPassword()).roles).toContain('wizard')
+    })
+})
+
+describe('isLocalProvider', () => {
+    it('names the one provider whose accounts this project stores itself', () => {
+        expect(isLocalProvider('password')).toBe(true)
+        expect(isLocalProvider('google')).toBe(false)
+        expect(isLocalProvider('')).toBe(false)
     })
 })

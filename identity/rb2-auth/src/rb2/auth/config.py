@@ -1,4 +1,4 @@
-"""Config for the auth capability: the Google OAuth2 and embed-token settings, and nothing else.
+"""Config for the auth capability: the Google OAuth2, embed-token and role settings, and nothing else.
 
 Everything general — ``load_env``, ``base_url``, ``cookie_path``, ``cookies_secure``,
 ``allowed_origins``, ``validate_return_to``, the tenancy defaults — used to be duplicated here,
@@ -6,8 +6,8 @@ by hand, because this package could not import ``ragbits`` without creating a cy
 extension now (ADR 0039) and the dependency points one way, so those live in
 :mod:`rb2.config` and are re-exported below for the routes that read them.
 
-What is left is genuinely auth's own: which Google client this server is, and the secret that
-signs embed tokens.
+What is left is genuinely auth's own: which Google client this server is, the secret that signs
+embed tokens, and the project-local roles an operator may hand out.
 """
 
 from __future__ import annotations
@@ -29,12 +29,14 @@ from rb2.config import (
 from rb2.core.identity import no_auth_enabled
 
 __all__ = [
+    "ADMIN_ROLE",
     "allowed_origins",
     "base_url",
     "base_url_is_insecure",
     "cookie_path",
     "cookies_secure",
     "configured",
+    "declared_roles",
     "default_tenant",
     "default_user",
     "embed_signing_secret",
@@ -53,6 +55,34 @@ __all__ = [
 #: wanted?". A deployment that gains a local login it never asked for gains an attack surface it is
 #: not watching, so the answer has to be something an operator wrote down.
 PASSWORD_AUTH_ENV = "LOCAL_PASSWORD_AUTH"
+
+
+#: The one role this package defines itself. It is always in the vocabulary, so a project that
+#: declares nothing keeps exactly the behaviour it had before roles were declarable at all.
+ADMIN_ROLE = "admin"
+
+
+def declared_roles() -> tuple[str, ...]:
+    """The project-local roles an operator may assign, from ``AUTH_ROLES`` (comma-separated).
+
+    Roles reach a project's agents as ``UserContext.groups`` and confer no console privilege; what
+    each one *means* is the project's own business. Declaring them is what lets the console offer a
+    checkbox per role instead of a free-text field, and what lets the admin routes reject a
+    misspelled role at the boundary rather than storing it.
+
+    :data:`ADMIN_ROLE` is always included and always first. Blank entries are dropped, so
+    ``AUTH_ROLES="reviewer,,analyst "`` is two roles.
+    """
+    load_env()
+    declared = (os.getenv("AUTH_ROLES") or "").split(",")
+    seen = {ADMIN_ROLE}
+    roles = [ADMIN_ROLE]
+    for role in declared:
+        role = role.strip()
+        if role and role not in seen:
+            seen.add(role)
+            roles.append(role)
+    return tuple(roles)
 
 
 def embed_signing_secret() -> str | None:

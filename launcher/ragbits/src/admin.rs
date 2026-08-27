@@ -448,17 +448,24 @@ pub async fn agent_users(
     )
     .await;
 
-    let (rows, directory_available, truncated, instance) = match directory {
+    let (rows, directory_available, truncated, instance, roles, providers) = match directory {
         Ok(relayed) if relayed.status.is_success() => {
             let parsed: Vec<serde_json::Value> =
                 serde_json::from_slice(&relayed.bytes).unwrap_or_default();
-            (parsed, true, false, Some(relayed.instance))
+            (
+                parsed,
+                true,
+                header_flag(&relayed.headers, DIRECTORY_TRUNCATED_HEADER),
+                Some(relayed.instance),
+                header_list(&relayed.headers, DIRECTORY_ROLES_HEADER),
+                header_list(&relayed.headers, DIRECTORY_PROVIDERS_HEADER),
+            )
         }
         // 404 means this project serves no directory route at all — `rb2-auth` is not installed.
         // Nothing is wrong and nothing is missing; there is simply no identity record here, and a
         // usage-only listing is still worth showing.
         Ok(relayed) if relayed.status == StatusCode::NOT_FOUND => {
-            (Vec::new(), false, false, Some(relayed.instance))
+            (Vec::new(), false, false, Some(relayed.instance), Vec::new(), Vec::new())
         }
         Ok(relayed) => return (relayed.status, relayed.bytes).into_response(),
         Err(response) => return response,
@@ -473,6 +480,14 @@ pub async fn agent_users(
             "available": directory_available,
             "truncated": truncated,
             "instance": instance,
+            // What the console may offer when adding or editing a user. Empty means this project
+            // is on a `ragbits` that predates declared roles — the console falls back to `admin`,
+            // the one role that has always existed.
+            "roles": roles,
+            // Empty means no sign-in provider is configured, which is also when creation is
+            // refused: a pre-created grant is claimed at sign-in, so with no way to sign in there
+            // is nothing to claim it.
+            "providers": providers,
         },
         // What the usage column covers, so the tab states its scope instead of implying one.
         "usage": {
@@ -670,6 +685,34 @@ where
     }
 }
 
+/// Pre-provision a user on the project's directory, before they have ever signed in.
+///
+/// Deliberately not fanned out across the project's instances. A revisioned project keeps a
+/// separate directory per instance (ADR 0025), and this reaches exactly one of them — the named
+/// instance, or the first healthy one — same as [`update_agent_user`]. Creating on each in turn
+/// would be a multi-write with no transaction across it, half-applied the moment one instance is
+/// unreachable; the console says which instance answered instead.
+pub async fn create_agent_user(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    Query(target): Query<InstanceQuery>,
+    Json(body): Json<serde_json::Value>,
+) -> Response {
+    if !body.is_object() {
+        return (StatusCode::UNPROCESSABLE_ENTITY, "expected a JSON object\n").into_response();
+    }
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: target.instance.as_deref() },
+        Method::POST,
+        "/api/auth/admin/users",
+        Some(body),
+        Scope::Admin,
+        DIRECTORY_TIMEOUT,
+    )
+    .await
+}
+
 pub async fn update_agent_user(
     State(state): State<AppState>,
     Path((name, user_id)): Path<(String, String)>,
@@ -745,6 +788,33 @@ fn is_relayable_user_id(user_id: &str) -> bool {
 /// A user-directory lookup is an indexed read of a handful of rows.
 const DIRECTORY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// What `rb2-auth` states about a directory listing in headers rather than in the body, because
+/// the body array is the wire contract every compliant image serves (`ragbits_auth.router`).
+const DIRECTORY_TRUNCATED_HEADER: &str = "x-ragbits-directory-truncated";
+const DIRECTORY_ROLES_HEADER: &str = "x-ragbits-directory-roles";
+const DIRECTORY_PROVIDERS_HEADER: &str = "x-ragbits-directory-providers";
+
+/// A comma-separated header as a list, empty when absent, unparseable or blank. An older project
+/// simply does not send these, and that is a supported answer rather than an error.
+fn header_list(headers: &hyper::HeaderMap, name: &str) -> Vec<String> {
+    headers
+        .get(name)
+        .and_then(|value| value.to_str().ok())
+        .map(|value| {
+            value
+                .split(',')
+                .map(str::trim)
+                .filter(|item| !item.is_empty())
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn header_flag(headers: &hyper::HeaderMap, name: &str) -> bool {
+    headers.get(name).and_then(|value| value.to_str().ok()).is_some_and(|value| value == "true")
+}
+
 /// An analytics request scans the project's whole database, under a deadline the project itself
 /// enforces (`ragbits_analytics.router.DEADLINE_SECONDS`, 10s). The launcher has to outwait that, or
 /// it would turn a scan that finished into a gateway error.
@@ -775,6 +845,10 @@ struct Relayed {
     status: StatusCode,
     bytes: axum::body::Bytes,
     instance: String,
+    /// The project's own response headers. `rb2-auth` states things about a listing here rather
+    /// than wrapping the body — whether the directory was capped, and which roles it declares —
+    /// because the body array *is* the wire contract `ragbits-conform` probes.
+    headers: hyper::HeaderMap,
 }
 
 async fn relay_to_project(
@@ -864,13 +938,14 @@ async fn relay_raw(
         }
     };
     let status = response.status();
+    let headers = response.headers().clone();
     let bytes = match response.into_body().collect().await {
         Ok(body) => body.to_bytes(),
         Err(_) => {
             return Err((StatusCode::BAD_GATEWAY, "invalid project response\n").into_response())
         }
     };
-    Ok(Relayed { status, bytes, instance: instance.id })
+    Ok(Relayed { status, bytes, instance: instance.id, headers })
 }
 
 /// `timeout` comes from the active provider: reaching a child process on loopback and reaching a
@@ -1117,6 +1192,60 @@ fn reserved_subject() -> Response {
          check the identity header the authenticating edge sends"
     );
     (StatusCode::FORBIDDEN, "this identity cannot own a layout\n").into_response()
+}
+
+/// The directory listing's header parsing, pinned on every target: an older project sends none of
+/// these headers, so "absent" has to mean "this project does not say", never a parse failure.
+#[cfg(test)]
+mod directory_header_tests {
+    use super::{header_flag, header_list};
+
+    fn headers(pairs: &[(&str, &str)]) -> hyper::HeaderMap {
+        let mut map = hyper::HeaderMap::new();
+        for (name, value) in pairs {
+            map.insert(
+                hyper::header::HeaderName::from_bytes(name.as_bytes()).unwrap(),
+                hyper::header::HeaderValue::from_str(value).unwrap(),
+            );
+        }
+        map
+    }
+
+    #[test]
+    fn a_missing_header_is_an_empty_list_not_a_failure() {
+        assert!(header_list(&headers(&[]), "x-ragbits-directory-roles").is_empty());
+    }
+
+    #[test]
+    fn a_comma_separated_header_splits_and_trims() {
+        let map = headers(&[("x-ragbits-directory-roles", "admin, reviewer ,analyst")]);
+        assert_eq!(header_list(&map, "x-ragbits-directory-roles"), ["admin", "reviewer", "analyst"]);
+    }
+
+    #[test]
+    fn blank_entries_are_dropped_rather_than_offered_as_a_role() {
+        let map = headers(&[("x-ragbits-directory-roles", "admin,,  ,reviewer,")]);
+        assert_eq!(header_list(&map, "x-ragbits-directory-roles"), ["admin", "reviewer"]);
+    }
+
+    #[test]
+    fn an_empty_header_declares_nothing() {
+        assert!(header_list(
+            &headers(&[("x-ragbits-directory-roles", "")]),
+            "x-ragbits-directory-roles"
+        )
+        .is_empty());
+    }
+
+    #[test]
+    fn only_the_literal_true_sets_the_flag() {
+        let name = "x-ragbits-directory-truncated";
+        assert!(header_flag(&headers(&[(name, "true")]), name));
+        assert!(!header_flag(&headers(&[(name, "false")]), name));
+        // Not a general truthiness check: the project sends the literal string or nothing.
+        assert!(!header_flag(&headers(&[(name, "1")]), name));
+        assert!(!header_flag(&headers(&[]), name));
+    }
 }
 
 /// Kept beside [`LayoutScope`] rather than in this file's other `mod tests`, which is `cfg(unix)`
