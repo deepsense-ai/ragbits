@@ -10,10 +10,53 @@ interface UserResponse {
     must_change_password?: boolean
 }
 
-/** What the server said it can sign a user in with (`/api/config`'s `authentication.auth_types`).
- *  A server may offer several at once, so this is a list rather than a mode. */
+/** The legacy shape: `/api/config`'s `authentication.auth_types`, which names *flows* rather than
+ *  providers. Still read as a fallback — see {@link providersFrom}. */
 const OAUTH2 = 'oauth2'
 const PASSWORD = 'password'
+
+/** One provider as the gate renders it, mirroring `authentication.providers`. */
+interface Provider {
+    name: string
+    displayName: string
+    kind: 'redirect' | 'credentials'
+}
+
+/**
+ * What to render, from whichever shape the server speaks.
+ *
+ * `authentication.providers` is the real answer and names each provider, so two redirect providers
+ * become two buttons. A server that predates it reports only `auth_types`, which names flows — at
+ * most one redirect flow, and `'oauth2'` could only ever have meant Google there, so that is what
+ * it becomes. Reconstructing the old shape here rather than branching at each render site keeps the
+ * screen below written against one thing.
+ */
+function providersFrom(
+    authProviders: Provider[] | undefined,
+    authTypes: string[]
+): Provider[] {
+    if (authProviders?.length) return authProviders
+    return [
+        ...(authTypes.includes(OAUTH2)
+            ? [
+                  {
+                      name: 'google',
+                      displayName: 'Google',
+                      kind: 'redirect' as const,
+                  },
+              ]
+            : []),
+        ...(authTypes.includes(PASSWORD)
+            ? [
+                  {
+                      name: PASSWORD,
+                      displayName: 'Username and password',
+                      kind: 'credentials' as const,
+                  },
+              ]
+            : []),
+    ]
+}
 
 /** Shown for every failed sign-in, whatever the server said. The backend already answers a wrong
  *  password and an unknown username identically on purpose (it would otherwise be an oracle for
@@ -47,12 +90,16 @@ const FIELD_CLASS =
 export function SignInGate({
     apiUrl,
     authTypes,
+    authProviders,
     children,
 }: {
     apiUrl: string
     /** Defaults to the Google flow: a server that reports sign-in is on but names no types is one
      *  that predates `auth_types`, and Google was the only thing it could have meant. */
     authTypes?: string[]
+    /** `/api/config`'s `authentication.providers`. Takes precedence over `authTypes` when the
+     *  server sends it; empty or absent falls back to `authTypes`. */
+    authProviders?: Provider[]
     children: React.ReactNode
 }) {
     const [status, setStatus] = useState<Status>('checking')
@@ -106,7 +153,7 @@ export function SignInGate({
         return (
             <SignedOut
                 apiUrl={apiUrl}
-                authTypes={authTypes ?? [OAUTH2]}
+                providers={providersFrom(authProviders, authTypes ?? [OAUTH2])}
                 onSignedIn={() => void check().then(setStatus)}
             />
         )
@@ -119,23 +166,23 @@ export function SignInGate({
  *  live in the conditional branches above). */
 function SignedOut({
     apiUrl,
-    authTypes,
+    providers,
     onSignedIn,
 }: {
     apiUrl: string
-    authTypes: string[]
+    providers: Provider[]
     onSignedIn: () => void
 }) {
     const [error, setError] = useState<string | null>(null)
-    const offersPassword = authTypes.includes(PASSWORD)
-    const offersGoogle = authTypes.includes(OAUTH2)
+    const offersPassword = providers.some((p) => p.kind === 'credentials')
+    const redirectProviders = providers.filter((p) => p.kind === 'redirect')
 
-    const signInWithGoogle = async () => {
+    const signInWith = async (name: string) => {
         setError(null)
         try {
             const returnTo = encodeURIComponent(window.location.href)
             const res = await fetch(
-                `${apiUrl}/api/auth/authorize/google?return_to=${returnTo}`,
+                `${apiUrl}/api/auth/authorize/${encodeURIComponent(name)}?return_to=${returnTo}`,
                 { credentials: 'include' }
             )
             if (!res.ok) {
@@ -167,7 +214,7 @@ function SignedOut({
                 />
             )}
 
-            {offersPassword && offersGoogle && (
+            {offersPassword && redirectProviders.length > 0 && (
                 <div className="flex w-full max-w-xs items-center gap-3">
                     <span className="h-px flex-1 bg-line" />
                     <span className="text-xs text-ink-faint">or</span>
@@ -175,16 +222,17 @@ function SignedOut({
                 </div>
             )}
 
-            {offersGoogle && (
+            {redirectProviders.map((provider) => (
                 <button
+                    key={provider.name}
                     type="button"
-                    onClick={() => void signInWithGoogle()}
+                    onClick={() => void signInWith(provider.name)}
                     className="agui-button"
                     data-variant={offersPassword ? 'bordered' : 'solid'}
                 >
-                    Sign in with Google
+                    Sign in with {provider.displayName}
                 </button>
-            )}
+            ))}
 
             {error && (
                 <p role="alert" className="max-w-sm text-sm text-alert">

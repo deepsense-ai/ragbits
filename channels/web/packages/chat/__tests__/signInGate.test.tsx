@@ -106,6 +106,104 @@ describe('SignInGate', () => {
         ).toBeInTheDocument()
     })
 
+    it('renders one button per redirect provider the server names', async () => {
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async () => ({ ok: false, status: 401 }) as Response)
+        )
+
+        render(
+            <SignInGate
+                apiUrl="http://x"
+                authProviders={[
+                    { name: 'google', displayName: 'Google', kind: 'redirect' },
+                    { name: 'entra', displayName: 'Microsoft', kind: 'redirect' },
+                    {
+                        name: 'password',
+                        displayName: 'Username and password',
+                        kind: 'credentials',
+                    },
+                ]}
+            >
+                <div>the chat</div>
+            </SignInGate>
+        )
+
+        expect(
+            await screen.findByRole('button', { name: /sign in with google/i })
+        ).toBeInTheDocument()
+        expect(
+            screen.getByRole('button', { name: /sign in with microsoft/i })
+        ).toBeInTheDocument()
+        expect(screen.getByLabelText(/username/i)).toBeInTheDocument()
+    })
+
+    it('asks the named provider for its authorize URL, not a hardcoded one', async () => {
+        const fetched: string[] = []
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async (url: string) => {
+                fetched.push(url)
+                if (url.includes('/api/auth/user'))
+                    return { ok: false, status: 401 } as Response
+                return json({ authorize_url: 'http://idp/go' })
+            })
+        )
+        // jsdom refuses a real navigation; the assertion is on the URL that was asked for.
+        vi.stubGlobal('location', { href: 'http://x/chat' })
+
+        render(
+            <SignInGate
+                apiUrl="http://x"
+                authProviders={[
+                    { name: 'entra', displayName: 'Microsoft', kind: 'redirect' },
+                ]}
+            >
+                <div>the chat</div>
+            </SignInGate>
+        )
+
+        fireEvent.click(
+            await screen.findByRole('button', { name: /sign in with microsoft/i })
+        )
+
+        await waitFor(() =>
+            expect(
+                fetched.some((url) =>
+                    url.startsWith('http://x/api/auth/authorize/entra?return_to=')
+                )
+            ).toBe(true)
+        )
+    })
+
+    it('prefers the provider list over the legacy auth types', async () => {
+        // A server sending both must not render the Google button `auth_types` implies alongside
+        // the providers it actually named.
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async () => ({ ok: false, status: 401 }) as Response)
+        )
+
+        render(
+            <SignInGate
+                apiUrl="http://x"
+                authTypes={['oauth2']}
+                authProviders={[
+                    { name: 'entra', displayName: 'Microsoft', kind: 'redirect' },
+                ]}
+            >
+                <div>the chat</div>
+            </SignInGate>
+        )
+
+        expect(
+            await screen.findByRole('button', { name: /sign in with microsoft/i })
+        ).toBeInTheDocument()
+        expect(
+            screen.queryByRole('button', { name: /sign in with google/i })
+        ).not.toBeInTheDocument()
+    })
+
     it('signs in with a local password and re-checks the user rather than trusting the login body', async () => {
         let signedIn = false
         const fetchMock = vi.fn(async (url: string) => {

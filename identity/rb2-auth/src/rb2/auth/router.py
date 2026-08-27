@@ -14,8 +14,11 @@ target is no longer hardcoded ``"/"`` — a caller-supplied, allowlist-validated
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import hmac
 import logging
+import secrets
 from collections.abc import Sequence
 from typing import Annotated
 
@@ -25,7 +28,6 @@ from pydantic import BaseModel
 from rb2.serve.identity import dev_principal, no_auth_installed
 from rb2.serve.launcher import SCOPE_ADMIN, require_launcher
 
-from .backends import AuthConfig
 from .config import (
     cookie_path,
     cookies_secure,
@@ -43,7 +45,15 @@ from .credentials import (
     verify_password,
 )
 from .embed_tokens import mint_embed_token
-from .password import LoginAccepted, LoginRefused, PasswordAuthenticationBackend
+from .password import LoginAccepted, LoginRefused
+from .registry import (
+    CredentialsProvider,
+    RedirectProvider,
+    SignInCompleted,
+    SignInFailed,
+    SignInUnavailableError,
+    registry_of,
+)
 from .session_store import AuthSessionStore
 from .types import User
 
@@ -71,23 +81,21 @@ COOKIE_MAX_AGE = 60 * 60 * 24  # 24 h
 SessionIdCookie = Annotated[str | None, Cookie(alias=SESSION_COOKIE)]
 
 
-def _auth_config(request: Request) -> AuthConfig:
-    auth_config = getattr(request.app.state, "auth_config", None)
-    if auth_config is None:
-        raise HTTPException(status_code=503, detail="Auth is not configured on this server")
-    return auth_config
+def _credentials_provider(request: Request) -> CredentialsProvider:
+    """The provider that verifies a secret this project holds, or 503 if it serves none.
 
+    The provider instance is the app's (built once, at startup) rather than this request's, because
+    it owns the failed-login windows: rebuilt per attempt, as everything else here is, a rate limit
+    would reset on every attempt and never limit anything.
 
-def _password_backend(request: Request) -> PasswordAuthenticationBackend:
-    """The local provider's backend, or 503 if this deployment did not ask for it.
-
-    The throttle counters are the app's (published once, at startup) rather than the backend's:
-    built fresh per request, as everything else here is, a rate limit would reset on every attempt.
+    First rather than by name: ``POST /login`` takes no provider, so with two credentials providers
+    installed it would need to. One is the only configuration that exists today, and picking the
+    first keeps the route honest about that instead of silently preferring one.
     """
-    throttles = getattr(request.app.state, "password_throttles", None)
-    if throttles is None:
+    providers = registry_of(request.app).credentials_providers()
+    if not providers:
         raise HTTPException(status_code=503, detail="Password sign-in is not enabled on this server")
-    return PasswordAuthenticationBackend(AuthSessionStore(request.app.state.db), throttles)
+    return providers[0]
 
 
 def _issue_session_cookie(response: Response, session_id: str) -> None:
@@ -135,6 +143,16 @@ def _client_address(request: Request) -> str | None:
 # ------------------------------------------------------------------
 # Response models
 # ------------------------------------------------------------------
+
+
+class ProviderDescription(BaseModel):
+    """One sign-in provider as a client that has not signed in yet sees it."""
+
+    name: str
+    display_name: str
+    #: ``redirect`` (send the browser to ``/authorize/{name}``) or ``credentials`` (post to
+    #: ``/login``). What a client renders follows from this, not from the name.
+    kind: str
 
 
 class AuthorizeResponse(BaseModel):
@@ -257,25 +275,15 @@ def _role_vocabulary(request: Request) -> tuple[str, ...]:
     return auth_config.roles if auth_config is not None else declared_roles()
 
 
-def _oauth_providers(request: Request) -> tuple[str, ...]:
-    """The OAuth2 sign-in providers this project serves. Empty when none is configured."""
-    auth_config = getattr(request.app.state, "auth_config", None)
-    return (auth_config.provider.name,) if auth_config is not None else ()
-
-
-def _password_enabled(request: Request) -> bool:
-    """Whether this deployment asked for local password sign-in.
-
-    Reads the same app-state flag :func:`_password_backend` gates on, so "the console offers it" and
-    "the login route answers it" cannot disagree.
-    """
-    return getattr(request.app.state, "password_throttles", None) is not None
-
-
 def _sign_in_providers(request: Request) -> tuple[str, ...]:
     """Every provider a user may be *created against* — which is exactly every provider that could
-    later sign them in. Creating against anything else leaves an account nobody can reach."""
-    return _oauth_providers(request) + ((PASSWORD_PROVIDER,) if _password_enabled(request) else ())
+    later sign them in. Creating against anything else leaves an account nobody can reach.
+
+    One registry read, so "the console offers it", "the login route answers it" and "the header
+    advertises it" cannot disagree — they used to be three derivations of the same pair of
+    app-state sentinels.
+    """
+    return registry_of(request.app).names()
 
 
 def _validated_roles(request: Request, roles: list[str], *, already_held: Sequence[str] = ()) -> list[str]:
@@ -371,8 +379,13 @@ async def login(body: LoginRequest, request: Request, response: Response) -> Log
     backend already levels the timing, and a distinguishing message would give back exactly what
     that buys.
     """
-    backend = _password_backend(request)
-    outcome = await backend.authenticate(body.username, body.password, address=_client_address(request))
+    provider = _credentials_provider(request)
+    outcome = await provider.authenticate(
+        request.app.state.db,
+        username=body.username,
+        password=body.password,
+        address=_client_address(request),
+    )
     match outcome:
         case LoginAccepted(user=user, session_id=session_id, must_change_password=must_change):
             _issue_session_cookie(response, session_id)
@@ -383,6 +396,12 @@ async def login(body: LoginRequest, request: Request, response: Response) -> Log
             raise HTTPException(status_code=403, detail="User access is disabled")
         case LoginRefused():
             raise HTTPException(status_code=401, detail="Invalid username or password")
+        case other:
+            # Off-contract, for the reason the redirect callback records — and here the fallthrough
+            # would be worse: a `None` where a `LoginResponse` is declared reads as a *successful*
+            # sign-in to anything that only checks the status code.
+            logger.error("Credentials provider '%s' returned %r from authenticate()", provider.name, type(other))
+            raise HTTPException(status_code=500, detail="Sign-in failed")
 
 
 @router.post("/password", status_code=204)
@@ -438,28 +457,29 @@ async def change_own_password(
 async def create_admin_user(body: AdminUserCreate, request: Request) -> dict:
     """Add a user to this project's directory, with roles, from the console.
 
-    Two shapes behind one route, because "add a user" is one operator intent:
+    Two shapes behind one route, because "add a user" is one operator intent, and which one applies
+    follows from the provider's ``kind`` rather than from its name:
 
-    - ``provider="password"`` writes a complete local account — profile, secret and roles in one
+    - a ``credentials`` provider writes a complete local account — profile, secret and roles in one
       transaction — that can sign in immediately.
-    - an OAuth2 provider writes a *pending* row keyed by address, adopted with its roles by the
+    - a ``redirect`` provider writes a *pending* row keyed by address, adopted with its roles by the
       first sign-in from it.
 
     Either way the provider must be one this project actually serves, checked before anything is
     written: an account against a provider that cannot sign anyone in is a row nobody can ever
-    reach, and for the OAuth2 half a grant nothing will ever adopt.
+    reach, and for the redirect half a grant nothing will ever adopt.
     """
     _require_launcher(request)
-    providers = _sign_in_providers(request)
-    if body.provider not in providers:
-        served = ", ".join(providers) if providers else "none"
+    provider = registry_of(request.app).by_name(body.provider)
+    if provider is None:
+        served = ", ".join(_sign_in_providers(request)) or "none"
         raise HTTPException(
             status_code=422, detail=f"Unsupported provider: {body.provider} (this project serves: {served})"
         )
     roles = _validated_roles(request, body.roles)
     store = AuthSessionStore(request.app.state.db)
 
-    if body.provider == PASSWORD_PROVIDER:
+    if provider.kind == "credentials":
         return await _create_local_user(store, body, roles)
     return await _create_pending_user(store, body, roles)
 
@@ -503,55 +523,150 @@ async def _create_pending_user(store: AuthSessionStore, body: AdminUserCreate, r
     return created
 
 
-@router.get("/authorize/google", response_model=AuthorizeResponse)
-async def authorize_google(request: Request, return_to: str | None = None) -> AuthorizeResponse:
-    """Return the Google OAuth2 authorization URL and a CSRF state token.
+def _redirect_provider(request: Request, name: str) -> RedirectProvider:
+    """The redirect provider called ``name``, or the refusal that names why not.
+
+    Three distinct answers, because a client can act on each differently: 503 when this server
+    serves no sign-in at all (it may once it is configured — the answer `/authorize/google` has
+    always given on an unconfigured server), 404 when the name is not one of the providers it does
+    serve, and 400 when the name *is* served but by a credentials provider, which has no authorize
+    URL to give. Folding the last into a 404 would tell a caller the password provider does not
+    exist, moments after `/api/config` told them it does.
+    """
+    registry = registry_of(request.app)
+    if not registry:
+        raise HTTPException(status_code=503, detail="Auth is not configured on this server")
+    provider = registry.by_name(name)
+    if provider is None:
+        raise HTTPException(status_code=404, detail=f"Unknown sign-in provider: {name}")
+    if provider.kind != "redirect":
+        raise HTTPException(status_code=400, detail=f"Sign-in provider '{name}' does not use a redirect flow")
+    return provider  # type: ignore[return-value]
+
+
+@router.get("/providers", response_model=list[ProviderDescription])
+async def providers(request: Request) -> list[dict[str, str]]:
+    """Every way to sign in to this server, in the order it offers them.
+
+    Unauthenticated, necessarily: it is what a caller reads *before* signing in. It discloses
+    nothing new — the same list is in `/api/config`, which any anonymous browser may fetch.
+
+    This exists because `/api/config` is the **web channel's** route, not this package's. A server
+    that installs sign-in without the chat SPA — a headless API, a native client, someone else's
+    frontend — serves every route below and, without this one, no way to learn which providers they
+    answer for. That was survivable while the names were a closed set (`google`, `password`) a
+    client could hard-code; it stopped being survivable when a generic OIDC issuer arrived, because
+    an operator names that one (`OIDC_NAME`) and nobody can guess it. The alternative — probing
+    `/authorize/{guess}` for a 404 — is not an API.
+
+    One `registry.descriptions()` call, the same one `/api/config` and the console's create-user
+    validation make, so a fourth publication of this fact cannot disagree with the other three.
+
+    An empty list is a real answer, not a 503: this server signs nobody in, and a client that
+    renders nothing is correct. The 503 belongs to `/authorize/{provider}`, where a caller asked to
+    *do* something that cannot be done.
+    """
+    return registry_of(request.app).descriptions()
+
+
+@router.get("/authorize/{provider}", response_model=AuthorizeResponse)
+async def authorize(request: Request, provider: str, return_to: str | None = None) -> AuthorizeResponse:
+    """Start a redirect sign-in: the issuer's authorization URL and the CSRF state that pairs with it.
+
+    ``/authorize/google`` is this route — the name is a path parameter now, not a second endpoint,
+    so every deployment's existing Google URL keeps resolving unchanged. The parameter is spelled
+    ``{provider}`` to match ragbits v1's own shape exactly (see ``V1_SERVER_ROUTES`` in
+    ``rb2.adapters.ragbits.routes``), so a client generated against either contract fits both.
+
+    The state is minted **here**, not by the provider, and persisted immediately after the URL is
+    built. Generating it, storing it and consuming it exactly once are the same three steps for
+    every redirect provider and they are what stops the callback being forged, so they belong to one
+    caller rather than to each provider's good intentions.
 
     ``return_to`` (typically the frontend page that initiated login) is vetted by
     ``validate_return_to`` before being stored — an unrecognized origin is silently dropped, not
     trusted, so the callback can't be turned into an open redirect.
     """
-    auth_config = _auth_config(request)
-    backend = auth_config.backend(request.app.state.db)
-    authorize_url, state = backend.generate_authorize_url()
-    await backend.session_store.save_oauth_state(state, return_to=validate_return_to(return_to))
+    redirect_provider = _redirect_provider(request, provider)
+    db = request.app.state.db
+    state = secrets.token_urlsafe(32)
+    # PKCE (RFC 7636) is minted here for the same reason the state is: the verifier is a secret that
+    # must be generated, stored and presented exactly once by one caller, and a provider that minted
+    # its own would be a provider that could get it wrong on its own. The browser only ever sees the
+    # S256 hash; the verifier stays server-side beside the state, which is what makes an intercepted
+    # authorization code useless to whoever intercepted it.
+    code_verifier = secrets.token_urlsafe(64)
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(code_verifier.encode("ascii")).digest()).rstrip(b"=")
+    try:
+        authorize_url = await redirect_provider.start(db, state=state, code_challenge=challenge.decode("ascii"))
+    except SignInUnavailableError as exc:
+        # An upstream this server depends on and does not control — an OIDC issuer that will not
+        # answer its discovery request. 502 rather than 500 or 503: the request was fine, the
+        # gateway behind it was not, and the next attempt may well work. The state is not saved,
+        # so nothing is left half-started.
+        logger.warning("Sign-in provider '%s' is unavailable: %s", provider, exc)
+        raise HTTPException(status_code=502, detail=f"Sign-in provider '{provider}' is unavailable") from exc
+    await AuthSessionStore(db).save_oauth_state(
+        state, return_to=validate_return_to(return_to), code_verifier=code_verifier
+    )
     return AuthorizeResponse(authorize_url=authorize_url, state=state)
 
 
-@router.get("/callback/google")
-async def callback_google(
+@router.get("/callback/{provider}")
+async def callback(
     request: Request,
+    provider: str,
     code: str | None = None,
     state: str | None = None,
     error: str | None = None,
 ) -> RedirectResponse:
-    """Handle Google OAuth2 callback, create session, set cookie, redirect to frontend.
+    """Complete a redirect sign-in: validate the state, redeem the code, set the cookie, bounce back.
+
+    ``/callback/google`` is this route, for the reason :func:`authorize` records — and it matters
+    more here, because that exact string is registered in every deployment's OAuth2 client config
+    and is not ours to change.
 
     ``code``/``state`` are optional because a denied-consent (or otherwise failed) authorization
     redirects with ``error=...`` and no ``code`` at all (RFC 6749 §4.1.2.1) — that's handled the
-    same as any other failed auth attempt (a clean bounce to ``/``), never a 422.
+    same as any other failed auth attempt (a clean bounce to ``/``), never a 422. That check comes
+    first, before the provider is even resolved, so a user who clicked "cancel" lands somewhere
+    sensible rather than on an error page about a provider name they never typed.
     """
     if error or not code or not state:
-        logger.warning("Google OAuth2 callback failed before code exchange (error=%s)", error)
+        logger.warning("OAuth2 callback for '%s' failed before code exchange (error=%s)", provider, error)
         return RedirectResponse(url="/", status_code=302)
 
-    auth_config = _auth_config(request)
-    backend = auth_config.backend(request.app.state.db)
-    state_valid, return_to = await backend.session_store.consume_oauth_state(state)
+    redirect_provider = _redirect_provider(request, provider)
+    db = request.app.state.db
+    state_valid, return_to, code_verifier = await AuthSessionStore(db).consume_oauth_state(state)
     if not state_valid:
         raise HTTPException(status_code=400, detail="Invalid or expired OAuth2 state")
 
-    access_token = await backend.exchange_code_for_token(code)
-    if not access_token:
-        raise HTTPException(status_code=400, detail="Failed to exchange authorization code")
+    try:
+        outcome = await redirect_provider.complete(db, code=code, code_verifier=code_verifier)
+    except SignInUnavailableError as exc:
+        # Same upstream, the other half of the flow. The state was already consumed, so this
+        # callback cannot be retried — the user starts again, which is what a 502 tells them.
+        logger.warning("Sign-in provider '%s' is unavailable: %s", provider, exc)
+        raise HTTPException(status_code=502, detail=f"Sign-in provider '{provider}' is unavailable") from exc
 
-    auth_response = await backend.authenticate_with_token(access_token)
-    if not auth_response.success or not auth_response.session_id:
-        raise HTTPException(status_code=401, detail=auth_response.error_message or "Authentication failed")
-
-    redirect = RedirectResponse(url=return_to or "/", status_code=302)
-    _issue_session_cookie(redirect, auth_response.session_id)
-    return redirect
+    match outcome:
+        case SignInCompleted(session_id=session_id):
+            redirect = RedirectResponse(url=return_to or "/", status_code=302)
+            _issue_session_cookie(redirect, session_id)
+            return redirect
+        case SignInFailed(reason="exchange", message=message):
+            # The issuer would not trade the code for a token: the request was bad.
+            raise HTTPException(status_code=400, detail=message or "Failed to exchange authorization code")
+        case SignInFailed(message=message):
+            # It did, and the caller still could not be resolved to a user: the request was fine.
+            raise HTTPException(status_code=401, detail=message or "Authentication failed")
+        case other:
+            # A provider that answered off-contract. Named here because falling out of the match
+            # would return `None` from a route declared to return a redirect, and the resulting
+            # response-validation error says nothing about which provider broke its promise.
+            logger.error("Sign-in provider '%s' returned %r from complete()", provider, type(other))
+            raise HTTPException(status_code=500, detail="Sign-in failed")
 
 
 @router.post("/logout")

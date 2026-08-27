@@ -3,6 +3,39 @@ from typing import Any
 
 from .types import User
 
+#: The only values that count as an issuer asserting "yes". Anything else — including the strings
+#: ``"false"``, ``"0"`` and ``"no"`` — is a no.
+_TRUE_CLAIMS = frozenset({"true", "1"})
+
+
+def claim_is_true(value: object) -> bool:
+    """Whether an issuer's boolean-ish claim actually asserts truth.
+
+    ``bool()`` is the wrong tool and the reason this exists: every non-empty string is truthy in
+    Python, so ``bool("false")`` is ``True``. An issuer that spells ``email_verified`` as the JSON
+    *string* ``"false"`` — some do, and a SAML-to-OIDC bridge is the usual culprit — would then have
+    its unverified users adopt pre-created grants (ADR 0048), which is the one thing that check
+    exists to prevent.
+
+    Deliberately an allowlist, not a denylist: a value nobody anticipated reads as *unverified*.
+    The cost of a false negative is a grant that stays claimable; the cost of a false positive is
+    someone else's roles.
+    """
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int):  # 1/0 from an issuer that sends numbers
+        return value == 1
+    if isinstance(value, str):
+        return value.strip().lower() in _TRUE_CLAIMS
+    return False
+
+
+#: What every OAuth2 authorization request here asks for beyond the required parameters. ``prompt``
+#: is standard (OIDC Core §3.1.2.1); anything vendor-specific belongs in a provider's own
+#: ``authorize_params`` rather than in the shared URL builder, where an issuer that does not know
+#: the parameter is entitled to reject the request.
+DEFAULT_AUTHORIZE_PARAMS: dict[str, str] = {"prompt": "select_account"}
+
 
 class OAuth2Provider:
     def __init__(
@@ -15,6 +48,7 @@ class OAuth2Provider:
         user_info_url: str,
         scopes: list[str],
         user_factory: Callable[[dict[str, Any]], User],
+        authorize_params: dict[str, str] | None = None,
     ) -> None:
         self._name = name
         self._display_name = display_name
@@ -23,6 +57,7 @@ class OAuth2Provider:
         self._user_info_url = user_info_url
         self._scopes = scopes
         self._user_factory = user_factory
+        self._authorize_params = dict(DEFAULT_AUTHORIZE_PARAMS if authorize_params is None else authorize_params)
 
     @property
     def name(self) -> str:
@@ -43,6 +78,14 @@ class OAuth2Provider:
     @property
     def user_info_url(self) -> str:
         return self._user_info_url
+
+    @property
+    def authorize_params(self) -> dict[str, str]:
+        """Extra query parameters for the authorization request, copied so a caller cannot mutate
+        the provider's own. Never carries ``client_id``/``redirect_uri``/``response_type``/
+        ``scope``/``state``: those are the request itself, and a provider that could override them
+        could quietly redirect a sign-in somewhere else."""
+        return dict(self._authorize_params)
 
     @property
     def scope(self) -> str:
@@ -68,7 +111,9 @@ def _google_user_factory(user_data: dict[str, Any]) -> User:
         metadata={
             "provider": "google",
             "picture": user_data.get("picture"),
-            "verified_email": user_data.get("verified_email"),
+            # Normalized here rather than stored raw: everything downstream reads this key as a
+            # boolean, and a string sneaking through is the coercion bug `claim_is_true` records.
+            "verified_email": claim_is_true(user_data.get("verified_email")),
             "hd": user_data.get("hd"),
         },
     )
@@ -82,4 +127,7 @@ GoogleOAuth2Provider = OAuth2Provider(
     user_info_url="https://www.googleapis.com/oauth2/v2/userinfo",
     scopes=["openid", "email", "profile"],
     user_factory=_google_user_factory,
+    # ``access_type=online`` is Google's own spelling for "no refresh token, this is a login" —
+    # kept here, with the provider it belongs to, rather than in the shared URL builder.
+    authorize_params={"prompt": "select_account", "access_type": "online"},
 )

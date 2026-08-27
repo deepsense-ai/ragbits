@@ -117,16 +117,16 @@ async def test_oauth_state_consumed_exactly_once(db_conn):
     store = AuthSessionStore(db_conn)
     state = f"state-{uuid.uuid4().hex}"
     await store.save_oauth_state(state)
-    assert await store.consume_oauth_state(state) == (True, None)
-    assert await store.consume_oauth_state(state) == (False, None)  # already consumed
-    assert await store.consume_oauth_state("never-existed") == (False, None)
+    assert await store.consume_oauth_state(state) == (True, None, None)
+    assert await store.consume_oauth_state(state) == (False, None, None)  # already consumed
+    assert await store.consume_oauth_state("never-existed") == (False, None, None)
 
 
 async def test_oauth_state_return_to_roundtrips(db_conn):
     store = AuthSessionStore(db_conn)
     state = f"state-{uuid.uuid4().hex}"
     await store.save_oauth_state(state, return_to="/some/page")
-    assert await store.consume_oauth_state(state) == (True, "/some/page")
+    assert await store.consume_oauth_state(state) == (True, "/some/page", None)
 
 
 async def test_upsert_user_updates_on_conflict(db_conn, auth_ids):
@@ -982,14 +982,14 @@ def test_a_provider_returning_something_else_is_refused_not_skipped(disabled_aut
     assert disabled_auth_client.get("/api/conversations").status_code == 200
 
 
-def test_app_use_google_oauth_is_how_sign_in_gets_configured(monkeypatch, db_conn, tenant):
-    """`app.use(google_oauth(...))` is the only way to configure auth other than the environment.
+def test_app_use_auth_is_how_sign_in_gets_configured(monkeypatch, db_conn, tenant):
+    """`app.use(auth(...))` is the only way to configure sign-in other than the environment.
 
     `RagbitsApp.set_auth` and `build_fastapi_app(auth_config=...)` are gone, so core
     has no auth-shaped parameter at all — which is the point of the seam, and also means the
     replacement path needs a test of its own rather than inheriting the old one's coverage.
     """
-    from rb2.auth import AuthConfig, GoogleOAuth2Provider, google_oauth
+    from rb2.auth import AuthConfig, GoogleOAuth2Provider, auth
 
     monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
     monkeypatch.delenv("RAGBITS_AUTH_DISABLED", raising=False)
@@ -1005,11 +1005,14 @@ def test_app_use_google_oauth_is_how_sign_in_gets_configured(monkeypatch, db_con
         redirect_uri="http://localhost:8100/api/auth/callback/google",
     )
     app = build_fastapi_app(
-        adapters={}, db=db_conn, extensions={"auth": google_oauth(configured), "web": web_extension()}
+        adapters={}, db=db_conn, extensions={"auth": auth(auth_config=configured), "web": web_extension()}
     )
     with TestClient(app) as client:
         assert client.get("/api/config").json()["authentication"] == {
             "enabled": True,
+            # `providers` is the shape a client should read; `auth_types` and `oauth2_providers`
+            # are derived from the same registry and kept for the clients that already parse them.
+            "providers": [{"name": "google", "display_name": "Google", "kind": "redirect"}],
             "auth_types": ["oauth2"],
             "oauth2_providers": ["google"],
             # A config that declares no roles still offers the one this package defines itself.

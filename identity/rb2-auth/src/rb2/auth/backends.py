@@ -12,6 +12,7 @@ dataclass holds the backend's static configuration for ``app.state``, building a
 """
 
 import logging
+import re
 import secrets
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -22,7 +23,7 @@ from rb2.db import Database
 
 from .config import ADMIN_ROLE
 from .google_groups import fetch_google_groups
-from .providers import OAuth2Provider
+from .providers import OAuth2Provider, claim_is_true
 from .session_store import AuthSessionStore
 from .types import AuthenticationResponse, Session, User
 
@@ -55,13 +56,38 @@ def new_session(
     )
 
 
+#: What is scrubbed from an issuer's error body before it reaches a log, beyond the client secret
+#: itself: the parameters an echoed request would carry.
+_SECRET_PARAMS = ("client_secret", "code", "refresh_token", "access_token", "id_token")
+
+
+def _redacted(body: str, *secrets: str, limit: int = 500) -> str:
+    """An issuer's error body, safe to log.
+
+    Two passes, because either alone leaves a hole: the literal secrets this client holds are
+    replaced wherever they appear (an echoed request body, a quoted error), and any
+    ``<param>=<value>`` pair naming a credential is blanked (the issuer may echo a *different*
+    client's, or a code we would rather not keep). Truncation happens last, so a secret near the
+    end cannot survive by being cut in half.
+    """
+    for secret in secrets:
+        if secret:
+            body = body.replace(secret, "[redacted]")
+    for param in _SECRET_PARAMS:
+        # form-encoded (`client_secret=...`) and JSON (`"client_secret": "..."`), because an issuer
+        # echoes the request in whichever shape it happens to speak.
+        body = re.sub(rf"({param}=)[^&\s\"',}}]+", r"\1[redacted]", body, flags=re.IGNORECASE)
+        body = re.sub(rf'("{param}"\s*:\s*")[^"]*"', r'\1[redacted]"', body, flags=re.IGNORECASE)
+    return body[:limit]
+
+
 def derive_tenant_key(user: User) -> str:
     """Google Workspace hosted domain (shared by every member of that org) when present and
     verified, else the user's own id (personal Gmail accounts stay isolated from everyone else —
     the safe default). ``verified_email`` is checked alongside ``hd`` since an unverified email
     is not a trustworthy basis for putting a user in a shared tenant."""
     hd = user.metadata.get("hd")
-    if hd and user.metadata.get("verified_email"):
+    if hd and claim_is_true(user.metadata.get("verified_email")):
         return str(hd)
     return user.user_id
 
@@ -89,39 +115,68 @@ class OAuth2AuthenticationBackend:
         self.ggg_url = ggg_url
         self.ggg_token = ggg_token
 
-    def generate_authorize_url(self) -> tuple[str, str]:
-        """Return (authorize_url, state). Caller must persist the state before redirecting."""
-        state = secrets.token_urlsafe(32)
-        params = {
+    def authorize_url_for(self, state: str, code_challenge: str | None = None) -> str:
+        """The issuer URL to send a browser to, carrying ``state`` for the callback to check.
+
+        Takes the state rather than minting one, because who owns the CSRF token is a decision:
+        generating it, persisting it and consuming it exactly once are the same three steps for
+        every redirect provider and they are a security property, so they belong to one caller
+        (the router) rather than to each provider. :meth:`generate_authorize_url` keeps the
+        mint-and-return shape for callers that want it.
+        """
+        params: dict[str, str] = {
+            **self.provider.authorize_params,
+            # After the provider's own, so nothing it declares can displace the parameters that
+            # *are* the request — the client being asked for, where the answer comes back, and the
+            # state that pairs the two.
             "client_id": self.client_id,
             "redirect_uri": self.redirect_uri,
             "response_type": "code",
             "scope": self.provider.scope,
             "state": state,
-            "prompt": "select_account",
-            "access_type": "online",
         }
-        authorize_url = f"{self.provider.authorize_url}?{urlencode(params)}"
-        return authorize_url, state
+        if code_challenge:
+            # PKCE (RFC 7636), S256 only: `plain` puts the verifier itself in the URL, which is the
+            # thing PKCE exists to keep out of it.
+            params["code_challenge"] = code_challenge
+            params["code_challenge_method"] = "S256"
+        return f"{self.provider.authorize_url}?{urlencode(params)}"
 
-    async def exchange_code_for_token(self, code: str) -> str | None:
+    def generate_authorize_url(self) -> tuple[str, str]:
+        """Return (authorize_url, state). Caller must persist the state before redirecting."""
+        state = secrets.token_urlsafe(32)
+        return self.authorize_url_for(state), state
+
+    async def exchange_code_for_token(self, code: str, code_verifier: str | None = None) -> str | None:
+        """Redeem ``code``. ``code_verifier`` is presented only when the authorization request
+        carried its challenge — sending one for a flow that had none is a request an issuer is
+        entitled to refuse."""
+        data = {
+            "client_id": self.client_id,
+            "client_secret": self.client_secret,
+            "grant_type": "authorization_code",
+            "code": code,
+            "redirect_uri": self.redirect_uri,
+        }
+        if code_verifier:
+            data["code_verifier"] = code_verifier
         try:
             async with httpx.AsyncClient(timeout=10.0) as client:
                 response = await client.post(
                     self.provider.token_url,
-                    data={
-                        "client_id": self.client_id,
-                        "client_secret": self.client_secret,
-                        "grant_type": "authorization_code",
-                        "code": code,
-                        "redirect_uri": self.redirect_uri,
-                    },
+                    data=data,
                     headers={"Content-Type": "application/x-www-form-urlencoded"},
                 )
                 if response.status_code != 200:  # noqa: PLR2004
-                    # Cap the logged body: normally an error JSON, but a misbehaving provider could
-                    # echo the request (which carries the client_secret/code) — don't log it whole.
-                    logger.error("Token exchange failed: HTTP %d — %s", response.status_code, response.text[:500])
+                    # Redacted, not merely capped. Normally this body is an error JSON, but a
+                    # misbehaving (or hostile) issuer can echo the request back — and that request
+                    # carries the client_secret and the authorization code. Truncating to 500 chars
+                    # still published both; a cap is not a redaction.
+                    logger.error(
+                        "Token exchange failed: HTTP %d — %s",
+                        response.status_code,
+                        _redacted(response.text, self.client_secret),
+                    )
                     return None
                 return response.json().get("access_token")
         except Exception:
@@ -163,7 +218,7 @@ class OAuth2AuthenticationBackend:
                 hd=user.metadata.get("hd"),
                 provider=self.provider.name,
                 tenant_key=user.metadata.get("tenant_key"),
-                email_verified=bool(user.metadata.get("verified_email")),
+                email_verified=claim_is_true(user.metadata.get("verified_email")),
             )
 
             # The live Google access token is deliberately NOT persisted: userinfo and groups were

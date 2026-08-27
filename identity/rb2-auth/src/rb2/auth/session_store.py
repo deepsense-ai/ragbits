@@ -1,4 +1,4 @@
-"""ragbits-db-backed ``SessionStore`` for the Google OAuth2/SSO backend.
+"""ragbits-db-backed ``SessionStore`` behind every sign-in provider.
 
 Rewritten from the sync-psycopg version: same public async surface, but the rows now live in the
 embedded redb file under the ``auth`` module namespace (see ``tables.py`` for every table and key
@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 from datetime import datetime, timedelta
+from typing import NamedTuple
 
 from rb2.ext.identity import ACCOUNT_ORIGINS, ORIGIN_UNKNOWN
 
@@ -40,20 +41,45 @@ _STATE_TTL_MINUTES = 10
 PENDING_PREFIX = "pending_"
 
 
-def pending_user_id(email: str) -> str:
-    """The directory id a pre-created row for ``email`` takes until its owner first signs in.
+class ConsumedState(NamedTuple):
+    """What a one-time OAuth2 state was holding, and whether it was still valid.
+
+    A named tuple rather than a bare one because it grew a third member: unpacking keeps working
+    for callers that want ``valid, return_to, verifier``, and the fields are readable at the two
+    call sites that only care about one of them.
+    """
+
+    valid: bool
+    return_to: str | None
+    #: The PKCE verifier minted with this state, or ``None`` for a flow that used no PKCE.
+    code_verifier: str | None
+
+
+def pending_user_id(email: str, provider: str) -> str:
+    """The directory id a pre-created row for ``email`` on ``provider`` takes until it is claimed.
 
     *Derived from the address*, which is the whole point: an OAuth provider mints its own opaque id
     (Google's is ``google_<sub>``) that nobody can know in advance, so a pre-created row can only be
     found again by the one identifier the operator does know. Deriving it also means pre-creating
     the same address twice is the same key rather than a second row.
 
+    **The provider is part of the key, and that is a security property.** Identities are
+    provider-scoped: ``alice@corp`` via Google and ``alice@corp`` via some other issuer are two
+    different users, and an operator's grant names one of them. Keyed on the address alone, a grant
+    an operator wrote for one provider would be claimed by the first verified sign-in from *any*
+    provider — handing one issuer's assertion the roles meant for another's, which is the merge-by-
+    email hazard this design exists to avoid.
+
     A hash rather than the address itself, for two reasons. This id travels as a path segment on
     ``/admin/users/{user_id}`` — which the launcher restricts to ``[A-Za-z0-9_.-]`` before relaying
     — and an address contains ``@``, so the literal form would produce a row the console could list
     and never edit. It also keeps an address out of launcher URLs and access logs.
+
+    The two parts are joined by a NUL, which neither an address nor a provider name can contain, so
+    no pair of (address, provider) can collide with another by straddling the boundary.
     """
-    digest = hashlib.sha256(email.strip().lower().encode("utf-8")).hexdigest()
+    material = f"{provider.strip().lower()}\0{email.strip().lower()}"
+    digest = hashlib.sha256(material.encode("utf-8")).hexdigest()
     return f"{PENDING_PREFIX}{digest[:32]}"
 
 
@@ -81,14 +107,27 @@ class AuthSessionStore(SessionStore):
 
     # --- OAuth2 pending states — durable, so multi-worker/restart safe --------------------------
 
-    async def save_oauth_state(self, state: str, return_to: str | None = None) -> None:
+    async def save_oauth_state(
+        self, state: str, return_to: str | None = None, code_verifier: str | None = None
+    ) -> None:
+        """Park what the callback will need, against the one-time state that identifies it.
+
+        ``code_verifier`` is the PKCE secret (RFC 7636): the authorization request carries only its
+        SHA-256 hash, and the token exchange presents this. It lives here, server-side, beside the
+        state — never in the browser — which is what makes an intercepted authorization code
+        unusable by anyone but the caller who started the flow.
+        """
         expires_at = now_utc() + timedelta(minutes=_STATE_TTL_MINUTES)
         await self.db.awrite(
-            lambda txn: txn.put(OAUTH_STATES, (state,), {"return_to": return_to, "expires_at": expires_at}),
+            lambda txn: txn.put(
+                OAUTH_STATES,
+                (state,),
+                {"return_to": return_to, "expires_at": expires_at, "code_verifier": code_verifier},
+            ),
             AUTH.module_id,
         )
 
-    async def consume_oauth_state(self, state: str) -> tuple[bool, str | None]:
+    async def consume_oauth_state(self, state: str) -> ConsumedState:
         return await self.db.awrite(lambda txn: self._consume_oauth_state_in(txn, state), AUTH.module_id)
 
     async def upsert_user(
@@ -118,14 +157,14 @@ class AuthSessionStore(SessionStore):
         roles: list[str],
         provider: str,
     ) -> dict | None:
-        """Pre-create a directory row for someone who has never signed in, or ``None`` if that
-        address already has one.
+        """Pre-create a directory row for someone who has never signed in, or ``None`` if this
+        address already has one on ``provider`` (or is already in the directory at all).
 
         This is how an operator grants access ahead of time. The row is a real ``auth/users`` row —
         so it lists, edits, replicates and erases exactly like any other — under a
         :func:`pending_user_id`, and it is *adopted* by :meth:`upsert_user` the first time that
-        address authenticates, which is where the roles set here become the roles the real row
-        carries.
+        address authenticates **through this same provider**, which is where the roles set here
+        become the roles the real row carries (ADR 0048).
 
         It is deliberately written ``email_verified=False``: nobody has proved they own this
         address yet. That is what keeps :meth:`get_user_by_email` from resolving it, so typing an
@@ -353,16 +392,16 @@ class AuthSessionStore(SessionStore):
         return True
 
     @staticmethod
-    def _consume_oauth_state_in(txn: WriteView, state: str) -> tuple[bool, str | None]:
+    def _consume_oauth_state_in(txn: WriteView, state: str) -> ConsumedState:
         """Consume-once: get + expiry check + delete in the one write transaction, so two
         concurrent callbacks presenting the same state cannot both succeed."""
         row = txn.get(OAUTH_STATES, (state,))
         if row is None:
-            return (False, None)
+            return ConsumedState(False, None, None)
         txn.delete(OAUTH_STATES, (state,))
         if row["expires_at"] <= now_utc():
-            return (False, None)
-        return (True, row.get("return_to"))
+            return ConsumedState(False, None, None)
+        return ConsumedState(True, row.get("return_to"), row.get("code_verifier"))
 
     @staticmethod
     def _upsert_user_in(
@@ -387,10 +426,14 @@ class AuthSessionStore(SessionStore):
         # this is the one moment the pending row and its owner can be connected. For a row that
         # already exists there is nothing to adopt — its own access is authoritative.
         #
-        # Only a *verified* address may claim a grant. The operator named an address, not a person,
-        # so the provider's assertion that this signer owns it is the whole basis of the match; an
-        # unverified sign-in leaves the pending row in place, where it still reads as unclaimed.
-        adopted = AuthSessionStore._adopt_pending_in(txn, email) if existing is None and email_verified else None
+        # Only a *verified* address may claim a grant, and only a grant written for the same
+        # provider. The operator named an address, not a person, so the provider's assertion that
+        # this signer owns it is the whole basis of the match; an unverified sign-in leaves the
+        # pending row in place, where it still reads as unclaimed. And that assertion is only worth
+        # what the issuer behind it is worth, so it claims that issuer's grant and no other.
+        adopted = (
+            AuthSessionStore._adopt_pending_in(txn, email, provider) if existing is None and email_verified else None
+        )
         if adopted is not None:
             created_at = adopted.get("created_at", created_at)
         access_from = existing if existing is not None else adopted
@@ -421,27 +464,34 @@ class AuthSessionStore(SessionStore):
             txn.put(USERS_BY_EMAIL, (new_lower, user_id), {"updated_at": now, "email_verified": email_verified})
 
     @staticmethod
-    def _adopt_pending_in(txn: WriteView, email: str | None) -> dict | None:
-        """Claim and remove the pending row for ``email``, returning it, or ``None`` if there is none.
+    def _adopt_pending_in(txn: WriteView, email: str | None, provider: str | None) -> dict | None:
+        """Claim and remove the pending row for ``email`` **on ``provider``**, or ``None`` if there
+        is none.
 
-        A keyed lookup, not an index scan: :func:`pending_user_id` derives the id from the address,
-        which is precisely why pre-creation keys rows that way.
+        A keyed lookup, not an index scan: :func:`pending_user_id` derives the id from the address
+        and the provider, which is precisely why pre-creation keys rows that way. Matching on both
+        is what keeps a grant an operator wrote for one issuer from being claimed by a sign-in from
+        another — see :func:`pending_user_id`.
+
+        A sign-in with no provider recorded adopts nothing. There is no address-only grant to claim
+        any more, and guessing which one was meant is exactly the merge this avoids.
         """
-        if not email:
+        if not email or not provider:
             return None
-        row = txn.get(USERS, (pending_user_id(email),))
+        key = pending_user_id(email, provider)
+        row = txn.get(USERS, (key,))
         if row is None or not row.get("pending"):
             return None
-        txn.delete(USERS, (pending_user_id(email),))
+        txn.delete(USERS, (key,))
         return row
 
     @staticmethod
     def _create_pending_user_in(txn: WriteView, email: str, name: str, roles: list[str], provider: str) -> dict | None:
         normalized = email.strip().lower()
-        if not normalized or AuthSessionStore._email_taken_in(txn, normalized):
+        if not normalized or AuthSessionStore._email_taken_in(txn, normalized, provider):
             return None
         now = now_utc()
-        user_id = pending_user_id(normalized)
+        user_id = pending_user_id(normalized, provider)
         row = {
             "email": email.strip(),
             "name": name,
@@ -464,10 +514,17 @@ class AuthSessionStore(SessionStore):
         return {"user_id": user_id, **row}
 
     @staticmethod
-    def _email_taken_in(view: ReadView, email_lower: str) -> bool:
+    def _email_taken_in(view: ReadView, email_lower: str, provider: str) -> bool:
         """Whether the directory already knows this address — as a signed-in user (verified or not)
-        or as a row someone already pre-created. Both make a second pre-creation a conflict."""
-        if view.get(USERS, (pending_user_id(email_lower),)) is not None:
+        or as a row someone already pre-created. Both make a second pre-creation a conflict.
+
+        The pending half is scoped to ``provider``: identities are provider-scoped, so a grant for
+        this address on *another* issuer is a different user and not a conflict with this one. The
+        signed-in half deliberately is not — a person already in the directory under this address
+        should be edited where they are, not shadowed by a grant that would give the operator two
+        rows for one person.
+        """
+        if view.get(USERS, (pending_user_id(email_lower, provider),)) is not None:
             return True
         for _key, _entry in view.prefix(USERS_BY_EMAIL, email_lower):
             return True

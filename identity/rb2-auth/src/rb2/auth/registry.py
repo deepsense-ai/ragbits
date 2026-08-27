@@ -1,0 +1,294 @@
+"""The sign-in providers a project serves, in one place instead of six.
+
+Google came first (ADR 0039), then the local password provider (ADR 0047), then console-created
+users. Each arrived as one more branch on the same pair of app-state sentinels — ``auth_config is
+not None`` and ``password_throttles is not None`` — until six call sites were deriving one fact:
+*which providers can sign someone in here?* The routes, the ``/api/config`` description, the
+``x-ragbits-directory-providers`` header and the console's create-user validation all asked it
+separately, which is how they drift.
+
+This module is that fact, held once. A provider becomes a value in a list rather than a branch in
+six functions.
+
+**Two protocols, not one.** A redirect flow and a credentials flow do not have the same shape and
+pretending otherwise costs more than it saves: a single ``start_login()`` returning "an authorize
+URL, or nothing" makes every caller branch on the ``None`` anyway, and the routes already branch —
+a redirect flow is a ``GET`` ending in a ``302``, a credentials flow is a ``POST`` with a body.
+:class:`SignInProvider` holds what every provider publishes; :class:`RedirectProvider` and
+:class:`CredentialsProvider` each add only the operation their own flow needs.
+
+**Failure is named, not flattened.** Both flows return a small union rather than a boolean and a
+string, because the router has to map the failure to a status code a client can act on, and the
+distinctions are load-bearing: ``exchange`` is a 400 and ``identity`` a 401 on the redirect side
+(the split the Google callback has always made), and the credentials side keeps
+``credentials``/``disabled``/``throttled`` apart for the reasons ADR 0047 sets out at length. A
+provider that answers ``success=False`` and an error string would force the router to guess.
+
+**Who owns the CSRF state.** The router, not the provider. State generation, persistence and
+single-use consumption are the same for every redirect provider and they are a security property,
+so they live in one place; a provider is handed the state to embed and never sees it again. A
+provider that got to mint its own would be a provider that could get it wrong on its own.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from dataclasses import dataclass
+from typing import Literal, Protocol
+
+from rb2.db import Database
+
+from .backends import AuthConfig
+from .credentials import PASSWORD_PROVIDER
+from .password import LoginOutcome, PasswordAuthenticationBackend
+from .session_store import AuthSessionStore
+from .throttle import LoginThrottles
+from .types import User
+
+#: How a provider signs someone in. ``redirect`` sends the browser to an issuer and takes it back;
+#: ``credentials`` takes a secret this project itself can verify. The SPA renders a button per
+#: ``redirect`` provider and a form when any ``credentials`` provider is offered.
+ProviderKind = Literal["redirect", "credentials"]
+
+
+@dataclass(frozen=True, slots=True)
+class SignInCompleted:
+    """A redirect flow that ended at a session. Symmetric with :class:`~rb2.auth.password.LoginAccepted`."""
+
+    user: User
+    session_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class SignInFailed:
+    """A redirect flow that did not.
+
+    ``reason`` is what the router maps to a status: ``exchange`` means the issuer would not trade
+    the code for a token (400 — the request was bad), ``identity`` means it did but the caller could
+    not be resolved to a user (401 — the request was fine, the answer is no). Folding the two into
+    one status is what the Google callback has always avoided, so the union preserves it.
+    """
+
+    reason: Literal["exchange", "identity"]
+    message: str | None = None
+
+
+RedirectOutcome = SignInCompleted | SignInFailed
+
+
+class SignInProvider(Protocol):
+    """What every provider publishes, whatever its flow.
+
+    Read-only properties rather than attributes so an implementation is free to compute them — the
+    OAuth2 adapter below reads its name off the configured :class:`~rb2.auth.providers.OAuth2Provider`
+    rather than storing a second copy that could disagree with it.
+    """
+
+    @property
+    def name(self) -> str:
+        """The wire identifier: the ``{provider}`` in a route, the value stored on a session row."""
+        ...
+
+    @property
+    def display_name(self) -> str:
+        """What a sign-in screen calls it."""
+        ...
+
+    @property
+    def kind(self) -> ProviderKind: ...
+
+
+class RedirectProvider(SignInProvider, Protocol):
+    """Signs a user in by sending their browser to an issuer and receiving it back with a code."""
+
+    async def start(self, db: Database, *, state: str, code_challenge: str | None = None) -> str:
+        """The issuer URL to send the browser to, carrying ``state`` for the callback to check.
+
+        ``code_challenge`` is the PKCE challenge (RFC 7636) the router minted with the state. A
+        provider whose issuer cannot do PKCE simply does not put it in the URL, and then receives
+        ``code_verifier=None`` at :meth:`complete` — the pair is all-or-nothing.
+
+        Awaitable even though building a URL is string work, because for some providers it is not:
+        an OIDC issuer's authorization endpoint is *discovered* (:class:`~rb2.auth.oidc.OidcSignInProvider`),
+        and a seam that forced that fetch to happen synchronously would have it block the event loop
+        or happen at boot, where an unreachable issuer becomes a server that will not start.
+
+        Persisting ``state`` is the router's job and happens after this returns — so a provider
+        cannot forget to do it.
+        """
+        ...
+
+    async def complete(self, db: Database, *, code: str, code_verifier: str | None = None) -> RedirectOutcome:
+        """Redeem ``code`` and, on success, write the session it earns.
+
+        The state has already been validated and consumed by the time this is called, and
+        ``code_verifier`` is whatever was stored beside it — present exactly when :meth:`start`
+        used a challenge.
+        """
+        ...
+
+
+class CredentialsProvider(SignInProvider, Protocol):
+    """Signs a user in against a secret this project can verify itself, with no third party."""
+
+    async def authenticate(
+        self, db: Database, *, username: str, password: str, address: str | None
+    ) -> LoginOutcome: ...
+
+
+class OAuth2SignInProvider:
+    """The OAuth2/OIDC redirect flow, over an :class:`~rb2.auth.backends.AuthConfig`.
+
+    A thin seat for the backend rather than a rewrite of it: :class:`~rb2.auth.backends.OAuth2AuthenticationBackend`
+    still owns the exchange, the userinfo call, the group lookup and the session write, and it is
+    still built per request over the process-wide database (see :meth:`AuthConfig.backend`) because
+    a view is cheap and there is no per-request resource to manage.
+    """
+
+    def __init__(self, config: AuthConfig) -> None:
+        self._config = config
+
+    @property
+    def config(self) -> AuthConfig:
+        """The configuration behind this provider, for the routes that still need the whole thing."""
+        return self._config
+
+    @property
+    def name(self) -> str:
+        return self._config.provider.name
+
+    @property
+    def display_name(self) -> str:
+        return self._config.provider.display_name
+
+    @property
+    def kind(self) -> ProviderKind:
+        return "redirect"
+
+    async def start(self, db: Database, *, state: str, code_challenge: str | None = None) -> str:
+        # Google supports S256, so the challenge is always used when the router offers one.
+        return self._config.backend(db).authorize_url_for(state, code_challenge)
+
+    async def complete(self, db: Database, *, code: str, code_verifier: str | None = None) -> RedirectOutcome:
+        backend = self._config.backend(db)
+        access_token = await backend.exchange_code_for_token(code, code_verifier)
+        if not access_token:
+            return SignInFailed("exchange", "Failed to exchange authorization code")
+        response = await backend.authenticate_with_token(access_token)
+        if not response.success or response.user is None or not response.session_id:
+            return SignInFailed("identity", response.error_message or "Authentication failed")
+        return SignInCompleted(user=response.user, session_id=response.session_id)
+
+
+class PasswordSignInProvider:
+    """The local username/password flow (ADR 0047).
+
+    **Owns its throttle**, which is the point of putting it here. The failed-login windows have to
+    outlive a request or a rate limit counts to one forever, so they used to sit on
+    ``app.state.password_throttles`` — where their mere presence also doubled as the "password
+    sign-in is on" flag. That worked while there could only be one credentials provider. Held on the
+    provider instead, a second one gets its own windows instead of silently getting none.
+    """
+
+    def __init__(self, *, session_expiry_hours: int = 24) -> None:
+        self._throttles = LoginThrottles()
+        self._session_expiry_hours = session_expiry_hours
+
+    @property
+    def name(self) -> str:
+        return PASSWORD_PROVIDER
+
+    @property
+    def display_name(self) -> str:
+        return "Username and password"
+
+    @property
+    def kind(self) -> ProviderKind:
+        return "credentials"
+
+    @property
+    def throttles(self) -> LoginThrottles:
+        """Exposed for tests that drive the window directly; nothing on a request path reads it."""
+        return self._throttles
+
+    async def authenticate(self, db: Database, *, username: str, password: str, address: str | None) -> LoginOutcome:
+        backend = PasswordAuthenticationBackend(AuthSessionStore(db), self._throttles, self._session_expiry_hours)
+        return await backend.authenticate(username, password, address=address)
+
+
+class SignInUnavailableError(RuntimeError):
+    """A provider that cannot start or finish a sign-in right now through no fault of the caller.
+
+    Raised for an upstream this server depends on but does not control — an OIDC issuer that will
+    not answer its discovery request, say. The router maps it to a 502, which is the honest answer:
+    the request was fine, the gateway behind it was not, and retrying may well work. It exists on
+    the seam rather than in one provider so the routes stay provider-neutral — a router that had to
+    know about :class:`~rb2.auth.oidc.OidcDiscoveryError` by name would need a new branch for
+    every provider that can be upstream of something.
+    """
+
+
+class DuplicateProviderError(ValueError):
+    """Two providers claiming one name — a boot error, never a request-time one."""
+
+
+@dataclass(frozen=True, slots=True)
+class SignInRegistry:
+    """The providers this project serves, in the order they were declared.
+
+    Order is the order a sign-in screen offers them, so it is the app author's to choose and is
+    preserved rather than sorted. Empty is a coherent state, not a failure: a server with no
+    provider still verifies embed tokens and still serves its user directory — it just cannot start
+    a sign-in, which is exactly what it then reports.
+    """
+
+    providers: tuple[SignInProvider, ...] = ()
+
+    def __post_init__(self) -> None:
+        seen: set[str] = set()
+        for provider in self.providers:
+            if provider.name in seen:
+                # Named rather than last-wins: two providers under one name means one of them is
+                # unreachable, and finding that out from a login that silently goes to the wrong
+                # issuer is worse than not booting.
+                raise DuplicateProviderError(f"Duplicate sign-in provider name: {provider.name!r}")
+            seen.add(provider.name)
+
+    def __iter__(self) -> Iterator[SignInProvider]:
+        return iter(self.providers)
+
+    def __len__(self) -> int:
+        return len(self.providers)
+
+    def __bool__(self) -> bool:
+        return bool(self.providers)
+
+    def by_name(self, name: str) -> SignInProvider | None:
+        return next((provider for provider in self.providers if provider.name == name), None)
+
+    def redirect_providers(self) -> tuple[RedirectProvider, ...]:
+        return tuple(p for p in self.providers if p.kind == "redirect")  # type: ignore[misc]
+
+    def credentials_providers(self) -> tuple[CredentialsProvider, ...]:
+        return tuple(p for p in self.providers if p.kind == "credentials")  # type: ignore[misc]
+
+    def names(self) -> tuple[str, ...]:
+        """Every provider a user may be created against — which is every one that could sign them
+        in. Creating against anything else leaves an account nobody can reach."""
+        return tuple(provider.name for provider in self.providers)
+
+    def descriptions(self) -> list[dict[str, str]]:
+        """What ``/api/config`` tells a browser, so it can render a button per redirect provider and
+        a form for a credentials one without a second round trip."""
+        return [{"name": p.name, "display_name": p.display_name, "kind": p.kind} for p in self.providers]
+
+
+def registry_of(app: object) -> SignInRegistry:
+    """This app's providers, empty when the auth extension never published any.
+
+    A getattr rather than a direct read because the routes serve apps whose lifespan has not run
+    (a schema probe, a test building the router alone), and "no providers" is the right answer
+    there rather than an AttributeError.
+    """
+    state = getattr(app, "state", None)
+    return getattr(state, "sign_in_providers", None) or SignInRegistry()

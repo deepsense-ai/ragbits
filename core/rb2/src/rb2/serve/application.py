@@ -269,7 +269,7 @@ class RagbitsApp:
         """The FastAPI app serving this application's agents and UI config.
 
         Sign-in is not configured here: it is a serve extension like any other, turned on by
-        installing ``rb2-auth`` and parameterized with ``app.use(google_oauth(...))``.
+        installing ``rb2-auth`` and parameterized with ``app.use(auth(...))``.
         """
         from .app import build_fastapi_app
 

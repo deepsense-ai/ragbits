@@ -46,6 +46,12 @@ __all__ = [
     "google_client_secret",
     "load_env",
     "no_auth_enabled",
+    "oidc_client_id",
+    "oidc_client_secret",
+    "oidc_display_name",
+    "oidc_issuer",
+    "oidc_name",
+    "oidc_scopes",
     "password_auth_enabled",
     "validate_return_to",
 ]
@@ -105,6 +111,74 @@ def google_client_id() -> str | None:
 def google_client_secret() -> str | None:
     load_env()
     return configured(os.getenv("GOOGLE_CLIENT_SECRET"))
+
+
+#: The provider name a generic OIDC issuer takes when the operator does not choose one. It is the
+#: ``{provider}`` path segment, so changing it changes the callback URL registered at the issuer —
+#: which is why it is a named default rather than something derived from the issuer host.
+DEFAULT_OIDC_NAME = "oidc"
+
+#: The scopes an OIDC provider asks for when the operator names none. Every conformant issuer
+#: serves all three, and they are exactly what the directory row needs: a subject, an address to
+#: match a grant against, and a display name.
+DEFAULT_OIDC_SCOPES = ("openid", "email", "profile")
+
+
+def oidc_issuer() -> str | None:
+    """The issuer URL of a generic OIDC provider (``OIDC_ISSUER``), or ``None`` for no such provider.
+
+    The one setting that decides whether this deployment serves an OIDC provider at all — the
+    endpoints come from the issuer's own discovery document, not from the environment, so there is
+    nothing else to spell wrong.
+    """
+    load_env()
+    return configured(os.getenv("OIDC_ISSUER"))
+
+
+def oidc_client_id() -> str | None:
+    load_env()
+    return configured(os.getenv("OIDC_CLIENT_ID"))
+
+
+def oidc_client_secret() -> str | None:
+    load_env()
+    return configured(os.getenv("OIDC_CLIENT_SECRET"))
+
+
+def oidc_name() -> str:
+    """``OIDC_NAME``, the wire name for this issuer (default :data:`DEFAULT_OIDC_NAME`).
+
+    Worth setting when the sign-in button should say who the issuer is *in the URL* too, and
+    required when a deployment ever wants a second one — the registry refuses two providers under
+    one name.
+    """
+    load_env()
+    return configured(os.getenv("OIDC_NAME")) or DEFAULT_OIDC_NAME
+
+
+def oidc_display_name() -> str | None:
+    """``OIDC_DISPLAY_NAME`` — what the sign-in button says. Defaults from the name."""
+    load_env()
+    return configured(os.getenv("OIDC_DISPLAY_NAME"))
+
+
+def oidc_scopes() -> tuple[str, ...]:
+    """``OIDC_SCOPES`` (comma-separated), defaulting to the three every OIDC issuer serves.
+
+    ``openid`` is always included and always first: without it the request is not an OIDC request
+    at all, and an issuer that receives one without it is entitled to treat it as plain OAuth2.
+
+    *Unset* is what selects the default — not "resolved to nothing more than ``openid``".
+    ``OIDC_SCOPES=openid`` is an operator asking for the minimum, and answering it with
+    ``openid,email,profile`` would request consent for data they deliberately did not ask for.
+    """
+    load_env()
+    declared = os.getenv("OIDC_SCOPES")
+    if declared is None or not declared.strip():
+        return DEFAULT_OIDC_SCOPES
+    scopes = ["openid"]
+    scopes.extend(scope for scope in (s.strip() for s in declared.split(",")) if scope and scope not in scopes)
+    return tuple(scopes)
 
 
 def ggg_url() -> str | None:

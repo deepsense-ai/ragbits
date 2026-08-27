@@ -553,8 +553,9 @@ export function ChatWidget({
 
     // The embedded-widget case authenticates via `token` (host-owned auth) and is never gated
     // here; the full variant is gated only once the server confirms it can sign someone in. Which
-    // flows it offers is `uiConfig.authTypes`, read by the gate itself — Google, a local
-    // username/password form, or both.
+    // providers it offers is `uiConfig.authProviders`, read by the gate itself — a button per
+    // redirect provider, a username/password form, or both. `authTypes` rides along as the
+    // fallback for a server that predates the provider list.
     const authGate = variant === 'full' && uiConfig.authEnabled && !token
 
     if (variant === 'full' && !token && !configReady) {
@@ -1055,6 +1056,7 @@ function Chat({
                     key={authNonce}
                     apiUrl={apiUrl}
                     authTypes={uiConfig.authTypes}
+                    authProviders={uiConfig.authProviders}
                 >
                     {content}
                 </SignInGate>

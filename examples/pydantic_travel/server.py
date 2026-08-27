@@ -27,6 +27,7 @@ Or just run ``mise r examples:pydantic-travel`` to start both at once.
 
 from __future__ import annotations
 
+import os
 import sys
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -39,6 +40,16 @@ from agent import FlightSearchDeps, flight_agent
 from pydantic_ai import AgentRunResultEvent
 from pydantic_ai.messages import AgentStreamEvent, ModelMessage
 from rb2.adapters.pydantic import build_tools
+from rb2.auth import (
+    AuthConfig,
+    GoogleOAuth2Provider,
+    OAuth2SignInProvider,
+    OidcSignInProvider,
+    PasswordSignInProvider,
+    SignInProvider,
+    auth,
+)
+from rb2.auth.config import declared_roles, ggg_token, ggg_url
 from rb2.connections.config import google_client_id, google_client_secret
 from rb2.skills import skills
 
@@ -48,6 +59,69 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
 from calendar_tools import GoogleCalendarTools  # noqa: E402  # ty: ignore[unresolved-import]
 
 app = rb2.create_app()
+
+# --- Signing in ---------------------------------------------------------------------------------
+#
+# Every way into this app, stated as a list. Delete a line and that way is gone — from the routes,
+# from `/api/auth/providers`, from the sign-in screen and from the console's create-user form,
+# because all four read this one registry (ADR 0049). Nothing else has to be touched.
+#
+# The alternative is to pass nothing (`app.use(auth())`) and let the environment decide
+# (GOOGLE_CLIENT_ID / OIDC_ISSUER / LOCAL_PASSWORD_AUTH); the two are mutually exclusive, because
+# which one wins would otherwise be guesswork.
+
+#: Where this app is actually reached — the launcher sets BASE_URL to the URL it publishes this
+#: agent at, and every OAuth2 redirect_uri below is built from it. Read at import, not hard-coded:
+#: a callback URL that disagrees with the browser's address is the whole of `redirect_uri_mismatch`.
+BASE = rb2.config.base_url().rstrip("/")
+
+#: The company IdP. Points at `examples/_shared/dev_oidc_issuer.py` (started by `mise run server`)
+#: unless OIDC_ISSUER names a real one — swap in an Okta/Auth0/Keycloak/Entra issuer URL and nothing
+#: else changes, because the endpoints come from its own discovery document (ADR 0050).
+CORP_ISSUER = os.getenv("OIDC_ISSUER") or "http://localhost:9000"
+
+
+def sign_in_providers() -> list[SignInProvider]:
+    """The providers this deployment offers, in the order the sign-in screen renders them."""
+    providers: list[SignInProvider] = []
+
+    # 1. Google. Skipped rather than half-configured when there is no client: a button that leads
+    #    to an error page is worse than no button.
+    if google_client_id() and google_client_secret():
+        providers.append(
+            OAuth2SignInProvider(
+                AuthConfig(
+                    provider=GoogleOAuth2Provider,
+                    client_id=google_client_id(),
+                    client_secret=google_client_secret(),
+                    redirect_uri=f"{BASE}/api/auth/callback/google",
+                    ggg_url=ggg_url(),
+                    ggg_token=ggg_token(),
+                    roles=declared_roles(),
+                )
+            )
+        )
+
+    # 2. Company SSO — any OpenID Connect issuer, configured by issuer URL alone.
+    providers.append(
+        OidcSignInProvider(
+            name="corp",
+            display_name="Company SSO",
+            issuer=CORP_ISSUER,
+            client_id=os.getenv("OIDC_CLIENT_ID", "demo-client"),
+            client_secret=os.getenv("OIDC_CLIENT_SECRET", "demo-secret"),
+            redirect_uri=f"{BASE}/api/auth/callback/corp",
+        )
+    )
+
+    # 3. Local username/password, for whoever the IdPs do not cover. Accounts are provisioned from
+    #    the console — never self-registration (ADR 0047).
+    providers.append(PasswordSignInProvider())
+
+    return providers
+
+
+app.use(auth(sign_in_providers()))
 
 # An optional capability the user opts into from the widget: connecting it grants the extra Google
 # Calendar scope on the same account (incremental authorization) and unlocks GoogleCalendarTools for

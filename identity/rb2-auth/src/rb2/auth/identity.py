@@ -27,6 +27,7 @@ from rb2.serve.identity import Absent, IdentityOutcome, Principal, Rejected, Res
 
 from .config import embed_signing_secret
 from .embed_tokens import verify_embed_token
+from .providers import claim_is_true
 from .session_store import AuthSessionStore
 
 logger = logging.getLogger(__name__)
@@ -119,7 +120,7 @@ class SessionCookieProvider:
                 # re-derived here from a claim that may since have changed.
                 tenant_key=str(user.metadata.get("tenant_key") or user.user_id),
                 email=user.email,
-                email_verified=bool(user.metadata.get("verified_email")),
+                email_verified=claim_is_true(user.metadata.get("verified_email")),
                 groups=list(user.groups),
             ),
         )

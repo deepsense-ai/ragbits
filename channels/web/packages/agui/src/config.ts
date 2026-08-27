@@ -29,8 +29,17 @@ export interface UiConfig {
     /** Which sign-in flows the server offers (`authentication.auth_types`): `'oauth2'` for the
      * Google redirect, `'password'` for a local username/password form. A server may offer both,
      * so the gate renders per entry rather than choosing one. Empty while config is unresolved,
-     * and empty when `authEnabled` is false. */
+     * and empty when `authEnabled` is false.
+     *
+     * Superseded by {@link authProviders}, which names each provider rather than its flow — a
+     * server offering two redirect providers reports `['oauth2']` here and both of them there.
+     * Kept because a server may predate `authentication.providers`. */
     authTypes: string[]
+    /** Every sign-in provider the server serves (`authentication.providers`), in the order it
+     * offers them. The gate renders one button per `'redirect'` provider and a form when any
+     * `'credentials'` provider is present. Empty against a server that predates the field — the
+     * gate falls back to {@link authTypes} there. */
+    authProviders: AuthProvider[]
     /** The raw `features` map (`/api/config`, a sibling of `ui`): key presence per extension id
      * says the feature is on; each extension's UI parses its own payload. */
     features: Record<string, unknown>
@@ -46,6 +55,15 @@ export interface ConnectionCatalogEntry {
     description: string | null
 }
 
+/** One sign-in provider as the server describes it. `kind` is what the gate renders from: a
+ * `'redirect'` provider becomes a button that asks `/api/auth/authorize/{name}` for a URL, a
+ * `'credentials'` one becomes the username/password form. */
+export interface AuthProvider {
+    name: string
+    displayName: string
+    kind: 'redirect' | 'credentials'
+}
+
 export const EMPTY_UI_CONFIG: UiConfig = {
     welcome: { title: null, message: null },
     conversationStarters: [],
@@ -55,6 +73,7 @@ export const EMPTY_UI_CONFIG: UiConfig = {
     supportsUpload: false,
     authEnabled: false,
     authTypes: [],
+    authProviders: [],
     features: {},
     connections: [],
 }
@@ -63,6 +82,26 @@ const stringList = (value: unknown): string[] =>
     Array.isArray(value)
         ? value.filter((item): item is string => typeof item === 'string')
         : []
+
+/** `authentication.providers`, keeping only entries the gate could actually render. An unknown
+ * `kind` is dropped rather than guessed: a provider this client does not understand is one it
+ * cannot draw a working control for, and a button that goes nowhere is worse than no button. */
+function parseAuthProviders(value: unknown): AuthProvider[] {
+    if (!Array.isArray(value)) return []
+    return value.flatMap((entry) => {
+        if (typeof entry !== 'object' || entry === null) return []
+        const { name, display_name: displayName, kind } = entry as Record<string, unknown>
+        if (typeof name !== 'string' || !name) return []
+        if (kind !== 'redirect' && kind !== 'credentials') return []
+        return [
+            {
+                name,
+                displayName: typeof displayName === 'string' && displayName ? displayName : name,
+                kind,
+            },
+        ]
+    })
+}
 
 /** The raw `features` map: extension id → public feature config. Malformed → empty (off). */
 function parseFeatures(features: unknown): Record<string, unknown> {
@@ -130,7 +169,7 @@ export async function fetchUiConfig(
             supports_upload?: unknown
         }
         supports_upload?: unknown
-        authentication?: { enabled?: unknown; auth_types?: unknown }
+        authentication?: { enabled?: unknown; auth_types?: unknown; providers?: unknown }
         features?: unknown
         connections?: { available?: unknown }
     }
@@ -138,8 +177,10 @@ export async function fetchUiConfig(
     // read them independently so none depends on whether the server also configured any `ui`.
     const authEnabled = payload.authentication?.enabled === true
     // Only when sign-in is on. A server that reports `enabled: false` has no flow to offer, so
-    // carrying its `auth_types` forward would let the gate render a form nothing answers.
+    // carrying its `auth_types` (or its `providers`) forward would let the gate render a form
+    // nothing answers.
     const authTypes = authEnabled ? stringList(payload.authentication?.auth_types) : []
+    const authProviders = authEnabled ? parseAuthProviders(payload.authentication?.providers) : []
     const features = parseFeatures(payload.features)
     const connections = connectionCatalog(payload.connections?.available)
     // `supports_upload` is mirrored to the top level by the server; the `ui` copy is the source.
@@ -147,7 +188,15 @@ export async function fetchUiConfig(
         payload.ui?.supports_upload === true || payload.supports_upload === true
     const ui = payload.ui
     if (ui === undefined)
-        return { ...EMPTY_UI_CONFIG, authEnabled, authTypes, features, connections, supportsUpload }
+        return {
+            ...EMPTY_UI_CONFIG,
+            authEnabled,
+            authTypes,
+            authProviders,
+            features,
+            connections,
+            supportsUpload,
+        }
     return {
         welcome: {
             title:
@@ -169,6 +218,7 @@ export async function fetchUiConfig(
         supportsUpload,
         authEnabled,
         authTypes,
+        authProviders,
         features,
         connections,
     }

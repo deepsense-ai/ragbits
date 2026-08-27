@@ -8,6 +8,64 @@ python = "3.13"
 node = "22"
 uv = "latest"
 
+[tasks.server]
+description = "Start the ragbits server: the launcher + console on :8000, and the dev SSO issuer on :9000"
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+export RAGBITS_HOME={{config_root}}/.ragbits
+cargo build -q -p ragbits
+
+# Publish as `localhost`, not `127.0.0.1`. Every agent's OAuth2 redirect_uri is built from the URL
+# the launcher publishes it at, and Google compares that string literally — the two spellings are
+# two different registrations. Pinning one keeps it to a single URI to register per agent.
+mkdir -p "$RAGBITS_HOME"
+config="$RAGBITS_HOME/config.toml"
+[[ -f "$config" ]] || printf '[server]\nbind = "127.0.0.1"\nport = 8000\n\n[provider]\nkind = "local"\n\n[aggregate]\nenabled = true\n' > "$config"
+grep -q '^public_url' "$config" || sed -i '0,/^.server.$/s@^.server.$@[server]\npublic_url = "http://localhost:8000"@' "$config"
+
+# The per-user usage column in the console's Access tab is a fold over the aggregate, and the
+# launcher only hands an agent RAGBITS_AGGREGATE_URL/TOKEN when the aggregate is on — with it off,
+# the app keeps every turn local and the launcher has nothing to fold, so the column reads empty
+# rather than zero. On by default here: a dev loop where usage never appears teaches the wrong
+# thing about whether it works.
+grep -q '^\[aggregate\]' "$config" || printf '\n[aggregate]\nenabled = true\n' >> "$config"
+sed -i 's@^enabled = false@enabled = true@' "$config"
+
+# The company IdP this repo tests against. A real deployment points OIDC_ISSUER at its own and
+# never starts this one.
+uv run examples/_shared/dev_oidc_issuer.py &
+issuer_pid=$!
+trap 'kill "$issuer_pid" 2>/dev/null' EXIT
+
+echo
+echo "  console     http://localhost:8000/ragbits/admin/"
+echo "  dev SSO     http://localhost:9000"
+echo "  next        mise run agent      (registers and starts the sample)"
+echo
+exec ./target/debug/ragbits up
+'''
+
+[tasks.agent]
+description = "Register the Pydantic AI sample with the running server and start it (:8000/travel/)"
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+export RAGBITS_HOME={{config_root}}/.ragbits
+# Idempotent: `submit` registers-and-starts a project the server has never seen, and refuses a
+# name it already holds. Re-running this after a server restart should just start it again, not
+# fail on the registration that survived.
+if ./target/debug/ragbits list 2>/dev/null | grep -q '^travel '; then
+  ./target/debug/ragbits start travel
+else
+  ./target/debug/ragbits submit --name travel --set path={{config_root}}/examples/pydantic_travel --set port=8100 --set framework=pydantic_ai
+fi
+echo
+echo "  chat        http://localhost:8000/travel/"
+echo "  console     http://localhost:8000/ragbits/admin/   (Access tab: add users)"
+echo
+'''
+
 [tasks.examples]
 description = "Pick an example to run"
 run = """

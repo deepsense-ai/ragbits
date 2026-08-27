@@ -76,8 +76,8 @@ async def test_delete_session_removes_expiry_index(db, store):
 
 async def test_oauth_state_consumed_exactly_once(store):
     await store.save_oauth_state("state-1", return_to="/chat")
-    assert await store.consume_oauth_state("state-1") == (True, "/chat")
-    assert await store.consume_oauth_state("state-1") == (False, None)
+    assert await store.consume_oauth_state("state-1") == (True, "/chat", None)
+    assert await store.consume_oauth_state("state-1") == (False, None, None)
 
 
 async def test_expired_oauth_state_is_rejected_and_removed(db, store):
@@ -88,7 +88,7 @@ async def test_expired_oauth_state_is_rejected_and_removed(db, store):
         row["expires_at"] = now_utc() - timedelta(minutes=1)
         txn.put(OAUTH_STATES, ("state-old",), row)
 
-    assert await store.consume_oauth_state("state-old") == (False, None)
+    assert await store.consume_oauth_state("state-old") == (False, None, None)
     with db.read() as view:
         assert view.get(OAUTH_STATES, ("state-old",)) is None
 
@@ -212,7 +212,7 @@ async def test_create_pending_user_lists_as_a_directory_row(store):
         email="Ada@Example.com", name="Ada Lovelace", roles=["admin"], provider="google"
     )
     assert created is not None
-    assert created["user_id"] == pending_user_id("ada@example.com")
+    assert created["user_id"] == pending_user_id("ada@example.com", "google")
     assert created["roles"] == ["admin"]
     assert created["pending"] is True
     # Nobody has proved they own the address yet.
@@ -226,7 +226,7 @@ async def test_create_pending_user_lists_as_a_directory_row(store):
 async def test_create_pending_user_normalizes_the_address_for_its_key(store):
     first = await store.create_pending_user(email="  ADA@example.com ", name="Ada", roles=[], provider="google")
     assert first is not None
-    assert first["user_id"] == pending_user_id("ada@example.com")
+    assert first["user_id"] == pending_user_id("ada@example.com", "google")
     # The display value keeps the operator's spelling, only trimmed.
     assert first["email"] == "ADA@example.com"
 
@@ -339,13 +339,13 @@ async def test_a_pending_row_takes_role_edits_like_any_other(store):
 
 
 async def test_pending_user_ids_do_not_collide_across_addresses(store):
-    assert pending_user_id("ada@example.com") != pending_user_id("grace@example.com")
+    assert pending_user_id("ada@example.com", "google") != pending_user_id("grace@example.com", "google")
 
 
 async def test_a_pending_id_is_safe_in_a_url_path(store):
     """The launcher relays `/admin/users/{user_id}` only for `[A-Za-z0-9_.-]`, so an id outside that
     set would produce a row the console lists and can never edit."""
-    generated = pending_user_id("ada+tag@example.com")
+    generated = pending_user_id("ada+tag@example.com", "google")
     assert all(char.isalnum() or char in "_-." for char in generated)
 
 
@@ -380,3 +380,51 @@ async def test_a_later_verified_sign_in_still_claims_the_grant(store):
     roles, _ = await store.get_user_access("google_verified")
     assert roles == ["admin"]
     assert not [user for user in (await store.list_users())[0] if user["pending"]]
+
+
+async def test_a_grant_is_not_claimed_by_a_sign_in_from_another_provider(store):
+    """The merge-by-email hazard, closed.
+
+    An operator's grant names an address *on an issuer*. Keyed on the address alone it would be
+    claimed by the first verified sign-in from anywhere — so a row written for `github` would hand
+    its roles to whoever signs in with Google from the same address, which is a different person as
+    far as this directory is concerned.
+    """
+    await store.create_pending_user(email="ada@example.com", name="Ada", roles=["admin"], provider="github")
+    await store.upsert_user(
+        user_id="google_sub_1", email="ada@example.com", name="Ada", provider="google", email_verified=True
+    )
+
+    roles, _ = await store.get_user_access("google_sub_1")
+    assert roles == [], "a Google sign-in must not claim a grant written for another provider"
+
+    # And the grant is still there for the provider it was actually written for.
+    pending = [user for user in (await store.list_users())[0] if user["pending"]]
+    assert len(pending) == 1 and pending[0]["roles"] == ["admin"]
+
+    await store.upsert_user(
+        user_id="github_sub_1", email="ada@example.com", name="Ada", provider="github", email_verified=True
+    )
+    assert (await store.get_user_access("github_sub_1"))[0] == ["admin"]
+
+
+async def test_one_address_can_be_granted_on_two_providers(store):
+    """Identities are provider-scoped, so these are two users who happen to share an address — and
+    an operator pre-granting both is expressing exactly that, not making a mistake."""
+    assert await store.create_pending_user(email="ada@example.com", name="Ada", roles=["admin"], provider="google")
+    assert await store.create_pending_user(email="ada@example.com", name="Ada", roles=["reviewer"], provider="github")
+
+    users, _ = await store.list_users()
+    assert sorted(user["roles"][0] for user in users if user["pending"]) == ["admin", "reviewer"]
+
+
+async def test_pending_ids_do_not_collide_across_providers(store):
+    assert pending_user_id("ada@example.com", "google") != pending_user_id("ada@example.com", "github")
+
+
+async def test_a_sign_in_with_no_provider_recorded_claims_nothing(store):
+    """There is no address-only grant to claim any more, and guessing which one was meant is the
+    merge this avoids."""
+    await store.create_pending_user(email="ada@example.com", name="Ada", roles=["admin"], provider="google")
+    await store.upsert_user(user_id="sub_1", email="ada@example.com", name="Ada", email_verified=True)
+    assert (await store.get_user_access("sub_1"))[0] == []

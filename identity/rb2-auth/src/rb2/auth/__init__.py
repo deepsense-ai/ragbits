@@ -1,9 +1,18 @@
-"""Google OAuth2/SSO for ragbits apps — a serve extension.
+"""Sign-in for ragbits apps — a serve extension.
 
-Two ways in, one :class:`~rb2.serve.identity.Principal` out: the full OAuth2 redirect flow for a
-browser (session cookie), and an HMAC embed token for the widget on a third-party page that cannot
-run that flow. Both are contributed to core as :class:`~rb2.serve.identity.IdentityProvider`\\ s; core
-walks them and knows nothing about Google (ADR 0039).
+**Two different lists, and confusing them is the trap this docstring exists to avoid.**
+
+:mod:`rb2.auth.registry` holds the *sign-in providers*: the ways a caller can become signed in —
+an OAuth2/OIDC redirect to an issuer, a local username and password. They are this package's own,
+and the routes below dispatch across them.
+
+:class:`~rb2.serve.identity.IdentityProvider` is core's seam for *recognizing an already-
+authenticated caller* on each request — the session cookie, the HMAC embed token — and there are
+exactly two, contributed in precedence order (ADR 0039). Core walks them and knows nothing about
+Google, or about passwords.
+
+Every sign-in provider ends at the same session row, so the first list can grow without the second
+one changing at all.
 
 Installing this distribution is what turns sign-in on. The ``rb2.extensions`` entry point below
 contributes:
@@ -15,14 +24,15 @@ contributes:
   and the sign-in description ``/api/config`` reports;
 - a cleanup loop that sweeps expired sessions and OAuth2 states.
 
-Configuration comes from the environment (``GOOGLE_CLIENT_ID``/``GOOGLE_CLIENT_SECRET``/
-``BASE_URL``) unless the app builds an :class:`AuthConfig` itself and hands it over the way every
-other parameterized extension is configured::
+Which sign-in providers a project serves comes from the environment
+(``GOOGLE_CLIENT_ID``/``GOOGLE_CLIENT_SECRET``/``BASE_URL``, ``LOCAL_PASSWORD_AUTH``) unless the app
+states them itself, the way every other parameterized extension is configured::
 
-    app.use(google_oauth(AuthConfig(provider=GoogleOAuth2Provider, client_id=..., ...)))
+    app.use(auth(auth_config=AuthConfig(provider=GoogleOAuth2Provider, client_id=..., ...)))
+    app.use(auth([OAuth2SignInProvider(...), PasswordSignInProvider()]))
 
-With neither, the extension still installs — the routes exist and report that auth is not
-configured — because the embed-token path is independently useful and needs no Google client.
+With none of them, the extension still installs — the routes exist and report that sign-in is not
+configured — because the embed-token path is independently useful and needs no provider at all.
 """
 
 from __future__ import annotations
@@ -30,7 +40,8 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-from collections.abc import AsyncIterator
+import warnings
+from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -47,14 +58,29 @@ from .config import (
     ggg_url,
     google_client_id,
     google_client_secret,
+    oidc_client_id,
+    oidc_client_secret,
+    oidc_display_name,
+    oidc_issuer,
+    oidc_name,
+    oidc_scopes,
     password_auth_enabled,
 )
 from .credentials import PASSWORD_PROVIDER, Credential, InvalidCredentialError
 from .embed_tokens import mint_embed_token, verify_embed_token
 from .google_groups import GoogleGroupsResolver, fetch_google_groups
 from .identity import EmbedTokenProvider, SessionCookieProvider
+from .oidc import OidcConfigurationError, OidcDiscoveryError, OidcSignInProvider
 from .password import PasswordAuthenticationBackend
 from .providers import GoogleOAuth2Provider
+from .registry import (
+    CredentialsProvider,
+    OAuth2SignInProvider,
+    PasswordSignInProvider,
+    RedirectProvider,
+    SignInProvider,
+    SignInRegistry,
+)
 from .router import router
 from .session_store import AuthSessionStore
 from .tables import AUTH_SCHEMA
@@ -96,6 +122,34 @@ def auth_config_from_env() -> AuthConfig | None:
     )
 
 
+def oidc_provider_from_env() -> OidcSignInProvider | None:
+    """A generic OIDC provider from ``OIDC_ISSUER``/``OIDC_CLIENT_ID``/``OIDC_CLIENT_SECRET``, or
+    ``None`` when this deployment declares no such issuer.
+
+    Its redirect URI is derived, never configured: it is ``{BASE_URL}/api/auth/callback/{name}``,
+    which is the route that exists — an operator who could spell it themselves could spell it
+    wrong, and the failure lands at the issuer's consent screen rather than here.
+
+    A misconfigured issuer (a name that cannot namespace ids, a plaintext URL) raises
+    :class:`~rb2.auth.oidc.OidcConfigurationError` from here, at startup. That is deliberate: the
+    alternative is a sign-in button that 500s, and unlike an unreachable issuer this is a mistake no
+    amount of waiting fixes.
+    """
+    issuer, client_id, client_secret = oidc_issuer(), oidc_client_id(), oidc_client_secret()
+    if not issuer or not client_id or not client_secret:
+        return None
+    name = oidc_name()
+    return OidcSignInProvider(
+        name=name,
+        issuer=issuer,
+        client_id=client_id,
+        client_secret=client_secret,
+        redirect_uri=f"{base_url().rstrip('/')}/api/auth/callback/{name}",
+        display_name=oidc_display_name(),
+        scopes=oidc_scopes(),
+    )
+
+
 async def sweep_expired_rows(db: Any) -> None:
     """One cleanup pass over the auth tables that accumulate expired rows: login sessions and their
     OAuth2 states. The connection step-up flow's CSRF states are the connections extension's own
@@ -121,51 +175,102 @@ async def _cleanup_loop(db: Any) -> None:
         await asyncio.sleep(_CLEANUP_INTERVAL_S)
 
 
-def google_oauth(auth_config: AuthConfig | None = None, *, password_auth: bool | None = None) -> Extension:
-    """This package's :class:`~rb2.core.extension.Extension`, optionally with explicit config.
+def _registry_from_env(auth_config: AuthConfig | None, password_auth: bool | None) -> SignInRegistry:
+    """The providers a deployment asked for, from an explicit config and/or the environment.
 
-    ``auth_config`` left ``None`` means read the environment at startup
-    (:func:`auth_config_from_env`). This extension owns ``app.state.auth_config`` outright — core
-    has no auth-shaped parameter any more, so passing a config here is the only
-    way to configure sign-in other than the environment. It also owns the sign-in description core
-    serves from ``/api/config`` (``app.state.authentication``), for the same reason: the shape of a
-    Google client is this package's to know.
+    Redirect providers first — Google, then a generic OIDC issuer — and the local password form
+    last, which is the order a sign-in screen renders and the order these are usually wanted in: the
+    password form is the fallback for whoever the IdP does not cover.
 
-    ``password_auth`` turns the local username/password provider on; ``None`` means
-    read ``LOCAL_PASSWORD_AUTH`` from the environment. It is a separate switch from ``auth_config``
-    because the two are independent — a deployment may want either, both, or neither — and because
-    a local provider needs no configuration to work, so nothing about the environment could imply
-    consent to it.
+    ``auth_config``/``password_auth`` are arguments because an app may state them; the OIDC provider
+    is environment-only here, since an app that wants to state one passes it in ``providers``.
     """
+    resolved = auth_config if auth_config is not None else auth_config_from_env()
+    local_password = password_auth if password_auth is not None else password_auth_enabled()
+    providers: list[SignInProvider] = []
+    if resolved is not None:
+        providers.append(OAuth2SignInProvider(resolved))
+    oidc = oidc_provider_from_env()
+    if oidc is not None:
+        providers.append(oidc)
+    if local_password:
+        providers.append(PasswordSignInProvider())
+    return SignInRegistry(tuple(providers))
+
+
+def auth(
+    providers: Sequence[SignInProvider] | None = None,
+    *,
+    auth_config: AuthConfig | None = None,
+    password_auth: bool | None = None,
+) -> Extension:
+    """This package's :class:`~rb2.core.extension.Extension` — sign-in, however many ways.
+
+    Two ways to say what this project serves, and they are mutually exclusive because mixing them
+    would leave the resulting order and precedence to guesswork:
+
+    - ``providers`` states the list outright, in the order a sign-in screen should offer them::
+
+          app.use(auth([OAuth2SignInProvider(google), PasswordSignInProvider()]))
+
+    - leaving it ``None`` builds the list from ``auth_config`` and ``password_auth``, either of
+      which falls back to the environment (``GOOGLE_CLIENT_ID``/``GOOGLE_CLIENT_SECRET``/
+      ``BASE_URL``, and ``LOCAL_PASSWORD_AUTH``). This is what installing the package alone does.
+
+    Provider instances passed in ``providers`` are the **caller's**, and some of them carry state —
+    a :class:`~rb2.auth.registry.PasswordSignInProvider` owns its failed-login windows. Handing
+    one extension to two apps therefore shares those windows between them. That is the caller's
+    choice to make and usually the wrong one; the environment path builds a fresh set per app.
+
+    ``password_auth`` is a separate switch from ``auth_config`` because the two are independent — a
+    deployment may want either, both, or neither — and because a local provider needs no
+    configuration to work, so nothing about the environment could imply consent to it.
+
+    This extension owns ``app.state.sign_in_providers`` outright, and publishes the sign-in
+    description core serves from ``/api/config`` (``app.state.authentication``): core has no
+    business knowing what an ``AuthConfig`` is or that a provider carries a ``name``.
+    """
+    if providers is not None and (auth_config is not None or password_auth is not None):
+        raise ValueError("auth(): pass either an explicit `providers` list or `auth_config`/`password_auth`, not both")
+    # Built here rather than in the lifespan when it is explicit, so a duplicate name is a
+    # construction error at the call site instead of a startup failure three frames deep.
+    declared = SignInRegistry(tuple(providers)) if providers is not None else None
 
     @asynccontextmanager
     async def _lifespan(app: Any) -> AsyncIterator[None]:
-        app.state.auth_config = auth_config if auth_config is not None else auth_config_from_env()
-        local_password = password_auth if password_auth is not None else password_auth_enabled()
-        # Held on the app, not built per request: these are the failed-login windows, and a counter
-        # rebuilt for each attempt counts to one forever. Its presence is also what the login route
-        # reads as "this deployment asked for password sign-in".
-        app.state.password_throttles = LoginThrottles() if local_password else None
+        # The providers this project serves, built once and held for the app's lifetime — the one
+        # place the rest of the package asks "which providers are there?". It replaces a pair of
+        # sentinels (`auth_config is not None`, `password_throttles is not None`) that six call
+        # sites were each re-deriving that answer from. The password provider owns its own
+        # failed-login windows now, for the reason `PasswordSignInProvider` records.
+        registry = declared if declared is not None else _registry_from_env(auth_config, password_auth)
+        app.state.sign_in_providers = registry
+
+        # A *view* of the registry, not a second source of truth: the routes that still need a whole
+        # OAuth2 configuration (the project's declared `roles`) read it, and it must name the same
+        # client the google provider in the registry actually uses.
+        oauth = next((p for p in registry if isinstance(p, OAuth2SignInProvider)), None)
+        app.state.auth_config = oauth.config if oauth is not None else None
 
         # What `/api/config` reports to a browser, published rather than left for core to derive:
         # core has no business knowing what an AuthConfig is or that an OAuth2 provider carries a
         # `name` (see rb2.serve.identity.sign_in_description).
         #
-        # Assembled from each provider independently. Reporting one `auth_types` entry per
+        # `providers` is the shape to read; `auth_types` and `oauth2_providers` are derived from the
+        # same registry and kept for the clients that already parse them. Reporting one entry per
         # *available* flow is what lets the SPA render a Google button, a password form, or both,
-        # without a second endpoint to ask — and it is why an unconfigured Google client no longer
-        # suppresses the whole description, only its own entry.
+        # without a second endpoint to ask — and it is why an unconfigured Google client does not
+        # suppress the whole description, only its own entry.
         auth_types = [
-            *(["oauth2"] if app.state.auth_config is not None else []),
-            *([PASSWORD_PROVIDER] if local_password else []),
+            *(["oauth2"] if registry.redirect_providers() else []),
+            *([PASSWORD_PROVIDER] if registry.credentials_providers() else []),
         ]
         if auth_types:
             app.state.authentication = {
                 "enabled": True,
                 "auth_types": auth_types,
-                "oauth2_providers": (
-                    [app.state.auth_config.provider.name] if app.state.auth_config is not None else []
-                ),
+                "providers": registry.descriptions(),
+                "oauth2_providers": [p.name for p in registry.redirect_providers()],
                 # The roles an operator may hand out, published for the same reason the provider
                 # list is: the launcher's console renders a checkbox per declared role when adding
                 # or editing a user, and it has no other way to learn what this project's roles are.
@@ -211,9 +316,24 @@ def google_oauth(auth_config: AuthConfig | None = None, *, password_auth: bool |
     )
 
 
+def google_oauth(auth_config: AuthConfig | None = None, *, password_auth: bool | None = None) -> Extension:
+    """Deprecated alias for :func:`auth`, kept one release for apps that already call it.
+
+    The name stopped being true when this extension gained a second provider: it is the entry point
+    for *sign-in*, including on a deployment that has no Google client at all. Prefer
+    ``app.use(auth(...))``.
+    """
+    warnings.warn(
+        "google_oauth() is deprecated — use auth(auth_config=..., password_auth=...) instead.",
+        DeprecationWarning,
+        stacklevel=2,
+    )
+    return auth(auth_config=auth_config, password_auth=password_auth)
+
+
 def extension() -> Extension:
     """The zero-argument factory the ``rb2.extensions`` entry point names."""
-    return google_oauth()
+    return auth()
 
 
 __all__ = [
@@ -225,6 +345,7 @@ __all__ = [
     "AuthSessionStore",
     "AuthenticationResponse",
     "Credential",
+    "CredentialsProvider",
     "DirectoryUser",
     "EmbedTokenProvider",
     "GoogleGroupsResolver",
@@ -232,12 +353,21 @@ __all__ = [
     "InvalidCredentialError",
     "LoginThrottles",
     "OAuth2AuthenticationBackend",
+    "OAuth2SignInProvider",
+    "OidcConfigurationError",
+    "OidcDiscoveryError",
+    "OidcSignInProvider",
     "PasswordAuthenticationBackend",
+    "PasswordSignInProvider",
     "Principal",
+    "RedirectProvider",
     "Session",
     "SessionCookieProvider",
     "SessionStore",
+    "SignInProvider",
+    "SignInRegistry",
     "User",
+    "auth",
     "auth_config_from_env",
     "derive_tenant_key",
     "extension",
@@ -245,6 +375,7 @@ __all__ = [
     "google_oauth",
     "mint_embed_token",
     "new_session",
+    "oidc_provider_from_env",
     "password_auth_enabled",
     "router",
     "sweep_expired_rows",
