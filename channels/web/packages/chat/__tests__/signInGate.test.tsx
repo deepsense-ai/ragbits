@@ -1,4 +1,10 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import {
+    cleanup,
+    fireEvent,
+    render,
+    screen,
+    waitFor,
+} from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SignInGate } from '../src/components/SignInGate'
 
@@ -6,6 +12,13 @@ afterEach(() => {
     cleanup()
     vi.unstubAllGlobals()
 })
+
+const json = (body: unknown, status = 200) =>
+    ({
+        ok: status >= 200 && status < 300,
+        status,
+        json: async () => body,
+    }) as Response
 
 describe('SignInGate', () => {
     it('shows an inline error when the authorize request fails, instead of doing nothing', async () => {
@@ -35,5 +48,209 @@ describe('SignInGate', () => {
         await waitFor(() =>
             expect(screen.getByRole('alert')).toHaveTextContent(/unavailable/i)
         )
+    })
+
+    it('offers only Google when the server names no auth types', async () => {
+        // A server that predates `auth_types` but reports sign-in on: Google is the only thing it
+        // could have meant, so the gate must not render an empty screen.
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async () => ({ ok: false, status: 401 }) as Response)
+        )
+
+        render(
+            <SignInGate apiUrl="http://x">
+                <div>the chat</div>
+            </SignInGate>
+        )
+
+        expect(
+            await screen.findByRole('button', { name: /sign in with google/i })
+        ).toBeInTheDocument()
+        expect(screen.queryByLabelText(/username/i)).not.toBeInTheDocument()
+    })
+
+    it('offers only the password form on a server with no Google client', async () => {
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async () => ({ ok: false, status: 401 }) as Response)
+        )
+
+        render(
+            <SignInGate apiUrl="http://x" authTypes={['password']}>
+                <div>the chat</div>
+            </SignInGate>
+        )
+
+        expect(await screen.findByLabelText(/username/i)).toBeInTheDocument()
+        expect(
+            screen.queryByRole('button', { name: /sign in with google/i })
+        ).not.toBeInTheDocument()
+    })
+
+    it('offers both when the server advertises both', async () => {
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async () => ({ ok: false, status: 401 }) as Response)
+        )
+
+        render(
+            <SignInGate apiUrl="http://x" authTypes={['oauth2', 'password']}>
+                <div>the chat</div>
+            </SignInGate>
+        )
+
+        expect(await screen.findByLabelText(/username/i)).toBeInTheDocument()
+        expect(
+            screen.getByRole('button', { name: /sign in with google/i })
+        ).toBeInTheDocument()
+    })
+
+    it('signs in with a local password and re-checks the user rather than trusting the login body', async () => {
+        let signedIn = false
+        const fetchMock = vi.fn(async (url: string) => {
+            if (url.includes('/api/auth/user')) {
+                return signedIn
+                    ? json({ user_id: 'ada', must_change_password: false })
+                    : ({ ok: false, status: 401 } as Response)
+            }
+            if (url.includes('/api/auth/login')) {
+                signedIn = true
+                return json({ user_id: 'ada', must_change_password: false })
+            }
+            throw new Error(`unexpected ${url}`)
+        })
+        vi.stubGlobal('fetch', fetchMock)
+
+        render(
+            <SignInGate apiUrl="http://x" authTypes={['password']}>
+                <div>the chat</div>
+            </SignInGate>
+        )
+
+        fireEvent.change(await screen.findByLabelText(/username/i), {
+            target: { value: 'ada' },
+        })
+        fireEvent.change(screen.getByLabelText(/password/i), {
+            target: { value: 'correct-horse-battery-staple' },
+        })
+        fireEvent.click(screen.getByRole('button', { name: /^sign in$/i }))
+
+        expect(await screen.findByText('the chat')).toBeInTheDocument()
+        // The gate asked `/api/auth/user` again after the login rather than believing the login
+        // response — that second read is what a forced password change rides on.
+        expect(
+            fetchMock.mock.calls.filter(([url]) =>
+                String(url).includes('/api/auth/user')
+            )
+        ).toHaveLength(2)
+    })
+
+    it('says to wait when the login is throttled, rather than blaming the password', async () => {
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async (url: string) =>
+                url.includes('/api/auth/login')
+                    ? ({ ok: false, status: 429 } as Response)
+                    : ({ ok: false, status: 401 } as Response)
+            )
+        )
+
+        render(
+            <SignInGate apiUrl="http://x" authTypes={['password']}>
+                <div>the chat</div>
+            </SignInGate>
+        )
+
+        fireEvent.change(await screen.findByLabelText(/username/i), {
+            target: { value: 'ada' },
+        })
+        fireEvent.change(screen.getByLabelText(/password/i), {
+            target: { value: 'whatever-it-is' },
+        })
+        fireEvent.click(screen.getByRole('button', { name: /^sign in$/i }))
+
+        await waitFor(() =>
+            expect(screen.getByRole('alert')).toHaveTextContent(
+                /too many attempts/i
+            )
+        )
+    })
+
+    it('blocks the app behind the change form when the account must change its password', async () => {
+        let mustChange = true
+        const fetchMock = vi.fn(async (url: string) => {
+            if (url.includes('/api/auth/user')) {
+                return json({ user_id: 'ada', must_change_password: mustChange })
+            }
+            if (url.includes('/api/auth/password')) {
+                mustChange = false
+                return { ok: true, status: 204 } as Response
+            }
+            throw new Error(`unexpected ${url}`)
+        })
+        vi.stubGlobal('fetch', fetchMock)
+
+        render(
+            <SignInGate apiUrl="http://x" authTypes={['password']}>
+                <div>the chat</div>
+            </SignInGate>
+        )
+
+        // Authenticated (200), but the app is still not reachable.
+        expect(
+            await screen.findByLabelText(/current password/i)
+        ).toBeInTheDocument()
+        expect(screen.queryByText('the chat')).not.toBeInTheDocument()
+
+        fireEvent.change(screen.getByLabelText(/current password/i), {
+            target: { value: 'admin-chose-this' },
+        })
+        fireEvent.change(screen.getByLabelText(/^new password$/i), {
+            target: { value: 'a-brand-new-password' },
+        })
+        fireEvent.change(screen.getByLabelText(/confirm new password/i), {
+            target: { value: 'a-brand-new-password' },
+        })
+        fireEvent.click(screen.getByRole('button', { name: /set password/i }))
+
+        expect(await screen.findByText('the chat')).toBeInTheDocument()
+    })
+
+    it('catches a mistyped confirmation before it becomes the new password', async () => {
+        const fetchMock = vi.fn(async (url: string) => {
+            if (url.includes('/api/auth/user')) {
+                return json({ user_id: 'ada', must_change_password: true })
+            }
+            throw new Error(`unexpected ${url}`)
+        })
+        vi.stubGlobal('fetch', fetchMock)
+
+        render(
+            <SignInGate apiUrl="http://x" authTypes={['password']}>
+                <div>the chat</div>
+            </SignInGate>
+        )
+
+        fireEvent.change(await screen.findByLabelText(/current password/i), {
+            target: { value: 'admin-chose-this' },
+        })
+        fireEvent.change(screen.getByLabelText(/^new password$/i), {
+            target: { value: 'a-brand-new-password' },
+        })
+        fireEvent.change(screen.getByLabelText(/confirm new password/i), {
+            target: { value: 'a-brand-new-passwrod' },
+        })
+        fireEvent.click(screen.getByRole('button', { name: /set password/i }))
+
+        await waitFor(() =>
+            expect(screen.getByRole('alert')).toHaveTextContent(/do not match/i)
+        )
+        // Never sent: the confirmation field only exists in the browser.
+        expect(
+            fetchMock.mock.calls.some(([url]) =>
+                String(url).includes('/api/auth/password')
+            )
+        ).toBe(false)
     })
 })

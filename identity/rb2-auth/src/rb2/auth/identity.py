@@ -19,6 +19,7 @@ each carrying its own copy of the rule — which is how the bearer path came to 
 
 from __future__ import annotations
 
+import logging
 from dataclasses import replace
 
 from fastapi import Request
@@ -27,6 +28,8 @@ from rb2.serve.identity import Absent, IdentityOutcome, Principal, Rejected, Res
 from .config import embed_signing_secret
 from .embed_tokens import verify_embed_token
 from .session_store import AuthSessionStore
+
+logger = logging.getLogger(__name__)
 
 _BEARER_PREFIX = "bearer "
 
@@ -82,19 +85,32 @@ class EmbedTokenProvider:
 
 
 class SessionCookieProvider:
-    """The signed-in browser: a ``session_id`` cookie issued by the OAuth2 callback."""
+    """The signed-in browser: a ``session_id`` cookie, issued by whichever provider signed them in.
+
+    Reads ``auth/sessions`` directly rather than routing through ``auth_config.backend(...)``. The
+    session row is not Google's — the OAuth2 callback and the local password login write the same
+    row (see :func:`rb2.auth.backends.new_session`) and only differ in how they decided to write
+    it, which is over by the time a cookie comes back. Going through the OAuth2 backend meant a
+    server with password sign-in but no Google client had ``auth_config is None`` and rejected every
+    valid session it had just issued: signed in, then 401 on the next request.
+    """
 
     async def resolve(self, request: Request) -> IdentityOutcome:
         session_id = request.cookies.get("session_id")
         if not session_id:
             return Absent()
-        auth_config = getattr(request.app.state, "auth_config", None)
-        if auth_config is None:
-            return Rejected("Auth is not configured on this server")
-        response = await auth_config.backend(request.app.state.db).validate_session(session_id)
-        if not (response.success and response.user):
+        try:
+            session = await AuthSessionStore(request.app.state.db).get_session(session_id)
+        except Exception:
+            # Reported as unavailable rather than as a bad session, which is what the OAuth2
+            # backend's `validate_session` used to fold this into. A storage blip is not a reason
+            # to tell every signed-in browser its cookie is invalid — that reads as a mass sign-out
+            # and sends everyone back through a login that will fail the same way.
+            logger.exception("Session lookup failed")
+            return Rejected("Session storage is unavailable", status_code=503)
+        if session is None:
             return Rejected("Invalid or expired session")
-        user = response.user
+        user = session.user
         return await _with_project_access(
             request,
             Principal(

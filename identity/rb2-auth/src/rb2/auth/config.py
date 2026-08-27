@@ -44,14 +44,27 @@ __all__ = [
     "google_client_secret",
     "load_env",
     "no_auth_enabled",
+    "password_auth_enabled",
     "validate_return_to",
 ]
+
+#: Turns the local username/password provider on. Opt-in, and never inferred: unlike Google's, this
+#: provider needs no configuration to *work*, so "is it configured?" cannot stand in for "is it
+#: wanted?". A deployment that gains a local login it never asked for gains an attack surface it is
+#: not watching, so the answer has to be something an operator wrote down.
+PASSWORD_AUTH_ENV = "LOCAL_PASSWORD_AUTH"
 
 
 def embed_signing_secret() -> str | None:
     """Shared secret guarding ``POST /api/auth/embed-token`` and verifying bearer embed tokens."""
     load_env()
     return configured(os.getenv("EMBED_SIGNING_SECRET"))
+
+
+def password_auth_enabled() -> bool:
+    """Whether the operator asked for the local username/password provider (:data:`PASSWORD_AUTH_ENV`)."""
+    load_env()
+    return os.getenv(PASSWORD_AUTH_ENV, "").lower() in ("1", "true", "yes")
 
 
 def google_client_id() -> str | None:

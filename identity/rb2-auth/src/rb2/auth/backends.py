@@ -28,6 +28,32 @@ from .types import AuthenticationResponse, Session, User
 logger = logging.getLogger(__name__)
 
 
+def new_session(
+    user: User, *, provider: str, expiry_hours: int, oauth_token: str = "", token_type: str = "Bearer"
+) -> Session:
+    """A fresh, unsaved :class:`Session` for ``user``.
+
+    Shared by every way in, and that is the point: the cookie a caller ends up holding, the lifetime
+    it has, and the row ``get_principal`` later reads must not depend on which provider issued it.
+    When those drifted they drifted quietly — a session that authenticates but expires on a
+    different schedule looks fine until the day it doesn't.
+
+    ``oauth_token`` defaults to empty because no provider here stores a live upstream token (see the
+    note in :meth:`OAuth2AuthenticationBackend.authenticate_with_token`); the local password provider
+    has none to store at all.
+    """
+    now = datetime.now(timezone.utc)
+    return Session(
+        session_id=secrets.token_urlsafe(32),
+        user=user,
+        provider=provider,
+        oauth_token=oauth_token,
+        token_type=token_type,
+        created_at=now,
+        expires_at=now + timedelta(hours=expiry_hours),
+    )
+
+
 def derive_tenant_key(user: User) -> str:
     """Google Workspace hosted domain (shared by every member of that org) when present and
     verified, else the user's own id (personal Gmail accounts stay isolated from everyone else —
@@ -139,25 +165,20 @@ class OAuth2AuthenticationBackend:
                 email_verified=bool(user.metadata.get("verified_email")),
             )
 
-            now = datetime.now(timezone.utc)
-            session_id = secrets.token_urlsafe(32)
-            session = Session(
-                session_id=session_id,
-                user=user,
+            # The live Google access token is deliberately NOT persisted: userinfo and groups were
+            # fetched above during this call, nothing reads it back afterwards, and a plaintext ~1h
+            # credential sitting in the DB for the 24h session lifetime is pure exposure that buys
+            # nothing. Connection *grants* get Fernet-at-rest for the same "credential at rest"
+            # reason; the base-login token just shouldn't be stored at all.
+            session = new_session(
+                user,
                 provider=self.provider.name,
-                # The live Google access token is deliberately NOT persisted: userinfo and groups
-                # were fetched above during this call, nothing reads it back afterwards, and a
-                # plaintext ~1h credential sitting in the DB for the 24h session lifetime is pure
-                # exposure that buys nothing. Connection *grants* get Fernet-at-rest for the same
-                # "credential at rest" reason; the base-login token just shouldn't be stored at all.
-                oauth_token="",
+                expiry_hours=self.session_expiry_hours,
                 token_type=token_type,
-                created_at=now,
-                expires_at=now + timedelta(hours=self.session_expiry_hours),
             )
             await self.session_store.create_session(session)
             logger.info("User '%s' authenticated via %s", user.username, self.provider.name)
-            return AuthenticationResponse(success=True, user=user, session_id=session_id)
+            return AuthenticationResponse(success=True, user=user, session_id=session.session_id)
 
         except Exception:
             logger.exception("OAuth2 authentication failed")

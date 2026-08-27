@@ -256,6 +256,10 @@ pub async fn up(mut config: Config) -> Result<()> {
             "/ragbits/api/agents/{name}/users/{user_id}",
             axum::routing::patch(admin::update_agent_user),
         )
+        .route(
+            "/ragbits/api/agents/{name}/users/{user_id}/password",
+            axum::routing::put(admin::set_agent_user_password),
+        )
         .route("/ragbits/api/me", get(admin::me))
         .route("/ragbits/api/analytics/layouts/{project}", get(admin::analytics_layouts))
         .route(

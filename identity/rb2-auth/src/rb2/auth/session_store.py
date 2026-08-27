@@ -19,7 +19,18 @@ from datetime import datetime, timedelta
 
 from rb2.ext.identity import ACCOUNT_ORIGINS, ORIGIN_UNKNOWN
 
-from .tables import AUTH, OAUTH_STATES, SESSIONS, SESSIONS_BY_EXPIRY, USERS, USERS_BY_EMAIL, now_utc, to_ms
+from .credentials import PASSWORD_PROVIDER, Credential
+from .tables import (
+    AUTH,
+    CREDENTIALS,
+    OAUTH_STATES,
+    SESSIONS,
+    SESSIONS_BY_EXPIRY,
+    USERS,
+    USERS_BY_EMAIL,
+    now_utc,
+    to_ms,
+)
 from .types import DirectoryUser, Session, SessionStore, User
 
 _STATE_TTL_MINUTES = 10
@@ -128,6 +139,83 @@ class AuthSessionStore(SessionStore):
     async def update_user_access(self, user_id: str, *, roles: list[str], disabled: bool) -> dict | None:
         return await self.db.awrite(
             lambda txn: self._update_user_access_in(txn, user_id, roles, disabled), AUTH.module_id
+        )
+
+    # --- local password credentials ----------------------------------------------------------
+
+    async def get_credential(self, user_id: str) -> Credential | None:
+        """The local account's stored secret, or ``None`` if this id has no local credential.
+
+        The only read of ``auth/credentials`` in the package. Every other read path — ``list_users``,
+        ``get_user_access``, the directory lookups — goes to ``auth/users`` and therefore cannot
+        carry a hash even by mistake, which is the whole reason the two are separate tables.
+        """
+        return await self.db.aread(lambda view: self._get_credential_in(view, user_id))
+
+    async def set_password(
+        self, user_id: str, *, username: str, password_hash: str, must_change_password: bool
+    ) -> None:
+        """Create-or-replace a local account: the profile row **and** its credential, atomically.
+
+        One ``awrite`` over two ``_in`` bodies rather than two calls, because the halves are not
+        independently useful: a credential with no profile row is a login that resolves to a user
+        the directory has never heard of, and a profile row with no credential is an account nobody
+        can sign in to that nonetheless occupies its username. Composing the bodies inside the one
+        transaction is also the only shape allowed here — each of these opens its own ``begin_write``
+        if called on its own, and nesting those deadlocks (ADR 0014).
+
+        The profile half goes through the same ``_upsert_user_in`` an OAuth2 sign-in uses, so a
+        re-set preserves ``created_at`` and the project-local ``roles``/``disabled`` exactly as a
+        profile refresh does — an administrator resetting a password does not silently restore
+        access they had revoked.
+        """
+
+        def write(txn: WriteView) -> None:
+            self._upsert_user_in(
+                txn,
+                user_id,
+                None,  # email: a local account has none until the console can set one
+                username,
+                None,  # picture
+                None,  # hd — the Google Workspace claim; meaningless here
+                PASSWORD_PROVIDER,
+                # No hosted domain to derive tenancy from, so a local user is their own tenant —
+                # the same answer `derive_tenant_key` falls back to for a personal Google account,
+                # and the isolating one.
+                user_id,
+                False,  # email_verified: nothing verified an address that was never collected
+            )
+            self._set_credential_in(txn, user_id, username, password_hash, must_change_password)
+
+        await self.db.awrite(write, AUTH.module_id)
+
+    async def replace_password(self, user_id: str, *, password_hash: str) -> bool:
+        """The self-service change: a new secret, chosen by the user. ``False`` if no such account.
+
+        Clears ``must_change_password`` unconditionally — choosing a new password *is* satisfying
+        the forced change, and leaving the flag for the caller to pass would make "changed the
+        password but stayed locked into the change screen" a reachable state.
+
+        Never creates. Unlike :meth:`set_password` this must not bring a row into existence: it runs
+        for an already-authenticated caller, so a missing row means the account was removed while
+        the request was in flight, and resurrecting it would undo the removal.
+        """
+        return await self.db.awrite(
+            lambda txn: self._replace_credential_in(txn, user_id, password_hash, must_change_password=False),
+            AUTH.module_id,
+        )
+
+    async def upgrade_password_hash(self, user_id: str, *, password_hash: str) -> bool:
+        """Re-store the *same* secret under stronger argon2 parameters. ``False`` if no such account.
+
+        Separate from :meth:`replace_password` because it is a different event: nothing the user
+        knows changed, so this must not clear ``must_change_password`` — a user who has not yet
+        chosen their own password would otherwise be let past the change screen by the mere act of
+        the deployment raising its cost factors.
+        """
+        return await self.db.awrite(
+            lambda txn: self._replace_credential_in(txn, user_id, password_hash, must_change_password=None),
+            AUTH.module_id,
         )
 
     async def cleanup_expired(self) -> None:
@@ -284,6 +372,53 @@ class AuthSessionStore(SessionStore):
                 email_verified=bool(row.get("email_verified")),
             )
         return out
+
+    @staticmethod
+    def _get_credential_in(view: ReadView, user_id: str) -> Credential | None:
+        row = view.get(CREDENTIALS, (user_id,))
+        if row is None:
+            return None
+        return Credential(
+            user_id=user_id,
+            username=row["username"],
+            password_hash=row["password_hash"],
+            must_change_password=bool(row.get("must_change_password")),
+            updated_at=row["updated_at"],
+        )
+
+    @staticmethod
+    def _set_credential_in(
+        txn: WriteView, user_id: str, username: str, password_hash: str, must_change_password: bool
+    ) -> None:
+        now = now_utc()
+        existing = txn.get(CREDENTIALS, (user_id,))
+        txn.put(
+            CREDENTIALS,
+            (user_id,),
+            {
+                "username": username,
+                "password_hash": password_hash,
+                "must_change_password": must_change_password,
+                "created_at": existing["created_at"] if existing is not None else now,
+                "updated_at": now,
+            },
+        )
+
+    @staticmethod
+    def _replace_credential_in(
+        txn: WriteView, user_id: str, password_hash: str, must_change_password: bool | None
+    ) -> bool:
+        """``must_change_password=None`` means leave the flag exactly as stored — the rehash case,
+        where nothing the user knows has changed."""
+        row = txn.get(CREDENTIALS, (user_id,))
+        if row is None:
+            return False
+        row["password_hash"] = password_hash
+        if must_change_password is not None:
+            row["must_change_password"] = must_change_password
+        row["updated_at"] = now_utc()
+        txn.put(CREDENTIALS, (user_id,), row)
+        return True
 
     @staticmethod
     def _cleanup_expired_in(txn: WriteView) -> None:

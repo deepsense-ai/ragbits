@@ -676,9 +676,7 @@ pub async fn update_agent_user(
     Query(target): Query<InstanceQuery>,
     Json(body): Json<serde_json::Value>,
 ) -> Response {
-    if user_id.is_empty()
-        || !user_id.chars().all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.'))
-    {
+    if !is_relayable_user_id(&user_id) {
         return (StatusCode::UNPROCESSABLE_ENTITY, "invalid user id\n").into_response();
     }
     let path = format!("/api/auth/admin/users/{user_id}");
@@ -692,6 +690,56 @@ pub async fn update_agent_user(
         DIRECTORY_TIMEOUT,
     )
     .await
+}
+
+/// Set a local user's password on a project that installs the `password` auth provider.
+///
+/// The launcher is a courier here and nothing more: it does not parse the body, does not decide what
+/// a valid password is, and never logs either. The project owns those rules (`ragbits_auth.router`'s
+/// `set_admin_user_password`) because it owns the hash — hashing on this side would put a plaintext
+/// password in the launcher's memory for no gain and leave the project unable to enforce its own
+/// policy when reached any other way.
+///
+/// Like every relayed admin call this lands on **one** instance (`?instance=`, else whichever
+/// answers). A revisioned project runs several and they do not share a database (ADR 0025), so a
+/// password set here is a password set there — the same fragmentation the `roles`/`disabled` write
+/// above already has, and the same one the Access tab reports around.
+pub async fn set_agent_user_password(
+    State(state): State<AppState>,
+    Path((name, user_id)): Path<(String, String)>,
+    Query(target): Query<InstanceQuery>,
+    Json(body): Json<serde_json::Value>,
+) -> Response {
+    if !is_relayable_user_id(&user_id) {
+        return (StatusCode::UNPROCESSABLE_ENTITY, "invalid user id\n").into_response();
+    }
+    let path = format!("/api/auth/admin/users/{user_id}/password");
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: target.instance.as_deref() },
+        Method::PUT,
+        &path,
+        Some(body),
+        Scope::Admin,
+        DIRECTORY_TIMEOUT,
+    )
+    .await
+}
+
+/// Whether `user_id` is safe to splice into a relayed path.
+///
+/// This is a path-injection guard, not an identity rule: the project decides which ids exist. What
+/// it has to stop is a segment that steers the request somewhere else — one carrying `/`, `?` or
+/// `#`, or a dots-only segment (`.`, `..`) that a normalizing hop between here and the project
+/// would resolve away. Either would aim a launcher-signed, admin-scoped call at a route the caller
+/// chose rather than the one written above.
+///
+/// `.` stays legal *inside* an id because the project's own local usernames use it; only a segment
+/// that is nothing but dots is refused.
+fn is_relayable_user_id(user_id: &str) -> bool {
+    !user_id.is_empty()
+        && !user_id.chars().all(|ch| ch == '.')
+        && user_id.chars().all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.'))
 }
 
 /// A user-directory lookup is an indexed read of a handful of rows.
@@ -1206,6 +1254,27 @@ pub struct LogsQuery {
 
 fn default_tail() -> usize {
     200
+}
+
+#[cfg(test)]
+mod relay_path_tests {
+    use super::is_relayable_user_id;
+
+    #[test]
+    fn a_local_username_and_an_oauth2_id_both_relay() {
+        assert!(is_relayable_user_id("ada"));
+        assert!(is_relayable_user_id("ada.lovelace-1"));
+        assert!(is_relayable_user_id("google_1234567890"));
+    }
+
+    #[test]
+    fn a_segment_that_could_steer_the_call_elsewhere_is_refused() {
+        // Each of these would aim a launcher-signed, admin-scoped request at a route the caller
+        // picked rather than the one the handler wrote.
+        for hostile in ["", ".", "..", "../../ragbits/api/revocations", "a/b", "a?x=1", "a#f"] {
+            assert!(!is_relayable_user_id(hostile), "should refuse {hostile:?}");
+        }
+    }
 }
 
 #[cfg(all(test, unix))]

@@ -22,10 +22,15 @@ export interface UiConfig {
     plugins: string[]
     /** Whether the composer offers a file picker for uploading artifacts to the agent. */
     supportsUpload: boolean
-    /** Whether the server has Google OAuth2 configured — the full variant's sign-in gate checks
-     * this before ever showing a "Sign in" screen (`authentication.enabled` at the top level of
+    /** Whether the server can sign anyone in at all — the full variant's sign-in gate checks this
+     * before ever showing a "Sign in" screen (`authentication.enabled` at the top level of
      * `/api/config`, a sibling of `ui`, not nested under it). */
     authEnabled: boolean
+    /** Which sign-in flows the server offers (`authentication.auth_types`): `'oauth2'` for the
+     * Google redirect, `'password'` for a local username/password form. A server may offer both,
+     * so the gate renders per entry rather than choosing one. Empty while config is unresolved,
+     * and empty when `authEnabled` is false. */
+    authTypes: string[]
     /** The raw `features` map (`/api/config`, a sibling of `ui`): key presence per extension id
      * says the feature is on; each extension's UI parses its own payload. */
     features: Record<string, unknown>
@@ -49,6 +54,7 @@ export const EMPTY_UI_CONFIG: UiConfig = {
     plugins: [],
     supportsUpload: false,
     authEnabled: false,
+    authTypes: [],
     features: {},
     connections: [],
 }
@@ -124,13 +130,16 @@ export async function fetchUiConfig(
             supports_upload?: unknown
         }
         supports_upload?: unknown
-        authentication?: { enabled?: unknown }
+        authentication?: { enabled?: unknown; auth_types?: unknown }
         features?: unknown
         connections?: { available?: unknown }
     }
     // `authentication`, `features`, and `connections` are siblings of `ui`, not nested under it —
     // read them independently so none depends on whether the server also configured any `ui`.
     const authEnabled = payload.authentication?.enabled === true
+    // Only when sign-in is on. A server that reports `enabled: false` has no flow to offer, so
+    // carrying its `auth_types` forward would let the gate render a form nothing answers.
+    const authTypes = authEnabled ? stringList(payload.authentication?.auth_types) : []
     const features = parseFeatures(payload.features)
     const connections = connectionCatalog(payload.connections?.available)
     // `supports_upload` is mirrored to the top level by the server; the `ui` copy is the source.
@@ -138,7 +147,7 @@ export async function fetchUiConfig(
         payload.ui?.supports_upload === true || payload.supports_upload === true
     const ui = payload.ui
     if (ui === undefined)
-        return { ...EMPTY_UI_CONFIG, authEnabled, features, connections, supportsUpload }
+        return { ...EMPTY_UI_CONFIG, authEnabled, authTypes, features, connections, supportsUpload }
     return {
         welcome: {
             title:
@@ -159,6 +168,7 @@ export async function fetchUiConfig(
         plugins: stringList(ui.plugins),
         supportsUpload,
         authEnabled,
+        authTypes,
         features,
         connections,
     }

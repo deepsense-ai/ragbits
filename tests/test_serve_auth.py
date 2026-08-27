@@ -458,12 +458,19 @@ def test_no_auth_configured_and_no_cookie_is_401(app_client):
     assert response.status_code == 401
 
 
-def test_warns_at_startup_when_google_auth_unconfigured_and_escape_hatch_unset(monkeypatch, tenant, db_conn, caplog):
-    """Missing/placeholder Google credentials with no ``RAGBITS_AUTH_DISABLED`` means every
-    authenticated endpoint silently 401s for real users — that must be loud at startup, not just
-    discovered when someone tries to log in."""
+def test_warns_at_startup_when_no_sign_in_flow_is_configured_and_escape_hatch_unset(
+    monkeypatch, tenant, db_conn, caplog
+):
+    """No sign-in flow at all, with no ``RAGBITS_AUTH_DISABLED``, means every authenticated endpoint
+    silently 401s for real users — that must be loud at startup, not just discovered when someone
+    tries to log in.
+
+    "No flow" now takes two switches rather than one: a deployment can now sign
+    users in with a local password and no Google client at all, so the warning fires only when
+    *neither* provider is available and names both."""
     monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
     monkeypatch.delenv("RAGBITS_AUTH_DISABLED", raising=False)
+    monkeypatch.delenv("LOCAL_PASSWORD_AUTH", raising=False)
     for var in ("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "BASE_URL"):
         monkeypatch.delenv(var, raising=False)
 
@@ -471,7 +478,12 @@ def test_warns_at_startup_when_google_auth_unconfigured_and_escape_hatch_unset(m
     with caplog.at_level(logging.WARNING, logger="serve"), TestClient(app):
         pass
 
-    assert any("Google OAuth2 is not configured" in record.message for record in caplog.records)
+    warning = next(
+        (record.message for record in caplog.records if "No sign-in flow is configured" in record.message), None
+    )
+    assert warning is not None
+    assert "GOOGLE_CLIENT_ID" in warning
+    assert "LOCAL_PASSWORD_AUTH" in warning
 
 
 def test_no_auth_configured_but_cookie_present_is_401(app_client):

@@ -36,6 +36,30 @@ The durable who's-who the server reads to *name* people — which user owns an a
 user id is called — never to admit a caller.
 _Avoid_: user store, accounts, auth database
 
+**Sign-in flow**:
+A way for a person to *obtain* a session — the Google OAuth2 exchange, or local username and
+password — as opposed to an identity provider, which only recognises a credential already
+presented. Both flows end at one session row; only `Session.provider` records which decided it.
+_Avoid_: login method, auth type (the wire name in `/api/config`), identity provider
+
+**Local account**:
+An agent's end user whom this project itself holds a secret for, provisioned through the launcher
+and never self-registered. Its username *is* its user id, lower-case and underscore-free so it can
+never spell an OAuth2 one.
+_Avoid_: password user, native account, registration
+
+**Credential**:
+What a local account is checked against: an argon2id digest in `auth/credentials`, keyed by user id
+and deliberately never on the profile row the user directory relays outward. It also carries
+`must_change_password` — set by an administrator's reset, cleared by the user's own change.
+_Avoid_: password (the secret itself, never stored), hash (bare), login record
+
+**Login throttle**:
+The fixed window that bounds failed local sign-ins, counted per username and per source address in
+one instance's memory. Checked before any hashing, so it also bounds the work an unauthenticated
+caller can demand. Per-instance by decision, not by oversight.
+_Avoid_: rate limit (bare), lockout (nothing is locked), ban
+
 **Embed token**:
 A host-minted HMAC bearer, short-lived, carrying a user id and tenant and no email, by which a
 host application vouches for its own users to an embedded widget.

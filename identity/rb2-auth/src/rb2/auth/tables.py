@@ -48,14 +48,33 @@ SESSIONS_BY_EXPIRY = AUTH.table(
 # instance that minted it consumes it before any cohort move could matter, so it never replicates.
 OAUTH_STATES = AUTH.table("oauth_states", key=("state",), replicate=False)
 
+# -> {username, password_hash, must_change_password, created_at, updated_at, password_changed_at}
+# The local `password` provider's credential, deliberately NOT a column on the profile row: every
+# read of `users` fans out — `list_users` serializes it to the launcher, which relays it to a
+# browser, and `_upsert_user_in` rewrites it on every sign-in. A hash on that row is one careless
+# `**row` away from the wire, and one careless upsert away from being clobbered by a profile
+# refresh. A separate table keyed the same way costs one extra point read on the one path that
+# needs it (login) and nothing anywhere else.
+#
+# Replicates for the same reason `users` does: it is durable project state an instance must not be
+# the only holder of, and it is what the encryption-at-rest plan (#256) has to cover. An
+# argon2id digest is not a secret the way a bearer token is, but it is offline-attackable, so it
+# belongs behind that plan rather than beside it.
+CREDENTIALS = AUTH.table("credentials", key=("user_id",))
+
 _ALL = [
     USERS,
     USERS_BY_EMAIL,
     SESSIONS,
     SESSIONS_BY_EXPIRY,
     OAUTH_STATES,
+    CREDENTIALS,
 ]
 
+# Still v1 with `credentials` added: the version stamps the *row format*, and `apply_schemas`
+# creates every declared table whatever the stamp says (see `rb2.db.schema`). No existing row
+# changed shape, so there is nothing for an upgrade hook to rewrite — bumping would only demand a
+# no-op hook and refuse to boot without one.
 AUTH_SCHEMA = Schema(version=1, tables=list(_ALL))
 
 

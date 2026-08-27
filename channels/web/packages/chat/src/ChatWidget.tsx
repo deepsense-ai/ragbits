@@ -552,7 +552,9 @@ export function ChatWidget({
     }, [variant, configReady, shareToken, openShare, handleAuthError])
 
     // The embedded-widget case authenticates via `token` (host-owned auth) and is never gated
-    // here; the full variant is gated only once the server confirms Google OAuth2 is configured.
+    // here; the full variant is gated only once the server confirms it can sign someone in. Which
+    // flows it offers is `uiConfig.authTypes`, read by the gate itself — Google, a local
+    // username/password form, or both.
     const authGate = variant === 'full' && uiConfig.authEnabled && !token
 
     if (variant === 'full' && !token && !configReady) {
@@ -656,7 +658,7 @@ function Chat({
     apiUrl: string
     /** Auth headers (bearer token in embedded mode) for server asset fetches. */
     authHeaders?: Record<string, string>
-    /** Whether the full variant is gated behind Google OAuth2 cookie login. */
+    /** Whether the full variant is gated behind a cookie login (Google, local password, or both). */
     authGate: boolean
     variant: ChatWidgetVariant
     title?: string
@@ -1049,7 +1051,11 @@ function Chat({
             } ${dark ? 'dark' : ''} ${className}`}
         >
             {authGate ? (
-                <SignInGate key={authNonce} apiUrl={apiUrl}>
+                <SignInGate
+                    key={authNonce}
+                    apiUrl={apiUrl}
+                    authTypes={uiConfig.authTypes}
+                >
                     {content}
                 </SignInGate>
             ) : (

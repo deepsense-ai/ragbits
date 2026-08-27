@@ -37,15 +37,26 @@ from typing import Any
 from rb2.core.extension import Extension
 from rb2.serve.identity import IdentityContribution
 
-from .backends import AuthConfig, OAuth2AuthenticationBackend, derive_tenant_key
-from .config import base_url, ggg_token, ggg_url, google_client_id, google_client_secret
+from .backends import AuthConfig, OAuth2AuthenticationBackend, derive_tenant_key, new_session
+from .config import (
+    PASSWORD_AUTH_ENV,
+    base_url,
+    ggg_token,
+    ggg_url,
+    google_client_id,
+    google_client_secret,
+    password_auth_enabled,
+)
+from .credentials import PASSWORD_PROVIDER, Credential, InvalidCredentialError
 from .embed_tokens import mint_embed_token, verify_embed_token
 from .google_groups import GoogleGroupsResolver, fetch_google_groups
 from .identity import EmbedTokenProvider, SessionCookieProvider
+from .password import PasswordAuthenticationBackend
 from .providers import GoogleOAuth2Provider
 from .router import router
 from .session_store import AuthSessionStore
 from .tables import AUTH_SCHEMA
+from .throttle import LoginThrottles
 from .types import (  # noqa: F401 — Principal is re-exported for the dependency's callers
     AuthenticationResponse,
     DirectoryUser,
@@ -107,7 +118,7 @@ async def _cleanup_loop(db: Any) -> None:
         await asyncio.sleep(_CLEANUP_INTERVAL_S)
 
 
-def google_oauth(auth_config: AuthConfig | None = None) -> Extension:
+def google_oauth(auth_config: AuthConfig | None = None, *, password_auth: bool | None = None) -> Extension:
     """This package's :class:`~rb2.core.extension.Extension`, optionally with explicit config.
 
     ``auth_config`` left ``None`` means read the environment at startup
@@ -116,27 +127,52 @@ def google_oauth(auth_config: AuthConfig | None = None) -> Extension:
     way to configure sign-in other than the environment. It also owns the sign-in description core
     serves from ``/api/config`` (``app.state.authentication``), for the same reason: the shape of a
     Google client is this package's to know.
+
+    ``password_auth`` turns the local username/password provider on; ``None`` means
+    read ``LOCAL_PASSWORD_AUTH`` from the environment. It is a separate switch from ``auth_config``
+    because the two are independent — a deployment may want either, both, or neither — and because
+    a local provider needs no configuration to work, so nothing about the environment could imply
+    consent to it.
     """
 
     @asynccontextmanager
     async def _lifespan(app: Any) -> AsyncIterator[None]:
         app.state.auth_config = auth_config if auth_config is not None else auth_config_from_env()
-        if app.state.auth_config is not None:
-            # What `/api/config` reports to a browser, published rather than left for core to
-            # derive: core has no business knowing what an AuthConfig is or that an OAuth2 provider
-            # carries a `name` (see rb2.serve.identity.sign_in_description). Left unpublished when
-            # Google is unconfigured — there is no sign-in flow to offer, only the embed path,
-            # which no browser can start.
+        local_password = password_auth if password_auth is not None else password_auth_enabled()
+        # Held on the app, not built per request: these are the failed-login windows, and a counter
+        # rebuilt for each attempt counts to one forever. Its presence is also what the login route
+        # reads as "this deployment asked for password sign-in".
+        app.state.password_throttles = LoginThrottles() if local_password else None
+
+        # What `/api/config` reports to a browser, published rather than left for core to derive:
+        # core has no business knowing what an AuthConfig is or that an OAuth2 provider carries a
+        # `name` (see rb2.serve.identity.sign_in_description).
+        #
+        # Assembled from each provider independently. Reporting one `auth_types` entry per
+        # *available* flow is what lets the SPA render a Google button, a password form, or both,
+        # without a second endpoint to ask — and it is why an unconfigured Google client no longer
+        # suppresses the whole description, only its own entry.
+        auth_types = [
+            *(["oauth2"] if app.state.auth_config is not None else []),
+            *([PASSWORD_PROVIDER] if local_password else []),
+        ]
+        if auth_types:
             app.state.authentication = {
                 "enabled": True,
-                "auth_types": ["oauth2"],
-                "oauth2_providers": [app.state.auth_config.provider.name],
+                "auth_types": auth_types,
+                "oauth2_providers": (
+                    [app.state.auth_config.provider.name] if app.state.auth_config is not None else []
+                ),
             }
         else:
+            # Nothing here can start a sign-in a browser could complete. Left unpublished, so a
+            # client is told there is no sign-in rather than shown a screen with no button behind
+            # it; the embed-token path is unaffected and still works.
             logger.warning(
-                "Google OAuth2 is not configured (GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET are unset "
-                "or still the .env.example placeholder) — cookie-based sign-in is unavailable; "
-                "protected endpoints will 401 for any request without a valid embed bearer token."
+                "No sign-in flow is configured: Google OAuth2 is unset (GOOGLE_CLIENT_ID/"
+                "GOOGLE_CLIENT_SECRET are missing or still the .env.example placeholder) and "
+                f"{PASSWORD_AUTH_ENV} is off — cookie-based sign-in is unavailable; protected "
+                "endpoints will 401 for any request without a valid embed bearer token."
             )
         task = asyncio.create_task(_cleanup_loop(app.state.db))
         try:
@@ -171,14 +207,20 @@ def extension() -> Extension:
 
 __all__ = [
     "AUTH_SCHEMA",
+    "PASSWORD_AUTH_ENV",
+    "PASSWORD_PROVIDER",
     "AuthConfig",
     "AuthSessionStore",
     "AuthenticationResponse",
+    "Credential",
     "DirectoryUser",
     "EmbedTokenProvider",
     "GoogleGroupsResolver",
     "GoogleOAuth2Provider",
+    "InvalidCredentialError",
+    "LoginThrottles",
     "OAuth2AuthenticationBackend",
+    "PasswordAuthenticationBackend",
     "Principal",
     "Session",
     "SessionCookieProvider",
@@ -190,6 +232,8 @@ __all__ = [
     "fetch_google_groups",
     "google_oauth",
     "mint_embed_token",
+    "new_session",
+    "password_auth_enabled",
     "router",
     "sweep_expired_rows",
     "verify_embed_token",
