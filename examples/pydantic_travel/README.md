@@ -26,6 +26,31 @@ automatically if present — it also needs `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_S
 declares the Google Calendar connection unconditionally, and `RagbitsApp.fastapi()` validates
 every declared connection at boot).
 
+## Signing in
+
+This example is also the repo's sign-in test bed: it states **four ways in** as a list, which is the
+whole of adding a provider (`server.py`, and
+[Browser authentication](../../docs/features/authentication-and-isolation/browser-authentication.md)).
+
+| Provider | Comes from | On when |
+|---|---|---|
+| Google | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | those are set |
+| Company SSO (`corp`) | the dev issuer on `:9000`, started by `mise run server` | always — no account needed anywhere |
+| Cognito (or any OIDC issuer) | `OIDC_ISSUER` / `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` | those are set |
+| Username and password | accounts created in the console's Access tab | always |
+
+Each is skipped rather than half-configured: a button that leads to an error page is worse than no
+button. Deleting a line removes that way in from the routes, `/api/auth/providers`, the sign-in
+screen and the console's create-user form at once, because all four read the one registry
+([ADR 0049](../../docs/adr/0049-sign-in-providers-are-a-registry-and-identities-are-provider-scoped.md)).
+
+To exercise SSO with no cloud account, use **Company SSO** — the dev issuer lets you type any
+subject and email, which is what makes the directory rules easy to poke at. To exercise a real one,
+point `OIDC_*` at your own issuer; nothing in the code changes. Note that under the launcher the
+callback URL carries the agent's path prefix
+(`http://localhost:8000/travel/api/auth/callback/<name>`), and that a `.env` change needs the
+**launcher** restarted, not just the agent.
+
 ## `agent.py`
 
 The standalone agent, runnable on its own — not wired into the `ragbits` workspace or its

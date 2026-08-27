@@ -29,6 +29,8 @@ rb2-db file, which is also its extension id.
 - **`OidcSignInProvider`** (`oidc.py`) — any OpenID Connect issuer, configured by issuer URL alone;
   its endpoints come from the issuer's discovery document, fetched on first use and checked before
   it is trusted ([ADR 0050](../../docs/adr/0050-a-generic-oidc-provider-is-configured-by-issuer-and-discovers-the-rest.md)).
+  The document also decides how the token endpoint wants this client authenticated and where to end
+  the session upstream ([ADR 0051](../../docs/adr/0051-an-issuer-owns-its-token-auth-tenant-rule-and-sign-out.md)).
 - **`router`** — `/api/auth/providers`, `/api/auth/{authorize,callback}/{provider}`, `/login`,
   `/logout`, `/user`, `/embed-token`. `/providers` is the unauthenticated list a client reads
   before signing in — it exists because `/api/config` belongs to the web channel, so a server
@@ -41,6 +43,78 @@ rb2-db file, which is also its extension id.
 - **`auth(...)`** / **`extension()`** — the `Extension` this package registers. Configure it
   explicitly with `app.use(auth([...]))` or `app.use(auth(auth_config=AuthConfig(...)))`, or let it
   read the environment. (`google_oauth(...)` is the deprecated former name.)
+
+## Adding a sign-in provider
+
+A provider is a value in a list, not a subclass and not a code change to this package. There are
+three ways in, in increasing order of effort — most deployments never get past the first.
+
+**1. An OpenID Connect issuer, from the environment.** Nothing to write. Point `OIDC_ISSUER` at any
+conformant issuer — AWS Cognito, Okta, Auth0, Keycloak, Entra ID, Authentik — add a client id and
+secret, and it is served beside whatever else this project offers:
+
+```bash
+OIDC_ISSUER=https://cognito-idp.<region>.amazonaws.com/<user-pool-id>
+OIDC_CLIENT_ID=...
+OIDC_CLIENT_SECRET=...
+OIDC_NAME=cognito          # the {provider} in the route and the redirect_uri; default `oidc`
+OIDC_DISPLAY_NAME=Cognito  # what the button says
+```
+
+The endpoints, the PKCE methods, the token-endpoint authentication method and the sign-out endpoint
+all come from the issuer's own discovery document. Register
+`{BASE_URL}/api/auth/callback/{OIDC_NAME}` as a redirect URI there and you are done. A partial
+configuration is skipped with a warning naming the variable that is missing, rather than silently.
+
+**2. Several providers, stated by the app.** When one environment-driven issuer is not enough — two
+issuers, or an explicit order on the sign-in screen — hand `auth()` the list. Order is the order the
+screen renders them:
+
+```python
+app.use(
+    auth(
+        [
+            OAuth2SignInProvider(google_config),
+            OidcSignInProvider(
+                name="corp",
+                issuer="https://id.corp.example",
+                client_id=...,
+                client_secret=...,
+                redirect_uri=f"{BASE}/api/auth/callback/corp",
+            ),
+            OidcSignInProvider(
+                name="cognito",
+                issuer="https://cognito-idp.eu-west-1.amazonaws.com/eu-west-1_ab12",
+                client_id=...,
+                client_secret=...,
+                redirect_uri=f"{BASE}/api/auth/callback/cognito",
+                sign_out_return_param="logout_uri",
+            ),
+            PasswordSignInProvider(),
+        ]
+    )
+)
+```
+
+`examples/pydantic_travel/server.py` is this, running: four ways in, each skipped when unconfigured.
+The list and the environment are mutually exclusive — passing a list means the environment is not
+read, because which one wins would otherwise be guesswork.
+
+**3. A provider of your own.** Implement `RedirectProvider` (`start` / `complete` / `sign_out_url`)
+or `CredentialsProvider` (`authenticate`) and put it in the same list. Nothing else changes: the
+routes, `/api/auth/providers`, `/api/config`, the sign-in screen and the console's create-user form
+all read the one registry.
+
+### What a provider owns
+
+Three things issuers genuinely disagree about live on the provider rather than in shared code, which
+is what keeps a second issuer from needing a branch ([ADR 0051](../../docs/adr/0051-an-issuer-owns-its-token-auth-tenant-rule-and-sign-out.md)):
+
+| | |
+|---|---|
+| `token_auth` | `basic` or `body` — how the token endpoint wants the client authenticated. Discovered; Basic when the issuer offers it or says nothing. |
+| `tenant_from` | Which tenant its users land in. Google keys on the Workspace `hd`; an OIDC issuer is its own tenant, so one pool is one organisation. |
+| `end_session_url` / `end_session_return_param` | Where to end the session upstream, and what that endpoint calls the return URL (`post_logout_redirect_uri`, or Cognito's `logout_uri`). |
 
 Harvested and adapted from the `feature/google-sso` exploration branch's `packages/auth` — see
 `backends.py`/`session_store.py`/`router.py` docstrings for what changed and why.
