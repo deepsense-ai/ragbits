@@ -16,6 +16,7 @@ from datetime import datetime, timedelta, timezone
 import httpx
 import pytest
 import respx
+from conftest import SIGN_IN_ENV
 from fastapi.testclient import TestClient
 from launcher_credential import Launcher
 from rb2.config import validate_return_to
@@ -267,7 +268,7 @@ def app_client(monkeypatch, tenant, db_conn):
     # _default_auth_config() silently picks them up and "auth unconfigured" tests below stop
     # testing what they claim to (caught by diffing behavior against a real .env during Task 0002
     # verification: this fixture built a real AuthConfig from a dev machine's .env unnoticed).
-    for var in ("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "BASE_URL", "GGG_URL", "GGG_TOKEN"):
+    for var in SIGN_IN_ENV:
         monkeypatch.delenv(var, raising=False)
     app = build_fastapi_app(adapters={}, db=db_conn)
     with TestClient(app) as client:
@@ -471,7 +472,7 @@ def test_warns_at_startup_when_no_sign_in_flow_is_configured_and_escape_hatch_un
     monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
     monkeypatch.delenv("RAGBITS_AUTH_DISABLED", raising=False)
     monkeypatch.delenv("LOCAL_PASSWORD_AUTH", raising=False)
-    for var in ("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "BASE_URL"):
+    for var in SIGN_IN_ENV:
         monkeypatch.delenv(var, raising=False)
 
     app = build_fastapi_app(adapters={}, db=db_conn)
@@ -995,8 +996,8 @@ def test_app_use_auth_is_how_sign_in_gets_configured(monkeypatch, db_conn, tenan
     monkeypatch.delenv("RAGBITS_AUTH_DISABLED", raising=False)
     # Deliberately absent from the environment: if the explicit config were ignored, the extension
     # would fall back to env autodetection, find nothing, and report auth off.
-    monkeypatch.delenv("GOOGLE_CLIENT_ID", raising=False)
-    monkeypatch.delenv("GOOGLE_CLIENT_SECRET", raising=False)
+    for var in SIGN_IN_ENV:
+        monkeypatch.delenv(var, raising=False)
 
     configured = AuthConfig(
         provider=GoogleOAuth2Provider,

@@ -44,7 +44,7 @@ from rb2.db import Database
 
 from .backends import OAuth2AuthenticationBackend
 from .config import DEFAULT_OIDC_SCOPES
-from .providers import OAuth2Provider, claim_is_true
+from .providers import OAuth2Provider, SignOutReturnParam, TokenAuth, claim_is_true
 from .registry import ProviderKind, RedirectOutcome, SignInCompleted, SignInFailed, SignInUnavailableError
 from .session_store import PENDING_PREFIX, AuthSessionStore
 from .types import User
@@ -92,11 +92,20 @@ class OidcDiscoveryError(SignInUnavailableError):
 
 @dataclass(frozen=True, slots=True)
 class OidcEndpoints:
-    """The three URLs a code flow needs, as the issuer published them, and whether it does PKCE."""
+    """What the issuer published: the three URLs a code flow needs, and the facts about *how* to
+    use them that issuers disagree on."""
 
     authorize_url: str
     token_url: str
     user_info_url: str
+    #: How the token endpoint wants this client authenticated, from
+    #: ``token_endpoint_auth_methods_supported``. Basic when the issuer offers it — OIDC Discovery
+    #: §3 makes it the meaning of an absent list, and OAuth 2.0 §2.3.1 the method a server MUST
+    #: support, so it is the safe reading of both silence and "either".
+    token_auth: TokenAuth = "basic"
+    #: ``end_session_endpoint`` when the issuer publishes one, else ``None``. An issuer without it
+    #: needs :envvar:`OIDC_SIGN_OUT_URL` or has no upstream sign-out at all.
+    end_session_url: str | None = None
     #: ``code_challenge_methods_supported`` from the document. Empty means the issuer did not say —
     #: which is not the same as "cannot", so see :meth:`OidcSignInProvider.uses_pkce`.
     pkce_methods: tuple[str, ...] = ()
@@ -146,6 +155,33 @@ def oidc_user_factory(name: str) -> Callable[[dict[str, Any]], User]:
     return factory
 
 
+def issuer_tenant_key(name: str) -> Callable[[User], str]:
+    """Everyone who signs in through this issuer is one tenant, named after the provider.
+
+    Google keys on ``hd`` because Google publishes an org claim. OIDC guarantees no such claim, so
+    the choice is between a rule built on the address's domain and one built on the issuer itself.
+    The issuer wins on both counts that matter.
+
+    *Safety.* A verified-domain rule puts every ``@gmail.com`` signer into one shared ``gmail.com``
+    tenant — and an issuer that lets anyone register then lets anyone into it, because verifying a
+    public-domain address proves only that you hold that address. The domain is a thing the signer
+    picks; the issuer is not.
+
+    *Accuracy.* A deployment configures one issuer because it is *theirs* — a user pool, a Keycloak
+    realm, an Entra tenant — and its membership is the organisation whatever domains its members'
+    addresses happen to be in. A domain rule excludes the contractor and admits the stranger.
+
+    An issuer that genuinely serves several organisations wants something else, and passes
+    ``tenant_from``; that is a deliberate per-deployment answer rather than a default to fall into
+    (ADR 0051).
+    """
+
+    def tenant_key(user: User) -> str:
+        return name
+
+    return tenant_key
+
+
 class OidcSignInProvider:
     """An OpenID Connect issuer as a :class:`~rb2.auth.registry.RedirectProvider`.
 
@@ -168,6 +204,9 @@ class OidcSignInProvider:
         scopes: tuple[str, ...] = _DEFAULT_SCOPES,
         session_expiry_hours: int = 24,
         timeout_s: float = 10.0,
+        tenant_from: Callable[[User], str] | None = None,
+        sign_out_url: str | None = None,
+        sign_out_return_param: SignOutReturnParam = "post_logout_redirect_uri",
     ) -> None:
         if not _NAME_PATTERN.match(name):
             raise OidcConfigurationError(
@@ -198,6 +237,15 @@ class OidcSignInProvider:
         self._scopes = tuple(scopes)
         self._session_expiry_hours = session_expiry_hours
         self._timeout_s = timeout_s
+        # Defaulted here rather than in the signature because it needs `name`, valid only after the
+        # checks above.
+        self._tenant_from = tenant_from or issuer_tenant_key(name)
+        if sign_out_url and not (_is_https(sign_out_url) or _insecure_allowed(sign_out_url)):
+            raise OidcConfigurationError(
+                f"Sign-out URL for {name!r} must be https (got {sign_out_url!r}); it is a URL a browser is sent to."
+            )
+        self._sign_out_url = sign_out_url.rstrip("/") if sign_out_url else None
+        self._sign_out_param: SignOutReturnParam = sign_out_return_param
         self._endpoints: OidcEndpoints | None = None
         # One in-flight discovery per process: without it, a burst of sign-ins after a restart is a
         # burst of identical requests at the issuer, and every one of them a chance to be throttled.
@@ -282,13 +330,38 @@ class OidcSignInProvider:
             endpoints[field] = url
         methods = document.get("code_challenge_methods_supported")
         pkce = tuple(str(m) for m in methods) if isinstance(methods, list) else ()
+
+        # Optional, and OIDC Discovery §3 makes `client_secret_basic` its default — so an issuer
+        # that says nothing gets Basic, which is also the method OAuth 2.0 §2.3.1 makes mandatory
+        # to support. Only an issuer that rules Basic out gets the secret in the form.
+        auth_methods = document.get("token_endpoint_auth_methods_supported")
+        offered = {m for m in auth_methods if isinstance(m, str)} if isinstance(auth_methods, list) else set()
+        token_auth: TokenAuth = "body" if offered and "client_secret_basic" not in offered else "basic"
+
+        # Optional, and its absence is not an error: an issuer with no `end_session_endpoint` has no
+        # upstream sign-out to discover. Held to the same https check as the rest — a browser is
+        # sent to this URL.
+        declared_end_session = document.get("end_session_endpoint")
+        end_session_url = None
+        if isinstance(declared_end_session, str) and declared_end_session:
+            if _is_https(declared_end_session) or _insecure_allowed(declared_end_session):
+                end_session_url = declared_end_session
+            else:
+                logger.warning(
+                    "%s end_session_endpoint is not https (%r) — upstream sign-out is disabled for it",
+                    self._name,
+                    declared_end_session,
+                )
+
         logger.info(
-            "Discovered OIDC endpoints for provider '%s' at %s (pkce: %s)",
+            "Discovered OIDC endpoints for provider '%s' at %s (pkce: %s, token auth: %s, upstream sign-out: %s)",
             self._name,
             self._issuer,
             ", ".join(pkce) or "not advertised",
+            token_auth,
+            "yes" if (end_session_url or self._sign_out_url) else "no",
         )
-        return OidcEndpoints(**endpoints, pkce_methods=pkce)
+        return OidcEndpoints(**endpoints, pkce_methods=pkce, token_auth=token_auth, end_session_url=end_session_url)
 
     def _oauth2_provider(self, endpoints: OidcEndpoints) -> OAuth2Provider:
         return OAuth2Provider(
@@ -302,6 +375,12 @@ class OidcSignInProvider:
             # No `access_type`: that one is Google's, and a parameter an issuer does not know is a
             # parameter it is entitled to reject.
             authorize_params={"prompt": "select_account"},
+            token_auth=endpoints.token_auth,
+            tenant_from=self._tenant_from,
+            # An explicitly configured URL wins over the discovered one: it is the escape hatch for
+            # an issuer that publishes none, and an operator who set it meant it.
+            end_session_url=self._sign_out_url or endpoints.end_session_url,
+            end_session_return_param=self._sign_out_param,
         )
 
     async def _backend(self, db: Database) -> OAuth2AuthenticationBackend:
@@ -333,6 +412,26 @@ class OidcSignInProvider:
         endpoints = await self.endpoints()
         challenge = code_challenge if self.uses_pkce(endpoints) else None
         return (await self._backend(db)).authorize_url_for(state, challenge)
+
+    async def sign_out_url(self, *, return_to: str) -> str | None:
+        """This issuer's sign-out URL, or ``None`` — including when discovery cannot answer.
+
+        Swallowing :class:`OidcDiscoveryError` is deliberate, and this is the one place in this
+        module that does it: every other caller wants the 502, but a logout must end the local
+        session whatever the issuer is doing. An explicitly configured URL needs no discovery at
+        all, so a deployment that cares can make sign-out independent of the issuer being up.
+        """
+        try:
+            endpoints = await self.endpoints()
+        except OidcDiscoveryError:
+            if not self._sign_out_url:
+                logger.warning(
+                    "Could not reach the %s issuer to build a sign-out URL; ending the local session only",
+                    self._name,
+                )
+                return None
+            endpoints = OidcEndpoints("", "", "")
+        return self._oauth2_provider(endpoints).sign_out_url(client_id=self._client_id, return_to=return_to)
 
     async def complete(self, db: Database, *, code: str, code_verifier: str | None = None) -> RedirectOutcome:
         backend = await self._backend(db)

@@ -3,7 +3,8 @@
 From the ``feature/google-sso`` exploration branch — framework-agnostic, no FastAPI imports. Deltas
 from that source: the ``session_store`` constructor arg is now typed as ``AuthSessionStore`` (the
 rb2-db rewrite, see ``session_store.py``); ``authenticate_with_token`` computes
-``User.metadata["tenant_key"]`` right after resolving the user — the Google Workspace hosted-domain
+``User.metadata["tenant_key"]`` right after resolving the user — by asking the *provider*, whose
+rule it is (:meth:`~rb2.auth.providers.OAuth2Provider.tenant_key_for`); it used to be the hosted-domain
 claim (``hd``) when present, else the user's own id, so tenant scoping is decided once, at
 authentication time, never re-derived from a possibly-stale claim later; and a new ``AuthConfig``
 dataclass holds the backend's static configuration for ``app.state``, building a fresh
@@ -23,11 +24,15 @@ from rb2.db import Database
 
 from .config import ADMIN_ROLE
 from .google_groups import fetch_google_groups
-from .providers import OAuth2Provider, claim_is_true
+from .providers import OAuth2Provider, claim_is_true, derive_tenant_key
 from .session_store import AuthSessionStore
 from .types import AuthenticationResponse, Session, User
 
 logger = logging.getLogger(__name__)
+
+#: ``derive_tenant_key`` moved to :mod:`rb2.auth.providers` when the rule became the provider's
+#: rather than this module's (ADR 0051); re-exported so callers that import it here keep working.
+__all__ = ["AuthConfig", "OAuth2AuthenticationBackend", "derive_tenant_key", "new_session"]
 
 
 def new_session(
@@ -79,17 +84,6 @@ def _redacted(body: str, *secrets: str, limit: int = 500) -> str:
         body = re.sub(rf"({param}=)[^&\s\"',}}]+", r"\1[redacted]", body, flags=re.IGNORECASE)
         body = re.sub(rf'("{param}"\s*:\s*")[^"]*"', r'\1[redacted]"', body, flags=re.IGNORECASE)
     return body[:limit]
-
-
-def derive_tenant_key(user: User) -> str:
-    """Google Workspace hosted domain (shared by every member of that org) when present and
-    verified, else the user's own id (personal Gmail accounts stay isolated from everyone else —
-    the safe default). ``verified_email`` is checked alongside ``hd`` since an unverified email
-    is not a trustworthy basis for putting a user in a shared tenant."""
-    hd = user.metadata.get("hd")
-    if hd and claim_is_true(user.metadata.get("verified_email")):
-        return str(hd)
-    return user.user_id
 
 
 class OAuth2AuthenticationBackend:
@@ -148,16 +142,29 @@ class OAuth2AuthenticationBackend:
         return self.authorize_url_for(state), state
 
     async def exchange_code_for_token(self, code: str, code_verifier: str | None = None) -> str | None:
-        """Redeem ``code``. ``code_verifier`` is presented only when the authorization request
-        carried its challenge — sending one for a flow that had none is a request an issuer is
-        entitled to refuse."""
+        """Redeem ``code``, authenticating this client the way the issuer asked to be asked.
+
+        ``code_verifier`` is presented only when the authorization request carried its challenge —
+        sending one for a flow that had none is a request an issuer is entitled to refuse. It is
+        orthogonal to how the *client* authenticates: PKCE proves the redemption comes from the
+        browser that started the flow, the secret proves it comes from this server, and a
+        confidential client sends both.
+
+        ``client_id`` stays in the form under either method: required there for ``body``, and under
+        ``basic`` redundant but harmless — issuers that read it check it matches the Basic
+        credential — which keeps one request shape instead of two.
+        """
         data = {
             "client_id": self.client_id,
-            "client_secret": self.client_secret,
             "grant_type": "authorization_code",
             "code": code,
             "redirect_uri": self.redirect_uri,
         }
+        auth: tuple[str, str] | None = None
+        if self.provider.token_auth == "basic":
+            auth = (self.client_id, self.client_secret)
+        else:
+            data["client_secret"] = self.client_secret
         if code_verifier:
             data["code_verifier"] = code_verifier
         try:
@@ -165,6 +172,7 @@ class OAuth2AuthenticationBackend:
                 response = await client.post(
                     self.provider.token_url,
                     data=data,
+                    auth=auth,
                     headers={"Content-Type": "application/x-www-form-urlencoded"},
                 )
                 if response.status_code != 200:  # noqa: PLR2004
@@ -208,7 +216,8 @@ class OAuth2AuthenticationBackend:
                 user = user.model_copy(update={"groups": groups})
 
             # Tenant key decided once, here — never re-derived per-request from forwarded claims.
-            user = user.model_copy(update={"metadata": {**user.metadata, "tenant_key": derive_tenant_key(user)}})
+            tenant_key = self.provider.tenant_key_for(user)
+            user = user.model_copy(update={"metadata": {**user.metadata, "tenant_key": tenant_key}})
 
             await self.session_store.upsert_user(
                 user_id=user.user_id,
@@ -279,6 +288,10 @@ class AuthConfig:
     #: than re-read from the environment per request so an explicitly-constructed config (a test,
     #: an app that builds its own) declares its vocabulary the same way a deployed one does.
     roles: tuple[str, ...] = (ADMIN_ROLE,)
+
+    def sign_out_url(self, return_to: str) -> str | None:
+        """Where to send the browser to end this provider's own session too, or ``None``."""
+        return self.provider.sign_out_url(client_id=self.client_id, return_to=return_to)
 
     def backend(self, db: Database) -> OAuth2AuthenticationBackend:
         return OAuth2AuthenticationBackend(

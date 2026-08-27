@@ -33,6 +33,7 @@ import {
     EMPTY_UI_CONFIG,
     HistoryClient,
     fetchUiConfig,
+    signOut,
     HistoryApiError,
     type EventPlugin,
     type UiConfig,
@@ -770,10 +771,15 @@ function Chat({
     // Bumped after sign-out to force SignInGate to remount (via `key`) and re-check `/api/auth/user`.
     const [authNonce, setAuthNonce] = useState(0)
     const handleSignOut = useCallback(async () => {
-        await fetch(`${apiUrl}/api/auth/logout`, {
-            method: 'POST',
-            credentials: 'include',
-        })
+        const signOutUrl = await signOut(apiUrl)
+        if (signOutUrl) {
+            // A full navigation, not a fetch: ending a session at the issuer means the browser
+            // presenting its cookie to the issuer, which is what a redirect does and what a
+            // cross-origin fetch cannot. The issuer sends it back to `BASE_URL` afterwards, so the
+            // gate remounts on the way in rather than here.
+            window.location.assign(signOutUrl)
+            return
+        }
         setAuthNonce((n) => n + 1)
     }, [apiUrl])
 

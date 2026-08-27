@@ -27,7 +27,6 @@ Or just run ``mise r examples:pydantic-travel`` to start both at once.
 
 from __future__ import annotations
 
-import os
 import sys
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -49,7 +48,19 @@ from rb2.auth import (
     SignInProvider,
     auth,
 )
-from rb2.auth.config import declared_roles, ggg_token, ggg_url
+from rb2.auth.config import (
+    declared_roles,
+    ggg_token,
+    ggg_url,
+    oidc_client_id,
+    oidc_client_secret,
+    oidc_display_name,
+    oidc_issuer,
+    oidc_name,
+    oidc_scopes,
+    oidc_sign_out_return_param,
+    oidc_sign_out_url,
+)
 from rb2.connections.config import google_client_id, google_client_secret
 from rb2.skills import skills
 
@@ -75,10 +86,11 @@ app = rb2.create_app()
 #: a callback URL that disagrees with the browser's address is the whole of `redirect_uri_mismatch`.
 BASE = rb2.config.base_url().rstrip("/")
 
-#: The company IdP. Points at `examples/_shared/dev_oidc_issuer.py` (started by `mise run server`)
-#: unless OIDC_ISSUER names a real one — swap in an Okta/Auth0/Keycloak/Entra issuer URL and nothing
-#: else changes, because the endpoints come from its own discovery document (ADR 0050).
-CORP_ISSUER = os.getenv("OIDC_ISSUER") or "http://localhost:9000"
+#: The stand-in company IdP: `examples/_shared/dev_oidc_issuer.py`, started by `mise run server`.
+#: Fixed rather than configurable — it is this repo's test fixture, and a login that needs no cloud
+#: account is the point of it. A *real* issuer goes in the OIDC_* slot below, beside it rather than
+#: instead of it, so both can be exercised in one run.
+CORP_ISSUER = "http://localhost:9000"
 
 
 def sign_in_providers() -> list[SignInProvider]:
@@ -102,19 +114,43 @@ def sign_in_providers() -> list[SignInProvider]:
             )
         )
 
-    # 2. Company SSO — any OpenID Connect issuer, configured by issuer URL alone.
+    # 2. Company SSO — the dev issuer, so there is always one OIDC login to drive with no account
+    #    anywhere. Endpoints come from its discovery document like any other (ADR 0050).
     providers.append(
         OidcSignInProvider(
             name="corp",
             display_name="Company SSO",
             issuer=CORP_ISSUER,
-            client_id=os.getenv("OIDC_CLIENT_ID", "demo-client"),
-            client_secret=os.getenv("OIDC_CLIENT_SECRET", "demo-secret"),
+            client_id="demo-client",
+            client_secret="demo-secret",
             redirect_uri=f"{BASE}/api/auth/callback/corp",
         )
     )
 
-    # 3. Local username/password, for whoever the IdPs do not cover. Accounts are provisioned from
+    # 3. A real OpenID Connect issuer — an AWS Cognito user pool, an Okta org, a Keycloak realm.
+    #    Skipped rather than half-configured, for the reason Google is. Everything that differs
+    #    between issuers is discovered or configured, not coded: the endpoints, whether the token
+    #    endpoint wants HTTP Basic, and where to end the session upstream (ADR 0050, ADR 0051).
+    #
+    #    `OIDC_NAME` is the `{provider}` segment of the route and the redirect_uri, so it must match
+    #    the callback URL registered at the issuer — with OIDC_NAME=cognito that is
+    #    `{BASE}/api/auth/callback/cognito`.
+    if oidc_issuer() and oidc_client_id() and oidc_client_secret():
+        providers.append(
+            OidcSignInProvider(
+                name=oidc_name(),
+                display_name=oidc_display_name() or "Cognito",
+                issuer=oidc_issuer() or "",
+                client_id=oidc_client_id() or "",
+                client_secret=oidc_client_secret() or "",
+                redirect_uri=f"{BASE}/api/auth/callback/{oidc_name()}",
+                scopes=oidc_scopes(),
+                sign_out_url=oidc_sign_out_url(),
+                sign_out_return_param=oidc_sign_out_return_param(),  # type: ignore[arg-type]
+            )
+        )
+
+    # 4. Local username/password, for whoever the IdPs do not cover. Accounts are provisioned from
     #    the console — never self-registration (ADR 0047).
     providers.append(PasswordSignInProvider())
 

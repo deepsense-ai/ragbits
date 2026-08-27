@@ -45,6 +45,10 @@ Thumbs.db
 .claude/worktrees
 /target/
 /.ragbits/
+# An example run from its own directory creates its state there instead of at the repo root
+# (`load_dotenv`/state resolution both start from the working directory). Same file, same reason
+# to keep it out of git — and it holds real accounts once anyone signs in.
+**/.ragbits/
 
 # maturin build output: the compiled rb2-db extension module lands inside the package's
 # python-source dir, so it is in the tree but is not source — it is per-platform machine code,

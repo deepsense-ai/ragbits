@@ -12,6 +12,7 @@ embed tokens, and the project-local roles an operator may hand out.
 
 from __future__ import annotations
 
+import logging
 import os
 
 from rb2.config import (
@@ -27,6 +28,8 @@ from rb2.config import (
     validate_return_to,
 )
 from rb2.core.identity import no_auth_enabled
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "ADMIN_ROLE",
@@ -52,6 +55,8 @@ __all__ = [
     "oidc_issuer",
     "oidc_name",
     "oidc_scopes",
+    "oidc_sign_out_return_param",
+    "oidc_sign_out_url",
     "password_auth_enabled",
     "validate_return_to",
 ]
@@ -160,6 +165,39 @@ def oidc_display_name() -> str | None:
     """``OIDC_DISPLAY_NAME`` — what the sign-in button says. Defaults from the name."""
     load_env()
     return configured(os.getenv("OIDC_DISPLAY_NAME"))
+
+
+def oidc_sign_out_url() -> str | None:
+    """``OIDC_SIGN_OUT_URL`` — where to end the issuer's own session, for an issuer that publishes no
+    ``end_session_endpoint`` for discovery to find, or to override the one it does publish.
+
+    Usually unset, and usually should be: a conformant issuer publishes the endpoint and it is
+    discovered with everything else.
+    """
+    load_env()
+    return configured(os.getenv("OIDC_SIGN_OUT_URL"))
+
+
+def oidc_sign_out_return_param() -> str:
+    """``OIDC_SIGN_OUT_PARAM`` — what that endpoint calls the URL to come back to.
+
+    ``post_logout_redirect_uri`` (the default) is RP-Initiated Logout 1.0 §2; ``logout_uri`` is the
+    older spelling AWS Cognito also accepts. An unrecognised value falls back to the spec's with a
+    warning rather than being passed through: the set of names an endpoint accepts is fixed, and a
+    typo sent verbatim produces a sign-out that silently never comes back.
+    """
+    load_env()
+    declared = configured(os.getenv("OIDC_SIGN_OUT_PARAM"))
+    if declared is None:
+        return "post_logout_redirect_uri"
+    if declared not in ("post_logout_redirect_uri", "logout_uri"):
+        logger.warning(
+            "OIDC_SIGN_OUT_PARAM=%r is not a name any sign-out endpoint takes; using "
+            "post_logout_redirect_uri. Valid: post_logout_redirect_uri, logout_uri.",
+            declared,
+        )
+        return "post_logout_redirect_uri"
+    return declared
 
 
 def oidc_scopes() -> tuple[str, ...]:

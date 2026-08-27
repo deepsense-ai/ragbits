@@ -64,6 +64,8 @@ from .config import (
     oidc_issuer,
     oidc_name,
     oidc_scopes,
+    oidc_sign_out_return_param,
+    oidc_sign_out_url,
     password_auth_enabled,
 )
 from .credentials import PASSWORD_PROVIDER, Credential, InvalidCredentialError
@@ -136,7 +138,20 @@ def oidc_provider_from_env() -> OidcSignInProvider | None:
     amount of waiting fixes.
     """
     issuer, client_id, client_secret = oidc_issuer(), oidc_client_id(), oidc_client_secret()
-    if not issuer or not client_id or not client_secret:
+    declared = (("OIDC_ISSUER", issuer), ("OIDC_CLIENT_ID", client_id), ("OIDC_CLIENT_SECRET", client_secret))
+    missing = [name for name, value in declared if not value]
+    if missing:
+        # A *partial* configuration warns; none at all is silent. Two of the three set is an
+        # operator one variable short of working, and the symptom — a provider simply not offered —
+        # is indistinguishable from never having configured it. Skipping is still right (raising
+        # would take the embed-token path and every other provider down with it); doing it without
+        # a word is what makes the mistake expensive to find.
+        if len(missing) < len(declared):
+            logger.warning(
+                "OIDC sign-in is not configured and will not be offered: %s missing (set them, or "
+                "unset the rest to configure no OIDC provider at all).",
+                ", ".join(missing),
+            )
         return None
     name = oidc_name()
     return OidcSignInProvider(
@@ -147,6 +162,8 @@ def oidc_provider_from_env() -> OidcSignInProvider | None:
         redirect_uri=f"{base_url().rstrip('/')}/api/auth/callback/{name}",
         display_name=oidc_display_name(),
         scopes=oidc_scopes(),
+        sign_out_url=oidc_sign_out_url(),
+        sign_out_return_param=oidc_sign_out_return_param(),  # type: ignore[arg-type]
     )
 
 

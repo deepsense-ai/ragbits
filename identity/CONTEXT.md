@@ -74,9 +74,17 @@ _Avoid_: revoked user, banned, locked out
 
 **Tenant**:
 The outer isolation boundary for everything stored — conversations, events, memory, blobs,
-extension state: a verified Workspace domain, a personal account, or whatever a host application
-says. Stamped once at sign-in and never re-derived; `auth/*` is the one namespace outside it.
+extension state: a verified Workspace domain, an OIDC issuer's membership, a personal account, or
+whatever a host application says. Which rule applies belongs to the sign-in provider. Stamped once
+at sign-in and never re-derived; `auth/*` is the one namespace outside it.
 _Avoid_: organisation, workspace, account, `tenant_key` / `tenant_id` (code names)
+
+**Upstream sign-out**:
+Ending a session at the issuer that granted it, as opposed to deleting the session row here. Only
+some issuers keep one; `/logout` hands back the URL and the browser navigates to it. Without it the
+next sign-in is answered from the issuer's cookie with no prompt.
+_Avoid_: global logout, single logout / SLO (a different protocol), RP-initiated logout (one
+issuer's spelling of it)
 
 **Owner**:
 The user within a tenant a conversation belongs to, stamped once from the authorised principal on

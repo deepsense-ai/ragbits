@@ -29,6 +29,7 @@ from rb2.serve.identity import dev_principal, no_auth_installed
 from rb2.serve.launcher import SCOPE_ADMIN, require_launcher
 
 from .config import (
+    base_url,
     cookie_path,
     cookies_secure,
     declared_roles,
@@ -170,6 +171,13 @@ class UserResponse(BaseModel):
     #: their own password. The SPA gates the app on it. Always ``False`` for every other provider,
     #: so a client can read it unconditionally.
     must_change_password: bool = False
+
+
+class LogoutResponse(BaseModel):
+    success: bool
+    #: Where the browser must go to end the session at the issuer too, when it keeps one. Omitted
+    #: entirely when there is nothing further to do.
+    sign_out_url: str | None = None
 
 
 class LoginRequest(BaseModel):
@@ -669,14 +677,35 @@ async def callback(
             raise HTTPException(status_code=500, detail="Sign-in failed")
 
 
-@router.post("/logout")
-async def logout(request: Request, response: Response, session_id: SessionIdCookie = None) -> dict[str, bool]:
-    # Deletes the row directly rather than through the OAuth2 backend. Ending a session is not
-    # Google's business — the row is the same one every provider writes — and going through a
-    # backend that only exists when a Google client is configured meant a password-only server
-    # answered 503 here: signed in, with no way to sign out.
+@router.post("/logout", response_model=LogoutResponse, response_model_exclude_none=True)
+async def logout(request: Request, response: Response, session_id: SessionIdCookie = None) -> LogoutResponse:
+    """End the session here, and say where to end it at the issuer when there is one (ADR 0051).
+
+    Deletes the row directly rather than through the OAuth2 backend. Ending a session is not
+    Google's business — the row is the same one every provider writes — and going through a
+    backend that only exists when a Google client is configured meant a password-only server
+    answered 503 here: signed in, with no way to sign out.
+
+    ``sign_out_url`` is *returned*, not redirected to: this route is called with ``fetch``, where a
+    302 is followed invisibly by the browser and never reaches the page, so the navigation has to be
+    the caller's. Omitted rather than null for a provider that keeps no session upstream, so a
+    client can test presence.
+    """
+    sign_out_url: str | None = None
     if session_id:
-        await AuthSessionStore(request.app.state.db).delete_session(session_id)
+        store = AuthSessionStore(request.app.state.db)
+        # Read before the delete: the row is the only thing that records which provider issued this
+        # session, and afterwards there is nothing left to ask.
+        session = await store.get_session(session_id)
+        if session is not None:
+            provider = registry_of(request.app).by_name(session.provider)
+            builder = getattr(provider, "sign_out_url", None)
+            if builder is not None:
+                # `base_url()`, never the caller's `Referer`: this URL must already be registered at
+                # the issuer, and one taken from the request would be an open redirect through the
+                # issuer's own allowlist.
+                sign_out_url = await builder(return_to=base_url())
+        await store.delete_session(session_id)
     # Same path as it was set with, or the browser keeps a cookie it cannot match. Sessions issued
     # before path scoping were set at `/`; behind the launcher such a legacy root cookie would
     # survive a scoped delete and shadow the next sign-in until it expired, so delete at both
@@ -686,7 +715,7 @@ async def logout(request: Request, response: Response, session_id: SessionIdCook
     response.delete_cookie(SESSION_COOKIE, path=scoped)
     if scoped != "/":
         response.delete_cookie(SESSION_COOKIE, path="/")
-    return {"success": True}
+    return LogoutResponse(success=True, sign_out_url=sign_out_url)
 
 
 @router.get("/user", response_model=UserResponse)

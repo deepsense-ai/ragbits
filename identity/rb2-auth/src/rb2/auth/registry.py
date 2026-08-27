@@ -127,6 +127,19 @@ class RedirectProvider(SignInProvider, Protocol):
         """
         ...
 
+    async def sign_out_url(self, *, return_to: str) -> str | None:
+        """Where the browser must go to end this issuer's *own* session, or ``None`` if it keeps none.
+
+        Deleting the local row is not a sign-out for an issuer holding a cookie: the next sign-in is
+        answered from it with no prompt. The router returns this for the caller to navigate to
+        rather than redirecting, because ``/logout`` is called with ``fetch``, where a 302 is
+        followed invisibly and never reaches the page.
+
+        **Never raises.** A logout that 502s because an issuer is down is a session the user cannot
+        end; the local row goes either way, so an implementation that cannot answer returns ``None``.
+        """
+        ...
+
 
 class CredentialsProvider(SignInProvider, Protocol):
     """Signs a user in against a secret this project can verify itself, with no third party."""
@@ -168,6 +181,9 @@ class OAuth2SignInProvider:
     async def start(self, db: Database, *, state: str, code_challenge: str | None = None) -> str:
         # Google supports S256, so the challenge is always used when the router offers one.
         return self._config.backend(db).authorize_url_for(state, code_challenge)
+
+    async def sign_out_url(self, *, return_to: str) -> str | None:
+        return self._config.sign_out_url(return_to)
 
     async def complete(self, db: Database, *, code: str, code_verifier: str | None = None) -> RedirectOutcome:
         backend = self._config.backend(db)

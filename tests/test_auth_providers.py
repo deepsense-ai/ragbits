@@ -9,6 +9,7 @@ pinning here is that they cannot disagree, and that the routes tell the three re
 from __future__ import annotations
 
 import pytest
+from conftest import SIGN_IN_ENV
 from fastapi.testclient import TestClient
 from rb2.serve.app import build_fastapi_app
 from rb2.auth.oidc import OidcDiscoveryError
@@ -32,10 +33,15 @@ def _google_config() -> AuthConfig:
 
 @pytest.fixture
 def _clean_env(monkeypatch, tenant):
-    """No ambient Google client and no ambient password switch — every test here states its own."""
+    """No ambient provider of any kind — every test here states its own.
+
+    `SIGN_IN_ENV` rather than a list spelled out here: this fixture cleared only the Google
+    variables, so once a generic OIDC provider existed, a developer with `OIDC_ISSUER` in their
+    `.env` failed seven of these tests for reasons unrelated to the code under test.
+    """
     monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
     monkeypatch.delenv("RAGBITS_AUTH_DISABLED", raising=False)
-    for var in ("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "BASE_URL", "GGG_URL", "GGG_TOKEN"):
+    for var in SIGN_IN_ENV:
         monkeypatch.delenv(var, raising=False)
     monkeypatch.delenv("LOCAL_PASSWORD_AUTH", raising=False)
 

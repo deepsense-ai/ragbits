@@ -9,10 +9,12 @@ endpoints are known the flow is the same OAuth2 backend Google already goes thro
 from __future__ import annotations
 
 import asyncio
+import base64
 
 import httpx
 import pytest
 import respx
+from conftest import SIGN_IN_ENV
 from fastapi.testclient import TestClient
 from rb2.serve.app import build_fastapi_app
 from rb2.web import extension as web_extension
@@ -20,9 +22,12 @@ from rb2.auth import auth, oidc_provider_from_env
 from rb2.auth.oidc import (
     OidcConfigurationError,
     OidcDiscoveryError,
+    OidcEndpoints,
     OidcSignInProvider,
+    issuer_tenant_key,
     oidc_user_factory,
 )
+from rb2.auth.providers import OAuth2Provider
 from rb2.auth.registry import DuplicateProviderError
 
 ISSUER = "https://id.example.com"
@@ -59,17 +64,7 @@ def _provider(**overrides) -> OidcSignInProvider:
 def _clean_env(monkeypatch, tenant):
     monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
     monkeypatch.delenv("RAGBITS_AUTH_DISABLED", raising=False)
-    for var in (
-        "GOOGLE_CLIENT_ID",
-        "GOOGLE_CLIENT_SECRET",
-        "LOCAL_PASSWORD_AUTH",
-        "OIDC_ISSUER",
-        "OIDC_CLIENT_ID",
-        "OIDC_CLIENT_SECRET",
-        "OIDC_NAME",
-        "OIDC_DISPLAY_NAME",
-        "OIDC_SCOPES",
-    ):
+    for var in SIGN_IN_ENV:
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("BASE_URL", "https://app.example.com")
 
@@ -310,8 +305,9 @@ async def test_a_completed_sign_in_writes_a_session_and_a_directory_row(db_conn)
     session = await AuthSessionStore(db_conn).get_session(outcome.session_id)
     assert session is not None
     assert session.provider == "corp"
-    # Decided once, at authentication: no `hd` claim, so this user is a tenant of one.
-    assert session.user.metadata["tenant_key"] == "corp_abc"
+    # Decided once, at authentication, and it is the *issuer*: everyone signing in through this
+    # provider is one organisation (ADR 0051), not a tenant of one apiece.
+    assert session.user.metadata["tenant_key"] == "corp"
 
 
 @pytest.mark.asyncio
@@ -513,3 +509,242 @@ def test_a_provider_may_not_be_named_pending(_clean_env):
     grant = pending_user_id("ada@corp.example", "google")
     forged = oidc_user_factory("pending")({"sub": grant.removeprefix(PENDING_PREFIX), "email": "ada@corp.example"})
     assert forged.user_id == grant
+
+
+# -- the tenant rule (ADR 0051) ---------------------------------------------------------------------
+
+
+def test_two_users_of_one_issuer_share_a_tenant():
+    """The point of the issuer rule: colleagues in one user pool can share with each other. Under
+    the previous fallback each took their own id and could share with nobody."""
+    rule = issuer_tenant_key("corp")
+    ada = oidc_user_factory("corp")({"sub": "a", "email": "ada@corp.example", "email_verified": True})
+    bob = oidc_user_factory("corp")({"sub": "b", "email": "bob@contractor.example", "email_verified": True})
+    assert rule(ada) == rule(bob) == "corp"
+
+
+def test_the_tenant_rule_reads_no_claim_the_signer_controls():
+    """A domain rule has to gate on `email_verified`; this one has nothing to gate, because the
+    issuer is not something a signer picks. Asserted so a later move back to a domain rule cannot
+    quietly drop the gate."""
+    rule = issuer_tenant_key("corp")
+    forged = oidc_user_factory("corp")({"sub": "x", "email": "ada@corp.example", "email_verified": False})
+    assert rule(forged) == "corp"
+
+
+def test_an_explicit_tenant_rule_overrides_the_issuer_default():
+    provider = _provider(tenant_from=lambda user: f"org-{user.email.rpartition('@')[2]}")
+    built = provider._oauth2_provider(OidcEndpoints(AUTHORIZE, TOKEN, USERINFO))
+    user = oidc_user_factory("corp")({"sub": "a", "email": "ada@corp.example", "email_verified": True})
+    assert built.tenant_key_for(user) == "org-corp.example"
+
+
+# -- how the token endpoint wants this client authenticated -----------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("methods", "expected"),
+    [
+        # Absent means `client_secret_basic` (OIDC Discovery §3), and Basic is what OAuth 2.0
+        # §2.3.1 makes mandatory to support — so silence reads as Basic.
+        (None, "basic"),
+        (["client_secret_basic"], "basic"),
+        (["client_secret_basic", "client_secret_post"], "basic"),
+        # Only when the issuer rules Basic out.
+        (["client_secret_post"], "body"),
+        (["client_secret_post", "private_key_jwt"], "body"),
+    ],
+)
+async def test_discovery_decides_the_token_endpoint_auth_method(methods, expected):
+    document = _document() if methods is None else _document(token_endpoint_auth_methods_supported=methods)
+    with respx.mock:
+        respx.get(DISCOVERY).mock(return_value=httpx.Response(200, json=document))
+        endpoints = await _provider().endpoints()
+    assert endpoints.token_auth == expected
+
+
+@pytest.mark.asyncio
+async def test_a_basic_auth_issuer_gets_the_secret_in_the_header_and_not_the_form(db_conn):
+    provider = _provider()
+    document = _document(token_endpoint_auth_methods_supported=["client_secret_basic"])
+    with respx.mock:
+        respx.get(DISCOVERY).mock(return_value=httpx.Response(200, json=document))
+        token_route = respx.post(TOKEN).mock(return_value=httpx.Response(200, json={"access_token": "at-1"}))
+        respx.get(USERINFO).mock(
+            return_value=httpx.Response(200, json={"sub": "abc", "email": "ada@corp.example", "email_verified": True})
+        )
+        await provider.complete(db_conn, code="the-code")
+
+    request = token_route.calls.last.request
+    assert request.headers["authorization"].startswith("Basic ")
+    assert base64.b64decode(request.headers["authorization"].split()[1]).decode() == "client-abc:secret-xyz"
+    assert b"client_secret" not in request.content
+    # `client_id` stays in the form under either method — redundant under Basic but harmless, and
+    # it keeps one request shape instead of two.
+    assert b"client_id=client-abc" in request.content
+
+
+@pytest.mark.asyncio
+async def test_a_post_auth_issuer_gets_the_secret_in_the_form_and_no_header(db_conn):
+    provider = _provider()
+    document = _document(token_endpoint_auth_methods_supported=["client_secret_post"])
+    with respx.mock:
+        respx.get(DISCOVERY).mock(return_value=httpx.Response(200, json=document))
+        token_route = respx.post(TOKEN).mock(return_value=httpx.Response(200, json={"access_token": "at-1"}))
+        respx.get(USERINFO).mock(
+            return_value=httpx.Response(200, json={"sub": "abc", "email": "ada@corp.example", "email_verified": True})
+        )
+        await provider.complete(db_conn, code="the-code")
+
+    request = token_route.calls.last.request
+    assert "authorization" not in request.headers
+    assert b"client_secret=secret-xyz" in request.content
+
+
+@pytest.mark.asyncio
+async def test_pkce_and_basic_auth_compose_rather_than_replacing_each_other(db_conn):
+    """They answer different questions — PKCE proves the redemption comes from the browser that
+    started the flow, the secret proves it comes from this server — so a confidential client at a
+    Basic-only issuer sends both."""
+    provider = _provider()
+    document = _document(
+        token_endpoint_auth_methods_supported=["client_secret_basic"],
+        code_challenge_methods_supported=["S256"],
+    )
+    with respx.mock:
+        respx.get(DISCOVERY).mock(return_value=httpx.Response(200, json=document))
+        token_route = respx.post(TOKEN).mock(return_value=httpx.Response(200, json={"access_token": "at-1"}))
+        respx.get(USERINFO).mock(
+            return_value=httpx.Response(200, json={"sub": "abc", "email": "ada@corp.example", "email_verified": True})
+        )
+        await provider.complete(db_conn, code="the-code", code_verifier="the-verifier")
+
+    request = token_route.calls.last.request
+    assert request.headers["authorization"].startswith("Basic ")
+    assert b"code_verifier=the-verifier" in request.content
+
+
+# -- ending the session at the issuer too (ADR 0051) ------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_discovered_end_session_endpoint_is_used_with_the_spec_parameter():
+    with respx.mock:
+        respx.get(DISCOVERY).mock(
+            return_value=httpx.Response(200, json=_document(end_session_endpoint=f"{ISSUER}/logout"))
+        )
+        url = await _provider().sign_out_url(return_to="https://app.example.com")
+    assert url is not None
+    assert url.startswith(f"{ISSUER}/logout?")
+    assert "post_logout_redirect_uri=https%3A%2F%2Fapp.example.com" in url
+    assert "client_id=client-abc" in url
+
+
+@pytest.mark.asyncio
+async def test_an_issuer_that_publishes_no_end_session_endpoint_has_no_sign_out_url():
+    with respx.mock:
+        respx.get(DISCOVERY).mock(return_value=httpx.Response(200, json=_document()))
+        assert await _provider().sign_out_url(return_to="https://app.example.com") is None
+
+
+@pytest.mark.asyncio
+async def test_an_explicit_sign_out_url_wins_and_can_use_the_older_parameter_name():
+    """The escape hatch: an issuer publishing no `end_session_endpoint`, or one whose discovered
+    endpoint is not what this deployment wants used. The parameter name is configurable because not
+    every such endpoint takes the RP-Initiated Logout spelling."""
+    provider = _provider(
+        sign_out_url="https://pool.auth.eu-west-1.amazoncognito.com/logout",
+        sign_out_return_param="logout_uri",
+    )
+    with respx.mock:
+        respx.get(DISCOVERY).mock(
+            return_value=httpx.Response(200, json=_document(end_session_endpoint=f"{ISSUER}/logout"))
+        )
+        url = await provider.sign_out_url(return_to="https://app.example.com")
+    assert url is not None
+    assert url.startswith("https://pool.auth.eu-west-1.amazoncognito.com/logout?")
+    assert "logout_uri=https%3A%2F%2Fapp.example.com" in url
+    assert "post_logout_redirect_uri" not in url
+
+
+def test_a_non_https_sign_out_url_is_refused_at_construction():
+    with pytest.raises(OidcConfigurationError, match="must be https"):
+        _provider(sign_out_url="http://pool.example.com/logout")
+
+
+@pytest.mark.asyncio
+async def test_an_unreachable_issuer_does_not_stop_a_logout():
+    """A logout that 502s because the IdP is down is a session the user cannot end. The local row
+    goes either way, so this answers `None` and leaves the upstream session alone."""
+    with respx.mock:
+        respx.get(DISCOVERY).mock(side_effect=httpx.ConnectError("down"))
+        assert await _provider().sign_out_url(return_to="https://app.example.com") is None
+
+
+@pytest.mark.asyncio
+async def test_an_explicit_sign_out_url_survives_an_unreachable_issuer():
+    """The reason to configure one explicitly: it needs nothing from the issuer to build."""
+    provider = _provider(
+        sign_out_url="https://pool.auth.eu-west-1.amazoncognito.com/logout",
+        sign_out_return_param="logout_uri",
+    )
+    with respx.mock:
+        respx.get(DISCOVERY).mock(side_effect=httpx.ConnectError("down"))
+        url = await provider.sign_out_url(return_to="https://app.example.com")
+    assert url is not None
+    assert url.startswith("https://pool.auth.eu-west-1.amazoncognito.com/logout?")
+
+
+# -- a half-finished .env says so --------------------------------------------------------------------
+
+
+def test_a_partial_oidc_configuration_warns_and_names_what_is_missing(_clean_env, monkeypatch, caplog):
+    """Two of three set is an operator one variable short of working, and the symptom — a provider
+    that is not offered — looks identical to never having configured one."""
+    monkeypatch.setenv("OIDC_ISSUER", ISSUER)
+    monkeypatch.setenv("OIDC_CLIENT_ID", "client-abc")
+    with caplog.at_level("WARNING"):
+        assert oidc_provider_from_env() is None
+    assert "OIDC_CLIENT_SECRET" in caplog.text
+    assert "OIDC_ISSUER" not in caplog.text  # named, not merely counted
+
+
+def test_no_oidc_configuration_at_all_is_silent(_clean_env, caplog):
+    """Not configuring a provider is not a mistake, and warning about it would train operators to
+    ignore the warning that matters."""
+    with caplog.at_level("WARNING"):
+        assert oidc_provider_from_env() is None
+    assert caplog.text == ""
+
+
+def test_the_sign_out_parameter_is_the_providers_and_not_a_shared_default():
+    """Cognito answers the spec parameter with a redirect to its *login* page rather than an error,
+    so getting this wrong reads as a broken sign-out rather than a failed one (ADR 0051). Asserted
+    on the built URL because that is the only place the difference is visible from here."""
+    spec = OAuth2Provider(
+        name="corp",
+        display_name="Corp",
+        authorize_url=AUTHORIZE,
+        token_url=TOKEN,
+        user_info_url=USERINFO,
+        scopes=["openid"],
+        user_factory=oidc_user_factory("corp"),
+        end_session_url="https://id.example.com/logout",
+    )
+    cognito = OAuth2Provider(
+        name="cognito",
+        display_name="Cognito",
+        authorize_url=AUTHORIZE,
+        token_url=TOKEN,
+        user_info_url=USERINFO,
+        scopes=["openid"],
+        user_factory=oidc_user_factory("cognito"),
+        end_session_url="https://pool.auth.us-east-1.amazoncognito.com/logout",
+        end_session_return_param="logout_uri",
+    )
+    back = "http://localhost:8000/travel"
+    assert "post_logout_redirect_uri=" in (spec.sign_out_url(client_id="c", return_to=back) or "")
+    built = cognito.sign_out_url(client_id="c", return_to=back) or ""
+    assert "logout_uri=" in built
+    assert "post_logout_redirect_uri" not in built

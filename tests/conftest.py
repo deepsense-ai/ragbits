@@ -57,3 +57,30 @@ def launcher(monkeypatch):
     monkeypatch.setenv("RAGBITS_LAUNCHER_PUBLIC_KEY", stub.public_key)
     monkeypatch.setenv("RAGBITS_INSTANCE_ID", stub.instance)
     return stub
+
+
+#: Every environment variable that can configure a sign-in provider, in one place.
+#:
+#: Tests that assert "no provider is configured" — or that state their own — must clear all of
+#: them, or a developer's local `.env` decides the outcome. Kept here rather than copied per test
+#: file because it has already drifted once: when the generic OIDC provider arrived, its variables
+#: were added to some copies and not others, and the tests that missed them failed only on a
+#: machine that happened to have an issuer configured.
+#:
+#: Deliberately excludes ``LOCAL_PASSWORD_AUTH``: that is a switch a test states for itself, and a
+#: fixture clearing it would turn every password test into a test of a server without one.
+SIGN_IN_ENV = (
+    "GOOGLE_CLIENT_ID",
+    "GOOGLE_CLIENT_SECRET",
+    "OIDC_ISSUER",
+    "OIDC_CLIENT_ID",
+    "OIDC_CLIENT_SECRET",
+    "OIDC_NAME",
+    "OIDC_DISPLAY_NAME",
+    "OIDC_SCOPES",
+    "OIDC_SIGN_OUT_URL",
+    "OIDC_SIGN_OUT_PARAM",
+    "BASE_URL",
+    "GGG_URL",
+    "GGG_TOKEN",
+)

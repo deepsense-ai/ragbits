@@ -16,6 +16,7 @@ import json
 import uuid
 
 import pytest
+from conftest import SIGN_IN_ENV
 from fastapi.testclient import TestClient
 from launcher_credential import Launcher
 from rb2.serve.app import build_fastapi_app
@@ -74,7 +75,7 @@ def password_client(monkeypatch, tenant, db_conn):
     monkeypatch.delenv("RAGBITS_AUTH_DISABLED", raising=False)
     # A developer's local .env must not quietly configure Google here — the whole point of this
     # fixture is the deployment that has no IdP (the same trap `test_serve_auth.app_client` names).
-    for var in ("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "BASE_URL", "GGG_URL", "GGG_TOKEN"):
+    for var in SIGN_IN_ENV:
         monkeypatch.delenv(var, raising=False)
     app = build_fastapi_app(adapters={}, db=db_conn)
     with TestClient(app) as client:
@@ -87,7 +88,7 @@ def no_password_client(monkeypatch, tenant, db_conn):
     monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
     monkeypatch.delenv("LOCAL_PASSWORD_AUTH", raising=False)
     monkeypatch.delenv("RAGBITS_AUTH_DISABLED", raising=False)
-    for var in ("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "BASE_URL", "GGG_URL", "GGG_TOKEN"):
+    for var in SIGN_IN_ENV:
         monkeypatch.delenv(var, raising=False)
     app = build_fastapi_app(adapters={}, db=db_conn)
     with TestClient(app) as client:
