@@ -468,7 +468,7 @@ pub async fn agent_users(
             (Vec::new(), false, false, Some(relayed.instance), Vec::new(), Vec::new())
         }
         Ok(relayed) => return (relayed.status, relayed.bytes).into_response(),
-        Err(response) => return response,
+        Err(response) => return *response,
     };
 
     let usage = users_from_aggregate(&state, &name).await;
@@ -851,6 +851,13 @@ struct Relayed {
     headers: hyper::HeaderMap,
 }
 
+/// A relay failure, boxed. A `Response` is wide enough that `Result<Relayed, Response>` makes
+/// every success carry the error's size too (`clippy::result_large_err`); the failure side is one
+/// status and one line of text, so it costs nothing to put behind a pointer.
+fn relay_error(status: StatusCode, message: &'static str) -> Box<Response> {
+    Box::new((status, message).into_response())
+}
+
 async fn relay_to_project(
     state: &AppState,
     target: RelayTarget<'_>,
@@ -870,7 +877,7 @@ async fn relay_to_project(
             relayed.bytes,
         )
             .into_response(),
-        Err(response) => response,
+        Err(response) => *response,
     }
 }
 
@@ -882,11 +889,11 @@ async fn relay_raw(
     body: Option<serde_json::Value>,
     scope: Scope,
     timeout: std::time::Duration,
-) -> Result<Relayed, Response> {
+) -> Result<Relayed, Box<Response>> {
     use http_body_util::BodyExt;
     let RelayTarget { project: name, instance } = target;
     let Some(record) = state.config.read().await.projects.get(name).cloned() else {
-        return Err((StatusCode::NOT_FOUND, "unknown project\n").into_response());
+        return Err(relay_error(StatusCode::NOT_FOUND, "unknown project\n"));
     };
     // A reachable instance's upstream, not the record's: a revisioned project has several. Its user
     // directory and its analytics live in that instance's own database — the fragmentation caveat is
@@ -895,26 +902,28 @@ async fn relay_raw(
         Some(id) => {
             let candidates = state.provider.list_instances(name, &record).await;
             let Some(chosen) = candidates.into_iter().find(|candidate| candidate.id == id) else {
-                return Err((StatusCode::NOT_FOUND, "unknown instance\n").into_response());
+                return Err(relay_error(StatusCode::NOT_FOUND, "unknown instance\n"));
             };
             if !state.provider.instance_healthy(&chosen).await {
-                return Err(
-                    (StatusCode::SERVICE_UNAVAILABLE, "instance is not running\n").into_response()
-                );
+                return Err(relay_error(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "instance is not running\n",
+                ));
             }
             chosen
         }
         None => match state.provider.healthy_upstream(name, &record).await {
             Some(first_healthy) => first_healthy,
             None => {
-                return Err(
-                    (StatusCode::SERVICE_UNAVAILABLE, "project is not running\n").into_response()
-                )
+                return Err(relay_error(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "project is not running\n",
+                ))
             }
         },
     };
     let Ok(uri) = instance.upstream.uri(path) else {
-        return Err((StatusCode::INTERNAL_SERVER_ERROR, "invalid project URI\n").into_response());
+        return Err(relay_error(StatusCode::INTERNAL_SERVER_ERROR, "invalid project URI\n"));
     };
     let payload = body.map(|value| value.to_string()).unwrap_or_default();
     let request = hyper::Request::builder()
@@ -926,24 +935,25 @@ async fn relay_raw(
         .header("content-type", "application/json")
         .body(axum::body::Body::from(payload));
     let Ok(request) = request else {
-        return Err(
-            (StatusCode::INTERNAL_SERVER_ERROR, "cannot build project request\n").into_response()
-        );
+        return Err(relay_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "cannot build project request\n",
+        ));
     };
     let response = match tokio::time::timeout(timeout, state.client.request(request)).await {
         Ok(Ok(response)) => response,
         _ => {
-            return Err((StatusCode::BAD_GATEWAY, "the project's endpoint did not answer\n")
-                .into_response())
+            return Err(relay_error(
+                StatusCode::BAD_GATEWAY,
+                "the project's endpoint did not answer\n",
+            ))
         }
     };
     let status = response.status();
     let headers = response.headers().clone();
     let bytes = match response.into_body().collect().await {
         Ok(body) => body.to_bytes(),
-        Err(_) => {
-            return Err((StatusCode::BAD_GATEWAY, "invalid project response\n").into_response())
-        }
+        Err(_) => return Err(relay_error(StatusCode::BAD_GATEWAY, "invalid project response\n")),
     };
     Ok(Relayed { status, bytes, instance: instance.id, headers })
 }

@@ -6,7 +6,7 @@ different document from the contract it claims to enforce — passing images tha
 or failing them for something nobody wrote down.
 
 The rest pin the judgement of individual checks against stubbed responses. Running against a real
-image is not a unit test; `infra/docker/agent/Dockerfile` is what that is for.
+image is not a unit test; `launcher/ragbits/assets/agent-image/Dockerfile` is what that is for.
 """
 
 from __future__ import annotations

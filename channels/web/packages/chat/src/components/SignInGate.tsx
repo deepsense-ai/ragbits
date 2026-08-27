@@ -1,6 +1,12 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { signOut } from '@ragbits/agui'
 
-type Status = 'checking' | 'signed-out' | 'must-change-password' | 'signed-in'
+type Status =
+    | 'checking'
+    | 'signed-out'
+    | 'must-change-password'
+    | 'signed-in'
+    | 'deactivated'
 
 interface AuthorizeResponse {
     authorize_url: string
@@ -65,6 +71,13 @@ function providersFrom(
 const SIGN_IN_FAILED = 'That username and password did not match.'
 const UNAVAILABLE = 'Sign-in is unavailable right now — please try again shortly.'
 
+/** How often a signed-in browser re-asks whether it is still admitted. An operator's
+ *  deactivation is not worth a page reload to notice, and it costs one indexed point read on
+ *  the server — but it is also not urgent enough to poll tightly. Focus and tab visibility
+ *  trigger the same check, which is what covers the realistic case: the deactivation happens
+ *  while this tab sits in the background. */
+const RECHECK_INTERVAL_MS = 60_000
+
 const FIELD_CLASS =
     'w-full rounded-md border border-line bg-surface px-3 py-2 text-sm text-ink placeholder:text-ink-faint focus-visible:outline-2 focus-visible:outline-offset-[-1px] focus-visible:outline-accent'
 
@@ -109,6 +122,10 @@ export function SignInGate({
             const res = await fetch(`${apiUrl}/api/auth/user`, {
                 credentials: 'include',
             })
+            // 403 is the server saying the credential is fine and the *person* is not — an
+            // operator switched the account off (`ragbits_auth.identity`). Sending them to the
+            // sign-in screen would be a lie: signing in again lands straight back here.
+            if (res.status === 403) return 'deactivated'
             if (!res.ok) return 'signed-out'
             const user = (await res.json()) as UserResponse
             return user.must_change_password === true
@@ -128,6 +145,33 @@ export function SignInGate({
             cancelled = true
         }
     }, [check])
+
+    // A deactivation lands mid-session, not at a sign-in: the browser is already inside the app
+    // when the operator flips the switch. Ask again when the tab comes back to the foreground —
+    // the common shape, since the change is made in another window — and on a slow interval for a
+    // tab nobody leaves.
+    //
+    // Only a definitive `deactivated` acts on the answer. `check()` reports a network failure as
+    // `signed-out`, and a dropped connection must not throw a working session out of the app.
+    useEffect(() => {
+        if (status !== 'signed-in') return
+        let cancelled = false
+        const revalidate = () => {
+            if (document.visibilityState === 'hidden') return
+            void check().then((next) => {
+                if (!cancelled && next === 'deactivated') setStatus('deactivated')
+            })
+        }
+        const timer = setInterval(revalidate, RECHECK_INTERVAL_MS)
+        window.addEventListener('focus', revalidate)
+        document.addEventListener('visibilitychange', revalidate)
+        return () => {
+            cancelled = true
+            clearInterval(timer)
+            window.removeEventListener('focus', revalidate)
+            document.removeEventListener('visibilitychange', revalidate)
+        }
+    }, [status, check])
 
     if (status === 'checking') {
         return (
@@ -155,11 +199,111 @@ export function SignInGate({
                 apiUrl={apiUrl}
                 providers={providersFrom(authProviders, authTypes ?? [OAUTH2])}
                 onSignedIn={() => void check().then(setStatus)}
+                onDeactivated={() => setStatus('deactivated')}
             />
         )
     }
 
+    if (status === 'deactivated') {
+        // Whatever the gate was showing stays on screen behind the dialog — inert and
+        // unreachable, but it makes plain *what* was taken away, which a bare page does not.
+        // Nothing behind it can still be used: the server refuses every call this session makes.
+        return (
+            <div className="relative flex h-full flex-1 flex-col">
+                <div
+                    aria-hidden
+                    className="pointer-events-none flex h-full flex-1 flex-col select-none"
+                >
+                    {children}
+                </div>
+                <Deactivated
+                    apiUrl={apiUrl}
+                    onSignedOut={() => void check().then(setStatus)}
+                />
+            </div>
+        )
+    }
+
     return <>{children}</>
+}
+
+/**
+ * The dialog an account switched off runs into — at sign-in, or mid-session on the next re-check.
+ *
+ * Deliberately not dismissable: no close button, no Escape, no click-through on the backdrop. There
+ * is nothing behind it this person may still do, and a modal they can wave away would suggest
+ * otherwise. The one action is signing out, which returns them to the sign-in screen — and to the
+ * issuer's own sign-out first, when it keeps a session of its own ({@link signOut}).
+ *
+ * It says who to ask rather than why. The reason an operator had is theirs to give: the project's
+ * record holds no note this screen could read, and inventing one here — "for inactivity", "by an
+ * administrator" — would be a guess shown to the one person it matters to.
+ */
+function Deactivated({
+    apiUrl,
+    onSignedOut,
+}: {
+    apiUrl: string
+    onSignedOut: () => void
+}) {
+    const titleId = useId()
+    const buttonRef = useRef<HTMLButtonElement>(null)
+    const [busy, setBusy] = useState(false)
+
+    // The dialog is the whole surface and this button is its only control: focusing it announces
+    // the dialog to a screen reader and leaves Tab nowhere else to go, so no focus trap is needed.
+    useEffect(() => {
+        buttonRef.current?.focus()
+    }, [])
+
+    const leave = async () => {
+        if (busy) return
+        setBusy(true)
+        try {
+            const signOutUrl = await signOut(apiUrl)
+            if (signOutUrl) {
+                // A navigation, not a fetch: ending the session at the issuer means the browser
+                // presenting its cookie there (ADR 0051).
+                window.location.assign(signOutUrl)
+                return
+            }
+            onSignedOut()
+        } finally {
+            setBusy(false)
+        }
+    }
+
+    return (
+        <div className="absolute inset-0 z-30 flex items-center justify-center bg-ink/40 p-4">
+            <div
+                role="alertdialog"
+                aria-modal="true"
+                aria-labelledby={titleId}
+                className="w-full max-w-sm rounded-lg border border-line bg-paper p-6 text-center shadow-lg"
+            >
+                <h2
+                    id={titleId}
+                    className="font-serif text-lg font-semibold text-ink"
+                >
+                    Your account has been deactivated
+                </h2>
+                <p className="mt-3 text-sm text-ink-muted">
+                    You no longer have access to this workspace. Contact the IT
+                    team to receive the reason.
+                </p>
+                <button
+                    ref={buttonRef}
+                    type="button"
+                    onClick={() => void leave()}
+                    disabled={busy}
+                    className="agui-button mt-5 w-full"
+                    data-variant="solid"
+                >
+                    {busy ? 'Signing out…' : 'Back to sign in'}
+                </button>
+            </div>
+        </div>
+    )
 }
 
 /** The sign-in screen. A component of its own so it can hold form and error state (hooks can't
@@ -168,10 +312,14 @@ function SignedOut({
     apiUrl,
     providers,
     onSignedIn,
+    onDeactivated,
 }: {
     apiUrl: string
     providers: Provider[]
     onSignedIn: () => void
+    /** A login refused because the account is switched off — the gate answers that with the
+     *  dialog, not with a line of red text under the form. */
+    onDeactivated: () => void
 }) {
     const [error, setError] = useState<string | null>(null)
     const offersPassword = providers.some((p) => p.kind === 'credentials')
@@ -210,6 +358,7 @@ function SignedOut({
                 <PasswordForm
                     apiUrl={apiUrl}
                     onSignedIn={onSignedIn}
+                    onDeactivated={onDeactivated}
                     onError={setError}
                 />
             )}
@@ -246,10 +395,12 @@ function SignedOut({
 function PasswordForm({
     apiUrl,
     onSignedIn,
+    onDeactivated,
     onError,
 }: {
     apiUrl: string
     onSignedIn: () => void
+    onDeactivated: () => void
     onError: (message: string | null) => void
 }) {
     const [username, setUsername] = useState('')
@@ -276,16 +427,21 @@ function PasswordForm({
                 onSignedIn()
                 return
             }
-            // 429 is the one refusal worth spelling out — "wrong password" is actively misleading
-            // when the window is spent, and the user's only useful action is to wait.
+            // 403 is the right password for an account an operator switched off — the one
+            // refusal that is not about this attempt at all, so it gets the dialog rather than a
+            // line under the form the user would reasonably try to correct.
+            if (res.status === 403) {
+                onDeactivated()
+                return
+            }
+            // 429 is the one remaining refusal worth spelling out — "wrong password" is actively
+            // misleading when the window is spent, and the user's only useful action is to wait.
             onError(
                 res.status === 429
                     ? 'Too many attempts — please wait a few minutes and try again.'
-                    : res.status === 403
-                      ? 'This account has been disabled. Contact an administrator.'
-                      : res.status >= 500 || res.status === 503
-                        ? UNAVAILABLE
-                        : SIGN_IN_FAILED
+                    : res.status >= 500 || res.status === 503
+                      ? UNAVAILABLE
+                      : SIGN_IN_FAILED
             )
         } catch {
             onError(UNAVAILABLE)

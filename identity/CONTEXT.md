@@ -67,7 +67,9 @@ _Avoid_: widget token, API key, session
 
 **Disabled user**:
 An agent's end user whose `disabled` bit an administrator set; refused on every request, on
-every identity provider. Not a revocation.
+every identity provider. Not a revocation. The chat says "deactivated" to the person it happened
+to — the one place the plainer word wins over the field name — and points them at the IT team,
+because the reason is not a thing this system records.
 _Avoid_: revoked user, banned, locked out
 
 ### The boundary

@@ -351,4 +351,114 @@ describe('SignInGate', () => {
             )
         ).toBe(false)
     })
+    it('shows the deactivation dialog, not the sign-in screen, when the server refuses the person', async () => {
+        // 403 from `/api/auth/user`: the session is valid and the account is switched off. Offering
+        // a sign-in form here would send the user round a loop that ends back on this screen.
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async () => ({ ok: false, status: 403 }) as Response)
+        )
+
+        render(
+            <SignInGate apiUrl="http://x" authTypes={['password']}>
+                <div>the chat</div>
+            </SignInGate>
+        )
+
+        const dialog = await screen.findByRole('alertdialog')
+        expect(dialog).toHaveTextContent(/deactivated/i)
+        expect(dialog).toHaveTextContent(/contact the it team/i)
+        expect(screen.queryByLabelText(/username/i)).not.toBeInTheDocument()
+    })
+
+    it('answers a login refused for a disabled account with the dialog, not a line under the form', async () => {
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async (url: string) =>
+                url.includes('/api/auth/login')
+                    ? ({ ok: false, status: 403 } as Response)
+                    : ({ ok: false, status: 401 } as Response)
+            )
+        )
+
+        render(
+            <SignInGate apiUrl="http://x" authTypes={['password']}>
+                <div>the chat</div>
+            </SignInGate>
+        )
+
+        fireEvent.change(await screen.findByLabelText(/username/i), {
+            target: { value: 'ada' },
+        })
+        fireEvent.change(screen.getByLabelText(/password/i), {
+            target: { value: 'the-right-password' },
+        })
+        fireEvent.click(screen.getByRole('button', { name: /^sign in$/i }))
+
+        expect(await screen.findByRole('alertdialog')).toHaveTextContent(
+            /contact the it team/i
+        )
+    })
+
+    it('raises the dialog over a session deactivated while it is open', async () => {
+        // The realistic shape: the operator flips the switch in another window, and this tab finds
+        // out when it comes back to the foreground.
+        let disabled = false
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async (url: string) => {
+                if (url.includes('/api/auth/user')) {
+                    return disabled
+                        ? ({ ok: false, status: 403 } as Response)
+                        : json({ user_id: 'ada', must_change_password: false })
+                }
+                throw new Error(`unexpected ${url}`)
+            })
+        )
+
+        render(
+            <SignInGate apiUrl="http://x" authTypes={['password']}>
+                <div>the chat</div>
+            </SignInGate>
+        )
+
+        expect(await screen.findByText('the chat')).toBeInTheDocument()
+
+        disabled = true
+        fireEvent.focus(window)
+
+        expect(await screen.findByRole('alertdialog')).toBeInTheDocument()
+    })
+
+    it('keeps a signed-in session when the re-check cannot reach the server', async () => {
+        // A dropped connection reads the same as "not signed in" to `check()`. Acting on that
+        // would throw a working session out of the app every time the wifi blinks.
+        let offline = false
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async (url: string) => {
+                if (offline) throw new TypeError('Failed to fetch')
+                if (url.includes('/api/auth/user')) {
+                    return json({ user_id: 'ada', must_change_password: false })
+                }
+                throw new Error(`unexpected ${url}`)
+            })
+        )
+
+        render(
+            <SignInGate apiUrl="http://x" authTypes={['password']}>
+                <div>the chat</div>
+            </SignInGate>
+        )
+
+        expect(await screen.findByText('the chat')).toBeInTheDocument()
+
+        offline = true
+        fireEvent.focus(window)
+
+        await waitFor(() =>
+            expect(screen.getByText('the chat')).toBeInTheDocument()
+        )
+        expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    })
 })

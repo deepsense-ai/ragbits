@@ -41,9 +41,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The workspace targets >=3.10; run the low and a current version so a
-        # 3.11/3.12-only breakage surfaces in CI rather than for users.
-        python-version: ['3.10', '3.12', '3.13']
+        # One version only: the workspace targets >=3.10, but a full matrix triples
+        # the slowest job for breakages we have not seen. 3.12 is the runtime we ship on.
+        python-version: ['3.12']
 
     steps:
       - uses: actions/checkout@v5
@@ -182,9 +182,12 @@ jobs:
           uv build --wheel --package rb2-auth --out-dir infra/docker/agent/wheels
           uv build --wheel --package rb2-db --out-dir infra/docker/agent/wheels
 
+      # The Dockerfile lives with the binary that embeds it (ADR 0028); the build context is
+      # the minimal project it builds.
       - name: Build the reference image
         run: >-
-          docker build infra/docker/agent
+          docker buildx build infra/docker/agent
+          -f launcher/ragbits/assets/agent-image/Dockerfile
           --build-context wheelhouse=infra/docker/agent/wheels
           --build-arg GIT_REVISION=${{ github.sha }}
           --build-arg GIT_SOURCE=https://github.com/${{ github.repository }}

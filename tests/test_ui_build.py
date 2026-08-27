@@ -1,7 +1,7 @@
 """``ragbits-ui build``'s source resolution — which host app gets built, and where.
 
 The composition and the Vite build need npm and a real image, so they are checked by building one
-(`infra/docker/agent/Dockerfile`, judged by `ragbits-conform`) rather than here. What is worth pinning
+(`launcher/ragbits/assets/agent-image/Dockerfile`, judged by `ragbits-conform`) rather than here. What is worth pinning
 here is the choice *before* npm runs, because it is the part with a decision in it: the app is the
 one the installed channel declares (ADR 0034), an agent image builds a writable copy of the
 workspace its distribution carries, a developer builds the checkout they are editing — and neither
