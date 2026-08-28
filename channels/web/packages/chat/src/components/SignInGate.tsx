@@ -71,6 +71,15 @@ function providersFrom(
 const SIGN_IN_FAILED = 'That username and password did not match.'
 const UNAVAILABLE = 'Sign-in is unavailable right now — please try again shortly.'
 
+/** The login named a provider this server will not verify a password with: unknown to it (404), or
+ *  served but by a redirect flow, or one of several with no name to choose between (400). None of
+ *  those are about the credentials that were typed, and none of them get better by trying again —
+ *  it is this client that is wrong, usually a bundle cached from before the server's providers
+ *  changed. So it says neither "wrong password" (false, and an invitation to retype a correct one
+ *  forever) nor "try again shortly" (also false — the server is up and answering correctly). */
+const MISCONFIGURED =
+    'Could not determine the sign-in method — contact your administrator.'
+
 /** How often a signed-in browser re-asks whether it is still admitted. An operator's
  *  deactivation is not worth a page reload to notice, and it costs one indexed point read on
  *  the server — but it is also not urgent enough to poll tightly. Focus and tab visibility
@@ -322,7 +331,10 @@ function SignedOut({
     onDeactivated: () => void
 }) {
     const [error, setError] = useState<string | null>(null)
-    const offersPassword = providers.some((p) => p.kind === 'credentials')
+    const credentialsProviders = providers.filter(
+        (p) => p.kind === 'credentials'
+    )
+    const offersPassword = credentialsProviders.length > 0
     const redirectProviders = providers.filter((p) => p.kind === 'redirect')
 
     const signInWith = async (name: string) => {
@@ -357,6 +369,7 @@ function SignedOut({
             {offersPassword && (
                 <PasswordForm
                     apiUrl={apiUrl}
+                    providers={credentialsProviders}
                     onSignedIn={onSignedIn}
                     onDeactivated={onDeactivated}
                     onError={setError}
@@ -392,19 +405,37 @@ function SignedOut({
     )
 }
 
+/** The username/password half of the sign-in screen.
+ *
+ *  It posts the provider's `name`, never leaving the server to infer which directory holds the
+ *  secret. The server resolves an omitted name only while exactly one credentials provider is
+ *  registered, so sending it is what keeps this form working the day a project serves two — and it
+ *  is also what stops the same order-dependence the server fix removed from reappearing here, as
+ *  "whatever `providers` listed first" (ADR 0053).
+ *
+ *  The picker below is rendered off `providers.length`, deliberately, rather than off a flag: the
+ *  gate already reads `authentication.providers`, so the condition cannot drift from what the
+ *  server advertises. */
 function PasswordForm({
     apiUrl,
+    providers,
     onSignedIn,
     onDeactivated,
     onError,
 }: {
     apiUrl: string
+    /** Every `credentials` provider this server offers, in the order it offers them. Never empty —
+     *  the caller renders this form only when there is one. */
+    providers: Provider[]
     onSignedIn: () => void
     onDeactivated: () => void
     onError: (message: string | null) => void
 }) {
     const [username, setUsername] = useState('')
     const [password, setPassword] = useState('')
+    // The first offered provider is the default, and this state is what a submit reads — so a
+    // failed login re-renders without silently reverting the user's choice to it.
+    const [provider, setProvider] = useState(providers[0].name)
     const [busy, setBusy] = useState(false)
 
     const submit = async (event: React.FormEvent) => {
@@ -417,7 +448,7 @@ function PasswordForm({
                 method: 'POST',
                 credentials: 'include',
                 headers: { 'content-type': 'application/json' },
-                body: JSON.stringify({ username, password }),
+                body: JSON.stringify({ username, password, provider }),
             })
             if (res.ok) {
                 // Re-read `/api/auth/user` rather than trusting this response: it is the same
@@ -436,12 +467,16 @@ function PasswordForm({
             }
             // 429 is the one remaining refusal worth spelling out — "wrong password" is actively
             // misleading when the window is spent, and the user's only useful action is to wait.
+            // 400/404 are the provider this request named being unusable (ADR 0053), which is this
+            // client's fault rather than the typist's — see MISCONFIGURED.
             onError(
                 res.status === 429
                     ? 'Too many attempts — please wait a few minutes and try again.'
-                    : res.status >= 500 || res.status === 503
-                      ? UNAVAILABLE
-                      : SIGN_IN_FAILED
+                    : res.status === 400 || res.status === 404
+                      ? MISCONFIGURED
+                      : res.status >= 500 || res.status === 503
+                        ? UNAVAILABLE
+                        : SIGN_IN_FAILED
             )
         } catch {
             onError(UNAVAILABLE)
@@ -455,6 +490,21 @@ function PasswordForm({
             onSubmit={(event) => void submit(event)}
             className="flex w-full max-w-xs flex-col gap-2 text-left"
         >
+            {providers.length > 1 && (
+                <select
+                    name="provider"
+                    aria-label="Sign in with"
+                    value={provider}
+                    onChange={(event) => setProvider(event.target.value)}
+                    className={FIELD_CLASS}
+                >
+                    {providers.map((option) => (
+                        <option key={option.name} value={option.name}>
+                            {option.displayName}
+                        </option>
+                    ))}
+                </select>
+            )}
             <input
                 type="text"
                 name="username"

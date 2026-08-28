@@ -21,6 +21,7 @@ from fastapi.testclient import TestClient
 from launcher_credential import Launcher
 from rb2.serve.app import build_fastapi_app
 from rb2.auth.oidc import OidcDiscoveryError
+from rb2.auth import AuthConfig, GoogleOAuth2Provider, auth
 from rb2.auth.credentials import (
     MIN_PASSWORD_LENGTH,
     InvalidCredentialError,
@@ -30,6 +31,7 @@ from rb2.auth.credentials import (
     verify_password,
 )
 from rb2.auth.password import LoginAccepted, LoginRefused, PasswordAuthenticationBackend
+from rb2.serve.identity import Absent, IdentityContribution, IdentityOutcome
 from ragbits_auth.router import AdminUserResponse
 from rb2.auth.session_store import AuthSessionStore
 from rb2.auth.tables import CREDENTIALS, USERS, USERS_BY_EMAIL
@@ -318,6 +320,125 @@ def test_a_disabled_user_is_refused_with_403_not_401(password_client, db_conn, l
     asyncio.run(AuthSessionStore(db_conn).update_user_access(user_id_for(local_user), roles=[], disabled=True))
     response = password_client.post("/api/auth/login", json={"username": local_user, "password": PASSWORD})
     assert response.status_code == 403
+
+
+# --- which provider a login names (ADR 0053) ------------------------------------------------------
+
+
+class _StubCredentialsProvider:
+    """A second credentials provider, so "which one does /login ask?" stops being hypothetical.
+
+    Refuses everything and counts its calls: what these tests assert is *reach* — which provider the
+    route resolved to — not what that provider then answered.
+    """
+
+    name = "stub"
+    display_name = "Stub credentials"
+    kind = "credentials"
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    async def authenticate(self, db, *, username: str, password: str, address: str | None) -> LoginRefused:  # noqa: ARG002
+        self.calls += 1
+        return LoginRefused("credentials")
+
+
+@pytest.fixture
+def stub_provider() -> _StubCredentialsProvider:
+    return _StubCredentialsProvider()
+
+
+@pytest.fixture
+def two_credentials_client(monkeypatch, tenant, db_conn, stub_provider):
+    """A project serving two credentials providers, with the **stub first**.
+
+    The order matters to every test below: resolving to `providers[0]` — what the route used to do —
+    would reach the stub, so a password login that still works is the assertion that the route
+    resolves by name rather than by position.
+    """
+    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
+    monkeypatch.delenv("RAGBITS_AUTH_DISABLED", raising=False)
+    monkeypatch.delenv("LOCAL_PASSWORD_AUTH", raising=False)
+    for var in SIGN_IN_ENV:
+        monkeypatch.delenv(var, raising=False)
+    google = OAuth2SignInProvider(
+        AuthConfig(
+            provider=GoogleOAuth2Provider,
+            client_id="test-client-id",
+            client_secret="test-secret",
+            redirect_uri="http://localhost:8100/api/auth/callback/google",
+        )
+    )
+    extension = auth([stub_provider, PasswordSignInProvider(), google])
+    app = build_fastapi_app(adapters={}, db=db_conn, extensions={"auth": extension})
+    with TestClient(app) as client:
+        yield client
+
+
+def test_a_login_naming_its_provider_reaches_that_one_not_the_first(two_credentials_client, stub_provider, local_user):
+    """The regression this exists for: with the stub declared first, a `provider="password"` login
+    must still sign in. Resolving by position would hand the secret to the stub instead."""
+    response = two_credentials_client.post(
+        "/api/auth/login", json={"username": local_user, "password": PASSWORD, "provider": "password"}
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["user_id"] == user_id_for(local_user)
+    assert stub_provider.calls == 0
+
+
+def test_naming_the_other_provider_reaches_it(two_credentials_client, stub_provider, local_user):
+    """The same account's real password, offered to the provider that does not hold it: refused,
+    and the stub is what refused it."""
+    response = two_credentials_client.post(
+        "/api/auth/login", json={"username": local_user, "password": PASSWORD, "provider": "stub"}
+    )
+    assert response.status_code == 401
+    assert stub_provider.calls == 1
+
+
+def test_omitting_the_provider_with_two_installed_is_refused_rather_than_picked(
+    two_credentials_client, stub_provider, local_user
+):
+    """A 400 naming both, not a silent pick — and refused before any provider is asked, so an
+    unresolvable request costs no hashing and touches nobody's throttle."""
+    response = two_credentials_client.post("/api/auth/login", json={"username": local_user, "password": PASSWORD})
+    assert response.status_code == 400
+    assert "stub" in response.json()["detail"] and "password" in response.json()["detail"]
+    assert stub_provider.calls == 0
+    assert "session_id" not in response.cookies
+
+
+def test_naming_a_redirect_provider_is_a_400_not_a_404(two_credentials_client, local_user):
+    """`google` is served here — it just cannot take a password. Answering 404 would deny the
+    existence of a provider `/api/config` advertises, which is the more confusing lie."""
+    response = two_credentials_client.post(
+        "/api/auth/login", json={"username": local_user, "password": PASSWORD, "provider": "google"}
+    )
+    assert response.status_code == 400
+    assert "google" in response.json()["detail"]
+
+
+def test_naming_an_unknown_provider_is_a_404(two_credentials_client, local_user):
+    response = two_credentials_client.post(
+        "/api/auth/login", json={"username": local_user, "password": PASSWORD, "provider": "nope"}
+    )
+    assert response.status_code == 404
+
+
+def test_omitting_the_provider_still_signs_in_when_there_is_only_one(password_client, local_user):
+    """The back-compatibility guard: every deployment that exists today serves one credentials
+    provider and sends no name, and this is the shape that must not break."""
+    response = password_client.post("/api/auth/login", json={"username": local_user, "password": PASSWORD})
+    assert response.status_code == 200, response.text
+    assert "session_id" in response.cookies
+
+
+def test_naming_the_only_provider_signs_in_too(password_client, local_user):
+    response = password_client.post(
+        "/api/auth/login", json={"username": local_user, "password": PASSWORD, "provider": "password"}
+    )
+    assert response.status_code == 200, response.text
 
 
 def test_set_password_is_launcher_only_and_creates_the_account(password_client, db_conn, launcher: Launcher):

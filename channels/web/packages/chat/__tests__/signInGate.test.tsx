@@ -20,6 +20,32 @@ const json = (body: unknown, status = 200) =>
         json: async () => body,
     }) as Response
 
+/** Two credentials providers, as a server that serves both describes them. */
+const TWO_CREDENTIALS = [
+    {
+        name: 'password',
+        displayName: 'Username and password',
+        kind: 'credentials' as const,
+    },
+    {
+        name: 'staff',
+        displayName: 'Staff directory',
+        kind: 'credentials' as const,
+    },
+]
+
+/** Every login request body this mock was sent, parsed — the assertion these tests are really
+ *  about is which provider each one named. */
+const loginBodies = (mock: { mock: { calls: unknown[][] } }) =>
+    mock.mock.calls
+        .filter(([url]) => String(url).includes('/api/auth/login'))
+        .map(([, init]) =>
+            JSON.parse(String((init as RequestInit).body))
+        ) as Record<string, unknown>[]
+
+const loginBody = (mock: { mock: { calls: unknown[][] } }) =>
+    loginBodies(mock).at(-1) ?? null
+
 describe('SignInGate', () => {
     it('shows an inline error when the authorize request fails, instead of doing nothing', async () => {
         vi.stubGlobal(
@@ -399,6 +425,177 @@ describe('SignInGate', () => {
             /contact the it team/i
         )
     })
+
+    it('names the provider it is signing in with, even when there is only one', async () => {
+        // The server resolves an omitted name only while exactly one credentials provider is
+        // registered. Sending it is what keeps this form working the day there are two — and what
+        // stops the client picking one by list position.
+        const fetchMock = vi.fn(async (url: string) => {
+            if (url.includes('/api/auth/user'))
+                return { ok: false, status: 401 } as Response
+            return json({ user_id: 'ada', must_change_password: false })
+        })
+        vi.stubGlobal('fetch', fetchMock)
+
+        render(
+            <SignInGate
+                apiUrl="http://x"
+                authProviders={[
+                    {
+                        name: 'password',
+                        displayName: 'Username and password',
+                        kind: 'credentials',
+                    },
+                ]}
+            >
+                <div>the chat</div>
+            </SignInGate>
+        )
+
+        fireEvent.change(await screen.findByLabelText(/username/i), {
+            target: { value: 'ada' },
+        })
+        fireEvent.change(screen.getByLabelText(/password/i), {
+            target: { value: 'correct-horse-battery-staple' },
+        })
+        fireEvent.click(screen.getByRole('button', { name: /^sign in$/i }))
+
+        await waitFor(() => expect(loginBody(fetchMock)).not.toBeNull())
+        expect(loginBody(fetchMock)).toMatchObject({ provider: 'password' })
+        // One provider is one form: a picker here would be a control with a single option.
+        expect(screen.queryByLabelText(/sign in with/i)).not.toBeInTheDocument()
+    })
+
+    it('sends the chosen provider when the server offers two password flows', async () => {
+        const fetchMock = vi.fn(async (url: string) => {
+            if (url.includes('/api/auth/user'))
+                return { ok: false, status: 401 } as Response
+            return json({ user_id: 'ada', must_change_password: false })
+        })
+        vi.stubGlobal('fetch', fetchMock)
+
+        render(
+            <SignInGate apiUrl="http://x" authProviders={TWO_CREDENTIALS}>
+                <div>the chat</div>
+            </SignInGate>
+        )
+
+        fireEvent.change(await screen.findByLabelText(/sign in with/i), {
+            target: { value: 'staff' },
+        })
+        fireEvent.change(screen.getByLabelText(/username/i), {
+            target: { value: 'ada' },
+        })
+        fireEvent.change(screen.getByLabelText(/^password$/i), {
+            target: { value: 'correct-horse-battery-staple' },
+        })
+        fireEvent.click(screen.getByRole('button', { name: /^sign in$/i }))
+
+        await waitFor(() => expect(loginBody(fetchMock)).not.toBeNull())
+        expect(loginBody(fetchMock)).toMatchObject({ provider: 'staff' })
+    })
+
+    it('keeps the chosen provider across a failed login', async () => {
+        // A wrong password re-renders the form. Reverting the picker to the first entry would send
+        // the retry — the same credentials — to a different directory.
+        const fetchMock = vi.fn(
+            async () => ({ ok: false, status: 401 }) as Response
+        )
+        vi.stubGlobal('fetch', fetchMock)
+
+        render(
+            <SignInGate apiUrl="http://x" authProviders={TWO_CREDENTIALS}>
+                <div>the chat</div>
+            </SignInGate>
+        )
+
+        fireEvent.change(await screen.findByLabelText(/sign in with/i), {
+            target: { value: 'staff' },
+        })
+        fireEvent.change(screen.getByLabelText(/username/i), {
+            target: { value: 'ada' },
+        })
+        fireEvent.change(screen.getByLabelText(/^password$/i), {
+            target: { value: 'wrong' },
+        })
+        fireEvent.click(screen.getByRole('button', { name: /^sign in$/i }))
+
+        expect(await screen.findByRole('alert')).toBeInTheDocument()
+        expect(screen.getByLabelText(/sign in with/i)).toHaveValue('staff')
+
+        fireEvent.change(screen.getByLabelText(/^password$/i), {
+            target: { value: 'correct-horse-battery-staple' },
+        })
+        fireEvent.click(screen.getByRole('button', { name: /^sign in$/i }))
+
+        await waitFor(() => expect(loginBodies(fetchMock)).toHaveLength(2))
+        expect(loginBodies(fetchMock).at(-1)).toMatchObject({
+            provider: 'staff',
+        })
+    })
+
+    it('still names a provider on the legacy auth_types path', async () => {
+        // `auth_types` names flows, not providers, so it is the one path that could keep posting a
+        // nameless login — the surviving order-dependent shape if it went untested.
+        const fetchMock = vi.fn(async (url: string) => {
+            if (url.includes('/api/auth/user'))
+                return { ok: false, status: 401 } as Response
+            return json({ user_id: 'ada', must_change_password: false })
+        })
+        vi.stubGlobal('fetch', fetchMock)
+
+        render(
+            <SignInGate apiUrl="http://x" authTypes={['password']}>
+                <div>the chat</div>
+            </SignInGate>
+        )
+
+        fireEvent.change(await screen.findByLabelText(/username/i), {
+            target: { value: 'ada' },
+        })
+        fireEvent.change(screen.getByLabelText(/password/i), {
+            target: { value: 'correct-horse-battery-staple' },
+        })
+        fireEvent.click(screen.getByRole('button', { name: /^sign in$/i }))
+
+        await waitFor(() => expect(loginBody(fetchMock)).not.toBeNull())
+        expect(loginBody(fetchMock)).toMatchObject({ provider: 'password' })
+    })
+
+    it.each([400, 404])(
+        'calls a %d a misconfiguration rather than a wrong password',
+        async (status) => {
+            // Both mean the provider this login named cannot verify a password here. The typist may
+            // have entered perfectly good credentials, and no amount of retyping changes the answer.
+            const fetchMock = vi.fn(async (url: string) => {
+                if (url.includes('/api/auth/user'))
+                    return { ok: false, status: 401 } as Response
+                return { ok: false, status } as Response
+            })
+            vi.stubGlobal('fetch', fetchMock)
+
+            render(
+                <SignInGate apiUrl="http://x" authProviders={TWO_CREDENTIALS}>
+                    <div>the chat</div>
+                </SignInGate>
+            )
+
+            fireEvent.change(await screen.findByLabelText(/username/i), {
+                target: { value: 'ada' },
+            })
+            fireEvent.change(screen.getByLabelText(/^password$/i), {
+                target: { value: 'correct-horse-battery-staple' },
+            })
+            fireEvent.click(screen.getByRole('button', { name: /^sign in$/i }))
+
+            const alert = await screen.findByRole('alert')
+            expect(alert).toHaveTextContent(/contact your administrator/i)
+            // Not the credentials error, and not "try again shortly" — the server is up and its
+            // answer is correct; retrying is the one thing that cannot help.
+            expect(alert).not.toHaveTextContent(/did not match/i)
+            expect(alert).not.toHaveTextContent(/try again shortly/i)
+        }
+    )
 
     it('raises the dialog over a session deactivated while it is open', async () => {
         // The realistic shape: the operator flips the switch in another window, and this tab finds

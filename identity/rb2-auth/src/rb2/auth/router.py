@@ -82,21 +82,45 @@ COOKIE_MAX_AGE = 60 * 60 * 24  # 24 h
 SessionIdCookie = Annotated[str | None, Cookie(alias=SESSION_COOKIE)]
 
 
-def _credentials_provider(request: Request) -> CredentialsProvider:
-    """The provider that verifies a secret this project holds, or 503 if it serves none.
+def _credentials_provider(request: Request, name: str | None) -> CredentialsProvider:
+    """The provider that verifies the secret this login carries, or the refusal that names why not.
 
     The provider instance is the app's (built once, at startup) rather than this request's, because
     it owns the failed-login windows: rebuilt per attempt, as everything else here is, a rate limit
     would reset on every attempt and never limit anything.
 
-    First rather than by name: ``POST /login`` takes no provider, so with two credentials providers
-    installed it would need to. One is the only configuration that exists today, and picking the
-    first keeps the route honest about that instead of silently preferring one.
+    ``name`` is the body's optional ``provider``. Omitting it resolves only while the answer is
+    unambiguous — exactly one credentials provider is registered, which is every deployment that
+    exists today. With two it is a 400 rather than a pick: resolving to the first would make the
+    login route's *directory* a function of the order an app author wrote ``auth(providers=[...])``
+    in, and that is a mistake nothing reports — no error, no log line, just a password checked
+    against the wrong provider (ADR 0053).
+
+    The statuses mirror :func:`_redirect_provider` deliberately, for the reason it records: an
+    unknown name is a 404, and a name that *is* served but by the wrong kind of provider is a 400,
+    because telling a caller the provider does not exist moments after ``/api/config`` said it does
+    is the more confusing lie.
     """
-    providers = registry_of(request.app).credentials_providers()
+    registry = registry_of(request.app)
+    providers = registry.credentials_providers()
     if not providers:
         raise HTTPException(status_code=503, detail="Password sign-in is not enabled on this server")
-    return providers[0]
+
+    if name is None:
+        if len(providers) > 1:
+            offered = ", ".join(provider.name for provider in providers)
+            raise HTTPException(
+                status_code=400,
+                detail=f"Several sign-in providers take a password ({offered}) — name one in 'provider'",
+            )
+        return providers[0]
+
+    provider = registry.by_name(name)
+    if provider is None:
+        raise HTTPException(status_code=404, detail=f"Unknown sign-in provider: {name}")
+    if provider.kind != "credentials":
+        raise HTTPException(status_code=400, detail=f"Sign-in provider '{name}' does not use a password flow")
+    return provider  # type: ignore[return-value]
 
 
 def _issue_session_cookie(response: Response, session_id: str) -> None:
@@ -183,6 +207,11 @@ class LogoutResponse(BaseModel):
 class LoginRequest(BaseModel):
     username: str
     password: str
+    #: Which credentials provider holds this secret, by ``name`` as ``/api/config`` publishes it.
+    #: Optional, and omitting it is the documented shape while a project serves exactly one — the
+    #: only configuration that exists today. It stops being optional the moment there are two, where
+    #: an omission is a 400 rather than a silent pick (ADR 0053).
+    provider: str | None = None
 
 
 class LoginResponse(BaseModel):
@@ -386,8 +415,12 @@ async def login(body: LoginRequest, request: Request, response: Response) -> Log
     fixed string for a wrong password, a missing account, and a malformed username alike — the
     backend already levels the timing, and a distinguishing message would give back exactly what
     that buys.
+
+    ``provider`` names which credentials provider to ask; :func:`_credentials_provider` answers what
+    an omission means and refuses ahead of any hashing, so a request that cannot be resolved costs
+    nothing and touches nobody's throttle.
     """
-    provider = _credentials_provider(request)
+    provider = _credentials_provider(request, body.provider)
     outcome = await provider.authenticate(
         request.app.state.db,
         username=body.username,
