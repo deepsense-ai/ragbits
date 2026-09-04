@@ -60,6 +60,15 @@ one instance's memory. Checked before any hashing, so it also bounds the work an
 caller can demand. Per-instance by decision, not by oversight.
 _Avoid_: rate limit (bare), lockout (nothing is locked), ban
 
+**Sign-in start cap**:
+The hourly cap on `/authorize/{provider}`, counted per source address because the caller has no
+identity yet — and not counted at all when there is no address, like the login throttle. It bounds
+the `oauth_states` rows a stranger can mint, and reads the peer address only — a forwarded header
+would let one caller spend another's window (ADR 0058). Behind the launcher's proxy every request
+shares one address, so the window is a deployment-wide ceiling there and is sized for it. It is an *hourly
+cap* (core's word), not a second login throttle: nothing here is about guessing a password.
+_Avoid_: authorize throttle, mint limit
+
 **Embed token**:
 A host-minted HMAC bearer, short-lived, carrying a user id and tenant and no email, by which a
 host application vouches for its own users to an embedded widget.

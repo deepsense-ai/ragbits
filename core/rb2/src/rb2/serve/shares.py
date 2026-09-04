@@ -35,8 +35,10 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
+from rb2.core.config import share_actions_per_hour, share_lookups_per_hour
 from rb2.core.store import AguiStore, ConversationShareStore, Permission, owned_by, parse_permission
 from rb2.serve.identity import Principal, UserDirectory, get_principal, user_directory
+from rb2.serve.limits import FixedWindowLimit, enforce_cap, principal_key
 
 # A deliberately liberal sanity check — a local part, an ``@``, and a dotted domain, none containing
 # whitespace or ``@``. Not RFC-5322 (that needs a real validator and a dependency); just enough to
@@ -88,9 +90,6 @@ def _require_named_principal(request: Request, principal: Principal = Depends(ge
     return directory
 
 
-shares_router = APIRouter(tags=["shares"], dependencies=[Depends(_require_named_principal)])
-
-
 # --- request/response shapes ---------------------------------------------------------------------
 
 # The wire vocabulary for a permission. A closed Literal (unlike the deliberately open DB column):
@@ -129,252 +128,279 @@ async def _require_owner(db, tenant_id: str, conversation_id: str, principal: Pr
         raise HTTPException(status_code=404, detail="unknown conversation")
 
 
-# --- per-conversation management (owner only) ----------------------------------------------------
+def shares_router() -> APIRouter:
+    """The sharing routes over their own pair of hourly caps — one router per app, like
+    ``WebSurface.router()``.
 
+    The caps live in this closure rather than at module level for the reason ADR 0049 gives about
+    the login throttle: a counter belongs to the thing it protects, and two apps built in one
+    process (every test that does, and an embedding host running several servers at once) must not
+    share a window — nor may building the second app reset the first one's in-flight counters.
 
-@shares_router.post("/api/conversations/invites")
-async def invite_to_conversation(
-    body: InviteRequest,
-    request: Request,
-    principal: Principal = Depends(get_principal),
-    directory: UserDirectory = Depends(_require_named_principal),
-) -> dict:
-    """Invite a collaborator by email at ``read`` or ``write`` — owner only; every non-owner outcome
-    is a 404, before the email is even looked at.
+    Per-user caps, and two of them (ADR 0058), because the acts differ in kind and so does their
+    honest ceiling: **minting** a grant is deliberate and rare, and each invite to an address with
+    no account yet parks a row that outlives the request by RAGBITS_PENDING_SHARE_TTL_DAYS;
+    **resolving** a link is ordinary reading, once per open of a shared URL.
 
-    If the invitee has signed in before and is in this tenant, they are granted immediately
-    (``{"status": "granted"}``) and will see the conversation under "shared with you", badged as new.
-    If they are in another tenant, 400. If no signed-in user has that email — or we can't yet confirm
-    their tenant — the share is parked as *pending* (``{"status": "pending"}``) and claimed the first
-    time that address signs in with a verified email. **No token is ever returned**: there is nothing
-    for the owner to relay, and nothing that grants access to whoever ends up holding it.
-
-    Re-inviting someone updates their permission. Inviting yourself is a no-op grant. A pending
-    result carries ``outside_org`` when the address looks unable to ever join this organization, so
-    the owner is not left watching an invite that can never resolve.
+    What the lookup cap is *not* for: guessing tokens. A link token is
+    ``secrets.token_urlsafe(32)``, so the space is not searchable at any rate a cap would change —
+    the guard bounds the per-request database read, nothing more. Revoking and listing stay
+    uncapped: both are idempotent and neither grows a table.
     """
-    conversation_id = body.conversation_id
-    email = body.email.strip()
-    if not email:
-        raise HTTPException(status_code=400, detail="email must not be empty")
-    if not _EMAIL_RE.fullmatch(email):
-        raise HTTPException(status_code=400, detail="that doesn't look like an email address")
-    permission = Permission(body.permission)
-    tenant_id = principal.tenant_key
-    db = request.app.state.db
-    # Ownership gates the whole route, ahead of any branch: the self-invite short-circuit below
-    # must not hand a non-owner a fake "granted" for a conversation that reads as 404 to them
-    # everywhere else. The store-level owner guards stay as defense-in-depth.
-    await _require_owner(db, tenant_id, conversation_id, principal)
-    shares = ConversationShareStore(db)
-    grantee = await directory.get_user_by_email(email)
+    router = APIRouter(tags=["shares"], dependencies=[Depends(_require_named_principal)])
+    share_actions = FixedWindowLimit(share_actions_per_hour)
+    share_lookups = FixedWindowLimit(share_lookups_per_hour)
 
-    # A known user in a *different* tenant can never read this conversation (their reads are
-    # tenant-scoped), so refuse plainly rather than grant something that would never resolve.
-    if grantee is not None and grantee.tenant_key is not None and grantee.tenant_key != tenant_id:
-        raise HTTPException(status_code=400, detail="that user belongs to another organization")
+    # --- per-conversation management (owner only) ----------------------------------------------------
 
-    # Known, same tenant (or their tenant is confirmable as this one): grant now.
-    if grantee is not None and grantee.tenant_key == tenant_id:
-        if grantee.user_id == principal.user_id:
-            return {"status": "granted", "permission": permission.value}  # inviting yourself
-        granted = await asyncio.to_thread(
-            shares.create_share, tenant_id, conversation_id, grantee.user_id, principal.user_id, permission
+    @router.post("/api/conversations/invites")
+    async def invite_to_conversation(
+        body: InviteRequest,
+        request: Request,
+        principal: Principal = Depends(get_principal),
+        directory: UserDirectory = Depends(_require_named_principal),
+    ) -> dict:
+        """Invite a collaborator by email at ``read`` or ``write`` — owner only; every non-owner outcome
+        is a 404, before the email is even looked at.
+
+        If the invitee has signed in before and is in this tenant, they are granted immediately
+        (``{"status": "granted"}``) and will see the conversation under "shared with you", badged as new.
+        If they are in another tenant, 400. If no signed-in user has that email — or we can't yet confirm
+        their tenant — the share is parked as *pending* (``{"status": "pending"}``) and claimed the first
+        time that address signs in with a verified email. **No token is ever returned**: there is nothing
+        for the owner to relay, and nothing that grants access to whoever ends up holding it.
+
+        Re-inviting someone updates their permission. Inviting yourself is a no-op grant. A pending
+        result carries ``outside_org`` when the address looks unable to ever join this organization, so
+        the owner is not left watching an invite that can never resolve.
+        """
+        # Before the email is looked at or a conversation is read: a refused request should cost the
+        # server nothing, and this is the route that parks rows on somebody else's address.
+        enforce_cap(
+            share_actions, principal_key(principal), detail="too many sharing changes recently; try again later"
         )
-        if not granted:
+        conversation_id = body.conversation_id
+        email = body.email.strip()
+        if not email:
+            raise HTTPException(status_code=400, detail="email must not be empty")
+        if not _EMAIL_RE.fullmatch(email):
+            raise HTTPException(status_code=400, detail="that doesn't look like an email address")
+        permission = Permission(body.permission)
+        tenant_id = principal.tenant_key
+        db = request.app.state.db
+        # Ownership gates the whole route, ahead of any branch: the self-invite short-circuit below
+        # must not hand a non-owner a fake "granted" for a conversation that reads as 404 to them
+        # everywhere else. The store-level owner guards stay as defense-in-depth.
+        await _require_owner(db, tenant_id, conversation_id, principal)
+        shares = ConversationShareStore(db)
+        grantee = await directory.get_user_by_email(email)
+
+        # A known user in a *different* tenant can never read this conversation (their reads are
+        # tenant-scoped), so refuse plainly rather than grant something that would never resolve.
+        if grantee is not None and grantee.tenant_key is not None and grantee.tenant_key != tenant_id:
+            raise HTTPException(status_code=400, detail="that user belongs to another organization")
+
+        # Known, same tenant (or their tenant is confirmable as this one): grant now.
+        if grantee is not None and grantee.tenant_key == tenant_id:
+            if grantee.user_id == principal.user_id:
+                return {"status": "granted", "permission": permission.value}  # inviting yourself
+            granted = await asyncio.to_thread(
+                shares.create_share, tenant_id, conversation_id, grantee.user_id, principal.user_id, permission
+            )
+            if not granted:
+                raise HTTPException(status_code=404, detail="unknown conversation")
+            return {
+                "status": "granted",
+                "grantee_user_id": grantee.user_id,
+                "permission": permission.value,
+            }
+
+        # Unknown user, or one whose tenant we can't confirm yet: park it until they sign in.
+        parked = await asyncio.to_thread(
+            shares.upsert_pending_share, tenant_id, conversation_id, email, principal.user_id, permission
+        )
+        if not parked:
             raise HTTPException(status_code=404, detail="unknown conversation")
         return {
-            "status": "granted",
-            "grantee_user_id": grantee.user_id,
+            "status": "pending",
+            "email": email.lower(),
             "permission": permission.value,
+            # A pending share is only ever claimed by someone whose derived tenant matches this one,
+            # so an address that cannot land here waits forever and the owner would never learn why.
+            # Advisory only — see `_outside_org` on why this is not a refusal.
+            "outside_org": _outside_org(tenant_id, email),
         }
 
-    # Unknown user, or one whose tenant we can't confirm yet: park it until they sign in.
-    parked = await asyncio.to_thread(
-        shares.upsert_pending_share, tenant_id, conversation_id, email, principal.user_id, permission
-    )
-    if not parked:
-        raise HTTPException(status_code=404, detail="unknown conversation")
-    return {
-        "status": "pending",
-        "email": email.lower(),
-        "permission": permission.value,
-        # A pending share is only ever claimed by someone whose derived tenant matches this one,
-        # so an address that cannot land here waits forever and the owner would never learn why.
-        # Advisory only — see `_outside_org` on why this is not a refusal.
-        "outside_org": _outside_org(tenant_id, email),
-    }
+    @router.get("/api/conversations/shares")
+    async def list_conversation_shares(
+        conversation_id: Annotated[str, Query(min_length=1)],
+        request: Request,
+        principal: Principal = Depends(get_principal),
+        directory: UserDirectory = Depends(_require_named_principal),
+    ) -> dict:
+        """Who and what can reach this conversation (owner only): current grantees with their permission
+        (and display name/email where known), addresses still waiting for a first sign-in, and the org
+        link if one is live."""
+        tenant_id = principal.tenant_key
+        db = request.app.state.db
+        await _require_owner(db, tenant_id, conversation_id, principal)
+        shares = ConversationShareStore(db)
+        grants = await asyncio.to_thread(shares.list_shares, tenant_id, conversation_id, principal.user_id)
+        pending = await asyncio.to_thread(shares.list_pending_shares, tenant_id, conversation_id, principal.user_id)
+        link = await asyncio.to_thread(shares.get_org_link, tenant_id, conversation_id, principal.user_id)
+        identities = await directory.get_users_by_ids([g["grantee_user_id"] for g in grants])
 
-
-@shares_router.get("/api/conversations/shares")
-async def list_conversation_shares(
-    conversation_id: Annotated[str, Query(min_length=1)],
-    request: Request,
-    principal: Principal = Depends(get_principal),
-    directory: UserDirectory = Depends(_require_named_principal),
-) -> dict:
-    """Who and what can reach this conversation (owner only): current grantees with their permission
-    (and display name/email where known), addresses still waiting for a first sign-in, and the org
-    link if one is live."""
-    tenant_id = principal.tenant_key
-    db = request.app.state.db
-    await _require_owner(db, tenant_id, conversation_id, principal)
-    shares = ConversationShareStore(db)
-    grants = await asyncio.to_thread(shares.list_shares, tenant_id, conversation_id, principal.user_id)
-    pending = await asyncio.to_thread(shares.list_pending_shares, tenant_id, conversation_id, principal.user_id)
-    link = await asyncio.to_thread(shares.get_org_link, tenant_id, conversation_id, principal.user_id)
-    identities = await directory.get_users_by_ids([g["grantee_user_id"] for g in grants])
-
-    def _grantee(g: dict) -> dict:
-        who = identities.get(g["grantee_user_id"])
-        return {
-            "grantee_user_id": g["grantee_user_id"],
-            "name": who.name if who else None,
-            "email": who.email if who else None,
-            "permission": parse_permission(g["permission"]).value,
-            "created_at": g["created_at"].isoformat(),
-        }
-
-    return {
-        "shares": [_grantee(g) for g in grants],
-        "pending": [
-            {
-                "email": p["email"],
-                "permission": parse_permission(p["permission"]).value,
-                "created_at": p["created_at"].isoformat(),
+        def _grantee(g: dict) -> dict:
+            who = identities.get(g["grantee_user_id"])
+            return {
+                "grantee_user_id": g["grantee_user_id"],
+                "name": who.name if who else None,
+                "email": who.email if who else None,
+                "permission": parse_permission(g["permission"]).value,
+                "created_at": g["created_at"].isoformat(),
             }
-            for p in pending
-        ],
-        "link": {"token": link["token"], "permission": link["permission"].value} if link else None,
-    }
 
+        return {
+            "shares": [_grantee(g) for g in grants],
+            "pending": [
+                {
+                    "email": p["email"],
+                    "permission": parse_permission(p["permission"]).value,
+                    "created_at": p["created_at"].isoformat(),
+                }
+                for p in pending
+            ],
+            "link": {"token": link["token"], "permission": link["permission"].value} if link else None,
+        }
 
-@shares_router.patch("/api/conversations/shares", status_code=204)
-async def set_conversation_share_permission(
-    body: SharePermissionRequest,
-    request: Request,
-    principal: Principal = Depends(get_principal),
-) -> Response:
-    """Change an existing grantee between read and can-reply. Owner-scoped in the store (the
-    ``granted_by`` match), and 404 if there is no such grant — flipping the permission of someone who
-    was never invited is a mistake, not a way to invite them."""
-    tenant_id = principal.tenant_key
-    updated = await asyncio.to_thread(
-        ConversationShareStore(request.app.state.db).update_share_permission,
-        tenant_id,
-        body.conversation_id,
-        body.grantee_user_id,
-        principal.user_id,
-        Permission(body.permission),
-    )
-    if not updated:
-        raise HTTPException(status_code=404, detail="unknown share")
-    return Response(status_code=204)
+    @router.patch("/api/conversations/shares", status_code=204)
+    async def set_conversation_share_permission(
+        body: SharePermissionRequest,
+        request: Request,
+        principal: Principal = Depends(get_principal),
+    ) -> Response:
+        """Change an existing grantee between read and can-reply. Owner-scoped in the store (the
+        ``granted_by`` match), and 404 if there is no such grant — flipping the permission of someone who
+        was never invited is a mistake, not a way to invite them."""
+        tenant_id = principal.tenant_key
+        updated = await asyncio.to_thread(
+            ConversationShareStore(request.app.state.db).update_share_permission,
+            tenant_id,
+            body.conversation_id,
+            body.grantee_user_id,
+            principal.user_id,
+            Permission(body.permission),
+        )
+        if not updated:
+            raise HTTPException(status_code=404, detail="unknown share")
+        return Response(status_code=204)
 
+    @router.delete("/api/conversations/shares", status_code=204)
+    async def revoke_conversation_share(
+        conversation_id: Annotated[str, Query(min_length=1)],
+        grantee_user_id: Annotated[str, Query(min_length=1)],
+        request: Request,
+        principal: Principal = Depends(get_principal),
+    ) -> Response:
+        """Revoke a grantee's access. Idempotent (204 whether or not a grant existed) and owner-scoped:
+        the store deletes only where ``granted_by`` is the caller, so a non-owner's request is a silent
+        no-op that reveals nothing. The org link is unaffected — revoke that separately."""
+        tenant_id = principal.tenant_key
+        await asyncio.to_thread(
+            ConversationShareStore(request.app.state.db).delete_share,
+            tenant_id,
+            conversation_id,
+            grantee_user_id,
+            principal.user_id,
+        )
+        return Response(status_code=204)
 
-@shares_router.delete("/api/conversations/shares", status_code=204)
-async def revoke_conversation_share(
-    conversation_id: Annotated[str, Query(min_length=1)],
-    grantee_user_id: Annotated[str, Query(min_length=1)],
-    request: Request,
-    principal: Principal = Depends(get_principal),
-) -> Response:
-    """Revoke a grantee's access. Idempotent (204 whether or not a grant existed) and owner-scoped:
-    the store deletes only where ``granted_by`` is the caller, so a non-owner's request is a silent
-    no-op that reveals nothing. The org link is unaffected — revoke that separately."""
-    tenant_id = principal.tenant_key
-    await asyncio.to_thread(
-        ConversationShareStore(request.app.state.db).delete_share,
-        tenant_id,
-        conversation_id,
-        grantee_user_id,
-        principal.user_id,
-    )
-    return Response(status_code=204)
+    @router.delete("/api/conversations/pending-shares", status_code=204)
+    async def cancel_pending_share(
+        conversation_id: Annotated[str, Query(min_length=1)],
+        email: Annotated[str, Query(min_length=1)],
+        request: Request,
+        principal: Principal = Depends(get_principal),
+    ) -> Response:
+        """Withdraw an invite that is still waiting for its recipient's first sign-in. Idempotent and
+        owner-scoped, exactly like revoking a grant."""
+        tenant_id = principal.tenant_key
+        await asyncio.to_thread(
+            ConversationShareStore(request.app.state.db).delete_pending_share,
+            tenant_id,
+            conversation_id,
+            email,
+            principal.user_id,
+        )
+        return Response(status_code=204)
 
+    @router.post("/api/conversations/share-links")
+    async def create_conversation_share_link(
+        body: ShareLinkRequest,
+        request: Request,
+        principal: Principal = Depends(get_principal),
+    ) -> dict:
+        """Mint the conversation's org link, or re-permission the one it already has — anyone in the
+        owner's organization who opens it gets access at that permission, with no redemption step. Owner
+        only. Returns the opaque token; the frontend builds the shareable URL from its own origin.
 
-@shares_router.delete("/api/conversations/pending-shares", status_code=204)
-async def cancel_pending_share(
-    conversation_id: Annotated[str, Query(min_length=1)],
-    email: Annotated[str, Query(min_length=1)],
-    request: Request,
-    principal: Principal = Depends(get_principal),
-) -> Response:
-    """Withdraw an invite that is still waiting for its recipient's first sign-in. Idempotent and
-    owner-scoped, exactly like revoking a grant."""
-    tenant_id = principal.tenant_key
-    await asyncio.to_thread(
-        ConversationShareStore(request.app.state.db).delete_pending_share,
-        tenant_id,
-        conversation_id,
-        email,
-        principal.user_id,
-    )
-    return Response(status_code=204)
+        Changing read↔write keeps the existing token, so a URL already circulating in a channel keeps
+        working. Rotating it is deliberately a separate act: revoke, then create.
+        """
+        enforce_cap(
+            share_actions, principal_key(principal), detail="too many sharing changes recently; try again later"
+        )
+        tenant_id = principal.tenant_key
+        link = await asyncio.to_thread(
+            ConversationShareStore(request.app.state.db).upsert_org_link,
+            tenant_id,
+            body.conversation_id,
+            principal.user_id,
+            Permission(body.permission),
+        )
+        if link is None:
+            raise HTTPException(status_code=404, detail="unknown conversation")
+        return {"token": link["token"], "permission": link["permission"].value}
 
+    @router.delete("/api/conversations/share-links", status_code=204)
+    async def revoke_conversation_share_link(
+        conversation_id: Annotated[str, Query(min_length=1)],
+        token: Annotated[str, Query(min_length=1)],
+        request: Request,
+        principal: Principal = Depends(get_principal),
+    ) -> Response:
+        """Revoke the org link (idempotent, owner-scoped). Because the link *is* the grant, this
+        immediately withdraws it from everyone who was reaching the conversation through it. Per-person
+        grants are untouched — those are revoked per person."""
+        tenant_id = principal.tenant_key
+        await asyncio.to_thread(
+            ConversationShareStore(request.app.state.db).revoke_link,
+            tenant_id,
+            conversation_id,
+            token,
+            principal.user_id,
+        )
+        return Response(status_code=204)
 
-@shares_router.post("/api/conversations/share-links")
-async def create_conversation_share_link(
-    body: ShareLinkRequest,
-    request: Request,
-    principal: Principal = Depends(get_principal),
-) -> dict:
-    """Mint the conversation's org link, or re-permission the one it already has — anyone in the
-    owner's organization who opens it gets access at that permission, with no redemption step. Owner
-    only. Returns the opaque token; the frontend builds the shareable URL from its own origin.
+    # --- opening a shared link (any authenticated same-tenant principal) -----------------------------
 
-    Changing read↔write keeps the existing token, so a URL already circulating in a channel keeps
-    working. Rotating it is deliberately a separate act: revoke, then create.
-    """
-    tenant_id = principal.tenant_key
-    link = await asyncio.to_thread(
-        ConversationShareStore(request.app.state.db).upsert_org_link,
-        tenant_id,
-        body.conversation_id,
-        principal.user_id,
-        Permission(body.permission),
-    )
-    if link is None:
-        raise HTTPException(status_code=404, detail="unknown conversation")
-    return {"token": link["token"], "permission": link["permission"].value}
+    @router.get("/api/share-links/{token}")
+    async def resolve_share_link(token: str, request: Request, principal: Principal = Depends(get_principal)) -> dict:
+        """Resolve a shared URL's token to the conversation it points at, so the app knows what to open.
 
+        Grants nothing: the caller then loads the conversation normally, and the org-link branch of
+        ``effective_permission`` is what admits them. An unknown, revoked, or other-organization token
+        404s — all indistinguishable, since a token is unguessable and the only way to probe here is to
+        already hold one.
+        """
+        enforce_cap(
+            share_lookups, principal_key(principal), detail="too many share-link lookups recently; try again later"
+        )
+        conversation_id = await asyncio.to_thread(
+            ConversationShareStore(request.app.state.db).resolve_link, token, principal.tenant_key
+        )
+        if conversation_id is None:
+            raise HTTPException(status_code=404, detail="this link is no longer valid")
+        return {"conversation_id": conversation_id}
 
-@shares_router.delete("/api/conversations/share-links", status_code=204)
-async def revoke_conversation_share_link(
-    conversation_id: Annotated[str, Query(min_length=1)],
-    token: Annotated[str, Query(min_length=1)],
-    request: Request,
-    principal: Principal = Depends(get_principal),
-) -> Response:
-    """Revoke the org link (idempotent, owner-scoped). Because the link *is* the grant, this
-    immediately withdraws it from everyone who was reaching the conversation through it. Per-person
-    grants are untouched — those are revoked per person."""
-    tenant_id = principal.tenant_key
-    await asyncio.to_thread(
-        ConversationShareStore(request.app.state.db).revoke_link,
-        tenant_id,
-        conversation_id,
-        token,
-        principal.user_id,
-    )
-    return Response(status_code=204)
-
-
-# --- opening a shared link (any authenticated same-tenant principal) -----------------------------
-
-
-@shares_router.get("/api/share-links/{token}")
-async def resolve_share_link(token: str, request: Request, principal: Principal = Depends(get_principal)) -> dict:
-    """Resolve a shared URL's token to the conversation it points at, so the app knows what to open.
-
-    Grants nothing: the caller then loads the conversation normally, and the org-link branch of
-    ``effective_permission`` is what admits them. An unknown, revoked, or other-organization token
-    404s — all indistinguishable, since a token is unguessable and the only way to probe here is to
-    already hold one.
-    """
-    conversation_id = await asyncio.to_thread(
-        ConversationShareStore(request.app.state.db).resolve_link, token, principal.tenant_key
-    )
-    if conversation_id is None:
-        raise HTTPException(status_code=404, detail="this link is no longer valid")
-    return {"conversation_id": conversation_id}
+    return router

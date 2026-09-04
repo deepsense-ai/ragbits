@@ -20,6 +20,7 @@ from rb2.auth.registry import (
     OAuth2SignInProvider,
     PasswordSignInProvider,
 )
+from rb2.auth.tables import OAUTH_STATES
 
 
 def _google_config() -> AuthConfig:
@@ -147,6 +148,39 @@ def test_authorize_names_the_provider_in_the_path(_clean_env, db_conn):
         body = client.get("/api/auth/authorize/google").json()
         assert "test-client-id" in body["authorize_url"]
         assert body["state"]
+
+
+def test_starting_a_sign_in_is_capped_per_address(_clean_env, db_conn, monkeypatch):
+    """The one unauthenticated write in the server (ADR 0058): every call mints a state and a PKCE
+    verifier and parks a row the hourly sweep is the only thing that removes. Counted per source
+    address, which is all a caller who has not signed in yet has."""
+    monkeypatch.setenv("RAGBITS_SIGN_IN_STARTS_PER_HOUR", "2")
+    with _client(db_conn, auth_config=_google_config()) as client:
+        for _ in range(2):
+            assert client.get("/api/auth/authorize/google").status_code == 200
+        with db_conn.read() as view:
+            minted = len(view.prefix(OAUTH_STATES))
+
+        refused = client.get("/api/auth/authorize/google")
+        assert refused.status_code == 429
+        assert 0 < int(refused.headers["Retry-After"]) <= 3600
+
+        # The point of the cap: a refused call writes nothing. Checking after the mint would have
+        # left the row behind and only saved the response.
+        with db_conn.read() as view:
+            assert len(view.prefix(OAUTH_STATES)) == minted
+
+
+def test_a_sign_in_cap_is_per_app_not_per_process(_clean_env, db_conn, monkeypatch):
+    """The window hangs off the registry, which is this app's — so a second server in the same
+    process (an embedding host, this test suite) starts with a full allowance rather than someone
+    else's spent one."""
+    monkeypatch.setenv("RAGBITS_SIGN_IN_STARTS_PER_HOUR", "1")
+    with _client(db_conn, auth_config=_google_config()) as client:
+        assert client.get("/api/auth/authorize/google").status_code == 200
+        assert client.get("/api/auth/authorize/google").status_code == 429
+    with _client(db_conn, auth_config=_google_config()) as second:
+        assert second.get("/api/auth/authorize/google").status_code == 200
 
 
 def test_an_unknown_provider_is_a_404(_clean_env, db_conn):

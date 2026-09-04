@@ -224,3 +224,10 @@ _Avoid_: delete (soft), purge, wipe
 **Gravestone**:
 The `deleted` status left on an erased conversation so a late persist is refused.
 _Avoid_: tombstone (the aggregate's counterpart, Serving & Ops), marker row
+
+**Hourly cap**:
+How many times one caller may do something in an hour before the route answers `429` — one
+fixed window per caller, held in this process, every cap env-driven with `0` disabling it
+(ADR 0058). A cap bounds cost; it does not decide who may do the thing.
+_Avoid_: rate limit (as a noun for the knob), quota (that is exact and project-wide), throttle
+(reserved for the failed-login windows in `identity/`)

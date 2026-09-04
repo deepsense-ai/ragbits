@@ -902,6 +902,43 @@ def test_non_owner_cannot_invite_or_list_or_mint(share_client, tenant):
     assert link.status_code == 404
 
 
+def test_sharing_actions_are_capped_per_user(share_client, tenant, monkeypatch):
+    """Minting grants is capped per user (ADR 0058): each invite to an address with no account yet
+    parks a row that outlives the request by RAGBITS_PENDING_SHARE_TTL_DAYS."""
+    share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
+    alice = _bearer("alice", tenant)
+    monkeypatch.setenv("RAGBITS_SHARE_ACTIONS_PER_HOUR", "2")
+
+    assert _invite(share_client, "c1", {"email": "a@acme.com"}, headers=alice).status_code == 200
+    # The mint route counts against the same window: it is the same act, and a cap one route wide
+    # is a cap the other route walks around.
+    assert _create_share_link(share_client, "c1", "read", headers=alice).status_code == 200
+
+    refused = _invite(share_client, "c1", {"email": "b@acme.com"}, headers=alice)
+    assert refused.status_code == 429
+    assert 0 < int(refused.headers["Retry-After"]) <= 3600
+
+    # Bob's allowance is untouched — and a spent window does not block reading the conversation.
+    share_client.post("/agui", json=_run("c2"), headers=_bearer("bob", tenant))
+    assert _invite(share_client, "c2", {"email": "c@acme.com"}, headers=_bearer("bob", tenant)).status_code == 200
+    assert _replay(share_client, "c1", headers=alice).status_code == 200
+
+
+def test_share_link_lookups_are_capped_separately(share_client, tenant, monkeypatch):
+    """Resolving a link is ordinary reading, so it gets its own, higher ceiling rather than spending
+    the mint allowance. The cap bounds the per-request lookup; it is not what protects the token,
+    which is 32 random bytes."""
+    share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
+    alice = _bearer("alice", tenant)
+    token = _create_share_link(share_client, "c1", "read", headers=alice).json()["token"]
+
+    monkeypatch.setenv("RAGBITS_SHARE_LOOKUPS_PER_HOUR", "1")
+    assert share_client.get(f"/api/share-links/{token}", headers=alice).status_code == 200
+    assert share_client.get(f"/api/share-links/{token}", headers=alice).status_code == 429
+    # Minting still works: the two caps are independent.
+    assert _create_share_link(share_client, "c1", "write", headers=alice).status_code == 200
+
+
 def test_sharing_routes_address_an_opaque_conversation_and_grantee_id(share_client, db_conn, tenant):
     """Every sharing operation reaches ids containing ``/`` without treating them as URL syntax."""
     conversation_id = "tenant/acme/c1"

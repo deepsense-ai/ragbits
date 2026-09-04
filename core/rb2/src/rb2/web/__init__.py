@@ -48,11 +48,12 @@ from pydantic import ValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from rb2.core.channel import Channel
-from rb2.core.config import default_frontend_dir, max_request_bytes, sse_heartbeat_s
+from rb2.core.config import default_frontend_dir, max_request_bytes, sse_heartbeat_s, turns_per_hour
 from rb2.core.extension import Extension
 from rb2.core.principal import Principal
 from rb2.core.runtime import AgentRuntime, ConversationBusy
 from rb2.serve.identity import get_principal, sign_in_description
+from rb2.serve.limits import FixedWindowLimit, enforce_cap, principal_key
 from rb2.web.host_app import host_app_dir
 from rb2.web.surface import WEB_CHANNEL_ID, WebSurface, verify_ui_manifest, web_plugin_ids
 
@@ -263,9 +264,19 @@ class WebChannel:
         router = APIRouter()
         ui_plugins = web_plugin_ids(runtime.extensions)
         ui_config = copy.deepcopy(self.ui) if self.ui is not None else None
+        # One window per set of routes, held for as long as they are mounted (ADR 0058). It lives
+        # in the closure rather than on `app.state` for the reason ADR 0049 gives about the login
+        # throttle: a counter belongs to the thing it protects, and two apps built in one process
+        # (every test that does) must not share one.
+        turn_cap = FixedWindowLimit(turns_per_hour)
 
         @router.post("/agui")
         async def agui(request: Request, principal: Principal = Depends(get_principal)) -> StreamingResponse:
+            # Ahead of reading the body: a turn is the priciest thing an authenticated caller can
+            # ask for — a provider call the tenant pays for — and a refusal should cost neither the
+            # upload nor the run. The cap counts *requests*; token-spend accounting over the turn
+            # record is the more accurate shape and is deferred, not forgotten (ADR 0058).
+            enforce_cap(turn_cap, principal_key(principal), detail="too many turns started recently; try again later")
             payload = await read_run_input(request)
             return StreamingResponse(relay_turn(runtime, payload, principal), media_type="text/event-stream")
 

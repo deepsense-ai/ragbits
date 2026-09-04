@@ -27,6 +27,7 @@ from fastapi.responses import RedirectResponse
 from pydantic import BaseModel
 from rb2.serve.identity import dev_principal, no_auth_installed
 from rb2.serve.launcher import SCOPE_ADMIN, require_launcher
+from rb2.serve.limits import enforce_cap
 
 from .config import (
     base_url,
@@ -629,6 +630,22 @@ async def authorize(request: Request, provider: str, return_to: str | None = Non
     trusted, so the callback can't be turned into an open redirect.
     """
     redirect_provider = _redirect_provider(request, provider)
+    # Before anything is minted or written. This route is the one unauthenticated write in the
+    # server — every call parks an `oauth_states` row that only the hourly sweep removes — so its
+    # cap is counted per source address, the only thing a caller who has not signed in yet has
+    # (ADR 0058). Reusing `_client_address` is what keeps it from becoming a weapon: a forwarded
+    # header would let a stranger spend somebody else's window, which is exactly the shape ADR 0053
+    # rules out for the login throttle. And like that throttle (`LoginThrottles.blocked`), no
+    # address means no counting: a synthetic shared key would pool every address-less caller into
+    # one window with a collective lockout, a worse failure than an uncounted mint the hourly
+    # sweep already bounds.
+    address = _client_address(request)
+    if address is not None:
+        enforce_cap(
+            registry_of(request.app).sign_in_starts,
+            address,
+            detail="too many sign-in attempts recently; try again later",
+        )
     db = request.app.state.db
     state = secrets.token_urlsafe(32)
     # PKCE (RFC 7636) is minted here for the same reason the state is: the verifier is a secret that

@@ -30,6 +30,19 @@ DEFAULT_MAX_REQUEST_BYTES = 40 * 1024 * 1024
 # an intention waiting on someone else's first login.
 DEFAULT_PENDING_SHARE_TTL_DAYS = 30
 
+# Hourly caps (ADR 0058). Every one is sized to sit far above what a person at a keyboard does and
+# far below what a loop does, so the guard is invisible until something is wrong. 0 disables.
+#
+# Turns: the expensive one — each is a provider call the tenant pays for. Two an hour is a real
+# conversation; a hundred and twenty is nobody typing.
+DEFAULT_TURNS_PER_HOUR = 120
+# Inviting people and minting a conversation's link: deliberate, occasional acts. Each invite to an
+# address with no account yet parks a row that lives for RAGBITS_PENDING_SHARE_TTL_DAYS.
+DEFAULT_SHARE_ACTIONS_PER_HOUR = 60
+# Resolving a share link is ordinary reading — every open of a shared URL is one — so its ceiling is
+# an order of magnitude higher and exists only to bound the per-request lookup.
+DEFAULT_SHARE_LOOKUPS_PER_HOUR = 600
+
 
 def _int_env(name: str, default: int, *, minimum: int) -> int:
     """An integer env override, or ``default`` — with a WARNING when the value is malformed or below
@@ -47,6 +60,18 @@ def _int_env(name: str, default: int, *, minimum: int) -> int:
         return default
 
 
+def hourly_cap(name: str, default: int) -> int:
+    """How many times one caller may do something per hour, from the environment (``0`` disables).
+
+    The one spelling every cap in the app reads (ADR 0058), so an operator turning a guard off has
+    the same answer everywhere and a malformed value is loud rather than silently the default.
+    ``minimum=0`` is the whole difference from a plain :func:`_int_env` call: a negative cap is a
+    typo, but zero is a deliberate "no cap here".
+    """
+    load_env()
+    return _int_env(name, default, minimum=0)
+
+
 def max_request_bytes() -> int:
     """The largest POST /agui body the server will read (``RAGBITS_MAX_REQUEST_BYTES``)."""
     load_env()
@@ -57,6 +82,28 @@ def pending_share_ttl_days() -> int:
     """Days a pending share waits for its address to sign in (``RAGBITS_PENDING_SHARE_TTL_DAYS``)."""
     load_env()
     return _int_env("RAGBITS_PENDING_SHARE_TTL_DAYS", DEFAULT_PENDING_SHARE_TTL_DAYS, minimum=1)
+
+
+def turns_per_hour() -> int:
+    """Turns one user may start per hour on ``POST /agui`` (``RAGBITS_TURNS_PER_HOUR``, 0 disables).
+
+    The route that spends provider tokens, so this is the cap that bounds a bill rather than a
+    table. It counts *requests*, not tokens: spend-based accounting over the turn record's
+    ``llm_calls`` rows is the more accurate shape and is deliberately deferred (ADR 0058).
+    """
+    return hourly_cap("RAGBITS_TURNS_PER_HOUR", DEFAULT_TURNS_PER_HOUR)
+
+
+def share_actions_per_hour() -> int:
+    """Invites and share-link mints one user may make per hour
+    (``RAGBITS_SHARE_ACTIONS_PER_HOUR``, 0 disables)."""
+    return hourly_cap("RAGBITS_SHARE_ACTIONS_PER_HOUR", DEFAULT_SHARE_ACTIONS_PER_HOUR)
+
+
+def share_lookups_per_hour() -> int:
+    """Share-link resolutions one user may make per hour (``RAGBITS_SHARE_LOOKUPS_PER_HOUR``,
+    0 disables). Higher than the mint cap: opening shared links is ordinary reading."""
+    return hourly_cap("RAGBITS_SHARE_LOOKUPS_PER_HOUR", DEFAULT_SHARE_LOOKUPS_PER_HOUR)
 
 
 def default_agent() -> str:

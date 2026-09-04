@@ -27,6 +27,7 @@ from rb2.config import (
     load_env,
     validate_return_to,
 )
+from rb2.core.config import hourly_cap
 from rb2.core.identity import no_auth_enabled
 
 logger = logging.getLogger(__name__)
@@ -58,6 +59,7 @@ __all__ = [
     "oidc_sign_out_return_param",
     "oidc_sign_out_url",
     "password_auth_enabled",
+    "sign_in_starts_per_hour",
     "validate_return_to",
 ]
 
@@ -94,6 +96,23 @@ def declared_roles() -> tuple[str, ...]:
             seen.add(role)
             roles.append(role)
     return tuple(roles)
+
+
+#: Redirect sign-ins one source address may start per hour. Each one mints a state and a PKCE
+#: verifier and writes a row that is swept hourly, from a route with no caller to name — so this is
+#: the cap that keeps an unauthenticated stranger from growing a table. Unlike
+#: ``throttle.ADDRESS_LIMIT`` it counts *every* start, successful ones included — and behind the
+#: launcher's proxy every request shares one source address (see ``_client_address``), so there
+#: this window is a ceiling on the whole deployment, not on one caller. Sized for that shape: high
+#: enough that a building signing in through one origin never queues behind it, low enough that a
+#: loop writing rows all hour stays something the sweep shrugs off.
+DEFAULT_SIGN_IN_STARTS_PER_HOUR = 600
+
+
+def sign_in_starts_per_hour() -> int:
+    """Redirect sign-ins one address may start per hour (``RAGBITS_SIGN_IN_STARTS_PER_HOUR``,
+    0 disables)."""
+    return hourly_cap("RAGBITS_SIGN_IN_STARTS_PER_HOUR", DEFAULT_SIGN_IN_STARTS_PER_HOUR)
 
 
 def embed_signing_secret() -> str | None:

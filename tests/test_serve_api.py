@@ -659,6 +659,35 @@ def test_bug_report_rejects_empty_text_and_throttles_floods(client, monkeypatch)
     assert throttled.headers["Retry-After"] == "3600"
 
 
+def test_agui_caps_turns_per_user_and_the_cap_is_live(client, monkeypatch):
+    """The route that spends provider tokens (ADR 0058). Counted per user, not per tenant: one
+    person looping must not lock their colleagues out of the app they share."""
+    monkeypatch.setenv("RAGBITS_USER_ID", "alice")
+    monkeypatch.setenv("RAGBITS_TURNS_PER_HOUR", "2")
+    for i in range(2):
+        assert client.post("/agui", json=_run_payload(f"conv-{i}", "hi")).status_code == 200
+
+    refused = client.post("/agui", json=_run_payload("conv-3", "hi"))
+    assert refused.status_code == 429
+    assert 0 < int(refused.headers["Retry-After"]) <= 3600
+
+    # Alice's window is Alice's.
+    monkeypatch.setenv("RAGBITS_USER_ID", "bob")
+    assert client.post("/agui", json=_run_payload("conv-bob", "hi")).status_code == 200
+
+
+def test_agui_cap_admits_ordinary_use_and_zero_turns_it_off(client, monkeypatch):
+    """The default has to be invisible to real use, and 0 has to mean "no cap" — an operator who
+    turns a guard off and still gets 429s has been lied to."""
+    monkeypatch.setenv("RAGBITS_USER_ID", "carol")
+    for i in range(5):
+        assert client.post("/agui", json=_run_payload(f"free-{i}", "hi")).status_code == 200
+
+    monkeypatch.setenv("RAGBITS_TURNS_PER_HOUR", "0")
+    for i in range(5):
+        assert client.post("/agui", json=_run_payload(f"uncapped-{i}", "hi")).status_code == 200
+
+
 # --- cancel propagation: client disconnect tears the agent down (ADR 0013) ---------------------
 
 

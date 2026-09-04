@@ -33,12 +33,14 @@ provider that got to mint its own would be a provider that could get it wrong on
 from __future__ import annotations
 
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal, Protocol
 
+from rb2.core.limits import FixedWindowLimit
 from rb2.db import Database
 
 from .backends import AuthConfig
+from .config import sign_in_starts_per_hour
 from .credentials import PASSWORD_PROVIDER
 from .password import LoginOutcome, PasswordAuthenticationBackend
 from .session_store import AuthSessionStore
@@ -259,6 +261,18 @@ class SignInRegistry:
     """
 
     providers: tuple[SignInProvider, ...] = ()
+    #: The hourly cap on starting a redirect sign-in, counted per source address (ADR 0058).
+    #:
+    #: It lives here rather than on a provider because the thing it protects is not a provider's:
+    #: ``/authorize/{provider}`` mints the state and the PKCE verifier itself, deliberately, and
+    #: each call writes a row that survives the request. One window across the registry, not one
+    #: per provider, so listing a second issuer cannot double what an address may mint.
+    #:
+    #: ``compare=False`` keeps a counter out of the identity of a registry — two registries are the
+    #: same registry when they offer the same providers, whatever either has counted.
+    sign_in_starts: FixedWindowLimit = field(
+        default_factory=lambda: FixedWindowLimit(sign_in_starts_per_hour), compare=False
+    )
 
     def __post_init__(self) -> None:
         seen: set[str] = set()
