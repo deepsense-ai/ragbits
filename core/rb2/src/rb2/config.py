@@ -14,11 +14,14 @@ belongs to, and what URL a browser reaches this server at.
 
 from __future__ import annotations
 
+import logging
 import os
 from ipaddress import ip_address
 from urllib.parse import urlparse
 
 from dotenv import load_dotenv
+
+logger = logging.getLogger("config")
 
 _ENV_LOADED = False
 
@@ -224,3 +227,56 @@ def validate_return_to(return_to: str | None) -> str | None:
     origin = f"{parsed.scheme}://{parsed.netloc}"
     own = _own_origin()
     return return_to if (own and origin == own) or origin in allowed_origins() else None
+
+
+# --- Credential screening (ADR 0057) ----------------------------------------------------------
+#: An operator disables a screen by setting its variable to one of these; unset leaves it on.
+#: Off-switches rather than opt-ins: a deployment that never heard of these variables is the one
+#: that most needs them.
+_OFF = frozenset({"0", "false", "no", "off"})
+_ON = frozenset({"1", "true", "yes", "on"})
+
+#: Variables already warned about, so a misconfiguration is reported once rather than per call.
+_WARNED: set[str] = set()
+
+
+def _enabled(name: str) -> bool:
+    """A credential screen's on/off switch (ADR 0057), defaulting to on.
+
+    An unrecognised value keeps the screen **on** — the fail-safe direction — but says so at
+    WARNING rather than swallowing it. Silence here would be its own small version of the failure
+    this feature exists to prevent: an operator who typed ``=disabled`` and meant it would get a
+    screen that is quietly still running, with nothing anywhere to tell them. It is also the rule
+    the neighbouring settings already follow (``rb2.core.config``'s ``_int_env``, "so an
+    operator's typo doesn't silently configure something else entirely").
+    """
+    load_env()
+    raw = os.getenv(name, "").strip().lower()
+    if not raw or raw in _ON:
+        return True
+    if raw in _OFF:
+        return False
+    if name not in _WARNED:
+        # Once per variable per process. `_enabled` is read on *every tool call*, so warning each
+        # time would emit thousands of identical lines a turn — burying the fail-open ERROR that
+        # this feature depends on someone actually noticing.
+        _WARNED.add(name)
+        logger.warning(
+            "ignoring unrecognised %s=%r (expected one of %s) — the screen stays on",
+            name,
+            raw,
+            ", ".join(sorted(_ON | _OFF)),
+        )
+    return True
+
+
+def tool_result_screen_enabled() -> bool:
+    """Whether a tool result is screened for credentials before it reaches the model
+    (``RAGBITS_TOOL_RESULT_SCREEN=off`` to disable). See :mod:`rb2.core.redaction`."""
+    return _enabled("RAGBITS_TOOL_RESULT_SCREEN")
+
+
+def event_log_redaction_enabled() -> bool:
+    """Whether credentials are redacted out of the persisted AG-UI event log
+    (``RAGBITS_EVENT_LOG_REDACTION=off`` to disable). Never touches agent memory — ADR 0057."""
+    return _enabled("RAGBITS_EVENT_LOG_REDACTION")

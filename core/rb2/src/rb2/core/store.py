@@ -28,6 +28,8 @@ from typing import TYPE_CHECKING
 
 from rb2.db import Context, Database, ReadView, WriteView
 
+from rb2.config import event_log_redaction_enabled
+from rb2.core.redaction import redact_value
 from rb2.history.blobs import extract_blob_refs, record_blob_refs
 from rb2.history.local_first import reader_for, supplemented_get, supplemented_prefix
 from rb2.history.pricing import ModelPrice, call_row_cost_usd, price_call, price_calls
@@ -73,6 +75,69 @@ def owned_by(row_user_id: str | None, caller_user_id: str, *, allow_null_owner: 
 logger = logging.getLogger("serve.store")
 
 
+def redacted_events(events: list[dict], conversation_id: str) -> list[dict]:
+    """One turn's wire events with every credential in them replaced by a labelled placeholder.
+
+    The second of ADR 0057's two interventions, and the one that covers what the first cannot: a
+    tool result is screened before the model ever sees it (``rb2.core.tools.screened``), but a
+    secret a user pasted straight into the composer was never tool-mediated and reaches the log
+    unscreened. This is where that is taken out.
+
+    It must run **outside** the write transaction — a pure transform over dicts has no business
+    holding redb's process-wide exclusive writer while it works, and a big pasted payload would
+    serialise every other conversation's commit behind the scan. The turn path
+    (``runtime._persist_turn``) therefore calls this *before* opening ``store.turn(...)`` and
+    passes ``pre_redacted=True`` to ``append_events``; the ``append_events`` default covers any
+    caller that skipped this step, at the cost of scanning inside its own transaction.
+
+    **Event by event, deliberately.** Redacting the turn's list in one walk made the detector's node
+    bound a bound on the whole *turn*: a long streamed answer is one delta event per token chunk, so
+    a few thousand of them exceeded it and every event in that turn — including the one holding the
+    secret — was persisted unredacted. Per event, the bound guards what it was written to guard (a
+    single pathological shape) and a failure degrades that one event, which is the convention this
+    codebase already keeps for a degraded path: fail the one thing, never the whole endpoint, and
+    always say so. The known price: a credential split *across* delta events — the model streaming
+    a secret back in its own words, one fragment per token chunk — matches no rule in any single
+    event and persists unredacted (recorded in ADR 0057's consequences). The tool-result screen is
+    what keeps a secret out of the model's mouth in the first place; this pass catches content that
+    arrives in one event, not content the model retells.
+
+    Fail-open and loud: an event the detector cannot handle is persisted as it came, never dropped.
+    A screening bug that silently ate a user's turn would be a strictly worse outcome than the leak
+    it was meant to prevent. The first failure carries the traceback; the rest are counted, so one
+    bad turn cannot bury the log line an operator needs to see.
+
+    Not to be confused with erasure (ADR 0041): erasure deletes a scope on request, this rewrites
+    one field's content on the way in, and neither substitutes for the other.
+    """
+    if not events or not event_log_redaction_enabled():
+        return events
+
+    redacted: list[dict] = []
+    found: set[str] = set()
+    failures = 0
+    for event in events:
+        try:
+            scrubbed, hits = redact_value(event)
+        except Exception:
+            if failures == 0:
+                logger.exception(
+                    "Event-log redaction failed for conversation %s — persisting that event unredacted",
+                    conversation_id,
+                )
+            failures += 1
+            redacted.append(event)
+            continue
+        found.update(hits)
+        redacted.append(scrubbed)
+
+    if failures > 1:
+        logger.error("%d further events in conversation %s were persisted unredacted", failures - 1, conversation_id)
+    if found:
+        logger.warning("Redacted %s out of conversation %s's event log", ", ".join(sorted(found)), conversation_id)
+    return redacted
+
+
 class AguiStore(HistoryStore):
     """AG-UI event log + memory pointers, sharing HistoryStore's conversations/turns/llm_calls."""
 
@@ -89,13 +154,27 @@ class AguiStore(HistoryStore):
         turn_index: int,
         run_id: str | None,
         events: list[dict],
+        *,
+        pre_redacted: bool = False,
     ) -> int:
         """Append one turn's AG-UI events (wire-format dicts) in stream order.
 
         Call under ``store.turn(...)`` — the last-key+1 seq allocation relies on the write
         transaction. Also records a ``mention`` blob-ref entry for every ref that appears in the
         payloads, so erase-time GC never has to scan transcripts (mentions grant nothing).
+
+        Every event is **redacted of credentials on the way in** (ADR 0057). This is the one write
+        point for the log — and the outbox envelope is built from the rows this transaction writes,
+        so redacting here is also what the aggregate receives, with no second transform to keep in
+        step. The turn path already ran ``redacted_events`` before opening its transaction (the
+        scan must not hold the exclusive writer) and says so with ``pre_redacted=True``; the
+        default re-scans so a direct caller cannot append an unredacted event by omission. It is deliberately the *only* history this touches: the memory journal written in the
+        same transaction is what replays into the model, and rewriting that would move the prompt
+        prefix and invalidate the provider cache for every turn after it. The log is read by people;
+        memory is read by the model. Only the first can afford to change.
         """
+        if not pre_redacted:
+            events = redacted_events(events, conversation_id)
         with self._write(tenant_id, conversation_id) as txn:
             last = txn.last(AGUI_EVENTS, tenant_id, conversation_id)
             seq = (last[0][2] + 1) if last is not None else 0

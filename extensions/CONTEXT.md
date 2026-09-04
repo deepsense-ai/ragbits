@@ -42,6 +42,12 @@ One SDK-neutral tool a capability offers — a qualified name, a description, JS
 parameters and a bound handler — rendered into each SDK's native tool by its adapter.
 _Avoid_: function, tool (bare, for the spec), skill
 
+**Tool-result screen**:
+The pass over a tool's return value, taken in core when the handler is bound, that replaces a
+credential with a labelled placeholder before the result reaches the model (ADR 0057). Both
+handler forms are screened, so it is not an adapter's decision.
+_Avoid_: filter, guard (that is the error boundary), redaction (that is the event log's)
+
 **Context block**:
 One structured piece of per-turn context a capability offers — a kind, a payload, a placement and
 its own rendering to text.

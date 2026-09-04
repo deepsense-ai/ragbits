@@ -2119,9 +2119,12 @@ async def test_the_guard_preserves_what_the_sdks_infer_schemas_from(db_conn, con
     # also why a tool class using PEP 563 resolves its hints against ITS module's globals, not
     # core's. Sever the link and both edges fall back to the wrapper's own `(*args, **kwargs)`.
     assert inspect.signature(spec.handler) == inspect.signature(raw)
+    # Unwrapped all the way down, because `bind` stacks two wrappers now: the credential screen
+    # (ADR 0057) inside the guard. What matters is that the chain stays unbroken to the original
+    # method — a single severed `__wrapped__` anywhere in it costs both edges their schema.
     # Compared through `__func__`: `raw` is bound to a different instance than the spec's handler
     # is, so neither `is` nor `==` holds on the bound methods themselves.
-    assert spec.handler.__wrapped__.__func__ is _FakeCalendarTools.do_thing
+    assert inspect.unwrap(spec.handler).__func__ is _FakeCalendarTools.do_thing
     # every PARAMETER hint survives — that is what the two edges build their schema from
     params = {name: hint for name, hint in get_type_hints(raw).items() if name != "return"}
     assert {name: hint for name, hint in get_type_hints(spec.handler).items() if name != "return"} == params

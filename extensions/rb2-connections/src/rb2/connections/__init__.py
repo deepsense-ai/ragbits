@@ -1,4 +1,4 @@
-"""Optional per-user (or per-tenant) *connections* for the ragbits serving layer — a serve extension.
+r"""Optional per-user (or per-tenant) *connections* for the ragbits serving layer — a serve extension.
 
 A connection is a capability an app declares, gating a class of tools behind whatever credential
 the connection's resolver produces. Since the pivot the whole framework lives in

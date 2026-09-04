@@ -79,7 +79,7 @@ from .hooks import TurnHooks
 from .principal import Principal
 from .registration import user_context_from
 from .session_store import RedbSessionStore, delete_sessions
-from .store import AguiStore, ConversationShareStore, Permission, owned_by, parse_permission
+from .store import AguiStore, ConversationShareStore, Permission, owned_by, parse_permission, redacted_events
 
 logger = logging.getLogger("serve")
 
@@ -1180,6 +1180,9 @@ def _persist_turn(
     # Read once: both the commit path and the dropped-turn cleanup below branch on it, and it must
     # be the same answer in both (the adapter is long done by now, so it cannot change under us).
     turn_outcome = memory_outcome_of(ctx)
+    # Redact before the transaction, not inside it: store.turn() takes redb's process-wide
+    # exclusive writer, and the credential scan over a large turn must not hold it (ADR 0057).
+    wire_events = redacted_events(wire_events, ctx.conversation_id)
     try:
         with store.turn(ctx.tenant_id, ctx.conversation_id, owner_user_id=owner_user_id) as txn:
             if ctx.owner_user_id is not None and ctx.principal is not None:
@@ -1197,7 +1200,9 @@ def _persist_turn(
                         "— refusing to persist into it"
                     )
             turn_index = store.next_turn_index(ctx.tenant_id, ctx.conversation_id)
-            store.append_events(ctx.tenant_id, ctx.conversation_id, turn_index, run_id, wire_events)
+            store.append_events(
+                ctx.tenant_id, ctx.conversation_id, turn_index, run_id, wire_events, pre_redacted=True
+            )
             store.append_usage(
                 ctx.tenant_id,
                 ctx.conversation_id,

@@ -21,12 +21,15 @@ Names are **qualified** here, not at the edges: a producer describes its class u
 so two producers exposing ``list_events`` cannot collide into one tool for the model. An adapter
 that flattens every spec into one namespace — all four do — therefore cannot forget to namespace.
 
-No SDK, no framework, no extension import lives here (stdlib only), which is the point: this is the
-code every producer and every adapter share.
+No SDK, no framework and no extension import lives here — stdlib, plus core's own
+:mod:`rb2.core.redaction` and the deepest settings layer (:mod:`rb2.config`) that decides
+whether its screen is on. That is the point: this is the code every producer and every adapter
+share.
 """
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import inspect
 import logging
@@ -34,6 +37,10 @@ import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, get_args, get_origin, get_type_hints
+
+from rb2.config import tool_result_screen_enabled
+
+from .redaction import exceeds_inline_limit, redact_value
 
 logger = logging.getLogger(__name__)
 
@@ -93,7 +100,8 @@ class ToolSpec(ToolDescriptor):
     its SDK's own shape and would otherwise never see one — Claude's ``is_error`` content block is
     the only such case today. Taking it means taking on the try/except and the sanitization that come
     with it: only the exception **type** may reach the model (see :func:`guarded` for why), and
-    nothing may propagate into the turn.
+    nothing may propagate into the turn. It is raw with respect to *errors* only — it is still
+    screened for credentials (:func:`screened`), because that is not an edge's decision to make.
 
     It defaults to ``None`` because a producer may build a spec by hand (a single async function,
     no class) and never bind a raw form. :func:`bind` — the one place core builds one from a
@@ -107,7 +115,7 @@ class ToolSpec(ToolDescriptor):
 
 
 def describe_tools(cls: type, qualifier: str) -> list[ToolDescriptor]:
-    """Describe a tool class's tools — name, description, JSON Schema — without an instance.
+    r"""Describe a tool class's tools — name, description, JSON Schema — without an instance.
 
     Public async methods become tools (``_``-prefixed skipped), each named ``{qualifier}__{method}``.
     An instance (a credential, a client) is only needed to *bind* a handler, not to describe one,
@@ -304,14 +312,78 @@ def guarded(handler: Callable[..., Awaitable[Any]], *, tool_name: str) -> Callab
     return run
 
 
+def screened(handler: Callable[..., Awaitable[Any]], *, tool_name: str) -> Callable[..., Awaitable[Any]]:
+    """One tool's bound method, wrapped so a credential in its result never reaches the model (ADR 0057).
+
+    The motivating case: a user asks for one line out of a file and the tool hands back the whole
+    file, secrets included. The model did not need them, cannot unsee them, and everything
+    downstream — its own reasoning, the event log, the memory that replays next turn — now carries
+    them. Taking the value out *here*, before the result is a result, is the only intervention that
+    costs nothing: nothing persisted is ever rewritten, so no prompt prefix changes and no provider
+    cache is invalidated. Redacting storage afterwards is the strictly weaker fallback, and it is
+    the event log's job (:meth:`rb2.core.store.AguiStore.append_events`), not this one's.
+
+    It sits beside :func:`guarded`, in :func:`bind`, for the same reason that one does: a boundary
+    every edge must remember is a boundary that gets forgotten. Four SDKs render these specs and
+    two of them already proved the point with error handling — so the screen wraps the bound method
+    *before* either handler form is built, and no adapter, present or future, can route around it.
+
+    Fail-open, loudly. A screening bug is not a reason to fail a user's turn: the exception is
+    logged with a traceback and the **unscreened** value is returned, which is the same trade the
+    connections store makes when one connection fails to decode. The alternative — refusing the
+    result — turns a detector bug into an outage, and this codebase already decided that question.
+
+    The log line names the tool and the *kinds* of credential found, never the value: a warning
+    that quotes the secret it just withheld has withheld nothing.
+
+    A large result is scanned on a worker thread. Scanning is synchronous CPU work costing about a
+    quarter-second per megabyte, and a tool that reads a file the caller does not control — the
+    exact payload this screen exists for — can hand back tens of megabytes without anything
+    pathological happening. Inline, that is a dead event loop for every other conversation on the
+    server. The threshold keeps the ordinary sub-kilobyte result on the fast path, where a thread
+    hop would cost more than the scan.
+
+    The thread only pays off because the detector chunks a long string (``redaction._CHUNK``):
+    ``re`` holds the GIL for the whole of one ``sub`` call, so offloading an unchunked scan just
+    moves the stall to a thread that still owns the interpreter. The two together are what bound
+    it.
+    """
+
+    @functools.wraps(handler)
+    async def run(*args: Any, **kwargs: Any) -> Any:
+        result = await handler(*args, **kwargs)
+        if not tool_result_screen_enabled():
+            return result
+        try:
+            screened_result, found = (
+                await asyncio.to_thread(redact_value, result) if exceeds_inline_limit(result) else redact_value(result)
+            )
+        except Exception:
+            logger.exception(
+                "Credential screening failed for tool %s — passing its result through unscreened", tool_name
+            )
+            return result
+        if found:
+            logger.warning("Withheld %s from tool %s's result before the model saw it", ", ".join(found), tool_name)
+        return screened_result
+
+    return run
+
+
 def bind(tool: ToolDescriptor, instance: Any) -> ToolSpec:
     """One described tool bound to an instance (a credential closed over), in both forms an edge may ask for.
 
     The same bound method twice over: once wrapped so a failure is a tool result, once bare for an
     edge that renders failures itself. Bound once and shared, so the two can never diverge into
     calling different methods.
+
+    Both forms are built from the **screened** method (:func:`screened`), not from the raw one:
+    ``raw_handler`` is raw with respect to *error handling*, which is the one thing Claude's edge
+    renders itself, and never with respect to what a result may contain. An edge that took the bare
+    method would leak past the screen for its SDK alone — exactly the per-adapter divergence this
+    function exists to prevent.
     """
-    bound = getattr(instance, tool.method_name)
+    bound = screened(getattr(instance, tool.method_name), tool_name=tool.name)
     return ToolSpec(
         name=tool.name,
         method_name=tool.method_name,

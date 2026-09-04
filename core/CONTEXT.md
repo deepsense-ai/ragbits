@@ -75,6 +75,13 @@ The ordered record of a conversation's entries — what the user saw — and the
 state is folded from.
 _Avoid_: transcript, history (bare), message list
 
+**Redaction**:
+Replacing a credential in an event with a labelled placeholder as the event log is written, so
+the stored and replicated record never holds it. Applies to the event log alone — agent memory is
+what replays into the model, and is never rewritten (ADR 0057). Not erasure, which deletes a
+scope on request.
+_Avoid_: scrubbing, masking, sanitisation, anonymisation, erasure (a different decision)
+
 **Fold**:
 The pure, deterministic reduction of an event log into conversation state, the same during
 live streaming and replay. Nothing outside the fold invents state.
