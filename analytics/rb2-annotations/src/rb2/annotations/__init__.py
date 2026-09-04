@@ -33,9 +33,10 @@ being classified is handed in by the host (:class:`TurnText`) — this package n
 Per dimension the stored shape is: an annotator-chosen **payload** describing the latest turn's
 labels — by default ``main`` (the primary/most-dominant label) plus ``additional`` (any other
 labels that turn) — with the framework's stamps on top: ``seen`` (every label the conversation ever
-received), ``version`` (the annotator's taxonomy revision) and ``turn_index`` (the turn that
-produced them). The payload shape is the annotator's call (see ``Annotator.render``): a
-single-label dimension stores just ``main``, a ranked one stores ``main``/``additional``. Semantics
+received), ``version`` (the annotator's taxonomy revision — a prompt rewrite is a taxonomy change,
+see ``Annotator.version``) and ``turn_index`` (the turn that produced them). The payload shape is
+the annotator's call (see ``Annotator.render``): a single-label dimension stores just ``main``, a
+ranked one stores ``main``/``additional``. Semantics
 are **sticky**: the payload tracks the latest classification while ``seen`` only ever grows —
 policies must read ``seen`` (a conversation that touched a sensitive topic once stays flagged even
 if later turns move on). :func:`merge_annotations` is the single definition of these semantics —
@@ -135,7 +136,12 @@ class Annotator:
     async-stack host; a client disconnect then cancels it and aborts the call mid-flight). The
     intended production default is a small-LLM classifier over the closed list; a rule-based callable
     works the same and keeps tests key-free. ``version`` names the taxonomy revision so stored labels
-    stay interpretable after the label set evolves.
+    stay interpretable after the taxonomy evolves — and bump it whenever the dimension's *meaning*
+    changes, which includes rewriting a classifier's prompt with the label set untouched: rows
+    produced before and after such a rewrite mean different things. The stamp names the taxonomy of
+    the latest write — :func:`merge_annotations` restamps the record on every turn while ``seen``
+    only grows, so ``seen``-only labels may predate the stamped version. A record untouched since a
+    bump keeps its old stamp and old meaning, never backfilled.
 
     ``render`` turns this turn's in-set labels into the stored per-turn payload — the annotator's
     own decision, since "which label is primary" and "is there an ``additional`` at all" are
