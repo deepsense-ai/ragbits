@@ -110,6 +110,13 @@ IN_COMMIT_BUDGET_S = 0.25
 
 MAX_TITLE_LENGTH = 80  # matches the auto-title cap in _persist_turn's title_hint[:80]
 
+#: What a writer is told when the turn ran but could not be recorded (ADR 0056). A fixed literal:
+#: the exceptions behind it quote the conversation id, and a persist-path failure must never reach
+#: the client as ``str(exc)``. Deliberately silent about *why* — an erase and a revoked grant are
+#: the owner's business, not the grantee's — which is why the log keeps `cause=` and the wire
+#: does not.
+TURN_NOT_SAVED_MESSAGE = "This turn wasn't saved — the conversation changed while the agent was replying."
+
 
 def cancel_inflight_runs() -> int:
     """Tear down every turn in flight — each producer records its interrupted turn as ``cancelled``
@@ -760,8 +767,10 @@ class AgentRuntime:
             # runs the whole write transaction in a thread and can't be interrupted; letting the
             # cancellation unwind here would drop the await while the transaction still runs.
             # Shield the worker and await it to completion even under cancellation.
-            # It returns the committed turn_index (None when the turn was dropped) for annotation.
+            # It returns the committed turn_index for annotation, or raises when the turn was
+            # dropped (the conversation was erased, or a write grant revoked, mid-run).
             turn_index: int | None = None
+            dropped = False  # the persist refused to record this turn — the writer has to be told
             persist = asyncio.ensure_future(
                 asyncio.to_thread(
                     _persist_turn,
@@ -779,14 +788,35 @@ class AgentRuntime:
             )
             try:
                 turn_index = await asyncio.shield(persist)
+            except (ConversationErasedError, ConversationOwnershipError):
+                # Caught by type, not by the outer `except Exception` below: that one reports
+                # `internal_error`, which would tell the writer the server broke when in fact it
+                # refused on purpose. The compensating cleanup has already committed inside
+                # _persist_turn; nothing is left to undo here.
+                dropped = True
             except asyncio.CancelledError:
                 # Cancelled mid-persist. Our one-shot cancel was consumed by the shield; the
                 # worker keeps running (shielded), so await it out before giving up.
                 consumer_gone = True
                 try:
                     turn_index = await persist
+                except (ConversationErasedError, ConversationOwnershipError):
+                    # Dropped *and* abandoned. Caught only to keep a deliberate refusal out of the
+                    # `logger.exception` below, which would report it as a persistence failure;
+                    # _persist_turn has already logged it at INFO with its cause. Deliberately does
+                    # not set `dropped`: `consumer_gone` is True on this path, so there is nobody to
+                    # tell, and setting it would imply an emit that can never happen from here.
+                    pass
                 except Exception:
                     logger.exception("turn persistence failed after cancellation (conversation=%s)", conversation_id)
+
+            if dropped and not consumer_gone:
+                # After the adapter's RUN_FINISHED, on purpose: RUN_FINISHED means the reply
+                # completed, not that the turn persisted, and this terminal error supersedes that
+                # terminal status (ADR 0056). Without it the browser shows a normal successful turn
+                # that vanishes on the next reload — which reads as data loss whether or not the
+                # refusal was correct.
+                await queue.put(RunErrorEvent(message=TURN_NOT_SAVED_MESSAGE, code="turn_not_saved"))
 
             # Post-commit hooks + epilogue, for a committed turn (turn_index is not None) that
             # wasn't cancelled or errored — a stop must not kick off fresh post-turn work
@@ -1119,20 +1149,22 @@ def _persist_turn(
     status: str,
     memory_cipher: PayloadCipher | None = None,
     turn_hooks: Sequence[tuple[str, TurnHooks]] = (),
-) -> int | None:
+) -> int:
     """ONE write transaction per turn (events + usage + llm_calls + blob links + memory + session
     id + the conversation's status + extension in-commit hooks), like the runners.
 
     Returns the committed ``turn_index`` so the caller can run the post-commit hooks and epilogue
-    against it, or ``None`` when the turn was dropped.
+    against it. A dropped turn **raises** rather than returning a sentinel (ADR 0056): the writer
+    has to be told their turn was not saved, and the caller cannot act on that through a value.
 
     A conversation erased while this run was streaming (the delete landed between load and
     persist), or created and owned by *another user* since the turn-start ownership check,
     raises from ``store.turn()`` — the gravestone must not be resurrected, and the turn must not
     append into someone else's conversation. Either way the turn's persistence is dropped (for an
     erase, losing the in-flight turn is the intended outcome), including any Claude session rows
-    the SDK mirrored mid-run in its own small transactions; ``None`` is returned so no annotation
-    is scheduled. Journal-mode memory writes need no such cleanup: they happen inside this
+    the SDK mirrored mid-run in its own small transactions; the compensating cleanup runs and then
+    the error is re-raised, so no annotation is scheduled and the caller can name the outcome on
+    the wire. Journal-mode memory writes need no such cleanup: they happen inside this
     transaction, so the abort drops them with everything else."""
     store = AguiStore(db, sdk=sdk)
     # The owner this turn was authorized against — the conversation's existing owner when continuing
@@ -1218,7 +1250,15 @@ def _persist_turn(
                         IN_COMMIT_BUDGET_S,
                     )
     except (ConversationErasedError, ConversationOwnershipError) as exc:
-        logger.info("dropping the turn's persistence (conversation=%s): %s", ctx.conversation_id, exc)
+        # `cause` is the only place the erase/revoke distinction survives: the wire code is
+        # deliberately neutral (ADR 0056 — the grantee reads it, and the owner's choice of action is
+        # not theirs to see), so without this an erase spike and a revoke spike would be one number.
+        logger.info(
+            "dropping the turn's persistence (conversation=%s, cause=%s): %s",
+            ctx.conversation_id,
+            type(exc).__name__,
+            exc,
+        )
         # Compensating cleanup in a second short write transaction: session rows and blobs were
         # committed mid-run in their own transactions, *before* the (now aborted) persist that
         # would have justified them.
@@ -1236,7 +1276,11 @@ def _persist_turn(
             for ref in ctx.blob_refs:
                 if not cleanup.prefix(BLOB_REFS, ctx.tenant_id, ref, limit=1):
                     cleanup.delete(BLOBS, (ctx.tenant_id, ref))
-        return None
+        # Re-raised, not swallowed into a `None`: the writer has to be told the turn was not saved
+        # (ADR 0056), and the caller cannot tell "dropped" from "committed" through a sentinel that
+        # a successful turn could never return anyway. Raised *after* the cleanup commits, so the
+        # compensating write is not skipped by the unwind.
+        raise
     return turn_index
 
 

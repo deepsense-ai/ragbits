@@ -16,11 +16,13 @@ Runs against the shared embedded database (``db_conn`` fixture). Three layers of
 
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import timedelta
 
 import pytest
 from ag_ui.core import (
+    RunAgentInput,
     RunFinishedEvent,
     RunStartedEvent,
     TextMessageContentEvent,
@@ -28,10 +30,11 @@ from ag_ui.core import (
     TextMessageStartEvent,
 )
 from fastapi.testclient import TestClient
-from rb2.core.adapter import AppCut, MemoryStamp
+from rb2.core.adapter import AppCut, MemoryStamp, TurnContext
 from rb2.core.store import AguiStore, ConversationShareStore, Permission
 from rb2.history import aggregate
 from rb2.history.blobs import RedbBlobStore, record_blob_refs
+from rb2.history.retention import erase_conversation
 from rb2.history.tables import (
     AGUI_EVENTS,
     CONVERSATION_SHARES,
@@ -1154,13 +1157,297 @@ def test_a_grant_revoked_during_the_run_stops_the_turn_landing(share_client, db_
     )
     ConversationShareStore(db_conn).delete_share(tenant, "c1", "bob", "alice")
 
-    dropped = _persist_turn(
-        db_conn, "stub", "r1", ctx, [{"type": "TEXT_MESSAGE_CONTENT"}], {"input_tokens": 1}, "hi", "active", None
-    )
-    assert dropped is None  # None => no annotation is scheduled either
+    from rb2.history.stores.base import ConversationOwnershipError
+
+    # A drop is an exception now, not a sentinel: the caller has to distinguish "dropped" from
+    # "committed" to tell the writer, and `None` could not carry that.
+    with pytest.raises(ConversationOwnershipError):
+        _persist_turn(
+            db_conn, "stub", "r1", ctx, [{"type": "TEXT_MESSAGE_CONTENT"}], {"input_tokens": 1}, "hi", "active", None
+        )
     assert _events_count(db_conn, tenant) == before
     with db_conn.read() as view:  # and nothing was billed to him either
         assert not any(row.get("actor_user_id") == "bob" for _, row in view.prefix(TURNS, tenant, "c1"))
+
+
+# --- #240: telling the writer when a turn was refused or dropped ---------------------------------
+
+
+class _RevokesMidStreamAdapter:
+    """Streams a complete, successful reply and revokes the writer's grant on the way through.
+
+    The point is to reach ``_persist_turn``'s re-check the way production does — after ``RUN_FINISHED``
+    is already on the wire — rather than by reconstructing the end-of-run state by hand. The revoke
+    lands mid-stream, exactly like an owner clicking "remove access" while the agent is replying.
+    """
+
+    sdk = "stub"
+
+    def __init__(self, db, tenant: str, conversation_id: str = "c1", grantee: str = "bob", owner: str = "alice"):
+        self._db, self._tenant = db, tenant
+        self._conversation_id, self._grantee, self._owner = conversation_id, grantee, owner
+
+    def stream(self, ctx):
+        return self._gen(ctx)
+
+    async def _gen(self, ctx):
+        yield RunStartedEvent(thread_id=ctx.run_input.thread_id, run_id=ctx.run_input.run_id)
+        yield TextMessageStartEvent(message_id="m1", role="assistant")
+        yield TextMessageContentEvent(message_id="m1", delta="a reply nobody will keep")
+        yield TextMessageEndEvent(message_id="m1")
+        # Only the grantee's own turn revokes; the owner's seeding turn must stream untouched.
+        if ctx.principal is not None and ctx.principal.user_id == self._grantee:
+            ConversationShareStore(self._db).delete_share(
+                self._tenant, self._conversation_id, self._grantee, self._owner
+            )
+        ctx.memory_outcome = AppCut(full=b"[]", stamp=_STUB_STAMP)
+        ctx.usage = {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}
+        ctx.provider, ctx.model = "stub", "stub-1"
+        yield RunFinishedEvent(thread_id=ctx.run_input.thread_id, run_id=ctx.run_input.run_id)
+
+
+class _ErasesMidStreamAdapter:
+    """Streams a complete reply and erases the conversation on the way through.
+
+    The erase half of the drop (ADR 0041's gravestone) reaches ``_persist_turn`` through the same
+    ``except`` as the revoke half, but only via ``store.turn()`` rather than the in-transaction
+    re-check — a different raise site, on the wire for the first time here. Erases only the turn
+    that asks for it by text, so the seeding turn can create the conversation first.
+    """
+
+    sdk = "stub"
+    ERASE_ME = "erase me"
+
+    def __init__(self, db, tenant: str, conversation_id: str = "c1"):
+        self._db, self._tenant, self._conversation_id = db, tenant, conversation_id
+
+    def stream(self, ctx):
+        return self._gen(ctx)
+
+    async def _gen(self, ctx):
+        yield RunStartedEvent(thread_id=ctx.run_input.thread_id, run_id=ctx.run_input.run_id)
+        yield TextMessageStartEvent(message_id="m1", role="assistant")
+        yield TextMessageContentEvent(message_id="m1", delta="a reply nobody will keep")
+        yield TextMessageEndEvent(message_id="m1")
+        messages = ctx.run_input.messages
+        if messages and getattr(messages[-1], "content", None) == self.ERASE_ME:
+            # The real thing, not a hand-set status: the gravestone the persist must refuse to
+            # resurrect is written by this function and nowhere else.
+            erase_conversation(self._db, self._tenant, self._conversation_id)
+        ctx.memory_outcome = AppCut(full=b"[]", stamp=_STUB_STAMP)
+        ctx.usage = {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}
+        ctx.provider, ctx.model = "stub", "stub-1"
+        yield RunFinishedEvent(thread_id=ctx.run_input.thread_id, run_id=ctx.run_input.run_id)
+
+
+class _RevokesThenStallsAdapter:
+    """Revokes the grantee's grant and then blocks forever, so the *test* decides when the consumer
+    leaves rather than racing the adapter's own end of stream.
+
+    The revoke lands **before** ``RUN_STARTED`` deliberately: the producer resumes the generator as
+    soon as the queue accepts an event, so revoking afterwards would leave the consumer's first read
+    racing the revoke. Anyone but the grantee gets an ordinary complete turn — the seeding turn has
+    to create the conversation.
+    """
+
+    sdk = "stub"
+
+    def __init__(self, db, tenant: str, conversation_id: str = "c1", grantee: str = "bob", owner: str = "alice"):
+        self._db, self._tenant = db, tenant
+        self._conversation_id, self._grantee, self._owner = conversation_id, grantee, owner
+
+    def stream(self, ctx):
+        return self._gen(ctx)
+
+    async def _gen(self, ctx):
+        stalling = ctx.principal is not None and ctx.principal.user_id == self._grantee
+        if stalling:
+            ConversationShareStore(self._db).delete_share(
+                self._tenant, self._conversation_id, self._grantee, self._owner
+            )
+        yield RunStartedEvent(thread_id=ctx.run_input.thread_id, run_id=ctx.run_input.run_id)
+        if stalling:
+            await asyncio.Event().wait()  # never set: the only way out is the consumer's cancel
+        yield TextMessageStartEvent(message_id="m1", role="assistant")
+        yield TextMessageContentEvent(message_id="m1", delta="hi")
+        yield TextMessageEndEvent(message_id="m1")
+        ctx.memory_outcome = AppCut(full=b"[]", stamp=_STUB_STAMP)
+        ctx.usage = {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}
+        ctx.provider, ctx.model = "stub", "stub-1"
+        yield RunFinishedEvent(thread_id=ctx.run_input.thread_id, run_id=ctx.run_input.run_id)
+
+
+@pytest.fixture
+def erasing_client(db_conn, tenant, monkeypatch):
+    """``share_client``, but the stub adapter erases the conversation mid-stream on request."""
+    monkeypatch.setenv("EMBED_SIGNING_SECRET", _EMBED_SECRET)
+    monkeypatch.delenv("RAGBITS_AUTH_DISABLED", raising=False)
+    app = build_fastapi_app(adapters={"stub": _ErasesMidStreamAdapter(db_conn, tenant)}, db=db_conn)
+    with TestClient(app) as client:
+        yield client
+
+
+@pytest.fixture
+def stalling_client(db_conn, tenant, monkeypatch):
+    """``share_client``, but the grantee's turn revokes its own grant and then hangs."""
+    monkeypatch.setenv("EMBED_SIGNING_SECRET", _EMBED_SECRET)
+    monkeypatch.delenv("RAGBITS_AUTH_DISABLED", raising=False)
+    app = build_fastapi_app(adapters={"stub": _RevokesThenStallsAdapter(db_conn, tenant)}, db=db_conn)
+    with TestClient(app) as client:
+        yield client
+
+
+@pytest.fixture
+def revoking_client(db_conn, tenant, monkeypatch):
+    """``share_client``, but the stub adapter revokes the grantee's write access mid-stream."""
+    monkeypatch.setenv("EMBED_SIGNING_SECRET", _EMBED_SECRET)
+    monkeypatch.delenv("RAGBITS_AUTH_DISABLED", raising=False)
+    app = build_fastapi_app(adapters={"stub": _RevokesMidStreamAdapter(db_conn, tenant)}, db=db_conn)
+    with TestClient(app) as client:
+        yield client
+
+
+def test_a_revoked_grant_ends_the_stream_with_turn_not_saved(revoking_client, db_conn, tenant):
+    """The drop is silent today: the adapter has already emitted RUN_FINISHED, so the browser sees a
+    normal successful turn while the server stored nothing. It must end with a RUN_ERROR naming the
+    turn as unsaved, *after* the RUN_FINISHED — RUN_FINISHED means the reply completed, not that the
+    turn persisted."""
+    revoking_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
+    _grant(db_conn, tenant, permission=Permission.WRITE)
+    before = _events_count(db_conn, tenant)
+
+    response = revoking_client.post("/agui", json=_run("c1", "my reply"), headers=_bearer("bob", tenant))
+
+    types = _sse_types(response.text)
+    assert types[-1] == "RUN_ERROR"
+    assert types.index("RUN_FINISHED") < len(types) - 1  # the error supersedes the terminal status
+    assert _sse_events(response.text)[-1]["code"] == "turn_not_saved"
+    assert _events_count(db_conn, tenant) == before  # and nothing landed in the owner's log
+
+
+def test_the_drop_notice_never_quotes_the_exception(revoking_client, db_conn, tenant):
+    """Persist-path failures quote conversation ids and storage refs; the client gets a fixed
+    literal (the rule at ``runtime.py:141-144``), never ``str(exc)``."""
+    revoking_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
+    _grant(db_conn, tenant, permission=Permission.WRITE)
+
+    response = revoking_client.post("/agui", json=_run("c1", "my reply"), headers=_bearer("bob", tenant))
+
+    dropped = [e for e in _sse_events(response.text) if e.get("code") == "turn_not_saved"]
+    assert dropped, "the drop must be on the wire before its wording can be checked"
+    message = dropped[-1]["message"]
+    assert "c1" not in message
+    assert "ConversationOwnershipError" not in message
+    assert "refusing to persist" not in message
+
+
+def test_only_the_dropped_turn_is_told_it_was_not_saved(revoking_client, db_conn, tenant):
+    """Both halves in one run against one fixture, because the negative alone pins nothing: before
+    this change no turn could carry ``turn_not_saved`` at all, so "a committed turn does not" passed
+    against the unfixed code and against any stub that emits nothing.
+
+    The adapter revokes only for the grantee, so the owner's turn is the control: same client, same
+    conversation, same adapter, and the only difference is whose grant was withdrawn mid-stream.
+    """
+    committed = revoking_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
+    assert not any(e.get("code") == "turn_not_saved" for e in _sse_events(committed.text))
+    landed = _events_count(db_conn, tenant)
+    assert landed > 0  # the control really did commit, rather than failing some other way
+
+    _grant(db_conn, tenant, permission=Permission.WRITE)
+    dropped = revoking_client.post("/agui", json=_run("c1", "my reply"), headers=_bearer("bob", tenant))
+    assert any(e.get("code") == "turn_not_saved" for e in _sse_events(dropped.text))
+    assert _events_count(db_conn, tenant) == landed  # and the dropped one added nothing
+
+
+async def test_the_busy_refusal_names_its_code_on_the_wire(share_client, tenant):
+    """First coverage of the ``ConversationBusy`` -> wire path. Driven through ``relay_turn`` rather
+    than two racing POSTs: the gate is a plain in-process set claimed synchronously, so holding the
+    claim is the whole precondition, and racing real requests would only add flake."""
+    from rb2.web import relay_turn
+
+    share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
+    runtime = share_client.app.state.runtime
+    principal = Principal(user_id="alice", tenant_key=tenant)
+    payload = RunAgentInput(
+        thread_id="c1", run_id="r1", messages=[], tools=[], context=[], state=None, forwarded_props={"agent": "stub"}
+    )
+
+    assert runtime.active_turns.try_acquire(tenant, "c1") is True  # someone else is mid-reply
+    try:
+        frames = [frame async for frame in relay_turn(runtime, payload, principal)]
+    finally:
+        runtime.active_turns.release(tenant, "c1")
+
+    events = [
+        json.loads(line[len("data: ") :])
+        for frame in frames
+        for line in frame.splitlines()
+        if line.startswith("data: ")
+    ]
+    assert [e["type"] for e in events] == ["RUN_ERROR"]  # a refusal is one frame; no RUN_STARTED
+    assert events[0]["code"] == "conversation_busy"
+
+
+async def test_a_second_turn_on_a_fresh_thread_id_is_refused_too(share_client, tenant):
+    """The gate is keyed on the id, not on the row (``runtime.py:483-496``), so a double-submit
+    carrying the same *brand-new* thread id serialises exactly like an existing conversation."""
+    from rb2.web import relay_turn
+
+    runtime = share_client.app.state.runtime
+    principal = Principal(user_id="alice", tenant_key=tenant)
+    payload = RunAgentInput(
+        thread_id="brand-new",
+        run_id="r1",
+        messages=[],
+        tools=[],
+        context=[],
+        state=None,
+        forwarded_props={"agent": "stub"},
+    )
+
+    assert runtime.active_turns.try_acquire(tenant, "brand-new") is True
+    try:
+        frames = [frame async for frame in relay_turn(runtime, payload, principal)]
+    finally:
+        runtime.active_turns.release(tenant, "brand-new")
+
+    events = [
+        json.loads(line[len("data: ") :])
+        for frame in frames
+        for line in frame.splitlines()
+        if line.startswith("data: ")
+    ]
+    assert [e["code"] for e in events] == ["conversation_busy"]
+
+
+def test_a_revoked_drop_names_a_different_cause_than_an_erased_one(share_client, db_conn, tenant, caplog):
+    """The mirror of the erase-path assertion in ``test_history_erasure.py``: without both, a
+    hardcoded ``cause`` literal would satisfy either one on its own. Two causes, one neutral wire
+    code — that split is the whole reason the neutral code is affordable (ADR 0056)."""
+    from rb2.core.runtime import _persist_turn
+    from rb2.history.stores.base import ConversationOwnershipError
+    from rb2.serve.identity import Principal
+
+    share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
+    _grant(db_conn, tenant, permission=Permission.WRITE)
+    ctx = TurnContext(
+        tenant_id=tenant,
+        conversation_id="c1",
+        run_input=RunAgentInput(
+            thread_id="c1", run_id="r1", messages=[], tools=[], context=[], state=None, forwarded_props={}
+        ),
+        principal=Principal(user_id="bob", tenant_key=tenant),
+        owner_user_id="alice",
+    )
+    ConversationShareStore(db_conn).delete_share(tenant, "c1", "bob", "alice")
+
+    with caplog.at_level("INFO"), pytest.raises(ConversationOwnershipError):
+        _persist_turn(
+            db_conn, "stub", "r1", ctx, [{"type": "TEXT_MESSAGE_CONTENT"}], {"input_tokens": 1}, "hi", "active", None
+        )
+
+    assert "cause=ConversationOwnershipError" in caplog.text
 
 
 def test_a_still_valid_grant_persists_normally(share_client, db_conn, tenant):
@@ -1172,6 +1459,88 @@ def test_a_still_valid_grant_persists_normally(share_client, db_conn, tenant):
     response = share_client.post("/agui", json=_run("c1", "still allowed"), headers=_bearer("bob", tenant))
     assert "RUN_ERROR" not in _sse_types(response.text)
     assert _events_count(db_conn, tenant) > before
+
+
+def test_a_real_post_is_refused_while_the_conversation_is_claimed(share_client, db_conn, tenant):
+    """The route wiring *above* ``relay_turn``. The two tests that drive the generator directly say
+    nothing about how ``/agui`` builds and streams it, so a regression in the route — the payload
+    parse, the principal dependency, the StreamingResponse — would leave them both green. Driven
+    with the gate held rather than by racing two POSTs: the claim is a synchronous in-process set,
+    so holding it *is* the precondition, and a real race would only add flake.
+    """
+    share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
+    runtime = share_client.app.state.runtime
+    before = _events_count(db_conn, tenant)
+
+    assert runtime.active_turns.try_acquire(tenant, "c1") is True  # someone else is mid-reply
+    try:
+        response = share_client.post("/agui", json=_run("c1", "second writer"), headers=_bearer("alice", tenant))
+    finally:
+        runtime.active_turns.release(tenant, "c1")
+
+    assert response.status_code == 200  # a refusal is a normal SSE stream, never an HTTP error
+    assert _sse_types(response.text) == ["RUN_ERROR"]  # one frame; no RUN_STARTED
+    assert _sse_events(response.text)[0]["code"] == "conversation_busy"
+    assert _events_count(db_conn, tenant) == before  # and the refused turn stored nothing
+
+
+def test_an_erase_mid_run_ends_the_stream_with_turn_not_saved(erasing_client, db_conn, tenant):
+    """The erase half of the drop, end to end. Its raise site differs from the revoke's — the
+    gravestone check inside ``store.turn()``, not the in-transaction permission re-check — and only
+    the revoke half had reached the wire in a test. One neutral code covers both (ADR 0056), so this
+    also pins that the erase does *not* leak a second, more specific code.
+    """
+    erasing_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
+    before = _events_count(db_conn, tenant)
+
+    response = erasing_client.post(
+        "/agui", json=_run("c1", _ErasesMidStreamAdapter.ERASE_ME), headers=_bearer("alice", tenant)
+    )
+
+    types = _sse_types(response.text)
+    assert types[-1] == "RUN_ERROR"
+    assert types.index("RUN_FINISHED") < len(types) - 1  # the error supersedes the terminal status
+    last = _sse_events(response.text)[-1]
+    assert last["code"] == "turn_not_saved"  # the same neutral code the revoke half sends
+    assert "erased" not in last["message"] and "deleted" not in last["message"]
+    assert _events_count(db_conn, tenant) == 0  # the erase took the seeded turn; the new one never landed
+    assert before > 0  # and the seeding turn really had landed, so the count above means something
+
+
+async def test_a_writer_who_left_is_told_nothing(stalling_client, db_conn, tenant, caplog):
+    """ADR 0056's last consequence, in CI rather than in prose: nothing is emitted when the consumer
+    has already disconnected, and the turn is dropped exactly as before.
+
+    The drop must be *proved*, not assumed — a test that only asserts the absence of a frame passes
+    against a build where no drop happened at all. The ``cause=`` log line is that proof.
+    """
+    from rb2.web import WEB_CHANNEL_ID
+
+    stalling_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
+    _grant(db_conn, tenant, permission=Permission.WRITE)
+    before = _events_count(db_conn, tenant)
+
+    runtime = stalling_client.app.state.runtime
+    payload = RunAgentInput(
+        thread_id="c1",
+        run_id="r1",
+        messages=[{"id": "u1", "role": "user", "content": "my reply"}],
+        tools=[],
+        context=[],
+        state=None,
+        forwarded_props={"agent": "stub"},
+    )
+
+    with caplog.at_level("INFO"):
+        handle = await runtime.run_turn(Principal(user_id="bob", tenant_key=tenant), payload, channel=WEB_CHANNEL_ID)
+        events = [await handle.__anext__()]  # RUN_STARTED — the grant is already gone by now
+        handle.cancel()  # the browser tab closes mid-reply
+        async for event in handle:
+            events.append(event)
+
+    assert "cause=ConversationOwnershipError" in caplog.text  # the turn really was dropped
+    assert not any(getattr(event, "code", None) == "turn_not_saved" for event in events)
+    assert _events_count(db_conn, tenant) == before  # and it landed nothing, exactly as before
 
 
 def test_read_grantee_cannot_continue_the_shared_conversation(share_client, db_conn, tenant):

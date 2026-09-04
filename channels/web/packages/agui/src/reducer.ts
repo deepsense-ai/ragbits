@@ -263,6 +263,19 @@ export type TimelineItem =
 // Conversation
 // ---------------------------------------------------------------------------
 
+/**
+ * `RUN_ERROR` codes the turn notice renders itself, so the fold appends no timeline block for them.
+ *
+ * Both mean "nothing was recorded": the turn was refused before it started, or it ran and its
+ * persist was dropped (ADR 0056). Every other code keeps the generic error block — `not_found`,
+ * `unknown_agent`, the attachment refusals and the provider failures are all things a writer reads
+ * once, in place, with no action attached.
+ */
+export const NOTICE_OWNED_ERROR_CODES: ReadonlySet<string> = new Set([
+    'conversation_busy',
+    'turn_not_saved',
+])
+
 export type ConversationStatus =
     | 'idle'
     | 'running'
@@ -285,6 +298,16 @@ export interface Conversation {
     /** Conversation title from `ragbits.conversation_summary`. */
     title: string | null
     error: string | null
+    /**
+     * The `RUN_ERROR` code behind `error`, when the server sent one.
+     *
+     * Kept beside the message because the turn notice has to tell a refusal
+     * (`conversation_busy`) and a dropped turn (`turn_not_saved`) apart from an
+     * ordinary transport failure, and the wording alone cannot carry that — the
+     * divergence heuristic fires on any transition into `'error'`, which is
+     * exactly what those two produce (ADR 0056).
+     */
+    errorCode: string | null
 }
 
 export function emptyConversation(): Conversation {
@@ -299,6 +322,7 @@ export function emptyConversation(): Conversation {
         followups: [],
         title: null,
         error: null,
+        errorCode: null,
     }
 }
 
@@ -489,8 +513,11 @@ export function reduceEntry(
     switch (entry.type) {
         // ----- local entries -------------------------------------------------
         case 'USER_MESSAGE':
+            // A send retires the previous turn's error whole — code included — or the
+            // notice would keep claiming the in-flight message "wasn't sent" until
+            // RUN_STARTED clears it (ADR 0056).
             return appendItem(
-                { ...conv, followups: [], error: null },
+                { ...conv, followups: [], error: null, errorCode: null },
                 {
                     kind: 'user',
                     key: `user:${entry.id}`,
@@ -534,6 +561,7 @@ export function reduceEntry(
                 status: 'running',
                 followups: [],
                 error: null,
+                errorCode: null,
             }
 
         case 'RUN_FINISHED': {
@@ -551,15 +579,24 @@ export function reduceEntry(
 
         case 'RUN_ERROR': {
             const message = entry.message ?? 'Agent run failed'
+            const code = entry.code ?? null
+            const next = finalizeStreaming(conv)
             return {
-                ...appendItem(finalizeStreaming(conv), {
-                    kind: 'error',
-                    key: seqKey(conv, 'error'),
-                    message,
-                    code: entry.code ?? null,
-                }),
+                // The turn notice speaks for these two codes, so the timeline stays quiet: one
+                // event gets one rendering, rather than a red block and a banner saying different
+                // words about the same refusal (ADR 0056). The error is still recorded — only the
+                // block is withheld.
+                ...(NOTICE_OWNED_ERROR_CODES.has(code as string)
+                    ? next
+                    : appendItem(next, {
+                          kind: 'error',
+                          key: seqKey(conv, 'error'),
+                          message,
+                          code,
+                      })),
                 status: 'error',
                 error: message,
+                errorCode: code,
             }
         }
 

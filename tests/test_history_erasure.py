@@ -288,12 +288,39 @@ def test_dropped_turn_gcs_its_orphan_blobs_but_spares_shared(db_conn, tenant):
         ),
         blob_refs=[orphan, shared],
     )
-    result = _persist_turn(db_conn, "stub", "r", ctx, [], {"status": "active"}, None, "active")
+    # A drop is an exception now, not a sentinel (#240): the caller must be able to tell the writer
+    # the turn was not saved, and an erase drops it for the same reason a revoke does.
+    with pytest.raises(ConversationErasedError):
+        _persist_turn(db_conn, "stub", "r", ctx, [], {"status": "active"}, None, "active")
 
-    assert result is None  # the turn's persistence was dropped (gravestone)
     with pytest.raises(KeyError):  # the orphan blob was GC'd
         blobs.get(orphan, tenant_id=tenant)
     assert blobs.get(shared, tenant_id=tenant)[0] == b"shared bytes"  # the shared one survives
+
+
+def test_a_dropped_turn_names_its_cause_in_the_log(db_conn, tenant, caplog):
+    """The wire code for a dropped turn is deliberately neutral (ADR 0056), so ``cause`` is the ONLY
+    place the erase/revoke distinction survives — it is what lets an operator alert on an erase spike
+    separately from a revoke spike. Nothing else asserts it, and a refactor that consolidated this
+    log line would take the distinction away with every test still green."""
+    store = AguiStore(db_conn, sdk="stub")
+    store.ensure_conversation(tenant, "dead")
+    with db_conn.write_sync(CORE.module_id) as txn:
+        row = txn.get(CONVERSATIONS, (tenant, "dead"))
+        row["status"] = "deleted"
+        txn.put(CONVERSATIONS, (tenant, "dead"), row)
+
+    ctx = TurnContext(
+        tenant_id=tenant,
+        conversation_id="dead",
+        run_input=RunAgentInput(
+            thread_id="dead", run_id="r", messages=[], tools=[], context=[], state=None, forwarded_props=None
+        ),
+    )
+    with caplog.at_level("INFO"), pytest.raises(ConversationErasedError):
+        _persist_turn(db_conn, "stub", "r", ctx, [], {"status": "active"}, None, "active")
+
+    assert "cause=ConversationErasedError" in caplog.text
 
 
 def test_erase_rejects_unknown_usage_mode(db_conn, tenant):

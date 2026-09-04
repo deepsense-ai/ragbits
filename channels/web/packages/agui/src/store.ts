@@ -32,14 +32,31 @@ import type {
     EventPlugin,
     LogEntry,
     UserAttachment,
+    UserMessageEntry,
 } from './reducer'
 
 export type ConnectionState = 'idle' | 'streaming'
+
+/**
+ * A message the server refused, handed back to whoever can put it in front of the writer again.
+ *
+ * `taken` says whether the composer has actually accepted it. It is tracked here rather than
+ * inferred from `refusedDraft === null`, because "never set" is a reachable state — a refusal whose
+ * optimistic entry has already left the log retracts nothing — and a notice must not claim the text
+ * is back in the composer when there is no text anywhere (ADR 0056).
+ */
+export interface RefusedDraft {
+    text: string
+    attachments?: UserAttachment[]
+    taken: boolean
+}
 
 export interface ChatState {
     conversation: Conversation
     log: readonly LogEntry[]
     connection: ConnectionState
+    /** The last refused message, or null when nothing is waiting to go back to the composer. */
+    refusedDraft: RefusedDraft | null
 }
 
 export interface ChatStoreConfig {
@@ -58,6 +75,16 @@ export interface ChatStoreConfig {
 
 export const DEFAULT_FLUSH_INTERVAL_MS = 50
 
+/**
+ * Whether this entry is the server refusing a turn before it started.
+ *
+ * Only `conversation_busy` retracts. `not_found` is deliberately excluded even though it too means
+ * nothing was stored: handing that text back would invite the writer to re-send it into a
+ * conversation they may not write to, which fails identically the second time (ADR 0056).
+ */
+const isRefusal = (entry: LogEntry): boolean =>
+    entry.type === 'RUN_ERROR' && entry.code === 'conversation_busy'
+
 export class ChatStore {
     private readonly config: Required<Pick<ChatStoreConfig, 'url'>> &
         ChatStoreConfig
@@ -71,6 +98,12 @@ export class ChatStore {
     private buffer: LogEntry[] = []
     private flushTimer: ReturnType<typeof setTimeout> | null = null
     private cancelRun: (() => void) | null = null
+
+    /** The id of the optimistic USER_MESSAGE for the turn now in flight, or null once the server
+     *  has accepted it (RUN_STARTED) — after that the turn happened, and a later error is not a
+     *  refusal of this message. */
+    private pendingSendId: string | null = null
+    private refusedDraft: RefusedDraft | null = null
 
     /** The fold pipeline: application plugins first (they may shadow anything), then the core
      *  plan-tool fold — plan-in-a-tool agents are common enough that folding their update_plan
@@ -102,6 +135,7 @@ export class ChatStore {
             (conv, entry) => reduceEntry(conv, entry, this.plugins),
             this.conversation
         )
+        this.afterFold(entries)
         this.publish()
     }
 
@@ -135,12 +169,69 @@ export class ChatStore {
             (conv, entry) => reduceEntry(conv, entry, this.plugins),
             this.conversation
         )
+        this.afterFold(entries)
         return true
+    }
+
+    /**
+     * The send-bookkeeping both fold paths share.
+     *
+     * Called from `append` as well as `drainBuffer`: a refusal reaches the log through either — the
+     * transport-error path appends directly — and hooking only the buffered one would leave the
+     * retraction firing for some refusals and not others.
+     */
+    private afterFold(entries: readonly LogEntry[]): void {
+        // The server accepted the turn, so the message it carried is the server's record too —
+        // whatever happens next is a failure of a turn that ran, not a refusal of a message that
+        // never left.
+        if (entries.some((entry) => entry.type === 'RUN_STARTED')) {
+            this.pendingSendId = null
+        }
+        if (entries.some(isRefusal)) this.retractRefusedSend()
+    }
+
+    /**
+     * Take back the message a `conversation_busy` refusal rejected, and keep it for the composer.
+     *
+     * Located **by the id `sendMessage` minted**, never by position: a write-shared conversation has
+     * more than one author, so "the last USER_MESSAGE" is not reliably this writer's, and retracting
+     * the wrong one would pull someone else's text into this composer. If the id is not in the log —
+     * a reload landed while the send was in flight — nothing is retracted and no draft is offered,
+     * because there is then no text anywhere to make a claim about.
+     */
+    private retractRefusedSend(): void {
+        const id = this.pendingSendId
+        this.pendingSendId = null
+        if (id === null) return
+        const isOwnSend = (entry: LogEntry): entry is UserMessageEntry =>
+            entry.type === 'USER_MESSAGE' && entry.id === id
+        // `find` (not `findIndex`) so the predicate's narrowing survives into the value: indexing
+        // back into the array would hand back a bare LogEntry and need a cast to read `content`.
+        const refused = this.log.find(isOwnSend)
+        if (refused === undefined) return
+        this.log.splice(this.log.indexOf(refused), 1)
+        // A whole-log refold rather than an inverse of the fold: removing an entry has no delta
+        // form, and this runs once per refusal.
+        this.conversation = foldLog(this.log, undefined, this.plugins)
+        this.refusedDraft = {
+            text: refused.content,
+            ...(refused.attachments?.length
+                ? { attachments: refused.attachments }
+                : {}),
+            taken: false,
+        }
     }
 
     /** Replace the whole log (replay / server-side history restore). */
     loadLog(entries: LogEntry[]): void {
         this.stop()
+        // Cleared for the same reason `reset` clears them, and this is the load-bearing half: the
+        // entries arriving are usually a *different* conversation, and a draft held from the last
+        // one would be offered — and auto-taken into an empty composer — under someone else's
+        // transcript. Every open builds a fresh store today (`ChatWidget.openConversation`), so
+        // nothing observes this yet; that is exactly why it must not be left to the caller.
+        this.pendingSendId = null
+        this.refusedDraft = null
         this.log = [...entries]
         this.conversation = foldLog(this.log, undefined, this.plugins)
         this.publish()
@@ -150,6 +241,8 @@ export class ChatStore {
         this.stop()
         this.log = []
         this.conversation = emptyConversation()
+        this.pendingSendId = null
+        this.refusedDraft = null
         this.publish()
     }
 
@@ -160,15 +253,33 @@ export class ChatStore {
         const trimmed = text.trim()
         // An upload with no text is still a real turn; only block a fully empty send.
         if ((trimmed === '' && !attachments?.length) || this.connection === 'streaming') return
+        const id = newId()
+        // Cleared so a previous refusal's draft cannot outlive the send that replaces it.
+        this.refusedDraft = null
         this.append([
             {
                 type: 'USER_MESSAGE',
-                id: newId(),
+                id,
                 content: trimmed,
                 ...(attachments?.length ? { attachments } : {}),
             },
         ])
+        // Held so a refusal can find this exact entry again — set AFTER `append`, deliberately.
+        // It used to sit above, which made this line depend on the buffer being empty: `append`
+        // drains before folding its own entries, so a RUN_STARTED still buffered would have been
+        // folded on the way through and cleared the id that was just set (see `afterFold`), and
+        // the next refusal would have retracted nothing. That was unreachable in practice, but
+        // only because of an ordering two call sites away. Assigning after `append` removes the
+        // dependency rather than documenting it.
+        this.pendingSendId = id
         this.startRun({})
+    }
+
+    /** The composer has the refused draft; the notice can stop offering it and say where it went. */
+    markRefusedDraftTaken(): void {
+        if (this.refusedDraft === null || this.refusedDraft.taken) return
+        this.refusedDraft = { ...this.refusedDraft, taken: true }
+        this.publish()
     }
 
     /** Answer a pending tool confirmation; resumes the agent run the AG-UI
@@ -240,6 +351,13 @@ export class ChatStore {
                 },
                 onClose: () => {
                     this.cancelRun = null
+                    // Flush before going idle. This ordering used to be load-bearing: `sendMessage`
+                    // is unblocked the moment connection is 'idle', and it set `pendingSendId`
+                    // before calling `append`, so a RUN_STARTED still sitting in the buffer would
+                    // have been folded by that drain and cleared the id — the refused message would
+                    // then silently fail to come back. `sendMessage` now assigns after `append`, so
+                    // that coupling is gone and this order is merely the sane one: a consumer that
+                    // sees 'idle' should already be able to see everything that arrived.
                     this.flushBuffer()
                     this.setConnection('idle')
                 },
@@ -265,6 +383,7 @@ export class ChatStore {
             conversation: this.conversation,
             log: this.log.slice(),
             connection: this.connection,
+            refusedDraft: this.refusedDraft,
         }
     }
 }

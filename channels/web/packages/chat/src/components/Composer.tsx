@@ -1,4 +1,4 @@
-import { useRef, useState, type DragEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react'
 import type { UserAttachment } from '@ragbits/agui'
 import { Icon } from '@ragbits/agui-react'
 
@@ -34,6 +34,9 @@ export function Composer({
     onStop,
     allowUploads = false,
     placeholder = 'Message the agent — try "make a plan"',
+    draft = null,
+    restoreNonce,
+    onDraftRestored,
 }: {
     streaming: boolean
     onSend: (text: string, attachments?: UserAttachment[]) => void
@@ -41,6 +44,17 @@ export function Composer({
     /** Whether the server allows uploading files to the agent (`supports_upload`). */
     allowUploads?: boolean
     placeholder?: string
+    /**
+     * A message the server refused, offered back to the writer (ADR 0056).
+     *
+     * Taken automatically **only into an empty composer**. If the writer has started typing it is
+     * held, not dropped and not forced in — see the effects below.
+     */
+    draft?: { text: string; attachments?: UserAttachment[] } | null
+    /** Bump to take a held `draft` on the writer's explicit request (the notice's "Restore it"). */
+    restoreNonce?: number
+    /** Called when a `draft` has actually been taken, by either route. */
+    onDraftRestored?: () => void
 }) {
     const [text, setText] = useState('')
     const [attachments, setAttachments] = useState<UserAttachment[]>([])
@@ -49,6 +63,42 @@ export function Composer({
     const fileInputRef = useRef<HTMLInputElement>(null)
 
     const canSend = text.trim() !== '' || attachments.length > 0
+
+    // This ref exists so the arrival effect below can read `text` WITHOUT listing it as a dep.
+    // That is not a lint workaround — the missing dep IS the behaviour: with `text` in the dep list
+    // the effect re-runs every time the composer empties, and a held draft would land under the
+    // cursor of someone who just cleared the box to retype. Adding a dep here silently removes the
+    // no-auto-restore-later property that `still does not land the held draft when the composer
+    // later goes empty` exists to defend. Same for the callback, whose identity changes per render.
+    const latest = useRef({ text, draft, onDraftRestored })
+    latest.current = { text, draft, onDraftRestored }
+
+    const takeDraft = useCallback(() => {
+        const { draft: offered, onDraftRestored: restored } = latest.current
+        if (!offered) return
+        setText(offered.text)
+        setAttachments(offered.attachments ?? [])
+        setError(null)
+        restored?.()
+    }, [])
+
+    // Arrival: take it only if there is nothing to destroy. Deps are `[draft]` alone — never
+    // `[draft, text]`. A composer goes empty most often because someone selected all and started
+    // retyping, and landing the old message under their cursor is the same data loss this whole
+    // change exists to prevent, arriving a second later. A held draft waits to be asked for.
+    useEffect(() => {
+        if (draft && latest.current.text.trim() === '') takeDraft()
+    }, [draft, takeDraft])
+
+    // On request: the notice's "Restore it". Unconditional — the writer asked for it, so overwriting
+    // what they typed is the instruction, not an accident. Skips its own first render so mounting
+    // with a nonce already set is not a restore nobody asked for.
+    const seenNonce = useRef(restoreNonce)
+    useEffect(() => {
+        if (restoreNonce === seenNonce.current) return
+        seenNonce.current = restoreNonce
+        takeDraft()
+    }, [restoreNonce, takeDraft])
 
     const send = () => {
         if (streaming || !canSend) return

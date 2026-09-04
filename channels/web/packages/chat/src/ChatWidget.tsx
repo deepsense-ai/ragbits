@@ -64,7 +64,7 @@ import { Composer } from './components/Composer'
 import { EmptyState } from './components/EmptyState'
 import { Header } from './components/Header'
 import { HistoryPanel } from './components/HistoryPanel'
-import { ReloadPrompt, useReloadPrompt } from './components/ReloadPrompt'
+import { TurnNotice, useTurnNotice } from './components/TurnNotice'
 import { SignInGate } from './components/SignInGate'
 
 export type ChatWidgetVariant = 'full' | 'embedded'
@@ -715,7 +715,13 @@ function Chat({
     // Watched here rather than inside the banner: the compact variant swaps the whole timeline out
     // for the history panel, and a divergence must not be forgotten just because the user glanced
     // at their conversation list.
-    const reloadPrompt = useReloadPrompt(store, threadId)
+    const { notice, dismiss: dismissNotice } = useTurnNotice(store, threadId)
+
+    // A refused message waiting to go back to the composer, and the writer's request to take it.
+    // The nonce is the whole handshake: the notice cannot reach into the composer's state, so
+    // "Restore it" bumps a counter the composer watches (ADR 0056).
+    const refusedDraft = useChatSelector(store, (s) => s.refusedDraft)
+    const [restoreNonce, setRestoreNonce] = useState(0)
 
     // The conversation whose share modal is open (its id + title for the heading), if any.
     const [sharing, setSharing] = useState<{ id: string; title: string | null } | null>(null)
@@ -992,9 +998,11 @@ function Chat({
                         {/* Sits with the error it follows (the timeline's last item) rather than in
                             a page-level toast: the divergence belongs to THIS conversation, and the
                             action that fixes it reloads THIS conversation. */}
-                        <ReloadPrompt
-                            conversationId={reloadPrompt}
+                        <TurnNotice
+                            notice={notice}
                             onReload={onReloadConversation}
+                            onRestore={() => setRestoreNonce((n) => n + 1)}
+                            onDismiss={dismissNotice}
                             suppressed={authExpired}
                         />
                         {readOnly ? (
@@ -1031,6 +1039,11 @@ function Chat({
                                     onSend={sendMessage}
                                     onStop={() => store.stop()}
                                     allowUploads={uiConfig.supportsUpload}
+                                    draft={refusedDraft}
+                                    restoreNonce={restoreNonce}
+                                    onDraftRestored={() =>
+                                        store.markRefusedDraftTaken()
+                                    }
                                 />
                             </>
                         )}
