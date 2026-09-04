@@ -15,9 +15,11 @@ Sharing is within-tenant and comes in two shapes, both carrying a permission the
   for every member of the owner's tenant, evaluated on each read. Revoking it withdraws everyone's
   link-derived access at once.
 
-This router only mints and manages grants; the reading (and the write gate on ``POST /agui``) happens
-in ``app.py``, which asks ``ConversationShareStore.effective_permission`` — the single place the
-owner / grant / org-link sources are combined.
+This router only mints and manages grants. The reading — and the write gate on ``POST /agui`` —
+happens in core, which never touches these tables: it asks its one
+:class:`rb2.core.access.AccessPolicy` slot, and this extension answers through
+:class:`rb2.shares.access.SharesAccess`, whose ``effective_permission`` is the single place the
+owner / grant / org-link sources are combined (ADR 0059).
 
 Every route requires a real, named principal and a user directory to name others with — the
 router-level :func:`_require_named_principal` 503s the lot otherwise. "Share with a specific user"
@@ -33,12 +35,13 @@ import re
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from pydantic import BaseModel, Field
-
+from pydantic import BaseModel, ConfigDict, Field
 from rb2.core.config import share_actions_per_hour, share_lookups_per_hour
-from rb2.core.store import AguiStore, ConversationShareStore, Permission, owned_by, parse_permission
+from rb2.core.store import AguiStore, Permission, owned_by, parse_permission
 from rb2.serve.identity import Principal, UserDirectory, get_principal, user_directory
 from rb2.serve.limits import FixedWindowLimit, enforce_cap, principal_key
+
+from .store import ConversationShareStore
 
 # A deliberately liberal sanity check — a local part, an ``@``, and a dotted domain, none containing
 # whitespace or ``@``. Not RFC-5322 (that needs a real validator and a dependency); just enough to
@@ -99,6 +102,16 @@ PermissionName = Literal["read", "write"]
 
 
 class InviteRequest(BaseModel):
+    """Who to invite, and at what permission.
+
+    ``extra="forbid"``: identity comes from the :class:`Principal`, never the payload, so a client
+    must not be able to smuggle a ``tenant_id``/``user_id`` past the endpoint on the chance
+    something downstream reads it. A stray field is a bug in the client and answering 422 says so,
+    where silently dropping it hides the mistake until it matters.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
     conversation_id: str = Field(min_length=1)
     # Capped at the RFC 5321 maximum address length (64 local + "@" + 255 domain) so an oversized body
     # is rejected as a 422 at the boundary, before the regex check ever sees it — the regex is linear,
@@ -108,12 +121,22 @@ class InviteRequest(BaseModel):
 
 
 class SharePermissionRequest(BaseModel):
+    """A permission change on an existing grant. ``extra="forbid"`` for the reason
+    :class:`InviteRequest` gives."""
+
+    model_config = ConfigDict(extra="forbid")
+
     conversation_id: str = Field(min_length=1)
     grantee_user_id: str = Field(min_length=1)
     permission: PermissionName
 
 
 class ShareLinkRequest(BaseModel):
+    """Minting or re-permissioning the org link. ``extra="forbid"`` for the reason
+    :class:`InviteRequest` gives."""
+
+    model_config = ConfigDict(extra="forbid")
+
     conversation_id: str = Field(min_length=1)
     permission: PermissionName
 

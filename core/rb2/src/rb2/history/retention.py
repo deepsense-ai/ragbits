@@ -76,7 +76,6 @@ from .tables import (
     CLAUDE_SESSIONS_BY_CONV,
     CLAUDE_SESSIONS_BY_UUID,
     CONVERSATION_BLOBS,
-    CONVERSATION_SHARES,
     CONVERSATIONS,
     CONVERSATIONS_BY_UPDATED,
     CORE,
@@ -84,13 +83,7 @@ from .tables import (
     MEMORY_JOURNAL,
     MESSAGES,
     MESSAGES_BY_NATIVE_ID,
-    PENDING_SHARES,
-    PENDING_SHARES_BY_EMAIL,
     REPLICATION_OUTBOX,
-    SHARE_LINK_LIVE,
-    SHARE_LINKS,
-    SHARE_LINKS_BY_CONV,
-    SHARES_BY_GRANTEE,
     TENANT_KEYED,
     TURNS,
     now_utc,
@@ -103,6 +96,8 @@ ERASE_USAGE_MODES = ("tombstone", "delete")
 #: ``txn`` it receives is the erase transaction re-scoped to the extension's own namespace
 #: (``WriteView.scoped``), so its deletions commit atomically with the core erase.
 ExtensionEraser = Callable[[WriteView, str, str], dict[str, int]]
+#: The tenant-scoped counterpart: one extension's sweep of everything it holds for a tenant.
+TenantEraser = Callable[[WriteView, str], dict[str, int]]
 
 
 @dataclass(frozen=True)
@@ -336,9 +331,6 @@ def _erase_in(
         "conversation_blobs": 0,
         "claude_sessions": 0,
         "memory_journal": 0,
-        "shares": 0,
-        "share_links": 0,
-        "pending_shares": 0,
         "attachment_blobs": 0,
         "turns": 0,
         "llm_calls": 0,
@@ -355,25 +347,10 @@ def _erase_in(
     )
     counts.update(class_counts)
 
-    # Sharing dies with the conversation (ADR 0017): the per-person grants,
-    # the org link that grants to the whole tenant, and the pending shares waiting for an
-    # address to sign in. Deliberately here in erase, NOT in the shared _erase_content_classes
-    # body — a TTL purge ages *content*, and a share is access-control, not content; only an
-    # outright erasure revokes it. Without this, an erased id could still read as shared through
-    # a stale grant that runs before the gravestone check — or, worse, resurrect as a grant when
-    # a pending share is claimed later.
-    for key, _ in txn.prefix(CONVERSATION_SHARES, tenant_id, conversation_id):
-        txn.delete(SHARES_BY_GRANTEE, (tenant_id, key[2], conversation_id))
-    counts["shares"] = txn.delete_prefix(CONVERSATION_SHARES, tenant_id, conversation_id)
-    for key, _ in txn.prefix(SHARE_LINKS_BY_CONV, tenant_id, conversation_id):
-        if txn.delete(SHARE_LINKS, (key[2],)):
-            counts["share_links"] += 1
-    txn.delete_prefix(SHARE_LINKS_BY_CONV, tenant_id, conversation_id)
-    txn.delete(SHARE_LINK_LIVE, (tenant_id, conversation_id))
-    for key, _ in txn.prefix(PENDING_SHARES, tenant_id, conversation_id):
-        txn.delete(PENDING_SHARES_BY_EMAIL, (tenant_id, key[2], conversation_id))
-    counts["pending_shares"] = txn.delete_prefix(PENDING_SHARES, tenant_id, conversation_id)
-
+    # Sharing dies with the conversation (ADR 0017) — but core no longer knows how. Grants, the
+    # org link and pending invites are the sharing extension's rows now, swept through the same
+    # on_erase seam as every other extension's, in this transaction (ADR 0059).
+    #
     # Extension-owned conversation data (feedback, bug reports, ...) goes through the on_erase
     # seam: each hook runs inside THIS transaction, scoped to its own table namespace, so an
     # extension's sweep commits (or aborts) atomically with the core erase. This replaces the
@@ -583,15 +560,15 @@ def purge(
     return report
 
 
-def delete_tenant(db: Database, tenant_id: str) -> dict[str, int]:
+def delete_tenant(
+    db: Database, tenant_id: str, *, extension_erasers: dict[str, TenantEraser] | None = None
+) -> dict[str, int]:
     """Remove every core row of one tenant — the GDPR-style tenant deletion (and the test
     suite's cleanup primitive). ONE unrestricted write transaction.
 
-    Core tables only, deliberately: extension tables are the extensions' own namespaces, swept
-    through their own seams (a tenant-level extension hook is a follow-up); this function must
-    not need to know which extensions exist. ``share_links`` is token-keyed (the one core table
-    not led by tenant), so its rows are found through ``share_links_by_conv`` before the
-    prefix sweep removes that index. Returns ``{table: deleted_count}``.
+    Core tables only, plus whatever each installed extension sweeps through its own
+    ``on_tenant_erase`` hook (step 7 / ADR 0059): this function must not need to know which
+    extensions exist, or what their tables are called. Returns ``{table: deleted_count}``.
 
     Replication-wise this is one ``erase`` of the tenant (ADR 0033): the body is not
     journaled, the tenant's queued envelopes are dropped, and the aggregate sweeps its own copy.
@@ -599,12 +576,14 @@ def delete_tenant(db: Database, tenant_id: str) -> dict[str, int]:
     counts: dict[str, int] = {}
     # Unrestricted: tenant erasure is infrastructure, like schema DDL.
     with db.write_sync(replicate=False) as txn:
-        share_links = 0
-        for key, _ in txn.prefix(SHARE_LINKS_BY_CONV, tenant_id):
-            if txn.delete(SHARE_LINKS, (key[2],)):
-                share_links += 1
-        counts[SHARE_LINKS.name] = share_links
         for table in TENANT_KEYED:
             counts[table.name] = txn.delete_prefix(table, tenant_id)
+        # Extension-owned tenant data, through the same seam shape as the conversation erase and
+        # inside this one transaction: an extension's sweep commits, or aborts, with core's. An
+        # extension that declares no hook is simply not swept — stated in Extension.on_tenant_erase,
+        # not silently assumed here.
+        for ext_id, eraser in (extension_erasers or {}).items():
+            for name, count in (eraser(txn.scoped(ext_id), tenant_id) or {}).items():
+                counts[name] = counts.get(name, 0) + count
         enqueue_erase(txn, tenant_id, replicating=db.outbox_writer is not None)
     return counts

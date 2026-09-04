@@ -218,8 +218,18 @@ _Avoid_: expiry, purge, cleanup
 
 **Erasure**:
 The deliberate deletion of one conversation or one tenant scope — both histories, blobs,
-extension state and shares — leaving a gravestone behind.
+extension state and shares — leaving a gravestone behind. An extension's own rows are reached
+through its `on_erase` (conversation) or `on_tenant_erase` (tenant) hook, inside the same
+transaction; core never deletes another namespace's rows directly.
 _Avoid_: delete (soft), purge, wipe
+
+**Access policy**:
+The single core-space slot core asks about a conversation the caller does not own — may they reach
+it, and may they download its artifacts. At most one installed extension contributes one; with none
+installed, core's default is owner-only. It answers in the permission vocabulary core owns
+(`Permission`, `parse_permission`, `highest`) while the grants it reads belong to whichever
+extension implements sharing.
+_Avoid_: permission checker, authz backend, ACL
 
 **Gravestone**:
 The `deleted` status left on an erased conversation so a late persist is refused.

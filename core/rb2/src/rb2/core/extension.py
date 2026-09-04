@@ -61,6 +61,7 @@ if TYPE_CHECKING:
     from fastapi import APIRouter, FastAPI
     from rb2.db import Schema, WriteView
 
+    from .access import AccessPolicy
     from .identity import IdentityContribution
 
 logger = logging.getLogger("serve")
@@ -89,6 +90,16 @@ class Extension:
     #: extension keeps about ``(tenant_id, conversation_id)``. Returns ``{table: rows}`` counts
     #: for the erase report. This is how core erases data it is not allowed to touch directly.
     on_erase: Callable[[WriteView, str, str], dict[str, int]] | None = None
+    #: Called inside the **tenant** erase transaction, with a :class:`rb2.db.WriteView` scoped to
+    #: this extension: delete every row the extension keeps about ``tenant_id``. Returns
+    #: ``{table: rows}`` for the erase report, like :attr:`on_erase`.
+    #:
+    #: **Optional, and its absence is the status quo.** An extension that does not declare it keeps
+    #: today's behaviour — its rows survive a tenant erase, because ``delete_tenant`` sweeps core's
+    #: tables and cannot know an extension's (ADR 0059). Declaring it is how a namespace opts into
+    #: being reachable by a tenant deletion; ``feedback``, ``bugreports``, ``connections`` and
+    #: ``settings`` have not yet, and each is its own change.
+    on_tenant_erase: Callable[[WriteView, str], dict[str, int]] | None = None
     routers: list[APIRouter] = field(default_factory=list)
     hooks: TurnHooks | None = None
     #: What this extension hands the *model* each turn — tool specs and context blocks
@@ -130,6 +141,20 @@ class Extension:
     #: single implementation that exists, two contributors is a boot error, and the one contributor
     #: states its own precedence by the order of the sequence it returns.
     identity: Callable[[], IdentityContribution] | None = None
+    #: How this extension decides who may reach a conversation it does not own: a zero-argument
+    #: factory returning an :class:`rb2.core.access.AccessPolicy`. ``None`` — the usual case —
+    #: means the extension has nothing to say about access, and core's owner-only default stands.
+    #:
+    #: **Core space** (ADR 0020, ADR 0059): it answers for ``/api/conversations``, ``/blobs`` and
+    #: the write gate on a turn — the routes over the runtime, channel-neutral. Deliberately not a
+    #: :class:`~rb2.core.hooks.TurnHooks` method: hooks are many, ordered and per agent, and an
+    #: agent's roster could drop one with ``rest="skip"``, silently disabling authorization for
+    #: that agent's turns while the routes kept serving.
+    #:
+    #: **At most one installed extension may set this** (see
+    #: :func:`~rb2.core.access.resolve_access`) — the same rule, for the same reason, as
+    #: :attr:`identity`.
+    access: Callable[[], AccessPolicy] | None = None
     #: The surface this extension lets users talk through (ADR 0034) — at most one per
     #: extension, identified by the extension's own id. ``None`` for a feature that is not a
     #: channel (most of them).

@@ -28,6 +28,7 @@ members = [
     "rb2-otel",
     "rb2-provider-kubernetes",
     "rb2-settings",
+    "rb2-shares",
 ]
 overrides = [{ name = "griffelib", marker = "sys_platform == 'never'" }]
 
@@ -3358,6 +3359,7 @@ dependencies = [
     { name = "rb2-otel" },
     { name = "rb2-provider-kubernetes" },
     { name = "rb2-settings" },
+    { name = "rb2-shares" },
 ]
 
 [package.dev-dependencies]
@@ -3392,6 +3394,7 @@ requires-dist = [
     { name = "rb2-otel", editable = "extensions/rb2-otel" },
     { name = "rb2-provider-kubernetes", editable = "launcher/provider-kubernetes" },
     { name = "rb2-settings", editable = "extensions/rb2-settings" },
+    { name = "rb2-shares", editable = "extensions/rb2-shares" },
 ]
 
 [package.metadata.requires-dev]
@@ -4023,6 +4026,23 @@ requires-dist = [
 name = "rb2-settings"
 version = "0.1.0"
 source = { editable = "extensions/rb2-settings" }
+dependencies = [
+    { name = "fastapi" },
+    { name = "rb2" },
+    { name = "rb2-db" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "fastapi", specifier = ">=0.115" },
+    { name = "rb2", editable = "core/rb2" },
+    { name = "rb2-db", editable = "core/rb2-db" },
+]
+
+[[package]]
+name = "rb2-shares"
+version = "0.1.0"
+source = { editable = "extensions/rb2-shares" }
 dependencies = [
     { name = "fastapi" },
     { name = "rb2" },

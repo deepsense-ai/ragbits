@@ -47,6 +47,7 @@ from rb2.history.runners._common import error_summary
 from rb2.history.stores.base import ConversationErasedError, ConversationOwnershipError
 from rb2.history.tables import BLOB_REFS, BLOBS, CORE, TURN_STATUS_UNHARVESTED
 
+from .access import AccessPolicy, OwnerOnlyAccess, resolve_access
 from .adapter import (
     AdapterCut,
     AgentAdapter,
@@ -79,7 +80,7 @@ from .hooks import TurnHooks
 from .principal import Principal
 from .registration import user_context_from
 from .session_store import RedbSessionStore, delete_sessions
-from .store import AguiStore, ConversationShareStore, Permission, owned_by, parse_permission, redacted_events
+from .store import AguiStore, Permission, owned_by, redacted_events
 
 logger = logging.getLogger("serve")
 
@@ -339,6 +340,7 @@ class AgentRuntime:
         epilogue_budget_s: float = DEFAULT_EPILOGUE_BUDGET_S,
         memory_cipher: PayloadCipher | None = None,
         user_names: UserNames | None = None,
+        access: AccessPolicy | None = None,
     ) -> None:
         self._db: Database | None = None
         self._adapters: dict[str, AgentAdapter] | None = None
@@ -360,6 +362,13 @@ class AgentRuntime:
         self.epilogue_budget_s = epilogue_budget_s
         self.memory_cipher = memory_cipher
         self._user_names: UserNames = user_names or _no_user_names
+        # The one access decision (ADR 0017, ADR 0059), resolved once at construction: which
+        # extension answers "may this caller reach a conversation they do not own". Resolved from
+        # the extension set unless a caller passes one outright (tests, an embedding host); with
+        # no contributor installed this is `OwnerOnlyAccess` and a conversation reaches its owner
+        # alone. Held as one object because `run_turn` authorizes and `_persist_turn` re-checks
+        # against it minutes later — those two must never consult different policies.
+        self.access: AccessPolicy = access or resolve_access(self.extensions)
         self.active_turns = _ActiveTurns()
         if db is not None:
             self.open(db, adapters)
@@ -460,11 +469,7 @@ class AgentRuntime:
                 permission = Permission.WRITE if owned else Permission.NONE
             else:
                 permission = await asyncio.to_thread(
-                    ConversationShareStore(db).effective_permission,
-                    tenant_id,
-                    conversation_id,
-                    principal.user_id,
-                    is_owner=owned,
+                    self.access.permission, db, principal, conversation_id, is_owner=owned
                 )
             if not permission.can_write:
                 # Someone reusing a thread_id they may not write to — either not theirs at all, or
@@ -784,6 +789,7 @@ class AgentRuntime:
                     "cancelled" if cancelled else ("error" if error else "active"),
                     self.memory_cipher,
                     space.turn_hooks,
+                    access=self.access,
                 )
             )
             try:
@@ -915,51 +921,23 @@ class AgentRuntime:
 
     # --- reads -----------------------------------------------------------------------------------
 
-    async def _claim_pending_shares(self, principal: Principal) -> None:
-        """Turn any share addressed to this principal's email into a real grant (ADR 0017).
-
-        Called from the two conversation reads rather than from the auth backend's sign-in upsert:
-        the auth package must not import the store, and this way a share invited *while* someone
-        is already signed in is picked up on their next list refresh instead of waiting for a
-        re-login. One indexed lookup that normally matches nothing.
-
-        Gated on ``email_verified`` — an unverified (or embed-token, which carries none) principal
-        must never claim a grant addressed to an address it has not proven. That is the same rule
-        ``derive_tenant_key`` applies before letting an ``hd`` claim place someone in a tenant, and
-        it is the one check standing between "invite by email" and "claim anyone's invite".
-        """
-        if principal.anonymous or not principal.email or not principal.email_verified:
-            return
-        await asyncio.to_thread(
-            ConversationShareStore(self.db).claim_pending_shares,
-            principal.tenant_key,
-            principal.user_id,
-            principal.email,
-        )
-
     async def list_conversations(self, principal: Principal) -> dict:
-        """The caller's conversations, latest first: their own (``owned: true``) plus any shared
-        *with* them (``owned: false``, ``shared_by`` naming the owner, ``permission`` saying whether
-        they may reply, ``unseen`` badging one they have not opened yet). Sharing is off under the
-        dev escape hatch, so the shared list is empty there — the extra query is skipped."""
+        """The caller's conversations, latest first.
+
+        Core lists what the caller **owns** (``owned: true``). Anything shared *with* them
+        (``owned: false``, ``shared_by`` naming the owner, ``permission`` saying whether they may
+        reply, ``unseen`` badging one they have not opened yet) is appended by whichever extension
+        contributes sharing, through ``augment_conversation_list`` — so the section is simply
+        absent on a server without one. The row shape is identical either way; owned rows come
+        first, and neither half sorts the other's.
+        """
         tenant_id = principal.tenant_key
         db = self.db
-        # Before listing, not after: a share invited by email lands here the first time the
-        # recipient's app loads, which is the whole point of not mailing them a link.
-        await self._claim_pending_shares(principal)
         owned = await AguiStore(db).alist_conversations(
             tenant_id, principal.user_id, allow_null_owner=principal.anonymous
         )
-        shared = (
-            []
-            if principal.anonymous
-            else await asyncio.to_thread(ConversationShareStore(db).list_shared_with, tenant_id, principal.user_id)
-        )
-        # Resolve the sharers' display identities ("shared by Alice", not "shared by
-        # google_1076…") — one batch lookup, only when something is shared at all.
-        sharers = await self._user_names(sorted({r["shared_by"] for r in shared})) if shared else {}
 
-        def _summary(r: dict, *, owned: bool) -> dict:
+        def _summary(r: dict) -> dict:
             return {
                 "conversation_id": r["conversation_id"],
                 "title": r["title"],
@@ -967,21 +945,15 @@ class AgentRuntime:
                 "status": r["status"],
                 "created_at": r["created_at"].isoformat(),
                 "updated_at": r["updated_at"].isoformat(),
-                "owned": owned,
-                "shared_by": None if owned else sharers.get(r["shared_by"], r["shared_by"]),
-                # An owner always has full reach and nothing to be notified about; for a shared
-                # row, `unseen` is what badges "someone just shared this with you" in the
-                # sidebar. Only a personal grant is badgeable (`via_grant`): a conversation
-                # reachable purely because the org link is open has no grant row to stamp, and
-                # an org-wide door is a standing affordance rather than a notification
-                # addressed to anyone.
-                "permission": Permission.WRITE.value if owned else parse_permission(r["permission"]).value,
-                "unseen": False if owned else bool(r["via_grant"]) and r["seen_at"] is None,
+                # An owner always has full reach and nothing to be notified about; a sharing
+                # extension's rows carry the other three values, in the same shape.
+                "owned": True,
+                "shared_by": None,
+                "permission": Permission.WRITE.value,
+                "unseen": False,
             }
 
-        payload = {
-            "conversations": [_summary(r, owned=True) for r in owned] + [_summary(r, owned=False) for r in shared]
-        }
+        payload = {"conversations": [_summary(r) for r in owned]}
         for _ext_id, hooks in self.turn_hooks:
             payload = await hooks.augment_conversation_list(principal, db, payload)
         return payload
@@ -1000,9 +972,6 @@ class AgentRuntime:
         """
         tenant_id = principal.tenant_key
         db = self.db
-        # A deep link into a conversation shared by email must work on first click, before the
-        # list has ever loaded — so the claim runs here too.
-        await self._claim_pending_shares(principal)
         store = AguiStore(db)
         row = await store.aget_conversation(tenant_id, conversation_id)
         if row is None:
@@ -1013,21 +982,9 @@ class AgentRuntime:
             # exist there; ownership is the whole answer (mirrors the list's skip).
             permission = Permission.WRITE if owned else Permission.NONE
         else:
-            permission = await asyncio.to_thread(
-                ConversationShareStore(db).effective_permission,
-                tenant_id,
-                conversation_id,
-                principal.user_id,
-                is_owner=owned,
-            )
+            permission = await asyncio.to_thread(self.access.permission, db, principal, conversation_id, is_owner=owned)
         if not permission.can_read:
             return None
-        if not owned and not principal.anonymous:
-            # First open clears the "new share" badge. A no-op for a link-only reader, who has no
-            # grant row — nothing was addressed to them personally to mark as seen.
-            await asyncio.to_thread(
-                ConversationShareStore(db).mark_share_seen, tenant_id, conversation_id, principal.user_id
-            )
         event_rows = await store.aload_events(tenant_id, conversation_id)
 
         turns: list[dict] = []
@@ -1073,9 +1030,7 @@ class AgentRuntime:
             store = AguiStore(db)
             can_read = await store.aowns_blob(tenant_id, ref, principal.user_id, allow_null_owner=principal.anonymous)
             if not can_read and not principal.anonymous:
-                can_read = await asyncio.to_thread(
-                    ConversationShareStore(db).blob_is_shared_with, tenant_id, ref, principal.user_id
-                )
+                can_read = await asyncio.to_thread(self.access.blob_is_visible, db, principal, ref)
             if not can_read:
                 return None
             return await RedbBlobStore(db).aget(ref, tenant_id=tenant_id)
@@ -1149,6 +1104,7 @@ def _persist_turn(
     status: str,
     memory_cipher: PayloadCipher | None = None,
     turn_hooks: Sequence[tuple[str, TurnHooks]] = (),
+    access: AccessPolicy | None = None,
 ) -> int:
     """ONE write transaction per turn (events + usage + llm_calls + blob links + memory + session
     id + the conversation's status + extension in-commit hooks), like the runners.
@@ -1191,9 +1147,13 @@ def _persist_turn(
                 # take effect, and without this the turn still lands — leaving a message in their
                 # transcript that the writer can no longer even see. Only on the grantee branch,
                 # so an owner's own turn (which nobody can revoke) still costs nothing.
-                still_allowed = ConversationShareStore(db).effective_permission(
-                    ctx.tenant_id, ctx.conversation_id, ctx.principal.user_id, is_owner=False
-                )
+                # `access` is the runtime's own policy object, threaded in rather than resolved
+                # here: this must be the SAME policy `run_turn` authorized against, or a mid-run
+                # revocation would be judged by a different rule than the one that admitted the
+                # turn. Called inside the open core-scoped WriteView, so it may take read views
+                # only — which is exactly what the sharing implementation does.
+                policy = access if access is not None else OwnerOnlyAccess()
+                still_allowed = policy.permission(db, ctx.principal, ctx.conversation_id, is_owner=False)
                 if not still_allowed.can_write:
                     raise ConversationOwnershipError(
                         f"write access to conversation {ctx.conversation_id!r} was revoked during the run "

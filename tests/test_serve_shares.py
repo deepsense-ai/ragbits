@@ -31,19 +31,14 @@ from ag_ui.core import (
 )
 from fastapi.testclient import TestClient
 from rb2.core.adapter import AppCut, MemoryStamp, TurnContext
-from rb2.core.store import AguiStore, ConversationShareStore, Permission
+from rb2.core.store import AguiStore, Permission
 from rb2.history import aggregate
 from rb2.history.blobs import RedbBlobStore, record_blob_refs
 from rb2.history.retention import erase_conversation
 from rb2.history.tables import (
     AGUI_EVENTS,
-    CONVERSATION_SHARES,
     CONVERSATIONS,
     LLM_CALLS,
-    PENDING_SHARES,
-    SHARE_LINK_LIVE,
-    SHARE_LINKS,
-    SHARE_LINKS_BY_CONV,
     TURNS,
     now_utc,
 )
@@ -52,6 +47,14 @@ from rb2.serve.identity import Principal, get_principal
 from rb2.connections import connections
 from rb2.auth.session_store import AuthSessionStore
 from rb2.auth.tables import USERS, USERS_BY_EMAIL
+from rb2.shares.store import (
+    CONVERSATION_SHARES,
+    PENDING_SHARES,
+    SHARE_LINK_LIVE,
+    SHARE_LINKS,
+    SHARE_LINKS_BY_CONV,
+    ConversationShareStore,
+)
 
 #: Stamp for this file's stub adapters — the app records it, nothing asserts on it.
 _STUB_STAMP = MemoryStamp(sdk="stub", version="1")
@@ -86,7 +89,7 @@ def _live_link_count(db_conn, tenant: str, conversation_id: str) -> int:
 
 def _expire_pending_shares(db_conn, tenant: str) -> None:
     """Age every pending share of the tenant past its TTL (the old ``UPDATE … SET expires_at``)."""
-    with db_conn.write_sync("core") as txn:
+    with db_conn.write_sync("shares") as txn:
         for key, row in txn.prefix(PENDING_SHARES, tenant):
             row["expires_at"] = now_utc() - timedelta(days=1)
             txn.put(PENDING_SHARES, key, row)
@@ -149,7 +152,7 @@ def test_an_unrecognised_stored_permission_degrades_to_read(db_conn, tenant):
     store = ConversationShareStore(db_conn)
     _make_conv(db_conn, tenant, "c1", owner="alice")
     store.create_share(tenant, "c1", "bob", granted_by="alice", permission=Permission.WRITE)
-    with db_conn.write_sync("core") as txn:
+    with db_conn.write_sync("shares") as txn:
         row = txn.get(CONVERSATION_SHARES, (tenant, "c1", "bob"))
         row["permission"] = "superuser"
         txn.put(CONVERSATION_SHARES, (tenant, "c1", "bob"), row)
@@ -814,7 +817,7 @@ def test_invite_flags_an_address_that_can_never_join_this_org(share_client, tena
 
 def test_outside_org_is_false_for_an_address_in_the_owners_domain():
     """A Workspace tenant key *is* the hd domain, so a colleague at that domain is reachable."""
-    from rb2.serve.shares import _outside_org
+    from rb2.shares.router import _outside_org
 
     assert _outside_org("acme.com", "bob@acme.com") is False
     assert _outside_org("acme.com", "BOB@Acme.COM") is False
@@ -1177,34 +1180,58 @@ def test_a_grant_revoked_during_the_run_stops_the_turn_landing(share_client, db_
     from rb2.core.adapter import TurnContext
     from rb2.core.runtime import _persist_turn
     from rb2.serve.identity import Principal
+    from rb2.shares.access import SharesAccess
 
     share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
     _grant(db_conn, tenant, permission=Permission.WRITE)
-    before = _events_count(db_conn, tenant)
 
-    # Exactly the state at the end of an in-flight run bob was authorized to start.
-    ctx = TurnContext(
-        tenant_id=tenant,
-        conversation_id="c1",
-        run_input=RunAgentInput(
-            thread_id="c1", run_id="r1", messages=[], tools=[], context=[], state=None, forwarded_props={}
-        ),
-        principal=Principal(user_id="bob", tenant_key=tenant),
-        owner_user_id="alice",
-    )
+    def _persist_as_bob(run_id: str) -> int | None:
+        """One turn of bob's, at the state an in-flight run ends in.
+
+        ``access`` is passed explicitly and is the whole point: `_persist_turn` falls back to
+        `OwnerOnlyAccess` when it is omitted, under which bob — never the owner — is refused
+        whatever the share rows say. A call without it asserts nothing about revocation.
+        """
+        ctx = TurnContext(
+            tenant_id=tenant,
+            conversation_id="c1",
+            run_input=RunAgentInput(
+                thread_id="c1", run_id=run_id, messages=[], tools=[], context=[], state=None, forwarded_props={}
+            ),
+            principal=Principal(user_id="bob", tenant_key=tenant),
+            owner_user_id="alice",
+        )
+        return _persist_turn(
+            db_conn,
+            "stub",
+            run_id,
+            ctx,
+            [{"type": "TEXT_MESSAGE_CONTENT"}],
+            {"input_tokens": 1},
+            "hi",
+            "active",
+            access=SharesAccess(),
+        )
+
+    # The positive control, and it is load-bearing: it pins that this exact call *does* land while
+    # the grant stands, so the assertions below can only be explained by the revocation.
+    before = _events_count(db_conn, tenant)
+    assert _persist_as_bob("r0") is not None
+    landed = _events_count(db_conn, tenant)
+    assert landed > before
+
     ConversationShareStore(db_conn).delete_share(tenant, "c1", "bob", "alice")
 
     from rb2.history.stores.base import ConversationOwnershipError
 
-    # A drop is an exception now, not a sentinel: the caller has to distinguish "dropped" from
-    # "committed" to tell the writer, and `None` could not carry that.
+    # A drop is an exception now, not a sentinel (ADR 0056): the caller has to distinguish
+    # "dropped" from "committed" to tell the writer, and `None` could not carry that.
     with pytest.raises(ConversationOwnershipError):
-        _persist_turn(
-            db_conn, "stub", "r1", ctx, [{"type": "TEXT_MESSAGE_CONTENT"}], {"input_tokens": 1}, "hi", "active", None
-        )
-    assert _events_count(db_conn, tenant) == before
-    with db_conn.read() as view:  # and nothing was billed to him either
-        assert not any(row.get("actor_user_id") == "bob" for _, row in view.prefix(TURNS, tenant, "c1"))
+        _persist_as_bob("r1")
+    assert _events_count(db_conn, tenant) == landed
+    with db_conn.read() as view:  # and the revoked turn was not billed to him either
+        actor_turns = [row for _, row in view.prefix(TURNS, tenant, "c1") if row.get("actor_user_id") == "bob"]
+        assert len(actor_turns) == 1  # r0's, never r1's
 
 
 # --- #240: telling the writer when a turn was refused or dropped ---------------------------------
@@ -1632,6 +1659,15 @@ def test_write_grantee_still_cannot_manage_sharing(share_client, db_conn, tenant
     assert _list_shares(share_client, "c1", headers=bob).status_code == 404
     assert _invite(share_client, "c1", {"email": "x@acme.com"}, headers=bob).status_code == 404
     assert _create_share_link(share_client, "c1", "write", headers=bob).status_code == 404
+    # Nor may they re-permission or revoke an existing grant — including their own. "Write" is
+    # permission to converse, never to administer (ADR 0017), and these two verbs are the ones that
+    # would let a grantee quietly promote themselves or lock the owner's other invitees out.
+    assert _set_share_permission(share_client, "c1", "bob", "write", headers=bob).status_code == 404
+    # Revoking is deliberately idempotent — a non-owner gets 204 rather than a 404 that would
+    # reveal whether a grant exists. So the assertion is the effect, not the status: bob's own
+    # grant survives his attempt to delete it, and he still reaches the conversation.
+    assert _revoke_share(share_client, "c1", "bob", headers=bob).status_code == 204
+    assert _replay(share_client, "c1", headers=bob).status_code == 200
 
 
 def test_write_grantee_still_cannot_rate_or_clear_ratings(share_client, db_conn, tenant):

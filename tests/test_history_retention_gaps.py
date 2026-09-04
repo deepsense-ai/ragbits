@@ -12,7 +12,7 @@ import uuid
 from datetime import timedelta
 
 import pytest
-from rb2.core.store import AguiStore, ConversationShareStore, Permission
+from rb2.core.store import AguiStore, Permission
 from rb2.history.memory_journal import MemoryJournalStore
 from rb2.history.replication import enqueue_envelope
 from rb2.history.retention import (
@@ -35,13 +35,19 @@ from rb2.history.tables import (
     CORE,
     MEMORY_JOURNAL,
     REPLICATION_OUTBOX,
-    SHARE_LINKS,
-    SHARE_LINKS_BY_CONV,
     TENANT_KEYED,
     TURNS,
     now_utc,
     to_us,
 )
+from rb2.shares.store import SCHEMA as SHARES_SCHEMA
+from rb2.shares.store import (
+    SHARE_LINKS,
+    SHARE_LINKS_BY_CONV,
+    ConversationShareStore,
+)
+from rb2.shares.store import erase_conversation as erase_shares
+from rb2.shares.store import erase_tenant as erase_shares_tenant
 
 
 def _seed(db, tenant: str, cid: str, *, blob: bytes | None = None) -> str | None:
@@ -268,10 +274,13 @@ def test_delete_tenant_sweeps_every_core_table_of_that_tenant_only(db, tenant, t
     outbox_ids.append(_queue(db, tenant, "c1"))
     outbox_ids.append(_queue(db, tenant2, "c1"))
 
-    counts = delete_tenant(db, tenant)
+    # Sharing is an extension's now (ADR 0059), so its tables are swept through on_tenant_erase —
+    # in this same transaction — rather than from core's TENANT_KEYED list. The org link is the
+    # reason this matters: it is token-keyed, so only a sweep that walks the by-conversation index
+    # reaches it, and a link left behind stays redeemable by anyone holding the URL.
+    counts = delete_tenant(db, tenant, extension_erasers={"shares": erase_shares_tenant})
 
-    assert set(counts) == {SHARE_LINKS.name, *(t.name for t in TENANT_KEYED)}
-    assert counts[SHARE_LINKS.name] == 1
+    assert set(counts) == {t.name for t in TENANT_KEYED} | {t.name for t in SHARES_SCHEMA.tables}
     assert counts[CONVERSATIONS.name] == 2
     assert counts[AGUI_EVENTS.name] == 4
     assert counts[MEMORY_JOURNAL.name] == 2
@@ -329,9 +338,9 @@ def test_erase_revokes_the_org_share_link(db, tenant):
     token = shares.upsert_org_link(tenant, "c1", "alice", Permission.READ)["token"]
     assert shares.resolve_link(token, tenant) == "c1"
 
-    counts = erase_conversation(db, tenant, "c1")
+    counts = erase_conversation(db, tenant, "c1", extension_erasers={"shares": erase_shares})
 
-    assert counts["share_links"] == 1
+    assert counts[SHARE_LINKS.name] == 1
     assert shares.resolve_link(token, tenant) is None
     with db.read() as view:
         assert view.get(SHARE_LINKS, (token,)) is None

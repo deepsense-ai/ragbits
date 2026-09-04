@@ -191,10 +191,11 @@ def test_a_server_boots_with_no_identity_extension_installed():
 
         app = build_fastapi_app(adapters={}, extensions={"web": web_extension()})
         with TestClient(app) as client:
-            # Nothing can name a caller, so every protected route refuses one — including the
-            # sharing routes, which 401 before they ever get as far as needing a directory.
+            # Nothing can name a caller, so every protected route refuses one.
             assert client.get("/api/conversations").status_code == 401
-            assert client.get("/api/conversations/shares", params={"conversation_id": "x"}).status_code == 401
+            # The sharing routes are not here at all: they belong to rb2-shares, which this
+            # pinned extension set does not install (ADR 0059). They used to 401 from core.
+            assert client.get("/api/conversations/shares", params={"conversation_id": "x"}).status_code == 404
             # The auth routes are gone with the package that contributed them.
             assert client.get("/api/auth/user").status_code == 404
             assert client.get("/api/config").json()["authentication"]["enabled"] is False

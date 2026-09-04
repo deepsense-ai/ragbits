@@ -8,7 +8,7 @@ RedbBlobStore bytes, memory journal, shares, pending shares) and then erases it.
 from __future__ import annotations
 
 import pytest
-from rb2.core.store import AguiStore, ConversationShareStore, Permission
+from rb2.core.store import AguiStore, Permission
 from rb2.history.blobs import RedbBlobStore
 from rb2.history.memory_journal import MemoryJournalStore
 from rb2.history.retention import erase_conversation
@@ -18,18 +18,22 @@ from rb2.history.tables import (
     BLOB_REFS,
     BLOBS,
     CONVERSATION_BLOBS,
-    CONVERSATION_SHARES,
     CONVERSATIONS,
     CONVERSATIONS_BY_UPDATED,
     CORE_SCHEMA,
     LLM_CALLS,
     MEMORY_JOURNAL,
-    PENDING_SHARES,
-    PENDING_SHARES_BY_EMAIL,
-    SHARES_BY_GRANTEE,
     TURNS,
 )
 from rb2.db import Database, apply_schemas
+from rb2.shares.store import (
+    CONVERSATION_SHARES,
+    PENDING_SHARES,
+    PENDING_SHARES_BY_EMAIL,
+    SHARES_BY_GRANTEE,
+    ConversationShareStore,
+)
+from rb2.shares.store import erase_conversation as erase_shares
 
 TENANT = "tenant-a"
 OWNER = "alice"
@@ -96,12 +100,14 @@ def _prefix_empty(db: Database, table, *parts) -> bool:
 def test_erase_leaves_gravestone_and_sweeps_everything(db: Database):
     refs = _build_conversation(db, "conv-1", linked=b"linked-bytes", mentioned=b"mentioned-bytes")
 
-    counts = erase_conversation(db, TENANT, "conv-1")
+    # Sharing is an extension's now (ADR 0059): its rows are swept through the on_erase seam, in
+    # this same transaction, and its own table names are what the report carries.
+    counts = erase_conversation(db, TENANT, "conv-1", extension_erasers={"shares": erase_shares})
     assert counts["conversation"] == 1
     assert counts["agui_events"] == 3
     assert counts["memory_journal"] == 2
-    assert counts["shares"] == 1
-    assert counts["pending_shares"] == 1
+    assert counts[CONVERSATION_SHARES.name] == 1
+    assert counts[PENDING_SHARES.name] == 1
     assert counts["turns"] == 1
     assert counts["llm_calls"] == 1
 

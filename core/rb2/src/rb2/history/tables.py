@@ -102,30 +102,6 @@ CLAUDE_SESSIONS_BY_CONV = CORE.table(
 # -> {kind: "entry"|"checkpoint", sdk, sdk_version, payload: bytes, created_at}
 MEMORY_JOURNAL = CORE.table("memory_journal", key=("tenant", "conversation_id", KeyColumn("seq", "int")))
 
-# -> {permission, granted_by, seen_at, created_at}
-CONVERSATION_SHARES = CORE.table("conversation_shares", key=("tenant", "conversation_id", "grantee_user_id"))
-# (index) -> {} — the "shared with me" scan. Maintained ONLY by ConversationShareStore.
-SHARES_BY_GRANTEE = CORE.table(
-    "shares_by_grantee", key=("tenant", "grantee_user_id", "conversation_id"), replicate=False
-)
-
-# -> {tenant_id, conversation_id, created_by, permission, revoked_at, created_at}
-# The one core table NOT keyed by tenant: the token is a global capability handle (mirrors the
-# SQL primary key); resolve_link checks the row's tenant before answering.
-SHARE_LINKS = CORE.table("share_links", key=("token",))
-# (index) -> {} — all links ever minted for a conversation.
-SHARE_LINKS_BY_CONV = CORE.table("share_links_by_conv", key=("tenant", "conversation_id", "token"), replicate=False)
-# (index) -> {token} — THE live link (structurally at most one; replaces the partial unique
-# index), derived from share_links. Maintained ONLY by ConversationShareStore.
-SHARE_LINK_LIVE = CORE.table("share_link_live", key=("tenant", "conversation_id"), replicate=False)
-
-# -> {permission, granted_by, expires_at, created_at}
-PENDING_SHARES = CORE.table("pending_shares", key=("tenant", "conversation_id", "email"))
-# (index) -> {} — the claim-by-email scan.
-PENDING_SHARES_BY_EMAIL = CORE.table(
-    "pending_shares_by_email", key=("tenant", "email", "conversation_id"), replicate=False
-)
-
 # -> {turn_id, tenant, conversation_id, rows: [{table, key, value|None}], blob_refs, created_at}
 # The replication outbox (ADR 0027): one row per committed turn, written in the turn's own
 # transaction with every replicating row the turn wrote (the turn envelope), deleted when the
@@ -149,23 +125,16 @@ _ALL = [
     CLAUDE_SESSIONS_BY_UUID,
     CLAUDE_SESSIONS_BY_CONV,
     MEMORY_JOURNAL,
-    CONVERSATION_SHARES,
-    SHARES_BY_GRANTEE,
-    SHARE_LINKS,
-    SHARE_LINKS_BY_CONV,
-    SHARE_LINK_LIVE,
-    PENDING_SHARES,
-    PENDING_SHARES_BY_EMAIL,
     REPLICATION_OUTBOX,
 ]
 
 CORE_SCHEMA = Schema(version=1, tables=list(_ALL))
 
-#: Tables whose keys start with tenant_id — what tenant erasure prefix-deletes. SHARE_LINKS is
-#: the documented exception (token-keyed); delete_tenant handles it via SHARE_LINKS_BY_CONV.
+#: Tables whose keys start with tenant_id — what tenant erasure prefix-deletes.
 #: REPLICATION_OUTBOX is id-keyed and outlives any one tenant's rows on purpose: a queued turn of
-#: an erased tenant still ships, and the aggregate applies its own erasure.
-TENANT_KEYED = [t for t in _ALL if t is not SHARE_LINKS and t is not REPLICATION_OUTBOX]
+#: an erased tenant still ships, and the aggregate applies its own erasure. An extension's tables
+#: are its own; they are swept through its ``on_tenant_erase`` hook, never from this list.
+TENANT_KEYED = [t for t in _ALL if t is not REPLICATION_OUTBOX]
 
 
 def now_utc() -> datetime:

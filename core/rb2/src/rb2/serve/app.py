@@ -102,7 +102,6 @@ from .identity import (
 )
 from .launcher import INSTANCE_ENV
 from .schemas import installed_schemas, schema_owners
-from .shares import shares_router
 
 logger = logging.getLogger("serve")
 
@@ -597,7 +596,6 @@ def build_fastapi_app(
         allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["*"],
     )
-    app.include_router(shares_router())
     for _ext in resolved_extensions.values():
         for _router in _ext.routers:
             app.include_router(_router)
