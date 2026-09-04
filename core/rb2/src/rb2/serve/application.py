@@ -299,9 +299,9 @@ class RagbitsApp:
         host/port when ``uds`` is passed or the launcher hands one down via ``AGUI_UDS``."""
         import uvicorn
 
-        from rb2.core.config import serve_bind_kwargs
+        from rb2.core.config import serve_bind_kwargs, serve_shutdown_kwargs
 
-        uvicorn.run(self.fastapi(), **serve_bind_kwargs(host, port, uds))
+        uvicorn.run(self.fastapi(), **serve_bind_kwargs(host, port, uds), **serve_shutdown_kwargs())
 
 
 def create_app(

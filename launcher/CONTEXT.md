@@ -116,6 +116,13 @@ A versioned, fixture-backed document both sides test against — the execution-p
 and the agent-image contract; a behaviour outside it is not promised.
 _Avoid_: spec (bare), API, interface
 
+**Shutdown budget**:
+How long an instance has between SIGTERM and being killed, *as the instance is told it* — stated
+by whoever runs it, because only they know. The same duration seen from the other side is the
+grace period the environment grants; the budget is what the instance sizes its teardown against.
+_Avoid_: grace period (the granting side of the same duration), timeout, shutdown window, drain
+(the replication one)
+
 ### Replication
 
 **Write-ahead store**:

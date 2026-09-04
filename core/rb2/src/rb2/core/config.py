@@ -110,6 +110,47 @@ def serve_uds() -> str | None:
     return os.getenv("AGUI_UDS") or None
 
 
+#: The environment's answer to how long this instance has between SIGTERM and being killed
+#: (contract/agent-image/v1.md, "The process"). Set by whoever runs the image — a Kubernetes
+#: provider's grace period, the local provider's own, a developer's shell — because only they know.
+SHUTDOWN_BUDGET_ENV = "RAGBITS_SHUTDOWN_BUDGET_S"
+
+
+def shutdown_budget_s() -> int | None:
+    """How long this instance has from SIGTERM to exit, or ``None`` when nothing said.
+
+    ``None`` on purpose rather than a default: the contract asks the *environment* for this number,
+    and one invented here would be a deadline the image promised nobody in an environment that never
+    mentioned one. A malformed or non-positive value reads as absent, loudly, so a typo cannot
+    silently become a deadline.
+    """
+    load_env()
+    raw = os.getenv(SHUTDOWN_BUDGET_ENV)
+    if raw is None or not raw.strip():
+        return None
+    try:
+        budget = int(float(raw))
+    except ValueError:
+        logger.warning("%s=%r is not a number of seconds; leaving the shutdown unbounded", SHUTDOWN_BUDGET_ENV, raw)
+        return None
+    if budget <= 0:
+        logger.warning("%s=%r is not a positive budget; leaving the shutdown unbounded", SHUTDOWN_BUDGET_ENV, raw)
+        return None
+    return budget
+
+
+def serve_shutdown_kwargs() -> dict[str, int]:
+    """The uvicorn shutdown arguments for this environment: ``{}`` unless the environment stated a
+    budget (:func:`shutdown_budget_s`).
+
+    A cap on uvicorn's *connection* drain, which is only one phase of shutting down — the lifespan's
+    own shutdown runs after it and uvicorn does not bound that at all. Honouring the budget end to
+    end is the app lifespan's job (``rb2.serve.app``); this is the phase uvicorn owns.
+    """
+    budget = shutdown_budget_s()
+    return {} if budget is None else {"timeout_graceful_shutdown": budget}
+
+
 #: How often the web channel writes an SSE comment (``: keep-alive``) into a turn's stream while
 #: no real event was written. Idle hops — a load balancer, an ingress, a CDN — close a silent
 #: response and the launcher reads that as a disconnect, which cancels the run (ADR 0013); a

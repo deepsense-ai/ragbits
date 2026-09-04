@@ -11,9 +11,9 @@ ids — ``tests/test_conform.py`` compares the two sets, so neither side can gro
 other does not know about. Read that table for what each id means; the functions here only say how it
 is established.
 
-Three checks need the image itself (a container started without the launcher's public key, and the
-image's own labels). Under ``--url``, where a pipeline manages the container, they are reported as
-skipped — a gate that silently drops what it cannot do is worse than one that says so.
+Six checks need the image itself (a container started without the launcher's public key, the
+image's own labels, and the termination scenario). Under ``--url``, where a pipeline manages the
+container, they are reported as skipped — a gate that silently drops what it cannot do is worse than one that says so.
 """
 
 from __future__ import annotations
@@ -22,16 +22,19 @@ import argparse
 import base64
 import contextlib
 import json
+import os
 import re
 import secrets
+import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import IO, Any, Literal
 
 from cryptography.hazmat.primitives import serialization
@@ -99,6 +102,32 @@ def http_get(base_url: str, path: str, headers: Mapping[str, str] | None = None)
         return Response(refused.code, refused.read(), dict(refused.headers))
 
 
+#: What `docker inspect` reports for a container the daemon had to SIGKILL (128 + SIGKILL).
+SIGKILL_EXIT = 137
+
+
+@dataclass(frozen=True)
+class Termination:
+    """What one termination scenario observed (contract/agent-image/v1.md, "The process").
+
+    Two ways a scenario produces no observation, and the contract tells them apart.
+    ``unavailable`` is something the image never promised — no image to start (``--url``), or one
+    that refuses an unauthenticated turn, which no clause requires it to admit; every termination
+    check then **skips**, because the property was not established and that is not a pass.
+    ``refused`` is a stated **must** gone unmet — no ``rb2.conform`` under ``RAGBITS_CONFORM`` — and
+    every termination check then **fails**: a requirement that answers "skipped" when it is unmet is
+    not a requirement at all.
+    """
+
+    budget_s: float
+    exit_code: int | None = None
+    took_s: float | None = None
+    #: The interrupted conversation's status, read back after the image was restarted on its state.
+    status: str | None = None
+    unavailable: str | None = None
+    refused: str | None = None
+
+
 @dataclass
 class Target:
     """What a check is given: how to reach the image, and who it thinks it is."""
@@ -107,12 +136,38 @@ class Target:
     instance: str
     launcher: Launcher
     get: Callable[[str, str, Mapping[str, str] | None], Response] = http_get
-    #: Set when the runner started the container itself; the three image-only checks need it.
+    #: Set when the runner started the container itself; the image-only checks need it.
     image: str | None = None
     docker: str = "docker"
+    #: How the termination scenario is carried out. Injectable for the same reason ``get`` is: the
+    #: judgement of what it observed is testable without docker. Wrapped in a lambda rather than
+    #: named directly because ``run_termination`` is defined further down and takes a ``Target``.
+    terminate: Callable[[Target], Termination] = lambda target: run_termination(target)
+    #: The one run of the scenario, filled by whichever termination check needed it first.
+    _termination: Termination | None = field(init=False, default=None, repr=False)
 
     def fetch(self, path: str, headers: Mapping[str, str] | None = None) -> Response:
         return self.get(self.base_url, path, headers)
+
+    def termination(self) -> Termination:
+        """The termination scenario, run at most once. It is by far the most expensive thing this
+        runner does — two containers and a turn — and three checks judge the one run of it."""
+        if self._termination is None:
+            try:
+                self._termination = self.terminate(self)
+            except Exception as broke:  # noqa: BLE001 - cached as a skip, so it is never run twice
+                # Cached rather than re-raised so the two checks behind this one do not each pay for
+                # another whole scenario. Something that could not carry the scenario out did not
+                # establish the property, which is a skip; an image defect answers as a
+                # ``refused``/``unavailable`` verdict, not as an exception. A docker daemon that
+                # cannot start the image at all still raises ``SystemExit`` past this, exactly as
+                # ``running()`` does for the checks that start their own container: there is then no
+                # container to judge and the whole run says so.
+                self._termination = Termination(
+                    budget_s=0.0,
+                    unavailable=f"the termination scenario could not be carried out: {type(broke).__name__}: {broke}",
+                )
+        return self._termination
 
     def signed(self, **mint: Any) -> dict[str, str]:
         mint.setdefault("aud", self.instance)
@@ -285,6 +340,69 @@ def check_provenance_source(target: Target) -> Outcome:
     return _label(target, "org.opencontainers.image.source")
 
 
+def _observed(target: Target) -> tuple[Termination | None, Outcome | None]:
+    """The scenario's observations, or the verdict that stands in for them.
+
+    A violated must fails; a property that could not be established skips. Shared by the three
+    checks so the two cannot drift apart between them.
+    """
+    run = target.termination()
+    if run.refused is not None:
+        return None, failed(run.refused)
+    if run.unavailable is not None:
+        return None, skipped(run.unavailable)
+    return run, None
+
+
+def check_termination_signal(target: Target) -> Outcome:
+    """That SIGTERM reached the server and stopped the work, rather than the container being killed
+    with the run still in it. Exit 137 is the daemon's SIGKILL at the end of the budget."""
+    run, verdict = _observed(target)
+    if run is None:
+        return verdict or failed("no observation")
+    if run.exit_code is None:
+        return failed("the container never reported an exit status")
+    if run.exit_code == SIGKILL_EXIT:
+        return failed(f"killed after {run.budget_s:.0f}s with the run still in flight — SIGTERM had no effect")
+    return passed(f"exited on its own (status {run.exit_code})")
+
+
+def check_termination_records(target: Target) -> Outcome:
+    """That the interrupted turn is in the record afterwards. Read back from a restart of the same
+    image on the same state, because the property is what survived, not what the process looked like
+    on its way out — an image that abandons the turn exits *faster* than one that persists it."""
+    run, verdict = _observed(target)
+    if run is None:
+        return verdict or failed("no observation")
+    if run.status is None:
+        return failed("the interrupted turn left no conversation to read back")
+    if run.status != "cancelled":
+        return failed(f"the interrupted turn was recorded {run.status!r}, not 'cancelled'")
+    return passed("cancelled")
+
+
+#: How much of what the runner measured is the runner's own, not the image's. ``took_s`` wraps the
+#: whole ``docker stop`` invocation — client startup, the API round-trip, the daemon's wait — while
+#: the image was told (``RAGBITS_SHUTDOWN_BUDGET_S``) it has the full budget. An image exiting at the
+#: wire must not fail on that overhead; one genuinely overrunning is SIGKILLed by the daemon and
+#: fails on its exit code regardless of this slack.
+TOOK_SLACK_S = 1.0
+
+
+def check_termination_exit(target: Target) -> Outcome:
+    """That the process finished what it owed inside the budget it was given, and exited cleanly."""
+    run, verdict = _observed(target)
+    if run is None:
+        return verdict or failed("no observation")
+    if run.took_s is None:
+        return failed("the container never exited")
+    if run.took_s > run.budget_s + TOOK_SLACK_S:
+        return failed(f"took {run.took_s:.1f}s against a {run.budget_s:.0f}s budget")
+    if run.exit_code != 0:
+        return failed(f"exited {run.exit_code} after {run.took_s:.1f}s")
+    return passed(f"{run.took_s:.1f}s of a {run.budget_s:.0f}s budget")
+
+
 #: Every id in the contract's Conformance table, in its order. The pairing is enforced by a test.
 CHECKS: dict[str, Callable[[Target], Outcome]] = {
     "listen.port": check_listen_port,
@@ -303,6 +421,9 @@ CHECKS: dict[str, Callable[[Target], Outcome]] = {
     "launcher.absent-key": check_launcher_absent_key,
     "provenance.revision": check_provenance_revision,
     "provenance.source": check_provenance_source,
+    "termination.signal": check_termination_signal,
+    "termination.records": check_termination_records,
+    "termination.exit": check_termination_exit,
 }
 
 
@@ -354,6 +475,40 @@ def await_answer(base_url: str, *, timeout: float = BOOT_TIMEOUT_S) -> bool:
     return False
 
 
+def run_argv(
+    docker: str,
+    env: Mapping[str, str],
+    *,
+    remove: bool,
+    mount: tuple[str, str] | None = None,
+) -> list[str]:
+    """The ``docker run`` arguments for one container of the image under test.
+
+    Published on loopback only: every check dials 127.0.0.1, and a bare ``port:port`` binds
+    0.0.0.0 *through* the host firewall — exposing the agent under test, which needs no launcher
+    token for its chat routes, to the network for the length of the run.
+    """
+    argv = [docker, "run", "--detach"]
+    if remove:
+        argv.append("--rm")
+    argv += ["--publish", f"127.0.0.1:{env['PORT']}:{env['PORT']}"]
+    if mount is not None:
+        argv += ["--volume", f"{mount[0]}:{mount[1]}"]
+    for key, value in env.items():
+        argv += ["--env", f"{key}={value}"]
+    return argv
+
+
+def start_container(image: str, argv: list[str], *, docker: str) -> str:
+    """Start it, or fail the whole run. A daemon that cannot start the image under test has not
+    found a defect in it — the gate has nothing to judge, and saying so beats reporting sixteen
+    checks against a container that never existed."""
+    started = _docker(*argv, "--", image)
+    if started.returncode != 0:
+        raise SystemExit(f"could not start {image}:\n{started.stderr.strip()}")
+    return started.stdout.strip()
+
+
 @contextlib.contextmanager
 def running(
     image: str,
@@ -371,16 +526,7 @@ def running(
     """
     port = _free_port()
     env = container_env(port, instance, public_key)
-    # Published on loopback only: every check dials 127.0.0.1, and a bare `port:port` binds
-    # 0.0.0.0 *through* the host firewall — exposing the agent under test, which needs no
-    # launcher token for its chat routes, to the network for the length of the run.
-    argv = [docker, "run", "--rm", "--detach", "--publish", f"127.0.0.1:{port}:{port}"]
-    for key, value in env.items():
-        argv += ["--env", f"{key}={value}"]
-    started = _docker(*argv, "--", image)
-    if started.returncode != 0:
-        raise SystemExit(f"could not start {image}:\n{started.stderr.strip()}")
-    container = started.stdout.strip()
+    container = start_container(image, run_argv(docker, env, remove=True), docker=docker)
     base_url = f"http://127.0.0.1:{port}"
     try:
         if not await_answer(base_url):
@@ -415,6 +561,215 @@ def inspect_labels(image: str, *, docker: str = "docker") -> dict[str, str]:
     if shown.returncode != 0:
         raise SystemExit(f"could not inspect {image}:\n{shown.stderr.strip()}")
     return json.loads(shown.stdout.strip() or "null") or {}
+
+
+# --- the termination scenario ---------------------------------------------------------------------
+# One run of it answers all three `termination.*` checks. Everything here drives docker; what it
+# observed is judged by the pure functions above, which is where the unit tests are.
+
+#: The budget a conformance run hands the image. Generous next to the five seconds the contract
+#: allows for reaching the record, tight enough that a wedged image fails a build rather than
+#: stalling it.
+CONFORM_BUDGET_S = 15
+
+#: Where the runner mounts the state directory it owns. A path of its own, not the image's default:
+#: the contract makes `RAGBITS_STATE_DIR` the provider's to compute, and here the runner is one.
+CONFORM_STATE_MOUNT = "/var/lib/ragbits-conform"
+
+#: How long to wait for the conformance agent to actually be generating before interrupting it.
+CONFORM_STREAM_WAIT_S = 30.0
+
+#: What "it is generating" looks like on the wire. The *event type* rather than any text: a delta's
+#: content could collide with anything else the frame carries — the conversation id among it — and a
+#: sentinel that the very first frame satisfies would prove nothing at all.
+CONFORM_STREAMING_SENTINEL = b"TEXT_MESSAGE_CONTENT"
+
+#: How many of them to see before interrupting. More than one, so the check distinguishes an agent
+#: that is *still* producing from one that emitted a single frame and stopped.
+CONFORM_STREAMING_FRAMES = 2
+
+
+def _start(image: str, env: Mapping[str, str], *, mount: tuple[str, str], docker: str) -> tuple[str, str]:
+    """One container for the termination scenario, with the runner's own state directory bound in.
+
+    Deliberately without ``--rm``: this scenario reads the exit code *after* the container has
+    stopped, which a self-removing container no longer has.
+    """
+    container = start_container(image, run_argv(docker, env, remove=False, mount=mount), docker=docker)
+    return container, f"http://127.0.0.1:{env['PORT']}"
+
+
+def termination_env(port: int, instance: str, budget_s: int) -> dict[str, str]:
+    """What a conformance run sets on top of the contract's usual environment: a state directory it
+    owns, the no-auth escape hatch (a runner has no end-user credential and needs a turn), the
+    conformance switch, and the budget the image is being held to."""
+    env = container_env(port, instance, public_key=None)
+    env.update(
+        {
+            "RAGBITS_STATE_DIR": CONFORM_STATE_MOUNT,
+            "RAGBITS_AUTH_DISABLED": "1",
+            "RAGBITS_CONFORM": "1",
+            "RAGBITS_SHUTDOWN_BUDGET_S": str(budget_s),
+        }
+    )
+    return env
+
+
+def conform_agent_name() -> str:
+    """The agent name the serve layer registers while ``RAGBITS_CONFORM`` is set — imported rather
+    than re-spelled here, so the runner can never drive an agent the server does not serve.
+
+    Lazily, because importing ``rb2.serve`` pulls the web framework in and this runner is a CLI
+    that does not otherwise need one.
+    """
+    from rb2.serve.adapters import CONFORM_AGENT
+
+    return CONFORM_AGENT
+
+
+def _open_conform_turn(base_url: str, conversation: str, budget_s: float) -> tuple[Any | None, Termination | None]:
+    """A run against ``rb2.conform``, held open until it is visibly generating.
+
+    The stream stays open on purpose: closing it first would cancel the turn through the *disconnect*
+    path and record it cancelled for a reason this check is not making. What is under test is what
+    SIGTERM does to a run someone is still watching.
+
+    Answers either the live stream or the verdict that replaces the whole scenario — a skip where
+    the image promised nothing, a failure where it did (see :class:`Termination`).
+    """
+    agent = conform_agent_name()
+    payload = {
+        "threadId": conversation,
+        "runId": "conform-1",
+        "messages": [{"id": "u1", "role": "user", "content": "conformance run"}],
+        "tools": [],
+        "context": [],
+        "state": None,
+        "forwardedProps": {"agent": agent},
+    }
+    request = urllib.request.Request(
+        f"{base_url}/agui",
+        data=json.dumps(payload).encode(),
+        headers={"content-type": "application/json"},
+        method="POST",
+    )
+    try:
+        response = urllib.request.urlopen(request, timeout=CONFORM_STREAM_WAIT_S)  # noqa: S310 - loopback, built here
+    except urllib.error.HTTPError as refused:
+        if refused.code == 401:
+            # Nothing in the contract makes an image admit an unauthenticated caller, so this is a
+            # property that could not be established rather than one the image got wrong.
+            return None, _cannot(budget_s, "the image refuses an unauthenticated turn, so no run can be put in flight")
+        return None, _cannot(budget_s, f"POST /agui answered {refused.code}; no run could be put in flight")
+    except OSError as broke:
+        return None, _cannot(budget_s, f"POST /agui could not be made: {broke}")
+
+    # Past this point the image accepted the turn, so serving `rb2.conform` is a must it either
+    # met or did not — every way out below is a failure, never a skip.
+    seen = 0
+    deadline = time.monotonic() + CONFORM_STREAM_WAIT_S
+    while time.monotonic() < deadline:
+        try:
+            chunk = response.read1(4096)
+        except OSError as broke:
+            return None, _violated(budget_s, f"the run against {agent!r} broke off: {broke}")
+        if not chunk:
+            ended = f"the run ended before it could be interrupted; does this image serve {agent!r}?"
+            return None, _violated(budget_s, ended)
+        if b"RUN_ERROR" in chunk:
+            return None, _violated(budget_s, f"the image answered a run against {agent!r} with RUN_ERROR")
+        seen += chunk.count(CONFORM_STREAMING_SENTINEL)
+        if seen >= CONFORM_STREAMING_FRAMES:
+            return response, None
+    return None, _violated(budget_s, f"{agent!r} never streamed anything to interrupt")
+
+
+def _cannot(budget_s: float, why: str) -> Termination:
+    """The property could not be established — a skip."""
+    return Termination(budget_s=budget_s, unavailable=why)
+
+
+def _violated(budget_s: float, why: str) -> Termination:
+    """A stated must went unmet — a failure."""
+    return Termination(budget_s=budget_s, refused=why)
+
+
+def _exit_code(docker: str, container: str) -> int | None:
+    shown = _docker(docker, "inspect", "--format", "{{.State.ExitCode}}", "--", container)
+    if shown.returncode != 0:
+        return None
+    try:
+        return int(shown.stdout.strip())
+    except ValueError:
+        return None
+
+
+def _read_status_back(target: Target, budget_s: int, conversation: str, mount: tuple[str, str]) -> str | None:
+    """Start the same image again on the same state and ask it what it recorded.
+
+    Over HTTP rather than by reading the database, so the assertion stays on the contract's own
+    surface and this runner learns nothing about how an image stores anything.
+    """
+    env = termination_env(_free_port(), target.instance, budget_s)
+    container, base_url = _start(target.image or "", env, mount=mount, docker=target.docker)
+    try:
+        if not await_answer(base_url):
+            return None
+        answer = http_get(base_url, f"/api/conversations/replay?conversation_id={conversation}")
+        if answer.status != 200:
+            return None
+        return (answer.json() or {}).get("status")
+    finally:
+        _docker(target.docker, "rm", "--force", container)
+
+
+def run_termination(target: Target) -> Termination:
+    """Start the image, put a run in flight, SIGTERM it, and read back what survived."""
+    budget = CONFORM_BUDGET_S
+    if target.image is None:
+        return _cannot(budget, "needs to start and stop the image; pass --image")
+
+    state = tempfile.mkdtemp(prefix="ragbits-conform-")
+    # The image runs as a user of its own (uid 1000 in the reference image) and this directory
+    # belongs to whoever ran the pipeline. Widening a throwaway directory is the portable way to
+    # hand a bind mount to an unknown uid — and note this deliberately differs from what
+    # `tests/e2e/test_pod_boundary_cancellation.py` does, which runs the container as the host's
+    # own uid: that suite reads the database back *on the host*, while this one reads the record
+    # over HTTP from a second container. A conformance run must judge the image as a provider would
+    # start it, so it never overrides the uid the image ships with.
+    os.chmod(state, 0o777)
+    mount = (state, CONFORM_STATE_MOUNT)
+    # Not prefixed with anything the wire also carries: this id is echoed back in every frame.
+    conversation = f"rc-{secrets.token_hex(4)}"
+    container: str | None = None
+    stream = None
+    try:
+        env = termination_env(_free_port(), target.instance, budget)
+        container, base_url = _start(target.image, env, mount=mount, docker=target.docker)
+        if not await_answer(base_url):
+            return _cannot(budget, "the image did not answer when started for this check")
+        stream, verdict = _open_conform_turn(base_url, conversation, budget)
+        if stream is None:
+            return verdict or _cannot(budget, "no run could be put in flight")
+
+        # The kubelet's sequence, and `docker stop --time` is it verbatim: SIGTERM, wait, SIGKILL.
+        started = time.monotonic()
+        _docker(target.docker, "stop", "--time", str(budget), container)
+        took = time.monotonic() - started
+        code = _exit_code(target.docker, container)
+        return Termination(
+            budget_s=budget,
+            exit_code=code,
+            took_s=took,
+            status=_read_status_back(target, budget, conversation, mount),
+        )
+    finally:
+        if stream is not None:
+            with contextlib.suppress(OSError):
+                stream.close()
+        if container is not None:
+            _docker(target.docker, "rm", "--force", container)
+        shutil.rmtree(state, ignore_errors=True)
 
 
 # --- the run -------------------------------------------------------------------------------------

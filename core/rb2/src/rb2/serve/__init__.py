@@ -19,11 +19,11 @@ def run(host: str | None = None, port: int | None = None, uds: str | None = None
     socket instead of host/port when ``uds`` is passed or ``AGUI_UDS`` is set."""
     import uvicorn
 
-    from rb2.core.config import serve_bind_kwargs
+    from rb2.core.config import serve_bind_kwargs, serve_shutdown_kwargs
 
     from .app import build_fastapi_app
 
-    uvicorn.run(build_fastapi_app(), **serve_bind_kwargs(host, port, uds))
+    uvicorn.run(build_fastapi_app(), **serve_bind_kwargs(host, port, uds), **serve_shutdown_kwargs())
 
 
 __all__ = ["RagbitsApp", "UIConfig", "create_app", "run"]

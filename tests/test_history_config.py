@@ -239,6 +239,25 @@ def test_serve_uds(monkeypatch: pytest.MonkeyPatch, raw: str | None, expected: s
     assert serve_config.serve_uds() == expected
 
 
+def test_shutdown_budget_bounds_uvicorn_only_when_the_environment_states_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The contract puts the exit bound in the environment because only the environment knows it
+    (contract/agent-image/v1.md, "The process"). Absent, the server keeps uvicorn's own default —
+    this reader must not invent a deadline nobody asked for."""
+    monkeypatch.delenv("RAGBITS_SHUTDOWN_BUDGET_S", raising=False)
+    assert serve_config.serve_shutdown_kwargs() == {}
+
+    monkeypatch.setenv("RAGBITS_SHUTDOWN_BUDGET_S", "25")
+    assert serve_config.serve_shutdown_kwargs() == {"timeout_graceful_shutdown": 25}
+
+
+def test_a_malformed_shutdown_budget_is_no_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A typo must not become a deadline: an unreadable value reads as absent, loudly in the log."""
+    monkeypatch.setenv("RAGBITS_SHUTDOWN_BUDGET_S", "thirty")
+    assert serve_config.serve_shutdown_kwargs() == {}
+
+
 def test_sse_heartbeat_defaults_on_and_zero_disables(monkeypatch: pytest.MonkeyPatch) -> None:
     """The heartbeat is on by default — a laptop run never notices it, a deployment always needs
     it (idle hops kill silent streams) — and ``0`` is the documented off switch."""

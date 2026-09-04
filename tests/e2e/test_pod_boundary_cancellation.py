@@ -89,7 +89,12 @@ def instance(tmp_path: Path) -> Iterator[Instance]:
     env = container_env(port, "e2e-0", public_key=None)
     env.pop("RAGBITS_LAUNCHER")  # no launcher in front: the test is the launcher
     env.update({"RAGBITS_AUTH_DISABLED": "1", "RAGBITS_TENANT_ID": TENANT, "RAGBITS_STATE_DIR": "/var/lib/agent"})
-    argv = ["run", "--detach", "--publish", f"127.0.0.1:{port}:{port}"]
+    # Run as whoever runs the suite, not the image's uid 1000: the claim is a bind mount, so a
+    # database the container creates has to be readable back on the host at the end of the test —
+    # which is where this reads the recorded turn from. Without it the suite only works for a
+    # developer who happens to be uid 1000.
+    argv = ["run", "--detach", "--user", f"{os.getuid()}:{os.getgid()}"]
+    argv += ["--publish", f"127.0.0.1:{port}:{port}"]
     argv += ["--volume", f"{SERVER}:/app/server.py:ro", "--volume", f"{state}:/var/lib/agent"]
     for key, value in env.items():
         argv += ["--env", f"{key}={value}"]

@@ -43,6 +43,7 @@ import os
 import re
 import signal
 import threading
+import time
 from collections import Counter
 from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 from contextlib import asynccontextmanager
@@ -56,7 +57,7 @@ from rb2.db import Database, apply_schemas
 
 from rb2.core import background
 from rb2.core.adapter import AgentAdapter
-from rb2.core.config import allowed_origins, base_url_is_local, cors_origins_defaulted
+from rb2.core.config import allowed_origins, base_url_is_local, cors_origins_defaulted, shutdown_budget_s
 from rb2.core.epilogue import DEFAULT_EPILOGUE_BUDGET_S, EpilogueProducer
 from rb2.core.extension import (
     Extension,
@@ -91,7 +92,7 @@ from rb2.history.local_first import install as install_aggregate_reader
 from rb2.history.memory_journal import PayloadCipher
 from rb2.history.retention import ERASE_USAGE_MODES, aerase_conversation
 
-from .adapters import default_adapters
+from .adapters import resolve_adapters
 from .identity import (
     NoAuthProvider,
     UserDirectory,
@@ -108,6 +109,27 @@ logger = logging.getLogger("serve")
 # On graceful shutdown, how long to let in-flight background annotation tasks finish persisting
 # before cancelling stragglers (so a just-committed turn's labels still land without hanging shutdown).
 _SHUTDOWN_ANNOTATION_GRACE_S = 5.0
+
+
+#: When this process must be gone by, as a monotonic instant — stamped from
+#: ``RAGBITS_SHUTDOWN_BUDGET_S`` the moment SIGTERM arrives, and ``None`` when the environment stated
+#: no budget (contract/agent-image/v1.md, "The process"). Module state because the signal handler
+#: and the lifespan's teardown are the two halves of one shutdown and share no object.
+_shutdown_deadline: float | None = None
+
+
+def _remaining(default: float) -> float:
+    """``default``, clipped to what is left of the shutdown budget.
+
+    The budget bounds the *process*, not one phase of it: uvicorn's ``timeout_graceful_shutdown``
+    covers only its connection drain, and the lifespan's own teardown — the replication drain and
+    the background-task grace — runs after it, unbounded by uvicorn. Without this the image would
+    promise to exit inside a budget it then overran on a slow drain, which is the shape of failure
+    this whole contract clause exists to refuse.
+    """
+    if _shutdown_deadline is None:
+        return default
+    return max(0.0, min(default, _shutdown_deadline - time.monotonic()))
 
 
 def _cancel_inflight_runs_on_sigterm(loop: asyncio.AbstractEventLoop):
@@ -131,6 +153,10 @@ def _cancel_inflight_runs_on_sigterm(loop: asyncio.AbstractEventLoop):
     previous = signal.getsignal(signal.SIGTERM)
 
     def handle(sig: int, frame: Any) -> None:
+        global _shutdown_deadline
+        budget = shutdown_budget_s()
+        if budget is not None and _shutdown_deadline is None:
+            _shutdown_deadline = time.monotonic() + budget
         loop.call_soon_threadsafe(cancel_inflight_runs)
         if callable(previous):
             previous(sig, frame)
@@ -138,6 +164,9 @@ def _cancel_inflight_runs_on_sigterm(loop: asyncio.AbstractEventLoop):
     signal.signal(signal.SIGTERM, handle)
 
     def restore() -> None:
+        # Only the handler: the deadline stamped by SIGTERM must outlive this call, because the
+        # lifespan's teardown waits consult it (via ``_remaining``) *after* restoring the handler.
+        # The lifespan clears it once the teardown is done.
         if signal.getsignal(signal.SIGTERM) is handle:
             signal.signal(signal.SIGTERM, previous)
 
@@ -417,7 +446,7 @@ def build_fastapi_app(
         if aggregate_target() is not None:
             replication.install(app.state.db)
         logger.info("database %s: %s", app.state.db.path, ", ".join(f"{m}={a}" for m, a in sorted(actions.items())))
-        app.state.adapters = adapters if adapters is not None else default_adapters()
+        app.state.adapters = resolve_adapters(adapters)
         # Fire-and-forget background work extensions schedule off the request path (e.g. the
         # annotations extension's after-phase classify). A strong reference keeps each task alive
         # until it finishes — an unreferenced `create_task` can be garbage-collected mid-flight;
@@ -512,7 +541,7 @@ def build_fastapi_app(
                 # here, under RAGBITS_REPLICATION_SHUTDOWN_DRAIN_S.
                 unhook_commit()
                 await drain.stop()
-                await drain.drain_until(replication_shutdown_drain_s())
+                await drain.drain_until(_remaining(replication_shutdown_drain_s()))
                 await drain.aclose()  # gives the conversation leases back (ADR 0027)
             # Extension background work (e.g. the annotations extension's after-phase classify) is
             # best-effort and cancellable, but a completed turn's follow-up is worth a short wait:
@@ -520,9 +549,15 @@ def build_fastapi_app(
             # cancel the rest — shutdown must not hang on a slow task, and no work outlives the
             # app uncancellably. The grace is what makes the work truly cancellable at every await.
             if app.state.background_tasks:
-                _, pending = await asyncio.wait(list(app.state.background_tasks), timeout=_SHUTDOWN_ANNOTATION_GRACE_S)
+                grace = _remaining(_SHUTDOWN_ANNOTATION_GRACE_S)
+                _, pending = await asyncio.wait(list(app.state.background_tasks), timeout=grace)
                 for task in pending:
                     task.cancel()
+            # The shutdown is over; a stale deadline must not clip the next app's teardown
+            # (in-process restarts, the test suite). ``restore_sigterm`` deliberately leaves it
+            # standing so the waits above could read it.
+            global _shutdown_deadline
+            _shutdown_deadline = None
 
     app = FastAPI(title="Unified AG-UI server", lifespan=lifespan)
     app.state.memory_cipher = memory_cipher

@@ -1747,3 +1747,21 @@ def test_use_router_reaches_the_built_app():
     assert len(app.routers()) == 1
     paths = {r.path for r, _ in app.routers() for r in [r.routes[0]]}
     assert paths == {"/api/saved-questions"}
+
+
+def test_the_shutdown_budget_clips_what_teardown_may_still_spend(monkeypatch: pytest.MonkeyPatch) -> None:
+    """uvicorn's ``timeout_graceful_shutdown`` bounds only its connection drain; the lifespan's own
+    teardown — the replication drain, the background-task grace — runs after it and uvicorn bounds
+    none of it. The contract's budget bounds the *process*, so every wait left in teardown is
+    clipped to what remains of it (contract/agent-image/v1.md, "The process")."""
+    from rb2.serve import app as serve_app
+
+    monkeypatch.setattr(serve_app, "_shutdown_deadline", None)
+    assert serve_app._remaining(20.0) == 20.0, "no budget stated: the wait keeps its own default"
+
+    monkeypatch.setattr(serve_app, "_shutdown_deadline", time.monotonic() + 3.0)
+    assert 2.0 < serve_app._remaining(20.0) <= 3.0, "a 20 s drain may not outlive a 3 s budget"
+    assert serve_app._remaining(1.0) <= 1.0, "a shorter wait is clipped, never stretched"
+
+    monkeypatch.setattr(serve_app, "_shutdown_deadline", time.monotonic() - 1.0)
+    assert serve_app._remaining(20.0) == 0.0, "past the deadline nothing more may be spent"

@@ -28,6 +28,10 @@ mod wheelhouse {
 /// an arm64 machine gets an image the cluster can run, not one that matches their laptop.
 pub const PLATFORM: &str = "linux/amd64";
 
+/// The conformance runner this build gates on, spelled once (it is both looked up and named in the
+/// error that says it is missing).
+const CONFORM_BIN: &str = "ragbits-conform";
+
 pub struct BuildRequest<'a> {
     /// The build context: the project root.
     pub project: &'a Path,
@@ -156,9 +160,9 @@ pub async fn build_and_push(request: BuildRequest<'_>) -> Result<String> {
 
     // Conformance is the gate that replaced the launcher's on-arrival inspection (ADR 0028).
     if request.conform {
-        match which("ragbits-conform") {
+        match which(CONFORM_BIN) {
             Some(conform) => {
-                eprintln!("running ragbits-conform against {pinned}");
+                eprintln!("running {CONFORM_BIN} against {pinned}");
                 let status = tokio::process::Command::new(conform)
                     .args(["--image", &pinned])
                     .stdin(Stdio::null())
@@ -172,13 +176,32 @@ pub async fn build_and_push(request: BuildRequest<'_>) -> Result<String> {
                     );
                 }
             }
-            None => eprintln!(
-                "note: ragbits-conform not on PATH — skipping the conformance gate (`uv run \
-                 ragbits-conform --image {pinned}` runs it from a ragbits checkout)"
-            ),
+            // Not a note. A gate that lets an unchecked image through because the tool that
+            // judges it happens to be missing is not a gate — and the failure it hides is exactly
+            // the one the contract exists for (ADR 0028), silently, at registration time.
+            None => bail!(conform_unavailable(&pinned)),
         }
     }
     Ok(pinned)
+}
+
+/// What to say when the conformance gate cannot run because its tool is missing.
+///
+/// Its own function so the wording is reviewable and testable: it is read by someone whose deploy
+/// just stopped, and it has to answer all three of their questions — what went wrong, how to fix
+/// it, and how to proceed deliberately without it.
+fn conform_unavailable(pinned: &str) -> String {
+    let tool = CONFORM_BIN;
+    let brand = brand::BRAND;
+    format!(
+        "`{tool}` is not on PATH, so the conformance gate cannot run — and {pinned} would be \
+         registered without anything having checked it against contract/agent-image.\n\n\
+         `{tool}` ships with the `{brand}` distribution:\n\
+         \u{20}\u{20}• from a {brand} checkout — run through its venv (`uv run {brand} submit …`), \
+         or activate it first\n\
+         \u{20}\u{20}• elsewhere — install the `{brand}` distribution, or put its venv's `bin/` on PATH\n\n\
+         To register this image anyway, knowing nothing checked it: --no-conform"
+    )
 }
 
 /// `containerimage.digest` from `--metadata-file`.
@@ -286,5 +309,36 @@ impl TempDir {
 impl Drop for TempDir {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_missing_gate_answers_all_three_questions_its_reader_has() {
+        // Whoever reads this has a deploy that just stopped. Naming the tool is not enough: it has
+        // to say what went unchecked, how to get the tool, and how to go on without it on purpose.
+        let message = conform_unavailable("registry.example.com/agents/travel@sha256:abc");
+
+        assert!(message.contains(CONFORM_BIN), "names the tool that is missing");
+        assert!(
+            message.contains("registry.example.com/agents/travel@sha256:abc"),
+            "names the image"
+        );
+        assert!(message.contains("contract/agent-image"), "says what would have judged it");
+        assert!(message.contains("uv run"), "says how to get the tool from a checkout");
+        assert!(message.contains("--no-conform"), "names the deliberate way past it");
+        assert!(!message.contains("{"), "no unrendered format placeholder survived");
+    }
+
+    #[test]
+    fn the_missing_gate_reads_as_a_refusal_not_a_note() {
+        let message = conform_unavailable("img@sha256:abc");
+        assert!(
+            message.contains("would be registered without anything having checked it"),
+            "the reason it refuses has to be the reason, not a mention of the tool"
+        );
     }
 }
