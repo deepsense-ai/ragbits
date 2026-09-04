@@ -685,6 +685,357 @@ where
     }
 }
 
+/// `?tenant_id=&conversation_id=` — which conversation of a project to read.
+///
+/// Both ride in the query string rather than the path. The aggregate is cross-tenant, so a
+/// conversation id names nothing without its tenant; and an id is whatever the client sent as its
+/// thread id (#236), which a path segment cannot carry once it contains a slash.
+#[derive(Debug, serde::Deserialize)]
+pub struct ConversationQuery {
+    pub tenant_id: String,
+    pub conversation_id: String,
+}
+
+/// What a conversation read came to. Three answers, because they mean different things to an
+/// operator: the launcher keeps no copy of this project, there is no such conversation, or here
+/// it is.
+enum ConversationAnswer {
+    NotReplicated,
+    Unknown,
+    Found(serde_json::Value),
+}
+
+/// One conversation's transcript, read from the launcher's own copy — the console's reader.
+///
+/// **No fallback to the instance.** Where analytics relays to a running project when the aggregate
+/// cannot answer, this does not: relaying would need a launcher scope for conversation reads that
+/// does not exist, and inventing one here would decide, in a route, the access question the record
+/// has not settled (#173). Without a replicated copy the answer is a plain `503`, so the feature
+/// is either available on a deployment or visibly absent — never quietly different.
+pub async fn agent_conversation(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    Query(target): Query<ConversationQuery>,
+) -> Response {
+    let Some(store) = state.aggregate.clone() else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "no aggregate: this launcher keeps no copy of a project's conversations\n",
+        )
+            .into_response();
+    };
+    if !readable_project(&state, &store, &name).await {
+        return (StatusCode::NOT_FOUND, "unknown project\n").into_response();
+    }
+    let project = name.clone();
+    // Reading the record is blocking work, as the analytics scan is; it runs off the runtime.
+    let outcome = tokio::task::spawn_blocking(move || {
+        if !crate::analytics::knows_project(store.as_ref(), &project) {
+            return Ok(ConversationAnswer::NotReplicated);
+        }
+        crate::conversation::read(
+            store.as_ref(),
+            &project,
+            &target.tenant_id,
+            &target.conversation_id,
+        )
+        .map(|found| match found {
+            Some(payload) => ConversationAnswer::Found(payload),
+            None => ConversationAnswer::Unknown,
+        })
+    })
+    .await;
+    match outcome {
+        Ok(Ok(ConversationAnswer::Found(payload))) => Json(payload).into_response(),
+        Ok(Ok(ConversationAnswer::Unknown)) => {
+            (StatusCode::NOT_FOUND, "no such conversation\n").into_response()
+        }
+        Ok(Ok(ConversationAnswer::NotReplicated)) => {
+            (StatusCode::SERVICE_UNAVAILABLE, "this project has not replicated to the aggregate\n")
+                .into_response()
+        }
+        Ok(Err(err)) => {
+            tracing::error!(
+                project = name,
+                "reading a conversation from the aggregate failed: {err:#}"
+            );
+            (StatusCode::SERVICE_UNAVAILABLE, "conversation read failed\n").into_response()
+        }
+        Err(err) => {
+            tracing::error!(project = name, "conversation read task failed: {err}");
+            (StatusCode::SERVICE_UNAVAILABLE, "conversation read failed\n").into_response()
+        }
+    }
+}
+
+/// Every project the record holds something for, and whether the launcher still has it registered.
+///
+/// The console's own project list is the registry, which is the set of projects that *run*. This is
+/// the set the record can answer for, and the two differ in the case that matters: a deleted
+/// registration takes the project away, not what its users said. Enumerating only the registry
+/// would strand those conversations with no way to name them.
+pub async fn aggregate_projects(State(state): State<AppState>) -> Response {
+    let Some(store) = state.aggregate.clone() else {
+        return (StatusCode::SERVICE_UNAVAILABLE, "no aggregate: this launcher keeps no copy\n")
+            .into_response();
+    };
+    let known = match tokio::task::spawn_blocking(move || store.projects()).await {
+        Ok(Ok(projects)) => projects,
+        Ok(Err(err)) => {
+            tracing::error!("listing the aggregate's projects failed: {err:#}");
+            return (StatusCode::SERVICE_UNAVAILABLE, "project listing failed\n").into_response();
+        }
+        Err(err) => {
+            tracing::error!("project listing task failed: {err}");
+            return (StatusCode::SERVICE_UNAVAILABLE, "project listing failed\n").into_response();
+        }
+    };
+    let registered = state.config.read().await.projects.clone();
+    let rows: Vec<serde_json::Value> = known
+        .into_iter()
+        .map(|name| {
+            let is_registered = registered.contains_key(&name);
+            serde_json::json!({"name": name, "registered": is_registered})
+        })
+        .collect();
+    Json(serde_json::json!({"projects": rows})).into_response()
+}
+
+/// `?search=&from=&to=&from_hour=&to_hour=&tz=&offset=&limit=` — which conversations, which page.
+///
+/// The filters ride to the launcher rather than being applied in the browser so that they cover
+/// the whole record: a page filtered after the fact can only narrow what was already sent, which
+/// makes "nothing in April" indistinguishable from "April was older than this page".
+#[derive(Debug, Default, serde::Deserialize)]
+pub struct ConversationsQuery {
+    #[serde(default)]
+    pub search: String,
+    #[serde(default)]
+    pub from: String,
+    #[serde(default)]
+    pub to: String,
+    #[serde(default)]
+    pub from_hour: String,
+    #[serde(default)]
+    pub to_hour: String,
+    /// Minutes to add to UTC for the caller's local calendar; the browser knows its own.
+    #[serde(default)]
+    pub tz: i64,
+    #[serde(default)]
+    pub offset: usize,
+    #[serde(default)]
+    pub limit: usize,
+}
+
+/// One project's conversations, newest activity first — the index behind the console's list.
+pub async fn agent_conversations(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    Query(query): Query<ConversationsQuery>,
+) -> Response {
+    let Some(store) = state.aggregate.clone() else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "no aggregate: this launcher keeps no copy of a project's conversations\n",
+        )
+            .into_response();
+    };
+    if !readable_project(&state, &store, &name).await {
+        return (StatusCode::NOT_FOUND, "unknown project\n").into_response();
+    }
+    let project = name.clone();
+    let listing = crate::conversation::ListQuery {
+        search: query.search,
+        from: query.from,
+        to: query.to,
+        from_hour: query.from_hour,
+        to_hour: query.to_hour,
+        tz_offset_minutes: query.tz,
+        offset: query.offset,
+        limit: if query.limit == 0 { crate::conversation::PAGE_DEFAULT } else { query.limit },
+    };
+    let outcome = tokio::task::spawn_blocking(move || {
+        crate::conversation::list(store.as_ref(), &project, &listing)
+    })
+    .await;
+    match outcome {
+        Ok(Ok(payload)) => Json(payload).into_response(),
+        Ok(Err(err)) => {
+            tracing::error!(project = name, "listing conversations failed: {err:#}");
+            (StatusCode::SERVICE_UNAVAILABLE, "conversation listing failed\n").into_response()
+        }
+        Err(err) => {
+            tracing::error!(project = name, "conversation listing task failed: {err}");
+            (StatusCode::SERVICE_UNAVAILABLE, "conversation listing failed\n").into_response()
+        }
+    }
+}
+
+/// Whether this launcher can answer *reads of the record* for `name`: it is registered, or the
+/// record holds something under it. The second half is what keeps a deleted project's
+/// conversations readable. Distinct from [`known_project`], which guards the layout file and stays
+/// registry-only on purpose — a read reaches what exists, a write must name something registered.
+async fn readable_project(
+    state: &AppState,
+    store: &std::sync::Arc<dyn crate::aggregate::AggregateStore>,
+    name: &str,
+) -> bool {
+    if state.config.read().await.projects.contains_key(name) {
+        return true;
+    }
+    let store = store.clone();
+    let project = name.to_string();
+    matches!(
+        tokio::task::spawn_blocking(move || store.projects()).await,
+        Ok(Ok(projects)) if projects.iter().any(|known| known == &project)
+    )
+}
+
+/// What the console's Reports tab asks for: which kinds, which window, which page.
+#[derive(serde::Deserialize, Default)]
+pub struct ReportsQuery {
+    /// A comma-separated list of kinds. Absent is no kind filter; present and empty is a filter
+    /// that matches nothing, which is what an operator who switched every chip off asked for.
+    pub kinds: Option<String>,
+    #[serde(default)]
+    pub from: String,
+    #[serde(default)]
+    pub to: String,
+    #[serde(default)]
+    pub from_hour: String,
+    #[serde(default)]
+    pub to_hour: String,
+    /// Minutes to add to UTC for the caller's local calendar; the browser knows its own.
+    #[serde(default)]
+    pub tz: i64,
+    #[serde(default)]
+    pub offset: usize,
+    #[serde(default)]
+    pub limit: usize,
+}
+
+/// What users reported, across every project the record holds — newest first, filtered and paged
+/// by the launcher.
+///
+/// Read from the launcher's copy for the same reason the transcript is: `rb2-bugreports` has no
+/// read route at all, and a report about a project that has since been stopped — or unregistered —
+/// is exactly the one somebody needs to look at. It answers for the *record's* projects rather
+/// than the registry's, which is why this is not an `/ragbits/api/agents` route.
+pub async fn aggregate_reports(
+    State(state): State<AppState>,
+    Query(query): Query<ReportsQuery>,
+) -> Response {
+    let Some(store) = state.aggregate.clone() else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "no aggregate: this launcher keeps no copy of a project's reports\n",
+        )
+            .into_response();
+    };
+    let request = crate::reports::ReportQuery {
+        kinds: query.kinds.map(|list| {
+            list.split(',').filter(|kind| !kind.is_empty()).map(str::to_string).collect()
+        }),
+        from: query.from,
+        to: query.to,
+        from_hour: query.from_hour,
+        to_hour: query.to_hour,
+        tz_offset_minutes: query.tz,
+        offset: query.offset,
+        limit: query.limit,
+    };
+    let outcome = tokio::task::spawn_blocking(move || {
+        let projects = store.projects()?;
+        anyhow::Ok(crate::reports::list_all(store.as_ref(), &projects, &request))
+    })
+    .await;
+    match outcome {
+        Ok(Ok(payload)) => Json(payload).into_response(),
+        Ok(Err(err)) => {
+            tracing::error!("listing the record's projects for reports failed: {err:#}");
+            (StatusCode::SERVICE_UNAVAILABLE, "reports read failed\n").into_response()
+        }
+        Err(err) => {
+            tracing::error!("reports read task failed: {err}");
+            (StatusCode::SERVICE_UNAVAILABLE, "reports read failed\n").into_response()
+        }
+    }
+}
+
+/// One blob of one conversation, from the launcher's copy of the bytes — an attachment or an
+/// artifact in a transcript an operator is reading.
+///
+/// The scope is a path, not a query, because the timeline resolves a stored `/blobs/<sha>` by
+/// concatenating it onto the asset base the payload handed it; see `conversation::asset_base` for
+/// why its two segments are encoded.
+///
+/// **The link rule holds here.** A blob is served only where the conversation's record carries a
+/// server-written *link* to it, never on a mere mention — the same rule the agent applies, and the
+/// reason a digest quoted in someone's prompt does not become a way to read their file.
+pub async fn agent_conversation_blob(
+    State(state): State<AppState>,
+    Path((name, tenant, conversation, reference)): Path<(String, String, String, String)>,
+) -> Response {
+    let (Some(store), Some(blobs)) = (state.aggregate.clone(), state.aggregate_blobs.clone())
+    else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "no aggregate: this launcher keeps no copy of a project's blobs\n",
+        )
+            .into_response();
+    };
+    let (Some(tenant), Some(conversation)) = (
+        crate::conversation::decode_scope(&tenant),
+        crate::conversation::decode_scope(&conversation),
+    ) else {
+        return (StatusCode::BAD_REQUEST, "malformed asset scope\n").into_response();
+    };
+    let Some(digest) = crate::aggregate::blobs::digest_of(&reference) else {
+        return (StatusCode::BAD_REQUEST, "expected a 64-hex sha256 digest\n").into_response();
+    };
+    if !readable_project(&state, &store, &name).await {
+        return (StatusCode::NOT_FOUND, "unknown project\n").into_response();
+    }
+    let project = name.clone();
+    let outcome = tokio::task::spawn_blocking(move || {
+        if !crate::conversation::blob_is_linked(
+            store.as_ref(),
+            &project,
+            &tenant,
+            &conversation,
+            &digest,
+        )? {
+            return Ok(None);
+        }
+        blobs.get(&project, &tenant, &digest)
+    })
+    .await;
+    match outcome {
+        Ok(Ok(Some(blob))) => (
+            StatusCode::OK,
+            [
+                (axum::http::header::CONTENT_TYPE, blob.media_type),
+                (axum::http::header::CACHE_CONTROL, "private, immutable".to_string()),
+            ],
+            blob.bytes,
+        )
+            .into_response(),
+        // A blob this conversation never linked and a blob whose bytes are gone answer alike: the
+        // reader learns nothing about a digest they were not shown.
+        Ok(Ok(None)) => {
+            (StatusCode::NOT_FOUND, "no such blob for this conversation\n").into_response()
+        }
+        Ok(Err(err)) => {
+            tracing::error!(project = name, "reading a conversation blob failed: {err:#}");
+            (StatusCode::SERVICE_UNAVAILABLE, "blob read failed\n").into_response()
+        }
+        Err(err) => {
+            tracing::error!(project = name, "conversation blob task failed: {err}");
+            (StatusCode::SERVICE_UNAVAILABLE, "blob read failed\n").into_response()
+        }
+    }
+}
+
 /// Pre-provision a user on the project's directory, before they have ever signed in.
 ///
 /// Deliberately not fanned out across the project's instances. A revisioned project keeps a

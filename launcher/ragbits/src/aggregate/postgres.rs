@@ -703,6 +703,18 @@ impl PostgresStore {
 }
 
 impl AggregateStore for PostgresStore {
+    fn projects(&self) -> Result<Vec<String>> {
+        // The table registry, not the data — same rule as the sqlite engine: a project appears
+        // the moment its instance announced a schema, which is also the moment this record began
+        // holding anything of its. Read from the database rather than the in-memory index, so a
+        // registration made through another launcher's connection is seen too.
+        self.with_client(|client| {
+            let rows = client
+                .query("SELECT DISTINCT project FROM aggregate_tables ORDER BY project", &[])?;
+            Ok(rows.iter().map(|row| row.get::<_, String>(0)).collect())
+        })
+    }
+
     fn ensure_tables(&self, project: &str, tables: &[TableSchema]) -> Result<()> {
         self.with_client(|client| {
             let mut txn = client.transaction()?;

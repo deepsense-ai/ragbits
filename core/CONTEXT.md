@@ -235,6 +235,12 @@ _Avoid_: permission checker, authz backend, ACL
 The `deleted` status left on an erased conversation so a late persist is refused.
 _Avoid_: tombstone (the aggregate's counterpart, Serving & Ops), marker row
 
+**Removal marker**:
+`replay_removed_at` and `replay_removal_reason` on the conversation row, saying a retention purge
+took the replay and under what reason — what tells a reader of an empty conversation apart from a
+reader of a swept one (ADR 0061). Retention's own; an eviction and an erasure write none.
+_Avoid_: purge flag, tombstone, deleted_at
+
 **Hourly cap**:
 How many times one caller may do something in an hour before the route answers `429` — one
 fixed window per caller, held in this process, every cap env-driven with `0` disabling it

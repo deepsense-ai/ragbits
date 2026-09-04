@@ -143,11 +143,21 @@ def _wire_rows(changes: list[tuple[str, tuple, dict | None]]) -> tuple[list[dict
 
 
 def enqueue_erase(
-    txn: WriteView, tenant: str, conversation_id: str | None = None, *, replicating: bool = True
+    txn: WriteView,
+    tenant: str,
+    conversation_id: str | None = None,
+    *,
+    replicating: bool = True,
+    survivors: list[dict] | None = None,
 ) -> int | None:
     """Queue the ``erase`` command for a scope — one tenant, or one conversation of it — after
     **deleting the scope's pending outbox rows**, so nothing of the scope ships after the erase
     (ADR 0033). Call from the erasing transaction, which itself runs ``replicate=False``.
+
+    ``survivors`` are the rows the erase deliberately kept — the gravestone, the scrubbed usage
+    rows, an extension's retained records — carried so the aggregate applies them *after* clearing
+    the scope and ends in the state the instance is in (ADR 0063). Without them the aggregate's
+    blanket scope delete leaves the two copies disagreeing about every row an erase keeps.
 
     ``replicating`` is whether this instance has an aggregate (``db.outbox_writer`` installed).
     Without one nothing is queued (ADR 0027) — unless the scope still had rows queued from
@@ -169,7 +179,7 @@ def enqueue_erase(
         kind="erase",
         tenant=tenant,
         conversation_id=conversation_id,
-        rows=[],
+        rows=list(survivors or []),
         blob_refs=[],
     )
 

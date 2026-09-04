@@ -12,7 +12,13 @@ from datetime import timedelta
 from rb2.core.session_store import RedbSessionStore
 from rb2.core.store import AguiStore
 from rb2.history.memory_journal import MemoryJournalStore
-from rb2.history.retention import RetentionPolicy, purge, purge_conversation_data
+from rb2.history.retention import (
+    REMOVAL_RETENTION,
+    RetentionPolicy,
+    evict_conversation,
+    purge,
+    purge_conversation_data,
+)
 from rb2.history.tables import (
     AGUI_EVENTS,
     CLAUDE_SESSIONS,
@@ -56,6 +62,13 @@ def _age(db_conn, tenant: str, cid: str, days: int) -> None:
         txn.put(CONVERSATIONS, (tenant, cid), row)
 
 
+def _row(db_conn, tenant: str, cid: str) -> dict:
+    """The stored conversation row, not the projection ``AguiStore.get_conversation`` serves: the
+    removal marker is replicated state the launcher reads, and the product API does not carry it."""
+    with db_conn.read() as view:
+        return view.get(CONVERSATIONS, (tenant, cid))
+
+
 def _counts(db_conn, tenant: str, cid: str) -> dict:
     with db_conn.read() as view:
         return {
@@ -94,6 +107,38 @@ def test_purge_classes_are_independent_and_usage_survives(db_conn, tenant):
     with db_conn.read() as view:
         [(_, turn_row)] = view.prefix(TURNS, tenant, "c1")
     assert turn_row["actor_user_id"] == "google_bob"
+
+
+def test_purge_records_that_it_took_the_replay(db_conn, tenant):
+    """A purged conversation and one nobody spoke in leave the same empty event range; only the
+    row can tell a reader which it is looking at (ADR 0061). Written when the replay class goes,
+    with the reason, and never on the memory-only purge — the transcript is untouched by that."""
+    _seed_conversation(db_conn, tenant, "c1")
+
+    purge_conversation_data(db_conn, tenant, "c1", memory=True)
+    assert _row(db_conn, tenant, "c1").get("replay_removed_at") is None
+
+    before = now_utc()
+    purge_conversation_data(db_conn, tenant, "c1", replay=True)
+    row = _row(db_conn, tenant, "c1")
+    assert row["replay_removal_reason"] == REMOVAL_RETENTION
+    assert before <= row["replay_removed_at"] <= now_utc()
+    # The marker is content *about* the conversation, not activity on it: a swept conversation must
+    # not climb back up a sidebar ordered by last activity.
+    assert row["updated_at"] < before
+
+
+def test_eviction_leaves_no_removal_marker(db_conn, tenant):
+    """Eviction drops the local rows while the aggregate keeps them (ADR 0027), so nothing was
+    removed in the sense a reader cares about. Marking it would make the launcher's own copy
+    report itself as purged."""
+    _seed_conversation(db_conn, tenant, "c1")
+
+    evict_conversation(db_conn, tenant, "c1")
+
+    assert _row(db_conn, tenant, "c1").get("replay_removed_at") is None
+    with db_conn.read() as view:
+        assert len(view.prefix(AGUI_EVENTS, tenant, "c1")) == 0
 
 
 def test_purge_never_reaches_extension_tables(db_conn, tenant):

@@ -1,0 +1,248 @@
+/* The reports table. Borrows the access table's shape — same console, same kind of listing — and
+   adds only what a report needs: a kind chip, an expandable body, and the diagnostics block. */
+
+/* The filters sit on their own row under the panel's heading rather than beside it. Squeezed into
+   the heading they pushed the description into a two-line wrap and still ran out of width; a row of
+   their own lets them wrap on their own terms. */
+.filterBar {
+  display: flex;
+  align-items: center;
+  gap: 10px 16px;
+  flex-wrap: wrap;
+  padding: 0 0 16px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid #edf0eb;
+}
+
+.reportKinds {
+  display: flex;
+  gap: 6px;
+}
+
+.reportKinds button {
+  text-transform: capitalize;
+}
+
+/* `all` restores every chip rather than being one of them, so it sits a little apart from the
+   kinds it switches back on. */
+.reportKinds button:first-child {
+  margin-right: 6px;
+}
+
+.reportKinds button[aria-pressed="true"] {
+  background: #e8f1dc;
+  border-color: #c3dfa0;
+  color: #3f5b2d;
+  font-weight: 600;
+}
+
+.reportNotice {
+  margin: 0 0 12px;
+  font-size: 12px;
+  color: #8a6412;
+  background: #fdf6ec;
+  border: 1px solid #f0dfc0;
+  border-radius: 8px;
+  padding: 9px 12px;
+}
+
+.reportTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  display: block;
+  overflow-x: auto;
+}
+
+.reportTable th {
+  text-align: left;
+  padding: 0 12px 12px;
+  border-bottom: 1px solid #e3e8e0;
+  font: 500 10px "DM Mono";
+  letter-spacing: 1.3px;
+  color: #78837c;
+  text-transform: uppercase;
+}
+
+.reportTable td {
+  padding: 13px 12px;
+  border-bottom: 1px solid #edf0eb;
+  vertical-align: top;
+}
+
+.reportKind {
+  border-radius: 99px;
+  padding: 4px 9px;
+  font-size: 11px;
+  background: #eef0ed;
+  color: #66736a;
+}
+
+.reportKind.bug {
+  background: #fbe4de;
+  color: #a2432e;
+}
+
+.reportKind.feedback {
+  background: #e6f5db;
+  color: #39751d;
+}
+
+.reportSummary {
+  border: 0;
+  background: none;
+  padding: 0;
+  text-align: left;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  display: block;
+  max-width: 52ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reportSummary:hover {
+  text-decoration: underline;
+}
+
+.reportDetail td {
+  background: #f8faf7;
+}
+
+.reportText {
+  margin: 0 0 14px;
+  white-space: pre-wrap;
+  line-height: 1.55;
+  color: #33413a;
+}
+
+.reportFacts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 26px;
+}
+
+.reportFacts span {
+  display: grid;
+  gap: 4px;
+}
+
+.reportFacts small {
+  font: 500 10px "DM Mono";
+  letter-spacing: 1.3px;
+  color: #78837c;
+}
+
+.reportFacts b {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.reportFacts a {
+  color: #557144;
+}
+
+/* Collapsed: an operator scrolls past this far more often than they read it. */
+.reportDiagnostics {
+  margin: 14px 0 0;
+}
+
+.reportDiagnostics summary {
+  font: 500 10px "DM Mono";
+  letter-spacing: 1.3px;
+  color: #78837c;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.reportDiagnostics pre {
+  margin: 9px 0 0;
+  padding: 12px;
+  background: #f2f5f0;
+  border-radius: 8px;
+  font: 11px "DM Mono";
+  color: #506057;
+  overflow-x: auto;
+}
+
+.reportStatusNote {
+  display: block;
+  margin-top: 12px;
+  font-size: 11px;
+  color: #78837c;
+}
+
+/* From/to dates with an optional time-of-day band. Wraps rather than pushing the table sideways. */
+.rangePicker {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.rangePicker input {
+  border: 1px solid #d8ded5;
+  background: #fff;
+  border-radius: 8px;
+  padding: 7px 9px;
+  font: inherit;
+  font-size: 12px;
+  color: inherit;
+}
+
+.rangeLabel {
+  font: 500 10px "DM Mono";
+  letter-spacing: 1.3px;
+  color: #78837c;
+  text-transform: uppercase;
+}
+
+.rangeDash {
+  color: #9aa49d;
+}
+
+/* A column header that reorders the table. A button, not a styled cell: it is an action, and the
+   keyboard has to reach it. */
+.sortHeader {
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.sortHeader:hover {
+  color: #3f5b2d;
+}
+
+/* A panel heading's description should read as one calm line, not fill the width of the screen. */
+.panelHead p {
+  max-width: 62ch;
+}
+
+/* Where the operator is in the whole result, and the two steps. Sits under the table so the last
+   row is what they read last, not a control. */
+.pager {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-top: 16px;
+  margin-top: 4px;
+  border-top: 1px solid #edf0eb;
+  font-size: 12px;
+  color: #78837c;
+}
+
+.pager span {
+  margin-right: auto;
+}
+
+.pager button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}

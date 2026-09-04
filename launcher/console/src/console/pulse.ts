@@ -33,9 +33,21 @@ export interface Pulse {
     }
     window_totals: { turns: number; total_tokens: number; failed_turns: number }
     buckets: PulseBucket[]
-    recent: { agent: string; at: string; conversation_id: string; status: string | null }[]
+    recent: {
+        agent: string
+        at: string
+        tenant_id?: string
+        conversation_id: string
+        status: string | null
+    }[]
     /** False when the scan was truncated: the series may undercount and must say so. */
     exact: boolean
+    /**
+     * `"aggregate"` when the launcher answered from its own replicated copy, absent when it relayed
+     * to a running instance. Only the first means a transcript can be opened from here: a relay
+     * proves the project is up, not that this launcher keeps a copy of what was said.
+     */
+    source?: string
 }
 
 export type PulseState =

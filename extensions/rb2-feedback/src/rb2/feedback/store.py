@@ -1,6 +1,6 @@
 """redb store for message ratings. This extension owns the ``feedback/message_feedback`` table;
 core never touches it — conversation erasure reaches it only through the extension's ``on_erase``
-seam (see ``__init__.extension``).
+seam (see ``__init__.extension``), which scrubs the rating rather than deleting it (ADR 0064).
 
 Every write is one short transaction scoped to the ``feedback`` module: the core conversation row
 is read inside it (reads may cross namespaces), the owner/gravestone predicate is applied in
@@ -12,6 +12,7 @@ database's exclusive writer.
 from __future__ import annotations
 
 from rb2.core.store import owned_by
+from rb2.history.retention import Erased
 from rb2.history.tables import CONVERSATIONS, now_utc
 from rb2.ext.record import now_utc
 
@@ -40,10 +41,24 @@ def _conversation_owned(
     return owned_by(row.get("user_id"), user_id, allow_null_owner=allow_null_owner)
 
 
-def erase_conversation(view: WriteView, tenant_id: str, conversation_id: str) -> dict[str, int]:
-    """The extension's ``on_erase`` hook: a rating is pure conversation content, so it goes with
-    the replay it rated — deleted outright, unlike a bug report (see rb2-bugreports)."""
-    return {FEEDBACK.name: view.delete_prefix(FEEDBACK, tenant_id, conversation_id)}
+def erase_conversation(view: WriteView, tenant_id: str, conversation_id: str) -> Erased:
+    """The extension's ``on_erase`` hook: the rating survives the conversation it rated, scrubbed
+    exactly the way a retention purge already scrubs one — the ``comment`` goes, because the words
+    a person wrote are content, and ``rating``/``category`` stay, because a closed label set with
+    no free text says nothing about what was said. ``user_id`` goes with the identity.
+
+    What is left is "somebody was happy with a message here", against a conversation that is by
+    then a gravestone: no quote, no person, nothing to read. Deleting it outright — which is what
+    this hook used to do — took the row out of the operator's Reports tab as well, so a thumbs-up
+    somebody left last month vanished the day its author cleared their own history
+    (ADR 0064). The scrubbed rows travel with the erase command so the aggregate keeps them
+    too (ADR 0063)."""
+    scrubbed: list[dict] = []
+    for key, row in view.prefix(FEEDBACK, tenant_id, conversation_id):
+        row.update(user_id=None, comment=None, updated_at=now_utc())
+        view.put(FEEDBACK, key, row)
+        scrubbed.append({"table": FEEDBACK.name, "key": list(key), "value": row})
+    return Erased(counts={FEEDBACK.name: len(scrubbed)}, survivors=scrubbed)
 
 
 class FeedbackStore:

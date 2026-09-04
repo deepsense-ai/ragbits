@@ -46,6 +46,10 @@ pub struct AppState {
     /// The aggregate's record when `[aggregate] enabled`: what the launcher's own analytics reads
     /// (`crate::analytics`) instead of relaying to an instance.
     pub aggregate: Option<Arc<dyn crate::aggregate::AggregateStore>>,
+    /// The aggregate's blob bytes, beside its record (ADR 0031). Held here as well as inside the
+    /// aggregate service because the operator console reads them too: an attachment in a
+    /// conversation an administrator is reading comes from the launcher's copy, not the agent's.
+    pub aggregate_blobs: Option<Arc<dyn crate::aggregate::blobs::BlobStore>>,
     /// Saved analytics dashboard layouts, per operator and shared.
     pub analytics_layouts: Arc<crate::analytics_layout::Store>,
 }
@@ -135,6 +139,7 @@ pub async fn up(mut config: Config) -> Result<()> {
     // expects the route to answer, and a database that cannot open fails boot like a config that
     // cannot work.
     let mut aggregate_store: Option<Arc<dyn crate::aggregate::AggregateStore>> = None;
+    let mut aggregate_blob_store: Option<Arc<dyn crate::aggregate::blobs::BlobStore>> = None;
     let aggregate = if config.aggregate.enabled {
         let store: Arc<dyn crate::aggregate::AggregateStore> = match config.aggregate.engine() {
             crate::config::AggregateEngine::Sqlite => {
@@ -159,11 +164,13 @@ pub async fn up(mut config: Config) -> Result<()> {
         };
         aggregate_store = Some(store.clone());
         let blobs_path = config.aggregate.blobs_path()?;
-        let blobs = crate::aggregate::blobs::DiskBlobStore::open(&blobs_path)?;
+        let blobs: Arc<dyn crate::aggregate::blobs::BlobStore> =
+            Arc::new(crate::aggregate::blobs::DiskBlobStore::open(&blobs_path)?);
+        aggregate_blob_store = Some(blobs.clone());
         info!(blobs = %blobs_path.display(), "aggregate blob bytes on disk");
         Some(crate::aggregate::AggregateService::new(
             store,
-            Arc::new(blobs),
+            blobs,
             identity.clone(),
             config.aggregate.max_blob_bytes(),
         ))
@@ -219,6 +226,7 @@ pub async fn up(mut config: Config) -> Result<()> {
         admin_auth,
         identity,
         aggregate: aggregate_store,
+        aggregate_blobs: aggregate_blob_store,
         analytics_layouts: Arc::new(crate::analytics_layout::Store::new(
             crate::config::analytics_layouts_path()?,
         )),
@@ -273,6 +281,21 @@ pub async fn up(mut config: Config) -> Result<()> {
         // see `admin::agent_analytics_facts`.
         .route("/ragbits/api/agents/{name}/analytics/facts", get(admin::agent_analytics_facts))
         .route("/ragbits/api/agents/{name}/analytics/pulse", get(admin::agent_analytics_pulse))
+        // The transcript behind an id the analytics page shows, read from the launcher's own copy
+        // so it opens while the project is stopped: see `admin::agent_conversation`.
+        .route("/ragbits/api/agents/{name}/conversation", get(admin::agent_conversation))
+        // The index behind the console's conversation list, and the projects the record can answer
+        // for — which outlive their registrations, so this is not `/ragbits/api/agents`.
+        .route("/ragbits/api/agents/{name}/conversations", get(admin::agent_conversations))
+        .route("/ragbits/api/aggregate/projects", get(admin::aggregate_projects))
+        // Reports are merged, filtered and paged across every project the record holds, so this
+        // is one route rather than one per project: see `admin::aggregate_reports`.
+        .route("/ragbits/api/aggregate/reports", get(admin::aggregate_reports))
+        // The asset base a conversation payload hands the timeline: `<base>/blobs/{digest}`.
+        .route(
+            "/ragbits/api/agents/{name}/assets/{tenant}/{conversation}/blobs/{reference}",
+            get(admin::agent_conversation_blob),
+        )
         .route(
             "/ragbits/api/agents/{name}/users/{user_id}",
             axum::routing::patch(admin::update_agent_user),

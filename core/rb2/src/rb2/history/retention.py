@@ -35,9 +35,12 @@ revived between the sweep's scan and this transaction is skipped rather than pur
 
 **Replication** (ADR 0033): a TTL purge replicates like any write — unless an aggregate is
 the system of record, in which case it is *eviction* (``local_only=True``) and the journal is
-off. An erasure — ``erase_conversation`` or ``delete_tenant`` — never replicates row by row: its
-body runs with the journal off, deletes the scope's pending outbox rows, and queues one ``erase``
-command the aggregate executes itself, with a tombstone.
+off. An erasure — ``erase_conversation`` or ``delete_tenant`` — does not replicate its deletions row by
+row: its body runs with the journal off, deletes the scope's pending outbox rows, and queues one
+``erase`` command the aggregate executes itself, with a tombstone. What the command *does* carry is
+the rows the erase kept — the gravestone, the re-keyed usage rows, an extension's retained records
+— because the aggregate's erase clears the whole scope and would otherwise end an erasure holding
+less than this instance does (ADR 0063).
 
 **Eviction** (ADR 0027, deepsense-ai/ragbits#156) is narrower than a purge, on
 purpose, because what it removes must still be readable back from the aggregate:
@@ -62,7 +65,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import timedelta
 
 from rb2.db import Context, Database, ReadView, WriteView
@@ -92,10 +95,33 @@ from .tables import (
 
 ERASE_USAGE_MODES = ("tombstone", "delete")
 
-#: An extension's erase hook: ``hook(txn, tenant_id, conversation_id) -> {name: count}``. The
-#: ``txn`` it receives is the erase transaction re-scoped to the extension's own namespace
-#: (``WriteView.scoped``), so its deletions commit atomically with the core erase.
-ExtensionEraser = Callable[[WriteView, str, str], dict[str, int]]
+#: Why a conversation's replay is gone, stamped on the row as ``replay_removal_reason`` (ADR 0061).
+#: One value so far — a retention TTL swept it. An open set: a reader that meets a reason it does
+#: not know reports it rather than deciding the transcript was never there.
+REMOVAL_RETENTION = "retention"
+
+
+@dataclass(frozen=True)
+class Erased:
+    """What an extension's erase hook did: the rows it removed, and the rows it *kept*.
+
+    Keeping is a real answer — a bug report is an operational record with its own triage
+    lifecycle, so erasure scrubs it rather than deleting it. Saying so matters because the
+    aggregate cannot see the difference: its erase deletes everything in the scope, and a row the
+    instance kept is a row the two copies would then disagree about (ADR 0063). A survivor is a
+    ``{"table": "<module>/<table>", "key": [...], "value": {...}}`` row as it now stands, which
+    the erase command carries so the aggregate can put it back after clearing the scope.
+    """
+
+    counts: dict[str, int]
+    survivors: list[dict] = field(default_factory=list)
+
+
+#: An extension's erase hook: ``hook(txn, tenant_id, conversation_id)``, returning :class:`Erased`
+#: — or a bare ``{name: count}`` from a hook that keeps nothing. The ``txn`` it receives is the
+#: erase transaction re-scoped to the extension's own namespace (``WriteView.scoped``), so its
+#: deletions commit atomically with the core erase.
+ExtensionEraser = Callable[[WriteView, str, str], "dict[str, int] | Erased | None"]
 #: The tenant-scoped counterpart: one extension's sweep of everything it holds for a tenant.
 TenantEraser = Callable[[WriteView, str], dict[str, int]]
 
@@ -149,7 +175,14 @@ def _delete_claude_sessions(
 
 
 def _erase_content_classes(
-    txn: WriteView, tenant_id: str, conversation_id: str, row: dict, *, replay: bool, memory: bool
+    txn: WriteView,
+    tenant_id: str,
+    conversation_id: str,
+    row: dict,
+    *,
+    replay: bool,
+    memory: bool,
+    removal_reason: str | None = None,
 ) -> tuple[dict[str, int], list[str]]:
     """Delete the selected content classes inside the caller's write transaction.
 
@@ -158,6 +191,12 @@ def _erase_content_classes(
     re-writes the conversation ``row`` for the fields that are themselves content (title,
     session pointer) WITHOUT bumping ``updated_at`` — the old SQL's targeted UPDATEs never
     touched it, and a purge must not push an aged-out conversation back up the sidebar.
+
+    ``removal_reason`` stamps ``replay_removed_at``/``replay_removal_reason`` on the row when the
+    replay class goes (ADR 0061) — the record saying its own transcript was removed, and why.
+    Only the TTL purge passes one: an erasure leaves a gravestone, which says more than a marker
+    could, and an eviction has its own body that touches nothing here (the aggregate still holds
+    the rows, so nothing was removed in the sense a reader cares about).
 
     Returns the per-table counts and the blob refs whose ``conversation_blobs`` rows were
     removed (erase feeds them to its GC; a TTL purge deliberately does not GC blob bytes —
@@ -183,6 +222,13 @@ def _erase_content_classes(
         # living on the (never-deleted) registry row, so purging replay must clear it too.
         if row.get("title") is not None:
             row["title"] = None
+            row_dirty = True
+        if removal_reason is not None:
+            # Written even when the conversation had nothing to delete: the marker records that a
+            # purge reached this conversation, and "no rows were left by then" is not a reason to
+            # leave a later reader guessing why the transcript is empty.
+            row["replay_removed_at"] = now_utc()
+            row["replay_removal_reason"] = removal_reason
             row_dirty = True
 
     if memory:
@@ -308,7 +354,9 @@ def purge_conversation_data(
         if row is None or (idle_days is not None and row["updated_at"] >= now_utc() - timedelta(days=idle_days)):
             counts["skipped_active"] = 1 if idle_days is not None else 0
             return counts
-        class_counts, _refs = _erase_content_classes(txn, tenant_id, conversation_id, row, replay=replay, memory=memory)
+        class_counts, _refs = _erase_content_classes(
+            txn, tenant_id, conversation_id, row, replay=replay, memory=memory, removal_reason=REMOVAL_RETENTION
+        )
         counts.update(class_counts)
     return counts
 
@@ -336,6 +384,11 @@ def _erase_in(
         "llm_calls": 0,
         "conversation": 0,
     }
+    # What this erase *keeps*, gathered as it goes and carried by the command so the aggregate
+    # ends where the instance did: the gravestone, the scrubbed usage rows, and whatever an
+    # extension reports keeping (ADR 0063). Without it the aggregate deletes the whole scope and
+    # the two copies quietly disagree — a bug report the instance kept is simply gone there.
+    survivors: list[dict] = []
     # Re-read under the exclusive writer (replaces the old FOR UPDATE re-check): a repeated
     # erase, or an id that never existed, is a clean no-op — callers translate to 404.
     row = txn.get(CONVERSATIONS, (tenant_id, conversation_id))
@@ -356,8 +409,13 @@ def _erase_in(
     # extension's sweep commits (or aborts) atomically with the core erase. This replaces the
     # old ``to_regclass`` table probing.
     for ext_id, eraser in (extension_erasers or {}).items():
-        for name, count in (eraser(txn.scoped(ext_id), tenant_id, conversation_id) or {}).items():
+        outcome = eraser(txn.scoped(ext_id), tenant_id, conversation_id)
+        erased = outcome if isinstance(outcome, Erased) else Erased(counts=outcome or {})
+        for name, count in erased.counts.items():
             counts[name] = counts.get(name, 0) + count
+        # Scoped on the way out as well: a hook names its own tables, and the command carries
+        # them fully qualified so the aggregate puts each back where it came from.
+        survivors.extend({**row, "table": f"{ext_id}/{row['table']}"} for row in erased.survivors)
 
     # Content addressing means an attachment can be shared (same bytes uploaded in another
     # conversation): delete a blob only when no other conversation still references it. The
@@ -379,10 +437,24 @@ def _erase_in(
         for key, turn_row in txn.prefix(TURNS, tenant_id, conversation_id):
             turn_row.update(error=None, raw=None, actor_user_id=None)
             txn.put(TURNS, (tenant_id, tombstone, key[2], key[3]), turn_row)
+            survivors.append(
+                {
+                    "table": TURNS.full,
+                    "key": [tenant_id, tombstone, key[2], key[3]],
+                    "value": turn_row,
+                }
+            )
         counts["turns"] = txn.delete_prefix(TURNS, tenant_id, conversation_id)
         for key, call_row in txn.prefix(LLM_CALLS, tenant_id, conversation_id):
             call_row.update(raw=None, provider_response_id=None, agent_id=None)
             txn.put(LLM_CALLS, (tenant_id, tombstone, key[2], key[3]), call_row)
+            survivors.append(
+                {
+                    "table": LLM_CALLS.full,
+                    "key": [tenant_id, tombstone, key[2], key[3]],
+                    "value": call_row,
+                }
+            )
         counts["llm_calls"] = txn.delete_prefix(LLM_CALLS, tenant_id, conversation_id)
     else:
         counts["turns"] = txn.delete_prefix(TURNS, tenant_id, conversation_id)
@@ -400,10 +472,12 @@ def _erase_in(
     txn.put(CONVERSATIONS_BY_UPDATED, (tenant_id, to_us(now), conversation_id), {})
     _put_conversation(txn, tenant_id, conversation_id, row)
     counts["conversation"] = 1
-    # The aggregate erases the scope itself (ADR 0033): nothing above was journaled (the
-    # caller opened this transaction with ``replicate=False``), the conversation's queued
-    # envelopes go, and one ``erase`` command follows them.
-    enqueue_erase(txn, tenant_id, conversation_id, replicating=replicating)
+    survivors.append({"table": CONVERSATIONS.full, "key": [tenant_id, conversation_id], "value": row})
+    # The aggregate erases the scope itself (ADR 0033): nothing above was journaled (the caller
+    # opened this transaction with ``replicate=False``), the conversation's queued envelopes go,
+    # and one ``erase`` command follows them — carrying what this erase deliberately kept, so the
+    # aggregate ends where the instance did rather than a row poorer (ADR 0063).
+    enqueue_erase(txn, tenant_id, conversation_id, replicating=replicating, survivors=survivors)
     return counts
 
 

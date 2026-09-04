@@ -28,6 +28,7 @@ from rb2.history.tables import (
     CORE,
     LLM_CALLS,
     MEMORY_JOURNAL,
+    REPLICATION_OUTBOX,
     TURNS,
 )
 from rb2.bugreports import BugReportStore
@@ -85,6 +86,66 @@ def _table_counts(db_conn, tenant: str, cid: str, *, session_id: str | None = No
             "journal": len(view.prefix(MEMORY_JOURNAL, tenant, cid)),
             "conv": int(view.get(CONVERSATIONS, (tenant, cid)) is not None),
         }
+
+
+def test_the_erase_command_carries_what_the_erase_kept(db_conn, tenant, monkeypatch):
+    """The aggregate's erase deletes the whole scope, so anything this side keeps has to travel
+    with the command or the two copies quietly disagree (ADR 0063) — which is how a bug report the
+    instance scrubbed and kept vanished from the operator console entirely.
+
+    Three kinds of survivor: the gravestone, the scrubbed usage rows, and whatever an extension
+    reports keeping.
+    """
+    cid = "conv-survivors"
+    _seed(db_conn, tenant, cid)
+    report_id = BugReportStore(db_conn).insert_bug_report(
+        tenant,
+        user_id="user-1",
+        kind="bug",
+        description="it invented a number",
+        conversation_id=cid,
+        include_conversation=True,
+    )
+    assert report_id is not None
+    FeedbackStore(db_conn).upsert_feedback(
+        tenant, cid, "m1", user_id="user-1", rating="up", category=None, comment=None, apply_detail=True
+    )
+    monkeypatch.setattr(db_conn, "outbox_writer", lambda *a, **k: None)  # "an aggregate is configured"
+
+    erase_conversation(db_conn, tenant, cid, extension_erasers=EXTENSION_ERASERS)
+
+    with db_conn.read() as view:
+        [(key, envelope)] = [
+            (key, row)
+            for key, row in view.prefix(REPLICATION_OUTBOX)
+            if row["kind"] == "erase" and row["tenant"] == tenant
+        ]
+    with db_conn.write_sync(CORE.module_id) as txn:  # the outbox outlives a tenant: leave it clean
+        txn.delete(REPLICATION_OUTBOX, key)
+    carried = {row["table"]: row for row in envelope["rows"]}
+
+    # The gravestone, so the conversation stays listed over there and still opens — with nothing
+    # behind it — rather than disappearing from the panel without a word.
+    gravestone = carried["core/conversations"]
+    assert gravestone["key"] == [tenant, cid]
+    assert gravestone["value"]["status"] == "deleted"
+    assert gravestone["value"]["user_id"] is None
+
+    # The scrubbed report, under its own module's name so the aggregate puts it back where it came
+    # from — de-linked from the conversation, but the words the person wrote are still there.
+    report = carried["bugreports/bug_reports"]
+    assert report["value"]["conversation_id"] is None
+    assert report["value"]["description"] == "it invented a number"
+
+    # The scrubbed rating, so a thumb an operator counted last week is still counted this week.
+    thumb = carried["feedback/message_feedback"]
+    assert thumb["value"]["rating"] == "up"
+    assert thumb["value"]["user_id"] is None
+
+    # And the usage rows, re-keyed to the anonymous tombstone: billing outlives an erasure on both
+    # sides or on neither.
+    usage = [row for table, row in carried.items() if table == "core/turns"]
+    assert usage and usage[0]["key"][1].startswith("deleted:")
 
 
 def test_erase_tombstone_removes_everything_but_keeps_usage_sums(db_conn, tenant):
@@ -374,19 +435,31 @@ def test_erase_spares_blob_linked_by_another_conversation(db_conn, tenant):
     assert erase_conversation(db_conn, tenant, "linked-2")["attachment_blobs"] == 1  # last link gone
 
 
-def test_erase_deletes_message_feedback_ratings(db_conn, tenant):
-    """A rating is conversation content, same as its comment — erasure deletes it outright,
-    through the feedback extension's ``on_erase`` hook running inside the erase transaction."""
+def test_erase_scrubs_but_keeps_message_feedback_ratings(db_conn, tenant):
+    """The thumb survives the conversation it was given in, scrubbed the way a retention purge
+    already scrubs a rating: the comment goes with the content, the closed-label rating stays,
+    and nobody is named. Deleting it outright took the row off the operator's Reports tab the day
+    its author cleared their own history (ADR 0064)."""
     _seed(db_conn, tenant, "c-rated")
     FeedbackStore(db_conn).upsert_feedback(
-        tenant, "c-rated", "m1", user_id="user-1", rating="down", category=None, comment=None, apply_detail=True
+        tenant,
+        "c-rated",
+        "m1",
+        user_id="user-1",
+        rating="down",
+        category="wrong",
+        comment="it invented a number",
+        apply_detail=True,
     )
 
     counts = erase_conversation(db_conn, tenant, "c-rated", extension_erasers=EXTENSION_ERASERS)
-    assert counts["message_feedback"] == 1
+    assert counts["message_feedback"] == 1  # scrubbed-in-place, like the bug-report hook's count
 
     with db_conn.read() as view:
-        assert view.prefix(FEEDBACK, tenant, "c-rated") == []
+        [(key, rating)] = view.prefix(FEEDBACK, tenant, "c-rated")
+    assert key == (tenant, "c-rated", "m1")  # still where it was given, on a gravestone now
+    assert rating["rating"] == "down" and rating["category"] == "wrong"  # the measurable part
+    assert rating["comment"] is None and rating["user_id"] is None  # the person and their words
 
 
 def test_erase_scrubs_but_keeps_bug_report(db_conn, tenant):
@@ -468,8 +541,9 @@ def test_erased_gravestone_rejects_feedback_and_bug_reports_under_null_owner(db_
         is None
     )
 
-    with db_conn.read() as view:
-        assert view.prefix(FEEDBACK, tenant, "c-erased") == []
+    with db_conn.read() as view:  # the scrubbed rating from before the erase, and nothing new
+        [(_, rating)] = view.prefix(FEEDBACK, tenant, "c-erased")
+    assert rating["rating"] == "down", "the post-erasure 'up' was refused, not applied"
 
 
 def test_erase_sweeps_rotated_claude_sessions_by_conversation(db_conn, tenant):

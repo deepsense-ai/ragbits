@@ -253,6 +253,11 @@ pub trait AggregateStore: Send + Sync {
     /// under a *different* key shape is refused: the record is not silently retyped.
     fn ensure_tables(&self, project: &str, tables: &[TableSchema]) -> Result<()>;
 
+    /// Every project this record holds something for, whether or not the launcher still has it
+    /// registered. Deleting a registration removes the *project*, not what its users said: the
+    /// record outlives it, and a reader that enumerated only the registry could never reach it.
+    fn projects(&self) -> Result<Vec<String>>;
+
     /// Acquire or renew the conversation lease for `instance` (ADR 0027): free or expired →
     /// granted under a new generation; already the caller's → renewed under the same one;
     /// someone else's and live → held.

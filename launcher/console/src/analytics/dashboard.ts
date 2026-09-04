@@ -65,9 +65,18 @@ import {
     type StoredLayouts,
     type LoadAttempt,
 } from './dashboardState'
+import { type ConversationTarget, openableConversation } from '../conversation/conversationState'
 
 import SERVER_WASM from '@finos/perspective/dist/wasm/perspective-server.wasm?url'
 import CLIENT_WASM from '@finos/perspective-viewer/dist/wasm/perspective-viewer.wasm?url'
+
+/** What the page hands the dashboard: for now, where a clicked conversation should open. */
+export interface AnalyticsOptions {
+    openConversation?: (target: ConversationTarget) => void
+}
+
+/** Set by `mountAnalytics`; `null` when the host wired no reader, which keeps every row inert. */
+let openConversation: ((target: ConversationTarget) => void) | null = null
 
 /** Only what this file calls on a viewer element. */
 interface ViewerElement extends HTMLElement {
@@ -79,7 +88,9 @@ interface ViewerElement extends HTMLElement {
 }
 
 interface FactsPayload {
-    scope: { all_tenants: true; agents: string[]; limit: number }
+    /** `source` is `"aggregate"` only when the launcher answered from its own copy; a relayed
+     *  answer omits it, and the launcher then holds no transcript to open. */
+    scope: { all_tenants: true; agents: string[]; limit: number; source?: string }
     stats: {
         total_conversations: number | null
         scanned_conversations: number
@@ -795,6 +806,16 @@ function createLivePanel(
     live.grid!.refreshDragHandles(item)
 
     const viewer = document.createElement('perspective-viewer') as ViewerElement
+    // A row that names one conversation is a way into it. A listener rather than a custom cell
+    // renderer: the datagrid already reports what was clicked, and #274 may take this viewer away.
+    viewer.addEventListener('perspective-click', (event) => {
+        const row = (event as CustomEvent<{ row?: Record<string, unknown> }>).detail?.row
+        const target =
+            row && live.project
+                ? openableConversation(live.project, row, live.payload?.scope.source)
+                : null
+        if (target) openConversation?.(target)
+    })
     const columns = columnsOf(payload[panel.table], payload.label_columns)
     const asOne = (value: unknown) => (Array.isArray(value) ? (value[0] as string | undefined) : undefined)
     const offered = (current: string | undefined) =>
@@ -1263,7 +1284,8 @@ async function main(): Promise<void> {
  * that called it: it aborts whatever load is in flight (`loads.begin()` cancels the previous
  * attempt) and releases the WASM-held tables and viewers, so navigating away does not leak a grid.
  */
-export function mountAnalytics(root: HTMLElement): () => void {
+export function mountAnalytics(root: HTMLElement, options: AnalyticsOptions = {}): () => void {
+    openConversation = options.openConversation ?? null
     mountGeneration += 1
     toolbar = {
         project: root.querySelector<HTMLSelectElement>('#project')!,

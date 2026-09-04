@@ -240,6 +240,7 @@ mod revocation_gate {
             }),
             identity,
             aggregate: None,
+            aggregate_blobs: None,
             // Per-test file: these tests never read layouts back, but a shared path would let
             // two tests running in the same process scribble over each other.
             analytics_layouts: Arc::new(crate::analytics_layout::Store::new(

@@ -12,6 +12,7 @@ from __future__ import annotations
 from datetime import timedelta
 
 from rb2.core.store import owned_by
+from rb2.history.retention import Erased
 from rb2.history.tables import CONVERSATIONS, now_utc, to_us
 from rb2.db import Database, KeyColumn, ModuleHandle, Schema, WriteView, pack_key, prefix_range
 
@@ -59,9 +60,10 @@ class BugReportThrottled(Exception):
     """
 
 
-def erase_conversation(view: WriteView, tenant_id: str, conversation_id: str) -> dict[str, int]:
+def erase_conversation(view: WriteView, tenant_id: str, conversation_id: str) -> Erased:
     """The extension's ``on_erase`` hook: a bug report is an operational record with its own
-    triage lifecycle, so — unlike a rating — it is SCRUBBED and kept, not deleted: every
+    triage lifecycle, filed *to* the team, so it is SCRUBBED and kept — and, unlike a rating
+    (ADR 0064), it keeps the filer's own words. Every
     conversation-linking/identifying field is cleared (``conversation_id``, ``message_id``,
     ``include_conversation`` — the reviewer's consent to read the transcript dies with the
     transcript — and ``user_id``), same as the old retention pass. The flood-guard index entry
@@ -70,6 +72,9 @@ def erase_conversation(view: WriteView, tenant_id: str, conversation_id: str) ->
     index_rows = view.prefix(BY_CONV, tenant_id, conversation_id)
     now = now_utc()
     scrubbed = 0
+    # The scrubbed rows travel with the erase command: the aggregate clears the whole scope, so a
+    # report kept here and not named there is a report the two copies disagree about (ADR 0063).
+    survivors: list[dict] = []
     for key, _ in index_rows:
         report_id = key[2]
         row = view.get(REPORTS, (tenant_id, report_id))
@@ -83,13 +88,14 @@ def erase_conversation(view: WriteView, tenant_id: str, conversation_id: str) ->
                 updated_at=now,
             )
             view.put(REPORTS, (tenant_id, report_id), row)
+            survivors.append({"table": REPORTS.name, "key": [tenant_id, report_id], "value": row})
             if old_user is not None:
                 created_us = to_us(row["created_at"])
                 view.delete(BY_USER, (tenant_id, old_user, created_us, report_id))
                 view.put(BY_USER, (tenant_id, "", created_us, report_id), {})
             scrubbed += 1
         view.delete(BY_CONV, key)
-    return {REPORTS.name: scrubbed, BY_CONV.name: len(index_rows)}
+    return Erased(counts={REPORTS.name: scrubbed, BY_CONV.name: len(index_rows)}, survivors=survivors)
 
 
 class BugReportStore:

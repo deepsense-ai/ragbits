@@ -36,7 +36,7 @@ pub const MAX_LIMIT: usize = 100_000;
 /// Wall-clock bound on one scan — `ragbits_analytics.router.DEADLINE_SECONDS`.
 pub const DEADLINE: Duration = Duration::from_secs(10);
 
-const USER_MESSAGE_EVENT: &str = "ragbits.user_message";
+pub(crate) const USER_MESSAGE_EVENT: &str = "ragbits.user_message";
 const SUBAGENTS_ACTIVITY: &str = "SUBAGENTS";
 const LABEL_COLUMN_PREFIX: &str = "ann_";
 
@@ -819,6 +819,9 @@ pub struct ScanResult {
 
 struct TurnPoint {
     agent: String,
+    /// The conversation's tenant. The read model is cross-tenant, so an id alone does not address
+    /// the conversation this point came from — the console needs both to open it.
+    tenant_id: String,
     conversation_id: String,
     status: Option<String>,
     at: DateTime<Utc>,
@@ -914,6 +917,7 @@ pub fn scan(store: &dyn AggregateStore, project: &str, limit: usize) -> Result<S
         if keep {
             result.turn_points.extend(turn_facts.iter().map(|turn| TurnPoint {
                 agent: agent.to_string(),
+                tenant_id: key.0.clone(),
                 conversation_id: key.1.clone(),
                 status: turn.status.clone(),
                 at: turn.created_at,
@@ -1077,6 +1081,7 @@ pub fn pulse_payload(result: &ScanResult, now: DateTime<Utc>) -> Value {
         "recent": recent.iter().map(|turn| json!({
             "agent": turn.agent,
             "at": iso(turn.at),
+            "tenant_id": turn.tenant_id,
             "conversation_id": turn.conversation_id,
             "status": turn.status,
         })).collect::<Vec<_>>(),

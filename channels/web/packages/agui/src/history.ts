@@ -165,7 +165,8 @@ interface ReplayAttachment {
     kind?: string
 }
 
-interface ReplayTurn {
+/** One turn of a stored conversation, as a replay carries it. */
+export interface ReplayTurn {
     turn_index?: number
     user?: {
         message_id?: string
@@ -204,6 +205,34 @@ function toUserAttachment(att: ReplayAttachment): UserAttachment {
         kind,
         ...(att.url ? { url: att.url } : {}),
     }
+}
+
+/**
+ * A stored conversation's turns, flattened into the log `foldLog` takes.
+ *
+ * Turn grouping is how the server stores a replay; the reducer wants one flat stream, with a turn's
+ * input as a `USER_MESSAGE` entry ahead of the events it produced. Exported because the launcher's
+ * operator console reads the same replay shape out of its aggregate copy — flattening it a second
+ * time there would be a second definition of what a stored conversation looks like.
+ */
+export function replayEntries(turns: readonly ReplayTurn[]): LogEntry[] {
+    const entries: LogEntry[] = []
+    for (const turn of turns) {
+        if (turn.user?.content !== undefined) {
+            const attachments = (turn.user.attachments ?? []).map(toUserAttachment)
+            entries.push({
+                type: 'USER_MESSAGE',
+                id: turn.user.message_id ?? newId(),
+                content: turn.user.content,
+                ...(attachments.length ? { attachments } : {}),
+                // Only turns written by someone other than the owner carry an author, so an
+                // unattributed turn stays unattributed rather than being labelled with a guess.
+                ...(turn.user.author_name ? { authorName: turn.user.author_name } : {}),
+            })
+        }
+        entries.push(...(turn.events ?? []))
+    }
+    return entries
 }
 
 export interface HistoryClientConfig {
@@ -257,26 +286,7 @@ export class HistoryClient {
             permission?: string | null
         }
 
-        const entries: LogEntry[] = []
-        for (const turn of payload.turns ?? []) {
-            if (turn.user?.content !== undefined) {
-                const attachments = (turn.user.attachments ?? []).map(
-                    toUserAttachment
-                )
-                entries.push({
-                    type: 'USER_MESSAGE',
-                    id: turn.user.message_id ?? newId(),
-                    content: turn.user.content,
-                    ...(attachments.length ? { attachments } : {}),
-                    // Only turns written by someone other than the owner carry an author, so an
-                    // unattributed turn stays unattributed rather than being labelled with a guess.
-                    ...(turn.user.author_name
-                        ? { authorName: turn.user.author_name }
-                        : {}),
-                })
-            }
-            entries.push(...(turn.events ?? []))
-        }
+        const entries = replayEntries(payload.turns ?? [])
 
         const feedback = new Map<string, MessageFeedback>()
         for (const [messageId, row] of Object.entries(payload.feedback ?? {})) {

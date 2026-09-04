@@ -9,11 +9,25 @@
  * on an outside click or Escape, and keeps its `aria-expanded` in step.
  */
 import { useEffect, useRef } from 'react'
+import type { ConversationTarget } from '../conversation/conversationState'
 import { mountAnalytics } from './dashboard'
 
-export function AnalyticsPage() {
+export function AnalyticsPage({
+    openConversation,
+}: {
+    /** Where a clicked row's conversation opens. The dashboard decides which rows name one. */
+    openConversation?: (target: ConversationTarget) => void
+}) {
     const root = useRef<HTMLElement>(null)
-    useEffect(() => mountAnalytics(root.current!), [])
+    // Through a ref, so the mount stays keyed on nothing. The console re-renders on its five-second
+    // poll and hands a fresh closure each time; depending on it would tear the whole dashboard —
+    // GridStack, Perspective, every panel — down and back up twice a minute.
+    const opener = useRef(openConversation)
+    opener.current = openConversation
+    useEffect(
+        () => mountAnalytics(root.current!, { openConversation: (target) => opener.current?.(target) }),
+        []
+    )
     return (
         <main className="analyticsPage" ref={root}>
             <header id="toolbar" role="toolbar" aria-label="Analytics controls">

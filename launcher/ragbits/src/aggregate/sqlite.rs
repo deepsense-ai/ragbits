@@ -300,35 +300,101 @@ impl SqliteStore {
         // Rows that name a tombstoned conversation in their own key are skipped, whatever the
         // envelope says its conversation is: a conversation-less change from any instance must
         // not resurrect what an erase removed (ADR 0033).
+        if let Some(refused) = self.write_rows(txn, project, turn, conversation_id)? {
+            return Ok(refused);
+        }
+        Self::record(txn, project, turn, conversation_id)?;
+        if turn.kind != EnvelopeKind::Turn {
+            return Ok(ApplyOutcome::Applied { dropped_blobs: Vec::new() });
+        }
+        if let (Some(seq), Some(_)) = (turn.seq, &turn.conversation_id) {
+            txn.execute(
+                "UPDATE conversation_leases SET last_replicated_seq = MAX(COALESCE(last_replicated_seq, 0), ?4) \
+                 WHERE project=?1 AND tenant=?2 AND conversation_id=?3",
+                params![project, turn.tenant, conversation_id, seq],
+            )?;
+        }
+        Ok(ApplyOutcome::Applied { dropped_blobs: Vec::new() })
+    }
+
+    /// The idempotency record of every applied envelope, with its kind — also the tombstone
+    /// table: an `erase` row under a conversation marks it dead.
+    fn record(
+        txn: &Transaction<'_>,
+        project: &str,
+        turn: &TurnEnvelope,
+        conversation_id: &str,
+    ) -> Result<()> {
+        txn.execute(
+            "INSERT INTO replicated_turns (project, tenant, conversation_id, turn_id, instance_id, applied_at, kind) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                project,
+                turn.tenant,
+                conversation_id,
+                turn.turn_id,
+                turn.instance_id,
+                now(),
+                kind_name(turn.kind)
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// The `erase` command (ADR 0033), inside the caller's transaction: every row of the
+    /// scope across every registered table, its leases and its `replicated_turns`, then the
+    /// tombstone. Returns the blob digests the scope left unreferenced, for the route to drop.
+    ///
+    /// A tenant's erase removes every `core/blobs` row of the tenant, so all of its bytes go. A
+    /// conversation's erase removes its `core/conversation_blobs` links and then the `core/blobs`
+    /// rows no other conversation of the tenant still links — the same content-addressed rule
+    /// the instance's own erase applies.
+    /// Apply one envelope's rows: an upsert per row, a delete where the value is absent.
+    ///
+    /// Shared by a turn and by an erase. The erase command carries the rows the instance kept
+    /// (ADR 0063) and they are applied once the scope has been cleared, so the two copies end
+    /// in the same state rather than the aggregate ending a row poorer.
+    ///
+    /// `Some(outcome)` is a refusal — a table this project never registered, or a key of the
+    /// wrong shape; `None` means every row was written.
+    fn write_rows(
+        &self,
+        txn: &Transaction<'_>,
+        project: &str,
+        turn: &TurnEnvelope,
+        conversation_id: &str,
+    ) -> Result<Option<ApplyOutcome>> {
         let mut tombstoned: std::collections::HashMap<String, bool> =
             std::collections::HashMap::new();
         for row in &turn.rows {
             let Some((module, table)) = row.table.split_once('/') else {
-                return Ok(ApplyOutcome::Invalid(format!(
+                return Ok(Some(ApplyOutcome::Invalid(format!(
                     "row table {:?} is not \"<module>/<table>\"",
                     row.table
-                )));
+                ))));
             };
             let Some(schema) = self.schema(project, module, table) else {
-                return Ok(ApplyOutcome::Invalid(format!(
+                return Ok(Some(ApplyOutcome::Invalid(format!(
                     "table {} is not registered for this project",
                     row.table
-                )));
+                ))));
             };
             if row.key.len() != schema.key.len() {
-                return Ok(ApplyOutcome::Invalid(format!(
+                return Ok(Some(ApplyOutcome::Invalid(format!(
                     "table {} takes {} key columns, row has {}",
                     row.table,
                     schema.key.len(),
                     row.key.len()
-                )));
+                ))));
             }
             let mut key = Vec::with_capacity(row.key.len());
             for (column, value) in schema.key.iter().zip(&row.key) {
                 match to_sql(column, value) {
                     Ok(v) => key.push(v),
                     Err(err) => {
-                        return Ok(ApplyOutcome::Invalid(format!("table {}: {err:#}", row.table)))
+                        return Ok(Some(ApplyOutcome::Invalid(format!(
+                            "table {}: {err:#}",
+                            row.table
+                        ))))
                     }
                 }
             }
@@ -393,51 +459,9 @@ impl SqliteStore {
                 }
             }
         }
-        Self::record(txn, project, turn, conversation_id)?;
-        if turn.kind != EnvelopeKind::Turn {
-            return Ok(ApplyOutcome::Applied { dropped_blobs: Vec::new() });
-        }
-        if let (Some(seq), Some(_)) = (turn.seq, &turn.conversation_id) {
-            txn.execute(
-                "UPDATE conversation_leases SET last_replicated_seq = MAX(COALESCE(last_replicated_seq, 0), ?4) \
-                 WHERE project=?1 AND tenant=?2 AND conversation_id=?3",
-                params![project, turn.tenant, conversation_id, seq],
-            )?;
-        }
-        Ok(ApplyOutcome::Applied { dropped_blobs: Vec::new() })
+        Ok(None)
     }
 
-    /// The idempotency record of every applied envelope, with its kind — also the tombstone
-    /// table: an `erase` row under a conversation marks it dead.
-    fn record(
-        txn: &Transaction<'_>,
-        project: &str,
-        turn: &TurnEnvelope,
-        conversation_id: &str,
-    ) -> Result<()> {
-        txn.execute(
-            "INSERT INTO replicated_turns (project, tenant, conversation_id, turn_id, instance_id, applied_at, kind) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![
-                project,
-                turn.tenant,
-                conversation_id,
-                turn.turn_id,
-                turn.instance_id,
-                now(),
-                kind_name(turn.kind)
-            ],
-        )?;
-        Ok(())
-    }
-
-    /// The `erase` command (ADR 0033), inside the caller's transaction: every row of the
-    /// scope across every registered table, its leases and its `replicated_turns`, then the
-    /// tombstone. Returns the blob digests the scope left unreferenced, for the route to drop.
-    ///
-    /// A tenant's erase removes every `core/blobs` row of the tenant, so all of its bytes go. A
-    /// conversation's erase removes its `core/conversation_blobs` links and then the `core/blobs`
-    /// rows no other conversation of the tenant still links — the same content-addressed rule
-    /// the instance's own erase applies.
     fn erase_in(
         &self,
         txn: &Transaction<'_>,
@@ -557,6 +581,22 @@ impl SqliteStore {
         // tenant it is the record of the erase only — an erased tenant that returns is a new
         // tenant (ADR 0033), so conversation-less envelopes never consult it.
         Self::record(txn, project, turn, conversation.unwrap_or(""))?;
+
+        // What the instance kept, put back on top of the cleared scope (ADR 0063): the gravestone,
+        // the scrubbed usage rows, an extension's retained records. Deleting the scope and then
+        // restoring these is how the aggregate lands in the state the instance is already in — an
+        // erase that only deleted would leave this copy a row poorer than the record it mirrors,
+        // and a bug report the instance deliberately kept simply gone. Written *after* the
+        // tombstone on purpose: `write_rows` skips rows of a conversation an erase has tombstoned,
+        // which is exactly right for a stale turn and exactly wrong for these, so they carry the
+        // erased conversation's own id and are applied under it.
+        if !turn.rows.is_empty() {
+            if let Some(refused) =
+                self.write_rows(txn, project, turn, conversation.unwrap_or(""))?
+            {
+                return Ok(refused);
+            }
+        }
         Ok(ApplyOutcome::Applied {
             dropped_blobs: dropped
                 .into_iter()
@@ -567,6 +607,16 @@ impl SqliteStore {
 }
 
 impl AggregateStore for SqliteStore {
+    fn projects(&self) -> Result<Vec<String>> {
+        let conn = self.conn();
+        // The table registry, not the data: a project appears the moment its instance announced a
+        // schema, which is also the moment this record began holding anything of its.
+        let mut stmt =
+            conn.prepare("SELECT DISTINCT project FROM aggregate_tables ORDER BY project")?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
     fn ensure_tables(&self, project: &str, tables: &[TableSchema]) -> Result<()> {
         let mut conn = self.conn();
         let txn = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;

@@ -82,8 +82,8 @@ remote's edge decides who may act.
 _Avoid_: remote execution provider, remote server
 
 **Console**:
-The launcher's operator UI — agents, users, analytics — served by the launcher and gated by the
-administrator.
+The launcher's operator UI — agents, users, analytics, the conversations the record holds and what
+users reported about them — served by the launcher and gated by the administrator.
 _Avoid_: admin panel, dashboard (Analytics' word for a layout), admin UI
 
 **Signed token**:

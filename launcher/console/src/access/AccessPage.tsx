@@ -757,8 +757,10 @@ export function AccessPage({ project, onBack }: { project: string; onBack: () =>
 /**
  * The expanded row. Every number here is already in the listing — opening a row makes no request.
  * It reports what the read model actually knows: the usage breakdown, which agents the user reached,
- * and their activity bounds. Deliberately not a conversation list; that would be a different grain
- * and this page must not imply it can show someone's transcripts.
+ * and their activity bounds. Deliberately not a conversation list: that is a different grain, and
+ * this listing has no ids in it to build one from. Transcripts are readable elsewhere in the
+ * console now (ADR 0062) — reached from the analytics rows and the reports tab, which do carry the
+ * `(tenant, conversation)` an address needs.
  */
 function UserDetail({ user }: { user: AccessUser }) {
     const usage = user.usage

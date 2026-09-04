@@ -1,12 +1,32 @@
+import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
+
+// The web channel's timeline, rendering a conversation the launcher read from its aggregate copy.
+// The packages are consumed as TypeScript source (their `main` is `src/index.ts`), exactly as the
+// chat app consumes them through its npm workspace — this console is not in that workspace, so it
+// reaches them by alias instead. Their own runtime deps (dompurify, marked) are listed in this
+// app's package.json; if agui-react grows another, it has to be added here too.
+const channelPackage = (name: string) =>
+    fileURLToPath(new URL(`../../channels/web/packages/${name}/src`, import.meta.url))
 
 // Where the launcher lives when this app runs under `vite dev`. In production the launcher serves
 // the built dist itself, so every path below is same-origin and none of this proxying applies.
 const launcher = process.env.VITE_LAUNCHER_URL ?? 'http://127.0.0.1:8000'
 
+export const aguiAliases = {
+    '@ragbits/agui-react': channelPackage('agui-react'),
+    '@ragbits/agui': channelPackage('agui'),
+}
+
+// The aliased sources sit outside this app's tree, so their own imports have no `node_modules` to
+// walk up to. Resolving these from the app's root is what makes them find the copies listed in this
+// app's package.json — and, for react, what keeps there being exactly one.
+export const channelDeps = ['react', 'react-dom', 'dompurify', 'marked']
+
 export default defineConfig({
     plugins: [react()],
+    resolve: { alias: aguiAliases, dedupe: channelDeps },
     base: '/deepsense/admin/',
     build: {
         // Perspective's WASM modules and viewer element (the analytics page) need a modern

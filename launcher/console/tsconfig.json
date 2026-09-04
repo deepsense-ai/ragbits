@@ -14,7 +14,17 @@
     "skipLibCheck": true,
     "noEmit": true,
     "resolveJsonModule": true,
-    "types": ["vite/client", "@testing-library/jest-dom"]
+    "types": ["vite/client", "@testing-library/jest-dom"],
+    "baseUrl": ".",
+    "paths": {
+      "@ragbits/agui": ["../../channels/web/packages/agui/src/index.ts"],
+      "@ragbits/agui-react": ["../../channels/web/packages/agui-react/src/index.ts"],
+      "react": ["./node_modules/@types/react"],
+      "react/jsx-runtime": ["./node_modules/@types/react/jsx-runtime"],
+      "react-dom": ["./node_modules/@types/react-dom"],
+      "dompurify": ["./node_modules/dompurify"],
+      "marked": ["./node_modules/marked"]
+    }
   },
   "include": ["src/**/*", "vite.config.ts", "vitest.config.ts", "vitest.setup.ts"]
 }
