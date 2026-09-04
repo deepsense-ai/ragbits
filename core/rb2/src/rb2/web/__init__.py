@@ -31,6 +31,7 @@ setters / ``set_auth``, read at ``configure`` time) or directly::
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import logging
 from collections.abc import AsyncIterator, Mapping
@@ -47,7 +48,7 @@ from pydantic import ValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from rb2.core.channel import Channel
-from rb2.core.config import default_frontend_dir, max_request_bytes
+from rb2.core.config import default_frontend_dir, max_request_bytes, sse_heartbeat_s
 from rb2.core.extension import Extension
 from rb2.core.principal import Principal
 from rb2.core.runtime import AgentRuntime, ConversationBusy
@@ -114,6 +115,13 @@ def resolve_frontend_dir(frontend_dir: str | Path | None) -> Path | None:
     return frontend_dir
 
 
+#: The frame written while a turn is silent — an SSE *comment*, not an event: every SSE parser
+#: (the frontend's included) drops a ``:``-prefixed line unread, and the event log — a pure fold of
+#: real events — never hears of it. Its only audience is each hop's idle-timeout counter, which
+#: reads any bytes at all as "this response is alive".
+SSE_KEEP_ALIVE = ": keep-alive\n\n"
+
+
 async def relay_turn(
     runtime: AgentRuntime, payload: RunAgentInput, principal: Principal, *, channel: str = WEB_CHANNEL_ID
 ) -> AsyncIterator[str]:
@@ -143,14 +151,39 @@ async def relay_turn(
         logger.exception("turn refused before it started (thread=%s)", payload.thread_id)
         yield encoder.encode(RunErrorEvent(message="internal error while running the turn", code="internal_error"))
         return
+    # The heartbeat (RAGBITS_SSE_HEARTBEAT_S, 0 = off): while the turn writes nothing — a model
+    # call, a tool in flight — emit SSE_KEEP_ALIVE so no idle hop on the path (ingress, CDN,
+    # Cloudflare's 100 s) closes a healthy stream; a hop closing is a disconnect, and a disconnect
+    # cancels the run (ADR 0013). The pull is one task kept across timeouts and never cancelled by
+    # them: TurnHandle.__anext__ advances the delivered-prefix counter before its await, so
+    # cancelling a pull mid-flight would make "delivered" a matter of heartbeat timing rather than
+    # of the consumer coming back (see _Delivery in rb2.core.runtime).
+    interval = sse_heartbeat_s()
+    pull: asyncio.Task | None = None
     try:
-        async for event in handle:
+        while True:
+            if pull is None:
+                pull = asyncio.ensure_future(anext(handle))
+            if interval:
+                done, _ = await asyncio.wait({pull}, timeout=interval)
+                if not done:
+                    yield SSE_KEEP_ALIVE
+                    continue
+            try:
+                event = await pull
+            except StopAsyncIteration:
+                break
+            pull = None
             yield encoder.encode(event)
     finally:
         # If the client disconnected, Starlette cancels this generator here. Cancel the turn so
         # the agent run is torn down (subprocess killed / stream aborted) and recorded as
         # cancelled — rather than running to completion server-side on a reply nobody will read.
-        # A no-op when the turn already finished.
+        # A no-op when the turn already finished. The pending pull goes down with the stream —
+        # the heartbeat must never keep a cancelled generator alive; one that finished in the
+        # same instant has its outcome retrieved so nothing warns at garbage collection.
+        if pull is not None and not pull.cancel() and not pull.cancelled():
+            pull.exception()
         handle.cancel()
 
 

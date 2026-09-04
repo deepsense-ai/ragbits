@@ -8,6 +8,7 @@ here, where the serve layer has always read them from.
 from __future__ import annotations
 
 import logging
+import math
 import os
 from pathlib import Path
 
@@ -107,6 +108,45 @@ def serve_uds() -> str | None:
     agents registered with the unix-socket transport). ``None`` means bind host/port."""
     load_env()
     return os.getenv("AGUI_UDS") or None
+
+
+#: How often the web channel writes an SSE comment (``: keep-alive``) into a turn's stream while
+#: no real event was written. Idle hops — a load balancer, an ingress, a CDN — close a silent
+#: response and the launcher reads that as a disconnect, which cancels the run (ADR 0013); a
+#: periodic comment turns their idle-timeout contract from "every hop outlasts a whole model call"
+#: into "every hop outlasts one heartbeat". ``0`` turns it off.
+SSE_HEARTBEAT_ENV = "RAGBITS_SSE_HEARTBEAT_S"
+
+DEFAULT_SSE_HEARTBEAT_S = 20.0
+
+
+def sse_heartbeat_s() -> float:
+    """Seconds of stream silence before a keep-alive comment, ``0.0`` for none.
+
+    On by default: a local run never notices the extra bytes, while a deployment always needs
+    them — so the safe reading of a malformed value is the default, not off. A negative value
+    reads as the off switch: whoever wrote it was trying to disable, not to mistype 20.
+    """
+    load_env()
+    raw = os.getenv(SSE_HEARTBEAT_ENV)
+    if raw is None or not raw.strip():
+        return DEFAULT_SSE_HEARTBEAT_S
+    try:
+        interval = float(raw)
+    except ValueError:
+        logger.warning(
+            "%s=%r is not a number of seconds; keeping the %gs default", SSE_HEARTBEAT_ENV, raw, DEFAULT_SSE_HEARTBEAT_S
+        )
+        return DEFAULT_SSE_HEARTBEAT_S
+    if not math.isfinite(interval):
+        logger.warning(
+            "%s=%r is not a finite number of seconds; keeping the %gs default",
+            SSE_HEARTBEAT_ENV,
+            raw,
+            DEFAULT_SSE_HEARTBEAT_S,
+        )
+        return DEFAULT_SSE_HEARTBEAT_S
+    return max(0.0, interval)
 
 
 def serve_bind_kwargs(host: str | None = None, port: int | None = None, uds: str | None = None) -> dict[str, str | int]:
