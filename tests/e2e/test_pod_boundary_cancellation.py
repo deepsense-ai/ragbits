@@ -29,6 +29,7 @@ import os
 import shutil
 import subprocess
 import time
+import urllib.parse
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -152,7 +153,8 @@ def _await(predicate, *, deadline: float, every: float = 0.1) -> bool:
 
 
 def _conversation(instance: Instance, conversation_id: str) -> dict | None:
-    response = http_get(instance.base_url, f"/api/conversations/{conversation_id}")
+    query = urllib.parse.urlencode({"conversation_id": conversation_id})
+    response = http_get(instance.base_url, f"/api/conversations/replay?{query}")
     return response.json() if response.status == 200 else None
 
 

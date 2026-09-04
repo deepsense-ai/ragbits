@@ -22,7 +22,7 @@ describe('HistoryClient.delete', () => {
         })
         await client.delete('conv/1')
         expect(fetchMock).toHaveBeenCalledWith(
-            'http://x/api/conversations/conv%2F1',
+            'http://x/api/conversations?conversation_id=conv%2F1',
             {
                 method: 'DELETE',
                 credentials: 'include',
@@ -55,12 +55,12 @@ describe('HistoryClient.rename', () => {
         })
         await client.rename('conv/1', 'New name')
         expect(fetchMock).toHaveBeenCalledWith(
-            'http://x/api/conversations/conv%2F1',
+            'http://x/api/conversations',
             {
                 method: 'PATCH',
                 credentials: 'include',
                 headers: { Authorization: 'Bearer t', 'Content-Type': 'application/json' },
-                body: JSON.stringify({ title: 'New name' }),
+                body: JSON.stringify({ conversation_id: 'conv/1', title: 'New name' }),
             }
         )
     })
@@ -129,6 +129,46 @@ describe('HistoryClient.rate', () => {
 })
 
 describe('HistoryClient sharing (ADR 0017)', () => {
+    it('keeps opaque conversation, grantee, email, and token ids out of path segments', async () => {
+        const fetchMock = mockFetch(200, {})
+        const client = new HistoryClient({ baseUrl: 'http://x' })
+
+        await client.load('tenant/acme/c1')
+        await client.listShares('tenant/acme/c1')
+        await client.invite('tenant/acme/c1', 'team/one@example.com', 'write')
+        await client.setSharePermission('tenant/acme/c1', 'oidc/acme/bob', 'write')
+        await client.revokeShare('tenant/acme/c1', 'oidc/acme/bob')
+        await client.cancelPendingShare('tenant/acme/c1', 'team/one@example.com')
+        await client.createShareLink('tenant/acme/c1', 'write')
+        await client.revokeShareLink('tenant/acme/c1', 'token/one')
+
+        const calls = fetchMock.mock.calls as unknown as [string, RequestInit][]
+        expect(calls.map(([url]) => url)).toEqual([
+            'http://x/api/conversations/replay?conversation_id=tenant%2Facme%2Fc1',
+            'http://x/api/conversations/shares?conversation_id=tenant%2Facme%2Fc1',
+            'http://x/api/conversations/invites',
+            'http://x/api/conversations/shares',
+            'http://x/api/conversations/shares?conversation_id=tenant%2Facme%2Fc1&grantee_user_id=oidc%2Facme%2Fbob',
+            'http://x/api/conversations/pending-shares?conversation_id=tenant%2Facme%2Fc1&email=team%2Fone%40example.com',
+            'http://x/api/conversations/share-links',
+            'http://x/api/conversations/share-links?conversation_id=tenant%2Facme%2Fc1&token=token%2Fone',
+        ])
+        expect(JSON.parse(calls[2][1].body as string)).toEqual({
+            conversation_id: 'tenant/acme/c1',
+            email: 'team/one@example.com',
+            permission: 'write',
+        })
+        expect(JSON.parse(calls[3][1].body as string)).toEqual({
+            conversation_id: 'tenant/acme/c1',
+            grantee_user_id: 'oidc/acme/bob',
+            permission: 'write',
+        })
+        expect(JSON.parse(calls[6][1].body as string)).toEqual({
+            conversation_id: 'tenant/acme/c1',
+            permission: 'write',
+        })
+    })
+
     it('list marks owned vs shared conversations and defaults owned when the server omits the flag', async () => {
         mockFetch(200, {
             conversations: [

@@ -194,7 +194,7 @@ def test_a_server_boots_with_no_identity_extension_installed():
             # Nothing can name a caller, so every protected route refuses one — including the
             # sharing routes, which 401 before they ever get as far as needing a directory.
             assert client.get("/api/conversations").status_code == 401
-            assert client.get("/api/conversations/x/shares").status_code == 401
+            assert client.get("/api/conversations/shares", params={"conversation_id": "x"}).status_code == 401
             # The auth routes are gone with the package that contributed them.
             assert client.get("/api/auth/user").status_code == 404
             assert client.get("/api/config").json()["authentication"]["enabled"] is False

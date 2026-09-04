@@ -1,5 +1,8 @@
-"""``/api/conversations/{id}/…`` sharing routes and the ``/api/share-links/{token}`` lookup
-(ADR 0017), layered on the per-user owner boundary.
+"""Conversation-sharing routes and the ``/api/share-links/{token}`` lookup (ADR 0017), layered on
+the per-user owner boundary.
+
+Externally supplied ids follow ADR 0054: they travel in the query on GET/DELETE and in the JSON body
+on POST/PATCH, never in a path segment.
 
 Sharing is within-tenant and comes in two shapes, both carrying a permission the owner picks —
 ``read`` (view the transcript) or ``write`` (also continue the conversation):
@@ -27,9 +30,9 @@ from __future__ import annotations
 
 import asyncio
 import re
-from typing import Literal
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from rb2.core.store import AguiStore, ConversationShareStore, Permission, owned_by, parse_permission
@@ -97,6 +100,7 @@ PermissionName = Literal["read", "write"]
 
 
 class InviteRequest(BaseModel):
+    conversation_id: str = Field(min_length=1)
     # Capped at the RFC 5321 maximum address length (64 local + "@" + 255 domain) so an oversized body
     # is rejected as a 422 at the boundary, before the regex check ever sees it — the regex is linear,
     # but there's no reason to run it (or store a row) for input no real address can reach.
@@ -104,7 +108,14 @@ class InviteRequest(BaseModel):
     permission: PermissionName = "read"
 
 
-class PermissionRequest(BaseModel):
+class SharePermissionRequest(BaseModel):
+    conversation_id: str = Field(min_length=1)
+    grantee_user_id: str = Field(min_length=1)
+    permission: PermissionName
+
+
+class ShareLinkRequest(BaseModel):
+    conversation_id: str = Field(min_length=1)
     permission: PermissionName
 
 
@@ -121,9 +132,8 @@ async def _require_owner(db, tenant_id: str, conversation_id: str, principal: Pr
 # --- per-conversation management (owner only) ----------------------------------------------------
 
 
-@shares_router.post("/api/conversations/{conversation_id}/invites")
+@shares_router.post("/api/conversations/invites")
 async def invite_to_conversation(
-    conversation_id: str,
     body: InviteRequest,
     request: Request,
     principal: Principal = Depends(get_principal),
@@ -143,6 +153,7 @@ async def invite_to_conversation(
     result carries ``outside_org`` when the address looks unable to ever join this organization, so
     the owner is not left watching an invite that can never resolve.
     """
+    conversation_id = body.conversation_id
     email = body.email.strip()
     if not email:
         raise HTTPException(status_code=400, detail="email must not be empty")
@@ -195,9 +206,9 @@ async def invite_to_conversation(
     }
 
 
-@shares_router.get("/api/conversations/{conversation_id}/shares")
+@shares_router.get("/api/conversations/shares")
 async def list_conversation_shares(
-    conversation_id: str,
+    conversation_id: Annotated[str, Query(min_length=1)],
     request: Request,
     principal: Principal = Depends(get_principal),
     directory: UserDirectory = Depends(_require_named_principal),
@@ -238,11 +249,9 @@ async def list_conversation_shares(
     }
 
 
-@shares_router.patch("/api/conversations/{conversation_id}/shares/{grantee_user_id}", status_code=204)
+@shares_router.patch("/api/conversations/shares", status_code=204)
 async def set_conversation_share_permission(
-    conversation_id: str,
-    grantee_user_id: str,
-    body: PermissionRequest,
+    body: SharePermissionRequest,
     request: Request,
     principal: Principal = Depends(get_principal),
 ) -> Response:
@@ -253,8 +262,8 @@ async def set_conversation_share_permission(
     updated = await asyncio.to_thread(
         ConversationShareStore(request.app.state.db).update_share_permission,
         tenant_id,
-        conversation_id,
-        grantee_user_id,
+        body.conversation_id,
+        body.grantee_user_id,
         principal.user_id,
         Permission(body.permission),
     )
@@ -263,10 +272,10 @@ async def set_conversation_share_permission(
     return Response(status_code=204)
 
 
-@shares_router.delete("/api/conversations/{conversation_id}/shares/{grantee_user_id}", status_code=204)
+@shares_router.delete("/api/conversations/shares", status_code=204)
 async def revoke_conversation_share(
-    conversation_id: str,
-    grantee_user_id: str,
+    conversation_id: Annotated[str, Query(min_length=1)],
+    grantee_user_id: Annotated[str, Query(min_length=1)],
     request: Request,
     principal: Principal = Depends(get_principal),
 ) -> Response:
@@ -284,10 +293,10 @@ async def revoke_conversation_share(
     return Response(status_code=204)
 
 
-@shares_router.delete("/api/conversations/{conversation_id}/pending-shares/{email}", status_code=204)
+@shares_router.delete("/api/conversations/pending-shares", status_code=204)
 async def cancel_pending_share(
-    conversation_id: str,
-    email: str,
+    conversation_id: Annotated[str, Query(min_length=1)],
+    email: Annotated[str, Query(min_length=1)],
     request: Request,
     principal: Principal = Depends(get_principal),
 ) -> Response:
@@ -304,10 +313,9 @@ async def cancel_pending_share(
     return Response(status_code=204)
 
 
-@shares_router.post("/api/conversations/{conversation_id}/share-links")
+@shares_router.post("/api/conversations/share-links")
 async def create_conversation_share_link(
-    conversation_id: str,
-    body: PermissionRequest,
+    body: ShareLinkRequest,
     request: Request,
     principal: Principal = Depends(get_principal),
 ) -> dict:
@@ -322,7 +330,7 @@ async def create_conversation_share_link(
     link = await asyncio.to_thread(
         ConversationShareStore(request.app.state.db).upsert_org_link,
         tenant_id,
-        conversation_id,
+        body.conversation_id,
         principal.user_id,
         Permission(body.permission),
     )
@@ -331,10 +339,10 @@ async def create_conversation_share_link(
     return {"token": link["token"], "permission": link["permission"].value}
 
 
-@shares_router.delete("/api/conversations/{conversation_id}/share-links/{token}", status_code=204)
+@shares_router.delete("/api/conversations/share-links", status_code=204)
 async def revoke_conversation_share_link(
-    conversation_id: str,
-    token: str,
+    conversation_id: Annotated[str, Query(min_length=1)],
+    token: Annotated[str, Query(min_length=1)],
     request: Request,
     principal: Principal = Depends(get_principal),
 ) -> Response:

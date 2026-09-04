@@ -183,7 +183,7 @@ def test_one_exchange_stays_one_turn_index(client, db_conn, tenant):
     assert event_indices == [0]
     assert turn_indices == [0]
 
-    replay = client.get("/api/conversations/conv-index").json()
+    replay = client.get("/api/conversations/replay", params={"conversation_id": "conv-index"}).json()
     assert len(replay["turns"]) == 1
 
 
@@ -248,13 +248,13 @@ def test_registration_cannot_resurrect_an_erased_conversation(client, db_conn, t
     turn-start registration path — where ``store.turn()``'s gravestone guard must refuse it, exactly
     as the persist path already does. A row written without that guard would revive the deletion."""
     assert client.post("/agui", json=_payload("conv-gone")).status_code == 200
-    assert client.delete("/api/conversations/conv-gone").status_code == 204
+    assert client.delete("/api/conversations", params={"conversation_id": "conv-gone"}).status_code == 204
 
     # A new turn on the erased id: the stream still completes for the client, nothing is recorded.
     assert client.post("/agui", json=_payload("conv-gone", run_id="run-2")).status_code == 200
 
     assert _conv_row(db_conn, tenant, "conv-gone")["status"] == "deleted"
-    assert client.get("/api/conversations/conv-gone").status_code == 404
+    assert client.get("/api/conversations/replay", params={"conversation_id": "conv-gone"}).status_code == 404
     assert client.get("/api/conversations").json()["conversations"] == []
 
 

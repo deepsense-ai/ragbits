@@ -229,7 +229,7 @@ describe('ChatWidget — the reload prompt is wired to the conversation-open pat
                     },
                 ])
             }
-            if (url.includes('/api/conversations/conv-1')) return history()
+            if (url.includes('/api/conversations/replay?conversation_id=conv-1')) return history()
             return jsonResponse({}, 404)
         })
         vi.stubGlobal('fetch', fetchMock)

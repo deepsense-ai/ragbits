@@ -112,6 +112,18 @@ def _run_payload(thread_id: str, text: str, agent: str = "stub", run_id: str = "
     }
 
 
+def _replay(client, conversation_id: str):
+    return client.get("/api/conversations/replay", params={"conversation_id": conversation_id})
+
+
+def _delete_conversation(client, conversation_id: str):
+    return client.delete("/api/conversations", params={"conversation_id": conversation_id})
+
+
+def _rename_conversation(client, conversation_id: str, title: str):
+    return client.patch("/api/conversations", json={"conversation_id": conversation_id, "title": title})
+
+
 def _upload_payload(thread_id: str, text: str, data: bytes, run_id: str = "run-1") -> dict:
     """A run payload whose trailing user message carries one inline (data-source) attachment."""
     payload = _run_payload(thread_id, text, run_id=run_id)
@@ -164,7 +176,7 @@ def test_agui_streams_sse_and_records_everything(client, db_conn, tenant):
     assert listed[0]["owned"] is True and listed[0]["shared_by"] is None
 
     # replay: same events, turn-grouped, plus the user message; owned by the caller
-    replay = client.get("/api/conversations/conv-1").json()
+    replay = _replay(client, "conv-1").json()
     assert replay["owned"] is True
     assert len(replay["turns"]) == 1
     turn = replay["turns"][0]
@@ -185,7 +197,7 @@ def test_second_turn_gets_stored_memory_and_keeps_sdk(client):
     # second turn asks for a different adapter — the conversation's registered SDK must win
     client.post("/agui", json=_run_payload("conv-2", "second", agent="boom", run_id="run-2"))
 
-    replay = client.get("/api/conversations/conv-2").json()
+    replay = _replay(client, "conv-2").json()
     assert replay["sdk"] == "stub"
     assert [t["user"]["content"] for t in replay["turns"]] == ["first", "second"]
 
@@ -207,7 +219,7 @@ def test_failed_run_emits_run_error_and_records_error_turn(client, db_conn, tena
     assert row["status"] == "error" and row["error"] == "RuntimeError"
 
     # the partial stream + RUN_ERROR are still the user-visible record
-    replay = client.get("/api/conversations/conv-err").json()
+    replay = _replay(client, "conv-err").json()
     assert replay["status"] == "error"
     assert [e["type"] for e in replay["turns"][0]["events"]][-1] == "RUN_ERROR"
 
@@ -221,13 +233,13 @@ def test_rerun_without_new_user_input_does_not_duplicate_history(client, db_conn
     replayed["messages"].append({"id": "a1", "role": "assistant", "content": "hi there"})
     client.post("/agui", json=replayed)
 
-    replay = client.get("/api/conversations/conv-d").json()
+    replay = _replay(client, "conv-d").json()
     users = [t["user"] for t in replay["turns"] if t["user"]]
     assert len(users) == 1  # the answered message shows once, not once per re-post
 
 
 def _user_turns(client, conversation_id: str) -> list[dict]:
-    replay = client.get(f"/api/conversations/{conversation_id}").json()
+    replay = _replay(client, conversation_id).json()
     return [turn["user"] for turn in replay["turns"] if turn["user"]]
 
 
@@ -272,7 +284,7 @@ def test_resume_still_records_the_turn_and_advances_memory(client):
     response = client.post("/agui", json=resumed)
 
     assert [e["type"] for e in _sse_events(response.text)][-1] == "RUN_FINISHED"
-    replay = client.get("/api/conversations/conv-resume-turn").json()
+    replay = _replay(client, "conv-resume-turn").json()
     assert len(replay["turns"]) == 2  # the resume is its own recorded turn...
     assert replay["turns"][1]["user"] is None  # ...with no user message of its own
     adapter = client.app.state.adapters["stub"]
@@ -353,7 +365,7 @@ def test_config_flags_and_health(client, monkeypatch):
 
 
 def test_unknown_conversation_404s(client):
-    assert client.get("/api/conversations/nope").status_code == 404
+    assert _replay(client, "nope").status_code == 404
 
 
 def test_current_context_is_readable_from_inside_a_turn(db_conn, tenant, monkeypatch):
@@ -402,13 +414,11 @@ def test_rating_upserts_replays_and_clears(client, db_conn, tenant):
     client.post("/agui", json=_run_payload("conv-f", "hello"))
 
     assert _rate(client, "conv-f", "m1", "up").status_code == 200
-    assert client.get("/api/conversations/conv-f").json()["feedback"] == {
-        "m1": {"rating": "up", "category": None, "comment": None}
-    }
+    assert _replay(client, "conv-f").json()["feedback"] == {"m1": {"rating": "up", "category": None, "comment": None}}
 
     # Changing your mind overwrites the vote — it does not stack a second row behind it.
     assert _rate(client, "conv-f", "m1", "down", category="incorrect", comment="  wrong city  ").status_code == 200
-    replay = client.get("/api/conversations/conv-f").json()
+    replay = _replay(client, "conv-f").json()
     assert replay["feedback"] == {"m1": {"rating": "down", "category": "incorrect", "comment": "wrong city"}}
     with db_conn.read() as view:
         assert len(view.prefix(FEEDBACK, tenant)) == 1
@@ -416,7 +426,7 @@ def test_rating_upserts_replays_and_clears(client, db_conn, tenant):
     # Un-voting is idempotent: the second DELETE still leaves the caller in the state they asked for.
     assert _unrate(client, "conv-f", "m1").status_code == 204
     assert _unrate(client, "conv-f", "m1").status_code == 204
-    assert client.get("/api/conversations/conv-f").json()["feedback"] == {}
+    assert _replay(client, "conv-f").json()["feedback"] == {}
 
 
 def test_rating_only_write_keeps_the_note_the_user_wrote(client):
@@ -432,35 +442,35 @@ def test_rating_only_write_keeps_the_note_the_user_wrote(client):
 
     # A bare thumb press — the exact shape the widget sends on a click — must not eat the note.
     assert _rate(client, "conv-n", "m1", "up").status_code == 200
-    assert client.get("/api/conversations/conv-n").json()["feedback"] == {
+    assert _replay(client, "conv-n").json()["feedback"] == {
         "m1": {"rating": "up", "category": "incorrect", "comment": "Warsaw is in Poland"}
     }
 
     # Explicit nulls (the note form saved with its fields cleared) DO clear it.
     assert _rate(client, "conv-n", "m1", "down", category=None, comment=None).status_code == 200
-    assert client.get("/api/conversations/conv-n").json()["feedback"] == {
-        "m1": {"rating": "down", "category": None, "comment": None}
-    }
+    assert _replay(client, "conv-n").json()["feedback"] == {"m1": {"rating": "down", "category": None, "comment": None}}
 
 
-def test_a_conversation_id_containing_a_slash_can_be_rated_and_un_rated(client, db_conn, tenant):
-    """`conversation_id` is whatever the host sent as `threadId` — the server never constrains its
-    shape. When the un-rate route carried the id as a path segment, an id with a `/` could be rated
-    but never cleared: a permanently lit thumb the user could not turn off. Both ids now ride in the
-    body / query string, so neither write is at the mercy of the id's spelling.
-
-    (The live widget reaches this case through its own store, not through replay: `GET
-    /api/conversations/{id}` still takes the id as a path segment and cannot address such a
-    conversation at all — a pre-existing limitation of the history API, not this route's to fix.)
-    """
+def test_a_conversation_id_containing_a_slash_is_fully_addressable(client, db_conn, tenant):
+    """Every history operation can address the same opaque id that ``POST /agui`` accepted."""
     conversation_id = "tenant/acme/conv-1"
+    message_id = "provider/item/1"
     client.post("/agui", json=_run_payload(conversation_id, "hello"))
 
-    assert _rate(client, conversation_id, "m1", "up").status_code == 200
-    assert [r["rating"] for r in _feedback_rows(db_conn, tenant, conversation_id)] == ["up"]
+    assert _replay(client, conversation_id).status_code == 200
+    assert _rate(client, conversation_id, message_id, "up").status_code == 200
+    assert _replay(client, conversation_id).json()["feedback"][message_id]["rating"] == "up"
 
-    assert _unrate(client, conversation_id, "m1").status_code == 204
+    renamed = _rename_conversation(client, conversation_id, "Structured id")
+    assert renamed.status_code == 200
+    assert renamed.json()["conversation_id"] == conversation_id
+    assert _replay(client, conversation_id).json()["title"] == "Structured id"
+
+    assert _unrate(client, conversation_id, message_id).status_code == 204
     assert _feedback_rows(db_conn, tenant, conversation_id) == []
+
+    assert _delete_conversation(client, conversation_id).status_code == 204
+    assert _replay(client, conversation_id).status_code == 404
 
 
 def test_rating_records_the_principal_not_the_body(client, db_conn, tenant):
@@ -512,7 +522,7 @@ def test_unrate_is_scoped_to_the_callers_user(client, db_conn, monkeypatch, tena
 
     monkeypatch.setenv("RAGBITS_USER_ID", "alice")
     assert _unrate(client, "conv-mine", "m1").status_code == 204
-    assert client.get("/api/conversations/conv-mine").json()["feedback"] == {}
+    assert _replay(client, "conv-mine").json()["feedback"] == {}
 
 
 def test_rating_rejects_a_rating_that_is_not_a_rating(client):
@@ -979,13 +989,13 @@ def test_blob_download_is_tenant_scoped(client, db_conn, tenant2):
 
 def test_delete_conversation_erases_it_end_to_end(client, db_conn, tenant):
     client.post("/agui", json=_run_payload("conv-del", "remember me"))
-    assert client.get("/api/conversations/conv-del").status_code == 200
+    assert _replay(client, "conv-del").status_code == 200
 
-    assert client.delete("/api/conversations/conv-del").status_code == 204
+    assert _delete_conversation(client, "conv-del").status_code == 204
 
-    assert client.get("/api/conversations/conv-del").status_code == 404
+    assert _replay(client, "conv-del").status_code == 404
     assert client.get("/api/conversations").json()["conversations"] == []
-    assert client.delete("/api/conversations/conv-del").status_code == 404  # second delete: gone is gone
+    assert _delete_conversation(client, "conv-del").status_code == 404  # second delete: gone is gone
     # default policy tombstones the usage rows instead of dropping them
     with db_conn.read() as view:
         turn_keys = [key for key, _ in view.prefix(TURNS, tenant)]
@@ -997,12 +1007,12 @@ def test_erase_landing_mid_run_cannot_be_resurrected_by_the_late_persist(client,
     for the client, but the turn's persistence is dropped — the erased conversation stays gone
     instead of being recreated by the post-stream persist."""
     client.post("/agui", json=_run_payload("conv-race", "first", agent="eraser"))
-    assert client.get("/api/conversations/conv-race").status_code == 200
+    assert _replay(client, "conv-race").status_code == 200
 
     response = client.post("/agui", json=_run_payload("conv-race", "second", agent="eraser", run_id="run-2"))
     assert response.status_code == 200  # the in-flight stream itself completes normally
 
-    assert client.get("/api/conversations/conv-race").status_code == 404
+    assert _replay(client, "conv-race").status_code == 404
     assert client.get("/api/conversations").json()["conversations"] == []
     assert _run_and_load_events(db_conn, tenant, "conv-race") == []  # nothing persisted after the erase
     assert _conv_row(db_conn, tenant, "conv-race")["status"] == "deleted"  # the gravestone held
@@ -1012,16 +1022,16 @@ def test_delete_is_scoped_to_the_callers_tenant(client, monkeypatch, tenant):
     client.post("/agui", json=_run_payload("conv-mine", "hello"))
 
     monkeypatch.setenv("RAGBITS_TENANT_ID", tenant + "-someone-else")  # the dev principal's tenant
-    assert client.delete("/api/conversations/conv-mine").status_code == 404  # not yours: not found
+    assert _delete_conversation(client, "conv-mine").status_code == 404  # not yours: not found
 
     monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
-    assert client.delete("/api/conversations/conv-mine").status_code == 204
+    assert _delete_conversation(client, "conv-mine").status_code == 204
 
 
 def test_rename_conversation_end_to_end(client):
     client.post("/agui", json=_run_payload("conv-ren", "hello"))
 
-    response = client.patch("/api/conversations/conv-ren", json={"title": "  My renamed chat  "})
+    response = _rename_conversation(client, "conv-ren", "  My renamed chat  ")
     assert response.status_code == 200
     assert response.json() == {"conversation_id": "conv-ren", "title": "My renamed chat"}  # server-side strip
 
@@ -1030,44 +1040,44 @@ def test_rename_conversation_end_to_end(client):
 
 
 def test_rename_unknown_conversation_404s(client):
-    assert client.patch("/api/conversations/nope", json={"title": "x"}).status_code == 404
+    assert _rename_conversation(client, "nope", "x").status_code == 404
 
 
 def test_rename_is_scoped_to_the_callers_tenant(client, monkeypatch, tenant):
     client.post("/agui", json=_run_payload("conv-mine", "hello"))
 
     monkeypatch.setenv("RAGBITS_TENANT_ID", tenant + "-someone-else")  # the dev principal's tenant
-    assert client.patch("/api/conversations/conv-mine", json={"title": "not yours"}).status_code == 404
+    assert _rename_conversation(client, "conv-mine", "not yours").status_code == 404
 
     monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
-    assert client.patch("/api/conversations/conv-mine", json={"title": "mine"}).status_code == 200
+    assert _rename_conversation(client, "conv-mine", "mine").status_code == 200
 
 
 def test_rename_rejects_empty_title(client):
     client.post("/agui", json=_run_payload("conv-blank", "hello"))
-    original = client.get("/api/conversations/conv-blank").json()["title"]
+    original = _replay(client, "conv-blank").json()["title"]
 
-    assert client.patch("/api/conversations/conv-blank", json={"title": "   "}).status_code == 400
+    assert _rename_conversation(client, "conv-blank", "   ").status_code == 400
 
-    assert client.get("/api/conversations/conv-blank").json()["title"] == original
+    assert _replay(client, "conv-blank").json()["title"] == original
 
 
 def test_rename_rejects_over_length_title(client):
     client.post("/agui", json=_run_payload("conv-long", "hello"))
-    original = client.get("/api/conversations/conv-long").json()["title"]
+    original = _replay(client, "conv-long").json()["title"]
 
-    response = client.patch("/api/conversations/conv-long", json={"title": "x" * 81})
+    response = _rename_conversation(client, "conv-long", "x" * 81)
     assert response.status_code == 400
 
-    assert client.get("/api/conversations/conv-long").json()["title"] == original
+    assert _replay(client, "conv-long").json()["title"] == original
 
 
 def test_rename_of_an_erased_conversation_404s(client):
     """A gravestone reads as nonexistent for rename too — attaching a title to it would
     resurrect content on a dead conversation."""
     client.post("/agui", json=_run_payload("conv-x", "hello"))
-    assert client.delete("/api/conversations/conv-x").status_code == 204
-    response = client.patch("/api/conversations/conv-x", json={"title": "back from the dead"})
+    assert _delete_conversation(client, "conv-x").status_code == 204
+    response = _rename_conversation(client, "conv-x", "back from the dead")
     assert response.status_code == 404
 
 
@@ -1093,30 +1103,30 @@ def test_get_conversation_is_scoped_to_the_callers_user(client, monkeypatch):
     client.post("/agui", json=_run_payload("conv-mine", "hello"))
 
     monkeypatch.setenv("RAGBITS_USER_ID", "bob")
-    assert client.get("/api/conversations/conv-mine").status_code == 404  # exists, but not bob's
+    assert _replay(client, "conv-mine").status_code == 404  # exists, but not bob's
 
     monkeypatch.setenv("RAGBITS_USER_ID", "alice")
-    assert client.get("/api/conversations/conv-mine").status_code == 200
+    assert _replay(client, "conv-mine").status_code == 200
 
 
 def test_rename_is_scoped_to_the_callers_user(client, monkeypatch):
     client.post("/agui", json=_run_payload("conv-mine", "hello"))  # default dev user
 
     monkeypatch.setenv("RAGBITS_USER_ID", "someone-else")
-    assert client.patch("/api/conversations/conv-mine", json={"title": "not yours"}).status_code == 404
+    assert _rename_conversation(client, "conv-mine", "not yours").status_code == 404
 
     monkeypatch.setenv("RAGBITS_USER_ID", "dev")
-    assert client.patch("/api/conversations/conv-mine", json={"title": "mine"}).status_code == 200
+    assert _rename_conversation(client, "conv-mine", "mine").status_code == 200
 
 
 def test_delete_is_scoped_to_the_callers_user(client, monkeypatch):
     client.post("/agui", json=_run_payload("conv-mine", "hello"))  # default dev user
 
     monkeypatch.setenv("RAGBITS_USER_ID", "someone-else")
-    assert client.delete("/api/conversations/conv-mine").status_code == 404
+    assert _delete_conversation(client, "conv-mine").status_code == 404
 
     monkeypatch.setenv("RAGBITS_USER_ID", "dev")
-    assert client.delete("/api/conversations/conv-mine").status_code == 204
+    assert _delete_conversation(client, "conv-mine").status_code == 204
 
 
 def test_agui_continuation_is_scoped_to_the_callers_user(client, db_conn, monkeypatch, tenant):
@@ -1134,7 +1144,7 @@ def test_agui_continuation_is_scoped_to_the_callers_user(client, db_conn, monkey
     assert len(_run_and_load_events(db_conn, tenant, "conv-mine")) == before
 
     monkeypatch.setenv("RAGBITS_USER_ID", "alice")
-    replay = client.get("/api/conversations/conv-mine").json()
+    replay = _replay(client, "conv-mine").json()
     assert [t["user"]["content"] for t in replay["turns"]] == ["first"]  # bob's "second" never landed
 
 
@@ -1239,7 +1249,7 @@ def test_null_owner_conversation_visible_only_while_auth_is_disabled(client, db_
     with store.turn(tenant, "conv-orphan"):  # no user_id -> ownerless row
         store.append_events(tenant, "conv-orphan", 0, "r-0", [{"type": "RUN_STARTED"}])
 
-    assert client.get("/api/conversations/conv-orphan").status_code == 200
+    assert _replay(client, "conv-orphan").status_code == 200
     listed = client.get("/api/conversations").json()["conversations"]
     assert "conv-orphan" in [c["conversation_id"] for c in listed]
 
@@ -1527,7 +1537,7 @@ def test_an_adapter_that_yields_run_error_still_records_a_failed_turn(db_conn, t
         assert row["status"] == "error"
         assert row["error"] == "AdapterReportedError"
 
-        assert client.get("/api/conversations/conv-yield").json()["status"] == "error"
+        assert _replay(client, "conv-yield").json()["status"] == "error"
 
 
 class YieldsErrorThenRaisesAdapter(StubAdapter):
@@ -1622,11 +1632,11 @@ def test_a_route_colliding_with_ragbits_refuses_to_build(db_conn):
 
 
 def test_a_collision_is_caught_even_when_the_path_parameter_is_named_differently(db_conn):
-    """`/api/conversations/{id}` and `/api/conversations/{conversation_id}` are different strings
+    """`/api/share-links/{id}` and `/api/share-links/{token}` are different strings
     that match the same URL — comparing raw paths would wave the collision through."""
     router = APIRouter()
 
-    @router.get("/api/conversations/{id}")
+    @router.get("/api/share-links/{id}")
     async def one(id: str) -> dict:
         return {}
 

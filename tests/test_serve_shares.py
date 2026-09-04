@@ -1,5 +1,5 @@
-"""Conversation sharing (ADR 0017): the ``ConversationShareStore``
-grant/link/pending logic and the ``/api/conversations/{id}/…`` + ``/api/share-links/{token}`` routes.
+"""Conversation sharing (ADR 0017): the ``ConversationShareStore`` grant/link/pending logic and
+the conversation-sharing routes plus the ``/api/share-links/{token}`` lookup.
 
 Runs against the shared embedded database (``db_conn`` fixture). Three layers of test:
 
@@ -608,6 +608,70 @@ def _run(thread_id: str, text: str = "hello") -> dict:
     }
 
 
+def _replay(client, conversation_id: str, **kwargs):
+    return client.get("/api/conversations/replay", params={"conversation_id": conversation_id}, **kwargs)
+
+
+def _rename(client, conversation_id: str, title: str, **kwargs):
+    return client.patch("/api/conversations", json={"conversation_id": conversation_id, "title": title}, **kwargs)
+
+
+def _delete(client, conversation_id: str, **kwargs):
+    return client.delete("/api/conversations", params={"conversation_id": conversation_id}, **kwargs)
+
+
+def _invite(client, conversation_id: str, body: dict, **kwargs):
+    return client.post("/api/conversations/invites", json={"conversation_id": conversation_id, **body}, **kwargs)
+
+
+def _list_shares(client, conversation_id: str, **kwargs):
+    return client.get("/api/conversations/shares", params={"conversation_id": conversation_id}, **kwargs)
+
+
+def _set_share_permission(client, conversation_id: str, grantee_user_id: str, permission: str, **kwargs):
+    return client.patch(
+        "/api/conversations/shares",
+        json={
+            "conversation_id": conversation_id,
+            "grantee_user_id": grantee_user_id,
+            "permission": permission,
+        },
+        **kwargs,
+    )
+
+
+def _revoke_share(client, conversation_id: str, grantee_user_id: str, **kwargs):
+    return client.delete(
+        "/api/conversations/shares",
+        params={"conversation_id": conversation_id, "grantee_user_id": grantee_user_id},
+        **kwargs,
+    )
+
+
+def _cancel_pending_share(client, conversation_id: str, email: str, **kwargs):
+    return client.delete(
+        "/api/conversations/pending-shares",
+        params={"conversation_id": conversation_id, "email": email},
+        **kwargs,
+    )
+
+
+def _create_share_link(client, conversation_id: str, permission: str, **kwargs):
+    return client.post(
+        "/api/conversations/share-links",
+        json={"conversation_id": conversation_id, "permission": permission},
+        **kwargs,
+    )
+
+
+def _revoke_share_link(client, conversation_id: str, token: str, **kwargs):
+    return client.delete(
+        "/api/conversations/share-links",
+        params={"conversation_id": conversation_id, "token": token},
+        **kwargs,
+    )
+
+
 _SEEDED_USER_IDS: set[str] = set()
 
 
@@ -669,7 +733,7 @@ def test_sharing_is_503_under_auth_disabled(db_conn, tenant, monkeypatch, stub_a
     monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
     app = build_fastapi_app(adapters={"stub": stub_adapter}, db=db_conn)
     with TestClient(app) as client:
-        assert client.post("/api/conversations/c/invites", json={"email": "x@y.com"}).status_code == 503
+        assert _invite(client, "c", {"email": "x@y.com"}).status_code == 503
         assert client.get("/api/share-links/tok").status_code == 503
 
 
@@ -678,16 +742,14 @@ def test_invite_known_user_grants_immediately_and_recipient_can_read(share_clien
     share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
 
     # Before sharing, bob can't see it.
-    assert share_client.get("/api/conversations/c1", headers=_bearer("bob", tenant)).status_code == 404
+    assert _replay(share_client, "c1", headers=_bearer("bob", tenant)).status_code == 404
 
-    resp = share_client.post(
-        "/api/conversations/c1/invites", json={"email": "bob@acme.com"}, headers=_bearer("alice", tenant)
-    )
+    resp = _invite(share_client, "c1", {"email": "bob@acme.com"}, headers=_bearer("alice", tenant))
     assert resp.status_code == 200
     assert resp.json() == {"status": "granted", "grantee_user_id": "bob", "permission": "read"}
 
     # Now bob reads it, marked not-owned, read-only, and with no feedback (ratings stay the owner's).
-    got = share_client.get("/api/conversations/c1", headers=_bearer("bob", tenant))
+    got = _replay(share_client, "c1", headers=_bearer("bob", tenant))
     assert got.status_code == 200
     assert got.json()["owned"] is False
     assert got.json()["permission"] == "read"
@@ -708,9 +770,10 @@ def test_invite_unknown_email_parks_a_pending_share_and_returns_no_token(share_c
     """The point of the reshape: an owner is never handed a credential to relay, so there is nothing
     in the response that could be forwarded to the wrong person."""
     share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
-    resp = share_client.post(
-        "/api/conversations/c1/invites",
-        json={"email": "Newcomer@Acme.com", "permission": "write"},
+    resp = _invite(
+        share_client,
+        "c1",
+        {"email": "Newcomer@Acme.com", "permission": "write"},
         headers=_bearer("alice", tenant),
     )
     assert resp.status_code == 200
@@ -724,7 +787,7 @@ def test_invite_unknown_email_parks_a_pending_share_and_returns_no_token(share_c
     }
     assert "token" not in resp.text
 
-    listing = share_client.get("/api/conversations/c1/shares", headers=_bearer("alice", tenant)).json()
+    listing = _list_shares(share_client, "c1", headers=_bearer("alice", tenant)).json()
     assert listing["pending"] == [
         {"email": "newcomer@acme.com", "permission": "write", "created_at": listing["pending"][0]["created_at"]}
     ]
@@ -737,14 +800,12 @@ def test_invite_flags_an_address_that_can_never_join_this_org(share_client, tena
     share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
     # The `tenant` fixture is a synthetic id, not a domain: a personal-account tenant nobody else can
     # ever sign in under, which is the strongest form of the dead end.
-    resp = share_client.post(
-        "/api/conversations/c1/invites", json={"email": "outsider@elsewhere.com"}, headers=_bearer("alice", tenant)
-    )
+    resp = _invite(share_client, "c1", {"email": "outsider@elsewhere.com"}, headers=_bearer("alice", tenant))
     assert resp.status_code == 200
     body = resp.json()
     assert body["status"] == "pending" and body["outside_org"] is True
     # Still parked, not refused.
-    listing = share_client.get("/api/conversations/c1/shares", headers=_bearer("alice", tenant)).json()
+    listing = _list_shares(share_client, "c1", headers=_bearer("alice", tenant)).json()
     assert [p["email"] for p in listing["pending"]] == ["outsider@elsewhere.com"]
 
 
@@ -764,11 +825,9 @@ def test_invite_known_but_unverified_user_parks_a_pending_share(share_client, db
     waits instead of granting. It lands only once they sign in with a *verified* copy of the address."""
     _seed_user(db_conn, "bob", "bob@acme.com", tenant, email_verified=False)
     share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
-    resp = share_client.post(
-        "/api/conversations/c1/invites", json={"email": "bob@acme.com"}, headers=_bearer("alice", tenant)
-    )
+    resp = _invite(share_client, "c1", {"email": "bob@acme.com"}, headers=_bearer("alice", tenant))
     assert resp.status_code == 200 and resp.json()["status"] == "pending"
-    assert share_client.get("/api/conversations/c1", headers=_bearer("bob", tenant)).status_code == 404
+    assert _replay(share_client, "c1", headers=_bearer("bob", tenant)).status_code == 404
 
 
 def test_invite_known_user_with_unconfirmed_tenant_parks_a_pending_share(share_client, db_conn, tenant):
@@ -781,26 +840,20 @@ def test_invite_known_user_with_unconfirmed_tenant_parks_a_pending_share(share_c
         txn.put(USERS, ("old-timer",), row)
     share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
 
-    resp = share_client.post(
-        "/api/conversations/c1/invites", json={"email": "old@acme.com"}, headers=_bearer("alice", tenant)
-    )
+    resp = _invite(share_client, "c1", {"email": "old@acme.com"}, headers=_bearer("alice", tenant))
     assert resp.status_code == 200 and resp.json()["status"] == "pending"
 
 
 def test_invite_other_tenant_user_is_refused(share_client, db_conn, tenant, tenant2):
     _seed_user(db_conn, "outsider", "out@other.com", tenant2)
     share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
-    resp = share_client.post(
-        "/api/conversations/c1/invites", json={"email": "out@other.com"}, headers=_bearer("alice", tenant)
-    )
+    resp = _invite(share_client, "c1", {"email": "out@other.com"}, headers=_bearer("alice", tenant))
     assert resp.status_code == 400
 
 
 def test_invite_with_a_malformed_email_is_rejected(share_client, tenant):
     share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
-    resp = share_client.post(
-        "/api/conversations/c1/invites", json={"email": "not-an-email"}, headers=_bearer("alice", tenant)
-    )
+    resp = _invite(share_client, "c1", {"email": "not-an-email"}, headers=_bearer("alice", tenant))
     assert resp.status_code == 400
 
 
@@ -808,7 +861,7 @@ def test_invite_with_an_oversized_email_is_rejected(share_client, tenant):
     # Past the RFC 5321 length cap — rejected at the model boundary (422) before the regex runs.
     share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
     huge = "a" * 320 + "@acme.com"
-    resp = share_client.post("/api/conversations/c1/invites", json={"email": huge}, headers=_bearer("alice", tenant))
+    resp = _invite(share_client, "c1", {"email": huge}, headers=_bearer("alice", tenant))
     assert resp.status_code == 422
 
 
@@ -816,9 +869,10 @@ def test_invite_with_an_unknown_permission_is_rejected(share_client, tenant):
     """The wire vocabulary is closed even though the stored field is open: a client sending something
     else is a bug worth a 422, not a value to store and silently degrade later."""
     share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
-    resp = share_client.post(
-        "/api/conversations/c1/invites",
-        json={"email": "bob@acme.com", "permission": "admin"},
+    resp = _invite(
+        share_client,
+        "c1",
+        {"email": "bob@acme.com", "permission": "admin"},
         headers=_bearer("alice", tenant),
     )
     assert resp.status_code == 422
@@ -831,20 +885,56 @@ def test_inviting_yourself_to_a_conversation_you_do_not_own_404s(share_client, d
     _seed_user(db_conn, "mallory", "mallory@acme.com", tenant)
     share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
 
-    resp = share_client.post(
-        "/api/conversations/c1/invites", json={"email": "mallory@acme.com"}, headers=_bearer("mallory", tenant)
-    )
+    resp = _invite(share_client, "c1", {"email": "mallory@acme.com"}, headers=_bearer("mallory", tenant))
     assert resp.status_code == 404
 
 
 def test_non_owner_cannot_invite_or_list_or_mint(share_client, tenant):
     share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
     mallory = _bearer("mallory", tenant)
-    invite = share_client.post("/api/conversations/c1/invites", json={"email": "x@acme.com"}, headers=mallory)
+    invite = _invite(share_client, "c1", {"email": "x@acme.com"}, headers=mallory)
     assert invite.status_code == 404
-    assert share_client.get("/api/conversations/c1/shares", headers=mallory).status_code == 404
-    link = share_client.post("/api/conversations/c1/share-links", json={"permission": "read"}, headers=mallory)
+    assert _list_shares(share_client, "c1", headers=mallory).status_code == 404
+    link = _create_share_link(share_client, "c1", "read", headers=mallory)
     assert link.status_code == 404
+
+
+def test_sharing_routes_address_an_opaque_conversation_and_grantee_id(share_client, db_conn, tenant):
+    """Every sharing operation reaches ids containing ``/`` without treating them as URL syntax."""
+    conversation_id = "tenant/acme/c1"
+    grantee_user_id = "oidc/acme/bob"
+    owner = _bearer("alice", tenant)
+    bob = _bearer(grantee_user_id, tenant)
+    _seed_user(db_conn, grantee_user_id, "bob@acme.com", tenant)
+    share_client.post("/agui", json=_run(conversation_id), headers=owner)
+
+    assert (
+        _invite(
+            share_client,
+            conversation_id,
+            {"email": "bob@acme.com", "permission": "read"},
+            headers=owner,
+        ).status_code
+        == 200
+    )
+    listing = _list_shares(share_client, conversation_id, headers=owner).json()
+    assert [share["grantee_user_id"] for share in listing["shares"]] == [grantee_user_id]
+
+    assert (
+        _set_share_permission(share_client, conversation_id, grantee_user_id, "write", headers=owner).status_code == 204
+    )
+    assert _replay(share_client, conversation_id, headers=bob).json()["permission"] == "write"
+    assert _revoke_share(share_client, conversation_id, grantee_user_id, headers=owner).status_code == 204
+    assert _replay(share_client, conversation_id, headers=bob).status_code == 404
+
+    pending_email = "team/one@example.com"
+    assert _invite(share_client, conversation_id, {"email": pending_email}, headers=owner).status_code == 200
+    assert _cancel_pending_share(share_client, conversation_id, pending_email, headers=owner).status_code == 204
+
+    link = _create_share_link(share_client, conversation_id, "read", headers=owner).json()
+    assert _replay(share_client, conversation_id, headers=bob).status_code == 200
+    assert _revoke_share_link(share_client, conversation_id, link["token"], headers=owner).status_code == 204
+    assert _replay(share_client, conversation_id, headers=bob).status_code == 404
 
 
 # --- HTTP: managing existing access --------------------------------------------------------------
@@ -854,62 +944,46 @@ def test_owner_can_change_a_grantees_permission(share_client, db_conn, tenant):
     share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
     _grant(db_conn, tenant)
     assert (
-        share_client.patch(
-            "/api/conversations/c1/shares/bob", json={"permission": "write"}, headers=_bearer("alice", tenant)
-        ).status_code
-        == 204
+        _set_share_permission(share_client, "c1", "bob", "write", headers=_bearer("alice", tenant)).status_code == 204
     )
-    assert share_client.get("/api/conversations/c1", headers=_bearer("bob", tenant)).json()["permission"] == "write"
+    assert _replay(share_client, "c1", headers=_bearer("bob", tenant)).json()["permission"] == "write"
 
     # A non-owner, and a grantee who doesn't exist, both read as 404.
     assert (
-        share_client.patch(
-            "/api/conversations/c1/shares/bob", json={"permission": "read"}, headers=_bearer("mallory", tenant)
-        ).status_code
-        == 404
+        _set_share_permission(share_client, "c1", "bob", "read", headers=_bearer("mallory", tenant)).status_code == 404
     )
     assert (
-        share_client.patch(
-            "/api/conversations/c1/shares/nobody", json={"permission": "read"}, headers=_bearer("alice", tenant)
-        ).status_code
-        == 404
+        _set_share_permission(share_client, "c1", "nobody", "read", headers=_bearer("alice", tenant)).status_code == 404
     )
 
 
 def test_owner_can_cancel_a_pending_invite(share_client, db_conn, tenant):
     share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
-    share_client.post("/api/conversations/c1/invites", json={"email": "new@acme.com"}, headers=_bearer("alice", tenant))
+    _invite(share_client, "c1", {"email": "new@acme.com"}, headers=_bearer("alice", tenant))
     assert (
-        share_client.delete(
-            "/api/conversations/c1/pending-shares/new@acme.com", headers=_bearer("alice", tenant)
-        ).status_code
-        == 204
+        _cancel_pending_share(share_client, "c1", "new@acme.com", headers=_bearer("alice", tenant)).status_code == 204
     )
-    listing = share_client.get("/api/conversations/c1/shares", headers=_bearer("alice", tenant)).json()
+    listing = _list_shares(share_client, "c1", headers=_bearer("alice", tenant)).json()
     assert listing["pending"] == []
     # Idempotent, and a non-owner's attempt is a silent no-op that reveals nothing.
     assert (
-        share_client.delete(
-            "/api/conversations/c1/pending-shares/new@acme.com", headers=_bearer("mallory", tenant)
-        ).status_code
-        == 204
+        _cancel_pending_share(share_client, "c1", "new@acme.com", headers=_bearer("mallory", tenant)).status_code == 204
     )
 
 
 def test_shares_listing_shows_grantees_pending_and_the_link(share_client, db_conn, tenant):
     _seed_user(db_conn, "bob", "bob@acme.com", tenant)
     share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
-    share_client.post(
-        "/api/conversations/c1/invites",
-        json={"email": "bob@acme.com", "permission": "write"},
+    _invite(
+        share_client,
+        "c1",
+        {"email": "bob@acme.com", "permission": "write"},
         headers=_bearer("alice", tenant),
     )
-    share_client.post("/api/conversations/c1/invites", json={"email": "new@acme.com"}, headers=_bearer("alice", tenant))
-    share_client.post(
-        "/api/conversations/c1/share-links", json={"permission": "read"}, headers=_bearer("alice", tenant)
-    )
+    _invite(share_client, "c1", {"email": "new@acme.com"}, headers=_bearer("alice", tenant))
+    _create_share_link(share_client, "c1", "read", headers=_bearer("alice", tenant))
 
-    listing = share_client.get("/api/conversations/c1/shares", headers=_bearer("alice", tenant)).json()
+    listing = _list_shares(share_client, "c1", headers=_bearer("alice", tenant)).json()
     assert [s["grantee_user_id"] for s in listing["shares"]] == ["bob"]
     assert listing["shares"][0]["email"] == "bob@acme.com"
     assert listing["shares"][0]["permission"] == "write"
@@ -920,9 +994,9 @@ def test_shares_listing_shows_grantees_pending_and_the_link(share_client, db_con
 def test_revoking_a_grant_locks_the_grantee_out(share_client, db_conn, tenant):
     share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
     _grant(db_conn, tenant)
-    assert share_client.get("/api/conversations/c1", headers=_bearer("bob", tenant)).status_code == 200
-    assert share_client.delete("/api/conversations/c1/shares/bob", headers=_bearer("alice", tenant)).status_code == 204
-    assert share_client.get("/api/conversations/c1", headers=_bearer("bob", tenant)).status_code == 404
+    assert _replay(share_client, "c1", headers=_bearer("bob", tenant)).status_code == 200
+    assert _revoke_share(share_client, "c1", "bob", headers=_bearer("alice", tenant)).status_code == 204
+    assert _replay(share_client, "c1", headers=_bearer("bob", tenant)).status_code == 404
 
 
 # --- HTTP: the org link --------------------------------------------------------------------------
@@ -930,44 +1004,35 @@ def test_revoking_a_grant_locks_the_grantee_out(share_client, db_conn, tenant):
 
 def test_org_link_grants_the_whole_tenant_without_any_redemption(share_client, tenant):
     share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
-    token = share_client.post(
-        "/api/conversations/c1/share-links", json={"permission": "read"}, headers=_bearer("alice", tenant)
-    ).json()["token"]
+    token = _create_share_link(share_client, "c1", "read", headers=_bearer("alice", tenant)).json()["token"]
 
     for user in ("bob", "carol"):
         # Resolving the URL's token only says *what* to open; the read itself is what admits them.
         resolved = share_client.get(f"/api/share-links/{token}", headers=_bearer(user, tenant))
         assert resolved.status_code == 200 and resolved.json()["conversation_id"] == "c1"
-        got = share_client.get("/api/conversations/c1", headers=_bearer(user, tenant))
+        got = _replay(share_client, "c1", headers=_bearer(user, tenant))
         assert got.status_code == 200 and got.json()["permission"] == "read"
 
     # Nobody accrued a grant row — the link is the only thing holding this open.
-    listing = share_client.get("/api/conversations/c1/shares", headers=_bearer("alice", tenant)).json()
+    listing = _list_shares(share_client, "c1", headers=_bearer("alice", tenant)).json()
     assert listing["shares"] == []
 
 
 def test_revoking_the_org_link_locks_everyone_out_at_once(share_client, tenant):
     share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
-    token = share_client.post(
-        "/api/conversations/c1/share-links", json={"permission": "read"}, headers=_bearer("alice", tenant)
-    ).json()["token"]
-    assert share_client.get("/api/conversations/c1", headers=_bearer("bob", tenant)).status_code == 200
+    token = _create_share_link(share_client, "c1", "read", headers=_bearer("alice", tenant)).json()["token"]
+    assert _replay(share_client, "c1", headers=_bearer("bob", tenant)).status_code == 200
 
-    assert (
-        share_client.delete(f"/api/conversations/c1/share-links/{token}", headers=_bearer("alice", tenant)).status_code
-        == 204
-    )
-    assert share_client.get("/api/conversations/c1", headers=_bearer("bob", tenant)).status_code == 404
+    assert _revoke_share_link(share_client, "c1", token, headers=_bearer("alice", tenant)).status_code == 204
+    assert _replay(share_client, "c1", headers=_bearer("bob", tenant)).status_code == 404
     assert share_client.get(f"/api/share-links/{token}", headers=_bearer("bob", tenant)).status_code == 404
 
 
 def test_org_link_does_not_cross_tenants(share_client, tenant, tenant2):
     share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
-    token = share_client.post(
-        "/api/conversations/c1/share-links", json={"permission": "read"}, headers=_bearer("alice", tenant)
-    ).json()["token"]
+    token = _create_share_link(share_client, "c1", "read", headers=_bearer("alice", tenant)).json()["token"]
     assert share_client.get(f"/api/share-links/{token}", headers=_bearer("outsider", tenant2)).status_code == 404
-    assert share_client.get("/api/conversations/c1", headers=_bearer("outsider", tenant2)).status_code == 404
+    assert _replay(share_client, "c1", headers=_bearer("outsider", tenant2)).status_code == 404
 
 
 def test_resolving_an_unknown_token_404s(share_client, tenant):
@@ -989,7 +1054,7 @@ def test_write_grantee_can_continue_the_shared_conversation(share_client, db_con
     assert _events_count(db_conn, tenant) > before
 
     # Both turns are in the one shared transcript, which is what the owner now sees too.
-    replay = share_client.get("/api/conversations/c1", headers=_bearer("alice", tenant)).json()
+    replay = _replay(share_client, "c1", headers=_bearer("alice", tenant)).json()
     assert [t["user"]["content"] for t in replay["turns"]] == ["hello", "my turn"]
 
 
@@ -1001,7 +1066,7 @@ def test_a_write_grantees_turn_records_who_wrote_it(share_client, db_conn, tenan
     _grant(db_conn, tenant, permission=Permission.WRITE)
     share_client.post("/agui", json=_run("c1", "my turn"), headers=_bearer("bob", tenant))
 
-    turns = share_client.get("/api/conversations/c1", headers=_bearer("alice", tenant)).json()["turns"]
+    turns = _replay(share_client, "c1", headers=_bearer("alice", tenant)).json()["turns"]
     assert "author_user_id" not in turns[0]["user"]
     assert turns[1]["user"]["author_user_id"] == "bob"
     assert turns[1]["user"]["author_name"] == "Bob Chen"
@@ -1123,18 +1188,14 @@ def test_read_grantee_cannot_continue_the_shared_conversation(share_client, db_c
 
 def test_a_read_only_org_link_does_not_open_the_write_path(share_client, tenant):
     share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
-    share_client.post(
-        "/api/conversations/c1/share-links", json={"permission": "read"}, headers=_bearer("alice", tenant)
-    )
+    _create_share_link(share_client, "c1", "read", headers=_bearer("alice", tenant))
     response = share_client.post("/agui", json=_run("c1", "let me in"), headers=_bearer("bob", tenant))
     assert "RUN_ERROR" in _sse_types(response.text)
 
 
 def test_a_write_org_link_opens_the_write_path(share_client, tenant):
     share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
-    share_client.post(
-        "/api/conversations/c1/share-links", json={"permission": "write"}, headers=_bearer("alice", tenant)
-    )
+    _create_share_link(share_client, "c1", "write", headers=_bearer("alice", tenant))
     response = share_client.post("/agui", json=_run("c1", "my turn"), headers=_bearer("bob", tenant))
     assert "RUN_ERROR" not in _sse_types(response.text)
 
@@ -1152,14 +1213,9 @@ def test_write_grantee_still_cannot_rename_or_delete_the_shared_conversation(sha
     share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
     _grant(db_conn, tenant, permission=Permission.WRITE)
 
-    assert (
-        share_client.patch(
-            "/api/conversations/c1", json={"title": "hijacked"}, headers=_bearer("bob", tenant)
-        ).status_code
-        == 404
-    )
-    assert share_client.delete("/api/conversations/c1", headers=_bearer("bob", tenant)).status_code == 404
-    assert share_client.get("/api/conversations/c1", headers=_bearer("alice", tenant)).status_code == 200
+    assert _rename(share_client, "c1", "hijacked", headers=_bearer("bob", tenant)).status_code == 404
+    assert _delete(share_client, "c1", headers=_bearer("bob", tenant)).status_code == 404
+    assert _replay(share_client, "c1", headers=_bearer("alice", tenant)).status_code == 200
 
 
 def test_write_grantee_still_cannot_manage_sharing(share_client, db_conn, tenant):
@@ -1167,14 +1223,9 @@ def test_write_grantee_still_cannot_manage_sharing(share_client, db_conn, tenant
     _grant(db_conn, tenant, permission=Permission.WRITE)
     bob = _bearer("bob", tenant)
 
-    assert share_client.get("/api/conversations/c1/shares", headers=bob).status_code == 404
-    assert (
-        share_client.post("/api/conversations/c1/invites", json={"email": "x@acme.com"}, headers=bob).status_code == 404
-    )
-    assert (
-        share_client.post("/api/conversations/c1/share-links", json={"permission": "write"}, headers=bob).status_code
-        == 404
-    )
+    assert _list_shares(share_client, "c1", headers=bob).status_code == 404
+    assert _invite(share_client, "c1", {"email": "x@acme.com"}, headers=bob).status_code == 404
+    assert _create_share_link(share_client, "c1", "write", headers=bob).status_code == 404
 
 
 def test_write_grantee_still_cannot_rate_or_clear_ratings(share_client, db_conn, tenant):
@@ -1215,7 +1266,7 @@ def test_a_new_share_is_badged_until_the_recipient_opens_it(share_client, db_con
     row = share_client.get("/api/conversations", headers=_bearer("bob", tenant)).json()["conversations"][0]
     assert row["unseen"] is True
 
-    share_client.get("/api/conversations/c1", headers=_bearer("bob", tenant))
+    _replay(share_client, "c1", headers=_bearer("bob", tenant))
     row = share_client.get("/api/conversations", headers=_bearer("bob", tenant)).json()["conversations"][0]
     assert row["unseen"] is False
 
@@ -1226,14 +1277,12 @@ def test_an_org_linked_conversation_does_not_appear_in_another_members_sidebar(s
     including people who were never given the URL. Bob reaches it by following the link, not by
     finding it (ADR 0017)."""
     share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
-    share_client.post(
-        "/api/conversations/c1/share-links", json={"permission": "read"}, headers=_bearer("alice", tenant)
-    )
+    _create_share_link(share_client, "c1", "read", headers=_bearer("alice", tenant))
     rows = share_client.get("/api/conversations", headers=_bearer("bob", tenant)).json()["conversations"]
     assert rows == []
 
     # ...but the link itself still opens it for him.
-    assert share_client.get("/api/conversations/c1", headers=_bearer("bob", tenant)).status_code == 200
+    assert _replay(share_client, "c1", headers=_bearer("bob", tenant)).status_code == 200
 
 
 # --- HTTP: blobs, erasure, display names ---------------------------------------------------------
@@ -1260,7 +1309,7 @@ def test_erasing_a_conversation_drops_its_shares_links_and_pending_invites(share
     link = store.upsert_org_link(tenant, "c1", created_by="alice", permission=Permission.READ)
     store.upsert_pending_share(tenant, "c1", "new@acme.com", "alice", Permission.READ)
 
-    assert share_client.delete("/api/conversations/c1", headers=_bearer("alice", tenant)).status_code == 204
+    assert _delete(share_client, "c1", headers=_bearer("alice", tenant)).status_code == 204
     with db_conn.read() as view:
         assert view.prefix(CONVERSATION_SHARES, tenant, "c1") == []
         assert view.prefix(PENDING_SHARES, tenant, "c1") == []
@@ -1276,7 +1325,7 @@ def test_shared_by_shows_the_sharers_display_name(share_client, db_conn, tenant)
     _seed_user(db_conn, "alice", "alice@acme.com", tenant, name="Alice Kowalska")
     _seed_user(db_conn, "bob", "bob@acme.com", tenant)
     share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
-    share_client.post("/api/conversations/c1/invites", json={"email": "bob@acme.com"}, headers=_bearer("alice", tenant))
+    _invite(share_client, "c1", {"email": "bob@acme.com"}, headers=_bearer("alice", tenant))
 
     bob_list = share_client.get("/api/conversations", headers=_bearer("bob", tenant)).json()["conversations"]
     assert bob_list[0]["shared_by"] == "Alice Kowalska"
@@ -1290,7 +1339,7 @@ def test_a_pending_share_lands_the_first_time_the_invitee_signs_in(email_client,
     with, nothing is mailed, and the conversation is simply *there* when that person arrives."""
     client, as_user = email_client
     client.post("/agui", json=_run("c1"))
-    invited = client.post("/api/conversations/c1/invites", json={"email": "new@acme.com", "permission": "write"}).json()
+    invited = _invite(client, "c1", {"email": "new@acme.com", "permission": "write"}).json()
     assert invited["status"] == "pending"
 
     as_user("google_new", email="new@acme.com")
@@ -1300,7 +1349,7 @@ def test_a_pending_share_lands_the_first_time_the_invitee_signs_in(email_client,
 
     # And the pending row is consumed, so the owner's panel no longer shows them as waiting.
     as_user("alice", email="alice@acme.com")
-    assert client.get("/api/conversations/c1/shares").json()["pending"] == []
+    assert _list_shares(client, "c1").json()["pending"] == []
 
 
 def test_a_deep_link_claims_a_pending_share_before_the_list_ever_loads(email_client, tenant):
@@ -1308,10 +1357,10 @@ def test_a_deep_link_claims_a_pending_share_before_the_list_ever_loads(email_cli
     conversation read too, not only on the sidebar refresh."""
     client, as_user = email_client
     client.post("/agui", json=_run("c1"))
-    client.post("/api/conversations/c1/invites", json={"email": "new@acme.com"})
+    _invite(client, "c1", {"email": "new@acme.com"})
 
     as_user("google_new", email="new@acme.com")
-    got = client.get("/api/conversations/c1")
+    got = _replay(client, "c1")
     assert got.status_code == 200 and got.json()["permission"] == "read"
 
 
@@ -1320,12 +1369,12 @@ def test_an_unverified_email_never_claims_a_pending_share(email_client, tenant):
     principal has not proven must not widen access, however it was asserted."""
     client, as_user = email_client
     client.post("/agui", json=_run("c1"))
-    client.post("/api/conversations/c1/invites", json={"email": "new@acme.com"})
+    _invite(client, "c1", {"email": "new@acme.com"})
 
     as_user("impostor", email="new@acme.com", verified=False)
     assert client.get("/api/conversations").json()["conversations"] == []
-    assert client.get("/api/conversations/c1").status_code == 404
+    assert _replay(client, "c1").status_code == 404
 
     # The pending share is still intact for its real recipient.
     as_user("google_new", email="new@acme.com", verified=True)
-    assert client.get("/api/conversations/c1").status_code == 200
+    assert _replay(client, "c1").status_code == 200

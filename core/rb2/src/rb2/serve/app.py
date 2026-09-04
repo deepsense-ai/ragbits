@@ -3,15 +3,20 @@ whatever channels the installed extensions mount.
 
 Endpoints this layer serves itself, reachable by any deployment:
 
-    GET  /api/conversations           the tenant's conversations, latest first.
-    GET  /api/conversations/{id}      turn-grouped AG-UI event replay of one conversation, plus the
-                                      ratings already given on its messages.
+    GET    /api/conversations         the tenant's conversations, latest first.
+    GET    /api/conversations/replay  turn-grouped AG-UI event replay of one conversation, plus the
+                                      ratings already given on its messages (?conversation_id=…).
+    PATCH  /api/conversations         rename one conversation (id and title in the JSON body).
+    DELETE /api/conversations         erase one conversation (?conversation_id=…).
     POST /api/feedback                rate one assistant message (thumbs up/down); idempotent. Sending
                                       category/comment writes them; omitting them keeps any existing
                                       note.
     DELETE /api/feedback              un-rate a message (?conversation_id=…&message_id=…).
     POST /api/bug-reports             file a bug report — with or without a conversation attached.
     GET  /health                      liveness probe; reports which instance answered.
+
+Client-supplied ids stay out of path segments (ADR 0054): requests without a JSON body carry them
+in the query, and requests with one carry them in that body.
 
 ``POST /agui`` (the AG-UI run endpoint), ``GET /api/config`` and the chat SPA are the **web
 channel's** (``rb2.web``, ADR 0034) — an extension part mounted here like any other
@@ -41,12 +46,12 @@ import threading
 from collections import Counter
 from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.routing import APIRoute
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from rb2.db import Database, apply_schemas
 
 from rb2.core import background
@@ -145,7 +150,7 @@ _BLOB_ID_SHAPE = re.compile(r"[0-9a-f]{64}")  # a bare sha256 hexdigest (see blo
 def _route_key(path: str, method: str) -> tuple[str, str]:
     """A route's identity for collision purposes: method + path with parameter *names* erased.
 
-    ``/api/conversations/{id}`` and ``/api/conversations/{conversation_id}`` are different strings
+    ``/api/share-links/{id}`` and ``/api/share-links/{token}`` are different strings
     that match the same URL, and FastAPI resolves such a pair by registration order — the second is
     simply dead. Comparing raw paths would wave that through, which is the exact failure this check
     exists to prevent.
@@ -292,6 +297,7 @@ def _log_channel_exit(channel_id: str) -> Callable[[asyncio.Task], None]:
 
 
 class RenameConversationRequest(BaseModel):
+    conversation_id: str = Field(min_length=1)
     title: str
 
 
@@ -568,9 +574,11 @@ def build_fastapi_app(
         """The caller's conversations, latest first — see ``AgentRuntime.list_conversations``."""
         return await request.app.state.runtime.list_conversations(principal)
 
-    @app.get("/api/conversations/{conversation_id}")
+    @app.get("/api/conversations/replay")
     async def get_conversation(
-        conversation_id: str, request: Request, principal: Principal = Depends(get_principal)
+        conversation_id: Annotated[str, Query(min_length=1)],
+        request: Request,
+        principal: Principal = Depends(get_principal),
     ) -> dict:
         """Turn-grouped replay of one conversation — see ``AgentRuntime.read_conversation``. A
         conversation the caller may not read is a 404, same as a wrong id. A non-owner sees no
@@ -605,9 +613,11 @@ def build_fastapi_app(
             headers={"Content-Disposition": "attachment", "X-Content-Type-Options": "nosniff"},
         )
 
-    @app.delete("/api/conversations/{conversation_id}", status_code=204)
+    @app.delete("/api/conversations", status_code=204)
     async def delete_conversation(
-        conversation_id: str, request: Request, principal: Principal = Depends(get_principal)
+        conversation_id: Annotated[str, Query(min_length=1)],
+        request: Request,
+        principal: Principal = Depends(get_principal),
     ) -> Response:
         """Erase the conversation completely (both histories, annotations, registry row; usage
         rows per the app's ``erase_usage`` policy). Principal scoping is the authorization:
@@ -640,9 +650,8 @@ def build_fastapi_app(
             raise HTTPException(status_code=404, detail="unknown conversation")
         return Response(status_code=204)
 
-    @app.patch("/api/conversations/{conversation_id}")
+    @app.patch("/api/conversations")
     async def rename_conversation(
-        conversation_id: str,
         body: RenameConversationRequest,
         request: Request,
         principal: Principal = Depends(get_principal),
@@ -650,6 +659,7 @@ def build_fastapi_app(
         """User-initiated rename. Validates shape first (cheap, no DB round-trip), then scopes
         the update by the caller's tenant and ownership — a rename touching 0 rows is a 404,
         same as DELETE."""
+        conversation_id = body.conversation_id
         title = body.title.strip()
         if not title:
             raise HTTPException(status_code=400, detail="title must not be empty")

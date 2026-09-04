@@ -85,7 +85,7 @@ def test_erasing_the_conversation_takes_its_v1_state_with_it(client, db_conn, te
     with db_conn.read() as view:
         assert view.get(STATE, (tenant, thread)) is not None
 
-    assert client.delete(f"/api/conversations/{thread}").status_code == 204
+    assert client.delete("/api/conversations", params={"conversation_id": thread}).status_code == 204
 
     with db_conn.read() as view:
         assert view.get(STATE, (tenant, thread)) is None

@@ -4,9 +4,9 @@
  * Wraps the endpoints the unified AG-UI server exposes around a conversation:
  *
  *   GET    /api/conversations          → the tenant's conversations, latest first
- *   GET    /api/conversations/{id}     → turn-grouped AG-UI event replay + the ratings already given
- *   PATCH  /api/conversations/{id}     → rename the conversation
- *   DELETE /api/conversations/{id}     → erase the conversation completely
+ *   GET    /api/conversations/replay   → turn-grouped AG-UI event replay + the ratings already given
+ *   PATCH  /api/conversations          → rename the conversation (id in the JSON body)
+ *   DELETE /api/conversations          → erase the conversation completely (id in the query)
  *   POST   /api/feedback               → rate one assistant message (idempotent: re-voting overwrites)
  *   DELETE /api/feedback?…             → un-rate it
  *   POST   /api/bug-reports            → file a bug report, with or without a conversation attached
@@ -212,6 +212,10 @@ export interface HistoryClientConfig {
     headers?: Record<string, string>
 }
 
+function withQuery(path: string, params: Record<string, string>): string {
+    return `${path}?${new URLSearchParams(params)}`
+}
+
 export class HistoryClient {
     private readonly baseUrl: string
     private readonly headers: Record<string, string>
@@ -243,9 +247,10 @@ export class HistoryClient {
 
     /** One conversation's replay: a foldable log, plus the ratings to re-light its thumbs. */
     async load(conversationId: string): Promise<ConversationReplay> {
-        const payload = (await this.get(
-            `/api/conversations/${encodeURIComponent(conversationId)}`
-        )) as {
+        const path = withQuery('/api/conversations/replay', {
+            conversation_id: conversationId,
+        })
+        const payload = (await this.get(path)) as {
             turns?: ReplayTurn[]
             feedback?: Record<string, FeedbackRow>
             owned?: boolean
@@ -327,11 +332,10 @@ export class HistoryClient {
      * passed as `threadId` and may contain a `/`, which no path segment would match.
      */
     async clearRating(conversationId: string, messageId: string): Promise<void> {
-        const query = new URLSearchParams({
+        const path = withQuery('/api/feedback', {
             conversation_id: conversationId,
             message_id: messageId,
         })
-        const path = `/api/feedback?${query}`
         await this.expectOk(await this.send('DELETE', path), 'DELETE /api/feedback')
     }
 
@@ -354,12 +358,12 @@ export class HistoryClient {
      * any other failure. Resolves with the server-stored (stripped) title.
      */
     async rename(conversationId: string, title: string): Promise<{ title: string }> {
-        const path = `/api/conversations/${encodeURIComponent(conversationId)}`
+        const path = '/api/conversations'
         const response = await fetch(`${this.baseUrl}${path}`, {
             method: 'PATCH',
             credentials: 'include',
             headers: { ...this.headers, 'Content-Type': 'application/json' },
-            body: JSON.stringify({ title }),
+            body: JSON.stringify({ conversation_id: conversationId, title }),
         })
         if (!response.ok) {
             // FastAPI's HTTPException(detail=...) is the server's actual reason (e.g. "title
@@ -381,7 +385,7 @@ export class HistoryClient {
      * counts as gone (a repeated delete must not surface as an error).
      */
     async delete(conversationId: string): Promise<void> {
-        const path = `/api/conversations/${encodeURIComponent(conversationId)}`
+        const path = withQuery('/api/conversations', { conversation_id: conversationId })
         const response = await fetch(`${this.baseUrl}${path}`, {
             method: 'DELETE',
             credentials: 'include',
@@ -397,9 +401,10 @@ export class HistoryClient {
     /** Who and what can reach this conversation (owner only): grantees, addresses still waiting for
      *  a first sign-in, and the org link if one is live. */
     async listShares(conversationId: string): Promise<ConversationShares> {
-        const payload = (await this.get(
-            `/api/conversations/${encodeURIComponent(conversationId)}/shares`
-        )) as {
+        const path = withQuery('/api/conversations/shares', {
+            conversation_id: conversationId,
+        })
+        const payload = (await this.get(path)) as {
             shares?: {
                 grantee_user_id?: string
                 name?: string | null
@@ -441,8 +446,12 @@ export class HistoryClient {
         email: string,
         permission: SharePermission = 'read'
     ): Promise<InviteResult> {
-        const path = `/api/conversations/${encodeURIComponent(conversationId)}/invites`
-        const payload = (await this.postJsonOrThrow(path, { email, permission })) as {
+        const path = '/api/conversations/invites'
+        const payload = (await this.postJsonOrThrow(path, {
+            conversation_id: conversationId,
+            email,
+            permission,
+        })) as {
             status?: string
             email?: string
             grantee_user_id?: string | null
@@ -466,17 +475,23 @@ export class HistoryClient {
         granteeUserId: string,
         permission: SharePermission
     ): Promise<void> {
-        const path = `/api/conversations/${encodeURIComponent(
-            conversationId
-        )}/shares/${encodeURIComponent(granteeUserId)}`
-        await this.expectOk(await this.send('PATCH', path, { permission }), `PATCH ${path}`)
+        const path = '/api/conversations/shares'
+        await this.expectOk(
+            await this.send('PATCH', path, {
+                conversation_id: conversationId,
+                grantee_user_id: granteeUserId,
+                permission,
+            }),
+            `PATCH ${path}`
+        )
     }
 
     /** Revoke a grantee's access. Idempotent — a 404/204 both mean "they no longer have access". */
     async revokeShare(conversationId: string, granteeUserId: string): Promise<void> {
-        const path = `/api/conversations/${encodeURIComponent(
-            conversationId
-        )}/shares/${encodeURIComponent(granteeUserId)}`
+        const path = withQuery('/api/conversations/shares', {
+            conversation_id: conversationId,
+            grantee_user_id: granteeUserId,
+        })
         const response = await this.send('DELETE', path)
         if (!response.ok && response.status !== 404) {
             throw new Error(`DELETE ${path} failed: HTTP ${response.status}`)
@@ -485,9 +500,10 @@ export class HistoryClient {
 
     /** Withdraw an invite still waiting for its recipient's first sign-in. Idempotent. */
     async cancelPendingShare(conversationId: string, email: string): Promise<void> {
-        const path = `/api/conversations/${encodeURIComponent(
-            conversationId
-        )}/pending-shares/${encodeURIComponent(email)}`
+        const path = withQuery('/api/conversations/pending-shares', {
+            conversation_id: conversationId,
+            email,
+        })
         const response = await this.send('DELETE', path)
         if (!response.ok && response.status !== 404) {
             throw new Error(`DELETE ${path} failed: HTTP ${response.status}`)
@@ -501,8 +517,11 @@ export class HistoryClient {
         conversationId: string,
         permission: SharePermission = 'read'
     ): Promise<OrgShareLink> {
-        const path = `/api/conversations/${encodeURIComponent(conversationId)}/share-links`
-        const payload = (await this.postJsonOrThrow(path, { permission })) as {
+        const path = '/api/conversations/share-links'
+        const payload = (await this.postJsonOrThrow(path, {
+            conversation_id: conversationId,
+            permission,
+        })) as {
             token?: string
             permission?: string | null
         }
@@ -512,9 +531,10 @@ export class HistoryClient {
     /** Revoke the org link (idempotent). Because the link *is* the grant, this withdraws it from
      *  everyone reaching the conversation through it; per-person grants are unaffected. */
     async revokeShareLink(conversationId: string, token: string): Promise<void> {
-        const path = `/api/conversations/${encodeURIComponent(
-            conversationId
-        )}/share-links/${encodeURIComponent(token)}`
+        const path = withQuery('/api/conversations/share-links', {
+            conversation_id: conversationId,
+            token,
+        })
         const response = await this.send('DELETE', path)
         if (!response.ok && response.status !== 404) {
             throw new Error(`DELETE ${path} failed: HTTP ${response.status}`)

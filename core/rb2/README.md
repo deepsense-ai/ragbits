@@ -296,7 +296,7 @@ Decisions taken with this design (2026-07-06, task 0006) and the open ends:
   ([ADR 0014](../../docs/adr/0014-storage-is-an-embedded-redb-file-per-agent-server.md)), blob tiering to a bucket is the piece of the cloud story that survives; it will be
   built when production bytes need it, not ahead of it.
 - **Per-conversation erasure is implemented** (`erase_conversation` +
-  `DELETE /api/conversations/{id}`): everything retention spares goes too — annotations, the
+  `DELETE /api/conversations?conversation_id=…`): everything retention spares goes too — annotations, the
   attachment blobs the transcript references (shared uploads survive via the
   content-addressing guard), every identifying field of the registry row, and
   the usage rows per consumer policy (`erase_usage=` on `build_fastapi_app`). The registry row
@@ -307,7 +307,7 @@ Decisions taken with this design (2026-07-06, task 0006) and the open ends:
   conversation id is a 404, the same as a wrong id. The delete UI (sidebar/embedded) is the
   follow-up.
 - **A manual rename shares the fate of the conversation's content**: `rename_conversation`
-  (`PATCH /api/conversations/{id}`) writes directly to `conversations.title`, and a replay purge
+  (`PATCH /api/conversations` with the id in the body) writes directly to `conversations.title`, and a replay purge
   clears that column unconditionally (see the table above) — a user-set title dies with the purge
   exactly like the auto-generated one, and the next turn's auto-title (if any) replaces it.
   Accepted: under realistic retention policies the conversation's content is already gone by the
@@ -362,7 +362,7 @@ persistence layer (`rb2.history`, this same package).
 ### Design
 
 ```
-                POST /agui (RunAgentInput)                 GET /api/conversations[/{id}]
+                POST /agui (RunAgentInput)          GET /api/conversations[/replay?id]
    frontend ──────────────────────────────► app ◄──────────────────────────── history replay
                                              │
                              adapter seam (agents/base.py)
@@ -383,7 +383,7 @@ Two records per conversation — see [ADR 0002](../../docs/adr/0002-two-historie
 
 - **`agui_events`** — every AG-UI event streamed to the client (wire format), plus a log-only
   `ragbits.user_message` CUSTOM event per turn. This is what the user saw; the
-  `/api/conversations/{id}` endpoint replays it turn-grouped.
+  `/api/conversations/replay?conversation_id=…` endpoint replays it turn-grouped.
 - **agent-native memory** — opaque, per SDK: snapshot-shaped SDKs (Pydantic AI, OpenAI Agents)
   journal per-turn `ModelMessage`/input-item deltas into `memory_journal` and materialize the
   full history back on load; the Claude Agent SDK resumes by session id with the transcript mirrored
@@ -400,7 +400,9 @@ shared `turns`/`llm_calls` tables, so `python -m rb2.history report` covers serv
 | `POST /agui` | AG-UI run: `RunAgentInput` in, SSE `ag_ui` events out; everything recorded |
 | `GET /api/config` | UI boot config (`conversation_history: true`) |
 | `GET /api/conversations` | tenant's conversations, latest activity first |
-| `GET /api/conversations/{id}` | turn-grouped AG-UI event replay (`{turns: [{user, events}]}`) + the ratings on its messages |
+| `GET /api/conversations/replay?conversation_id=…` | turn-grouped AG-UI event replay (`{turns: [{user, events}]}`) + the ratings on its messages |
+| `PATCH /api/conversations` | rename one conversation (`{conversation_id, title}`) |
+| `DELETE /api/conversations?conversation_id=…` | erase one conversation completely |
 | `POST /api/feedback` | rate one assistant message; idempotent upsert. Sending `category`/`comment` writes them (null clears); omitting them keeps the note already stored |
 | `DELETE /api/feedback` | un-rate a message (`?conversation_id=…&message_id=…`); idempotent |
 | `POST /api/bug-reports` | file a bug report — `conversation_id` optional, rate-limited per user |
@@ -481,7 +483,7 @@ curl -N -X POST http://127.0.0.1:8100/agui -H 'content-type: application/json' -
   "threadId": "conv-1", "runId": "run-1",
   "messages": [{"id": "u1", "role": "user", "content": "What is the weather in Warsaw?"}],
   "tools": [], "context": [], "state": null, "forwardedProps": {"agent": "pydantic_ai"}}'
-curl -s http://127.0.0.1:8100/api/conversations/conv-1 | jq '.turns[0].user, [.turns[0].events[].type]'
+curl -sG http://127.0.0.1:8100/api/conversations/replay --data-urlencode 'conversation_id=conv-1' | jq '.turns[0].user, [.turns[0].events[].type]'
 ```
 
 ### Layout
