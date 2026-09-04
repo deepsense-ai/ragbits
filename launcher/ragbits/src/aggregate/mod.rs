@@ -19,6 +19,7 @@
 //! itself.
 
 pub mod blobs;
+pub mod postgres;
 pub mod sqlite;
 
 use std::collections::BTreeMap;

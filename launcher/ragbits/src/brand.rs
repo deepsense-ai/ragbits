@@ -46,6 +46,10 @@ pub const ENV_PROVIDER_CREDENTIAL: &str = "RAGBITS_PROVIDER_CREDENTIAL";
 pub const ENV_AGGREGATE_URL: &str = "RAGBITS_AGGREGATE_URL";
 /// The project-scoped bearer token the launcher minted for that API (`crate::aggregate`).
 pub const ENV_AGGREGATE_TOKEN: &str = "RAGBITS_AGGREGATE_TOKEN";
+/// Postgres DSN for the aggregate when `[aggregate] engine = "postgres"`. Read by the *launcher*,
+/// never handed to an instance: environment beats `config.toml` so the credential stays off the
+/// data volume, the way `RAGBITS_PROVIDER_CREDENTIAL` does.
+pub const ENV_AGGREGATE_DSN: &str = "RAGBITS_AGGREGATE_DSN";
 pub const LAUNCHER_TOKEN_HEADER: &str = "x-ragbits-launcher-token";
 /// Names the instance a relayed admin call reached (`admin::relay_to_project`): a revisioned
 /// project keeps a user directory per instance, so the console must know which one answered.

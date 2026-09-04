@@ -61,19 +61,31 @@ pub struct ServerConfig {
     pub admin_auth: Option<AdminAuthConfig>,
 }
 
-/// `[aggregate]` — the record every instance replicates to (ADR 0031). SQLite on the
-/// launcher's volume is the only engine; `path` defaults to `state/aggregate.sqlite` beside the
-/// registry, and the blob bytes beside it under `blobs_path` (default `state/blobs`), a directory
-/// being the only blob engine. `max_blob_bytes` bounds one upload (default 64 MiB). `url` is how
-/// an *instance* reaches this launcher — defaults to loopback on the server port, which is right
-/// for the local provider and wrong for every other, so a remote deployment sets it (the launcher
-/// Service in a cluster).
+/// `[aggregate]` — the record every instance replicates to (ADR 0031). Two engines:
+/// `engine = "sqlite"` (the default) keeps the record in one file on the launcher's volume,
+/// `path` defaulting to `state/aggregate.sqlite` beside the registry; `engine = "postgres"`
+/// keeps it in an external Postgres — the swap ADR 0031 deferred — which makes the launcher's
+/// volume expendable (the per-instance redb files are already just local-first caches of this
+/// record). The Postgres DSN is `dsn` here, overridden by `RAGBITS_AGGREGATE_DSN` in the
+/// environment — the place a deployment injects it so the credential never lands on the data
+/// volume — falling back to the libpq `PGHOST`/`PGPORT`/`PGUSER`/`PGPASSWORD`/`PGDATABASE`
+/// variables when neither names one.
+///
+/// The blob bytes live beside the record under `blobs_path` (default `state/blobs`), a directory
+/// being the only blob engine — with Postgres they are the one thing still on the volume.
+/// `max_blob_bytes` bounds one upload (default 64 MiB). `url` is how an *instance* reaches this
+/// launcher — defaults to loopback on the server port, which is right for the local provider and
+/// wrong for every other, so a remote deployment sets it (the launcher Service in a cluster).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct AggregateConfig {
     #[serde(default)]
     pub enabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine: Option<AggregateEngine>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dsn: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blobs_path: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -82,10 +94,61 @@ pub struct AggregateConfig {
     pub url: Option<String>,
 }
 
+/// Which store implements the aggregate seam.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AggregateEngine {
+    #[default]
+    Sqlite,
+    Postgres,
+}
+
 /// One blob upload may be this large unless `[aggregate] max_blob_bytes` says otherwise.
 pub const DEFAULT_MAX_BLOB_BYTES: usize = 64 * 1024 * 1024;
 
 impl AggregateConfig {
+    pub fn engine(&self) -> AggregateEngine {
+        self.engine.unwrap_or_default()
+    }
+
+    /// The Postgres DSN, resolved in the order the doc comment above promises: environment
+    /// (`RAGBITS_AGGREGATE_DSN`), then `dsn` in the file, then the libpq variables. Only consulted
+    /// when the engine is Postgres, and refusing to guess: no host anywhere is a config error,
+    /// not a localhost default that would "work" in dev and dump the record somewhere surprising.
+    pub fn resolved_dsn(&self) -> Result<String> {
+        if let Ok(dsn) = std::env::var(brand::ENV_AGGREGATE_DSN) {
+            if !dsn.trim().is_empty() {
+                return Ok(dsn);
+            }
+        }
+        if let Some(dsn) = &self.dsn {
+            return Ok(dsn.clone());
+        }
+        let var = |name: &str| std::env::var(name).ok().filter(|v| !v.trim().is_empty());
+        let Some(host) = var("PGHOST") else {
+            bail!(
+                "[aggregate] engine = \"postgres\" needs a DSN: set {} (preferred), \
+                 [aggregate] dsn, or the libpq PGHOST/PGUSER/PGPASSWORD/PGDATABASE variables",
+                brand::ENV_AGGREGATE_DSN
+            );
+        };
+        let mut dsn = format!("host={host}");
+        for (key, name) in [
+            ("port", "PGPORT"),
+            ("user", "PGUSER"),
+            ("password", "PGPASSWORD"),
+            ("dbname", "PGDATABASE"),
+            ("sslmode", "PGSSLMODE"),
+        ] {
+            if let Some(value) = var(name) {
+                // Keyword/value DSN form: quote so a password with spaces or quotes survives.
+                let escaped = value.replace('\\', r"\\").replace('\'', r"\'");
+                dsn.push_str(&format!(" {key}='{escaped}'"));
+            }
+        }
+        Ok(dsn)
+    }
+
     pub fn path(&self) -> Result<PathBuf> {
         match &self.path {
             Some(path) => Ok(path.clone()),

@@ -136,13 +136,31 @@ pub async fn up(mut config: Config) -> Result<()> {
     // cannot work.
     let mut aggregate_store: Option<Arc<dyn crate::aggregate::AggregateStore>> = None;
     let aggregate = if config.aggregate.enabled {
-        let path = config.aggregate.path()?;
-        let store: Arc<dyn crate::aggregate::AggregateStore> =
-            Arc::new(crate::aggregate::sqlite::SqliteStore::open(&path)?);
+        let store: Arc<dyn crate::aggregate::AggregateStore> = match config.aggregate.engine() {
+            crate::config::AggregateEngine::Sqlite => {
+                let path = config.aggregate.path()?;
+                let store = crate::aggregate::sqlite::SqliteStore::open(&path)?;
+                info!(path = %path.display(), "aggregate record on sqlite");
+                Arc::new(store)
+            }
+            crate::config::AggregateEngine::Postgres => {
+                let dsn = config.aggregate.resolved_dsn()?;
+                // The sync postgres client drives its connection with block_on, which tokio
+                // refuses on a runtime worker thread — open off the runtime, like every later
+                // store call goes through AggregateService::blocking.
+                let store = tokio::task::spawn_blocking(move || {
+                    crate::aggregate::postgres::PostgresStore::open(&dsn)
+                })
+                .await
+                .context("aggregate postgres open task")??;
+                info!("aggregate record on postgres");
+                Arc::new(store)
+            }
+        };
         aggregate_store = Some(store.clone());
         let blobs_path = config.aggregate.blobs_path()?;
         let blobs = crate::aggregate::blobs::DiskBlobStore::open(&blobs_path)?;
-        info!(path = %path.display(), blobs = %blobs_path.display(), "aggregate on (sqlite, disk blobs)");
+        info!(blobs = %blobs_path.display(), "aggregate blob bytes on disk");
         Some(crate::aggregate::AggregateService::new(
             store,
             Arc::new(blobs),
