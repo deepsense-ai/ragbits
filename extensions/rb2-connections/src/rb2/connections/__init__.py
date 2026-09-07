@@ -70,7 +70,7 @@ from .base import (
 )
 from .oauth2 import GOOGLE, NormalizedToken, OAuth2ProviderConfig, OAuth2Resolver
 from .static_key import StaticApiKeyResolver
-from .store import EXTENSION_ID, SCHEMA, ConnectionGrantStore
+from .store import EXTENSION_ID, SCHEMA, ConnectionGrantStore, PendingAuthorization
 from .tools import (
     ConnectedTool,
     ToolDescriptor,
@@ -324,6 +324,7 @@ __all__ = [
     "NormalizedToken",
     "OAuth2ProviderConfig",
     "OAuth2Resolver",
+    "PendingAuthorization",
     "StaticApiKeyResolver",
     "ToolDescriptor",
     "ToolSpec",

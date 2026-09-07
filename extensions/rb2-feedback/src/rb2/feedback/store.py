@@ -7,6 +7,10 @@ is read inside it (reads may cross namespaces), the owner/gravestone predicate i
 Python, and the rating row is get-merged-put — the redb equivalent of the old single
 ``INSERT .. SELECT WHERE EXISTS .. ON CONFLICT DO UPDATE`` statement, race-free under the
 database's exclusive writer.
+
+Every write names its scope — ``Context(tenant_id, conversation_id)`` (ADR 0033). The tenant is
+already in the key, but the conversation reaches the change envelope only from the context, and
+without it an erase of that conversation leaves the rating's queued envelope in the outbox.
 """
 
 from __future__ import annotations
@@ -14,7 +18,7 @@ from __future__ import annotations
 from rb2.core.store import owned_by
 from rb2.history.retention import Erased
 from rb2.history.tables import CONVERSATIONS, now_utc
-from rb2.ext.record import now_utc
+from rb2.ext.record import CONVERSATIONS, Erased, now_utc, owned_by
 
 #: The extension id — durable, spelled once (ADR 0020): the entry point, ``Extension.id``
 #: and the storage module handle all read it.
@@ -166,7 +170,7 @@ class FeedbackStore:
         run, so a thumb pressed the instant a reply finishes would be rejected for rating a
         message the user is looking at.
         """
-        with self.db.write_sync(FEEDBACK.module_id) as txn:
+        with self.db.write_sync(FEEDBACK.module_id, replicate=Context(tenant_id, conversation_id)) as txn:
             return self._upsert_in(
                 txn,
                 tenant_id,
@@ -207,6 +211,7 @@ class FeedbackStore:
                 allow_null_owner=allow_null_owner,
             ),
             FEEDBACK.module_id,
+            replicate=Context(tenant_id, conversation_id),
         )
 
     def delete_feedback(
@@ -221,7 +226,7 @@ class FeedbackStore:
         """Un-vote. Idempotent: deleting a rating that isn't there — or isn't ``user_id``'s
         conversation — is a no-op, not an error (a non-owner's request must not even reveal
         whether a rating exists)."""
-        with self.db.write_sync(FEEDBACK.module_id) as txn:
+        with self.db.write_sync(FEEDBACK.module_id, replicate=Context(tenant_id, conversation_id)) as txn:
             return self._delete_in(
                 txn, tenant_id, conversation_id, message_id, user_id, allow_null_owner=allow_null_owner
             )
@@ -240,6 +245,7 @@ class FeedbackStore:
                 txn, tenant_id, conversation_id, message_id, user_id, allow_null_owner=allow_null_owner
             ),
             FEEDBACK.module_id,
+            replicate=Context(tenant_id, conversation_id),
         )
 
     def load_feedback(self, tenant_id: str, conversation_id: str) -> list[dict]:

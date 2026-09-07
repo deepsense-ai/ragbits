@@ -199,8 +199,14 @@ class MemoryJournalStore:
         return self._fold(rows, tenant_id, conversation_id, up_to_seq)
 
     def delete_conversation(self, tenant_id: str, conversation_id: str, *, txn: WriteView | None = None) -> int:
-        """Wipe the conversation's journal — the erasure/retention hook."""
+        """Wipe the conversation's journal — the erasure/retention hook.
+
+        Given a ``txn`` the caller owns the scope (erasure and retention run theirs unjournaled).
+        Opening its own, this names the scope like every other writer (ADR 0033): the journal reads
+        the tenant off the key but never the conversation, and an unnamed one leaves the deletes'
+        envelope behind when that conversation is erased (#282).
+        """
         if txn is not None:
             return txn.delete_prefix(MEMORY_JOURNAL, tenant_id, conversation_id)
-        with self.db.write_sync(CORE.module_id) as view:
+        with self.db.write_sync(CORE.module_id, replicate=Context(tenant_id, conversation_id)) as view:
             return view.delete_prefix(MEMORY_JOURNAL, tenant_id, conversation_id)

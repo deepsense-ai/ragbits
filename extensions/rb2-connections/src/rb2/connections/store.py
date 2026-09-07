@@ -16,12 +16,13 @@ from __future__ import annotations
 
 import json
 import logging
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from cryptography.fernet import Fernet, InvalidToken
 from rb2.web import CONNECTIONS_FEATURE_KEY
-from rb2.ext.record import now_utc
+from rb2.db import Context, Database, ModuleHandle, ReadView, Schema, WriteView
 
 from .base import ConnectionGrant
 from .config import connection_encryption_key
@@ -34,21 +35,26 @@ logger = logging.getLogger(__name__)
 EXTENSION_ID = CONNECTIONS_FEATURE_KEY
 CONNECTIONS_MODULE = ModuleHandle(EXTENSION_ID)
 
-# -> {credential_data, expires_at, created_at, updated_at}
+# -> {credential_data, tenant_id, expires_at, created_at, updated_at}
 # Deliberately NOT keyed by session id: a connection's grant must outlive any single browser
 # session — scope_key is the durable identity. `credential_data` is the opaque encoded string
 # (see `_encode`); `expires_at` is nullable — None means "never expires / not applicable," a
 # value in the past means "refresh before use," not "row is garbage" (grants are never
 # TTL-swept; only the CSRF states below are).
 # Replicates (ADR 0031) — a grant must survive a cohort move; encryption at rest of the
-# replicated copy is #256.
+# replicated copy is #256. `tenant_id` is not part of the key (the key is the resolver's, opaque to
+# this store) but is recorded in the value so a tenant erase can reach the row on the aggregate,
+# which resolves a row's scope from its own `tenant`/`tenant_id` field; it is None for a grant
+# written by a caller that has no tenant.
 GRANTS = CONNECTIONS_MODULE.table("grants", key=("scope_key", "connection_id"))
-# -> {scope_key, connection_id, return_to, expires_at}
+# -> {scope_key, connection_id, tenant_id, return_to, expires_at}
 # Short-lived CSRF state for a connection's step-up authorize/callback round trip. The flow is
-# initiated by an *already-authenticated* caller, so the state binds scope_key (and
-# connection_id) at mint time; the callback then trusts the state row for who and what — never a
-# client-supplied query param. Consumed exactly once (`consume_oauth_state` deletes on read),
-# otherwise expired after `_STATE_TTL_MINUTES` and swept by `cleanup_expired`. A single-use nonce,
+# initiated by an *already-authenticated* caller, so the state binds scope_key, connection_id and
+# the caller's tenant at mint time; the callback then trusts the state row for who and what — never
+# a client-supplied query param. The tenant is on the row for the same reason as the rest: the
+# callback route has no principal, and the grant it writes has to name its scope (ADR 0033).
+# Consumed exactly once (`consume_oauth_state` deletes on read), otherwise expired after
+# `_STATE_TTL_MINUTES` and swept by `cleanup_expired`. A single-use nonce,
 # consumed by the instance that minted it — so it never replicates.
 OAUTH_STATES = CONNECTIONS_MODULE.table("oauth_states", key=("state",), replicate=False)
 
@@ -133,9 +139,43 @@ def _decode(value: str) -> dict[str, Any]:
     raise ValueError(f"unrecognized credential_data encoding (expected {_PLAIN_PREFIX!r} or {_ENC_PREFIX!r} prefix)")
 
 
+@dataclass(frozen=True)
+class PendingAuthorization:
+    """What one single-use OAuth2 ``state`` row was minted for — the callback's only source of
+    truth about who the round trip belongs to (it has no principal of its own)."""
+
+    scope_key: str
+    connection_id: str
+    tenant_id: str | None
+    return_to: str | None
+
+
 class ConnectionGrantStore:
-    def __init__(self, db: Database) -> None:
+    """The grant table's async surface, bound to the tenant whose grants it is about to touch.
+
+    ``tenant_id`` is the scope every write names (ADR 0033): the key is the resolver's opaque
+    ``scope_key``, so neither the change journal nor the aggregate can read a tenant off a grant
+    row — the writer has to say it. It is recorded twice, and both copies are needed: on the
+    envelope, so a tenant erase drops the grant's queued rows and its tombstone is filed under the
+    right tenant; and in the row value, because the aggregate's erase matches a row by the row's
+    own ``tenant``/``tenant_id`` field, not by the envelope's.
+
+    ``None`` is the declared exception (#220 C12), not an oversight: a caller that genuinely has
+    no tenant. Every route and the turn path have one — ``Principal.tenant_key`` is a ``str``, and
+    an embed token falls back to its ``user_id`` for it — so the tenant-less store is what reads
+    the state row in the callback (before the row says which tenant it is) and what sweeps expired
+    CSRF states, neither of which writes a grant. A grant written through one stays outside every
+    tenant erase; that is the ruled behaviour, not a hole to close by guessing.
+
+    (C12 words the exception as "a ``scope_key`` that is a bare user id, for the embed case". That
+    was schema v1. ``_upgrade`` deleted those rows precisely because a bare user id collides across
+    tenants on the embed path, and :meth:`OAuth2Resolver.scope_key_for` has been tenant-qualified
+    ever since.)
+    """
+
+    def __init__(self, db: Database, *, tenant_id: str | None = None) -> None:
         self.db = db
+        self.tenant_id = tenant_id
 
     # --- grant CRUD -------------------------------------------------------------------------
 
@@ -168,14 +208,20 @@ class ConnectionGrantStore:
         await self.db.awrite(
             lambda txn: self._upsert_grant_in(txn, scope_key, connection_id, credential_data, expires_at),
             GRANTS.module_id,
+            replicate=Context(self.tenant_id),
         )
 
     async def delete_grant(self, scope_key: str, connection_id: str) -> bool:
-        return await self.db.awrite(lambda txn: txn.delete(GRANTS, (scope_key, connection_id)), GRANTS.module_id)
+        return await self.db.awrite(
+            lambda txn: txn.delete(GRANTS, (scope_key, connection_id)),
+            GRANTS.module_id,
+            replicate=Context(self.tenant_id),
+        )
 
     # --- OAuth2 pending states — stored in the database so they survive a restart -------------
 
     async def save_oauth_state(self, state: str, *, scope_key: str, connection_id: str, return_to: str | None) -> None:
+        """Mint the single-use CSRF state, carrying this store's tenant to the callback."""
         await self.db.awrite(
             lambda txn: txn.put(
                 OAUTH_STATES,
@@ -183,6 +229,7 @@ class ConnectionGrantStore:
                 {
                     "scope_key": scope_key,
                     "connection_id": connection_id,
+                    "tenant_id": self.tenant_id,
                     "return_to": return_to,
                     "expires_at": _now() + timedelta(minutes=_STATE_TTL_MINUTES),
                 },
@@ -190,10 +237,10 @@ class ConnectionGrantStore:
             OAUTH_STATES.module_id,
         )
 
-    async def consume_oauth_state(self, state: str) -> tuple[str, str, str | None] | None:
-        """Return ``(scope_key, connection_id, return_to)`` for a valid, unconsumed state, else
-        ``None``. Delete-on-read: a state is single-use, exactly like the login flow's — the get
-        and the delete share one write transaction (the old ``DELETE .. RETURNING``)."""
+    async def consume_oauth_state(self, state: str) -> PendingAuthorization | None:
+        """What a valid, unconsumed ``state`` was minted for, else ``None``. Delete-on-read: a
+        state is single-use, exactly like the login flow's — the get and the delete share one write
+        transaction (the old ``DELETE .. RETURNING``)."""
         return await self.db.awrite(lambda txn: self._consume_oauth_state_in(txn, state), OAUTH_STATES.module_id)
 
     async def cleanup_expired(self) -> None:
@@ -213,8 +260,8 @@ class ConnectionGrantStore:
             for key, row in view.prefix(GRANTS, scope_key)
         ]
 
-    @staticmethod
     def _upsert_grant_in(
+        self,
         txn: WriteView,
         scope_key: str,
         connection_id: str,
@@ -223,26 +270,49 @@ class ConnectionGrantStore:
     ) -> None:
         now = _now()
         existing = txn.get(GRANTS, (scope_key, connection_id))
+        # The tenant this grant belongs to, so an erase of that tenant reaches the row on the
+        # aggregate too (which matches a row by the row's own field, never by the envelope's). A
+        # store with no tenant keeps what is already recorded rather than blanking it: a refresh
+        # from a tenant-less path must not quietly take a grant back out of every tenant erase.
+        #
+        # Rows written before this field do not have it, and this store cannot fill them in:
+        # `scope_key` is the resolver's, and reading a tenant out of it means knowing its format,
+        # which only the resolver does (`Connectable` is a Protocol — an app can bring its own).
+        # Not that the tenant is unrecoverable — the in-tree `OAuth2Resolver` length-prefixes it
+        # exactly so the split is unambiguous — but that recovering it is the resolver's job, not
+        # the storage layer's. A backfill therefore belongs where the catalog is (the extension
+        # lifespan), asking each connection's resolver. Until one exists such a row stays outside
+        # a tenant erase, and the next write from a caller that knows a tenant repairs it.
+        tenant_id = self.tenant_id if self.tenant_id is not None else (existing or {}).get("tenant_id")
         txn.put(
             GRANTS,
             (scope_key, connection_id),
             {
                 "credential_data": _encode(credential_data),
                 "expires_at": expires_at,
+                "tenant_id": tenant_id,
                 "created_at": existing["created_at"] if existing is not None else now,
                 "updated_at": now,
             },
         )
 
     @staticmethod
-    def _consume_oauth_state_in(txn: WriteView, state: str) -> tuple[str, str, str | None] | None:
+    def _consume_oauth_state_in(txn: WriteView, state: str) -> PendingAuthorization | None:
         row = txn.get(OAUTH_STATES, (state,))
         if row is None:
             return None
         txn.delete(OAUTH_STATES, (state,))
         if row["expires_at"] <= _now():
             return None  # expired: consumed (deleted) but not honored
-        return row["scope_key"], row["connection_id"], row.get("return_to")
+        return PendingAuthorization(
+            scope_key=row["scope_key"],
+            connection_id=row["connection_id"],
+            # Absent on a state row minted before the field existed (its TTL is 10 minutes, so
+            # only across an upgrade): the callback then writes a tenant-less grant, exactly as
+            # it did before.
+            tenant_id=row.get("tenant_id"),
+            return_to=row.get("return_to"),
+        )
 
     @staticmethod
     def _cleanup_expired_in(txn: WriteView) -> None:

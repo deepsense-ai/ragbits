@@ -5,6 +5,10 @@ The whole insert (ownership check, flood-guard count, id allocation, row + index
 write transaction. redb's process-wide exclusive writer replaces the old
 ``pg_advisory_xact_lock``: no two inserts can interleave between the count and the write, so the
 check-then-insert guard actually holds under a concurrent flood.
+
+An insert names its scope — ``Context(tenant_id, conversation_id)`` (ADR 0033); the conversation is
+``None`` for a report filed about the app rather than about one conversation, which is exactly what
+the context allows.
 """
 
 from __future__ import annotations
@@ -14,7 +18,7 @@ from datetime import timedelta
 from rb2.core.store import owned_by
 from rb2.history.retention import Erased
 from rb2.history.tables import CONVERSATIONS, now_utc, to_us
-from rb2.db import Database, KeyColumn, ModuleHandle, Schema, WriteView, pack_key, prefix_range
+from rb2.db import Context, Database, KeyColumn, ModuleHandle, Schema, WriteView, pack_key, prefix_range
 
 #: The extension id — durable, spelled once (ADR 0020): the entry point, ``Extension.id``
 #: and the storage module handle all read it.
@@ -193,7 +197,7 @@ class BugReportStore:
         time — so a concurrent flood cannot read the same under-limit count and all insert, which
         is the only situation the guard exists for.
         """
-        with self.db.write_sync(BUGREPORTS_MODULE.module_id) as txn:
+        with self.db.write_sync(BUGREPORTS_MODULE.module_id, replicate=Context(tenant_id, conversation_id)) as txn:
             return self._insert_in(
                 txn,
                 tenant_id,
@@ -234,4 +238,5 @@ class BugReportStore:
                 allow_null_owner=allow_null_owner,
             ),
             BUGREPORTS_MODULE.module_id,
+            replicate=Context(tenant_id, conversation_id),
         )

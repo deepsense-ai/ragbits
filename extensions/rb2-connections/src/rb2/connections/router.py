@@ -165,7 +165,7 @@ async def list_connections(request: Request, principal: Principal = Depends(get_
     the latency is one round trip instead of N.
     """
     catalog = _catalog(request)
-    store = ConnectionGrantStore(request.app.state.db)
+    store = ConnectionGrantStore(request.app.state.db, tenant_id=principal.tenant_key)
     # Raised, not gathered: an unidentified caller is a 401 for the whole request, not a per-
     # connection degradation — and it must not be swallowed by the per-connection guard below.
     scope_keys = {spec.id: _scope_key(spec, principal) for spec in catalog.values()}
@@ -216,7 +216,7 @@ async def authorize_connection(
     if not isinstance(spec.resolver, Connectable):
         raise HTTPException(status_code=404, detail=f"Connection {connection_id!r} has no interactive authorize flow")
     scope_key = _scope_key(spec, principal)
-    store = ConnectionGrantStore(request.app.state.db)
+    store = ConnectionGrantStore(request.app.state.db, tenant_id=principal.tenant_key)
     try:
         authorize_url, state = await spec.resolver.begin_authorize(
             scope_key=scope_key, connection_id=connection_id, store=store
@@ -253,8 +253,10 @@ async def connection_callback(
     origin: str | None = None
     scope_key: str | None = None
     try:
-        store = ConnectionGrantStore(request.app.state.db)
-        consumed = await store.consume_oauth_state(state)
+        # Tenant-less on purpose for the state read: this route has no principal, and the state row
+        # is what says which tenant the round trip belongs to. The store that writes the grant is
+        # rebuilt from it below, so the write can name its scope (ADR 0033).
+        consumed = await ConnectionGrantStore(request.app.state.db).consume_oauth_state(state)
         if consumed is None:
             # Single-use and short-lived: already consumed, or the consent screen took longer than
             # the state's TTL. Both are retryable, and saying so is the whole point of the message.
@@ -266,8 +268,9 @@ async def connection_callback(
                     "This connection link has expired or was already used. Close this window and click Connect again."
                 ),
             )
-        scope_key, connection_id, return_to = consumed
-        origin = _safe_post_origin(return_to)
+        scope_key, connection_id = consumed.scope_key, consumed.connection_id
+        origin = _safe_post_origin(consumed.return_to)
+        store = ConnectionGrantStore(request.app.state.db, tenant_id=consumed.tenant_id)
 
         if not scope_key:
             # Defence in depth on the one route that *writes* a grant. `_scope_key` refuses an
@@ -327,7 +330,8 @@ async def disconnect_connection(
     if not isinstance(spec.resolver, Connectable):
         raise HTTPException(status_code=404, detail=f"Connection {connection_id!r} has nothing to disconnect")
     scope_key = _scope_key(spec, principal)
-    deleted = await ConnectionGrantStore(request.app.state.db).delete_grant(scope_key, connection_id)
+    store = ConnectionGrantStore(request.app.state.db, tenant_id=principal.tenant_key)
+    deleted = await store.delete_grant(scope_key, connection_id)
     return {"success": deleted}
 
 

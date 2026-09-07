@@ -134,7 +134,7 @@ async def connection_credential(
             # degrade forever, exactly as if the user had never connected.
             logger.warning("No connection %r is declared — call add(%r, ...) first", connection_id, connection_id)
             return None
-        store = ConnectionGrantStore(catalog.database())
+        store = ConnectionGrantStore(catalog.database(), tenant_id=user_context.tenant_id)
         return await _credential_for(spec, connection_id=connection_id, user_context=user_context, store=store)
     except Exception:
         logger.exception("Resolving the credential for connection %s failed", connection_id)
@@ -178,8 +178,10 @@ async def resolve_connected_tools(
     resolved: list[ConnectedTool] = []
     # The grant store rides the catalog's own Database handle (captured from ``app.state.db`` by
     # the extension lifespan) — no per-turn connection to open; the store's coroutines run their
-    # transactions on a worker thread themselves.
-    store = ConnectionGrantStore(catalog.database())
+    # transactions on a worker thread themselves. It carries this turn's tenant, so a refresh
+    # written mid-turn names its scope (ADR 0033) — but never the conversation: a grant outlives
+    # every conversation, and naming one would put it inside that conversation's erase.
+    store = ConnectionGrantStore(catalog.database(), tenant_id=user_context.tenant_id)
     for connection_id, cls in classes.items():
         spec = declared.get(connection_id)
         if spec is None:

@@ -17,7 +17,7 @@ from typing import Any
 
 from rb2.core.registration import SETTINGS_EXTRA_KEY
 from rb2.history.tables import now_utc
-from rb2.ext.record import now_utc
+from rb2.ext.turn import SETTINGS_EXTRA_KEY
 
 #: The extension id — durable, spelled once (ADR 0020): core names it (the ``ctx.extras`` key
 #: ``settings_for`` reads), and the entry point, ``Extension.id`` and the storage module handle
@@ -59,4 +59,10 @@ class SettingsStore:
         return await self.db.aread(lambda view: load_values(view, tenant_id, user_id))
 
     async def asave(self, tenant_id: str, user_id: str, values: dict[str, Any]) -> None:
-        await self.db.awrite(lambda txn: save_values(txn, tenant_id, user_id, values))
+        """Save this user's answers. The write names its tenant (ADR 0033) — a settings row is
+        the user's, per tenant, and never a conversation's, so no ``conversation_id`` is named."""
+        await self.db.awrite(
+            lambda txn: save_values(txn, tenant_id, user_id, values),
+            SETTINGS.module_id,
+            replicate=Context(tenant_id),
+        )

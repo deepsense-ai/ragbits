@@ -38,7 +38,7 @@ from rb2.connections import (
 )
 from rb2.core.principal import Principal
 from rb2.serve.app import _popup_result_response
-from rb2.connections.store import GRANTS, OAUTH_STATES
+from rb2.connections.store import GRANTS, OAUTH_STATES, PendingAuthorization
 from rb2.connections.tools import _credential_for, describe_tools, resolve_connected_tools
 
 
@@ -171,12 +171,19 @@ async def test_list_grants(db_conn, conn_user):
 
 
 async def test_oauth_state_consumed_exactly_once(db_conn, conn_user):
-    store = ConnectionGrantStore(db_conn)
+    store = ConnectionGrantStore(db_conn, tenant_id="acme")
     state = f"state-{uuid.uuid4().hex}"
     await store.save_oauth_state(
         state, scope_key=conn_user, connection_id="google-calendar", return_to="http://localhost:5173/"
     )
-    assert await store.consume_oauth_state(state) == (conn_user, "google-calendar", "http://localhost:5173/")
+    # The state row carries the minting caller's tenant: the callback route has no principal, and
+    # the grant it writes has to name its scope (#282).
+    assert await store.consume_oauth_state(state) == PendingAuthorization(
+        scope_key=conn_user,
+        connection_id="google-calendar",
+        tenant_id="acme",
+        return_to="http://localhost:5173/",
+    )
     assert await store.consume_oauth_state(state) is None  # already consumed
     assert await store.consume_oauth_state("never-existed") is None
 
@@ -844,10 +851,15 @@ def test_authorize_callback_grants_and_lists_connected(conn_client, db_conn, con
         assert "window.close()" in callback.text
         assert "ragbits:connection-result" in callback.text
 
-    grant = asyncio.run(ConnectionGrantStore(db_conn).get_grant(_scope_of(conn_user, conn_user), "google-calendar"))
+    scope_key = _scope_of(conn_user, conn_user)
+    grant = asyncio.run(ConnectionGrantStore(db_conn).get_grant(scope_key, "google-calendar"))
     assert grant is not None
     assert grant.credential_data["access_token"] == "granted-access-token"
     assert grant.credential_data["refresh_token"] == "granted-refresh-token"
+    # The callback route has no principal: the tenant reached the grant across the single-use state
+    # row, so the write named its scope and a tenant erase can find the row (#282).
+    with db_conn.read() as view:
+        assert view.get(GRANTS, (scope_key, "google-calendar"))["tenant_id"] == conn_user
 
     listed = conn_client.get("/api/connections", headers=_bearer(conn_user)).json()["connections"]
     assert listed[0]["connected"] is True
@@ -1747,6 +1759,33 @@ async def test_connection_credential_refreshes_an_expired_grant(db_conn, conn_us
     token = await connection_credential(_catalog_without_tools(db_conn), "google-calendar", _user_context(conn_user))
 
     assert token == "fresh-token"
+
+
+async def test_a_mid_turn_refresh_records_the_turns_tenant_on_the_grant(db_conn, conn_user, google_creds, monkeypatch):
+    """The turn path writes grants too, and it is the only write path with no principal behind it —
+    the tenant comes off ``UserContext`` instead (#282). Seeded here through a tenant-less store, so
+    what is pinned is also the repair: a row predating the field acquires its tenant on the next
+    write from a caller that knows one, which is what keeps a tenant erase able to reach it."""
+    scope_key = _scope_of(conn_user)
+    await ConnectionGrantStore(db_conn).upsert_grant(
+        scope_key=scope_key,
+        connection_id="google-calendar",
+        credential_data=_credential_data(access_token="stale", refresh_token="refresh-me"),
+        expires_at=_future(hours=-1),
+    )
+    with db_conn.read() as view:
+        assert view.get(GRANTS, (scope_key, "google-calendar"))["tenant_id"] is None
+
+    async def _refreshed(self, form: dict) -> NormalizedToken:
+        return NormalizedToken(
+            access_token="fresh-token", refresh_token=None, token_type="Bearer", expires_in=3600, scopes=["s"]
+        )
+
+    monkeypatch.setattr(OAuth2Resolver, "_request_token", _refreshed)
+    await connection_credential(_catalog_without_tools(db_conn), "google-calendar", _user_context(conn_user))
+
+    with db_conn.read() as view:
+        assert view.get(GRANTS, (scope_key, "google-calendar"))["tenant_id"] == "t"
 
 
 # --- scope drift after consent --------------------------------------------------------------------
