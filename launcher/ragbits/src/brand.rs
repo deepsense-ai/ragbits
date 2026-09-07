@@ -46,6 +46,15 @@ pub const ENV_PROVIDER_CREDENTIAL: &str = "RAGBITS_PROVIDER_CREDENTIAL";
 pub const ENV_AGGREGATE_URL: &str = "RAGBITS_AGGREGATE_URL";
 /// The project-scoped bearer token the launcher minted for that API (`crate::aggregate`).
 pub const ENV_AGGREGATE_TOKEN: &str = "RAGBITS_AGGREGATE_TOKEN";
+/// Where an instance reads its own project's configuration from: this launcher's origin, as a URL
+/// reachable from the instance (`crate::project_config`). Handed with `ENV_PROJECT_TOKEN` and, like
+/// the aggregate pair, useless without it — and unlike `RAGBITS_LAUNCHER`, which says only that a
+/// launcher supervises this process, neither of these authorizes the instance to do anything.
+pub const ENV_LAUNCHER_URL: &str = "RAGBITS_LAUNCHER_URL";
+/// The project-scoped bearer token for that origin (`crate::identity`, project scope): read-only,
+/// and separate from the aggregate's so that whether a deployment replicates has no bearing on
+/// whether an operator can configure a project.
+pub const ENV_PROJECT_TOKEN: &str = "RAGBITS_PROJECT_TOKEN";
 /// Postgres DSN for the aggregate when `[aggregate] engine = "postgres"`. Read by the *launcher*,
 /// never handed to an instance: environment beats `config.toml` so the credential stays off the
 /// data volume, the way `RAGBITS_PROVIDER_CREDENTIAL` does.

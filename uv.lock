@@ -3368,6 +3368,7 @@ dev = [
     { name = "httpx" },
     { name = "import-linter" },
     { name = "pre-commit" },
+    { name = "pydantic-ai-slim" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
     { name = "pytest-cov" },
@@ -3403,6 +3404,7 @@ dev = [
     { name = "httpx", specifier = ">=0.27" },
     { name = "import-linter", specifier = ">=2" },
     { name = "pre-commit", specifier = "~=3.8.0" },
+    { name = "pydantic-ai-slim", specifier = ">=2.1.0,<3" },
     { name = "pytest", specifier = "~=8.3.3" },
     { name = "pytest-asyncio", specifier = "~=0.24.0" },
     { name = "pytest-cov", specifier = "~=5.0.0" },
@@ -3896,6 +3898,23 @@ requires-dist = [
 name = "rb2-annotations"
 version = "0.1.0"
 source = { editable = "analytics/rb2-annotations" }
+
+[package.optional-dependencies]
+llm = [
+    { name = "pydantic-ai-slim" },
+]
+serve = [
+    { name = "pydantic" },
+    { name = "rb2" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "pydantic", marker = "extra == 'serve'", specifier = ">=2" },
+    { name = "pydantic-ai-slim", marker = "extra == 'llm'", specifier = ">=2.1.0,<3" },
+    { name = "rb2", marker = "extra == 'serve'", editable = "core/rb2" },
+]
+provides-extras = ["serve", "llm"]
 
 [[package]]
 name = "rb2-auth"

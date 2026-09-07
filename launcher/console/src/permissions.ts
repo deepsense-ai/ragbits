@@ -28,6 +28,8 @@ export const CONVERSATIONS_READ = 'conversations.read'
 export const CONSOLE_USERS_READ = 'console.users.read'
 export const CONSOLE_USERS_MANAGE = 'console.users.manage'
 export const CONSOLE_ROLES_MANAGE = 'console.roles.manage'
+export const ANNOTATIONS_READ = 'annotations.read'
+export const ANNOTATIONS_MANAGE = 'annotations.manage'
 
 /** One permission and how far it reaches. `projects` absent means every project, and launcher-wide. */
 export interface Grant {

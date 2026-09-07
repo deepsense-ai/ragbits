@@ -66,6 +66,8 @@ pub struct LocalProvider {
     identity: Arc<crate::identity::LauncherIdentity>,
     /// Set when the aggregate is on: every instance learns where it is and gets a project token.
     aggregate: Option<crate::aggregate::AggregateHandoff>,
+    /// Always set: every instance learns where to read its own project's configuration.
+    project_config: crate::project_config::ProjectHandoff,
     public_url: Option<String>,
 }
 
@@ -173,6 +175,7 @@ impl LocalProvider {
         server_port: u16,
         identity: Arc<crate::identity::LauncherIdentity>,
         aggregate: Option<crate::aggregate::AggregateHandoff>,
+        project_config: crate::project_config::ProjectHandoff,
         public_url: Option<String>,
     ) -> Arc<Self> {
         Arc::new(Self {
@@ -181,6 +184,7 @@ impl LocalProvider {
             server_port,
             identity,
             aggregate,
+            project_config,
             public_url,
         })
     }
@@ -319,6 +323,9 @@ impl LocalProvider {
             for (key, value) in aggregate.env_for(name) {
                 cmd.env(key, value);
             }
+        }
+        for (key, value) in self.project_config.env_for(name) {
+            cmd.env(key, value);
         }
         // One process group per instance, so stop() can signal the whole `uv run ...` tree.
         cmd.process_group(0);

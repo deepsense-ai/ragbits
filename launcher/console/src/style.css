@@ -17,8 +17,8 @@
    Every button, input, select and picker on these screens was styled where it happened to be used:
    five paddings and three radii between them, so no two controls on a row shared a height. One
    base, three modifiers, and the one-offs below only ever change colour — never size. */
-.accessScreen :is(button:not(.accessSwitch), input:not([type=checkbox]):not([type=radio]), select, .pickerTrigger){min-height:var(--ctl-h);border-radius:var(--ctl-radius);font-size:13px;font-family:inherit}
-.accessScreen :is(input:not([type=checkbox]):not([type=radio]), select, .pickerTrigger){padding:var(--ctl-pad);border:1px solid var(--line);background:#fff;color:inherit}
+.accessScreen :is(button:not(.accessSwitch), input:not([type=checkbox]):not([type=radio]), textarea, select, .pickerTrigger){min-height:var(--ctl-h);border-radius:var(--ctl-radius);font-size:13px;font-family:inherit}
+.accessScreen :is(input:not([type=checkbox]):not([type=radio]), textarea, select, .pickerTrigger){padding:var(--ctl-pad);border:1px solid var(--line);background:#fff;color:inherit}
 .accessScreen button{padding:var(--ctl-pad);border:1px solid var(--line);background:#f8faf7;color:#405a45;cursor:pointer;transition:.15s}
 .accessScreen button:hover:not(:disabled){border-color:#9fc47a;color:#3f5b2d;background:#fff}
 .accessScreen button:disabled{opacity:.5;cursor:not-allowed}
@@ -260,3 +260,7 @@
 .projectRoleSummary:hover .roleNone{color:#6d7b72;text-decoration:underline}
 .accessPanel.compact .accessTable td.accessRoles{grid-area:1/4/2/5;display:flex;align-items:center;justify-content:flex-end;gap:10px}
 .accessPanel.compact .projectRoleSummary{max-width:120px}
+/* The console's only multi-line controls (a dimension's labels and its classifier prompt). They
+   join the form-control rules above; what is theirs alone is vertical padding, a resize handle the
+   operator can pull down for a long prompt, and no horizontal one that would break the layout. */
+.accessScreen textarea{padding:8px 12px;line-height:1.5;resize:vertical;width:100%}

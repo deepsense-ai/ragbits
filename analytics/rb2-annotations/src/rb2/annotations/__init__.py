@@ -48,7 +48,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Literal, Protocol, cast
 
@@ -238,7 +238,7 @@ def merge_annotations(existing: dict, applied: dict[str, AppliedAnnotation], tur
 
 
 async def classify_annotations(
-    annotators: dict[str, Annotator],
+    annotators: Mapping[str, Annotator],
     text: TurnText,
     phase: Literal["before", "after"],
     *,
@@ -254,6 +254,10 @@ async def classify_annotations(
     apply. A ``CancelledError`` from an awaited classifier propagates — cancellation is not swallowed
     (``except Exception`` never catches it). The ``phase`` filter runs before the ``mode`` check, so a
     deferred annotator warns exactly once (in its own phase's pass), not in every pass.
+
+    ``annotators`` is a read-only ``Mapping``, not a ``dict``, because a host whose dimension set can
+    change at runtime hands one turn an immutable snapshot of it — one turn is classified under one
+    taxonomy, and this function is given no way to mutate what the next turn will see.
     """
     applied: dict[str, AppliedAnnotation] = {}
     for name, annotator in annotators.items():
@@ -309,7 +313,7 @@ async def classify_annotations(
 
 
 async def annotate_turn(
-    annotators: dict[str, Annotator],
+    annotators: Mapping[str, Annotator],
     text: TurnText,
     *,
     conversation_id: str,

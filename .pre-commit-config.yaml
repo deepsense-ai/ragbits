@@ -15,7 +15,12 @@ repos:
       - id: check-case-conflict
       - id: check-merge-conflict
       - id: check-ast
+      # Same artifact, same reason as the two hooks below: the console bundle is a megabyte of
+      # minified output that the launcher compiles in, and every rebuild trips a 500 KB ceiling
+      # meant for stray binaries. Excluded here rather than bypassed with `--no-verify` on each
+      # console change, which would also skip every other hook.
       - id: check-added-large-files
+        exclude: ^launcher/console/dist/
       - id: check-toml
       - id: check-json
       - id: check-yaml

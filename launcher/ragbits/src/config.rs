@@ -228,6 +228,28 @@ impl AggregateConfig {
     }
 }
 
+impl Config {
+    /// Where an instance reaches this launcher — for the aggregate, and for the per-project
+    /// configuration it reads at boot (`crate::project_config`).
+    ///
+    /// `[aggregate] url` first, because a deployment that set it has already answered exactly this
+    /// question; then `[server] public_url`, which a non-loopback bind must set anyway; then
+    /// loopback, which is right for the local provider and the only honest guess elsewhere. The
+    /// fallback chain matters because the second reader has nothing to do with replication: an
+    /// operator running a remote provider with the aggregate off has no reason to have set the
+    /// aggregate's URL, and reading it alone would silently point every instance at its own
+    /// loopback.
+    pub fn instance_facing_url(&self) -> String {
+        self.aggregate
+            .url
+            .clone()
+            .or_else(|| self.server.public_url.clone())
+            .unwrap_or_else(|| format!("http://127.0.0.1:{}", self.server.port))
+            .trim_end_matches('/')
+            .to_string()
+    }
+}
+
 /// One named remote launcher. The CLI reaches it through its authenticating edge with a bearer
 /// token, which is why the URL has to be `https://` unless the entry says `insecure = true`
 /// (a port-forward to a cluster, a LAN lab) — the token would otherwise travel in the clear.

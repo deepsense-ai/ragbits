@@ -16,9 +16,16 @@ so it survives a retention purge and never quotes the user.
 _Avoid_: tag, metadata (the column it lives in today), classification (the act)
 
 **Dimension**:
-One closed label set an app declares — topic, language, sensitivity — with its classifier,
-renderer, phase and taxonomy version.
+One closed label set — topic, language, sensitivity — with its classifier, renderer, phase and
+taxonomy version. Either **declared**, in an app's own code, or **configured**, by an operator in
+the console; a declared dimension wins a name clash with a configured one.
 _Avoid_: `Annotator` (the code name), category, taxonomy (bare)
+
+**Configured dimension**:
+A dimension an operator declared in the console rather than an app in code: a closed label set and
+a prompt an LLM classifies with, held by the launcher per agent and pulled by every instance
+([ADR 0075](../docs/adr/0075-annotation-dimensions-are-configured-in-the-launcher-and-pulled-by-instances.md)).
+_Avoid_: annotator config, taxonomy editor, dynamic dimension
 
 **Label**:
 One value from a dimension's set; a dimension may carry several at once.

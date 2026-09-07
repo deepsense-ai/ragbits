@@ -41,6 +41,8 @@ pub const LOGS_READ: &str = "logs.read";
 pub const CONVERSATIONS_READ: &str = "conversations.read";
 pub const ANALYTICS_READ: &str = "analytics.read";
 pub const ANALYTICS_LAYOUTS_WRITE: &str = "analytics.layouts.write";
+pub const ANNOTATIONS_READ: &str = "annotations.read";
+pub const ANNOTATIONS_MANAGE: &str = "annotations.manage";
 pub const PROJECT_USERS_READ: &str = "project_users.read";
 pub const PROJECT_USERS_MANAGE: &str = "project_users.manage";
 pub const CONSOLE_USERS_READ: &str = "console.users.read";
@@ -116,6 +118,25 @@ pub const CATALOGUE: &[PermissionInfo] = &[
         group: "Analytics",
         label: "Save dashboard layouts",
         help: "Save and delete the shared and personal dashboard layouts for a project.",
+        scopable: true,
+    },
+    // Grouped with Analytics rather than given a group of their own: a dimension exists to be
+    // counted, and the labels it writes are read on the Analytics page. `each_group_is_contiguous`
+    // is why these sit here rather than at the end of the catalogue.
+    PermissionInfo {
+        id: ANNOTATIONS_READ,
+        group: "Analytics",
+        label: "Read annotation dimensions",
+        help: "See a project's configured annotation dimensions — their labels, and the prompts \
+               their classifiers run.",
+        scopable: true,
+    },
+    PermissionInfo {
+        id: ANNOTATIONS_MANAGE,
+        group: "Analytics",
+        label: "Manage annotation dimensions",
+        help: "Create, edit, disable and delete a project's annotation dimensions. A dimension's \
+               prompt is sent to a model on every turn of every conversation.",
         scopable: true,
     },
     PermissionInfo {

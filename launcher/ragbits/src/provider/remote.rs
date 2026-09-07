@@ -80,6 +80,7 @@ pub struct RemoteProvider {
     identity: Arc<crate::identity::LauncherIdentity>,
     /// Set when the aggregate is on: every revision's env names it and carries a project token.
     aggregate: Option<crate::aggregate::AggregateHandoff>,
+    project_config: crate::project_config::ProjectHandoff,
     server_port: u16,
     public_url: Option<String>,
     info: ProviderInfo,
@@ -105,6 +106,7 @@ impl RemoteProvider {
         server_port: u16,
         identity: Arc<crate::identity::LauncherIdentity>,
         aggregate: Option<crate::aggregate::AggregateHandoff>,
+        project_config: crate::project_config::ProjectHandoff,
         public_url: Option<String>,
     ) -> Result<Arc<Self>> {
         config.validate()?;
@@ -133,6 +135,7 @@ impl RemoteProvider {
             agents,
             identity,
             aggregate,
+            project_config,
             server_port,
             public_url,
             info: ProviderInfo { provider: String::new(), contract_version: 0, registry: None },
@@ -222,6 +225,9 @@ impl RemoteProvider {
             for (key, value) in aggregate.env_for(name) {
                 env.insert(key.to_string(), value);
             }
+        }
+        for (key, value) in self.project_config.env_for(name) {
+            env.insert(key.to_string(), value);
         }
         let revisions = if record.revisions.is_empty() {
             vec![RevisionSpec {

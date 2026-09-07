@@ -25,6 +25,7 @@ from rb2.core.adapter import AppCut, MemoryStamp
 from rb2.web import extension as web_extension
 from rb2.history.tables import CONVERSATIONS, TURNS
 from rb2.serve.app import build_fastapi_app
+from rb2.web import WebChannel
 
 #: Stamp for this file's stub adapters — the app records it, nothing asserts on it.
 _STUB_STAMP = MemoryStamp(sdk="stub", version="1")
@@ -363,3 +364,108 @@ async def test_before_labels_ride_the_turn_capability():
         assert before_labels() == {"topic": ["b", "a"], "sensitive": ["sensitive"]}
     finally:
         reset_turn_capabilities(token)
+
+
+# --- installed-is-on, and the dimension set as a per-turn snapshot -------------------------------
+
+
+def test_extension_owns_its_id_and_core_names_the_same_slot():
+    """The extension names itself and core names the slot it reads (ADR 0020). Two literals, pinned
+    equal here — this test is what the old ``EXTENSION_ID = ANNOTATIONS_EXTRA_KEY`` binding bought,
+    without core owning an extension's identity."""
+    from rb2.annotations.serve import EXTENSION_ID
+    from rb2.core.epilogue import ANNOTATIONS_EXTRA_KEY
+
+    assert EXTENSION_ID == ANNOTATIONS_EXTRA_KEY
+
+
+def test_discovered_with_nothing_declared_is_a_true_no_op(db_conn, tenant, monkeypatch):
+    """Installed means on, but a dimension-less extension costs a turn nothing: no classifier, no
+    metadata, the persist path unchanged. Passed explicitly here — ``_client`` leaves the extension
+    out entirely when ``annotators`` is falsy, which would prove the *absent* case, not this one."""
+    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
+    monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
+    ext = discovered_extension()
+    app = build_fastapi_app(
+        adapters={"stub": StubAdapter()},
+        db=db_conn,
+        extensions={"web": web_extension(), "annotations": ext},
+    )
+    with TestClient(app) as client:
+        client.post("/agui", json=_run_payload("c-inert", "hi"))
+    with db_conn.read() as view:
+        assert view.get(CONVERSATIONS, (tenant, "c-inert"))["metadata"] is None
+    assert ext.config() == {"declared": []}
+
+
+def test_config_publishes_declared_dimensions_without_prompts():
+    """``/api/config`` is public and frozen at build, so it carries what a console shows as
+    "declared in code" — names, phases, labels — and nothing about how they classify."""
+    ext = annotations_extension(
+        topic=Annotator(labels=("a", "b"), classify=lambda t: "a"),
+        sensitive=Annotator(labels=("yes", "no"), classify=lambda t: "no", phase="before", render=single_label),
+    )
+    assert ext.config() == {
+        "declared": [
+            {"name": "sensitive", "phase": "before", "labels": ["yes", "no"]},
+            {"name": "topic", "phase": "after", "labels": ["a", "b"]},
+        ]
+    }
+
+
+def test_a_turn_keeps_the_dimension_set_it_started_with(db_conn, tenant, monkeypatch):
+    """One turn, one taxonomy: a configured set replaced between ``before_turn`` and the after phase
+    must not change what this turn stores, or a turn would be classified half under each."""
+    late = Annotator(labels=("late",), classify=lambda t: "late")
+    ext = discovered_extension()
+    provider = ext.hooks.provider
+    provider.apply({"early": Annotator(labels=("early",), classify=lambda t: "early")})
+
+    class SwapMidTurn(StubAdapter):
+        def stream(self, ctx):
+            provider.apply({"late": late})  # lands after before_turn snapshotted, before after_commit
+            return self._gen(ctx)
+
+    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
+    monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
+    app = build_fastapi_app(
+        adapters={"stub": SwapMidTurn()}, db=db_conn, extensions={"web": web_extension(), "annotations": ext}
+    )
+    with TestClient(app) as client:
+        client.post("/agui", json=_run_payload("c-swap", "hi"))
+        deadline = time.monotonic() + 5
+        while app.state.background_tasks and time.monotonic() < deadline:
+            time.sleep(0.01)
+
+    stored = _annotations(db_conn, tenant, "c-swap")
+    assert set(stored) == {"early"}, "the swapped-in dimension must wait for the next turn"
+
+
+def test_code_declared_dimensions_win_a_name_clash(caplog):
+    """A configured dimension may not take a name the app declared in code: agent code reads that
+    name's labels through ``before_labels()``, so shadowing it would change behaviour the code
+    cannot see. Logged once, not once per turn."""
+    from rb2.annotations.serve import DimensionProvider
+
+    declared = Annotator(labels=("code",), classify=lambda t: "code")
+    configured = Annotator(labels=("console",), classify=lambda t: "console")
+    provider = DimensionProvider({"topic": declared})
+
+    with caplog.at_level("WARNING", logger="annotations"):
+        provider.apply({"topic": configured, "mood": configured})
+        provider.apply({"topic": configured})
+
+    snapshot = provider.snapshot()
+    assert snapshot["topic"] is declared
+    assert set(snapshot) == {"topic"}, "apply replaces the configured set wholesale"
+    assert sum("declared in this app's code" in record.message for record in caplog.records) == 1
+
+
+def test_the_snapshot_cannot_be_mutated_through():
+    """The snapshot is read-only so a hook cannot edit what another turn classifies with."""
+    from rb2.annotations.serve import DimensionProvider
+
+    provider = DimensionProvider({"topic": Annotator(labels=("a",), classify=lambda t: "a")})
+    extra = Annotator(labels=("b",), classify=lambda t: "b")
+    with pytest.raises(TypeError):
+        provider.snapshot()["mood"] = extra  # ty: ignore[unsupported-operation]

@@ -91,6 +91,13 @@ The short-lived, scoped, Ed25519-signed token every call the launcher makes into
 carries; it answers "did this come from the launcher", never "who is asking".
 _Avoid_: launcher token, bearer (bare), API key
 
+**Project token**:
+The long-lived, project-scoped, Ed25519-signed token an instance presents *to* the launcher to read
+its own project's configuration; it answers "which project is asking", never "who". Beside the
+aggregate token in shape and direction, and separate from it so that whether a deployment
+replicates has no bearing on whether an operator can configure it.
+_Avoid_: signed token (that one goes the other way), project credential, config token
+
 ### Execution providers
 
 **Execution provider**:

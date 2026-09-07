@@ -112,6 +112,7 @@ def test_ragbits_adapter_boot_does_not_import_ragbits():
 #: them has any business importing the auth package (ADR 0039).
 EXTENSION_DISTRIBUTIONS = (
     "rb2.analytics",
+    "rb2.annotations",
     "rb2.bugreports",
     "rb2.connections",
     "rb2.feedback",

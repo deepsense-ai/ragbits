@@ -3,6 +3,7 @@
 
 mod admin;
 mod admin_accounts;
+mod admin_annotations;
 mod admin_auth;
 mod admin_permissions;
 mod admin_roles;
@@ -21,6 +22,7 @@ mod conversation;
 mod daemon;
 mod home;
 mod identity;
+mod project_config;
 mod provider;
 mod proxy;
 mod registry;

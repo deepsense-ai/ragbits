@@ -74,6 +74,10 @@ dev = [
     "ragbits-chat>=1.6",  # tests/test_serve_ragbits_chat_adapter.py — the application-level v1 path
     "ddgs>=9",  # examples/{pydantic,openai}_travel/agent.py (web_search tool)
     "import-linter>=2",
+    # tests/test_annotations_llm.py — the injected TestModel/FunctionModel. Present in the venv
+    # today only because rb2-adapters-pydantic happens to depend on it; declared here so the
+    # suite does not rest on another package's dependency.
+    "pydantic-ai-slim>=2.1.0,<3",
 ]
 
 # ---- Ruff ----

@@ -44,9 +44,10 @@ DEFAULT_EPILOGUE_BUDGET_S = 15.0
 
 #: Where the ``rb2-annotations`` extension leaves this turn's results for the epilogue — its
 #: own ``ctx.extras[<extension id>]`` scratch, ``{"applied": {dimension: [label, ...]},
-#: "previous": ... | None}``. Named here rather than there, like ``registration.SETTINGS_EXTRA_KEY``,
-#: so the extension's id and the key the runtime reads cannot drift apart (a bare literal would be
-#: silently ``{}`` forever after a rename).
+#: "previous": ... | None}``. Core names the **slot it reads**, never the extension (ADR 0020), so
+#: this is a literal here and ``rb2.annotations.serve.EXTENSION_ID`` is a literal there; the
+#: extension's own test pins them equal, which is what keeps a rename from leaving the runtime
+#: reading ``{}`` forever.
 ANNOTATIONS_EXTRA_KEY = "annotations"
 
 

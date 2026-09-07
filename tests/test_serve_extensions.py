@@ -238,5 +238,8 @@ def test_use_rejects_non_extension():
 def test_discover_extensions_returns_installed_set():
     found = discover_extensions()
     assert "otel" in found, "the installed rb2-otel distribution must be discovered"
+    # Installed-is-on holds for annotations too (ADR 0010): it is discovered like any other and
+    # stays inert until a dimension is registered, in code or from the launcher's record.
+    assert "annotations" in found, "the installed rb2-annotations distribution must be discovered"
     for ext_id, ext in found.items():
         assert isinstance(ext, Extension) and ext.id == ext_id

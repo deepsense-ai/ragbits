@@ -1,0 +1,184 @@
+import { describe, expect, it } from 'vitest'
+
+import {
+    type Dimension,
+    type DimensionDraft,
+    bumpsVersion,
+    dimensionFromDraft,
+    documentBody,
+    draftFromDimension,
+    emptyDimensionDraft,
+    labelsFromText,
+    nextVersion,
+    toggled,
+    validateDimensionDraft,
+    withDimension,
+    withoutDimension,
+} from './annotationsState'
+
+const dimension = (overrides: Partial<Dimension> = {}): Dimension => ({
+    name: 'mood',
+    display_name: '',
+    labels: ['happy', 'upset'],
+    prompt: 'pick the mood',
+    model: null,
+    phase: 'after',
+    multi_label: false,
+    input: 'message',
+    version: '1',
+    enabled: true,
+    ...overrides,
+})
+
+const draft = (overrides: Partial<DimensionDraft> = {}): DimensionDraft => ({
+    ...emptyDimensionDraft(),
+    name: 'mood',
+    labels: 'happy\nupset',
+    prompt: 'pick the mood',
+    ...overrides,
+})
+
+describe('the label list', () => {
+    it('takes one label per line or a comma-separated row, whichever an operator typed', () => {
+        expect(labelsFromText('happy\nupset')).toEqual(['happy', 'upset'])
+        expect(labelsFromText('happy, upset')).toEqual(['happy', 'upset'])
+    })
+
+    // The launcher canonicalises the same way, so what the form shows is what will be stored —
+    // rather than something the server quietly rewrites after the save.
+    it('lower-cases, trims and drops repeats, as the launcher does', () => {
+        expect(labelsFromText(' Happy , happy\nUPSET ')).toEqual(['happy', 'upset'])
+    })
+
+    it('ignores blank lines rather than counting them as labels', () => {
+        expect(labelsFromText('happy\n\n\nupset\n')).toEqual(['happy', 'upset'])
+    })
+})
+
+describe('the draft', () => {
+    it('round-trips a stored dimension', () => {
+        const stored = dimension({ display_name: 'Mood', model: 'anthropic:claude', multi_label: true })
+        expect(dimensionFromDraft(draftFromDimension(stored))).toEqual({
+            name: stored.name,
+            display_name: 'Mood',
+            labels: stored.labels,
+            prompt: stored.prompt,
+            model: 'anthropic:claude',
+            phase: 'after',
+            multi_label: true,
+            input: 'message',
+            enabled: true,
+        })
+    })
+
+    it('sends an empty model as absent, so a blank field means "the project default"', () => {
+        expect(dimensionFromDraft(draft({ model: '   ' })).model).toBeNull()
+    })
+})
+
+describe('validating a draft', () => {
+    it('accepts a well-formed one', () => {
+        expect(validateDimensionDraft(draft(), [], [])).toEqual({})
+    })
+
+    it.each(['9mood', 'mo-od', 'm'.repeat(65)])('refuses the name %s', (name) => {
+        expect(validateDimensionDraft(draft({ name }), [], []).name).toContain('Start with a letter')
+    })
+
+    // The launcher lower-cases a name before storing it, so accepting `Mood` here and showing it
+    // stored as `mood` is the honest reading — refusing it would invent a rule the server has not.
+    it('accepts a name typed in capitals, which is canonicalised on the way in', () => {
+        expect(validateDimensionDraft(draft({ name: 'Mood' }), [], []).name).toBeUndefined()
+        expect(dimensionFromDraft(draft({ name: 'Mood' })).name).toBe('mood')
+    })
+
+    it('sees a collision through that canonicalisation', () => {
+        expect(validateDimensionDraft(draft({ name: 'MOOD' }), ['mood'], []).name).toContain('already exists')
+    })
+
+    it('names a collision with a configured dimension rather than waiting for the refusal', () => {
+        expect(validateDimensionDraft(draft(), ['mood'], []).name).toContain('already exists')
+    })
+
+    // The launcher cannot refuse this one: it does not know the agent's source. The instance gives
+    // code the name regardless, so a save here would look like it worked and change nothing.
+    it('refuses a name the project declares in code, which no server-side check can catch', () => {
+        expect(validateDimensionDraft(draft(), [], ['mood']).name).toContain("declared in this project's code")
+    })
+
+    it('needs at least two labels — a classifier with no choice to make is a constant', () => {
+        expect(validateDimensionDraft(draft({ labels: 'happy' }), [], []).labels).toContain('At least 2')
+    })
+
+    it('refuses a label the stored form cannot hold', () => {
+        expect(validateDimensionDraft(draft({ labels: 'happy\nnot a label!' }), [], []).labels).toContain('not a label!')
+    })
+
+    it('needs a prompt, and bounds it', () => {
+        expect(validateDimensionDraft(draft({ prompt: '  ' }), [], []).prompt).toContain('how to choose')
+        expect(validateDimensionDraft(draft({ prompt: 'x'.repeat(8001) }), [], []).prompt).toContain('8000')
+    })
+
+    it('bounds the display name and the model', () => {
+        expect(validateDimensionDraft(draft({ displayName: 'd'.repeat(121) }), [], []).displayName).toContain('120')
+        expect(validateDimensionDraft(draft({ model: 'm'.repeat(201) }), [], []).model).toContain('200')
+    })
+})
+
+describe('whether a save starts a new taxonomy version', () => {
+    // The six fields a classification depends on. Mirrors `meaning_changed` in
+    // `admin_annotations.rs`, which is what actually stamps the version — the same six here, or
+    // the form's warning lies to the operator.
+    it.each([
+        ['labels', { labels: 'happy\nupset\nneutral' }],
+        ['prompt', { prompt: 'a different question' }],
+        ['model', { model: 'anthropic:claude' }],
+        ['phase', { phase: 'before' as const }],
+        ['multi_label', { multiLabel: true }],
+        ['input', { input: 'conversation' as const }],
+    ])('%s changes what a label means', (_field, edit) => {
+        expect(bumpsVersion(dimension(), draft(edit))).toBe(true)
+    })
+
+    it.each([
+        ['display name', { displayName: 'Mood' }],
+        ['enabled', { enabled: false }],
+    ])('%s changes nothing about the rows already written', (_field, edit) => {
+        expect(bumpsVersion(dimension(), draft(edit))).toBe(false)
+    })
+
+    it('is false for an unchanged draft, so re-saving does not invent a taxonomy', () => {
+        expect(bumpsVersion(dimension(), draftFromDimension(dimension()))).toBe(false)
+    })
+
+    it('reports the version the save would stamp', () => {
+        expect(nextVersion(undefined, draft())).toBe('1')
+        expect(nextVersion(dimension({ version: '2' }), draft())).toBe('2')
+        expect(nextVersion(dimension({ version: '2' }), draft({ prompt: 'other' }))).toBe('3')
+    })
+})
+
+describe('the document', () => {
+    it('sends the revision it read with the whole set', () => {
+        const body = documentBody(4, [dimensionFromDraft(draft())])
+        expect(body.revision).toBe(4)
+        expect((body.dimensions as unknown[]).length).toBe(1)
+    })
+
+    it('keeps the list in name order when one is added or replaced', () => {
+        const list = [dimension({ name: 'topic' })]
+        expect(withDimension(list, dimension()).map((d) => d.name)).toEqual(['mood', 'topic'])
+        expect(withDimension(list, dimension({ name: 'topic', prompt: 'new' }))[0].prompt).toBe('new')
+    })
+
+    it('deletes by leaving one out', () => {
+        expect(withoutDimension([dimension(), dimension({ name: 'topic' })], 'mood').map((d) => d.name))
+            .toEqual(['topic'])
+    })
+
+    it('flips one dimension’s switch and leaves the rest alone', () => {
+        const [mood, topic] = toggled([dimension(), dimension({ name: 'topic' })], 'mood')
+        expect(mood.enabled).toBe(false)
+        expect(topic.enabled).toBe(true)
+    })
+})

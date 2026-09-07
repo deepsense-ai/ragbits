@@ -592,6 +592,10 @@ mod gate {
                     8000,
                     identity.clone(),
                     None,
+                    crate::project_config::ProjectHandoff::new(
+                        "http://127.0.0.1:8000".into(),
+                        identity.clone(),
+                    ),
                     None,
                 ),
             )),
@@ -951,6 +955,34 @@ mod gate {
                     .unwrap();
                 assert_eq!(response.status(), StatusCode::FORBIDDEN, "{role:?}: {path}");
             }
+        }
+    }
+
+    /// A dimension's prompt is sent to a model on every turn of every conversation, so reading and
+    /// writing the set are separate permissions on one path — and neither is implied by being able
+    /// to sign in.
+    #[tokio::test]
+    async fn annotation_routes_refuse_a_role_without_the_permission() {
+        let state = state();
+        settled_account(&state, "root@corp", "admin");
+        let session = settled_account(&state, "nobody@corp", "empty");
+        for method in ["GET", "PUT"] {
+            let mut request = Request::builder()
+                .method(method)
+                .uri("/ragbits/api/agents/x/annotations")
+                .header("cookie", format!("{}={session}", admin_accounts::SESSION_COOKIE))
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"revision":0,"dimensions":[]}"#))
+                .unwrap();
+            request
+                .extensions_mut()
+                .insert(ConnectInfo(std::net::SocketAddr::from(([203, 0, 113, 9], 4444))));
+            let response = crate::server::admin_routes(&state)
+                .with_state(state.clone())
+                .oneshot(request)
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::FORBIDDEN, "{method} /annotations");
         }
     }
 

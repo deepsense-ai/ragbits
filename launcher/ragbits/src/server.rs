@@ -227,12 +227,17 @@ pub async fn up(mut config: Config) -> Result<()> {
     let handoff = aggregate.as_ref().map(|_| {
         crate::aggregate::AggregateHandoff::new(config.aggregate.url(server_port), identity.clone())
     });
+    // Unconditional, unlike the aggregate's: an instance reads its own project's configuration
+    // whether or not this deployment replicates anything.
+    let project_handoff =
+        crate::project_config::ProjectHandoff::new(config.instance_facing_url(), identity.clone());
     let provider = Arc::new(match &config.provider {
         crate::config::ProviderConfig::Local => Provider::local(LocalProvider::new(
             client.clone(),
             server_port,
             identity.clone(),
             handoff.clone(),
+            project_handoff.clone(),
             config.server.public_url.clone(),
         )),
         // Reached before the listener binds: a provider that is down or speaks another contract
@@ -244,6 +249,7 @@ pub async fn up(mut config: Config) -> Result<()> {
                 server_port,
                 identity.clone(),
                 handoff.clone(),
+                project_handoff.clone(),
                 config.server.public_url.clone(),
             )
             .await?,
@@ -352,6 +358,11 @@ pub async fn up(mut config: Config) -> Result<()> {
         // the operator console's, and mounted ahead of the proxy so `/ragbits/aggregate/*` is
         // never mistaken for a project named `ragbits`.
         .merge(aggregate.map(crate::aggregate::AggregateService::router).unwrap_or_default())
+        // What an instance reads back about its own project (`crate::project_config`): the same
+        // shape of credential as the aggregate's, and mounted for the same reason — ahead of the
+        // proxy, outside the console's gate. Unconditional, unlike the aggregate: configuring a
+        // project has nothing to do with whether this deployment replicates.
+        .merge(crate::project_config::router(state.clone()))
         // Everything else is an agent route: /{agent} and /{agent}/{*rest}.
         .route("/{agent}", any(proxy::proxy_to_agent))
         .route("/{agent}/", any(proxy::proxy_to_agent))
@@ -480,6 +491,12 @@ pub(crate) fn admin_routes(state: &AppState) -> Router<AppState> {
         .route(
             "/ragbits/api/agents/{name}/analytics/pulse",
             get(admin::agent_analytics_pulse).layer(need(perm::ANALYTICS_READ)),
+        )
+        // Read and write differ by permission on one path, so each method carries its own layer.
+        .route(
+            "/ragbits/api/agents/{name}/annotations",
+            get(admin::agent_annotations.layer(need(perm::ANNOTATIONS_READ)))
+                .put(admin::save_agent_annotations.layer(need(perm::ANNOTATIONS_MANAGE))),
         )
         .route(
             "/ragbits/api/agents/{name}/users/{user_id}",

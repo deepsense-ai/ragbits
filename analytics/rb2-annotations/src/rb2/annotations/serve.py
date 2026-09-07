@@ -12,6 +12,18 @@ imported only from a ragbits app — which is exactly the situation where ``ragb
         sensitive=Annotator(labels=("sensitive", "other"), classify=..., phase="before"),
     ))
 
+**Installed means on, and inert until dimensions exist.** The extension is discovered by its
+``rb2.extensions`` entry point like every other one; with no dimensions registered every hook
+returns immediately — no classifier call, no label, an unchanged persist path. ``app.use`` above is
+how an app declares dimensions *in code*; a :class:`DimensionProvider` also carries dimensions
+configured elsewhere and swapped in while the process runs (the launcher-hosted record). A
+dimension declared in code always wins a name clash — code is the contract the agent function was
+written against, and a configured one must not silently replace it.
+
+**One turn, one taxonomy.** ``before_turn`` takes a snapshot of the dimension set and stashes it on
+the turn; the after phase reads that stash, never the live provider. A configuration change that
+lands mid-turn therefore takes effect on the next turn, never between a turn's two writes.
+
 The extension rides the generic :class:`~rb2.core.extension.TurnHooks` phases; core knows
 nothing about annotation anymore:
 
@@ -34,16 +46,18 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from contextlib import asynccontextmanager
+from collections.abc import Mapping
+from contextlib import asynccontextmanager, suppress
 from functools import partial
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
 from rb2.core.capability import Capability, ContextBlock, current_capabilities
-from rb2.core.epilogue import ANNOTATIONS_EXTRA_KEY
 from rb2.core.events import user_messages_from_log, user_messages_from_run_input
 from rb2.core.extension import Extension
 from rb2.core.hooks import TurnHooks
 from rb2.core.store import AguiStore
+from rb2.history.config import annotations_refresh_interval_s, launcher_target, pydantic_ai_model
 
 from . import (
     Annotator,
@@ -54,6 +68,8 @@ from . import (
     merge_annotations,
     normalize_stored_annotations,
 )
+from .llm import AnnotationsDocument, build_all
+from .poller import DimensionPoller
 
 if TYPE_CHECKING:
     from rb2.core.adapter import TurnContext
@@ -61,11 +77,14 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("annotations")
 
-#: The extension id — durable, spelled once (ADR 0020). Core names it
-#: (``rb2.core.epilogue.ANNOTATIONS_EXTRA_KEY``): it is also the ``ctx.extras`` key the after
-#: phase hands its results to the epilogue under (``{"applied": {dimension: [label, ...]},
-#: "previous": ... | None}``), and the runtime reads that key by the same constant.
-EXTENSION_ID = ANNOTATIONS_EXTRA_KEY
+#: The extension id — durable, spelled once, and **owned here** (ADR 0020: an extension names
+#: itself, core names the slots it reads). It is also this extension's ``ctx.extras`` scratch key,
+#: and the key the after phase hands its results to the epilogue under (``{"applied": {dimension:
+#: [label, ...]}, "previous": ... | None}``) — core spells that slot as
+#: ``rb2.core.epilogue.ANNOTATIONS_EXTRA_KEY``. The two must be equal, which
+#: ``test_extension_owns_its_id_and_core_names_the_same_slot`` pins — rather than an import binding
+#: one to the other, which would make core the owner of an extension's identity.
+EXTENSION_ID = "annotations"
 
 
 #: The kind of the context block the before-phase labels ride the model on.
@@ -117,21 +136,114 @@ class _AnnotationsCapability:
         return Capability(context=[block])
 
 
+class DimensionProvider:
+    """The dimension set the hooks classify with, from its two sources.
+
+    ``declared`` is what the app registered in code (``app.use(annotations(...))``) and is fixed for
+    the life of the process. ``configured`` is what an operator declared elsewhere — the
+    launcher-hosted record — and is replaced wholesale by :meth:`apply` while the process runs.
+
+    A name in both belongs to ``declared``: the agent function may read a code-declared dimension's
+    labels through :func:`before_labels`, so letting a configured one take the name would change
+    what that code sees without touching the code. The clash is logged once per name — repeating it
+    every turn would bury the log without telling anyone anything new.
+    """
+
+    def __init__(self, declared: dict[str, Annotator] | None = None) -> None:
+        self.declared: dict[str, Annotator] = dict(declared or {})
+        self._configured: dict[str, Annotator] = {}
+        self._snapshot: Mapping[str, Annotator] = MappingProxyType({})
+        self._shadowed: set[str] = set()
+        self._rebuild()
+
+    def apply(self, configured: dict[str, Annotator]) -> None:
+        """Replace the configured dimensions. Whole-set, not a merge: the record is the truth, so a
+        dimension deleted there must disappear here rather than linger from an earlier fetch."""
+        self._configured = dict(configured)
+        self._rebuild()
+
+    def apply_document(self, document: AnnotationsDocument) -> None:
+        """Replace the configured dimensions from a record's document — the form they arrive in.
+
+        The host's default model is resolved here rather than in :mod:`rb2.annotations.llm`, which
+        stays free of any ``ragbits`` import: a spec that names no model gets whatever this deployment
+        runs (``PYDANTIC_AI_MODEL``), so changing that default does not mean rewriting every
+        dimension.
+        """
+        self.apply(build_all(document, default_model=pydantic_ai_model()))
+
+    def snapshot(self) -> Mapping[str, Annotator]:
+        """The merged set as one immutable mapping — what a turn classifies with, start to finish.
+
+        Read-only so a hook cannot mutate what another turn sees, and cheap: the merge happens on
+        :meth:`apply`, not per turn.
+        """
+        return self._snapshot
+
+    def _rebuild(self) -> None:
+        merged = {**self._configured, **self.declared}
+        for name in sorted(set(self._configured) & set(self.declared) - self._shadowed):
+            self._shadowed.add(name)
+            logger.warning(
+                "dimension %r is declared in this app's code, so the configured one is ignored; "
+                "rename the configured dimension or remove it from the code",
+                name,
+            )
+        self._snapshot = MappingProxyType(merged)
+
+
 class _AnnotationHooks(TurnHooks):
-    def __init__(self, annotators: dict[str, Annotator]) -> None:
-        self._annotators = annotators
+    def __init__(self, provider: DimensionProvider) -> None:
+        self.provider = provider
         self._app: Any = None  # the FastAPI app, captured by the extension lifespan
-        self._hint_logged = False
+        # The dimension set the classify_inline hint was last logged for. Not a bare flag: a
+        # deployment that gets its first dimension after boot deserves the hint too, and one whose
+        # dimensions changed may have gained the first one a producer renders.
+        self._hint_logged_for: frozenset[str] | None = None
+
+    def _dimensions(self, ctx: TurnContext) -> Mapping[str, Annotator]:
+        """This turn's dimension set: the snapshot ``before_turn`` stashed, so the after phase
+        classifies under the taxonomy the turn started with even if the configured set was replaced
+        mid-turn. Falls back to the live snapshot only when the stash is missing — ``before_turn``
+        raised, and core swallowed it — where classifying under the current set beats not at all.
+        """
+        stashed = ctx.extras.get(EXTENSION_ID, {}).get("dimensions")
+        return stashed if stashed is not None else self.provider.snapshot()
 
     @asynccontextmanager
     async def lifespan(self, app: Any):
-        # Nothing to run — the lifespan exists to capture the app, whose state carries the
-        # database, the epilogue configuration, and the background-task registry.
+        # Capturing the app is half the job — its state carries the database, the epilogue
+        # configuration and the background-task registry. The other half is the poller, when this
+        # instance was started by a launcher that hands out the pair.
         self._app = app
-        yield
+        target = launcher_target()
+        if target is None:
+            # Not launcher-supervised, or a launcher older than the route: code-declared dimensions
+            # only, which is exactly the behaviour before any of this existed.
+            yield
+            return
+        url, token = target
+        poller = DimensionPoller(self.provider, url, token, interval_s=annotations_refresh_interval_s())
+        task = asyncio.create_task(poller.run())
+        # Registered for the same bookkeeping every other background task gets. Note this does not
+        # buy the shutdown grace: extension lifespans exit *before* the app drains that set, which
+        # is why the task is cancelled here rather than left to it.
+        app.state.background_tasks.add(task)
+        task.add_done_callback(app.state.background_tasks.discard)
+        try:
+            yield
+        finally:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+            await poller.aclose()
 
     async def before_turn(self, ctx: TurnContext, db: Database) -> None:
-        before = {name: a for name, a in self._annotators.items() if a.phase == "before"}
+        # Snapshot first, and unconditionally: the after phase reads what this turn started with,
+        # so the stash must happen even when there is nothing to classify before the reply.
+        dimensions = self.provider.snapshot()
+        ctx.extras.setdefault(EXTENSION_ID, {})["dimensions"] = dimensions
+        before = {name: a for name, a in dimensions.items() if a.phase == "before"}
         if not before or not ctx.user_text:
             return
         text = TurnText(
@@ -167,7 +279,7 @@ class _AnnotationHooks(TurnHooks):
             store._txn = None  # noqa: SLF001
 
     async def after_commit(self, ctx: TurnContext, turn_index: int, emit: Any) -> None:
-        if not self._annotators:
+        if not self._dimensions(ctx):
             return
         state = self._app.state
         # Inline classification is an explicit opt-in on `set_epilogue` (ADR 0018 amended),
@@ -182,11 +294,11 @@ class _AnnotationHooks(TurnHooks):
                 previous=normalize_stored_annotations(previous_raw) if previous_raw else None,
             )
             return
-        if state.epilogue and not self._hint_logged:
+        if state.epilogue and self._hint_logged_for != (names := frozenset(self._dimensions(ctx))):
             # Producers will see `annotations={}` because classify_inline is off. The framework
-            # can't tell a label-reading producer from one that ignores labels, so nudge once —
-            # harmless to ignore if no producer renders labels.
-            self._hint_logged = True
+            # can't tell a label-reading producer from one that ignores labels, so nudge once per
+            # dimension set — harmless to ignore if no producer renders labels.
+            self._hint_logged_for = names
             logger.warning(
                 "epilogue producers received no labels because annotators are configured "
                 "but classify_inline is off; pass set_epilogue(..., classify_inline=True) "
@@ -219,7 +331,7 @@ class _AnnotationHooks(TurnHooks):
             conversation=conversation,
         )
         applied = await annotate_turn(
-            self._annotators,
+            self._dimensions(ctx),
             text,
             conversation_id=ctx.conversation_id,
             turn_index=turn_index,
@@ -238,17 +350,54 @@ class _AnnotationHooks(TurnHooks):
             logger.exception("annotation task failed (conversation=%s)", ctx.conversation_id)
 
 
+def _build(declared: dict[str, Annotator]) -> Extension:
+    """The extension over one provider. The hooks are held in a local rather than read back off
+    ``Extension.hooks`` (typed ``TurnHooks | None``) so the provider stays reachable concretely."""
+    hooks = _AnnotationHooks(DimensionProvider(declared))
+
+    def _config() -> dict:
+        # Public and unauthenticated (`/api/config`), and snapshotted once at app build — so this
+        # carries only what a console needs to show as "declared in code, edit it there": names,
+        # phases, label sets. Never a prompt or a model. Configured dimensions are deliberately
+        # absent: they arrive after this is frozen, and their reader is the launcher's record.
+        return {
+            "declared": [
+                {"name": name, "phase": annotator.phase, "labels": list(annotator.labels)}
+                for name, annotator in sorted(hooks.provider.declared.items())
+            ]
+        }
+
+    return Extension(
+        id=EXTENSION_ID,
+        hooks=hooks,
+        lifespan=hooks.lifespan,
+        capability=_AnnotationsCapability(),
+        config=_config,
+    )
+
+
+def extension() -> Extension:
+    """The discovered extension, with no dimensions declared in code — installed means on, and inert
+    until something registers a dimension (this is the ``rb2.extensions`` entry point)."""
+    return _build({})
+
+
 def annotations(**annotators: Annotator) -> Extension:
-    """The write-time annotation extension, configured with the app's dimensions::
+    """The write-time annotation extension with the app's dimensions declared in code::
 
         app.use(annotations(topic=Annotator(...), language=Annotator(...)))
 
     Values must be :class:`Annotator` instances — a bare classify callable is a natural mistake
     with this ``**kwargs`` API, so reject it here at registration rather than letting the
     per-turn path trip over ``.phase``/``.mode`` far from the cause. No annotators means a
-    no-op extension (every hook returns immediately)."""
+    no-op extension (every hook returns immediately).
+
+    ``use()`` replaces the discovered instance by id, so this object's provider is the one the
+    hooks run against — anything attaching to the provider must reach it through
+    ``app.state.extensions[EXTENSION_ID].hooks.provider`` inside the lifespan, never through a
+    factory's return value.
+    """
     for name, annotator in annotators.items():
         if not isinstance(annotator, Annotator):
             raise TypeError(f"annotator {name!r} must be an annotations.Annotator, got {type(annotator).__name__}")
-    hooks = _AnnotationHooks(dict(annotators))
-    return Extension(id=EXTENSION_ID, hooks=hooks, lifespan=hooks.lifespan, capability=_AnnotationsCapability())
+    return _build(dict(annotators))

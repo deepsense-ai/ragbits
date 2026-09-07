@@ -37,7 +37,7 @@ const LIFETIME: Duration = Duration::from_secs(60);
 /// token minted for one instance's routes can never double as a credential for the launcher's.
 const LAUNCHER_AUDIENCE: &str = "launcher";
 
-/// How long an aggregate token lives. It is handed to an instance once, in its environment, and
+/// How long a launcher-audience token lives (aggregate and project scope alike). It is handed to an instance once, in its environment, and
 /// a provider may keep that instance running unattended for a long time; the launcher re-mints
 /// on every start (local) or apply (remote), so a long lifetime costs nothing but bounds the
 /// damage of a leaked one. A project restarted less than yearly is a project restarted.
@@ -51,9 +51,13 @@ pub enum Scope {
     Admin,
     /// The project's analytics read model, which spans every tenant in its database.
     Analytics,
-    /// The launcher's own aggregate API, called *by* an instance (`crate::aggregate`). The only
-    /// scope whose audience is the launcher rather than an instance.
+    /// The launcher's own aggregate API, called *by* an instance (`crate::aggregate`). Its
+    /// audience is the launcher rather than an instance.
     Aggregate,
+    /// The launcher's per-project configuration, read *by* an instance — today the annotation
+    /// dimensions an operator configured. Audience the launcher, like `Aggregate`, and read-only:
+    /// an instance asks what it was told to run, it never writes what it was told.
+    Project,
 }
 
 impl Scope {
@@ -62,6 +66,7 @@ impl Scope {
             Self::Admin => "admin",
             Self::Analytics => "analytics",
             Self::Aggregate => "aggregate",
+            Self::Project => "project",
         }
     }
 }
@@ -118,10 +123,25 @@ impl LauncherIdentity {
     /// what the fence between instances of one project protects is correctness under a race,
     /// not one instance from another (`crate::aggregate`).
     pub fn mint_aggregate(&self, project: &str) -> String {
+        self.mint_for_launcher(project, Scope::Aggregate)
+    }
+
+    /// A token an instance of `project` presents to the launcher to read that project's own
+    /// configuration (`crate::project_config`). Same direction and lifetime as
+    /// [`Self::mint_aggregate`] and deliberately a *separate* credential: the aggregate token is
+    /// handed out only where an aggregate is configured, and widening its meaning would make a
+    /// deployment's choice about replication decide whether an operator can configure anything.
+    pub fn mint_project(&self, project: &str) -> String {
+        self.mint_for_launcher(project, Scope::Project)
+    }
+
+    /// The one shape of a token addressed to the launcher: the project it speaks for in `sub`, and
+    /// the scope naming which of the launcher's own surfaces it opens.
+    fn mint_for_launcher(&self, project: &str, scope: Scope) -> String {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
         let payload = serde_json::json!({
             "aud": LAUNCHER_AUDIENCE,
-            "scope": Scope::Aggregate.as_str(),
+            "scope": scope.as_str(),
             "sub": project,
             "exp": (now + AGGREGATE_LIFETIME).as_secs(),
         });
@@ -132,13 +152,24 @@ impl LauncherIdentity {
     /// an unexpired aggregate-scope token whose audience is the launcher. Every field the
     /// payload carries is checked, and anything malformed verifies as nothing.
     pub fn verify_aggregate(&self, token: &str) -> Option<String> {
+        self.verify_for_launcher(token, Scope::Aggregate)
+    }
+
+    /// The project a valid, unexpired project-scope token speaks for. An aggregate token is not
+    /// one of these and vice versa: the scope is checked, so the surface a token opens is the one
+    /// it was minted for.
+    pub fn verify_project(&self, token: &str) -> Option<String> {
+        self.verify_for_launcher(token, Scope::Project)
+    }
+
+    fn verify_for_launcher(&self, token: &str, scope: Scope) -> Option<String> {
         let (signed, signature) = token.rsplit_once('.')?;
         let signature = Signature::from_slice(&B64.decode(signature).ok()?).ok()?;
         self.key.verifying_key().verify(signed.as_bytes(), &signature).ok()?;
         let payload = signed.strip_prefix(&format!("{PREFIX}."))?;
         let payload: serde_json::Value = serde_json::from_slice(&B64.decode(payload).ok()?).ok()?;
         if payload.get("aud")?.as_str()? != LAUNCHER_AUDIENCE
-            || payload.get("scope")?.as_str()? != Scope::Aggregate.as_str()
+            || payload.get("scope")?.as_str()? != scope.as_str()
         {
             return None;
         }

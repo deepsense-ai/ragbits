@@ -304,6 +304,10 @@ mod tests {
                     8000,
                     identity.clone(),
                     None,
+                    crate::project_config::ProjectHandoff::new(
+                        "http://127.0.0.1:8000".into(),
+                        identity.clone(),
+                    ),
                     None,
                 ),
             )),

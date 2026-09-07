@@ -40,6 +40,20 @@ def aggregate_target() -> tuple[str, str] | None:
     return (url.rstrip("/"), token) if url and token else None
 
 
+def launcher_target() -> tuple[str, str] | None:
+    """``(url, token)`` for reading this project's own configuration back from its launcher
+    (``crate::project_config``), or ``None`` when the launcher set neither — a bare ``python
+    server.py``, or a launcher older than the route.
+
+    Separate from :func:`aggregate_target` on purpose: that pair is handed out only where an
+    aggregate is configured, so reusing it would make a deployment's choice about replication decide
+    whether an operator can configure anything.
+    """
+    load_env()
+    url, token = os.getenv("RAGBITS_LAUNCHER_URL", "").strip(), os.getenv("RAGBITS_PROJECT_TOKEN", "").strip()
+    return (url.rstrip("/"), token) if url and token else None
+
+
 def instance_id() -> str:
     """``RAGBITS_INSTANCE_ID`` — the identity the envelope names for the lease; ``"local"`` when no
     launcher set one (a bare ``python server.py`` with an aggregate URL pointed at it by hand)."""
@@ -96,3 +110,10 @@ def eviction_sweep_interval_s() -> float:
     """How often the in-process eviction sweep runs (``RAGBITS_EVICTION_SWEEP_INTERVAL_S``, 300 s)."""
     load_env()
     return max(1.0, _float_env("RAGBITS_EVICTION_SWEEP_INTERVAL_S", 300.0))
+
+
+def annotations_refresh_interval_s() -> float:
+    """How often an instance re-reads its configured annotation dimensions
+    (``RAGBITS_ANNOTATIONS_REFRESH_S``, 30 s). The read is conditional on the document's revision, so
+    a quiet deployment pays one small request per interval per instance."""
+    return max(1.0, _float_env("RAGBITS_ANNOTATIONS_REFRESH_S", 30.0))

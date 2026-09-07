@@ -1725,6 +1725,95 @@ async fn known_project(state: &AppState, name: &str) -> bool {
     state.config.read().await.projects.contains_key(name)
 }
 
+// --- annotation dimensions ------------------------------------------------------------------------
+
+/// One project's configured annotation dimensions (ADR 0010): the closed label sets an LLM picks
+/// from as each turn persists, and the prompts it picks with.
+///
+/// Registered projects only, the rule the layout routes keep — a document nobody can route to is a
+/// document nobody can see the effect of.
+pub async fn agent_annotations(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+) -> Response {
+    if !known_project(&state, &name).await {
+        return (StatusCode::NOT_FOUND, "no such project\n").into_response();
+    }
+    let registry = state.registry.clone();
+    // Off the runtime like every other registry access: redb parks the thread it runs on, and this
+    // executor is also proxying every agent request the box serves.
+    match write_off_runtime(move || crate::admin_annotations::get(&registry, &name)).await {
+        Ok(document) => Json(document).into_response(),
+        Err(err) => {
+            tracing::warn!("reading annotation dimensions failed: {err:#}");
+            (StatusCode::SERVICE_UNAVAILABLE, "could not read the annotation dimensions\n")
+                .into_response()
+        }
+    }
+}
+
+#[derive(serde::Deserialize)]
+pub struct AnnotationsBody {
+    /// The revision the client read. A write against any other one is refused rather than merged:
+    /// the document is a set, and merging two edits of a set silently resurrects what one deleted.
+    pub revision: u64,
+    #[serde(default)]
+    pub dimensions: Vec<crate::admin_annotations::DimensionInput>,
+}
+
+/// Replace a project's dimensions. The whole document, because leaving a dimension out is how the
+/// console deletes one.
+///
+/// The launcher does not check a name against what the agent declares in code — it cannot know an
+/// agent's source. The console refuses a clash it can see, and the instance itself gives code the
+/// name (`ragbits_annotations.serve.DimensionProvider`), so a clash that reaches here is ignored by
+/// the reader rather than obeyed.
+///
+/// These two refusals are the launcher's first JSON error bodies; every other route answers with a
+/// line of text. A conflict has to carry the current document — the console's whole recovery is to
+/// show what the other writer saved — and no text body can. `detail` is the key the console's error
+/// reader already looks for, so a plain-text refusal from anywhere else still reads correctly.
+pub async fn save_agent_annotations(
+    State(state): State<AppState>,
+    Extension(principal): Extension<crate::admin_auth::AdminPrincipal>,
+    Path(name): Path<String>,
+    Json(body): Json<AnnotationsBody>,
+) -> Response {
+    if !known_project(&state, &name).await {
+        return (StatusCode::NOT_FOUND, "no such project\n").into_response();
+    }
+    let registry = state.registry.clone();
+    let subject = principal.subject.clone();
+    let now = crate::admin_accounts::now_rfc3339();
+    let written = write_off_runtime(move || {
+        crate::admin_annotations::put(
+            &registry,
+            &name,
+            body.revision,
+            &body.dimensions,
+            &subject,
+            &now,
+        )
+    })
+    .await;
+    match written {
+        Ok(crate::admin_annotations::PutOutcome::Saved(document)) => Json(document).into_response(),
+        Ok(crate::admin_annotations::PutOutcome::Conflict(current)) => (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({
+                "detail": "someone else saved these dimensions first — this is what they now say",
+                "current": current,
+            })),
+        )
+            .into_response(),
+        Ok(crate::admin_annotations::PutOutcome::Invalid(detail)) => {
+            (StatusCode::UNPROCESSABLE_ENTITY, Json(serde_json::json!({ "detail": detail })))
+                .into_response()
+        }
+        Err(err) => (StatusCode::INTERNAL_SERVER_ERROR, format!("{err:#}\n")).into_response(),
+    }
+}
+
 /// This operator's layout for one project, plus the shared fallback. The dashboard resolves the
 /// precedence itself — see `dashboardState.ts`.
 pub async fn analytics_layouts(
@@ -3562,5 +3651,164 @@ mod cookie_tests {
         assert!(clear.starts_with(&format!("{SESSION_COOKIE}=;")));
         assert!(clear.contains("Path=/;") && clear.contains("Max-Age=0"));
         assert!(!clear.contains("Secure"));
+    }
+}
+
+#[cfg(test)]
+mod annotation_tests {
+    use axum::extract::{Path, State};
+    use axum::http::StatusCode;
+    use axum::response::Response;
+    use axum::Json;
+
+    /// `test_state` builds an `AppState` on `Config::default()`, whose project map is empty — so
+    /// every route that asks `known_project` answers 404 until a test registers one. Spelled out
+    /// because nothing else in this file needs it, and the 404 reads like a bug otherwise.
+    async fn state_with_project(name: &str) -> crate::server::AppState {
+        let state = crate::admin_auth::test_state();
+        state.config.write().await.projects.insert(name.to_string(), record());
+        state
+    }
+
+    fn record() -> crate::config::ProjectRecord {
+        crate::config::ProjectRecord {
+            config: serde_json::Value::Null,
+            path: std::path::PathBuf::from("/tmp/x"),
+            framework: "pydantic_ai".into(),
+            command: vec!["true".into()],
+            port: 8101,
+            socket: None,
+            autostart: true,
+            env_file: None,
+            env: Default::default(),
+            domain: None,
+            revisions: Vec::new(),
+        }
+    }
+
+    fn caller(subject: &str) -> axum::extract::Extension<crate::admin_auth::AdminPrincipal> {
+        axum::extract::Extension(crate::admin_auth::AdminPrincipal {
+            subject: subject.into(),
+            display_name: subject.into(),
+            role: "admin".into(),
+            permissions: crate::admin_roles::Permissions::all(),
+        })
+    }
+
+    async fn body_of(response: Response) -> serde_json::Value {
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    fn dimension(name: &str, prompt: &str) -> serde_json::Value {
+        serde_json::json!({"name": name, "labels": ["happy", "upset"], "prompt": prompt})
+    }
+
+    fn body(value: serde_json::Value) -> Json<super::AnnotationsBody> {
+        Json(serde_json::from_value(value).unwrap())
+    }
+
+    #[tokio::test]
+    async fn an_unconfigured_project_reads_as_an_empty_document() {
+        let state = state_with_project("shop").await;
+
+        let response = super::agent_annotations(State(state), Path("shop".into())).await;
+
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            body_of(response).await,
+            serde_json::json!({"revision": 0, "updated_at": "", "updated_by": "", "dimensions": []})
+        );
+    }
+
+    #[tokio::test]
+    async fn an_unregistered_project_has_no_dimensions_to_read_or_write() {
+        let state = crate::admin_auth::test_state();
+
+        let read = super::agent_annotations(State(state.clone()), Path("ghost".into())).await;
+        let written = super::save_agent_annotations(
+            State(state),
+            caller("ada@example.com"),
+            Path("ghost".into()),
+            body(serde_json::json!({"revision": 0, "dimensions": []})),
+        )
+        .await;
+
+        assert_eq!(read.status(), StatusCode::NOT_FOUND);
+        assert_eq!(written.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn a_saved_document_comes_back_stamped_with_who_wrote_it() {
+        let state = state_with_project("shop").await;
+
+        let saved = super::save_agent_annotations(
+            State(state.clone()),
+            caller("ada@example.com"),
+            Path("shop".into()),
+            body(serde_json::json!({"revision": 0, "dimensions": [dimension("mood", "pick one")]})),
+        )
+        .await;
+
+        assert_eq!(saved.status(), StatusCode::OK);
+        let document = body_of(saved).await;
+        assert_eq!(document["revision"], 1);
+        assert_eq!(
+            document["updated_by"], "ada@example.com",
+            "stamped from the session, never the body"
+        );
+        assert_eq!(document["dimensions"][0]["version"], "1");
+
+        let read = super::agent_annotations(State(state), Path("shop".into())).await;
+        assert_eq!(body_of(read).await, document);
+    }
+
+    /// The console's whole recovery from a concurrent edit is to show what the other writer saved,
+    /// so the refusal carries the current document rather than only a sentence.
+    #[tokio::test]
+    async fn a_stale_write_is_refused_with_the_document_that_won() {
+        let state = state_with_project("shop").await;
+        super::save_agent_annotations(
+            State(state.clone()),
+            caller("ada@example.com"),
+            Path("shop".into()),
+            body(serde_json::json!({"revision": 0, "dimensions": [dimension("mood", "pick one")]})),
+        )
+        .await;
+
+        let response = super::save_agent_annotations(
+            State(state),
+            caller("grace@example.com"),
+            Path("shop".into()),
+            body(serde_json::json!({"revision": 0, "dimensions": [dimension("topic", "pick a topic")]})),
+        )
+        .await;
+
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        let refusal = body_of(response).await;
+        assert!(refusal["detail"].as_str().unwrap().contains("someone else"));
+        assert_eq!(refusal["current"]["dimensions"][0]["name"], "mood");
+    }
+
+    #[tokio::test]
+    async fn a_malformed_dimension_is_refused_with_the_sentence_the_operator_reads() {
+        let state = state_with_project("shop").await;
+
+        let response = super::save_agent_annotations(
+            State(state),
+            caller("ada@example.com"),
+            Path("shop".into()),
+            body(serde_json::json!({
+                "revision": 0,
+                "dimensions": [{"name": "mood", "labels": ["only"], "prompt": "pick one"}],
+            })),
+        )
+        .await;
+
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(body_of(response).await["detail"]
+            .as_str()
+            .unwrap()
+            .contains("between 2 and 64 labels"));
     }
 }

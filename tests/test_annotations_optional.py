@@ -3,8 +3,12 @@
 Since the pivot the annotation *wiring* lives in the distribution itself
 (``rb2.annotations.serve`` — a serve extension the app enables with ``app.use(annotations(...))``),
 so core carries no annotation code at all. The contract to pin is simply that ``import rb2`` and
-building an app work with the package absent — annotation is on only when its extension is used,
-which requires the package by construction (the ``app.use`` line imports it).
+building an app work with the package absent.
+
+The package now declares a ``rb2.extensions`` entry point, so an *installed* one is discovered and
+on (inert until a dimension is registered). That does not weaken this contract — an absent package
+declares no entry point, so there is nothing to discover — but it does mean the absence has to be
+proved with discovery out of the way, which the explicit ``extensions={}`` below does.
 
 The absence is simulated in a subprocess with a real import-blocking finder — the honest proof,
 since the package IS installed in this workspace.

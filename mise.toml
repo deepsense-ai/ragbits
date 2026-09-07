@@ -132,7 +132,7 @@ description = "Rebuild the rb2-db native extension into the venv after Rust chan
 run = "uv sync --reinstall-package rb2-db"
 
 [tasks."ragbits:wheelhouse"]
-description = "Build the ragbits, rb2-auth and rb2-db wheels the launcher embeds for `ragbits submit --remote` (native rb2-db: linux/amd64 — build on x86_64 Linux/Debian for an image-compatible wheel)"
+description = "Build the ragbits, rb2-auth, rb2-db and rb2-annotations wheels the launcher embeds for `ragbits submit --remote` (native rb2-db: linux/amd64 — build on x86_64 Linux/Debian for an image-compatible wheel)"
 run = """
 #!/usr/bin/env bash
 set -euo pipefail
@@ -141,6 +141,9 @@ rm -rf "$wheels"
 uv build --wheel --package rb2 --out-dir "$wheels"
 uv build --wheel --package rb2-auth --out-dir "$wheels"
 uv build --wheel --package rb2-db --out-dir "$wheels"
+# Configured annotation dimensions (ADR 0075) are read by the extension in this wheel; without it
+# an operator can save dimensions in the console that no instance will ever run.
+uv build --wheel --package rb2-annotations --out-dir "$wheels"
 """
 
 [tasks."ragbits:build"]
