@@ -72,7 +72,12 @@ Identity and Analytics are *contexts*, not packages: `rb2-auth`, `rb2-analytics`
 - **Role** has two owners: Identity's role is a project-local label an administrator assigns to a
   user; Analytics' role is a label's relationship to its dimension on a fact row. Each context's
   `_Avoid_` names the other.
-- **Provider** is never bare: *execution provider* (Serving & Ops), *identity provider*
-  (Identity), *model provider* (Conversation).
+- **Provider** is never bare. Four things are called one and none of them is the same thing: an
+  *execution provider* runs a project's instances (Serving & Ops); a *sign-in provider* issues a
+  session to a person (Identity); an *identity provider* recognises a credential already presented
+  (Identity, and not the same as the sign-in provider whose session it recognises); a *model
+  provider* is the LLM vendor behind an SDK for one call (Conversation). The launcher's
+  administrator seam is the fifth thing that would be called one and is not: it is the
+  `AdminAuthPlugin`, and the word for what it asserts is *subject*.
 - **Gravestone** (Conversation, the instance's `deleted` status) and **tombstone** (Serving & Ops,
   the aggregate's refusal row) are the two halves of one erasure.

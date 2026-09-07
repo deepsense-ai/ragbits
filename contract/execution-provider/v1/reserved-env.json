@@ -1,0 +1,11 @@
+{
+  "registration_refuses": [
+    "RAGBITS_LAUNCHER",
+    "RAGBITS_LAUNCHER_PUBLIC_KEY",
+    "RAGBITS_INSTANCE_ID",
+    "RAGBITS_REVISION",
+    "RAGBITS_REPLICA"
+  ],
+  "provider_applies": ["RAGBITS_INSTANCE_ID", "RAGBITS_REVISION", "RAGBITS_REPLICA"],
+  "addressing_refuses": ["PORT", "AGUI_PORT", "AGUI_UDS"]
+}

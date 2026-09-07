@@ -19,7 +19,8 @@ _Avoid_: user (bare), caller, identity (bare), `tenant_key` / `tenant_id` (code 
 **Identity provider**:
 One mechanism for recognising a caller — an embed bearer token or a session cookie — tried in an
 order the contributing extension states as a security property.
-_Avoid_: provider (bare), auth backend, IdP (that is the upstream sign-in service)
+_Avoid_: provider (bare), auth backend, IdP (that is the upstream sign-in service), sign-in
+provider (that is where the credential came from)
 
 **Identity outcome**:
 What an identity provider answers, one of three: **Resolved** (mine, and it checks out),
@@ -41,6 +42,14 @@ A way for a person to *obtain* a session — the Google OAuth2 exchange, or loca
 password — as opposed to an identity provider, which only recognises a credential already
 presented. Both flows end at one session row; only `Session.provider` records which decided it.
 _Avoid_: login method, auth type (the wire name in `/api/config`), identity provider
+
+**Sign-in provider**:
+One named entry in the registry an application declares — the thing that owns a sign-in flow, its
+tenant rule and its sign-out, and whose name scopes the identities it issues. Two claiming one name
+is a boot error. Not an identity provider: that one recognises a credential a caller already holds,
+this one is where the credential came from.
+_Avoid_: provider (bare), identity provider, IdP (the upstream service, which a sign-in provider
+fronts), auth method
 
 **Local account**:
 An agent's end user whom this project itself holds a secret for, provisioned through the launcher

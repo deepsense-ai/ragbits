@@ -317,6 +317,46 @@ mod tests {
         assert!(error.error.field.is_some());
     }
 
+    /// The three env lists the contract keeps — the five a registration may not carry, the three a
+    /// provider applies itself, and the three nobody may declare — are one file, read here and by
+    /// the Kubernetes provider's suite. Neither side can quietly grow or shrink its own copy.
+    #[test]
+    fn env_rules_are_the_documented_lists() {
+        #[derive(Deserialize)]
+        struct ReservedEnv {
+            registration_refuses: Vec<String>,
+            provider_applies: Vec<String>,
+            addressing_refuses: Vec<String>,
+        }
+        let documented: ReservedEnv = serde_json::from_str(include_str!(concat!(
+            "../../../../contract/execution-provider/v1/",
+            "reserved-env.json"
+        )))
+        .unwrap();
+        let refused: std::collections::BTreeSet<&str> = RESERVED_ENV.into_iter().collect();
+        let listed: std::collections::BTreeSet<&str> =
+            documented.registration_refuses.iter().map(String::as_str).collect();
+        assert_eq!(refused, listed);
+        // The three a provider applies are a subset: the launcher refuses them in registration
+        // input too, because a spec cannot carry a per-instance fact.
+        for key in &documented.provider_applies {
+            assert!(
+                refused.contains(key.as_str()),
+                "{key} is applied by providers but not reserved here"
+            );
+        }
+        // ...and the other two are not, because the launcher puts them in the spec's `env` itself.
+        for key in [brand::ENV_LAUNCHER, brand::ENV_LAUNCHER_PUBLIC_KEY] {
+            assert!(!documented.provider_applies.iter().any(|applied| applied == key));
+        }
+        // Addressing is a third list, refused by both sides and supplied by neither (ADR 0066).
+        let addressing: std::collections::BTreeSet<&str> = ADDRESSING_ENV.into_iter().collect();
+        let listed: std::collections::BTreeSet<&str> =
+            documented.addressing_refuses.iter().map(String::as_str).collect();
+        assert_eq!(addressing, listed);
+        assert!(addressing.is_disjoint(&refused));
+    }
+
     #[test]
     fn reserved_env_is_refused_by_name() {
         for key in RESERVED_ENV {

@@ -152,6 +152,12 @@ jobs:
       - name: Test
         run: cargo test --workspace
 
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+
   # The reference agent image is a checked artifact, not a claim: build it from the wheels this
   # commit produces and hold it to contract/agent-image/v1.md with ragbits-conform. This is the
   # conformance-suite pipeline gate applied to the one image this repo owns — foreign images are
@@ -181,6 +187,15 @@ jobs:
           uv build --wheel --package ragbits --out-dir infra/docker/agent/wheels
           uv build --wheel --package rb2-auth --out-dir infra/docker/agent/wheels
           uv build --wheel --package rb2-db --out-dir infra/docker/agent/wheels
+
+      # The image installs wheels, so only wheels ride the build context above — but these three are
+      # published distributions and an unbuildable sdist would be found by whoever consumed one,
+      # not by us. Built into a throwaway directory purely as a gate.
+      - name: Build the same packages as sdists
+        run: |
+          uv build --sdist --package rb2 --out-dir "$RUNNER_TEMP/sdists"
+          uv build --sdist --package rb2-auth --out-dir "$RUNNER_TEMP/sdists"
+          uv build --sdist --package rb2-db --out-dir "$RUNNER_TEMP/sdists"
 
       # The Dockerfile lives with the binary that embeds it (ADR 0028); the build context is
       # the minimal project it builds.

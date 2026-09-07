@@ -514,6 +514,17 @@ fn default_frontend_dist() -> Option<std::path::PathBuf> {
 }
 
 /// Minimal KEY=VALUE .env reader (comments and blank lines skipped; no interpolation).
+/// The pairs a project's env file legitimately contributes — every line it declares except the
+/// ones it may not.
+///
+/// This is the one layer nothing above refuses on our behalf. The registry's `env` is checked at
+/// registration and again at load (`config::validate_env`), and the reserved identity names are
+/// re-applied *after* this merge so a file cannot claim them — but an env file is read fresh on
+/// every spawn from a path the launcher does not own, so addressing has to be refused right here
+/// (ADR 0066). `AGUI_HOST` stays the project's to set: it selects an interface, not an address.
+///
+/// Refused rather than skipped. A person wrote the line, and an ignored one leaves them debugging
+/// an instance that comes up and never becomes ready — the failure this rule exists to prevent.
 fn read_env_file(path: &std::path::Path) -> Result<Vec<(String, String)>> {
     let raw =
         fs::read_to_string(path).with_context(|| format!("reading env file {}", path.display()))?;
@@ -524,8 +535,18 @@ fn read_env_file(path: &std::path::Path) -> Result<Vec<(String, String)>> {
             continue;
         }
         if let Some((key, value)) = line.split_once('=') {
+            let key = key.trim().to_string();
+            if crate::provider::contract::ADDRESSING_ENV.contains(&key.as_str()) {
+                bail!(
+                    "env file {} sets {key}: this provider decides where an instance listens, and \
+                     the launcher dials the address in its registry, so declaring it points the \
+                     instance and its launcher at different places. Remove the line — AGUI_HOST is \
+                     yours to set.",
+                    path.display()
+                );
+            }
             let value = value.trim().trim_matches('"').trim_matches('\'');
-            pairs.push((key.trim().to_string(), value.to_string()));
+            pairs.push((key, value.to_string()));
         }
     }
     Ok(pairs)
@@ -559,6 +580,41 @@ mod tests {
         assert!(err.contains("resources"), "{err}");
         assert!(check(serde_json::json!({})).is_err(), "path is required");
         assert!(check(serde_json::json!({ "path": "/x" })).is_ok());
+    }
+
+    /// A checkout's env file is the one inbound channel the registry's checks do not cover — it is
+    /// read fresh on every spawn — and the Helm chart exposes it per agent (`agents.<name>.envFile`),
+    /// so this is a deployment path, not a laptop one. Addressing declared there is refused by name.
+    #[test]
+    fn an_env_file_cannot_move_where_an_instance_listens() {
+        let dir = tempfile::tempdir().unwrap();
+        for key in crate::provider::contract::ADDRESSING_ENV {
+            let path = dir.path().join(format!("{key}.env"));
+            std::fs::write(&path, format!("LOG_LEVEL=debug\n{key}=8102\n")).unwrap();
+            let err = read_env_file(&path).unwrap_err().to_string();
+            assert!(err.contains(key), "{err}");
+            assert!(err.contains("AGUI_HOST is"), "the refusal says what is still allowed: {err}");
+        }
+    }
+
+    /// The other half: everything layer 1 leaves overridable still comes through, so the refusal
+    /// above did not quietly turn an env file into a list of names nobody may set.
+    #[test]
+    fn an_env_file_still_carries_what_it_owns() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("project.env");
+        std::fs::write(
+            &path,
+            "# a comment\nAGUI_HOST=0.0.0.0\nBASE_URL=https://front.example.com/travel/\n\
+             RAGBITS_STATE_DIR=/srv/travel\nOPENAI_API_KEY=\"sk-x\"\n",
+        )
+        .unwrap();
+        let pairs: std::collections::BTreeMap<String, String> =
+            read_env_file(&path).unwrap().into_iter().collect();
+        assert_eq!(pairs["AGUI_HOST"], "0.0.0.0");
+        assert_eq!(pairs["BASE_URL"], "https://front.example.com/travel/");
+        assert_eq!(pairs["RAGBITS_STATE_DIR"], "/srv/travel");
+        assert_eq!(pairs["OPENAI_API_KEY"], "sk-x");
     }
 
     /// Resolution refuses a pinned port another project already reserves, rather than leaving the
