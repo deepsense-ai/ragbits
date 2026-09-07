@@ -3,10 +3,10 @@
 Rewritten from the sync-psycopg version: same public async surface, but the rows now live in the
 embedded redb file under the ``auth`` module namespace (see ``tables.py`` for every table and key
 shape). SQL's implicit machinery becomes explicit here: the upsert's ``ON CONFLICT`` is a
-get-before-put inside the write transaction, the by-email lookup is a point read of the account
-the address keys (ADR 0069 — there is no email index to maintain), consume-once state deletion is
-get+check+delete in ONE write transaction, and the TTL sweep walks the ``sessions_by_expiry``
-index instead of a ``WHERE expires_at <= now()`` delete.
+get-before-put inside the write transaction, the by-email lookup is two point reads down the
+``addresses`` index rather than a scan (ADR 0071), consume-once state deletion is get+check+delete
+in ONE write transaction, and the TTL sweep walks the ``sessions_by_expiry`` index instead of a
+``WHERE expires_at <= now()`` delete.
 
 The caller hands in the process-wide :class:`rb2.db.Database`; there is no connection lifecycle
 to own. Write bodies are factored as ``_x_in(txn, ...)`` helpers so they compose inside a single
@@ -253,11 +253,13 @@ class AuthSessionStore(SessionStore):
         return await self.db.awrite(lambda txn: self._create_pending_user_in(txn, email, name, roles), AUTH.module_id)
 
     async def get_user_by_email(self, email: str) -> DirectoryUser | None:
-        """Resolve an invited collaborator by email (conversation sharing, ADR 0017).
+        """Resolve a grantee by email, so a share can name the account behind it (ADR 0017).
 
-        One point read since ADR 0069 — the address is the account key. Only a *verified*,
-        non-pending, non-moved row resolves: a share may widen access to a proven address only,
-        so anything else makes the caller fall back to an email-bound invite link."""
+        Two point reads since ADR 0071 — the address row names the account, the account row
+        carries the profile. Only a *verified*, current address on a non-pending account resolves:
+        a share may widen access to a proven address only, so anything else is ``None``, and the
+        caller parks a *pending share* on the address instead — claimed on that address's first
+        verified sign-in."""
         return await self.db.aread(lambda view: self._get_user_by_email_in(view, email))
 
     async def get_users_by_ids(self, user_ids: list[str]) -> dict[str, DirectoryUser]:
@@ -871,12 +873,12 @@ class AuthSessionStore(SessionStore):
 
     @staticmethod
     def _get_user_by_email_in(view: ReadView, email: str) -> DirectoryUser | None:
-        """Resolve an invited collaborator by email (conversation sharing, ADR 0017).
+        """Resolve a grantee by email (conversation sharing, ADR 0017).
 
         Two point reads: the address names the account, the account carries the profile. Only a
-        *verified*, current, non-pending address resolves — a share may widen access to a proven
-        address only, so a pending grant, a superseded address and an address nobody has proved
-        all make the caller fall back to an email-bound invite link.
+        *verified*, current address on a non-pending account resolves — a share may widen access to
+        a proven address only, so a pending grant, a superseded address and an address nobody has
+        proved are all ``None``, which is what leaves the caller parking a pending share instead.
         """
         normalized = normalize_email(email) if email else ""
         if not normalized:

@@ -22,14 +22,16 @@ class Principal:
     or mint time, never re-derived per request from a forwarded claim.
 
     ``email_verified`` says whether the identity provider vouched for ``email``. Sharing only lets
-    a *verified* email widen access — an email-bound invite requires it at redemption — so an
-    unverified or embed-token principal cannot claim an invite bound to someone else's address.
+    a *verified* email widen access — a *pending share* is claimed by the first verified sign-in
+    asserting its address (ADR 0017) — so an unverified principal, or an embed token carrying no
+    address at all, can never take a share addressed to somebody else's address.
 
     ``anonymous`` marks the synthetic principal the no-auth escape hatch hands out
     (:class:`rb2.core.identity.NoAuthProvider`). It travels **on the value** rather than being
     re-read from the environment at each call site, which is what lets ownership checks relax for a
     dev principal without a process-global switch deciding it for every request in the process.
-    Anything that needs a real person — sharing, invite redemption — refuses an anonymous principal.
+    Anything that needs a real person — sharing, claiming a pending share — refuses an anonymous
+    principal.
 
     ``groups`` and ``roles`` are two different provenances and only one of them is trustworthy for
     a decision (ADR 0073).
