@@ -17,7 +17,7 @@ The ``claude`` CLI must be installed + authenticated, since the Claude Agent SDK
 
     uv run examples/claude_travel/server.py
 
-then start the frontend (``cd frontend && npm run dev:chat``) and chat at http://localhost:5173.
+then start the frontend (``cd channels/web && npm run dev:chat``) and chat at http://localhost:5173.
 The model defaults to ``claude-haiku-4-5`` (override with ``CLAUDE_AGENT_MODEL``).
 
 Or just run ``mise r examples:claude-travel`` to start both at once.

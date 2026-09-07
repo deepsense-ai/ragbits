@@ -21,7 +21,7 @@ from urllib.parse import urlparse
 
 from dotenv import load_dotenv
 
-logger = logging.getLogger("config")
+logger = logging.getLogger(__name__)
 
 _ENV_LOADED = False
 
@@ -222,11 +222,30 @@ def validate_return_to(return_to: str | None) -> str | None:
     if return_to.startswith("/") and not return_to.startswith(("//", "/\\")):
         return return_to
     parsed = urlparse(return_to)
-    if not parsed.scheme or not parsed.netloc:
-        return None
-    origin = f"{parsed.scheme}://{parsed.netloc}"
+    origin = f"{parsed.scheme}://{parsed.netloc}" if parsed.scheme and parsed.netloc else ""
     own = _own_origin()
-    return return_to if (own and origin == own) or origin in allowed_origins() else None
+    if origin and ((own and origin == own) or origin in allowed_origins()):
+        return return_to
+    # Dropped, and said so. Silence here is a successful login that lands on `/` — the operator
+    # console, under the launcher — with nothing anywhere connecting the two, which is exactly how
+    # this cost an afternoon: the launcher binds `127.0.0.1` and publishes `localhost`, both reach
+    # the same server, and a browser on the other spelling offers an origin this server does not
+    # know itself by.
+    #
+    # WARNING, though a rejected target is also the correct answer to a genuinely hostile one and
+    # this sits on the login path. Two reasons it is not INFO: nothing configures application
+    # loggers in a served agent (uvicorn sets up its own and leaves the root at WARNING), so INFO
+    # here is a diagnostic that does not exist; and in a correctly configured deployment no client
+    # ever offers a cross-origin target, so this is quiet until something is actually wrong.
+    logger.warning(
+        "Ignoring return_to %r: origin %r is neither this server's own (%r) nor in the allowlist %r "
+        "— the sign-in callback will fall back to '/'",
+        return_to,
+        origin or "(unparseable)",
+        own,
+        allowed_origins(),
+    )
+    return None
 
 
 # --- Credential screening (ADR 0057) ----------------------------------------------------------

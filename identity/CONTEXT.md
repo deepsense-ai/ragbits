@@ -149,15 +149,20 @@ the first turn and never reassigned; only the owner administers — renames, del
 _Avoid_: creator, author (a turn's author may be a grantee), admin
 
 **Role**:
-An agent-local label an administrator assigns to a user; agent vocabulary that nothing in ragbits
-compares. The launcher's *console role* is a different word — the one role ragbits does compare —
-and analytics' *role* (a fact row's `main` / `additional` / `seen_only`) is a third.
-_Avoid_: permission, platform role, admin role
+An agent-local label *this project's administrator* assigns to a user, carried on its own as
+`Principal.roles` / `UserContext.roles` and written by nothing but the project's own access
+directory ([ADR 0073](../docs/adr/0073-a-role-is-administrator-assigned-and-separate-from-a-group.md)).
+Still agent vocabulary — ragbits ascribes no meaning to any particular role — but a name a gate may
+trust, because no identity provider can put one there. Analytics' *role* (a fact row's `main` /
+`additional` / `seen_only`) is a different word.
+_Avoid_: platform role, admin role, group
 
 **Group**:
-What the principal carries to the agent as `UserContext.groups`: the identity provider's groups
-merged with the user's roles.
-_Avoid_: team, audience
+What the *identity provider* said about a user — an OIDC `groups` claim, a Google Groups lookup —
+carried as `Principal.groups` / `UserContext.groups`, which also still contains the user's roles.
+Whoever administers the IdP chooses these names, so a group is context and never, on its own,
+grounds for a decision: an authorization check reads the *role*.
+_Avoid_: team, audience, role
 
 ### Sharing
 

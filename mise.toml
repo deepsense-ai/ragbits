@@ -8,17 +8,24 @@ python = "3.13"
 node = "22"
 uv = "latest"
 
-[tasks.server]
-description = "Start the ragbits server: the launcher + console on :8000, and the dev SSO issuer on :9000"
+[tasks."ragbits:home"]
+description = "Create or repair $RAGBITS_HOME/config.toml — the launcher settings every local dev task shares"
 run = '''
 #!/usr/bin/env bash
 set -euo pipefail
 export RAGBITS_HOME={{config_root}}/.ragbits
-cargo build -q -p ragbits
+
+# One place, depended on by every task that starts the launcher (`server`, `ragbits:demo`), because
+# these settings are a property of the local launcher and not of whichever task happened to start
+# it. They lived inline in `server` alone, and `ragbits:demo` — the two-project demo — came up
+# without them: agents published at `http://127.0.0.1:8000/{agent}/`, so a sign-in begun at
+# `localhost:8000` had its `return_to` rejected as cross-origin and landed the user on the
+# dashboard after a successful login.
 
 # Publish as `localhost`, not `127.0.0.1`. Every agent's OAuth2 redirect_uri is built from the URL
 # the launcher publishes it at, and Google compares that string literally — the two spellings are
-# two different registrations. Pinning one keeps it to a single URI to register per agent.
+# two different registrations. Pinning one keeps it to a single URI to register per agent, and
+# keeps the browser's origin equal to the agent's own (`rb2.config.validate_return_to`).
 mkdir -p "$RAGBITS_HOME"
 config="$RAGBITS_HOME/config.toml"
 [[ -f "$config" ]] || printf '[server]\nbind = "127.0.0.1"\nport = 8000\n\n[provider]\nkind = "local"\n\n[aggregate]\nenabled = true\n' > "$config"
@@ -31,6 +38,16 @@ grep -q '^public_url' "$config" || sed -i '0,/^.server.$/s@^.server.$@[server]\n
 # thing about whether it works.
 grep -q '^\[aggregate\]' "$config" || printf '\n[aggregate]\nenabled = true\n' >> "$config"
 sed -i 's@^enabled = false@enabled = true@' "$config"
+'''
+
+[tasks.server]
+description = "Start the ragbits server: the launcher + console on :8000, and the dev SSO issuer on :9000"
+depends = ["ragbits:home"]
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+export RAGBITS_HOME={{config_root}}/.ragbits
+cargo build -q -p ragbits
 
 # The company IdP this repo tests against. A real deployment points OIDC_ISSUER at its own and
 # never starts this one.
@@ -173,6 +190,7 @@ RAGBITS_E2E_AGENT_IMAGE=ragbits-reference-agent:e2e uv run pytest tests/e2e -q
 
 [tasks."ragbits:demo"]
 description = "Register two example projects with the launcher and serve them (travel :8100, trip-concierge :8102, launcher :8000)"
+depends = ["ragbits:home"]
 run = """
 #!/usr/bin/env bash
 set -euo pipefail
@@ -188,6 +206,15 @@ grep -q '^travel ' <<<"$listing" || \
 # Two projects make the analytics project picker exercise the database boundary explicitly.
 grep -q '^trip-concierge ' <<<"$listing" || \
   ./target/debug/ragbits add --name trip-concierge --set path=examples/trip_concierge --set port=8102
+
+# Say which spelling of loopback to use. `ragbits:home` pins public_url to `localhost`, and every
+# agent's redirect_uri and same-origin check follow it — arriving on `127.0.0.1` instead breaks
+# sign-in in a way that looks like a bug in the agent.
+echo
+echo "  console          http://localhost:8000/ragbits/admin/"
+echo "  travel           http://localhost:8000/travel/"
+echo "  trip-concierge   http://localhost:8000/trip-concierge/"
+echo
 exec ./target/debug/ragbits up
 """
 

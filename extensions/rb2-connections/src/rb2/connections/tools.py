@@ -19,6 +19,7 @@ from here by ADR 0038) and is re-exported below for producers that learned the o
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -41,6 +42,7 @@ logger = logging.getLogger(__name__)
 
 __all__ = [
     "ConnectedTool",
+    "authorized_for",
     "ToolDescriptor",
     "ToolSpec",
     "UnsupportedAnnotation",
@@ -57,6 +59,31 @@ class ConnectedTool:
 
     connection_id: str
     specs: list[ToolSpec]
+
+
+def authorized_for(spec: ConnectionSpec, roles: Sequence[str] | None) -> bool:
+    """Whether this identity may use this connection at all — the administrator's half of the answer.
+
+    A connection with no ``required_role`` is open to anyone signed in, which is what every
+    connection was before ADR 0074, so an app that declares none behaves exactly as it did.
+
+    Reads ``roles`` and never ``groups``. They are different provenances: a role is what this
+    project's administrator recorded, a group is whatever the identity provider said, and only the
+    first is this deployment's to decide (ADR 0073). ``groups`` is the field already plumbed
+    everywhere, which is exactly why the distinction has to be stated here rather than left to
+    whoever next touches this line.
+
+    Takes the roles rather than the identity they came from, because the two callers hold different
+    objects — the turn path a ``UserContext``, the routes a ``Principal`` — and a gate that each of
+    them adapts to is a gate with two implementations waiting to happen.
+
+    ``None`` — no identity at all — is refused for a gated connection and allowed for an ungated
+    one, matching what ``_credential_for`` already does with a missing scope key: an unidentified
+    caller is not somebody an administrator has granted anything.
+    """
+    if spec.required_role is None:
+        return True
+    return roles is not None and spec.required_role in roles
 
 
 async def _credential_for(
@@ -134,6 +161,14 @@ async def connection_credential(
             # degrade forever, exactly as if the user had never connected.
             logger.warning("No connection %r is declared — call add(%r, ...) first", connection_id, connection_id)
             return None
+        if not authorized_for(spec, user_context.roles if user_context else None):
+            # The same gate as the tool path. This entry point exists for an app calling a provider
+            # with its own client, which is precisely a path that would otherwise route around the
+            # administrator's decision — the credential would be handed out and the app would use it.
+            logger.info(
+                "Connection %s needs role %r, which this identity does not hold", connection_id, spec.required_role
+            )
+            return None
         store = ConnectionGrantStore(catalog.database(), tenant_id=user_context.tenant_id)
         return await _credential_for(spec, connection_id=connection_id, user_context=user_context, store=store)
     except Exception:
@@ -184,6 +219,16 @@ async def resolve_connected_tools(
     store = ConnectionGrantStore(catalog.database(), tenant_id=user_context.tenant_id)
     for connection_id, cls in classes.items():
         spec = declared.get(connection_id)
+        if spec is not None and not authorized_for(spec, user_context.roles if user_context else None):
+            # Checked before the grant is even read. A user who once held the role may still have a
+            # perfectly good stored credential; the point of the gate is that an administrator's
+            # decision outranks it, and outranks it from the very next turn.
+            logger.info(
+                "Connection %s needs role %r, which this identity does not hold — no tools this turn",
+                connection_id,
+                spec.required_role,
+            )
+            continue
         if spec is None:
             # Normally caught by the extension's cross-check at build time, but this
             # function is independently callable — a missing catalog entry must be skipped like

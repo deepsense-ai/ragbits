@@ -149,6 +149,16 @@ class ConnectionSpec:
     (via ``connection_credential``) rather than unlocking tools this framework builds. It exists
     purely so the boot check can tell that apart from a connection nobody consumes at all — the
     two look identical from here, and the second is a Connect button that cannot do anything.
+
+    ``required_role`` is an administrator's gate in front of the user's own consent
+    ([ADR 0074](../../../../docs/adr/0074-a-connection-may-be-gated-on-an-administrator-assigned-role.md)):
+    the connection exists for everyone, but only a caller whose ``Principal.roles`` contains this
+    name may authorize it or have its tools built. ``None`` — the default — is the behaviour every
+    connection had before: available to anyone signed in.
+
+    It names a **role**, never a group: the role is what this project's own administrator assigned,
+    the group is whatever the identity provider says, and only the first is safe to gate on
+    ([ADR 0073](../../../../docs/adr/0073-a-role-is-administrator-assigned-and-separate-from-a-group.md)).
     """
 
     id: str
@@ -156,6 +166,7 @@ class ConnectionSpec:
     resolver: CredentialResolver
     description: str | None = field(default=None)
     credential_only: bool = field(default=False)
+    required_role: str | None = field(default=None)
 
 
 class ConnectionCatalog(Protocol):

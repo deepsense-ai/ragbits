@@ -151,8 +151,9 @@ describe('AccessPage', () => {
         const guest = await row('guest')
         expect(chip(guest, 'unmanaged')).toBeInTheDocument()
         for (const box of within(guest).getAllByRole('checkbox')) expect(box).toBeDisabled()
-        // Both row controls too — there is no directory row to write, so offering the toggle would
-        // hand the operator a button that 404s.
+        // The row's access toggle too — there is no directory row to write, so offering it would
+        // hand the operator a button that 404s. (Roles moved into the expanded panel, which carries
+        // its own disabled state; see the role tests below.)
         for (const control of within(guest).getAllByRole('switch')) expect(control).toBeDisabled()
     })
 
@@ -314,10 +315,39 @@ describe('AccessPage', () => {
         vi.stubGlobal('fetch', fetchMock)
         render(<AccessPage project="classify" onBack={() => {}} />)
 
-        fireEvent.click(await screen.findByRole('button', { expanded: false, name: /Ada Lovelace/ }))
+        // `^` because the roles summary also expands this row, and its label ends with the name.
+        fireEvent.click(await screen.findByRole('button', { expanded: false, name: /^Ada Lovelace/ }))
 
         expect(screen.getByText('CONVERSATIONS WRITTEN IN')).toBeInTheDocument()
         expect(fetchMock).toHaveBeenCalledTimes(1)
+    })
+
+    it('assigns roles from the expanded panel, not from the row', async () => {
+        // Five declared roles — a project with one per connection reaches that easily — used to be
+        // five pills wide in a table cell, which crowded the name out of its own column.
+        const fetchMock = serve({ list: () => ok(listing()) })
+        vi.stubGlobal('fetch', fetchMock)
+        render(<AccessPage project="classify" onBack={() => {}} />)
+
+        const ada = await row('Ada Lovelace')
+        expect(within(ada).queryByRole('switch', { name: /admin role/ })).toBeNull()
+
+        fireEvent.click(within(ada).getByRole('button', { name: 'Roles for Ada Lovelace' }))
+
+        expect(await screen.findByRole('switch', { name: 'admin role for Ada Lovelace' })).toBeInTheDocument()
+    })
+
+    it('offers the role controls to a user with no recorded usage', async () => {
+        // The one being granted access for the first time is exactly the one analytics has never
+        // seen, and the panel used to return early on missing usage — hiding the control from them.
+        vi.stubGlobal('fetch', serve({ list: () => ok(listing()) }))
+        render(<AccessPage project="classify" onBack={() => {}} />)
+
+        const quiet = await row('Quiet Newcomer')
+        fireEvent.click(within(quiet).getByRole('button', { name: 'Roles for Quiet Newcomer' }))
+
+        expect(await screen.findByRole('switch', { name: 'admin role for Quiet Newcomer' })).toBeInTheDocument()
+        expect(screen.getByText(/No usage recorded/)).toBeInTheDocument()
     })
 })
 

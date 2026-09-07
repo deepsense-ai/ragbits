@@ -106,6 +106,9 @@ describe('ConnectionsClient', () => {
                 description: 'cal',
                 connected: true,
                 connectable: true,
+                // Absent from the row: a server predating the flag gates nothing, so the client
+                // defaults it open rather than hiding every connection it cannot classify.
+                authorized: true,
             },
             {
                 id: 'slack',
@@ -113,6 +116,7 @@ describe('ConnectionsClient', () => {
                 description: null,
                 connected: false,
                 connectable: true,
+                authorized: true,
             },
         ])
     })

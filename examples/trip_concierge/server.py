@@ -37,7 +37,7 @@ One Pydantic AI agent, every seam the framework offers. The guided tour, top to 
     context-window compaction, and client-disconnect cancellation (ADR 0013).
 
 Run (workspace venv — no database service needed; storage is an embedded file created on first
-run. Build the chat UI once via ``cd frontend && npm run build --workspace=apps/chat``):
+run. Build the chat UI once via ``cd channels/web && npm run build --workspace=apps/chat``):
 
     uv run examples/trip_concierge/server.py
 
@@ -299,7 +299,19 @@ app.set_themes(["deepsense", "deepsense-dark", "default"], default="ragbits")
 app.set_uploads(True)  # composer file picker; uploads ride the trailing user message
 # Serve the built chat UI same-origin with the API: one host means the OAuth2 session cookie set
 # by the sign-in callback is first-party for every fetch — no cross-origin cookie caveats.
-app.set_frontend(Path(__file__).resolve().parent.parent.parent / "frontend" / "apps" / "chat" / "dist")
+#
+# Only when the checkout actually has that build, and that condition is load-bearing in two
+# directions. `set_frontend` is the *author's* assertion about where the UI is, so a wrong path is
+# a hard boot error by design — which makes an unconditional call here a server that cannot start
+# until someone has run npm, and one that cannot start at all anywhere the checkout does not exist
+# (an agent image, where the dist is `/app/ui`). It also *outranks* `RAGBITS_FRONTEND_DIST`
+# (`core.config.default_frontend_dir` is consulted only when the app never called this), so
+# asserting a path that is merely plausible would override the one the launcher or the image knows
+# is right. Skipping when unbuilt leaves both of those to take over, and standalone falls back to
+# headless — the API still serves, there is simply no page at `/`.
+CHAT_DIST = Path(__file__).resolve().parents[2] / "channels" / "web" / "apps" / "chat" / "dist"
+if (CHAT_DIST / "index.html").is_file():
+    app.set_frontend(CHAT_DIST)
 
 
 # --- invitation link: the no-Google way in ------------------------------------------------------

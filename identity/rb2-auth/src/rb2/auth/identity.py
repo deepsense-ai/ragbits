@@ -44,9 +44,14 @@ async def _with_project_access(request: Request, principal: Principal) -> Identi
     Each provider having its own copy of that rule is how the rule ends up on only one of them.
 
     ``disabled`` refuses outright, so a revocation lands on the next request rather than whenever
-    the caller's session or token happens to expire. ``roles`` merge into ``groups``, which is what
-    reaches an agent as ``UserContext.groups`` — the project's own vocabulary, not names the
-    platform ascribes meaning to.
+    the caller's session or token happens to expire.
+
+    This function is the **sole writer of** ``Principal.roles`` (ADR 0073), and that is what makes
+    the field worth trusting for a decision: whatever the caller's identity provider said, the roles
+    on the resolved principal are the ones this project's administrator recorded and nothing else.
+    Roles keep merging into ``groups`` as well, unchanged — that is where an agent has always read
+    them, and the copy runs in the safe direction, since it cannot put an IdP's group name into
+    ``roles``.
     """
     roles, disabled = await AuthSessionStore(request.app.state.db).get_user_access(principal.user_id)
     if disabled:
@@ -55,8 +60,17 @@ async def _with_project_access(request: Request, principal: Principal) -> Identi
         # flow will only arrive back here.
         return Rejected("User access is disabled", status_code=403)
     if not roles:
-        return Resolved(principal)
-    return Resolved(replace(principal, groups=sorted(set(principal.groups + roles))))
+        # `roles` is still assigned — sole-writer has to mean *overwrites*, or a principal that
+        # arrived carrying roles (a provider bug, a third-party identity provider filling in a field
+        # that is not its to fill) keeps them for the whole request, precisely in the case the
+        # directory says the user is entitled to none.
+        #
+        # `groups`, though, is handed back exactly as it arrived. Folding it through
+        # `sorted(set(...))` here too would be tidier and is wrong: an unroled user's group order is
+        # the identity provider's, this function has no business normalising it, and the whole
+        # premise of adding `roles` is that nothing observable about `groups` changes.
+        return Resolved(replace(principal, roles=[]))
+    return Resolved(replace(principal, roles=roles, groups=sorted(set(principal.groups + roles))))
 
 
 class EmbedTokenProvider:

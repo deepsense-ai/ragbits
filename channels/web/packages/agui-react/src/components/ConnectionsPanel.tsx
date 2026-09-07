@@ -18,10 +18,12 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ConnectionStatus, ConnectionsClient } from '@ragbits/agui'
 import { Icon } from './Icon'
 
-/** What the row's dot says. `unconfigured` is a connection the app declared but the operator never
- *  finished wiring up — the user cannot act on it, which is why it is not simply "disconnected". */
+/** What the row's dot says. `unconfigured` covers the two states the user cannot act on: a
+ *  connection the operator never finished wiring up, and one an administrator has not granted them
+ *  the role for. Neither is "disconnected", which would invite a click that goes nowhere. */
 function statusOf(connection: ConnectionStatus): 'connected' | 'disconnected' | 'unconfigured' {
     if (connection.connected) return 'connected'
+    if (!connection.authorized) return 'unconfigured'
     return connection.connectable ? 'disconnected' : 'unconfigured'
 }
 
@@ -209,7 +211,17 @@ export function ConnectionsPanel({ client, refreshKey }: ConnectionsPanelProps) 
                                         </span>
                                     )}
                                 </div>
-                                {connection.connectable ? (
+                                {!connection.authorized ? (
+                                    /* An administrator has not granted this user the connection's
+                                       role, so Connect would 403. Say that, rather than render a
+                                       button whose refusal the user has no way to interpret — the
+                                       fix is a person, not a retry. Checked before `connectable`:
+                                       an unauthorized caller has no business being told whether the
+                                       connection is interactive. */
+                                    <span className="agui-connections-status">
+                                        Not available
+                                    </span>
+                                ) : connection.connectable ? (
                                     <button
                                         type="button"
                                         className="agui-connections-action"

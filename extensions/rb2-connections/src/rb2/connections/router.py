@@ -42,6 +42,7 @@ from rb2.serve.identity import Principal, get_principal, no_auth_installed
 
 from .base import Connectable, ConnectionSpec, GrantRefused
 from .store import ConnectionGrantStore
+from .tools import authorized_for
 
 logger = logging.getLogger(__name__)
 
@@ -123,6 +124,10 @@ class ConnectionStatus(BaseModel):
     # API key). Without this the widget cannot tell, and renders a Connect/Disconnect button that the
     # API then refuses.
     connectable: bool
+    # Whether an administrator has granted this caller the connection's ``required_role``. Always
+    # true for an ungated connection. False means Connect would 403, so the panel renders the reason
+    # instead of a button — a user who clicks and gets refused learns nothing about who to ask.
+    authorized: bool
 
 
 class ConnectionsListResponse(BaseModel):
@@ -197,6 +202,7 @@ async def list_connections(request: Request, principal: Principal = Depends(get_
                 description=spec.description,
                 connected=is_connected,
                 connectable=isinstance(spec.resolver, Connectable),
+                authorized=authorized_for(spec, principal.roles),
             )
             for spec, is_connected in zip(specs, connected, strict=True)
         ]
@@ -215,6 +221,15 @@ async def authorize_connection(
     spec = _connection_or_404(request, connection_id)
     if not isinstance(spec.resolver, Connectable):
         raise HTTPException(status_code=404, detail=f"Connection {connection_id!r} has no interactive authorize flow")
+    if not authorized_for(spec, principal.roles):
+        # 403, and before the provider is touched. Letting an ungranted caller through would walk
+        # them across a real consent screen at the third party, store a real grant, and unlock
+        # nothing — the same "every visible signal reports success and the agent gains nothing"
+        # failure that `_warn_if_nothing_consumes` exists to prevent at boot.
+        raise HTTPException(
+            status_code=403,
+            detail=f"Connection {connection_id!r} requires the {spec.required_role!r} role — ask an administrator.",
+        )
     scope_key = _scope_key(spec, principal)
     store = ConnectionGrantStore(request.app.state.db, tenant_id=principal.tenant_key)
     try:
@@ -242,7 +257,15 @@ async def connection_callback(
 ) -> HTMLResponse:
     """The shared OAuth2 redirect target for every ``Connectable`` connection. Renders a page that
     posts the result to the opener window and closes. Authorization comes from the single-use
-    ``state`` row, never a client-supplied value."""
+    ``state`` row, never a client-supplied value.
+
+    The role is checked at ``authorize`` and not re-checked here. This route is a browser redirect
+    from the provider carrying no session — it identifies its user from the ``state`` row, not a
+    principal — so re-reading the directory would mean parsing an identity back out of a scope key.
+    Nothing leaks by not doing it: a role revoked mid-flow leaves a stored grant that
+    :func:`~rb2.connections.tools.authorized_for` refuses to build tools from and that the panel
+    reports as unauthorized. The grant is inert, not live.
+    """
     if not state:
         # No state to verify who this callback is for — don't touch any grant.
         return _popup_result_response(
@@ -325,7 +348,14 @@ async def disconnect_connection(
 ) -> dict[str, bool]:
     """Forget this scope's grant for a connection. 404s for a non-``Connectable`` resolver, exactly as
     ``authorize`` does: a connection with no consent flow has no grant to forget either, and the same
-    question ("is this connection interactive?") must not get two different answers."""
+    question ("is this connection interactive?") must not get two different answers.
+
+    Deliberately **not** gated on ``required_role`` (ADR 0074), unlike ``authorize``. The two are not
+    symmetric: the role decides whether an administrator lets this person *use* the connection, and
+    withdrawing your own third-party credential is not a use of it. Gating this would strand a user
+    whose role was revoked with a live grant at the provider and no way to take it back — the
+    opposite of what revoking the role was for.
+    """
     spec = _connection_or_404(request, connection_id)
     if not isinstance(spec.resolver, Connectable):
         raise HTTPException(status_code=404, detail=f"Connection {connection_id!r} has nothing to disconnect")

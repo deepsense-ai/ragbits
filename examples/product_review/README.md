@@ -51,7 +51,7 @@ The same aggregator served through the `ragbits` AG-UI stack — this one *does*
 
 ```bash
 uv run examples/product_review/server.py   # AG-UI server on http://127.0.0.1:8100
-cd frontend && npm run dev:chat            # ragbits chat UI on http://localhost:5173
+cd channels/web && npm run dev:chat            # ragbits chat UI on http://localhost:5173
 ```
 
 One served turn spans **several** agent runs ([ADR 0008](../../docs/adr/0008-a-turn-may-span-several-runs.md)): the planner and each reviewer run

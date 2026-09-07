@@ -31,7 +31,7 @@ Run (workspace venv — no database service needed; storage is an embedded file 
 
     uv run examples/ragbits_travel/server.py
 
-then start the frontend (``cd frontend && npm run dev:chat``) and chat at http://localhost:5173.
+then start the frontend (``cd channels/web && npm run dev:chat``) and chat at http://localhost:5173.
 Needs ``OPENAI_API_KEY`` (LiteLLM routes ``gpt-4o-mini`` by default; override with ``RAGBITS_MODEL``).
 
 Or just run ``mise r examples:ragbits-travel`` to start both at once.

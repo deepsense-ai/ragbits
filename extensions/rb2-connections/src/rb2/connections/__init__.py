@@ -76,6 +76,7 @@ from .tools import (
     ToolDescriptor,
     ToolSpec,
     UnsupportedAnnotation,
+    authorized_for,
     connection_credential,
     describe_tools,
     resolve_connected_tools,
@@ -136,6 +137,7 @@ class ConnectionsExtension(Extension):
         resolver: CredentialResolver,
         description: str | None = None,
         credential_only: bool = False,
+        required_role: str | None = None,
     ) -> ConnectionsExtension:
         """Declare an optional capability a signed-in user (or their tenant) can opt into later
         from the widget.
@@ -153,6 +155,12 @@ class ConnectionsExtension(Extension):
         Pass ``credential_only=True`` when the app reads the credential itself with
         :func:`connection_credential` instead of registering tools — otherwise :meth:`_configure`
         warns at boot that connecting this does nothing, which is the whole point of that check.
+
+        ``required_role`` puts an administrator's decision in front of the user's own (ADR 0074):
+        only a caller whose ``Principal.roles`` carries that name may authorize the connection or
+        have its tools built. Omit it and the connection behaves as every connection did before —
+        offered to anyone signed in. The name must be one the project *declares*, or no
+        administrator will be able to assign it (see :meth:`required_roles`).
         """
         if connection_id in self._specs:
             raise ValueError(f"connection {connection_id!r} is already declared")
@@ -162,6 +170,7 @@ class ConnectionsExtension(Extension):
             description=description,
             resolver=resolver,
             credential_only=credential_only,
+            required_role=required_role,
         )
         return self
 
@@ -187,6 +196,22 @@ class ConnectionsExtension(Extension):
 
     def connections(self) -> dict[str, ConnectionSpec]:
         return dict(self._specs)
+
+    def required_roles(self) -> list[str]:
+        """Every role some declared connection gates on, sorted and deduplicated.
+
+        The names live in the ``add(...)`` calls and nowhere else; this is how an app hands them to
+        whatever assembles its role vocabulary, so that adding a gated connection does not also mean
+        remembering to type its role into a second place::
+
+            app.use(auth(sign_in_providers(), roles=[*declared_roles(), *conns.required_roles()]))
+
+        Composed by the *app* rather than discovered by the identity extension, deliberately and for
+        now: an extension contributing to the role vocabulary would be a new Extensions -> Identity
+        relationship, and inventing one as a side effect of this feature is a bigger decision than
+        this feature. An app naming both halves is explicit and costs one line.
+        """
+        return sorted({spec.required_role for spec in self._specs.values() if spec.required_role})
 
     def connection_tool_classes(self) -> dict[str, type]:
         return dict(self._tool_classes)
@@ -330,6 +355,7 @@ __all__ = [
     "ToolSpec",
     "UnsupportedAnnotation",
     "Validatable",
+    "authorized_for",
     "connection_credential",
     "connections",
     "describe_tools",

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { signOut } from '@ragbits/agui'
+import { returnToFor } from '../returnTo'
 
 type Status =
     | 'checking'
@@ -340,7 +341,7 @@ function SignedOut({
     const signInWith = async (name: string) => {
         setError(null)
         try {
-            const returnTo = encodeURIComponent(window.location.href)
+            const returnTo = encodeURIComponent(returnToFor(apiUrl))
             const res = await fetch(
                 `${apiUrl}/api/auth/authorize/${encodeURIComponent(name)}?return_to=${returnTo}`,
                 { credentials: 'include' }

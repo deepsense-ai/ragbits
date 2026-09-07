@@ -25,7 +25,7 @@ frontend, then open http://localhost:5175. Ask the sidebar and the popup somethi
 
 To drive it with a real agent instead of the mock, start a travel server
 (`uv run examples/pydantic_travel/server.py`, see [`pydantic_travel/`](../pydantic_travel/README.md))
-and run `cd frontend && npm run dev:embed` — both serve AG-UI on :8100.
+and run `cd channels/web && npm run dev:embed` — both serve AG-UI on :8100.
 
 ## Embedding in your own app
 

@@ -73,7 +73,7 @@ own — it replays recorded fixtures. Pairing it with `server/` here lets you al
 and compare against the same events rendered in the chat app:
 
 ```bash
-cd frontend
+cd channels/web
 npm run dev:browser   # → http://localhost:5174 (event catalog + scenario replay)
 npm run dev:chat      # → http://localhost:5173 (chat UI, needs server/ running)
 ```

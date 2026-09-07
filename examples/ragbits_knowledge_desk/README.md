@@ -51,7 +51,7 @@ Or run the pieces separately:
 
 ```bash
 uv run examples/ragbits_knowledge_desk/server.py   # AG-UI server on http://127.0.0.1:8100
-cd frontend && npm run dev:chat                    # chat UI on http://localhost:5173
+cd channels/web && npm run dev:chat                    # chat UI on http://localhost:5173
 ```
 
 ## What else carries over

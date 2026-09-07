@@ -111,7 +111,7 @@ def resolve_frontend_dir(frontend_dir: str | Path | None) -> Path | None:
     if not (frontend_dir / "index.html").is_file():
         raise ValueError(
             f"frontend_dir {str(frontend_dir)!r} has no index.html — build the frontend first "
-            "(cd frontend && npm install && npm run build --workspace=apps/chat)"
+            "(cd channels/web && npm install && npm run build --workspace=apps/chat)"
         )
     return frontend_dir
 

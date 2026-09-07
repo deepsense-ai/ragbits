@@ -10,6 +10,31 @@ A Pydantic AI agent that researches flights, with two tools:
   let the agent add/list/cancel calendar events for the trip. See
   [`../_shared/calendar_tools.py`](../_shared/calendar_tools.py) — the same tool class the
   OpenAI and Claude examples use, unchanged.
+- **Gmail** (optional, per-user) — a second, independent Connect button on the same Google
+  account: search the mailbox for booking confirmations, read one, and save a trip email as a
+  **draft** (never sent — connection tools have no approval gate). See
+  [`../_shared/gmail_tools.py`](../_shared/gmail_tools.py).
+- **Google Drive** (optional, per-user) — save an itinerary or packing list as a Google Doc, list
+  what was saved before, read one back, revise it, or hand it over as a download. Scoped to
+  `drive.file`, so the agent reaches files created by or explicitly shared/opened with the OAuth
+  app—not the whole Drive, and not just this conversation's files. See
+  [Google's scope guide](https://developers.google.com/workspace/drive/api/guides/api-specific-auth)
+  and [`../_shared/drive_tools.py`](../_shared/drive_tools.py).
+
+  Getting a document back out is deliberately two tools, because "what does it say?" and "give me
+  that document" are different requests. `read_trip_document` pulls the text into the model's
+  context, for when it has to reason over it; `deliver_trip_document` exports the file and hands it
+  straight to the user as a download card via
+  [`rb2.emit_artifact`](../../docs/features/files-and-multimodal/blob-storage.md), returning the
+  model nothing but a one-line confirmation. A tool result joins `agent_history` and is replayed on
+  every later turn, so reading a document the user only wanted to *have* is a cost paid for the rest
+  of the conversation.
+
+The three Google connections share one OAuth2 client and one callback route, but stay three
+connections rather than one: a grant is stored per `(user, connection_id)`, so opting into the
+calendar without handing over the mailbox is a state a user can actually be in — and widening an
+existing connection's scopes would read as Disconnected for everyone already on it. They are not
+even in the same risk class: Drive's scope is non-sensitive, Gmail's two are restricted.
 
 ## Run it
 
@@ -22,9 +47,13 @@ http://localhost:5173 to chat in the browser.
 
 Needs `OPENAI_API_KEY` (or `PYDANTIC_AI_MODEL=anthropic:...` + `ANTHROPIC_API_KEY`). No database
 service: history persists to an embedded database file created on first run. A repo-root `.env` is picked up
-automatically if present — it also needs `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` (the app
-declares the Google Calendar connection unconditionally, and `RagbitsApp.fastapi()` validates
-every declared connection at boot).
+automatically if present. `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` are optional: without them
+the app declares no Google connection at all and simply runs with no calendar, mail or document
+tools (it prints a note saying so at startup). With them set, the Google Cloud project behind the
+client also needs the **Google Calendar API**, **Gmail API** and **Google Drive API** enabled, and
+each connection's scopes added to its OAuth consent screen. Only the Gmail scopes are *restricted*
+— outside the project's own test users those need Google's app verification; `calendar.events` and
+`drive.file` do not.
 
 ## Signing in
 
@@ -72,7 +101,7 @@ The same agent served through the `ragbits` AG-UI stack — this one *does* use 
 
 ```bash
 uv run examples/pydantic_travel/server.py   # AG-UI server on http://127.0.0.1:8100
-cd frontend && npm run dev:chat             # ragbits chat UI on http://localhost:5173
+cd channels/web && npm run dev:chat             # ragbits chat UI on http://localhost:5173
 ```
 
 It registers the agent with `@ragbits.init_agent`: the decorated function gets

@@ -22,6 +22,7 @@ const CONNECTION: ConnectionStatus = {
     description: null,
     connected: false,
     connectable: true,
+    authorized: true,
 }
 
 function fakePopup() {
@@ -191,5 +192,24 @@ describe('ConnectionsPanel non-connectable connections', () => {
         expect(
             screen.queryByRole('button', { name: /^(Connect|Disconnect)$/ })
         ).not.toBeInTheDocument()
+    })
+})
+
+describe('ConnectionsPanel unauthorized connections', () => {
+    it('states that the connection is unavailable instead of offering a Connect button', async () => {
+        // An administrator has not granted this user the connection's role, so `authorize` would
+        // 403. A button whose refusal the user cannot interpret is worse than no button: the fix is
+        // to ask a person, and the row has to say so.
+        const client = {
+            origin: API_ORIGIN,
+            list: vi.fn().mockResolvedValue([{ ...CONNECTION, authorized: false }]),
+            authorizeUrl: vi.fn(),
+            disconnect: vi.fn(),
+        } as unknown as ConnectionsClient
+
+        render(<ConnectionsPanel client={client} />)
+
+        expect(await screen.findByText('Not available')).toBeInTheDocument()
+        expect(screen.queryByRole('button', { name: 'Connect' })).toBeNull()
     })
 })

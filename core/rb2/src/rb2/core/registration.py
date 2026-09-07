@@ -45,8 +45,15 @@ AgentFunction = Callable[..., AsyncIterator[Any]]
 class UserContext:
     """Who and where a run is for — the request-scoped identity handed to agent functions.
 
-    ``user_id``/``email``/``groups`` come from the authenticated ``Principal`` (Task 0002) — never
-    from client-supplied ``forwardedProps``, which stays available for genuinely app-level settings.
+    ``user_id``/``email``/``groups``/``roles`` come from the authenticated ``Principal`` (Task 0002)
+    — never from client-supplied ``forwardedProps``, which stays available for genuinely app-level
+    settings.
+
+    ``groups`` and ``roles`` differ in who gets to write them, and an agent deciding anything should
+    read ``roles`` (ADR 0073): ``groups`` carries the identity provider's names, which whoever
+    administers that IdP chooses, while ``roles`` carries only what this project's own administrator
+    assigned in the access panel. Roles also still appear *within* ``groups``, unchanged, because
+    that is where they have always arrived.
 
     What extensions hand the model this turn — tool specs and context blocks, the ``before``-phase
     annotation labels among them — is not here: it is ``rb2.current_capabilities()``
@@ -59,6 +66,8 @@ class UserContext:
     user_id: str | None = None
     email: str | None = None
     groups: list[str] = field(default_factory=list)
+    #: Administrator-assigned, project-local — the half of the identity a gate may trust.
+    roles: list[str] = field(default_factory=list)
     forwarded_props: dict[str, Any] = field(default_factory=dict)
 
 
@@ -223,6 +232,7 @@ def user_context_from(ctx: TurnContext) -> UserContext:
         user_id=principal.user_id if principal else None,
         email=principal.email if principal else None,
         groups=list(principal.groups) if principal else [],
+        roles=list(principal.roles) if principal else [],
         forwarded_props=forwarded,
     )
 

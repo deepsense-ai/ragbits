@@ -30,6 +30,22 @@ class Principal:
     re-read from the environment at each call site, which is what lets ownership checks relax for a
     dev principal without a process-global switch deciding it for every request in the process.
     Anything that needs a real person — sharing, invite redemption — refuses an anonymous principal.
+
+    ``groups`` and ``roles`` are two different provenances and only one of them is trustworthy for
+    a decision (ADR 0073).
+
+    - ``groups`` is what the *identity provider* said about this person — an OIDC ``groups`` claim,
+      a Google Groups lookup. Useful, and entirely outside this deployment's control: whoever
+      administers the IdP chooses the names in it.
+    - ``roles`` is what *this project's own administrator* recorded against this user, through the
+      launcher's access panel. It is written by nothing else, and an identity provider cannot put a
+      name into it. Its sole writer is ``rb2.auth.identity._with_project_access``, reading the
+      project's ``auth/users`` row.
+
+    A gate therefore reads ``roles`` and never ``groups``: an IdP whose group happens to be spelled
+    like one of this project's roles must not thereby confer it. Roles are still *copied into*
+    ``groups`` on the way to an agent, which is where they have always arrived — that direction is
+    safe, because it cannot put an IdP's name into ``roles``.
     """
 
     user_id: str
@@ -37,4 +53,7 @@ class Principal:
     email: str | None = None
     email_verified: bool = False
     groups: list[str] = field(default_factory=list)
+    #: Administrator-assigned, project-local. See the class docstring for why this is separate from
+    #: ``groups`` rather than merged into it.
+    roles: list[str] = field(default_factory=list)
     anonymous: bool = False

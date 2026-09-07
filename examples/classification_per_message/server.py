@@ -26,7 +26,7 @@ Run (workspace venv — no database service needed; storage is an embedded file 
 
     uv run examples/classification_per_message/server.py
 
-then start the frontend (``cd frontend && npm run dev:chat``) and chat at http://localhost:5173.
+then start the frontend (``cd channels/web && npm run dev:chat``) and chat at http://localhost:5173.
 Needs ``OPENAI_API_KEY`` (or ``PYDANTIC_AI_MODEL=...`` + that provider's key).
 
 Or just run ``mise r examples:classification-per-message`` to start both at once.

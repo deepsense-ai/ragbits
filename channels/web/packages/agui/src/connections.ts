@@ -26,6 +26,13 @@ export interface ConnectionStatus {
      * before this flag was added were all connectable.
      */
     connectable: boolean
+    /**
+     * Whether an administrator has granted this user the role the connection requires. A connection
+     * that declares none is authorized for everyone. `false` means Connect would be refused with a
+     * 403, so the panel says who to ask instead of offering a button that cannot work. Defaults to
+     * `true`, like `connectable`: a server predating the flag gates nothing.
+     */
+    authorized: boolean
 }
 
 interface ConnectionStatusRow {
@@ -34,6 +41,7 @@ interface ConnectionStatusRow {
     description?: string | null
     connected?: boolean
     connectable?: boolean
+    authorized?: boolean
 }
 
 export interface ConnectionsClientConfig {
@@ -79,6 +87,7 @@ export class ConnectionsClient {
             description: row.description ?? null,
             connected: row.connected === true,
             connectable: row.connectable !== false,
+            authorized: row.authorized !== false,
         }))
     }
 

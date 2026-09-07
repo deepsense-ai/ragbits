@@ -19,7 +19,7 @@ Run (workspace venv — no database service needed; storage is an embedded file 
 
     uv run examples/pydantic_travel/server.py
 
-then start the frontend (``cd frontend && npm run dev:chat``) and chat at http://localhost:5173.
+then start the frontend (``cd channels/web && npm run dev:chat``) and chat at http://localhost:5173.
 Needs ``OPENAI_API_KEY`` (or ``PYDANTIC_AI_MODEL=anthropic:...`` + ``ANTHROPIC_API_KEY``).
 
 Or just run ``mise r examples:pydantic-travel`` to start both at once.
@@ -28,7 +28,7 @@ Or just run ``mise r examples:pydantic-travel`` to start both at once.
 from __future__ import annotations
 
 import sys
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -59,10 +59,14 @@ from rb2.auth.config import (
 from rb2.connections.config import google_client_id, google_client_secret
 from rb2.skills import skills
 
-# GoogleCalendarTools is shared verbatim across the travel examples — add examples/_shared to the path.
+# The connected tool classes are shared verbatim across the travel examples — add examples/_shared
+# to the path. None of them imports an agent SDK; each is a plain httpx client the framework
+# instantiates with a resolved credential.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
 
 from calendar_tools import GoogleCalendarTools  # noqa: E402  # ty: ignore[unresolved-import]
+from drive_tools import GoogleDriveTools  # noqa: E402  # ty: ignore[unresolved-import]
+from gmail_tools import GmailTools  # noqa: E402  # ty: ignore[unresolved-import]
 
 app = rb2.create_app()
 
@@ -88,8 +92,14 @@ BASE = rb2.config.base_url().rstrip("/")
 CORP_ISSUER = "http://localhost:9000"
 
 
-def sign_in_providers() -> list[SignInProvider]:
-    """The providers this deployment offers, in the order the sign-in screen renders them."""
+def sign_in_providers(roles: Sequence[str]) -> list[SignInProvider]:
+    """The providers this deployment offers, in the order the sign-in screen renders them.
+
+    ``roles`` is the project's role vocabulary — every name an administrator may assign in the
+    console's access panel. Passed in rather than read from the environment here, because half of it
+    now comes from the connections catalog (ADR 0074) and a vocabulary assembled in two places is a
+    role that exists in one of them.
+    """
     providers: list[SignInProvider] = []
 
     # 1. Google. Skipped rather than half-configured when there is no client: a button that leads
@@ -104,7 +114,7 @@ def sign_in_providers() -> list[SignInProvider]:
                     redirect_uri=f"{BASE}/api/auth/callback/google",
                     ggg_url=ggg_url(),
                     ggg_token=ggg_token(),
-                    roles=declared_roles(),
+                    roles=tuple(roles),
                 )
             )
         )
@@ -147,24 +157,42 @@ def sign_in_providers() -> list[SignInProvider]:
     return providers
 
 
-app.use(auth(sign_in_providers()))
-
-# An optional capability the user opts into from the widget: connecting it grants the extra Google
-# Calendar scope on the same account (incremental authorization) and unlocks GoogleCalendarTools for
-# this user's turns. Until then the agent simply has no calendar tools. OAuth2Resolver is the
-# reusable, provider-agnostic piece — a future Slack (or any other OAuth2 provider) connection would
-# be a second OAuth2ProviderConfig plus a second OAuth2Resolver(...), no other framework code changes.
+# Three optional capabilities the user opts into from the widget, one Connect button each:
+# connecting one grants the extra Google scope on the same account (incremental authorization) and
+# unlocks that connection's tool class for this user's turns. Until then the agent simply has no
+# calendar, mail or document tools. OAuth2Resolver is the reusable, provider-agnostic piece — a
+# future Slack (or any other OAuth2 provider) connection would be a second OAuth2ProviderConfig plus
+# another OAuth2Resolver(...), no other framework code changes.
+#
+# Note what stayed the same between the second connection and the third: nothing outside this block
+# and the tool class itself. That is the property the connections seam exists to have.
+#
+# All three run on the *same* Google OAuth2 client: the built-in GOOGLE provider defaults its
+# client_id/client_secret from GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET, and every connection shares
+# the one callback route (/api/connections/callback), so a further Google connection needs no second
+# client and no second redirect URI registered at Google.
+#
+# They are nonetheless three *connections* rather than one carrying every scope, and that is the
+# design rather than an accident. Grants are stored per (scope_key, connection_id), so opt-in stays
+# per capability — calendar without mailbox access is a state a user can actually be in, and the
+# three scope sets are not even in the same risk class (Drive's is non-sensitive; Gmail's two are
+# restricted), so one blanket consent would price the cheapest capability at the dearest one's. And
+# OAuth2Resolver.resolve re-checks the declared scopes against the stored grant on every turn:
+# widening google-calendar's scope list would make every existing calendar grant scope-short, which
+# reads as Disconnected in the panel until each user re-consents.
+#
 # Google is optional here, and "optional" has to mean the server still starts without it: the
 # framework validates every declared connection at boot, so declaring a Google connection with no
 # GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET fails the build outright. Check once, up front, and simply
-# do not declare the capability when its provider is unconfigured — nothing is registered, and the
-# turn's capability set simply carries no calendar tools.
+# do not declare the capabilities when their provider is unconfigured — nothing is registered, and
+# the turn's capability set simply carries no Google tools.
 GOOGLE_CONFIGURED = bool(google_client_id() and google_client_secret())
 
 if GOOGLE_CONFIGURED:
     conns = connections()
     conns.add(
         "google-calendar",
+        required_role="google-calendar",
         display_name="Google Calendar",
         description="Let the assistant add and cancel calendar events for your trips.",
         resolver=OAuth2Resolver(
@@ -174,14 +202,59 @@ if GOOGLE_CONFIGURED:
         ),
     )
     conns.tools("google-calendar")(GoogleCalendarTools)
+    conns.add(
+        "google-gmail",
+        required_role="google-gmail",
+        display_name="Gmail",
+        description="Let the assistant find your booking confirmations and draft trip emails for you.",
+        resolver=OAuth2Resolver(
+            provider=GOOGLE,
+            # `gmail.readonly` reads the mailbox; `gmail.compose` writes drafts (it also permits
+            # sending, which GmailTools deliberately never does — see its module docstring). Both
+            # are *restricted* scopes at Google: fine for the project's own test users, but a
+            # production deployment needs app verification before outside users can consent.
+            scopes=[
+                "https://www.googleapis.com/auth/gmail.readonly",
+                "https://www.googleapis.com/auth/gmail.compose",
+            ],
+            scope_kind="user",
+        ),
+    )
+    conns.tools("google-gmail")(GmailTools)
+    conns.add(
+        "google-drive",
+        required_role="google-drive",
+        display_name="Google Drive",
+        description="Let the assistant save your itineraries and trip notes as documents in Drive.",
+        resolver=OAuth2Resolver(
+            provider=GOOGLE,
+            # `drive.file` grants access only to files this app itself created — not the user's
+            # existing Drive. That is the whole capability GoogleDriveTools needs, and unlike the
+            # Gmail scopes above it is *non-sensitive*: no app verification, so this connection
+            # works for outside users on an unverified deployment. Reading the user's own documents
+            # would mean `drive.readonly`, a restricted scope and a far larger ask.
+            scopes=["https://www.googleapis.com/auth/drive.file"],
+            scope_kind="user",
+        ),
+    )
+    conns.tools("google-drive")(GoogleDriveTools)
     app.use(conns)
 else:
     conns = None
     print(
-        "NOTE: GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET are not set — the Google Calendar connection\n"
-        "      is disabled and the agent runs without calendar tools. Set them in .env to enable it.",
+        "NOTE: GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET are not set — the Google Calendar, Gmail and\n"
+        "      Drive connections are disabled and the agent runs without their tools. Set them in\n"
+        "      .env to enable them.",
         flush=True,
     )
+
+# Installed last, and that ordering is the point: the role vocabulary an administrator picks from is
+# `AUTH_ROLES` *plus* every role a declared connection gates on. Assembled here, from the catalog
+# that already names them, so adding a gated connection does not also mean remembering to type its
+# role into a second place — and so `_validated_roles` cannot reject the very role the connection
+# needs. A connections catalog contributing to the identity vocabulary by itself would be a new
+# Extensions -> Identity relationship; one line in the app is the smaller thing.
+app.use(auth(sign_in_providers([*declared_roles(), *(conns.required_roles() if conns else [])])))
 
 
 @app.agent(name="flight_search")
@@ -194,9 +267,12 @@ async def flight_search(
 ) -> AsyncIterator[AgentStreamEvent | AgentRunResultEvent]:
     """One turn of the flight-search agent, as a native Pydantic AI event stream.
 
-    Calendar tools are attached per turn, only when the current user has connected Google Calendar —
-    the framework did the grant lookup + token refresh before this function ran, and
-    ``build_tools()`` renders this turn's capability set as ready-to-use toolsets.
+    Connection tools are attached per turn, and only the ones the current user has actually
+    connected — the framework did the grant lookup + token refresh for each before this function
+    ran, and ``build_tools()`` renders this turn's capability set as ready-to-use toolsets. A user
+    with Google Calendar connected and Gmail not gets the calendar tools and nothing else; this
+    function does not know or care which, and gained no line when the second and third connections
+    were added.
     """
     deps = FlightSearchDeps()  # per-turn plan scratchpad; the plan itself streams as tool calls
     toolsets = build_tools()

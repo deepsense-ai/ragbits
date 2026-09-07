@@ -98,11 +98,11 @@ The same agent served through the `ragbits` AG-UI stack — this one *does* use 
 (run `uv sync` first — no database service needed; the server creates its embedded database file on first run):
 
 ```bash
-cd frontend && npm run build --workspace=apps/chat   # once, or after UI changes
+cd channels/web && npm run build --workspace=apps/chat   # once, or after UI changes
 uv run examples/trip_concierge/server.py             # API + chat UI on http://127.0.0.1:8100
 ```
 
-For UI development with hot reload, `cd frontend && npm run dev:chat` still works — the Vite dev
+For UI development with hot reload, `cd channels/web && npm run dev:chat` still works — the Vite dev
 server proxies `/agui`, `/api`, and `/blobs` to the backend — but Google sign-in redirects land on
 the backend origin, so use the consolidated server when exercising auth.
 

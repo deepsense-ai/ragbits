@@ -40,7 +40,7 @@ The agent served through the `ragbits` AG-UI stack (run `uv sync` first):
 
 ```bash
 uv run examples/claude_travel/server.py    # AG-UI server on http://127.0.0.1:8100
-cd frontend && npm run dev:chat            # ragbits chat UI on http://localhost:5173
+cd channels/web && npm run dev:chat            # ragbits chat UI on http://localhost:5173
 ```
 
 Claude's adapter is a *class* adapter (`ClaudeAgentAdapter`), served via

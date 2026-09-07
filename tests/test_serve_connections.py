@@ -672,6 +672,7 @@ def test_list_connections_reports_status(conn_client, db_conn, conn_user):
             "description": "calendar events",
             "connected": False,
             "connectable": True,  # an OAuth2 connection has a consent flow, so the widget may offer Connect
+            "authorized": True,  # this one declares no `required_role`, so nobody needs one (ADR 0074)
         }
     ]
 

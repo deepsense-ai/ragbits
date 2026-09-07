@@ -244,3 +244,19 @@
 .usersTable tr.accessDetail td{display:block;padding:var(--gap-2) 0 var(--gap-1)}
 }
 .recentLink{color:#557144;text-decoration:none;font-weight:600}.recentLink:hover{text-decoration:underline}.recentLink b{font-size:14px;margin-left:2px}
+
+/* Project-local role chips and editor, distinct from console role summaries. */
+.accessTable tr.isDisabled .roleChip{background:#eef0ed;color:#8d968f}
+.accessDetailPanes{display:grid;gap:18px;padding:4px 0 8px}
+.accessDetailRoles{display:grid;gap:9px}
+.accessDetailLegend{font:500 10px 'DM Mono';letter-spacing:1.3px;color:#78837c;margin:0}
+.roleGrid{display:flex;flex-wrap:wrap;gap:8px}
+.accessDetailNote{margin:0;font-size:12px;line-height:1.5;color:#7c8780;max-width:70ch}
+.accessRoles{display:flex;align-items:center;justify-content:flex-end;gap:10px}
+.projectRoleSummary{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:4px;max-width:190px;border:0;background:none;padding:0;cursor:pointer;color:inherit;text-align:right}
+.roleChip{background:#e8f1dc;color:#3f5b2d;border-radius:99px;padding:2px 8px;font-size:11px;line-height:1.5;white-space:nowrap}
+.roleNone{color:#9aa49d;font-size:11px}
+.projectRoleSummary:hover .roleChip{background:#dcebc9}
+.projectRoleSummary:hover .roleNone{color:#6d7b72;text-decoration:underline}
+.accessPanel.compact .accessTable td.accessRoles{grid-area:1/4/2/5;display:flex;align-items:center;justify-content:flex-end;gap:10px}
+.accessPanel.compact .projectRoleSummary{max-width:120px}

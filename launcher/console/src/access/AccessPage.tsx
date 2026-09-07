@@ -693,27 +693,28 @@ export function AccessPanel({ project, compact = false }: { project: string; com
                                                     : '—'}
                                             </td>
                                             <td className="accessRoles">
-                                                {roleChoices.map((role) => (
-                                                    <button
-                                                        key={role}
-                                                        className="rolePill"
-                                                        role="switch"
-                                                        aria-checked={user.roles.includes(role)}
-                                                        aria-label={`${role} role for ${displayName(user)}`}
-                                                        disabled={!editable || working}
-                                                        title={`The project-local role "${role}". It reaches this project\u2019s agents as UserContext.groups and confers no console privilege.`}
-                                                        onClick={() =>
-                                                            void write(user, {
-                                                                roles: user.roles.includes(role)
-                                                                    ? user.roles.filter((held) => held !== role)
-                                                                    : [...new Set([...user.roles, role])],
-                                                                disabled: user.disabled,
-                                                            })
-                                                        }
-                                                    >
-                                                        {role}
-                                                    </button>
-                                                ))}
+                                                {/* A summary, not the control. Assigning happens in
+                                                    the expanded panel: with a role per connection a
+                                                    project can easily declare five, and five pills
+                                                    per row crowded the name out of its own column.
+                                                    Clicking it opens that panel, so the thing you
+                                                    are looking at is the thing you click. */}
+                                                <button
+                                                    className="projectRoleSummary"
+                                                    aria-expanded={open}
+                                                    aria-label={`Roles for ${displayName(user)}`}
+                                                    onClick={() => setExpanded(open ? null : user.user_id)}
+                                                >
+                                                    {user.roles.length ? (
+                                                        user.roles.map((role) => (
+                                                            <span key={role} className="roleChip">
+                                                                {role}
+                                                            </span>
+                                                        ))
+                                                    ) : (
+                                                        <span className="roleNone">no roles</span>
+                                                    )}
+                                                </button>
                                                 <button
                                                     className="accessSwitch"
                                                     role="switch"
@@ -744,7 +745,13 @@ export function AccessPanel({ project, compact = false }: { project: string; com
                                         {open && (
                                             <tr className="accessDetail">
                                                 <td colSpan={9}>
-                                                    <UserDetail user={user} />
+                                                    <UserDetail
+                                                        user={user}
+                                                        roleChoices={roleChoices}
+                                                        editable={editable}
+                                                        working={working}
+                                                        onWrite={write}
+                                                    />
                                                 </td>
                                             </tr>
                                         )}
@@ -822,17 +829,97 @@ export function AccessPage({ project, onBack }: { project: string; onBack: () =>
  * console now (ADR 0062) — reached from the analytics rows and the reports tab, which do carry the
  * `(tenant, conversation)` an address needs.
  */
-function UserDetail({ user }: { user: AccessUser }) {
+function UserDetail({
+    user,
+    roleChoices,
+    editable,
+    working,
+    onWrite,
+}: {
+    user: AccessUser
+    roleChoices: string[]
+    editable: boolean
+    working: boolean
+    onWrite: (user: AccessUser, patch: { roles: string[]; disabled: boolean }) => void
+}) {
     const usage = user.usage
-    if (!usage) {
-        return (
-            <p className="accessUnknown">
-                {user.in_directory === false
-                    ? 'Analytics saw this user but the project has no sign-in record for them.'
-                    : 'No usage recorded for this user yet.'}
+    return (
+        <div className="accessDetailPanes">
+            <RoleEditor
+                user={user}
+                roleChoices={roleChoices}
+                editable={editable}
+                working={working}
+                onWrite={onWrite}
+            />
+            {usage ? (
+                <UserUsage user={user} usage={usage} />
+            ) : (
+                <p className="accessUnknown">
+                    {user.in_directory === false
+                        ? 'Analytics saw this user but the project has no sign-in record for them.'
+                        : 'No usage recorded for this user yet.'}
+                </p>
+            )}
+        </div>
+    )
+}
+
+/** The roles an administrator may assign, as a labelled group of switches.
+ *
+ * Rendered whatever the usage panel below says, and that is the point of splitting them: a user with
+ * no recorded usage is *precisely* the one being granted access for the first time, and the old
+ * early-return on missing usage would have hidden the control from them.
+ */
+function RoleEditor({
+    user,
+    roleChoices,
+    editable,
+    working,
+    onWrite,
+}: {
+    user: AccessUser
+    roleChoices: string[]
+    editable: boolean
+    working: boolean
+    onWrite: (user: AccessUser, patch: { roles: string[]; disabled: boolean }) => void
+}) {
+    return (
+        <section className="accessDetailRoles" aria-label={`Roles for ${displayName(user)}`}>
+            <p className="accessDetailLegend">ROLES</p>
+            <div className="roleGrid">
+                {roleChoices.map((role) => (
+                    <button
+                        key={role}
+                        className="rolePill"
+                        role="switch"
+                        aria-checked={user.roles.includes(role)}
+                        aria-label={`${role} role for ${displayName(user)}`}
+                        disabled={!editable || working}
+                        title={`The project-local role "${role}". Agents read it as UserContext.roles and a connection may require it; it confers no console privilege.`}
+                        onClick={() =>
+                            void onWrite(user, {
+                                roles: user.roles.includes(role)
+                                    ? user.roles.filter((held) => held !== role)
+                                    : [...new Set([...user.roles, role])],
+                                disabled: user.disabled,
+                            })
+                        }
+                    >
+                        {role}
+                    </button>
+                ))}
+            </div>
+            <p className="accessDetailNote">
+                {editable
+                    ? 'Assigned by this project, for this project. A role decides what an agent lets this person reach.'
+                    : 'This project has no directory record for this user, so there is nothing to assign a role to yet.'}
             </p>
-        )
-    }
+        </section>
+    )
+}
+
+function UserUsage({ user, usage }: { user: AccessUser; usage: NonNullable<AccessUser['usage']> }) {
     return (
         <div className="accessDetailBody">
             <div className="detailRows">

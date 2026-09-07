@@ -117,6 +117,6 @@ Then open <http://localhost:5173> and type a message — try keywords like *imag
 
 ```bash
 uv run pytest tests/              # Python (storage is a temp redb file — no services needed)
-cd frontend && npm test           # frontend (vitest)
+cd channels/web && npm test           # frontend (vitest)
 cargo test -p ragbits               # launcher
 ```

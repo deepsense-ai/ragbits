@@ -411,15 +411,8 @@ async def test_settings_the_user_saved_reach_the_interface():
     assert seen["settings"] == {"style": "detailed", "extended_reasoning": True}
 
 
-async def test_group_membership_reaches_both_places_a_v1_app_may_read_it():
-    """v1's `User` carries `roles` AND a free-form `metadata`, and ported apps disagree about which
-    holds group membership: a v1 app's persistence may write `metadata["groups"]` and its RBAC
-    reads it from there, while `roles` is the field the name suggests.
-
-    Filling only one does not error — it silently resolves to no groups, which for a fail-closed
-    policy quietly strips a signed-in user's access and for a fail-open one nobody notices at all.
-    The adapter cannot know which convention an app chose, so it writes both.
-    """
+async def test_v1_roles_exclude_identity_provider_groups():
+    """An IdP group named like a privileged role remains context, never authority."""
     from rb2.serve.identity import Principal
 
     seen: dict = {}
@@ -430,13 +423,19 @@ async def test_group_membership_reaches_both_places_a_v1_app_may_read_it():
             yield self.create_text_response("ok")
 
     ctx = _ctx()
-    ctx.principal = Principal(user_id="u1", tenant_key="t", email="a@b.c", groups=["eng@x.com", "hr@x.com"])
+    ctx.principal = Principal(
+        user_id="u1",
+        tenant_key="t",
+        email="a@b.c",
+        groups=["google-drive", "hr@x.com"],
+        roles=["reader"],
+    )
     await _collect(Aware, ctx)
 
     user = seen["user"]
     assert user is not None
-    assert user.roles == ["eng@x.com", "hr@x.com"]
-    assert user.metadata["groups"] == ["eng@x.com", "hr@x.com"]
+    assert user.roles == ["reader"]
+    assert user.metadata["groups"] == ["google-drive", "hr@x.com"]
     assert user.email == "a@b.c"
 
 

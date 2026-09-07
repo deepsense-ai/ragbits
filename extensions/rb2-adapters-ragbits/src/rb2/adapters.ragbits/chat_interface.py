@@ -785,14 +785,10 @@ def _chat_context(ctx: TurnContext, scratch: dict, approvals: list[dict]) -> Cha
 def _user_of(ctx: TurnContext) -> User | None:
     """The authenticated principal as v1's ``User``, so a v1 app's own authorization still works.
 
-    **Group membership is written to both places a v1 app might read it.** v1's ``User`` carries a
-    ``roles`` list *and* a free-form ``metadata`` dict, and ported apps disagree about which one
-    holds group membership — a v1 app's persistence layer may write ``metadata["groups"]`` and read it
-    back from there, while ``roles`` is the field the name suggests. Filling only one makes
-    the promise in this docstring false for every app that picked the other: its authorization does
-    not error, it silently resolves to no groups, which for a fail-closed policy means a signed-in
-    user quietly loses access and for a fail-open one means nobody notices at all. The adapter cannot
-    know which convention a given app chose, and writing both costs a list copy.
+    ``roles`` contains only the project's administrator-assigned roles. Identity-provider groups
+    remain available in ``metadata["groups"]``, but never become authorization roles through this
+    compatibility boundary (ADR 0073). A ported app that used ``roles`` for group segmentation must
+    read that metadata field instead.
 
     ``metadata["groups"]`` is set even when empty, so an app can tell "ragbits filled this in and the
     user has no groups" apart from "nothing filled this in".
@@ -805,7 +801,7 @@ def _user_of(ctx: TurnContext) -> User | None:
         user_id=principal.user_id,
         username=principal.email or principal.user_id,
         email=principal.email,
-        roles=groups,
+        roles=list(principal.roles),
         metadata={"groups": list(groups)},
     )
 

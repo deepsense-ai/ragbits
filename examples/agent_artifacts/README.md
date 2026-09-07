@@ -50,7 +50,7 @@ The same agent served through the `ragbits` AG-UI stack — this one *does* use 
 
 ```bash
 uv run examples/agent_artifacts/server.py   # AG-UI server on http://127.0.0.1:8100
-cd frontend && npm run dev:chat             # ragbits chat UI on http://localhost:5173
+cd channels/web && npm run dev:chat             # ragbits chat UI on http://localhost:5173
 ```
 
 It wraps the `Agent` in a `PydanticAgentAdapter` (the bring-your-own-agent flow) and calls
