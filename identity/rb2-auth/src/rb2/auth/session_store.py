@@ -42,15 +42,18 @@ _STATE_TTL_MINUTES = 10
 class ConsumedState(NamedTuple):
     """What a one-time OAuth2 state was holding, and whether it was still valid.
 
-    A named tuple rather than a bare one because it grew a third member: unpacking keeps working
-    for callers that want ``valid, return_to, verifier``, and the fields are readable at the two
-    call sites that only care about one of them.
+    A named tuple rather than a bare one because it kept growing members: the fields are readable
+    at the call sites that only care about one of them, and adding one is a field rather than a
+    fourth anonymous position nobody can name.
     """
 
     valid: bool
     return_to: str | None
     #: The PKCE verifier minted with this state, or ``None`` for a flow that used no PKCE.
     code_verifier: str | None
+    #: The nonce minted with this state, which the ID token has to carry back (ADR 0072). ``None``
+    #: only for a row written before this field existed — a live flow always has one.
+    nonce: str | None = None
 
 
 class ResolvedAccount(NamedTuple):
@@ -163,7 +166,11 @@ class AuthSessionStore(SessionStore):
     # --- OAuth2 pending states — durable, so multi-worker/restart safe --------------------------
 
     async def save_oauth_state(
-        self, state: str, return_to: str | None = None, code_verifier: str | None = None
+        self,
+        state: str,
+        return_to: str | None = None,
+        code_verifier: str | None = None,
+        nonce: str | None = None,
     ) -> None:
         """Park what the callback will need, against the one-time state that identifies it.
 
@@ -171,13 +178,23 @@ class AuthSessionStore(SessionStore):
         SHA-256 hash, and the token exchange presents this. It lives here, server-side, beside the
         state — never in the browser — which is what makes an intercepted authorization code
         unusable by anyone but the caller who started the flow.
+
+        ``nonce`` is the OIDC one (Core §3.1.2.1): the authorization request carries it in the
+        clear, the issuer copies it into the ID token, and the callback refuses a token carrying any
+        other value. Stored here for the same reason as the verifier — it is the *server's* memory of
+        which flow this is, and a value the browser could substitute would bind nothing.
         """
         expires_at = now_utc() + timedelta(minutes=_STATE_TTL_MINUTES)
         await self.db.awrite(
             lambda txn: txn.put(
                 OAUTH_STATES,
                 (state,),
-                {"return_to": return_to, "expires_at": expires_at, "code_verifier": code_verifier},
+                {
+                    "return_to": return_to,
+                    "expires_at": expires_at,
+                    "code_verifier": code_verifier,
+                    "nonce": nonce,
+                },
             ),
             AUTH.module_id,
         )
@@ -528,11 +545,11 @@ class AuthSessionStore(SessionStore):
         concurrent callbacks presenting the same state cannot both succeed."""
         row = txn.get(OAUTH_STATES, (state,))
         if row is None:
-            return ConsumedState(False, None, None)
+            return ConsumedState(False, None, None, None)
         txn.delete(OAUTH_STATES, (state,))
         if row["expires_at"] <= now_utc():
-            return ConsumedState(False, None, None)
-        return ConsumedState(True, row.get("return_to"), row.get("code_verifier"))
+            return ConsumedState(False, None, None, None)
+        return ConsumedState(True, row.get("return_to"), row.get("code_verifier"), row.get("nonce"))
 
     @staticmethod
     def _upsert_user_in(

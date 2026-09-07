@@ -12,10 +12,12 @@ import logging
 import pathlib
 import uuid
 from datetime import datetime, timedelta, timezone
+from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
 import respx
+import signing_issuer
 from conftest import SIGN_IN_ENV
 from fastapi.testclient import TestClient
 from launcher_credential import Launcher
@@ -115,16 +117,16 @@ async def test_oauth_state_consumed_exactly_once(db_conn):
     store = AuthSessionStore(db_conn)
     state = f"state-{uuid.uuid4().hex}"
     await store.save_oauth_state(state)
-    assert await store.consume_oauth_state(state) == (True, None, None)
-    assert await store.consume_oauth_state(state) == (False, None, None)  # already consumed
-    assert await store.consume_oauth_state("never-existed") == (False, None, None)
+    assert await store.consume_oauth_state(state) == (True, None, None, None)
+    assert await store.consume_oauth_state(state) == (False, None, None, None)  # already consumed
+    assert await store.consume_oauth_state("never-existed") == (False, None, None, None)
 
 
 async def test_oauth_state_return_to_roundtrips(db_conn):
     store = AuthSessionStore(db_conn)
     state = f"state-{uuid.uuid4().hex}"
     await store.save_oauth_state(state, return_to="/some/page")
-    assert await store.consume_oauth_state(state) == (True, "/some/page", None)
+    assert await store.consume_oauth_state(state) == (True, "/some/page", None, None)
 
 
 async def test_upsert_user_updates_on_conflict(db_conn, auth_ids):
@@ -538,28 +540,44 @@ def test_google_oauth2_flow_authorize_callback_agui_and_history(monkeypatch, db_
 
     app = build_fastapi_app(adapters={"stub": StubAdapter()}, db=db_conn)
 
+    # Google's identity comes from the ID token now, not `oauth2/v2/userinfo` (ADR 0072) — so the
+    # double signs, and the claim spellings are the OIDC ones (`sub`, `email_verified`).
+    claims = {
+        "sub": sub,
+        "email": email,
+        "name": "E2E Test User",
+        "picture": "https://lh3.googleusercontent.com/e2e.jpg",
+        "email_verified": True,
+        "hd": "acme-corp.example",
+    }
+
     with respx.mock(assert_all_called=False) as respx_mock:
-        respx_mock.post("https://oauth2.googleapis.com/token").mock(
-            return_value=httpx.Response(200, json={"access_token": "fake-google-access-token"})
+        respx_mock.get("https://www.googleapis.com/oauth2/v3/certs").mock(
+            return_value=httpx.Response(200, json=signing_issuer.jwks())
         )
-        respx_mock.get("https://www.googleapis.com/oauth2/v2/userinfo").mock(
-            return_value=httpx.Response(
-                200,
-                json={
-                    "id": sub,
-                    "email": email,
-                    "name": "E2E Test User",
-                    "picture": "https://lh3.googleusercontent.com/e2e.jpg",
-                    "verified_email": True,
-                    "hd": "acme-corp.example",
-                },
-            )
+        userinfo = respx_mock.get("https://www.googleapis.com/oauth2/v2/userinfo").mock(
+            return_value=httpx.Response(200, json={"id": sub, "email": email})
         )
 
         with TestClient(app) as client:
             authorize = client.get("/api/auth/authorize/google", params={"return_to": "http://localhost:5173/chat"})
             assert authorize.status_code == 200
             state = authorize.json()["state"]
+            nonce = parse_qs(urlsplit(authorize.json()["authorize_url"]).query)["nonce"][0]
+            respx_mock.post("https://oauth2.googleapis.com/token").mock(
+                return_value=httpx.Response(
+                    200,
+                    json={
+                        "access_token": "fake-google-access-token",
+                        "id_token": signing_issuer.id_token(
+                            issuer="https://accounts.google.com",
+                            audience="test-client-id",
+                            nonce=nonce,
+                            claims=claims,
+                        ),
+                    },
+                )
+            )
 
             callback = client.get(f"/api/auth/callback/google?code=fake-code&state={state}", follow_redirects=False)
             assert callback.status_code == 302
@@ -576,6 +594,8 @@ def test_google_oauth2_flow_authorize_callback_agui_and_history(monkeypatch, db_
             me = client.get("/api/auth/user")
             assert me.status_code == 200
             assert me.json()["email"] == email
+            # The no-fallback rule, on the default provider: userinfo is not consulted at all.
+            assert userinfo.call_count == 0
 
             run = client.post(
                 "/agui",
@@ -772,23 +792,38 @@ def test_a_legacy_root_cookie_cannot_shadow_a_fresh_sign_in(monkeypatch, tenant,
     user_id = f"user-{sub}@acme-corp.example"
     app = build_fastapi_app(adapters={}, db=db_conn)
     with respx.mock(assert_all_called=False) as respx_mock:
-        respx_mock.post("https://oauth2.googleapis.com/token").mock(
-            return_value=httpx.Response(200, json={"access_token": "tok"})
-        )
-        respx_mock.get("https://www.googleapis.com/oauth2/v2/userinfo").mock(
-            return_value=httpx.Response(
-                200,
-                json={
-                    "id": sub,
-                    "email": user_id,
-                    "name": "Shadow Test",
-                    "verified_email": True,
-                },
-            )
+        respx_mock.get("https://www.googleapis.com/oauth2/v3/certs").mock(
+            return_value=httpx.Response(200, json=signing_issuer.jwks())
         )
         with TestClient(app) as client:
-            state = client.get("/api/auth/authorize/google").json()["state"]
-            callback = client.get(f"/api/auth/callback/google?code=fake&state={state}", follow_redirects=False)
+            started = client.get("/api/auth/authorize/google").json()
+            state = started["state"]
+            nonce = parse_qs(urlsplit(started["authorize_url"]).query)["nonce"][0]
+            respx_mock.post("https://oauth2.googleapis.com/token").mock(
+                return_value=httpx.Response(
+                    200,
+                    json={
+                        "access_token": "tok",
+                        "id_token": signing_issuer.id_token(
+                            issuer="https://accounts.google.com",
+                            audience="test-client-id",
+                            nonce=nonce,
+                            claims={
+                                "sub": sub,
+                                "email": user_id,
+                                "name": "Shadow Test",
+                                "email_verified": True,
+                            },
+                        ),
+                    },
+                )
+            )
+            # The launcher strips /travel before forwarding; preserve the browser's scoped cookie.
+            callback = client.get(
+                f"/api/auth/callback/google?code=fake&state={state}",
+                headers={"cookie": f"ragbits_oauth_state={client.cookies.get('rb2.oauth_state')}"},
+                follow_redirects=False,
+            )
             assert callback.status_code == 302
 
             by_path = {

@@ -14,19 +14,23 @@ cannot work while the issuer is down anyway, and nothing else has to care.
 
 **What is checked, and why.** The document's own ``issuer`` must equal the configured one — that is
 the check that stops a redirect to an issuer other than the one an operator named (OIDC Discovery
-§4.3), and it is the whole basis for trusting the three URLs that come back with it. The endpoints
-must be HTTPS, because a token or an access token travels over each of them.
+§4.3), and it is the whole basis for trusting every URL that comes back with it, the key set now
+included. The endpoints must be HTTPS, because a token, an access token or the keys an assertion is
+verified against travel over each of them.
 
-**What is deliberately not done: the ID token is not validated.** This provider reads identity from
-the userinfo endpoint over TLS using the access token it just obtained, exactly as the Google flow
-does — it never parses ``id_token``, so it needs no JWKS fetch, no key rotation handling and no
-signature verification. That is sound for the authorization-code flow used here (the token response
-came from a direct, authenticated, TLS call to the discovered token endpoint, not through the
-browser), and it is the smaller thing to get right. An issuer whose userinfo endpoint returns less
-than its ID token does is the case this does not serve; that is a reason to add ID-token validation
-later, behind this same seam, not a reason to hand-roll half of it now.
+**Identity comes from the ID token, verified against the issuer's published keys** (ADR 0072). The
+token endpoint's ``id_token`` is checked for signature, issuer, audience, expiry and the ``nonce``
+this flow minted (:mod:`rb2.auth.id_token`, OIDC Core §3.1.3.7) — and a token that fails any of
+those is a refused sign-in, with no fallback anywhere. The fallback is the part worth being explicit
+about: a path that reads identity from userinfo "when validation does not work out" is a path that
+makes validation optional in practice, and an issuer able to steer a sign-in onto it would have
+gained nothing to verify.
 
-See ADR 0050.
+**Userinfo is no longer read at all**, and ``userinfo_endpoint`` is therefore optional in the
+discovery document. It is recorded when published, because it is the issuer's own statement about
+itself, and never called.
+
+See ADR 0050, amended by ADR 0072.
 """
 
 from __future__ import annotations
@@ -45,7 +49,17 @@ from rb2.db import Database
 from .backends import OAuth2AuthenticationBackend
 from .config import DEFAULT_OIDC_SCOPES
 from .credentials import normalize_email
-from .providers import OAuth2Provider, SignOutReturnParam, TokenAuth, claim_is_true
+from .id_token import (
+    DEFAULT_CLOCK_SKEW_S,
+    DEFAULT_JWKS_MIN_REFETCH_S,
+    DEFAULT_JWKS_TTL_S,
+    IdTokenRejected,
+    IdTokenRules,
+    JwksCache,
+    JwksUnavailable,
+    verify_id_token,
+)
+from .providers import OAuth2Provider, SignOutReturnParam, TokenAuth, claim_is_true, end_session_redirect
 from .registry import ProviderKind, RedirectOutcome, SignInCompleted, SignInFailed, SignInUnavailableError
 from .session_store import AuthSessionStore
 from .types import User
@@ -88,12 +102,22 @@ class OidcDiscoveryError(SignInUnavailableError):
 
 @dataclass(frozen=True, slots=True)
 class OidcEndpoints:
-    """What the issuer published: the three URLs a code flow needs, and the facts about *how* to
-    use them that issuers disagree on."""
+    """What the issuer published: the URLs a code flow needs, and the facts about *how* to use them
+    that issuers disagree on."""
 
     authorize_url: str
     token_url: str
-    user_info_url: str
+    #: Where this issuer publishes its signing keys. Required (OIDC Discovery §3 marks it REQUIRED),
+    #: because the ID token is the identity now (ADR 0072) and an issuer whose keys cannot be read
+    #: is one nobody can be signed in against.
+    jwks_url: str
+    #: The issuer's own name for itself, **verbatim** — kept, not merely compared. The comparison
+    #: below normalizes a trailing slash so an operator's spelling of ``OIDC_ISSUER`` does not have
+    #: to match to the byte; ``iss`` in an ID token does have to (OIDC Core §3.1.3.7 step 2), and it
+    #: is this string it must equal.
+    issuer: str
+    #: No ``userinfo_endpoint``: identity comes from the ID token (ADR 0072), nothing reads that
+    #: endpoint, and a document that omits it is a conformant one.
     #: How the token endpoint wants this client authenticated, from
     #: ``token_endpoint_auth_methods_supported``. Basic when the issuer offers it — OIDC Discovery
     #: §3 makes it the meaning of an absent list, and OAuth 2.0 §2.3.1 the method a server MUST
@@ -126,17 +150,23 @@ def oidc_user_factory(name: str) -> Callable[[dict[str, Any]], User]:
     an account keyed on an unlinkable subject is exactly the duplicate this decision removes.
 
     ``email_verified`` is carried through under the ``verified_email`` name the rest of this
-    package already reads (Google's userinfo spells it that way), so tenant derivation and the
-    linking rule work here without a second spelling to check.
+    package already reads, so tenant derivation and the linking rule work here without a second
+    spelling to check.
+
+    The claims are the *verified* ID token's (ADR 0072) — the caller has already checked the
+    signature, issuer, audience, expiry and nonce. This factory's own two refusals are about what
+    the token has to *say*, not whether the issuer really said it.
     """
 
     def factory(claims: dict[str, Any]) -> User:
         subject = claims.get("sub")
         if not subject:
-            raise ValueError(f"{name} userinfo missing required claim 'sub': {sorted(claims)}")
+            raise ValueError(f"the {name} id token is missing the required claim 'sub': {sorted(claims)}")
         email = claims.get("email")
         if not email:
-            raise ValueError(f"{name} userinfo missing required claim 'email' for subject {subject}")
+            # Named specifically, because this is the setup step an issuer like Entra v2 needs: it
+            # returns `preferred_username` and emits `email` only as a configured optional claim.
+            raise ValueError(f"the {name} id token is missing the required claim 'email' for subject {subject}")
         return User(
             user_id=normalize_email(str(email)),
             subject=str(subject),
@@ -188,11 +218,15 @@ def issuer_tenant_key(name: str) -> Callable[[User], str]:
 class OidcSignInProvider:
     """An OpenID Connect issuer as a :class:`~rb2.auth.registry.RedirectProvider`.
 
-    Delegates the code exchange, the userinfo call, the tenant key and the session write to
+    Delegates the code exchange, the tenant key and the session write to
     :class:`~rb2.auth.backends.OAuth2AuthenticationBackend` — the same backend the Google flow
     uses, over an :class:`~rb2.auth.providers.OAuth2Provider` built from the discovered endpoints.
     A second implementation of "redeem a code, write a session" is a second place for those to
     diverge, and the only thing genuinely new here is *where the endpoints come from*.
+
+    Verification of the ID token is this class's own (ADR 0072), and deliberately not the backend's:
+    what a token has to say — which issuer, which audience, how much clock skew — is a fact about
+    *this* provider, and a backend that decided it would be deciding it for every provider at once.
     """
 
     def __init__(
@@ -207,6 +241,10 @@ class OidcSignInProvider:
         scopes: tuple[str, ...] = _DEFAULT_SCOPES,
         session_expiry_hours: int = 24,
         timeout_s: float = 10.0,
+        audience: str | None = None,
+        clock_skew_s: float = DEFAULT_CLOCK_SKEW_S,
+        jwks_ttl_s: float = DEFAULT_JWKS_TTL_S,
+        jwks_min_refetch_s: float = DEFAULT_JWKS_MIN_REFETCH_S,
         tenant_from: Callable[[User], str] | None = None,
         sign_out_url: str | None = None,
         sign_out_return_param: SignOutReturnParam = "post_logout_redirect_uri",
@@ -235,6 +273,12 @@ class OidcSignInProvider:
         self._scopes = tuple(scopes)
         self._session_expiry_hours = session_expiry_hours
         self._timeout_s = timeout_s
+        # The client id, unless a deployment's issuer mints tokens for a named resource instead —
+        # some do, and then `aud` is that name and the client id is only in `azp`.
+        self._audience = audience or client_id
+        self._clock_skew_s = clock_skew_s
+        self._jwks_ttl_s = jwks_ttl_s
+        self._jwks_min_refetch_s = jwks_min_refetch_s
         # Defaulted here rather than in the signature because it needs `name`, valid only after the
         # checks above.
         self._tenant_from = tenant_from or issuer_tenant_key(name)
@@ -248,6 +292,11 @@ class OidcSignInProvider:
         # One in-flight discovery per process: without it, a burst of sign-ins after a restart is a
         # burst of identical requests at the issuer, and every one of them a chance to be throttled.
         self._discovery_lock = asyncio.Lock()
+        # The key cache is built *beside* the endpoints, under the same lock, once discovery has
+        # named the key set — one cache per provider, so the refetch floor means something. The cell
+        # is once-only; the keys inside are not: endpoints do not rotate and keys do, so the cache
+        # refetches on its own terms (:class:`~rb2.auth.id_token.JwksCache`).
+        self._jwks: JwksCache | None = None
 
     @property
     def name(self) -> str:
@@ -281,12 +330,23 @@ class OidcSignInProvider:
         Re-checked under the lock after acquiring it, so the second of two racing sign-ins uses the
         first one's result instead of fetching again.
         """
-        if self._endpoints is not None:
-            return self._endpoints
+        return (await self._discovered())[0]
+
+    async def _discovered(self) -> tuple[OidcEndpoints, JwksCache]:
+        """Discovery's two products, made together so neither can exist without the other."""
+        if self._endpoints is not None and self._jwks is not None:
+            return self._endpoints, self._jwks
         async with self._discovery_lock:
-            if self._endpoints is None:
-                self._endpoints = await self._discover()
-            return self._endpoints
+            if self._endpoints is None or self._jwks is None:
+                endpoints = await self._discover()
+                self._jwks = JwksCache(
+                    jwks_url=endpoints.jwks_url,
+                    timeout_s=self._timeout_s,
+                    ttl_s=self._jwks_ttl_s,
+                    min_refetch_s=self._jwks_min_refetch_s,
+                )
+                self._endpoints = endpoints
+            return self._endpoints, self._jwks
 
     async def _discover(self) -> OidcEndpoints:
         try:
@@ -305,20 +365,21 @@ class OidcSignInProvider:
         if not isinstance(document, dict):
             raise OidcDiscoveryError(f"{self._name} discovery did not return a JSON object")
 
-        # The document's own issuer must be the one we asked about. This is what makes the three
-        # URLs below trustworthy: without it, anything that can answer at the well-known path can
-        # nominate the endpoint a browser and a client secret are sent to.
+        # The document's own issuer must be the one we asked about. This is what makes every URL
+        # below trustworthy: without it, anything that can answer at the well-known path can
+        # nominate the endpoint a browser and a client secret are sent to — and, now, the key set an
+        # ID token is verified against, which would make the signature check theatre.
         declared = document.get("issuer")
         if not declared or str(declared).rstrip("/") != self._issuer:
             raise OidcDiscoveryError(
                 f"{self._name} discovery issuer mismatch: document says {declared!r}, configured {self._issuer!r}"
             )
 
-        endpoints = {}
+        endpoints: dict[str, str] = {"issuer": str(declared)}
         for claim, field in (
             ("authorization_endpoint", "authorize_url"),
             ("token_endpoint", "token_url"),
-            ("userinfo_endpoint", "user_info_url"),
+            ("jwks_uri", "jwks_url"),
         ):
             url = document.get(claim)
             if not url or not isinstance(url, str):
@@ -326,6 +387,7 @@ class OidcSignInProvider:
             if not _is_https(url) and not _insecure_allowed(url):
                 raise OidcDiscoveryError(f"{self._name} {claim} is not https: {url!r}")
             endpoints[field] = url
+
         methods = document.get("code_challenge_methods_supported")
         pkce = tuple(str(m) for m in methods) if isinstance(methods, list) else ()
 
@@ -367,7 +429,12 @@ class OidcSignInProvider:
             display_name=self._display_name,
             authorize_url=endpoints.authorize_url,
             token_url=endpoints.token_url,
-            user_info_url=endpoints.user_info_url,
+            # The verification facts ride on the provider here too, so that "which issuer, which
+            # keys" has one home per provider rather than one here and another on the sign-in
+            # provider. This class still verifies through its own `rules`/`keys`, because the
+            # audience and the skew are its configuration and not the issuer's.
+            issuers=(endpoints.issuer,),
+            jwks_url=endpoints.jwks_url,
             scopes=list(self._scopes),
             user_factory=oidc_user_factory(self._name),
             # No `access_type`: that one is Google's, and a parameter an issuer does not know is a
@@ -406,10 +473,12 @@ class OidcSignInProvider:
         """
         return not endpoints.pkce_methods or "S256" in endpoints.pkce_methods
 
-    async def start(self, db: Database, *, state: str, code_challenge: str | None = None) -> str:
+    async def start(
+        self, db: Database, *, state: str, code_challenge: str | None = None, nonce: str | None = None
+    ) -> str:
         endpoints = await self.endpoints()
         challenge = code_challenge if self.uses_pkce(endpoints) else None
-        return (await self._backend(db)).authorize_url_for(state, challenge)
+        return (await self._backend(db)).authorize_url_for(state, challenge, nonce)
 
     async def sign_out_url(self, *, return_to: str) -> str | None:
         """This issuer's sign-out URL, or ``None`` — including when discovery cannot answer.
@@ -428,19 +497,56 @@ class OidcSignInProvider:
                     self._name,
                 )
                 return None
-            endpoints = OidcEndpoints("", "", "")
+            # The configured URL needs nothing from the issuer, so it is built directly rather than
+            # through a provider assembled out of blank endpoints.
+            return end_session_redirect(
+                self._sign_out_url,
+                client_id=self._client_id,
+                return_param=self._sign_out_param,
+                return_to=return_to,
+            )
         return self._oauth2_provider(endpoints).sign_out_url(client_id=self._client_id, return_to=return_to)
 
-    async def complete(self, db: Database, *, code: str, code_verifier: str | None = None) -> RedirectOutcome:
+    def rules(self, endpoints: OidcEndpoints) -> IdTokenRules:
+        """What an ID token from this issuer, for this client, has to say.
+
+        The issuer compared against is the one the *document* declared, verbatim — not the one an
+        operator configured. Discovery already pinned the two to each other modulo a trailing slash
+        (which is a spelling, not a different issuer); ``iss`` is compared exactly, so the byte-exact
+        string has to come from the issuer's own mouth.
+        """
+        return IdTokenRules(
+            issuer=(endpoints.issuer,),
+            audience=self._audience,
+            leeway_s=self._clock_skew_s,
+        )
+
+    async def complete(
+        self, db: Database, *, code: str, code_verifier: str | None = None, nonce: str | None = None
+    ) -> RedirectOutcome:
         backend = await self._backend(db)
-        endpoints = await self.endpoints()
+        endpoints, keys = await self._discovered()
         # Presented only if the authorization request actually carried the challenge, or the issuer
         # is handed a verifier for a flow that had none.
         verifier = code_verifier if self.uses_pkce(endpoints) else None
-        access_token = await backend.exchange_code_for_token(code, verifier)
-        if not access_token:
+        id_token = await backend.exchange_code_for_id_token(code, verifier)
+        if id_token is None:
+            # No ID token is an *exchange* failure, not an identity one: what came back was not a
+            # valid OpenID Connect token response at all (Core §3.1.3.3 makes `id_token` REQUIRED).
             return SignInFailed("exchange", "Failed to exchange authorization code")
-        response = await backend.authenticate_with_token(access_token)
+        try:
+            claims = await verify_id_token(id_token, rules=self.rules(endpoints), keys=keys, nonce=nonce or "")
+        except IdTokenRejected as exc:
+            # The exchange worked and the assertion is unacceptable: a 401's worth of fact. Logged
+            # with the check that failed, because "sign-in failed" on its own is unactionable for
+            # the operator who has to fix a client id or a clock.
+            logger.warning("Refused a %s sign-in: %s", self._name, exc)
+            return SignInFailed("identity", "The issuer's identity assertion could not be verified")
+        except JwksUnavailable as exc:
+            # We could not check, which is not the same as having checked and failed — so this is
+            # the issuer's bad minute (502), and the next attempt may well work.
+            raise OidcDiscoveryError(f"Could not read the {self._name} issuer's signing keys: {exc}") from exc
+        response = await backend.authenticate_with_claims(claims)
         if not response.success or response.user is None or not response.session_id:
             return SignInFailed("identity", response.error_message or "Authentication failed")
         return SignInCompleted(user=response.user, session_id=response.session_id)

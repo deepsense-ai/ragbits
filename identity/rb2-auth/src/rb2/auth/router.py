@@ -677,7 +677,9 @@ def _own_home() -> str:
 
 
 @router.get("/authorize/{provider}", response_model=AuthorizeResponse)
-async def authorize(request: Request, provider: str, return_to: str | None = None) -> AuthorizeResponse:
+async def authorize(
+    request: Request, response: Response, provider: str, return_to: str | None = None
+) -> AuthorizeResponse:
     """Start a redirect sign-in: the issuer's authorization URL and the CSRF state that pairs with it.
 
     ``/authorize/google`` is this route — the name is a path parameter now, not a second endpoint,
@@ -720,8 +722,15 @@ async def authorize(request: Request, provider: str, return_to: str | None = Non
     # authorization code useless to whoever intercepted it.
     code_verifier = secrets.token_urlsafe(64)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(code_verifier.encode("ascii")).digest()).rstrip(b"=")
+    # The OIDC nonce (Core §3.1.2.1), minted here for the third time for the same reason as the
+    # other two: it is generated, stored and compared exactly once, and one caller doing all three
+    # is what stops a provider getting one of the steps wrong on its own. Unlike the verifier it
+    # travels in the clear — what makes it binding is that this copy never leaves the server.
+    nonce = secrets.token_urlsafe(32)
     try:
-        authorize_url = await redirect_provider.start(db, state=state, code_challenge=challenge.decode("ascii"))
+        authorize_url = await redirect_provider.start(
+            db, state=state, code_challenge=challenge.decode("ascii"), nonce=nonce
+        )
     except SignInUnavailableError as exc:
         # An upstream this server depends on and does not control — an OIDC issuer that will not
         # answer its discovery request. 502 rather than 500 or 503: the request was fine, the
@@ -730,7 +739,18 @@ async def authorize(request: Request, provider: str, return_to: str | None = Non
         logger.warning("Sign-in provider '%s' is unavailable: %s", provider, exc)
         raise HTTPException(status_code=502, detail=f"Sign-in provider '{provider}' is unavailable") from exc
     await AuthSessionStore(db).save_oauth_state(
-        state, return_to=validate_return_to(return_to), code_verifier=code_verifier
+        state, return_to=validate_return_to(return_to), code_verifier=code_verifier, nonce=nonce
+    )
+    # Bind this flow and its provider to the browser, not merely to a server-side row.
+    # A browser has one pending flow per agent; starting another replaces the first.
+    response.set_cookie(
+        "rb2.oauth_state",
+        hashlib.sha256(f"{provider}:{state}".encode()).hexdigest(),
+        httponly=True,
+        secure=cookies_secure(),
+        samesite="lax",
+        path=cookie_path(),
+        max_age=600,
     )
     return AuthorizeResponse(authorize_url=authorize_url, state=state)
 
@@ -760,13 +780,21 @@ async def callback(
         return RedirectResponse(url=_own_home(), status_code=302)
 
     redirect_provider = _redirect_provider(request, provider)
+    expected = hashlib.sha256(f"{provider}:{state}".encode()).hexdigest()
+    binding = request.cookies.get("rb2.oauth_state", "")
+    if not secrets.compare_digest(binding.encode(), expected.encode()):
+        # Refuse before consuming state: another browser must not burn a legitimate flow.
+        raise HTTPException(status_code=400, detail="OAuth2 state does not belong to this browser")
     db = request.app.state.db
-    state_valid, return_to, code_verifier = await AuthSessionStore(db).consume_oauth_state(state)
-    if not state_valid:
+    consumed = await AuthSessionStore(db).consume_oauth_state(state)
+    if not consumed.valid:
         raise HTTPException(status_code=400, detail="Invalid or expired OAuth2 state")
+    return_to = consumed.return_to
 
     try:
-        outcome = await redirect_provider.complete(db, code=code, code_verifier=code_verifier)
+        outcome = await redirect_provider.complete(
+            db, code=code, code_verifier=consumed.code_verifier, nonce=consumed.nonce
+        )
     except SignInUnavailableError as exc:
         # Same upstream, the other half of the flow. The state was already consumed, so this
         # callback cannot be retried — the user starts again, which is what a 502 tells them.
@@ -777,6 +805,7 @@ async def callback(
         case SignInCompleted(session_id=session_id):
             redirect = RedirectResponse(url=return_to or _own_home(), status_code=302)
             _issue_session_cookie(redirect, session_id)
+            redirect.delete_cookie("rb2.oauth_state", path=cookie_path())
             return redirect
         case SignInFailed(reason="exchange", message=message):
             # The issuer would not trade the code for a token: the request was bad.

@@ -138,6 +138,11 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Committed console bundle is current
+        run: |
+          git diff --exit-code -- dist
+          test -z "$(git status --porcelain -- dist)"
+
   launcher:
     runs-on: ubuntu-latest
     steps:

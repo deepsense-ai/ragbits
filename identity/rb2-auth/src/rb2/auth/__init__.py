@@ -58,10 +58,14 @@ from .config import (
     ggg_url,
     google_client_id,
     google_client_secret,
+    oidc_audience,
     oidc_client_id,
     oidc_client_secret,
+    oidc_clock_skew_s,
     oidc_display_name,
     oidc_issuer,
+    oidc_jwks_min_refetch_s,
+    oidc_jwks_ttl_s,
     oidc_name,
     oidc_scopes,
     oidc_sign_out_return_param,
@@ -164,6 +168,10 @@ def oidc_provider_from_env() -> OidcSignInProvider | None:
         scopes=oidc_scopes(),
         sign_out_url=oidc_sign_out_url(),
         sign_out_return_param=oidc_sign_out_return_param(),  # type: ignore[arg-type]
+        audience=oidc_audience(),
+        clock_skew_s=oidc_clock_skew_s(),
+        jwks_ttl_s=oidc_jwks_ttl_s(),
+        jwks_min_refetch_s=oidc_jwks_min_refetch_s(),
     )
 
 
@@ -206,7 +214,17 @@ def _registry_from_env(auth_config: AuthConfig | None, password_auth: bool | Non
     local_password = password_auth if password_auth is not None else password_auth_enabled()
     providers: list[SignInProvider] = []
     if resolved is not None:
-        providers.append(OAuth2SignInProvider(resolved))
+        # The three tuning settings are the relying party's, not the issuer's, so the variables that
+        # tune the generic OIDC provider tune Google too (ADR 0072). `OIDC_AUDIENCE` is not among
+        # them: Google's `aud` is always the client id.
+        providers.append(
+            OAuth2SignInProvider(
+                resolved,
+                clock_skew_s=oidc_clock_skew_s(),
+                jwks_ttl_s=oidc_jwks_ttl_s(),
+                jwks_min_refetch_s=oidc_jwks_min_refetch_s(),
+            )
+        )
     oidc = oidc_provider_from_env()
     if oidc is not None:
         providers.append(oidc)

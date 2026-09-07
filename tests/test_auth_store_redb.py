@@ -89,8 +89,8 @@ async def test_delete_session_removes_expiry_index(db, store):
 
 async def test_oauth_state_consumed_exactly_once(store):
     await store.save_oauth_state("state-1", return_to="/chat")
-    assert await store.consume_oauth_state("state-1") == (True, "/chat", None)
-    assert await store.consume_oauth_state("state-1") == (False, None, None)
+    assert await store.consume_oauth_state("state-1") == (True, "/chat", None, None)
+    assert await store.consume_oauth_state("state-1") == (False, None, None, None)
 
 
 async def test_expired_oauth_state_is_rejected_and_removed(db, store):
@@ -101,7 +101,7 @@ async def test_expired_oauth_state_is_rejected_and_removed(db, store):
         row["expires_at"] = now_utc() - timedelta(minutes=1)
         txn.put(OAUTH_STATES, ("state-old",), row)
 
-    assert await store.consume_oauth_state("state-old") == (False, None, None)
+    assert await store.consume_oauth_state("state-old") == (False, None, None, None)
     with db.read() as view:
         assert view.get(OAUTH_STATES, ("state-old",)) is None
 

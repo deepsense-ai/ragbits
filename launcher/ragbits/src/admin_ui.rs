@@ -52,3 +52,27 @@ fn asset_response(path: String) -> Response {
 pub async fn home() -> Response {
     Redirect::temporary("/ragbits/admin/").into_response()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_asset_referenced_by_the_embedded_html_exists() {
+        let html = DIST.get_file("index.html").unwrap().contents_utf8().unwrap();
+        let mut count = 0;
+        for attribute in ["src=\"", "href=\""] {
+            for part in html.split(attribute).skip(1) {
+                let url = part.split('"').next().unwrap();
+                if let Some(path) = url.strip_prefix("/ragbits/admin/") {
+                    count += 1;
+                    assert!(
+                        DIST.get_file(path).is_some(),
+                        "embedded console asset missing: {path}"
+                    );
+                }
+            }
+        }
+        assert!(count >= 2, "expected the console's script and stylesheet");
+    }
+}

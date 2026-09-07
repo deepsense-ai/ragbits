@@ -47,19 +47,14 @@ from rb2.auth import (
     PasswordSignInProvider,
     SignInProvider,
     auth,
+    oidc_provider_from_env,
 )
 from rb2.auth.config import (
     declared_roles,
     ggg_token,
     ggg_url,
-    oidc_client_id,
-    oidc_client_secret,
-    oidc_display_name,
-    oidc_issuer,
-    oidc_name,
-    oidc_scopes,
-    oidc_sign_out_return_param,
-    oidc_sign_out_url,
+    oidc_clock_skew_s,
+    oidc_jwks_min_refetch_s,
 )
 from rb2.connections.config import google_client_id, google_client_secret
 from rb2.skills import skills
@@ -124,6 +119,10 @@ def sign_in_providers() -> list[SignInProvider]:
             client_id="demo-client",
             client_secret="demo-secret",
             redirect_uri=f"{BASE}/api/auth/callback/corp",
+            # The two knobs worth turning while poking at the dev issuer: a restart there is a key
+            # rotation, and the refetch floor decides how soon the new key is picked up (ADR 0059).
+            clock_skew_s=oidc_clock_skew_s(),
+            jwks_min_refetch_s=oidc_jwks_min_refetch_s(),
         )
     )
 
@@ -135,20 +134,11 @@ def sign_in_providers() -> list[SignInProvider]:
     #    `OIDC_NAME` is the `{provider}` segment of the route and the redirect_uri, so it must match
     #    the callback URL registered at the issuer — with OIDC_NAME=cognito that is
     #    `{BASE}/api/auth/callback/cognito`.
-    if oidc_issuer() and oidc_client_id() and oidc_client_secret():
-        providers.append(
-            OidcSignInProvider(
-                name=oidc_name(),
-                display_name=oidc_display_name() or "Cognito",
-                issuer=oidc_issuer() or "",
-                client_id=oidc_client_id() or "",
-                client_secret=oidc_client_secret() or "",
-                redirect_uri=f"{BASE}/api/auth/callback/{oidc_name()}",
-                scopes=oidc_scopes(),
-                sign_out_url=oidc_sign_out_url(),
-                sign_out_return_param=oidc_sign_out_return_param(),  # type: ignore[arg-type]
-            )
-        )
+    #    Built by the same factory the package uses when an app states no providers, so the example
+    #    cannot drift from it — the four ID-token settings (`OIDC_AUDIENCE`, `OIDC_CLOCK_SKEW_S`,
+    #    `OIDC_JWKS_TTL_S`, `OIDC_JWKS_MIN_REFETCH_S`, ADR 0059) are read there too.
+    if (real_issuer := oidc_provider_from_env()) is not None:
+        providers.append(real_issuer)
 
     # 4. Local username/password, for whoever the IdPs do not cover. Accounts are provisioned from
     #    the console — never self-registration (ADR 0047).

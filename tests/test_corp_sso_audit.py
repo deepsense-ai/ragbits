@@ -24,10 +24,14 @@ Run: `uv run pytest tests/test_corp_sso_audit.py -q`
 from __future__ import annotations
 
 import asyncio
+import time
+from urllib.parse import parse_qs, urlsplit
 
 import httpx
+import jwt
 import pytest
 import respx
+import signing_issuer
 from fastapi.testclient import TestClient
 from rb2.auth import AuthSessionStore, OidcSignInProvider, PasswordSignInProvider, auth
 from rb2.auth.oidc import OidcDiscoveryError
@@ -40,6 +44,7 @@ DISCOVERY = f"{ISSUER}/.well-known/openid-configuration"
 AUTHORIZE = f"{ISSUER}/authorize"
 TOKEN = f"{ISSUER}/oauth/token"
 USERINFO = f"{ISSUER}/userinfo"
+JWKS = f"{ISSUER}/jwks.json"
 
 GOOGLE_ISSUER = "https://id.other.example"
 GOOGLE_DISCOVERY = f"{GOOGLE_ISSUER}/.well-known/openid-configuration"
@@ -51,6 +56,7 @@ def _document(issuer: str = ISSUER, **overrides) -> dict:
         "authorization_endpoint": f"{issuer}/authorize",
         "token_endpoint": f"{issuer}/oauth/token",
         "userinfo_endpoint": f"{issuer}/userinfo",
+        "jwks_uri": f"{issuer}/jwks.json",
         **overrides,
     }
 
@@ -108,21 +114,72 @@ def store(db_conn):
     return AuthSessionStore(db_conn)
 
 
-def mock_idp(claims: dict, *, issuer: str = ISSUER, token_status: int = 200) -> None:
-    """A cooperative IdP serving `claims` from userinfo. Call inside a `respx.mock` block."""
-    base = issuer
-    respx.get(f"{base}/.well-known/openid-configuration").mock(return_value=httpx.Response(200, json=_document(issuer)))
-    respx.post(f"{base}/oauth/token").mock(
-        return_value=httpx.Response(token_status, json={"access_token": "at-1", "token_type": "Bearer"})
+#: Which client id each test issuer mints tokens for. `aud` is checked (OIDC Core §3.1.3.7 step 3),
+#: so a double that signs for the wrong one is refused — correctly, and unhelpfully, unless it is
+#: the thing under test.
+CLIENT_IDS = {ISSUER: "corp-client", GOOGLE_ISSUER: "other-client"}
+
+
+def mock_token(
+    claims: dict, *, issuer: str = ISSUER, token_status: int = 200, nonce: str = "", **grant: object
+) -> None:
+    """The token endpoint's answer: a *signed* ID token carrying `claims` (ADR 0072).
+
+    `grant` overrides what the response body holds — a test that wants no `id_token` at all, or one
+    signed by a key the issuer never published, says so here.
+    """
+    body = {
+        "access_token": "at-1",
+        "token_type": "Bearer",
+        "id_token": signing_issuer.id_token(issuer=issuer, audience=CLIENT_IDS[issuer], nonce=nonce, claims=claims),
+        **grant,
+    }
+    respx.post(f"{issuer}/oauth/token").mock(
+        return_value=httpx.Response(token_status, json={k: v for k, v in body.items() if v is not None})
     )
-    respx.get(f"{base}/userinfo").mock(return_value=httpx.Response(200, json=claims))
 
 
-def sign_in(client: TestClient, provider: str, claims: dict, *, issuer: str = ISSUER):
+def mock_idp(claims: dict, *, issuer: str = ISSUER, token_status: int = 200, nonce: str = "", **grant) -> None:
+    """A cooperative IdP: its discovery document, its published keys, and a signed grant.
+
+    Call inside a `respx.mock` block. Userinfo is *not* mocked, and that is deliberate — nothing
+    reads it any more, so a double that served it would hide a regression rather than catch one.
+    """
+    respx.get(f"{issuer}/.well-known/openid-configuration").mock(
+        return_value=httpx.Response(200, json=_document(issuer))
+    )
+    respx.get(f"{issuer}/jwks.json").mock(return_value=httpx.Response(200, json=signing_issuer.jwks()))
+    mock_token(claims, issuer=issuer, token_status=token_status, nonce=nonce, **grant)
+
+
+def nonce_of(authorize_url: str) -> str:
+    """The nonce the router minted for this flow, read where the issuer would read it.
+
+    The stored copy never leaves the server (that is what makes it binding), so a cooperative test
+    issuer learns it the only way a real one does: off the authorization request.
+    """
+    return parse_qs(urlsplit(authorize_url).query)["nonce"][0]
+
+
+def authorized(client: TestClient, provider: str, claims: dict, *, issuer: str = ISSUER, **params):
+    """Start a flow and teach the test issuer the nonce it minted. Returns the authorize body.
+
+    For the tests that drive the callback themselves — replay, open redirect, escalation — where
+    `sign_in`'s single round trip is not enough.
+    """
+    started = client.get(f"/api/auth/authorize/{provider}", params=params).json()
+    mock_token(claims, issuer=issuer, nonce=nonce_of(started["authorize_url"]))
+    return started
+
+
+def sign_in(client: TestClient, provider: str, claims: dict, *, issuer: str = ISSUER, **grant):
     """One full browser round trip: authorize -> issuer -> callback. Returns the callback response."""
     with respx.mock:
         mock_idp(claims, issuer=issuer)
         started = client.get(f"/api/auth/authorize/{provider}").json()
+        # Re-minted now that the flow's nonce is known — the issuer copies it into the ID token, and
+        # the callback refuses a token carrying anything else.
+        mock_token(claims, issuer=issuer, nonce=nonce_of(started["authorize_url"]), **grant)
         return client.get(
             f"/api/auth/callback/{provider}",
             params={"code": "the-code", "state": started["state"]},
@@ -498,7 +555,7 @@ async def test_f3_a_redirecting_discovery_endpoint_cannot_smuggle_another_issuer
 async def test_f4_plaintext_endpoints_from_discovery_are_refused(client):
     """A token and an access token travel over these. HTTPS discovery does not license an http
     endpoint inside the document."""
-    for field in ("authorization_endpoint", "token_endpoint", "userinfo_endpoint"):
+    for field in ("authorization_endpoint", "token_endpoint", "jwks_uri"):
         with respx.mock:
             respx.get(DISCOVERY).mock(
                 return_value=httpx.Response(200, json=_document(**{field: "http://id.corp.example/x"}))
@@ -521,8 +578,9 @@ def test_f5_the_callback_requires_the_state_the_router_minted(client):
 def test_f6_a_state_is_single_use(client):
     """Replaying a callback must not mint a second session from one authorization."""
     with respx.mock:
-        mock_idp({"sub": "replay-1", "email": "r@corp.example", "email_verified": True})
-        started = client.get("/api/auth/authorize/corp").json()
+        claims = {"sub": "replay-1", "email": "r@corp.example", "email_verified": True}
+        mock_idp(claims)
+        started = authorized(client, "corp", claims)
         params = {"code": "the-code", "state": started["state"]}
         first = client.get("/api/auth/callback/corp", params=params, follow_redirects=False)
         second = client.get("/api/auth/callback/corp", params=params, follow_redirects=False)
@@ -533,8 +591,9 @@ def test_f6_a_state_is_single_use(client):
 def test_f7_return_to_cannot_become_an_open_redirect(client):
     """`return_to` is attacker-controllable on the authorize call and is echoed by the callback."""
     with respx.mock:
-        mock_idp({"sub": "redir-1", "email": "rd@corp.example", "email_verified": True})
-        started = client.get("/api/auth/authorize/corp", params={"return_to": "https://evil.example/steal"}).json()
+        claims = {"sub": "redir-1", "email": "rd@corp.example", "email_verified": True}
+        mock_idp(claims)
+        started = authorized(client, "corp", claims, return_to="https://evil.example/steal")
         landed = client.get(
             "/api/auth/callback/corp",
             params={"code": "the-code", "state": started["state"]},
@@ -562,8 +621,9 @@ def test_f8_grant_creation_is_launcher_only(client, launcher):
 def test_f9_a_signed_in_user_cannot_grant_themselves_roles(client, launcher):
     """Privilege escalation: an ordinary session, however valid, is not a launcher token."""
     with respx.mock:
-        mock_idp({"sub": "esc-1", "email": "esc@corp.example", "email_verified": True})
-        started = client.get("/api/auth/authorize/corp").json()
+        claims = {"sub": "esc-1", "email": "esc@corp.example", "email_verified": True}
+        mock_idp(claims)
+        started = authorized(client, "corp", claims)
         client.get(
             "/api/auth/callback/corp",
             params={"code": "the-code", "state": started["state"]},
@@ -655,6 +715,149 @@ async def test_f14_a_disabled_account_is_refused_at_the_redirect_door(client, st
     assert client.get("/api/auth/user").status_code == 401, "no session was minted"  # noqa: PLR2004
 
 
+def _forged(client, *, key=None, kid=signing_issuer.KID, audience="corp-client", issuer=ISSUER, **claims):
+    """Run a whole flow whose token endpoint answers with the token an attacker would mint.
+
+    One helper for the F15-F21 series, because the only thing that differs between them is *which*
+    of §3.1.3.7's checks the token is built to fail, and a copy of the round trip in each would bury
+    that difference in scaffolding.
+    """
+    identity = {"sub": "forged-1", "email": "forged@corp.example", "email_verified": True}
+    with respx.mock:
+        mock_idp(identity)
+        started = client.get("/api/auth/authorize/corp").json()
+        nonce = nonce_of(started["authorize_url"])
+        mock_token(
+            identity,
+            nonce=nonce,
+            id_token=signing_issuer.id_token(
+                issuer=issuer,
+                audience=audience,
+                nonce=claims.pop("nonce", nonce),
+                claims=identity,
+                key=key,
+                kid=kid,
+                **claims,
+            ),
+        )
+        return client.get(
+            "/api/auth/callback/corp",
+            params={"code": "the-code", "state": started["state"]},
+            follow_redirects=False,
+        )
+
+
+def test_f15_an_id_token_signed_by_a_key_the_issuer_never_published_is_refused(client):
+    """The whole point of fetching a key set: a signature is only worth checking against *their* key."""
+    assert _forged(client, key=signing_issuer.unpublished_key()).status_code == 401  # noqa: PLR2004
+
+
+def test_f16_an_id_token_naming_a_key_the_issuer_does_not_hold_is_refused(client):
+    """And it is refused rather than answered from whichever key happens to be lying around."""
+    assert _forged(client, kid="a-key-that-was-never-published").status_code == 401  # noqa: PLR2004
+
+
+def test_f17_an_alg_none_id_token_is_refused(client):
+    """RFC 8725 §3.1. The oldest JWT attack there is, and free to try."""
+    identity = {"sub": "none-1", "email": "none@corp.example", "email_verified": True}
+    with respx.mock:
+        mock_idp(identity)
+        started = client.get("/api/auth/authorize/corp").json()
+        nonce = nonce_of(started["authorize_url"])
+        unsigned = jwt.encode(
+            {
+                "iss": ISSUER,
+                "aud": "corp-client",
+                "exp": int(time.time()) + 300,
+                "iat": int(time.time()),
+                "nonce": nonce,
+                **identity,
+            },
+            key="",
+            algorithm="none",
+        )
+        mock_token(identity, nonce=nonce, id_token=unsigned)
+        refused = client.get(
+            "/api/auth/callback/corp",
+            params={"code": "the-code", "state": started["state"]},
+            follow_redirects=False,
+        )
+    assert refused.status_code == 401  # noqa: PLR2004
+
+
+def test_f18_an_id_token_minted_for_another_client_signs_nobody_in(client):
+    """The sibling-client attack: the same issuer, a token this deployment was never the audience of."""
+    assert _forged(client, audience="some-other-clients-id").status_code == 401  # noqa: PLR2004
+
+
+def test_f19_an_id_token_from_another_issuer_signs_nobody_in(client):
+    """Signed, well-formed, current — and not by the issuer this provider is pinned to."""
+    assert _forged(client, issuer="https://evil.example").status_code == 401  # noqa: PLR2004
+
+
+def test_f20_a_callback_cannot_replay_another_flows_nonce(client):
+    """Replay (OIDC Core §15.5.2): a token minted for one sign-in must not complete a different one."""
+    assert _forged(client, nonce="a-nonce-from-some-other-flow").status_code == 401  # noqa: PLR2004
+
+
+@pytest.mark.asyncio
+async def test_f21_an_unknown_kid_cannot_be_used_to_hammer_the_issuers_key_set(client):
+    """A forged `kid` is three attacker-chosen bytes, so "cache miss ⇒ fetch" is an amplifier.
+
+    Ten forged sign-ins cost the issuer one key-set request, not ten. The floor counts attempts, so
+    this holds whether the issuer is answering or not.
+    """
+    identity = {"sub": "flood-1", "email": "flood@corp.example", "email_verified": True}
+    with respx.mock:
+        mock_idp(identity)
+        jwks_route = respx.get(JWKS).mock(return_value=httpx.Response(200, json=signing_issuer.jwks()))
+        for _ in range(10):
+            started = client.get("/api/auth/authorize/corp").json()
+            nonce = nonce_of(started["authorize_url"])
+            mock_token(
+                identity,
+                nonce=nonce,
+                id_token=signing_issuer.id_token(
+                    issuer=ISSUER, audience="corp-client", nonce=nonce, claims=identity, kid="nope"
+                ),
+            )
+            refused = client.get(
+                "/api/auth/callback/corp",
+                params={"code": "the-code", "state": started["state"]},
+                follow_redirects=False,
+            )
+            assert refused.status_code == 401  # noqa: PLR2004
+    assert jwks_route.call_count == 1, "an unknown kid must not be a request per forged token"
+
+
+def test_f22_the_id_token_never_reaches_a_log_or_a_response(client, caplog):
+    """F12's redaction claim, extended to the field that now carries the identity.
+
+    An issuer that echoes the request back is the realistic leak, and `_SECRET_PARAMS` has always
+    listed `id_token` — this is what makes that listing load-bearing rather than aspirational.
+    """
+    caplog.set_level("DEBUG")
+    identity = {"sub": "leak-1", "email": "leak@corp.example", "email_verified": True}
+    with respx.mock:
+        mock_idp(identity)
+        started = client.get("/api/auth/authorize/corp").json()
+        token = signing_issuer.id_token(
+            issuer=ISSUER,
+            audience="corp-client",
+            nonce=nonce_of(started["authorize_url"]),
+            claims=identity,
+        )
+        respx.post(TOKEN).mock(return_value=httpx.Response(400, text=f"error: id_token={token}&grant_type=x"))
+        failed = client.get(
+            "/api/auth/callback/corp",
+            params={"code": "the-code", "state": started["state"]},
+            follow_redirects=False,
+        )
+    assert failed.status_code == 400  # noqa: PLR2004
+    assert token not in failed.text, "the token must not reach the client"
+    assert token not in caplog.text, "the token must not reach the log"
+
+
 # =================================================================================================
 # G. Resilience — fail closed, never open
 # =================================================================================================
@@ -683,13 +886,23 @@ def test_g2_an_unreachable_or_slow_issuer_denies_sign_in(client, failure):
         assert client.get("/api/auth/authorize/corp").status_code == 502  # noqa: PLR2004
 
 
-def test_g3_a_userinfo_failure_is_a_401_not_a_session(client):
-    """The token bought nothing. No row, no cookie."""
+def test_g3_an_id_token_that_does_not_verify_is_a_401_not_a_session(client):
+    """The exchange worked and the assertion did not survive checking. No row, no cookie."""
+    claims = {"sub": "g3", "email": "g3@corp.example", "email_verified": True}
     with respx.mock:
-        respx.get(DISCOVERY).mock(return_value=httpx.Response(200, json=_document()))
-        respx.post(TOKEN).mock(return_value=httpx.Response(200, json={"access_token": "at-1"}))
-        respx.get(USERINFO).mock(side_effect=httpx.ReadTimeout("slow"))
+        mock_idp(claims)
         started = client.get("/api/auth/authorize/corp").json()
+        mock_token(
+            claims,
+            nonce=nonce_of(started["authorize_url"]),
+            id_token=signing_issuer.id_token(
+                issuer=ISSUER,
+                audience="corp-client",
+                nonce=nonce_of(started["authorize_url"]),
+                claims=claims,
+                key=signing_issuer.unpublished_key(),
+            ),
+        )
         response = client.get(
             "/api/auth/callback/corp",
             params={"code": "the-code", "state": started["state"]},
@@ -699,7 +912,7 @@ def test_g3_a_userinfo_failure_is_a_401_not_a_session(client):
     assert "session_id" not in response.cookies
 
 
-def test_g4_userinfo_without_a_subject_is_refused(client):
+def test_g4_an_id_token_without_a_subject_is_refused(client):
     """`sub` is the identity. Without it there is nothing to key a row on, and falling back to the
     address would key it on something the user can change."""
     with respx.mock:
@@ -713,7 +926,7 @@ def test_g4_userinfo_without_a_subject_is_refused(client):
     assert response.status_code == 401  # noqa: PLR2004
 
 
-def test_g5_a_token_response_without_an_access_token_is_an_exchange_failure(client):
+def test_g5_a_token_response_without_an_id_token_is_an_exchange_failure(client):
     with respx.mock:
         respx.get(DISCOVERY).mock(return_value=httpx.Response(200, json=_document()))
         respx.post(TOKEN).mock(return_value=httpx.Response(200, json={"token_type": "Bearer"}))

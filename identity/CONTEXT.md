@@ -105,6 +105,21 @@ A host-minted HMAC bearer, short-lived, carrying a user id and tenant and no ema
 host application vouches for its own users to an embedded widget.
 _Avoid_: widget token, API key, session
 
+**ID token**:
+The upstream issuer's *signed* statement about who just signed in, verified against that issuer's
+published keys before any part of it is believed (ADR 0072). The authoritative source of `sub`,
+`email`, `email_verified` and any organisation claim a tenant rule reads. Distinct from an access
+token, which is a bearer for someone else's API and which nothing here presents any more.
+_Avoid_: JWT (the container, not the claim it carries), access token, userinfo (an endpoint, and
+one no sign-in path reads)
+
+**Published keys**:
+The key set an issuer serves at its `jwks_uri`, held for a while and refetched when a token names a
+key we do not hold. Public and asymmetric by definition, which is why only asymmetric algorithms
+are ever accepted against them.
+_Avoid_: certs, public key (there are several, and which one signed a token is the point), JWKS
+(the wire spelling — fine in code, not in prose)
+
 **Disabled user**:
 An agent's end user whose `disabled` bit an administrator set; refused on every request, on
 every identity provider. Not a revocation. The chat says "deactivated" to the person it happened

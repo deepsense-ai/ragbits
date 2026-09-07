@@ -2,7 +2,7 @@
 
 From the ``feature/google-sso`` exploration branch — framework-agnostic, no FastAPI imports. Deltas
 from that source: the ``session_store`` constructor arg is now typed as ``AuthSessionStore`` (the
-rb2-db rewrite, see ``session_store.py``); ``authenticate_with_token`` computes
+rb2-db rewrite, see ``session_store.py``); ``authenticate_with_claims`` computes
 ``User.metadata["tenant_key"]`` right after resolving the user — by asking the *provider*, whose
 rule it is (:meth:`~rb2.auth.providers.OAuth2Provider.tenant_key_for`); it used to be the hosted-domain
 claim (``hd``) when present, else the user's own id, so tenant scoping is decided once, at
@@ -17,6 +17,7 @@ import re
 import secrets
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from typing import Any
 from urllib.parse import urlencode, urlsplit
 
 import httpx
@@ -47,7 +48,7 @@ def new_session(
     different schedule looks fine until the day it doesn't.
 
     ``oauth_token`` defaults to empty because no provider here stores a live upstream token (see the
-    note in :meth:`OAuth2AuthenticationBackend.authenticate_with_token`); the local password provider
+    note in :meth:`OAuth2AuthenticationBackend.authenticate_with_claims`); the local password provider
     has none to store at all.
     """
     now = datetime.now(timezone.utc)
@@ -110,7 +111,7 @@ class OAuth2AuthenticationBackend:
         self.ggg_url = ggg_url
         self.ggg_token = ggg_token
 
-    def authorize_url_for(self, state: str, code_challenge: str | None = None) -> str:
+    def authorize_url_for(self, state: str, code_challenge: str | None = None, nonce: str | None = None) -> str:
         """The issuer URL to send a browser to, carrying ``state`` for the callback to check.
 
         Takes the state rather than minting one, because who owns the CSRF token is a decision:
@@ -135,6 +136,11 @@ class OAuth2AuthenticationBackend:
             # thing PKCE exists to keep out of it.
             params["code_challenge"] = code_challenge
             params["code_challenge_method"] = "S256"
+        if nonce:
+            # OIDC Core §3.1.2.1. Unlike the verifier this one travels in the clear, because it is
+            # not a secret: the issuer has to copy it into the ID token for the callback to compare,
+            # and what makes it binding is that the *stored* copy never left this server (ADR 0072).
+            params["nonce"] = nonce
         # ``&`` when the endpoint already carries a query, not always ``?``. Every value below is
         # escaped, but the base is the issuer's own: an ``authorization_endpoint`` published as
         # ``https://idp.example/auth?realm=corp`` — the shape Keycloak-style deployments serve —
@@ -148,8 +154,15 @@ class OAuth2AuthenticationBackend:
         state = secrets.token_urlsafe(32)
         return self.authorize_url_for(state), state
 
-    async def exchange_code_for_token(self, code: str, code_verifier: str | None = None) -> str | None:
-        """Redeem ``code``, authenticating this client the way the issuer asked to be asked.
+    async def exchange_code_for_id_token(self, code: str, code_verifier: str | None = None) -> str | None:
+        """Redeem ``code`` for the issuer's ID token, authenticating this client the way it asked to be.
+
+        Only the ``id_token`` is read out of the response: it is the issuer's *signed* statement
+        about who signed in, and identity comes from it (ADR 0072). The ``access_token`` beside it is
+        a bearer for the issuer's own APIs, which nothing in this package presents any more — so it
+        is not returned, and cannot be persisted or logged by accident. ``None`` for a failed
+        exchange *and* for a response with no token in it: OIDC Core §3.1.3.3 makes ``id_token``
+        REQUIRED, so its absence is a broken exchange, not a different kind of success.
 
         ``code_verifier`` is presented only when the authorization request carried its challenge —
         sending one for a flow that had none is a request an issuer is entitled to refuse. It is
@@ -193,26 +206,23 @@ class OAuth2AuthenticationBackend:
                         _redacted(response.text, self.client_secret),
                     )
                     return None
-                return response.json().get("access_token")
+                id_token = response.json().get("id_token")
+                return id_token if isinstance(id_token, str) and id_token else None
         except Exception:
             logger.exception("Token exchange error")
             return None
 
-    async def authenticate_with_token(self, access_token: str, token_type: str = "Bearer") -> AuthenticationResponse:
-        try:
-            async with httpx.AsyncClient(timeout=10.0) as client:
-                response = await client.get(
-                    self.provider.user_info_url,
-                    headers={"Authorization": f"{token_type} {access_token}"},
-                )
-                if response.status_code != 200:  # noqa: PLR2004
-                    return AuthenticationResponse(
-                        success=False,
-                        error_message=f"Failed to fetch user info: HTTP {response.status_code}",
-                    )
-                user_data = response.json()
+    async def authenticate_with_claims(self, claims: dict[str, Any]) -> AuthenticationResponse:
+        """Resolve verified ID-token claims to an account and write the session they earn.
 
-            user: User = self.provider.create_user_from_data(user_data)
+        The claims are the caller's to have verified — this method is reached only from a redirect
+        provider that has already run :func:`~rb2.auth.id_token.verify_id_token` over them
+        (ADR 0072). It was once ``authenticate_with_token``, which fetched userinfo itself; that
+        endpoint is no longer read anywhere, by anyone, on any redirect path. A fallback to it would
+        make verification optional in practice, which is the one thing the decision rules out.
+        """
+        try:
+            user: User = self.provider.create_user_from_data(claims)
 
             if self.ggg_url and user.email:
                 groups = await fetch_google_groups(
@@ -269,17 +279,13 @@ class OAuth2AuthenticationBackend:
                 )
                 return AuthenticationResponse(success=False, error_message="This account is disabled")
 
-            # The live Google access token is deliberately NOT persisted: userinfo and groups were
-            # fetched above during this call, nothing reads it back afterwards, and a plaintext ~1h
-            # credential sitting in the DB for the 24h session lifetime is pure exposure that buys
-            # nothing. Connection *grants* get Fernet-at-rest for the same "credential at rest"
-            # reason; the base-login token just shouldn't be stored at all.
-            session = new_session(
-                user,
-                provider=self.provider.name,
-                expiry_hours=self.session_expiry_hours,
-                token_type=token_type,
-            )
+            # The upstream access token is deliberately NOT persisted — and is not even passed in
+            # here any more. Groups were fetched above during this call, identity came from the
+            # signed ID token, nothing reads a token back afterwards, and a plaintext ~1h credential
+            # sitting in the DB for the 24h session lifetime is pure exposure that buys nothing.
+            # Connection *grants* get Fernet-at-rest for the same "credential at rest" reason; the
+            # base-login token just shouldn't be stored at all.
+            session = new_session(user, provider=self.provider.name, expiry_hours=self.session_expiry_hours)
             await self.session_store.create_session(session)
             logger.info(
                 "Account '%s' (%s) authenticated via %s",

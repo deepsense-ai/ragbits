@@ -89,12 +89,18 @@ class SessionStore(ABC):
     async def delete_session(self, session_id: str) -> bool: ...
 
     @abstractmethod
-    async def save_oauth_state(self, state: str, return_to: str | None = None) -> None: ...
+    async def save_oauth_state(
+        self,
+        state: str,
+        return_to: str | None = None,
+        code_verifier: str | None = None,
+        nonce: str | None = None,
+    ) -> None: ...
 
     @abstractmethod
-    async def consume_oauth_state(self, state: str) -> tuple[bool, str | None, str | None]:
-        """``(valid, return_to, code_verifier)`` — valid exactly once; ``(False, None, None)``
-        if unknown, expired, or already consumed."""
+    async def consume_oauth_state(self, state: str) -> tuple[bool, str | None, str | None, str | None]:
+        """``(valid, return_to, code_verifier, nonce)`` — valid exactly once;
+        ``(False, None, None, None)`` if unknown, expired, or already consumed."""
         ...
 
     @abstractmethod

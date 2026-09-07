@@ -73,9 +73,11 @@ SESSIONS_BY_EXPIRY = AUTH.table(
     "sessions_by_expiry", key=(KeyColumn("expires_at_ms", "int"), "session_id"), replicate=False
 )
 
-# -> {return_to, expires_at} — short-lived CSRF states for the OAuth2 round trip (was
-# ``auth_oauth_states``); consumed exactly once by consume_oauth_state. A single-use nonce: the
-# instance that minted it consumes it before any cohort move could matter, so it never replicates.
+# -> {return_to, expires_at, code_verifier, nonce} — the server's whole memory of one redirect
+# sign-in in flight (was ``auth_oauth_states``); consumed exactly once by consume_oauth_state. The
+# PKCE verifier and the OIDC nonce live here rather than in the browser precisely because a value
+# the browser could substitute would bind nothing. Single-use, and the instance that minted a row
+# consumes it before any cohort move could matter, so it never replicates.
 OAUTH_STATES = AUTH.table("oauth_states", key=("state",), replicate=False)
 
 # -> {username, password_hash, must_change_password, created_at, updated_at, password_changed_at}

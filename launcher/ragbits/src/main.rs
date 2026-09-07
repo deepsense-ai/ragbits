@@ -13,6 +13,7 @@ mod brand;
 mod cli;
 mod coding_agent;
 mod config;
+mod console_id_token;
 mod console_oidc;
 mod conversation;
 mod daemon;

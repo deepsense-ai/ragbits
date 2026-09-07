@@ -71,6 +71,8 @@ export const SIGNIN_REFUSALS: Record<string, string> = {
     unavailable: 'This launcher could not read its accounts. Try again shortly.',
     ambiguous:
         'That sign-in is linked to one account but its email address belongs to another. An administrator has to sort out which is right before you can sign in.',
+    untrusted_token:
+        'The sign-in provider returned an identity this launcher could not accept — either it did not verify against the provider\'s published keys, or the address it claimed is not usable. Nothing is wrong with your account; the launcher log names the check that failed.',
 }
 
 /** What `GET /ragbits/api/session` answers — the sign-in gate's whole input. */

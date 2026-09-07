@@ -32,6 +32,7 @@ provider that got to mint its own would be a provider that could get it wrong on
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Literal, Protocol
@@ -42,10 +43,22 @@ from rb2.db import Database
 from .backends import AuthConfig
 from .config import sign_in_starts_per_hour
 from .credentials import PASSWORD_PROVIDER
+from .id_token import (
+    DEFAULT_CLOCK_SKEW_S,
+    DEFAULT_JWKS_MIN_REFETCH_S,
+    DEFAULT_JWKS_TTL_S,
+    IdTokenRejected,
+    IdTokenRules,
+    JwksCache,
+    JwksUnavailable,
+    verify_id_token,
+)
 from .password import LoginOutcome, PasswordAuthenticationBackend
 from .session_store import AuthSessionStore
 from .throttle import LoginThrottles
 from .types import User
+
+logger = logging.getLogger(__name__)
 
 #: How a provider signs someone in. ``redirect`` sends the browser to an issuer and takes it back;
 #: ``credentials`` takes a secret this project itself can verify. The SPA renders a button per
@@ -103,12 +116,18 @@ class SignInProvider(Protocol):
 class RedirectProvider(SignInProvider, Protocol):
     """Signs a user in by sending their browser to an issuer and receiving it back with a code."""
 
-    async def start(self, db: Database, *, state: str, code_challenge: str | None = None) -> str:
+    async def start(
+        self, db: Database, *, state: str, code_challenge: str | None = None, nonce: str | None = None
+    ) -> str:
         """The issuer URL to send the browser to, carrying ``state`` for the callback to check.
 
         ``code_challenge`` is the PKCE challenge (RFC 7636) the router minted with the state. A
         provider whose issuer cannot do PKCE simply does not put it in the URL, and then receives
         ``code_verifier=None`` at :meth:`complete` — the pair is all-or-nothing.
+
+        ``nonce`` is minted with the state too and travels in the clear (OIDC Core §3.1.2.1); the
+        issuer copies it into the ID token, and :meth:`complete` refuses a token carrying anything
+        else (ADR 0072).
 
         Awaitable even though building a URL is string work, because for some providers it is not:
         an OIDC issuer's authorization endpoint is *discovered* (:class:`~rb2.auth.oidc.OidcSignInProvider`),
@@ -120,12 +139,13 @@ class RedirectProvider(SignInProvider, Protocol):
         """
         ...
 
-    async def complete(self, db: Database, *, code: str, code_verifier: str | None = None) -> RedirectOutcome:
+    async def complete(
+        self, db: Database, *, code: str, code_verifier: str | None = None, nonce: str | None = None
+    ) -> RedirectOutcome:
         """Redeem ``code`` and, on success, write the session it earns.
 
-        The state has already been validated and consumed by the time this is called, and
-        ``code_verifier`` is whatever was stored beside it — present exactly when :meth:`start`
-        used a challenge.
+        The state has already been validated and consumed by the time this is called;
+        ``code_verifier`` and ``nonce`` are whatever was stored beside it.
         """
         ...
 
@@ -155,13 +175,34 @@ class OAuth2SignInProvider:
     """The OAuth2/OIDC redirect flow, over an :class:`~rb2.auth.backends.AuthConfig`.
 
     A thin seat for the backend rather than a rewrite of it: :class:`~rb2.auth.backends.OAuth2AuthenticationBackend`
-    still owns the exchange, the userinfo call, the group lookup and the session write, and it is
-    still built per request over the process-wide database (see :meth:`AuthConfig.backend`) because
-    a view is cheap and there is no per-request resource to manage.
+    still owns the exchange, the group lookup and the session write, and it is still built per
+    request over the process-wide database (see :meth:`AuthConfig.backend`) because a view is cheap
+    and there is no per-request resource to manage.
+
+    The ID token is verified here for the same reason it is verified in
+    :class:`~rb2.auth.oidc.OidcSignInProvider`, and to the same rules (ADR 0072). Google is the
+    *default* provider and the one whose ``hd`` claim decides a shared tenant, so leaving it on
+    unverified claims would have validated the rarely-used path and left the common one alone.
+    Nothing here has to be discovered: Google's issuer and key set are two more constants beside the
+    three endpoints :data:`~rb2.auth.providers.GoogleOAuth2Provider` already names.
     """
 
-    def __init__(self, config: AuthConfig) -> None:
+    def __init__(
+        self,
+        config: AuthConfig,
+        *,
+        clock_skew_s: float = DEFAULT_CLOCK_SKEW_S,
+        jwks_ttl_s: float = DEFAULT_JWKS_TTL_S,
+        jwks_min_refetch_s: float = DEFAULT_JWKS_MIN_REFETCH_S,
+    ) -> None:
         self._config = config
+        # Relying-party settings, not issuer facts — which is why they sit here beside the config
+        # rather than on the provider constant, and why the same three environment variables that
+        # tune the generic OIDC provider tune this one (ADR 0072).
+        self._clock_skew_s = clock_skew_s
+        # Built once, with the provider (its first fetch is the first sign-in's): the key set is a
+        # fact about the issuer, and the cache's floor only means something if every sign-in shares it.
+        self._jwks = JwksCache(jwks_url=config.provider.jwks_url, ttl_s=jwks_ttl_s, min_refetch_s=jwks_min_refetch_s)
 
     @property
     def config(self) -> AuthConfig:
@@ -180,19 +221,38 @@ class OAuth2SignInProvider:
     def kind(self) -> ProviderKind:
         return "redirect"
 
-    async def start(self, db: Database, *, state: str, code_challenge: str | None = None) -> str:
-        # Google supports S256, so the challenge is always used when the router offers one.
-        return self._config.backend(db).authorize_url_for(state, code_challenge)
+    async def start(
+        self, db: Database, *, state: str, code_challenge: str | None = None, nonce: str | None = None
+    ) -> str:
+        # Google supports S256 and OIDC nonces, so both are used whenever the router offers them.
+        return self._config.backend(db).authorize_url_for(state, code_challenge, nonce)
 
     async def sign_out_url(self, *, return_to: str) -> str | None:
         return self._config.sign_out_url(return_to)
 
-    async def complete(self, db: Database, *, code: str, code_verifier: str | None = None) -> RedirectOutcome:
+    async def complete(
+        self, db: Database, *, code: str, code_verifier: str | None = None, nonce: str | None = None
+    ) -> RedirectOutcome:
+        provider = self._config.provider
         backend = self._config.backend(db)
-        access_token = await backend.exchange_code_for_token(code, code_verifier)
-        if not access_token:
+        id_token = await backend.exchange_code_for_id_token(code, code_verifier)
+        if id_token is None:
             return SignInFailed("exchange", "Failed to exchange authorization code")
-        response = await backend.authenticate_with_token(access_token)
+        try:
+            claims = await verify_id_token(
+                id_token,
+                rules=IdTokenRules(
+                    issuer=provider.issuers, audience=self._config.client_id, leeway_s=self._clock_skew_s
+                ),
+                keys=self._jwks,
+                nonce=nonce or "",
+            )
+        except IdTokenRejected as exc:
+            logger.warning("Refused a %s sign-in: %s", provider.name, exc)
+            return SignInFailed("identity", "The issuer's identity assertion could not be verified")
+        except JwksUnavailable as exc:
+            raise SignInUnavailableError(f"Could not read the {provider.name} issuer's signing keys: {exc}") from exc
+        response = await backend.authenticate_with_claims(claims)
         if not response.success or response.user is None or not response.session_id:
             return SignInFailed("identity", response.error_message or "Authentication failed")
         return SignInCompleted(user=response.user, session_id=response.session_id)

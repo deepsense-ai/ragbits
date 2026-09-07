@@ -8,13 +8,20 @@ pinning here is that they cannot disagree, and that the routes tell the three re
 
 from __future__ import annotations
 
+import asyncio
+import time
+from urllib.parse import parse_qs, urlsplit
+
+import httpx
 import pytest
+import respx
+import signing_issuer
 from conftest import SIGN_IN_ENV
 from fastapi.testclient import TestClient
 from rb2.serve.app import build_fastapi_app
 from rb2.auth.oidc import OidcDiscoveryError
 from rb2.web import extension as web_extension
-from rb2.auth import AuthConfig, GoogleOAuth2Provider, SignInRegistry, auth, google_oauth
+from rb2.auth import AuthConfig, AuthSessionStore, GoogleOAuth2Provider, SignInRegistry, auth, google_oauth
 from rb2.auth.registry import (
     DuplicateProviderError,
     OAuth2SignInProvider,
@@ -45,6 +52,10 @@ def _clean_env(monkeypatch, tenant):
     for var in SIGN_IN_ENV:
         monkeypatch.delenv(var, raising=False)
     monkeypatch.delenv("LOCAL_PASSWORD_AUTH", raising=False)
+
+
+def _google_provider() -> OAuth2SignInProvider:
+    return OAuth2SignInProvider(_google_config())
 
 
 def _client(db_conn, **kwargs):
@@ -329,3 +340,121 @@ def test_the_providers_endpoint_and_the_config_cannot_disagree(_clean_env, db_co
         listed = client.get("/api/auth/providers").json()
         described = client.get("/api/config").json()["authentication"]["providers"]
     assert listed == described
+
+
+# -- Google is verified too (ADR 0072) -----------------------------------------------------------
+
+
+def _google_sign_in(
+    client, respx_mock, *, claims, audience="test-client-id", issuer="https://accounts.google.com", **token_overrides
+):
+    """One Google round trip against a signing double. Returns the callback response.
+
+    ``token_overrides`` edit the minted token's registered claims (``exp``, ``iat``…), for the tests
+    about what the relying party tolerates rather than what the token says."""
+    respx_mock.get("https://www.googleapis.com/oauth2/v3/certs").mock(
+        return_value=httpx.Response(200, json=signing_issuer.jwks())
+    )
+    started = client.get("/api/auth/authorize/google").json()
+    nonce = parse_qs(urlsplit(started["authorize_url"]).query)["nonce"][0]
+    respx_mock.post("https://oauth2.googleapis.com/token").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "access_token": "at-1",
+                "id_token": signing_issuer.id_token(
+                    issuer=issuer, audience=audience, nonce=nonce, claims=claims, **token_overrides
+                ),
+            },
+        )
+    )
+    return client.get(f"/api/auth/callback/google?code=the-code&state={started['state']}", follow_redirects=False)
+
+
+@pytest.mark.parametrize("binding", [None, "wrong-browser"])
+def test_callback_from_another_browser_cannot_consume_state(_clean_env, db_conn, monkeypatch, binding):
+    monkeypatch.setenv("BASE_URL", "http://localhost:8100")
+    with _client(db_conn, providers=[_google_provider()]) as client:
+        started = client.get("/api/auth/authorize/google")
+        state = started.json()["state"]
+        cookie = client.cookies.get("rb2.oauth_state")
+        assert cookie
+        assert "httponly" in started.headers["set-cookie"].lower()
+        client.cookies.clear()
+        if binding is not None:
+            client.cookies.set("rb2.oauth_state", binding)
+        refused = client.get(f"/api/auth/callback/google?code=attacker-code&state={state}", follow_redirects=False)
+        assert refused.status_code == 400  # noqa: PLR2004
+        assert "browser" in refused.json()["detail"]
+        assert "session_id=" not in refused.headers.get("set-cookie", "")
+        consumed = asyncio.run(AuthSessionStore(db_conn).consume_oauth_state(state))
+        assert consumed.valid
+
+
+def test_a_google_sign_in_verifies_the_id_token_against_googles_published_certs(_clean_env, db_conn, monkeypatch):
+    """Google is the default provider and the one whose `hd` claim decides a shared tenant, so it is
+    not the one to leave on unverified claims — its issuer and key set are two more constants beside
+    the three endpoints it already names."""
+    monkeypatch.setenv("BASE_URL", "http://localhost:8100")
+    with respx.mock(assert_all_called=False) as respx_mock, _client(db_conn, providers=[_google_provider()]) as client:
+        claims = {"sub": "g-1", "email": "ada@acme.example", "email_verified": True, "hd": "acme.example"}
+        assert _google_sign_in(client, respx_mock, claims=claims).status_code == 302  # noqa: PLR2004
+        assert client.get("/api/auth/user").json()["email"] == "ada@acme.example"
+        assert client.cookies.get("rb2.oauth_state") is None
+
+
+def test_the_hosted_domain_that_decides_the_tenant_comes_from_the_verified_token(_clean_env, db_conn, monkeypatch):
+    """`hd` is not a display detail: `derive_tenant_key` makes it a tenant *shared* by everyone who
+    carries it — the outer isolation boundary for every conversation and memory row (ADR 0045). It
+    used to be read off an unsigned REST body."""
+    monkeypatch.setenv("BASE_URL", "http://localhost:8100")
+    with respx.mock(assert_all_called=False) as respx_mock, _client(db_conn, providers=[_google_provider()]) as client:
+        claims = {"sub": "g-2", "email": "grace@acme.example", "email_verified": True, "hd": "acme.example"}
+        assert _google_sign_in(client, respx_mock, claims=claims).status_code == 302  # noqa: PLR2004
+
+    store = AuthSessionStore(db_conn)
+    account = asyncio.run(store.account_for_address("grace@acme.example"))
+    assert asyncio.run(store.account_tenant(account)) == "acme.example"
+
+
+def test_a_google_token_from_the_bare_issuer_spelling_is_accepted(_clean_env, db_conn, monkeypatch):
+    """Google genuinely mints both `https://accounts.google.com` and the bare host, which is why the
+    rule is a tuple of issuers — a single-string one would refuse real tokens at random."""
+    monkeypatch.setenv("BASE_URL", "http://localhost:8100")
+    with respx.mock(assert_all_called=False) as respx_mock, _client(db_conn, providers=[_google_provider()]) as client:
+        claims = {"sub": "g-3", "email": "bare@acme.example", "email_verified": True}
+        landed = _google_sign_in(client, respx_mock, claims=claims, issuer="accounts.google.com")
+        assert landed.status_code == 302  # noqa: PLR2004
+
+
+def test_a_google_token_from_a_lookalike_issuer_is_refused(_clean_env, db_conn, monkeypatch):
+    """`accounts.google.com.attacker.example` starts with the accepted spelling and is not it."""
+    monkeypatch.setenv("BASE_URL", "http://localhost:8100")
+    with respx.mock(assert_all_called=False) as respx_mock, _client(db_conn, providers=[_google_provider()]) as client:
+        claims = {"sub": "g-4", "email": "evil@acme.example", "email_verified": True}
+        landed = _google_sign_in(client, respx_mock, claims=claims, issuer="accounts.google.com.attacker.example")
+        assert landed.status_code == 401  # noqa: PLR2004
+
+
+def test_the_clock_skew_setting_reaches_the_google_provider_too(_clean_env, db_conn, monkeypatch):
+    """The three tuning settings are the relying party's, not the issuer's (ADR 0072): a Google-only
+    deployment whose clock has drifted gets the same knob the generic provider gets. The default
+    minute covers a token 30 s past `exp`; a provider built with 5 s does not."""
+    monkeypatch.setenv("BASE_URL", "http://localhost:8100")
+    claims = {"sub": "g-6", "email": "late@acme.example", "email_verified": True}
+    stale = {"exp": int(time.time()) - 30, "iat": int(time.time()) - 330}
+
+    with respx.mock(assert_all_called=False) as respx_mock, _client(db_conn, providers=[_google_provider()]) as client:
+        assert _google_sign_in(client, respx_mock, claims=claims, **stale).status_code == 302  # noqa: PLR2004
+
+    tight = OAuth2SignInProvider(_google_config(), clock_skew_s=5)
+    with respx.mock(assert_all_called=False) as respx_mock, _client(db_conn, providers=[tight]) as client:
+        assert _google_sign_in(client, respx_mock, claims=claims, **stale).status_code == 401  # noqa: PLR2004
+
+
+def test_a_google_token_for_another_client_is_refused(_clean_env, db_conn, monkeypatch):
+    monkeypatch.setenv("BASE_URL", "http://localhost:8100")
+    with respx.mock(assert_all_called=False) as respx_mock, _client(db_conn, providers=[_google_provider()]) as client:
+        claims = {"sub": "g-5", "email": "aud@acme.example", "email_verified": True}
+        landed = _google_sign_in(client, respx_mock, claims=claims, audience="somebody-elses-client-id")
+        assert landed.status_code == 401  # noqa: PLR2004

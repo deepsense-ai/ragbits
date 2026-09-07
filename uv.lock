@@ -3906,6 +3906,7 @@ dependencies = [
     { name = "fastapi" },
     { name = "httpx" },
     { name = "pydantic" },
+    { name = "pyjwt", extra = ["crypto"] },
     { name = "rb2" },
     { name = "rb2-db" },
 ]
@@ -3916,6 +3917,7 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.115" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "pydantic", specifier = ">=2" },
+    { name = "pyjwt", extras = ["crypto"], specifier = ">=2.9" },
     { name = "rb2", editable = "core/rb2" },
     { name = "rb2-db", editable = "core/rb2-db" },
 ]

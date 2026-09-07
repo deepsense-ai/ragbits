@@ -16,18 +16,28 @@
 //! discovered URLs trustworthy: the document's own `issuer` must be the one we asked about, every
 //! discovered endpoint must be https, the router owns the CSRF `state` and consumes it exactly
 //! once, and PKCE rides every exchange.
+//!
+//! **Identity comes from the ID token, verified against the issuer's published keys** (ADR 0072,
+//! amending ADR 0055's userinfo rule). See [`crate::console_id_token`] for the checks and the key
+//! cache; what lives here is the flow that feeds it — the nonce minted at `start`, held server-side
+//! beside the PKCE verifier, and required to come back inside the token. Userinfo is not read
+//! anywhere, and there is no fallback to it: a path that reads identity from an unsigned body when
+//! verification does not work out is a path that makes verification optional.
 
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use anyhow::{bail, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use base64::Engine;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 use crate::config::ConsoleProviderConfig;
+use crate::console_id_token::{
+    IdTokenRules, Jwks, VerifiedClaims, VerifyError, DEFAULT_LEEWAY, JWKS_TTL, MIN_JWKS_REFETCH,
+};
 
 /// How long an in-flight authorization may take. Long enough to type a password and answer an MFA
 /// prompt, short enough that a stolen `state` is worthless by the time it is found.
@@ -62,12 +72,18 @@ pub struct Authorization {
 
 /// One in-flight authorization, held between the redirect and the callback.
 ///
-/// No `nonce`: that claim exists to bind an *ID token* to its request, and this module reads
-/// identity from userinfo instead (ADR 0068) — a nonce nothing verifies is not replay
-/// protection, it is a field that reads like some. The state's single use is the replay guard.
+/// The `nonce` is back (ADR 0072). It was removed when nothing verified it — "a nonce nothing
+/// verifies is not replay protection, it is a field that reads like some" — and that objection is
+/// spent now that the ID token is checked for it. Note what it is and is not: it binds *this token*
+/// to *this authorization request* (OIDC Core §15.5.2), which the single-use state does not do,
+/// because the state proves only that some flow was started. It is not login-CSRF protection —
+/// that is the job of the state cookie the router mirrors.
 struct Pending {
     provider: String,
     verifier: String,
+    /// Minted at `start`, sent to the issuer in the clear, and compared against the ID token's own.
+    /// What makes it binding is that *this* copy never left the launcher.
+    nonce: String,
     /// When this authorization began, for the TTL that bounds a stolen state.
     started_at: Instant,
     /// Who began it, for the per-address cap. The *throttled* address — the forwarded hop behind a
@@ -141,7 +157,14 @@ impl PendingLogins {
 pub struct Endpoints {
     pub authorize_url: String,
     pub token_url: String,
-    pub user_info_url: String,
+    /// Where this issuer publishes the keys its ID tokens are signed with. Required: OIDC Discovery
+    /// §3 marks `jwks_uri` REQUIRED, and an issuer whose keys cannot be read is one nobody can be
+    /// signed in against now that the token is the identity.
+    pub jwks_url: String,
+    /// The issuer's own name for itself, **verbatim** — kept, not merely compared. The check below
+    /// normalizes a trailing slash so an operator's `issuer` need not match to the byte; `iss` in an
+    /// ID token does have to (OIDC Core §3.1.3.7 step 2), and it is this string it must equal.
+    pub issuer: String,
     /// How the token endpoint wants this client authenticated. OIDC Discovery §3 makes
     /// `client_secret_basic` the meaning of an absent list, and OAuth 2.0 §2.3.1 the method a
     /// server must support — so silence and "either" both mean Basic, and only an issuer that
@@ -154,7 +177,9 @@ struct DiscoveryDocument {
     issuer: Option<String>,
     authorization_endpoint: Option<String>,
     token_endpoint: Option<String>,
-    userinfo_endpoint: Option<String>,
+    // No `userinfo_endpoint`: identity comes from the ID token (ADR 0072), so the field is not
+    // read, and serde ignores a claim the struct does not name — an issuer publishing one is fine.
+    jwks_uri: Option<String>,
     token_endpoint_auth_methods_supported: Option<Vec<String>>,
 }
 
@@ -191,9 +216,10 @@ fn endpoint_ok(url: &str) -> bool {
 
 /// Fetch and check the issuer's discovery document.
 ///
-/// The issuer-match check is what makes the three URLs below trustworthy: without it, anything
-/// that can answer at the well-known path can nominate the endpoint a browser and a client secret
-/// are sent to.
+/// The issuer-match check is what makes every URL below trustworthy: without it, anything that can
+/// answer at the well-known path can nominate the endpoint a browser and a client secret are sent
+/// to — and, now, the key set an ID token is verified against, which would make the signature check
+/// theatre.
 async fn discover(client: &reqwest::Client, issuer: &str) -> Result<Endpoints> {
     let issuer = issuer.trim_end_matches('/');
     let url = format!("{issuer}/.well-known/openid-configuration");
@@ -208,16 +234,24 @@ async fn discover(client: &reqwest::Client, issuer: &str) -> Result<Endpoints> {
     }
     let document: DiscoveryDocument =
         response.json().await.with_context(|| format!("discovery at {url} is not JSON"))?;
+    endpoints_from(issuer, document)
+}
 
-    match document.issuer.as_deref().map(|declared| declared.trim_end_matches('/')) {
-        Some(declared) if declared == issuer => {}
+/// The checking half of discovery, over a document that has already been fetched.
+///
+/// Split out from [`discover`] so it can be tested without a network — and because it is the half
+/// that carries the security rules. Every one of them was untested until it was: the issuer match,
+/// the https gate, and the requirement that a key set be published at all.
+fn endpoints_from(issuer: &str, document: DiscoveryDocument) -> Result<Endpoints> {
+    let declared_issuer = match document.issuer.as_deref() {
+        Some(declared) if declared.trim_end_matches('/') == issuer => declared.to_owned(),
         Some(declared) => {
             bail!(
                 "discovery issuer mismatch: the document says {declared:?}, configured {issuer:?}"
             )
         }
-        None => bail!("discovery at {url} declares no issuer"),
-    }
+        None => bail!("the {issuer} discovery document declares no issuer"),
+    };
 
     let endpoint = |claim: &str, value: Option<String>| -> Result<String> {
         let url = value
@@ -230,7 +264,9 @@ async fn discover(client: &reqwest::Client, issuer: &str) -> Result<Endpoints> {
     };
     let authorize_url = endpoint("authorization_endpoint", document.authorization_endpoint)?;
     let token_url = endpoint("token_endpoint", document.token_endpoint)?;
-    let user_info_url = endpoint("userinfo_endpoint", document.userinfo_endpoint)?;
+    // Required, and held to the same https gate as the rest: an ID token verified against a key set
+    // fetched over plaintext is verified against whatever the path attacker chose to publish.
+    let jwks_url = endpoint("jwks_uri", document.jwks_uri)?;
 
     let basic_auth = match document.token_endpoint_auth_methods_supported {
         Some(methods) if !methods.is_empty() => {
@@ -238,13 +274,16 @@ async fn discover(client: &reqwest::Client, issuer: &str) -> Result<Endpoints> {
         }
         _ => true,
     };
-    Ok(Endpoints { authorize_url, token_url, user_info_url, basic_auth })
+    Ok(Endpoints { authorize_url, token_url, jwks_url, issuer: declared_issuer, basic_auth })
 }
 
 /// One configured provider, with its discovery cached for the process.
 pub struct ConsoleProvider {
     config: ConsoleProviderConfig,
     endpoints: tokio::sync::OnceCell<Endpoints>,
+    /// The *cell* is once-only; the keys inside it are not. Endpoints do not rotate and keys do, so
+    /// `Jwks` owns its own TTL and refetch floor (ADR 0072).
+    jwks: tokio::sync::OnceCell<Jwks>,
 }
 
 /// Who the issuer says signed in.
@@ -255,16 +294,14 @@ pub struct ExternalIdentity {
     pub email_verified: bool,
 }
 
+/// The one field of the token response this launcher reads. The `access_token` beside it is a
+/// bearer for the issuer's own APIs, which nothing here presents any more — so it is not even named,
+/// and cannot be stored or logged by accident.
 #[derive(Deserialize)]
 struct TokenResponse {
-    access_token: String,
-}
-
-#[derive(Deserialize)]
-struct UserInfo {
-    sub: Option<String>,
-    email: Option<String>,
-    email_verified: Option<serde_json::Value>,
+    /// The issuer's signed statement about who signed in — the identity (ADR 0072). OIDC Core
+    /// §3.1.3.3 makes it REQUIRED, so a response without one is not an OIDC token response at all.
+    id_token: Option<String>,
 }
 
 /// Expand `${VAR}` against the process environment.
@@ -294,7 +331,7 @@ impl ConsoleProvider {
                 .filter(|secret| !secret.is_empty()),
             ..config
         };
-        Self { config, endpoints: tokio::sync::OnceCell::new() }
+        Self { config, endpoints: tokio::sync::OnceCell::new(), jwks: tokio::sync::OnceCell::new() }
     }
 
     pub fn name(&self) -> &str {
@@ -337,11 +374,13 @@ impl ConsoleProvider {
         format!("{base}/ragbits/api/callback/{}", self.config.name)
     }
 
-    /// Begin a sign-in: mint the state and a PKCE verifier, and build the authorize URL.
+    /// Begin a sign-in: mint the state, a PKCE verifier and a nonce, and build the authorize URL.
     ///
-    /// No nonce — that claim binds an *ID token* to its request, and identity here comes from
-    /// userinfo (ADR 0068). The state is returned so the router can mirror it into a cookie,
-    /// which is what binds the flow to the browser that started it.
+    /// Three secrets for three different jobs, and it is worth keeping them apart. The *state* is
+    /// returned so the router can mirror it into a cookie, which binds the flow to the browser that
+    /// started it. The *verifier* never leaves the launcher and proves the redemption comes from the
+    /// caller who began the flow. The *nonce* travels in the clear and comes back inside the ID
+    /// token, which is what stops a token minted for one sign-in completing another (ADR 0072).
     pub async fn start(
         &self,
         client: &reqwest::Client,
@@ -353,11 +392,12 @@ impl ConsoleProvider {
         let endpoints = self.endpoints(client).await.map_err(StartError::Issuer)?;
         let state = random_token();
         let verifier = random_token();
+        let nonce = random_token();
         let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD
             .encode(Sha256::digest(verifier.as_bytes()));
         let scopes = self.config.scopes.as_deref().unwrap_or("openid email profile");
         let url = format!(
-            "{}{}response_type=code&client_id={}&redirect_uri={}&scope={}&state={}\
+            "{}{}response_type=code&client_id={}&redirect_uri={}&scope={}&state={}&nonce={}\
              &code_challenge={}&code_challenge_method=S256",
             endpoints.authorize_url,
             query_separator(&endpoints.authorize_url),
@@ -365,6 +405,7 @@ impl ConsoleProvider {
             urlencode(&self.redirect_uri(public_url, port)),
             urlencode(scopes),
             urlencode(&state),
+            urlencode(&nonce),
             urlencode(&challenge),
         );
         let mirrored = state.clone();
@@ -374,6 +415,7 @@ impl ConsoleProvider {
                 Pending {
                     provider: self.config.name.clone(),
                     verifier,
+                    nonce,
                     started_at: Instant::now(),
                     address,
                 },
@@ -382,21 +424,52 @@ impl ConsoleProvider {
         Ok(Authorization { url, state: mirrored })
     }
 
-    /// Finish a sign-in: exchange the code and read the identity from userinfo.
+    /// The keys this provider's ID tokens are verified against, built on first use.
+    async fn keys(&self, endpoints: &Endpoints) -> &Jwks {
+        self.jwks
+            .get_or_init(|| async {
+                Jwks::over_http(
+                    endpoints.jwks_url.clone(),
+                    self.config.jwks_cache_secs.map_or(JWKS_TTL, Duration::from_secs),
+                    self.config.jwks_min_refetch_secs.map_or(MIN_JWKS_REFETCH, Duration::from_secs),
+                )
+            })
+            .await
+    }
+
+    /// What an ID token from this issuer, for this client, has to say.
     ///
-    /// Userinfo rather than a decoded ID token, for the reason ADR 0050 gives: it is one more
-    /// round trip and it removes an entire class of "did we validate the signature correctly"
-    /// from a security boundary. The exchange itself is over TLS to a discovered, issuer-matched
-    /// endpoint, so the answer is the issuer's.
+    /// The issuer compared against is the one the *document* declared, verbatim — not the one an
+    /// operator configured. Discovery already pinned the two to each other modulo a trailing slash
+    /// (a spelling, not a different issuer); `iss` is compared exactly, so the byte-exact string has
+    /// to come from the issuer's own mouth.
+    fn rules(&self, endpoints: &Endpoints) -> IdTokenRules {
+        IdTokenRules {
+            issuers: vec![endpoints.issuer.clone()],
+            // The client id, unless this issuer is configured to mint tokens for a named resource
+            // instead — some are, and then `aud` is that name and the client id is only in `azp`.
+            audience: self.config.audience.clone().unwrap_or_else(|| self.config.client_id.clone()),
+            leeway: self.config.clock_skew_secs.map_or(DEFAULT_LEEWAY, Duration::from_secs),
+        }
+    }
+
+    /// Finish a sign-in: exchange the code, then verify the ID token it bought (ADR 0072).
+    ///
+    /// The exchange is over TLS to a discovered, issuer-matched endpoint, so what comes back is the
+    /// issuer's — but "came over a channel we trust" and "was signed by the party we trust" are
+    /// different facts, and only the second survives a compromised or misconfigured hop. Identity
+    /// therefore comes from the verified token. Userinfo is not called, here or anywhere: a fallback
+    /// to it would make this verification optional for anyone able to break it.
     pub async fn complete(
         &self,
         client: &reqwest::Client,
         code: &str,
-        verifier: &str,
+        flow: &ResumedFlow,
         public_url: Option<&str>,
         port: u16,
-    ) -> Result<ExternalIdentity> {
-        let endpoints = self.endpoints(client).await?;
+    ) -> std::result::Result<ExternalIdentity, CompleteError> {
+        let verifier = &flow.verifier;
+        let endpoints = self.endpoints(client).await.map_err(CompleteError::Issuer)?;
         let redirect_uri = self.redirect_uri(public_url, port);
         let mut form = vec![
             ("grant_type", "authorization_code".to_owned()),
@@ -416,41 +489,56 @@ impl ConsoleProvider {
             // A public client: PKCE is the whole proof, and the client id still identifies it.
             _ => form.push(("client_id", self.config.client_id.clone())),
         }
-        let response =
-            request.form(&form).send().await.with_context(|| {
-                format!("the {} token endpoint did not answer", self.config.name)
-            })?;
+        let response = request.form(&form).send().await.map_err(|err| {
+            CompleteError::Issuer(
+                anyhow::Error::new(err)
+                    .context(format!("the {} token endpoint did not answer", self.config.name)),
+            )
+        })?;
         if !response.status().is_success() {
-            bail!("the {} token endpoint answered {}", self.config.name, response.status());
+            return Err(CompleteError::Issuer(anyhow!(
+                "the {} token endpoint answered {}",
+                self.config.name,
+                response.status()
+            )));
         }
-        let token: TokenResponse = response
-            .json()
-            .await
-            .with_context(|| format!("the {} token response is not JSON", self.config.name))?;
+        let token: TokenResponse = response.json().await.map_err(|err| {
+            CompleteError::Issuer(
+                anyhow::Error::new(err)
+                    .context(format!("the {} token response is not JSON", self.config.name)),
+            )
+        })?;
+        // OIDC Core §3.1.3.3 makes `id_token` REQUIRED, so its absence is a broken *exchange*
+        // rather than an untrustworthy identity — a different fact, and a different thing to tell
+        // the operator to go and look at.
+        let id_token = token.id_token.filter(|token| !token.is_empty()).ok_or_else(|| {
+            CompleteError::Issuer(anyhow!(
+                "the {} token response carries no id_token",
+                self.config.name
+            ))
+        })?;
 
-        let response = client
-            .get(&endpoints.user_info_url)
-            .bearer_auth(&token.access_token)
-            .header("accept", "application/json")
-            .send()
-            .await
-            .with_context(|| {
-                format!("the {} userinfo endpoint did not answer", self.config.name)
-            })?;
-        if !response.status().is_success() {
-            bail!("the {} userinfo endpoint answered {}", self.config.name, response.status());
-        }
-        let info: UserInfo = response
-            .json()
-            .await
-            .with_context(|| format!("the {} userinfo response is not JSON", self.config.name))?;
+        let claims: VerifiedClaims = crate::console_id_token::verify(
+            &id_token,
+            &self.rules(endpoints),
+            self.keys(endpoints).await,
+            &flow.nonce,
+        )
+        .await
+        .map_err(|err| match err {
+            VerifyError::Untrusted(err) => CompleteError::Untrusted(err),
+            VerifyError::Unavailable(err) => CompleteError::Issuer(err),
+        })?;
 
-        let email = info
+        let email = claims
             .email
             .map(|email| crate::admin_accounts::normalize_address(&email))
             .unwrap_or_default();
         if email.is_empty() {
-            bail!("the {} sign-in returned no email address", self.config.name);
+            return Err(CompleteError::Untrusted(anyhow!(
+                "the {} id token carries no email address",
+                self.config.name
+            )));
         }
         // Shaped like an address, not merely non-empty. This claim is the whole basis on which
         // `admin_accounts::account_for_claim` hands out an account, and the launcher's most
@@ -459,23 +547,49 @@ impl ConsoleProvider {
         // administrator. An issuer may name whoever it likes; it may not name something that is
         // not an address at all.
         if !crate::admin_accounts::address_shaped(&email) {
-            bail!(
-                "the {} sign-in returned {email:?}, which is not an email address",
+            return Err(CompleteError::Untrusted(anyhow!(
+                "the {} id token asserts {email:?}, which is not an email address",
                 self.config.name
-            );
+            )));
         }
-        let subject = info
-            .sub
-            .filter(|sub| !sub.is_empty())
-            .with_context(|| format!("the {} sign-in returned no `sub` claim", self.config.name))?;
         Ok(ExternalIdentity {
-            subject,
+            subject: claims.subject,
             // Anything but a clear yes is a no — but every spelling of yes issuers actually use
             // counts (`rb2.auth.providers.claim_is_true` is the reference): bool `true`, the
             // strings "true"/"1" (trimmed, any case — SAML bridges shout), and the number 1.
-            email_verified: info.email_verified.as_ref().is_some_and(claim_is_true),
+            email_verified: claims.email_verified.as_ref().is_some_and(claim_is_true),
             email,
         })
+    }
+}
+
+/// Why a sign-in could not be finished. Two kinds, because the operator's next move differs and the
+/// console says which: an issuer that will not answer is a retry, an assertion that did not verify
+/// is a client id, a clock or an attack.
+#[derive(Debug)]
+pub enum CompleteError {
+    /// The issuer would not complete the exchange, or its keys could not be read at all.
+    Issuer(anyhow::Error),
+    /// The exchange worked and the identity it bought did not survive checking.
+    Untrusted(anyhow::Error),
+}
+
+impl CompleteError {
+    /// What the console is bounced back with. A distinct value for an unverifiable identity, so the
+    /// sign-in screen does not blame an issuer that answered perfectly well.
+    pub fn refusal_query(&self) -> &'static str {
+        match self {
+            CompleteError::Issuer(_) => "?signin=exchange_failed",
+            CompleteError::Untrusted(_) => "?signin=untrusted_token",
+        }
+    }
+}
+
+impl std::fmt::Display for CompleteError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            CompleteError::Issuer(err) | CompleteError::Untrusted(err) => write!(f, "{err:#}"),
+        }
     }
 }
 
@@ -489,6 +603,14 @@ fn claim_is_true(value: &serde_json::Value) -> bool {
         serde_json::Value::Number(number) => number.as_i64() == Some(1),
         _ => false,
     }
+}
+
+/// The two secrets a callback needs back out of the pending map: what proves the redemption is this
+/// caller's, and what the ID token has to carry. A struct rather than a tuple because a bare
+/// `(String, String)` of two same-typed secrets is one refactor away from being handed over swapped.
+pub struct ResumedFlow {
+    pub verifier: String,
+    pub nonce: String,
 }
 
 /// The providers this launcher serves, in declared order — which is the order the sign-in screen
@@ -572,15 +694,15 @@ impl ConsoleProviders {
     }
 
     /// Consume an in-flight state, returning the provider it belongs to and its PKCE verifier.
-    pub fn take_pending(&self, state: &str) -> Option<(&ConsoleProvider, String)> {
+    pub fn take_pending(&self, state: &str) -> Option<(&ConsoleProvider, ResumedFlow)> {
         let pending = self.pending.take(state)?;
         let provider = self.by_name(&pending.provider)?;
-        Some((provider, pending.verifier))
+        Some((provider, ResumedFlow { verifier: pending.verifier, nonce: pending.nonce }))
     }
 }
 
-/// One HTTP client for every issuer call, built once: connection reuse across discovery, token and
-/// userinfo, and one place the timeout lives.
+/// One HTTP client for every issuer call, built once: connection reuse across discovery, the token
+/// exchange and the key set, and one place the timeout lives.
 pub fn issuer_client() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     CLIENT.get_or_init(|| {
@@ -647,6 +769,10 @@ mod tests {
             client_id: "client".into(),
             client_secret: None,
             scopes: None,
+            audience: None,
+            clock_skew_secs: None,
+            jwks_cache_secs: None,
+            jwks_min_refetch_secs: None,
         }
     }
 
@@ -752,6 +878,7 @@ mod tests {
         Pending {
             provider: "google".into(),
             verifier: "v".into(),
+            nonce: "n".into(),
             started_at: Instant::now(),
             address,
         }
@@ -911,5 +1038,85 @@ mod tests {
             "http%3A%2F%2F127.0.0.1%3A8000%2Frb2%2Fapi%2Fcallback%2Fgoogle"
         );
         assert_eq!(urlencode("safe-._~"), "safe-._~");
+    }
+
+    // -- discovery, checked without a network ---------------------------------------------------
+
+    fn document() -> DiscoveryDocument {
+        DiscoveryDocument {
+            issuer: Some("https://issuer.example".into()),
+            authorization_endpoint: Some("https://issuer.example/authorize".into()),
+            token_endpoint: Some("https://issuer.example/token".into()),
+            jwks_uri: Some("https://issuer.example/jwks.json".into()),
+            token_endpoint_auth_methods_supported: None,
+        }
+    }
+
+    #[test]
+    fn discovery_reads_the_endpoints_and_the_key_set() {
+        let endpoints = endpoints_from("https://issuer.example", document()).unwrap();
+        assert_eq!(endpoints.jwks_url, "https://issuer.example/jwks.json");
+        assert_eq!(endpoints.token_url, "https://issuer.example/token");
+    }
+
+    /// `iss` is compared exactly (OIDC Core §3.1.3.7 step 2), so the string it is compared against
+    /// has to be the issuer's own — not the one an operator typed, which discovery only pins
+    /// modulo a trailing slash.
+    #[test]
+    fn discovery_keeps_the_issuers_own_spelling_of_its_name() {
+        let mut document = document();
+        document.issuer = Some("https://issuer.example/".into());
+        let endpoints = endpoints_from("https://issuer.example", document).unwrap();
+        assert_eq!(endpoints.issuer, "https://issuer.example/");
+    }
+
+    #[test]
+    fn a_document_naming_another_issuer_is_refused() {
+        let mut document = document();
+        document.issuer = Some("https://evil.example".into());
+        let err = endpoints_from("https://issuer.example", document).unwrap_err();
+        assert!(err.to_string().contains("issuer mismatch"), "{err}");
+    }
+
+    #[test]
+    fn a_document_without_a_jwks_uri_is_refused() {
+        let mut document = document();
+        document.jwks_uri = None;
+        let err = endpoints_from("https://issuer.example", document).unwrap_err();
+        assert!(err.to_string().contains("jwks_uri"), "{err}");
+    }
+
+    /// An ID token verified against a key set fetched over plaintext is verified against whatever a
+    /// path attacker chose to publish.
+    #[test]
+    fn a_plaintext_jwks_uri_is_refused() {
+        let mut document = document();
+        document.jwks_uri = Some("http://issuer.example/jwks.json".into());
+        let err = endpoints_from("https://issuer.example", document).unwrap_err();
+        assert!(err.to_string().contains("not https"), "{err}");
+    }
+
+    // -- the nonce (ADR 0072) --------------------------------------------------------------------
+
+    /// It binds *this token* to *this authorization request*, which the single-use state does not:
+    /// the state proves only that some flow was started.
+    #[test]
+    fn a_pending_login_carries_the_nonce_it_minted() {
+        let pending = PendingLogins::default();
+        let mut held = pending_from(addr(1));
+        held.nonce = "the-nonce".into();
+        pending.put("state-1".into(), held).unwrap();
+        let taken = pending.take("state-1").expect("the state was stored");
+        assert_eq!(taken.nonce, "the-nonce");
+    }
+
+    /// The two refusals a callback can end in are told apart on the way out, so the sign-in screen
+    /// does not blame an issuer that answered perfectly well.
+    #[test]
+    fn an_untrusted_token_and_an_unreachable_issuer_are_different_refusals() {
+        let unreachable = CompleteError::Issuer(anyhow!("the token endpoint did not answer"));
+        let forged = CompleteError::Untrusted(anyhow!("the id token did not verify"));
+        assert_eq!(unreachable.refusal_query(), "?signin=exchange_failed");
+        assert_eq!(forged.refusal_query(), "?signin=untrusted_token");
     }
 }

@@ -10,6 +10,9 @@ dependencies = [
     "fastapi>=0.115",
     "httpx>=0.27",
     "pydantic>=2",
+    # ID-token verification (ADR 0072). `[crypto]` is the point: without it PyJWT refuses
+    # every asymmetric algorithm, which is every algorithm this package will verify with.
+    "pyjwt[crypto]>=2.9",
     "rb2-db",
 ]
 

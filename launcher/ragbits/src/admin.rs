@@ -2783,7 +2783,7 @@ pub async fn console_callback(
     }
     // Consumed exactly once, and it names the provider — so a callback cannot be replayed, and
     // cannot be steered at a provider other than the one the flow started with.
-    let Some((provider, verifier)) = state.console_providers.take_pending(&returned_state) else {
+    let Some((provider, flow)) = state.console_providers.take_pending(&returned_state) else {
         return to_console("?signin=expired", secure);
     };
     if provider.name() != named {
@@ -2794,7 +2794,7 @@ pub async fn console_callback(
         .complete(
             crate::console_oidc::issuer_client(),
             &code,
-            &verifier,
+            &flow,
             public_url.as_deref(),
             state.server_port,
         )
@@ -2802,8 +2802,12 @@ pub async fn console_callback(
     {
         Ok(identity) => identity,
         Err(err) => {
-            tracing::error!(provider = provider.name(), "completing a console sign-in: {err:#}");
-            return to_console("?signin=exchange_failed", secure);
+            // The two are told apart on the way out (ADR 0072): an issuer that would not answer is
+            // a retry, an identity that did not verify is a client id, a clock, or an attack. The
+            // log carries which check failed; the query carries only which kind, because it lands
+            // in browser history.
+            tracing::error!(provider = provider.name(), "completing a console sign-in: {err}");
+            return to_console(err.refusal_query(), secure);
         }
     };
     let claim = admin_accounts::account_for_claim(

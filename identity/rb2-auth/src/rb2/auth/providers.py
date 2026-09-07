@@ -1,6 +1,6 @@
 """What one OAuth2/OIDC issuer is, as far as this package is concerned.
 
-A provider holds the three endpoints, the shape of the userinfo it answers with, and the three
+A provider holds the endpoints, the shape of the claims its ID token carries, and the three
 things issuers genuinely disagree about: how the token endpoint wants the client authenticated,
 what tenant its users belong to, and where a session is ended upstream. Each of those was Google's
 answer written into shared code until a second issuer arrived; each is now the provider's, so a
@@ -91,20 +91,29 @@ class OAuth2Provider:
         display_name: str,
         authorize_url: str,
         token_url: str,
-        user_info_url: str,
         scopes: list[str],
         user_factory: Callable[[dict[str, Any]], User],
+        issuers: tuple[str, ...],
+        jwks_url: str,
         authorize_params: dict[str, str] | None = None,
         token_auth: TokenAuth = "basic",
         tenant_from: Callable[[User], str] = isolated_tenant,
         end_session_url: str | None = None,
         end_session_return_param: SignOutReturnParam = "post_logout_redirect_uri",
     ) -> None:
+        # Refused here, at construction, rather than at the first sign-in: a provider that names no
+        # issuer or no key set is one no ID token could ever be verified against (ADR 0072), and
+        # that is a misconfiguration to fail the boot on, not a user's sign-in an hour later.
+        if not issuers or not all(issuers):
+            raise ValueError(f"provider {name!r} names no issuer, so no ID token from it could be verified")
+        if not jwks_url:
+            raise ValueError(f"provider {name!r} names no key set (jwks_url), so no ID token from it could be verified")
         self._name = name
         self._display_name = display_name
         self._authorize_url = authorize_url
         self._token_url = token_url
-        self._user_info_url = user_info_url
+        self._issuers = issuers
+        self._jwks_url = jwks_url
         self._scopes = scopes
         self._user_factory = user_factory
         self._authorize_params = dict(DEFAULT_AUTHORIZE_PARAMS if authorize_params is None else authorize_params)
@@ -130,8 +139,18 @@ class OAuth2Provider:
         return self._token_url
 
     @property
-    def user_info_url(self) -> str:
-        return self._user_info_url
+    def issuers(self) -> tuple[str, ...]:
+        """Every spelling of its own name this issuer's ID tokens may carry, compared exactly.
+
+        Plural because Google mints two — ``https://accounts.google.com`` and the bare host — and a
+        single-string rule would refuse real tokens depending on which one arrived.
+        """
+        return self._issuers
+
+    @property
+    def jwks_url(self) -> str:
+        """Where this issuer publishes the keys its ID tokens are signed with (ADR 0072)."""
+        return self._jwks_url
 
     @property
     def authorize_params(self) -> dict[str, str]:
@@ -174,35 +193,64 @@ class OAuth2Provider:
         """
         if not self._end_session_url:
             return None
-        params = {"client_id": client_id, self._end_session_return_param: return_to}
-        return f"{self._end_session_url}?{urlencode(params)}"
+        return end_session_redirect(
+            self._end_session_url,
+            client_id=client_id,
+            return_param=self._end_session_return_param,
+            return_to=return_to,
+        )
 
 
-def _google_user_factory(user_data: dict[str, Any]) -> User:
-    user_id = user_data.get("id")
-    email = user_data.get("email")
-    if not user_id:
-        raise ValueError(f"Google userinfo missing required field 'id': {list(user_data.keys())}")
+def end_session_redirect(
+    end_session_url: str, *, client_id: str, return_param: SignOutReturnParam, return_to: str
+) -> str:
+    """The URL a browser is sent to so the *issuer* ends its session too.
+
+    A function rather than only a method so the one caller that has a sign-out URL but no
+    discovered endpoints yet — an issuer that is down at logout time, with ``OIDC_SIGN_OUT_URL``
+    set — can build the same URL without constructing a provider out of placeholders.
+    """
+    return f"{end_session_url}?{urlencode({'client_id': client_id, return_param: return_to})}"
+
+
+def _google_id_token_factory(claims: dict[str, Any]) -> User:
+    """A user from Google's *verified* ID-token claims (ADR 0072).
+
+    The spellings are the OIDC ones, not the ones ``oauth2/v2/userinfo`` answered with — ``sub`` not
+    ``id``, ``email_verified`` not ``verified_email`` — because that endpoint is no longer read.
+    There is deliberately only one factory for this provider: two, one per source, is exactly how a
+    claim spelling drifts and how a check ends up guarding the path nobody takes.
+
+    ``hd`` matters more here than the rename suggests. It is Google's Workspace-domain claim, and
+    :func:`derive_tenant_key` turns it into a tenant *shared* by everyone who carries it — the outer
+    isolation boundary for every conversation and memory row (ADR 0045). Until this change it was
+    read off an unsigned REST body; it is now a claim Google signed.
+    """
+    subject = claims.get("sub")
+    email = claims.get("email")
+    if not subject:
+        raise ValueError(f"the Google id token is missing the required claim 'sub': {sorted(claims)}")
     if not email:
-        raise ValueError(f"Google userinfo missing required field 'email' for user {user_id}")
+        raise ValueError(f"the Google id token is missing the required claim 'email' for subject {subject}")
     # The account is the address, not ``google_<sub>`` (ADR 0069): one person is one row whichever
     # provider they arrive through. The opaque id rides along as ``subject``, which is what
     # ``auth/identities`` keys on and what survives the person changing their display address at
     # the issuer.
     return User(
         user_id=normalize_email(str(email)),
-        subject=str(user_id),
+        subject=str(subject),
         username=str(email).split("@")[0],
         email=str(email),
-        full_name=str(user_data["name"]) if user_data.get("name") else None,
+        full_name=str(claims["name"]) if claims.get("name") else None,
         groups=[],
         metadata={
             "provider": "google",
-            "picture": user_data.get("picture"),
-            # Normalized here rather than stored raw: everything downstream reads this key as a
-            # boolean, and a string sneaking through is the coercion bug `claim_is_true` records.
-            "verified_email": claim_is_true(user_data.get("verified_email")),
-            "hd": user_data.get("hd"),
+            "picture": claims.get("picture"),
+            # Carried under the name the rest of this package reads, and normalized here rather than
+            # stored raw: everything downstream treats this key as a boolean, and a string sneaking
+            # through is the coercion bug `claim_is_true` records.
+            "verified_email": claim_is_true(claims.get("email_verified")),
+            "hd": claims.get("hd"),
         },
     )
 
@@ -212,9 +260,14 @@ GoogleOAuth2Provider = OAuth2Provider(
     display_name="Google",
     authorize_url="https://accounts.google.com/o/oauth2/v2/auth",
     token_url="https://oauth2.googleapis.com/token",
-    user_info_url="https://www.googleapis.com/oauth2/v2/userinfo",
+    # Constants for the same reason the three endpoints above are constants — Google's are known,
+    # and asking an operator to copy them out of someone's documentation is asking them to get one
+    # wrong (ADR 0050's argument, applied to two more URLs). Both issuer spellings, because Google
+    # genuinely mints both and a single-string rule would refuse real tokens at random.
+    issuers=("https://accounts.google.com", "accounts.google.com"),
+    jwks_url="https://www.googleapis.com/oauth2/v3/certs",
     scopes=["openid", "email", "profile"],
-    user_factory=_google_user_factory,
+    user_factory=_google_id_token_factory,
     # ``access_type=online`` is Google's own spelling for "no refresh token, this is a login" —
     # kept here, with the provider it belongs to, rather than in the shared URL builder.
     authorize_params={"prompt": "select_account", "access_type": "online"},

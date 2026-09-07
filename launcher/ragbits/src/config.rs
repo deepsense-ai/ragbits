@@ -94,6 +94,27 @@ pub struct ConsoleProviderConfig {
     /// Defaults to `openid email profile` — the console needs an address and nothing more.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scopes: Option<String>,
+    /// What this issuer's ID tokens name as their `aud` (ADR 0072). Unset means the client id,
+    /// which is what the overwhelming majority of issuers mint. Worth setting when an issuer is
+    /// configured to mint for a named *resource* instead, where `aud` is that name and the client
+    /// id appears only in `azp`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audience: Option<String>,
+    /// Clock tolerance on an ID token's `exp`/`nbf`/`iat`, in seconds. Defaults to a minute — the
+    /// conventional relying-party allowance. For the host whose clock has genuinely drifted
+    /// further; widening the default for everyone would be the wrong fix for one bad clock.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock_skew_secs: Option<u64>,
+    /// How long the issuer's published keys are held before a refetch, in seconds (default an
+    /// hour).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jwks_cache_secs: Option<u64>,
+    /// The floor under outbound key-set requests, in seconds (default 60). Lower it and an unknown
+    /// `kid` — three attacker-chosen bytes in a token anyone can mint — becomes a proportionally
+    /// sharper amplifier pointed at the issuer; raise it and an *unplanned* key rotation takes that
+    /// much longer to be picked up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jwks_min_refetch_secs: Option<u64>,
 }
 
 /// `[aggregate]` — the record every instance replicates to (ADR 0031). Two engines:

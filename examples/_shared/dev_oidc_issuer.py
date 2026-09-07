@@ -4,18 +4,48 @@ Stands in for a company IdP (Okta, Auth0, Keycloak, Entra) so the generic OIDC p
 (`OidcSignInProvider`, ADR 0050) can be exercised end to end with no Docker, no cloud tenant and no
 account. `mise run server` starts it; nothing else depends on it.
 
-**Not a product, and not a reference.** No PKCE, no consent screen, no signature anywhere, and the
-login form lets the caller type their own subject and email — which is the point: it makes the
-directory rules (who claims a pre-created grant, what an unverified address may do) easy to poke at
-from a browser. Never point anything real at it.
+**Not a product, and not a reference.** No PKCE, no consent screen, and the login form lets the
+caller type their own subject and email — which is the point: it makes the directory rules (who
+claims a pre-created grant, what an unverified address may do) easy to poke at from a browser. Never
+point anything real at it.
+
+**The signatures, though, are real.** ragbits verifies the ID token against this issuer's published
+keys and refuses one it cannot verify (ADR 0059), so an issuer that signed nothing would not be a
+simpler toy — it would be one nothing can sign in against. The key is generated at startup rather
+than pinned, which makes **a restart a key rotation** — the cheapest way to see the unknown-`kid`
+path by hand. The first sign-in after a restart normally just works: the token names a key ragbits
+does not hold, so ragbits refetches the key set at once. It is refused only when ragbits already asked
+for the keys less than a minute ago — refetching on an unknown key id is floored to once a minute
+per provider, because that id is three bytes an attacker chooses — and then the next attempt, a
+minute on, works. `OIDC_JWKS_MIN_REFETCH_S` shortens that floor while you are poking at it.
 """
 
+import hashlib
+import time
+
+import jwt
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi import FastAPI, Form, Header
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 ISSUER = "http://localhost:9000"
 
 app = FastAPI(title="dev OIDC issuer")
+
+#: This issuer's signing key, for as long as the process lives. RSA-2048 rather than EC only because
+#: RS256 is the algorithm every OIDC client is required to support, so a deployment debugging against
+#: this issuer is debugging the common path.
+_KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+#: Derived from the key itself, so a restart changes it — which is what makes a restart a rotation
+#: rather than the same key wearing a new name.
+KID = (
+    "dev-"
+    + hashlib.sha256(
+        _KEY.public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+    ).hexdigest()[:8]
+)
 
 #: code -> the claims its access token will buy. In-memory and never expired: a restart is the
 #: reset button, and nothing here outlives a demo.
@@ -55,10 +85,12 @@ def index() -> str:
           <li><a href="/.well-known/openid-configuration"><code>/.well-known/openid-configuration</code></a>
               — the discovery document the provider reads on its first sign-in</li>
           <li><code>/authorize</code> — the login form (needs the query the app sends)</li>
-          <li><code>/token</code>, <code>/userinfo</code> — redeemed server-to-server</li>
+          <li><code>/token</code> — redeemed server-to-server, answers a signed ID token</li>
+          <li><code>/jwks.json</code> — the key that signed it (new on every restart)</li>
         </ul>
-        <p class="note">No PKCE, no signatures, no passwords: anyone who reaches it is whoever they
-           type. Never point anything real at it.</p>""",
+        <p class="note">No PKCE, no passwords: anyone who reaches it is whoever they type. The
+           signatures are real, because ragbits refuses a token it cannot verify — but the key is new
+           on every restart, so restarting is a key rotation. Never point anything real at it.</p>""",
     )
 
 
@@ -69,11 +101,20 @@ def discovery() -> dict:
         "authorization_endpoint": f"{ISSUER}/authorize",
         "token_endpoint": f"{ISSUER}/token",
         "userinfo_endpoint": f"{ISSUER}/userinfo",
+        "jwks_uri": f"{ISSUER}/jwks.json",
+        "id_token_signing_alg_values_supported": ["RS256"],
         "response_types_supported": ["code"],
         "grant_types_supported": ["authorization_code"],
         "scopes_supported": ["openid", "email", "profile"],
         "claims_supported": ["sub", "email", "email_verified", "name"],
     }
+
+
+@app.get("/jwks.json")
+def jwks() -> dict:
+    """The public half of the signing key, as a JWK set — what a relying party verifies against."""
+    published = jwt.algorithms.RSAAlgorithm.to_jwk(_KEY.public_key(), as_dict=True)
+    return {"keys": [{**published, "kid": KID, "use": "sig", "alg": "RS256"}]}
 
 
 @app.get("/authorize", response_class=HTMLResponse)
@@ -84,6 +125,7 @@ def authorize(
     scope: str = "",
     response_type: str = "code",
     prompt: str = "",
+    nonce: str = "",
 ) -> str:
     """The login form.
 
@@ -100,6 +142,8 @@ def authorize(
         <form method="post" action="/approve">
           <input type="hidden" name="redirect_uri" value="{redirect_uri}">
           <input type="hidden" name="state" value="{state}">
+          <input type="hidden" name="nonce" value="{nonce}">
+          <input type="hidden" name="client_id" value="{client_id}">
           <label>subject (<code>sub</code>, the identity the directory keys on)
             <input name="sub" value="user-1"></label>
           <label>email <input name="email" value="ada@corp.example"></label>
@@ -120,33 +164,65 @@ def approve(
     sub: str = Form(),
     email: str = Form(),
     verified: str = Form(),
+    nonce: str = Form(default=""),
+    client_id: str = Form(default="dev-client"),
 ) -> RedirectResponse:
-    """Mint a code for those claims and bounce back, exactly as an issuer does."""
+    """Mint a code for those claims and bounce back, exactly as an issuer does.
+
+    ``nonce`` and ``client_id`` are carried through from the authorization request because both end
+    up *in* the ID token — the nonce as the binding to this flow, the client id as the audience — and
+    a token missing either is one ragbits refuses.
+    """
     code = f"code-{len(CODES) + 1}"
     CODES[code] = {
         "sub": sub,
         "email": email,
         "email_verified": verified.strip().lower() in ("1", "true", "yes"),
         "name": sub.replace("-", " ").title(),
+        "nonce": nonce,
+        "aud": client_id or "dev-client",
     }
     return RedirectResponse(f"{redirect_uri}?code={code}&state={state}", status_code=302)
 
 
 @app.post("/token", response_model=None)
 def token(code: str = Form(), grant_type: str = Form(default="authorization_code")) -> JSONResponse | dict:
-    """Trade a code for an access token. Redeemable once, like the real thing."""
+    """Trade a code for a signed ID token (and an access token nothing reads). Redeemable once."""
     claims = CODES.pop(code, None)
     if claims is None:
         return JSONResponse({"error": "invalid_grant"}, status_code=400)
     issued = f"at-{code}"
     CODES[issued] = claims
-    return {"access_token": issued, "token_type": "Bearer", "expires_in": 3600}
+    now = int(time.time())
+    id_token = jwt.encode(
+        {
+            "iss": ISSUER,
+            "aud": claims["aud"],
+            "azp": claims["aud"],
+            "sub": claims["sub"],
+            "email": claims["email"],
+            "email_verified": claims["email_verified"],
+            "name": claims["name"],
+            "nonce": claims["nonce"],
+            "iat": now,
+            "exp": now + 300,
+        },
+        _KEY,
+        algorithm="RS256",
+        headers={"kid": KID},
+    )
+    return {"access_token": issued, "id_token": id_token, "token_type": "Bearer", "expires_in": 3600}
 
 
 @app.get("/userinfo", response_model=None)
 def userinfo(authorization: str = Header(default="")) -> JSONResponse | dict:
-    """The claims behind a token. `Header(...)` on purpose: a bare `str` default would make this a
-    *query* parameter, and the endpoint would answer `{}` to every real bearer request."""
+    """The claims behind a token.
+
+    Nothing in ragbits reads this any more — identity comes from the signed ID token (ADR 0059) — but
+    it is kept because the landing page advertises it and because `curl`-ing it is the quickest way
+    to see what this issuer thinks it just asserted. `Header(...)` on purpose: a bare `str` default
+    would make this a *query* parameter, and the endpoint would answer `{}` to every real bearer
+    request."""
     claims = CODES.get(authorization.removeprefix("Bearer "))
     if claims is None:
         return JSONResponse({"error": "invalid_token"}, status_code=401)

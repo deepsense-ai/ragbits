@@ -30,6 +30,8 @@ from rb2.config import (
 from rb2.core.config import hourly_cap
 from rb2.core.identity import no_auth_enabled
 
+from .id_token import DEFAULT_CLOCK_SKEW_S, DEFAULT_JWKS_MIN_REFETCH_S, DEFAULT_JWKS_TTL_S
+
 logger = logging.getLogger(__name__)
 
 __all__ = [
@@ -217,6 +219,66 @@ def oidc_sign_out_return_param() -> str:
         )
         return "post_logout_redirect_uri"
     return declared
+
+
+def oidc_audience() -> str | None:
+    """``OIDC_AUDIENCE`` — what this deployment's ID tokens name as their ``aud`` (ADR 0072).
+
+    Usually unset, and usually should be: ``aud`` is the client id for the overwhelming majority of
+    issuers, which is what an unset value resolves to. Worth setting when an issuer is configured to
+    mint tokens for a named *resource* instead, in which case ``aud`` is that name and the client id
+    appears only in ``azp``.
+    """
+    load_env()
+    return configured(os.getenv("OIDC_AUDIENCE"))
+
+
+def oidc_clock_skew_s() -> float:
+    """``OIDC_CLOCK_SKEW_S`` — tolerance on an ID token's ``exp``/``nbf``/``iat``, in seconds.
+
+    A minute by default, which is the conventional relying-party allowance. The variable exists for
+    the host whose clock has genuinely drifted further: the symptom is a sign-in refused with an
+    ``exp``/``iat`` message, and widening the default for everyone would be the wrong fix.
+    """
+    return _positive_seconds("OIDC_CLOCK_SKEW_S", DEFAULT_CLOCK_SKEW_S)
+
+
+def oidc_jwks_ttl_s() -> float:
+    """``OIDC_JWKS_TTL_S`` — how long the issuer's published keys are held before a refetch."""
+    return _positive_seconds("OIDC_JWKS_TTL_S", DEFAULT_JWKS_TTL_S)
+
+
+def oidc_jwks_min_refetch_s() -> float:
+    """``OIDC_JWKS_MIN_REFETCH_S`` — the floor under outbound key-set requests.
+
+    Lower it and an unknown ``kid`` — three attacker-chosen bytes in a token anyone can mint —
+    becomes a proportionally sharper amplifier pointed at the issuer. Raise it and an *unplanned*
+    key rotation takes that much longer to be picked up. The default trades a minute of refused
+    sign-ins after an emergency rotation for a bounded request rate, which is the right way round.
+    """
+    return _positive_seconds("OIDC_JWKS_MIN_REFETCH_S", DEFAULT_JWKS_MIN_REFETCH_S)
+
+
+def _positive_seconds(name: str, default: float) -> float:
+    """A positive number of seconds from ``name``, or ``default`` with a warning.
+
+    Unparseable and non-positive are both treated as unset rather than as an error: none of these
+    three is worth refusing to boot over, and silently reading ``OIDC_CLOCK_SKEW_S="60s"`` as zero
+    would turn a typo into every sign-in failing on clock skew.
+    """
+    load_env()
+    declared = configured(os.getenv(name))
+    if declared is None:
+        return default
+    try:
+        seconds = float(declared)
+    except ValueError:
+        logger.warning("%s=%r is not a number; using the default of %.0fs", name, declared, default)
+        return default
+    if seconds <= 0:
+        logger.warning("%s=%r is not positive; using the default of %.0fs", name, declared, default)
+        return default
+    return seconds
 
 
 def oidc_scopes() -> tuple[str, ...]:

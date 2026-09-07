@@ -15,6 +15,7 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 import pytest
 import respx
+import signing_issuer
 from conftest import SIGN_IN_ENV
 from fastapi.testclient import TestClient
 from rb2.serve.app import build_fastapi_app
@@ -29,13 +30,15 @@ from rb2.auth.oidc import (
     oidc_user_factory,
 )
 from rb2.auth.providers import OAuth2Provider
-from rb2.auth.registry import DuplicateProviderError
+from rb2.auth.registry import DuplicateProviderError, SignInUnavailableError
 
 ISSUER = "https://id.example.com"
 DISCOVERY = f"{ISSUER}/.well-known/openid-configuration"
 AUTHORIZE = f"{ISSUER}/authorize"
 TOKEN = f"{ISSUER}/oauth/token"
 USERINFO = f"{ISSUER}/userinfo"
+JWKS = f"{ISSUER}/jwks.json"
+NONCE = "nonce-for-this-flow"
 
 
 def _document(**overrides) -> dict:
@@ -44,6 +47,7 @@ def _document(**overrides) -> dict:
         "authorization_endpoint": AUTHORIZE,
         "token_endpoint": TOKEN,
         "userinfo_endpoint": USERINFO,
+        "jwks_uri": JWKS,
         **overrides,
     }
 
@@ -58,6 +62,17 @@ def _provider(**overrides) -> OidcSignInProvider:
             "redirect_uri": "https://app.example.com/api/auth/callback/corp",
             **overrides,
         }
+    )
+
+
+def _issuer_up(document: dict | None = None, **claims) -> None:
+    """Every route a redirect sign-in touches: discovery, the key set, and a signed token grant."""
+    respx.get(DISCOVERY).mock(return_value=httpx.Response(200, json=document or _document()))
+    respx.get(JWKS).mock(return_value=httpx.Response(200, json=signing_issuer.jwks()))
+    respx.post(TOKEN).mock(
+        return_value=httpx.Response(
+            200, json=signing_issuer.token_response(issuer=ISSUER, audience="client-abc", nonce=NONCE, **claims)
+        )
     )
 
 
@@ -110,11 +125,35 @@ def test_the_display_name_defaults_from_the_name():
 
 
 @pytest.mark.asyncio
-async def test_discovery_reads_the_three_endpoints():
+async def test_discovery_reads_the_endpoints_and_the_key_set():
     with respx.mock:
         respx.get(DISCOVERY).mock(return_value=httpx.Response(200, json=_document()))
         endpoints = await _provider().endpoints()
-    assert (endpoints.authorize_url, endpoints.token_url, endpoints.user_info_url) == (AUTHORIZE, TOKEN, USERINFO)
+    assert (endpoints.authorize_url, endpoints.token_url) == (AUTHORIZE, TOKEN)
+    assert endpoints.jwks_url == JWKS
+
+
+@pytest.mark.asyncio
+async def test_discovery_keeps_the_issuers_own_spelling_of_its_name():
+    """`iss` is compared exactly (OIDC Core §3.1.3.7 step 2), so the string it is compared against
+    has to be the issuer's own — not the one an operator typed, which discovery only pins modulo a
+    trailing slash."""
+    with respx.mock:
+        respx.get(DISCOVERY).mock(return_value=httpx.Response(200, json=_document(issuer=f"{ISSUER}/")))
+        endpoints = await _provider().endpoints()
+    assert endpoints.issuer == f"{ISSUER}/"
+
+
+@pytest.mark.asyncio
+async def test_a_document_without_a_userinfo_endpoint_is_still_usable():
+    """Nothing reads it any more (ADR 0072); requiring it would refuse a conformant issuer for
+    nothing."""
+    document = _document()
+    del document["userinfo_endpoint"]
+    with respx.mock:
+        respx.get(DISCOVERY).mock(return_value=httpx.Response(200, json=document))
+        endpoints = await _provider().endpoints()
+    assert endpoints.jwks_url == JWKS
 
 
 @pytest.mark.asyncio
@@ -149,7 +188,7 @@ async def test_an_issuer_that_names_someone_else_is_refused():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("missing", ["authorization_endpoint", "token_endpoint", "userinfo_endpoint"])
+@pytest.mark.parametrize("missing", ["authorization_endpoint", "token_endpoint", "jwks_uri"])
 async def test_a_document_missing_an_endpoint_is_refused(missing):
     document = _document()
     del document[missing]
@@ -256,7 +295,8 @@ async def test_a_providers_extra_params_cannot_displace_the_request_itself():
         display_name="X",
         authorize_url="https://issuer/authorize",
         token_url="https://issuer/token",
-        user_info_url="https://issuer/userinfo",
+        issuers=("https://issuer",),
+        jwks_url="https://issuer/jwks.json",
         scopes=["openid"],
         user_factory=lambda data: data,
         authorize_params={"redirect_uri": "https://evil.example", "state": "attacker"},
@@ -326,14 +366,8 @@ async def test_a_completed_sign_in_writes_a_session_and_a_directory_row(db_conn)
 
     provider = _provider()
     with respx.mock:
-        respx.get(DISCOVERY).mock(return_value=httpx.Response(200, json=_document()))
-        respx.post(TOKEN).mock(return_value=httpx.Response(200, json={"access_token": "at-1"}))
-        respx.get(USERINFO).mock(
-            return_value=httpx.Response(
-                200, json={"sub": "abc", "email": "ada@corp.example", "name": "Ada", "email_verified": True}
-            )
-        )
-        outcome = await provider.complete(db_conn, code="the-code")
+        _issuer_up()
+        outcome = await provider.complete(db_conn, code="the-code", nonce=NONCE)
 
     # The id is the account the sign-in resolved to, not the address it asserted (ADR 0071) —
     # the session must name the account the directory actually holds.
@@ -353,20 +387,82 @@ async def test_a_refused_code_is_an_exchange_failure(db_conn):
     with respx.mock:
         respx.get(DISCOVERY).mock(return_value=httpx.Response(200, json=_document()))
         respx.post(TOKEN).mock(return_value=httpx.Response(400, json={"error": "invalid_grant"}))
-        outcome = await provider.complete(db_conn, code="stale")
+        outcome = await provider.complete(db_conn, code="stale", nonce=NONCE)
     assert outcome.reason == "exchange"
 
 
 @pytest.mark.asyncio
-async def test_a_token_that_buys_no_identity_is_an_identity_failure(db_conn):
-    """The split the router maps to 400 vs 401: the request was fine, the answer is no."""
+async def test_a_token_response_without_an_id_token_is_an_exchange_failure(db_conn):
+    """OIDC Core §3.1.3.3 makes `id_token` REQUIRED — a response without one is not an OIDC one."""
     provider = _provider()
     with respx.mock:
         respx.get(DISCOVERY).mock(return_value=httpx.Response(200, json=_document()))
         respx.post(TOKEN).mock(return_value=httpx.Response(200, json={"access_token": "at-1"}))
-        respx.get(USERINFO).mock(return_value=httpx.Response(403))
-        outcome = await provider.complete(db_conn, code="the-code")
+        outcome = await provider.complete(db_conn, code="the-code", nonce=NONCE)
+    assert outcome.reason == "exchange"
+
+
+@pytest.mark.asyncio
+async def test_an_id_token_that_does_not_verify_is_an_identity_failure(db_conn):
+    """The split the router maps to 400 vs 401: the exchange was fine, the assertion is not."""
+    provider = _provider()
+    with respx.mock:
+        _issuer_up()
+        respx.post(TOKEN).mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "access_token": "at-1",
+                    "id_token": signing_issuer.id_token(
+                        issuer=ISSUER,
+                        audience="client-abc",
+                        nonce=NONCE,
+                        key=signing_issuer.unpublished_key(),
+                    ),
+                },
+            )
+        )
+        outcome = await provider.complete(db_conn, code="the-code", nonce=NONCE)
     assert outcome.reason == "identity"
+
+
+@pytest.mark.asyncio
+async def test_a_callback_whose_nonce_does_not_match_is_refused(db_conn):
+    """Replay: a token minted for one flow must not complete another (OIDC Core §15.5.2)."""
+    provider = _provider()
+    with respx.mock:
+        _issuer_up()
+        outcome = await provider.complete(db_conn, code="the-code", nonce="a-different-flows-nonce")
+    assert outcome.reason == "identity"
+
+
+@pytest.mark.asyncio
+async def test_userinfo_is_never_fetched_on_a_completed_sign_in(db_conn):
+    """The no-fallback rule, as a fact rather than a comment: the endpoint is not called at all."""
+    provider = _provider()
+    with respx.mock:
+        _issuer_up()
+        userinfo = respx.get(USERINFO).mock(return_value=httpx.Response(200, json={"sub": "abc"}))
+        outcome = await provider.complete(db_conn, code="the-code", nonce=NONCE)
+    assert outcome.session_id
+    assert userinfo.call_count == 0
+
+
+@pytest.mark.asyncio
+async def test_an_unreadable_key_set_is_the_issuers_bad_minute_not_a_refusal(db_conn):
+    """ "We could not check" must not answer the same as "we checked and it failed" — that is how a
+    validation step becomes optional under load. A 502 (`SignInUnavailableError`), not a 401."""
+    provider = _provider()
+    with respx.mock:
+        respx.get(DISCOVERY).mock(return_value=httpx.Response(200, json=_document()))
+        respx.get(JWKS).mock(return_value=httpx.Response(503))
+        respx.post(TOKEN).mock(
+            return_value=httpx.Response(
+                200, json=signing_issuer.token_response(issuer=ISSUER, audience="client-abc", nonce=NONCE)
+            )
+        )
+        with pytest.raises(SignInUnavailableError):
+            await provider.complete(db_conn, code="the-code", nonce=NONCE)
 
 
 # -- as a registered provider ----------------------------------------------------------------------
@@ -553,7 +649,7 @@ def test_the_tenant_rule_reads_no_claim_the_signer_controls():
 
 def test_an_explicit_tenant_rule_overrides_the_issuer_default():
     provider = _provider(tenant_from=lambda user: f"org-{user.email.rpartition('@')[2]}")
-    built = provider._oauth2_provider(OidcEndpoints(AUTHORIZE, TOKEN, USERINFO))
+    built = provider._oauth2_provider(OidcEndpoints(AUTHORIZE, TOKEN, JWKS, ISSUER, USERINFO))
     user = oidc_user_factory("corp")({"sub": "a", "email": "ada@corp.example", "email_verified": True})
     assert built.tenant_key_for(user) == "org-corp.example"
 
@@ -588,12 +684,13 @@ async def test_a_basic_auth_issuer_gets_the_secret_in_the_header_and_not_the_for
     provider = _provider()
     document = _document(token_endpoint_auth_methods_supported=["client_secret_basic"])
     with respx.mock:
-        respx.get(DISCOVERY).mock(return_value=httpx.Response(200, json=document))
-        token_route = respx.post(TOKEN).mock(return_value=httpx.Response(200, json={"access_token": "at-1"}))
-        respx.get(USERINFO).mock(
-            return_value=httpx.Response(200, json={"sub": "abc", "email": "ada@corp.example", "email_verified": True})
+        _issuer_up(document)
+        token_route = respx.post(TOKEN).mock(
+            return_value=httpx.Response(
+                200, json=signing_issuer.token_response(issuer=ISSUER, audience="client-abc", nonce=NONCE)
+            )
         )
-        await provider.complete(db_conn, code="the-code")
+        await provider.complete(db_conn, code="the-code", nonce=NONCE)
 
     request = token_route.calls.last.request
     assert request.headers["authorization"].startswith("Basic ")
@@ -609,12 +706,13 @@ async def test_a_post_auth_issuer_gets_the_secret_in_the_form_and_no_header(db_c
     provider = _provider()
     document = _document(token_endpoint_auth_methods_supported=["client_secret_post"])
     with respx.mock:
-        respx.get(DISCOVERY).mock(return_value=httpx.Response(200, json=document))
-        token_route = respx.post(TOKEN).mock(return_value=httpx.Response(200, json={"access_token": "at-1"}))
-        respx.get(USERINFO).mock(
-            return_value=httpx.Response(200, json={"sub": "abc", "email": "ada@corp.example", "email_verified": True})
+        _issuer_up(document)
+        token_route = respx.post(TOKEN).mock(
+            return_value=httpx.Response(
+                200, json=signing_issuer.token_response(issuer=ISSUER, audience="client-abc", nonce=NONCE)
+            )
         )
-        await provider.complete(db_conn, code="the-code")
+        await provider.complete(db_conn, code="the-code", nonce=NONCE)
 
     request = token_route.calls.last.request
     assert "authorization" not in request.headers
@@ -632,12 +730,13 @@ async def test_pkce_and_basic_auth_compose_rather_than_replacing_each_other(db_c
         code_challenge_methods_supported=["S256"],
     )
     with respx.mock:
-        respx.get(DISCOVERY).mock(return_value=httpx.Response(200, json=document))
-        token_route = respx.post(TOKEN).mock(return_value=httpx.Response(200, json={"access_token": "at-1"}))
-        respx.get(USERINFO).mock(
-            return_value=httpx.Response(200, json={"sub": "abc", "email": "ada@corp.example", "email_verified": True})
+        _issuer_up(document)
+        token_route = respx.post(TOKEN).mock(
+            return_value=httpx.Response(
+                200, json=signing_issuer.token_response(issuer=ISSUER, audience="client-abc", nonce=NONCE)
+            )
         )
-        await provider.complete(db_conn, code="the-code", code_verifier="the-verifier")
+        await provider.complete(db_conn, code="the-code", code_verifier="the-verifier", nonce=NONCE)
 
     request = token_route.calls.last.request
     assert request.headers["authorization"].startswith("Basic ")
@@ -746,7 +845,8 @@ def test_the_sign_out_parameter_is_the_providers_and_not_a_shared_default():
         display_name="Corp",
         authorize_url=AUTHORIZE,
         token_url=TOKEN,
-        user_info_url=USERINFO,
+        issuers=(ISSUER,),
+        jwks_url=JWKS,
         scopes=["openid"],
         user_factory=oidc_user_factory("corp"),
         end_session_url="https://id.example.com/logout",
@@ -756,7 +856,8 @@ def test_the_sign_out_parameter_is_the_providers_and_not_a_shared_default():
         display_name="Cognito",
         authorize_url=AUTHORIZE,
         token_url=TOKEN,
-        user_info_url=USERINFO,
+        issuers=(ISSUER,),
+        jwks_url=JWKS,
         scopes=["openid"],
         user_factory=oidc_user_factory("cognito"),
         end_session_url="https://pool.auth.us-east-1.amazoncognito.com/logout",

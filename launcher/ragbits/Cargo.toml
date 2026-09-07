@@ -40,6 +40,7 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 postgres = "0.19"
 tokio-postgres-rustls = "0.13"
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+jsonwebtoken = "9"
 
 [dev-dependencies]
 tempfile = "3"
