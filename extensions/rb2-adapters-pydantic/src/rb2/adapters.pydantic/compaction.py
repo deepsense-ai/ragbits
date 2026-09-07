@@ -9,7 +9,8 @@ single-shot "summarize all of this" call would die on the same context limit.
 
 The compacted history keeps the most recent messages verbatim (aligned to a user-turn boundary so
 no tool exchange is split) and replaces everything older with one summary exchange. Detection is
-deliberately narrow — only the provider's context-length rejection, never a generic 400.
+deliberately narrow — only the provider's context-length rejection, never a generic 400 — and is
+typed-first: see :func:`is_context_limit` and ADR 0065.
 """
 
 from __future__ import annotations
@@ -30,8 +31,9 @@ from pydantic_ai.messages import (
 
 logger = logging.getLogger("serve")
 
-# Providers word the rejection differently (OpenAI: context_length_exceeded; Anthropic: "prompt is
-# too long"); all ride an HTTP 400.
+# One marker per provider wording. Every provider rides an HTTP 400 and words the rejection its own
+# way, so the set is widened to cover a provider rather than narrowed to shrink false positives —
+# the two costs are asymmetric, and ADR 0065 records why.
 #
 # Identical to the ragbits adapter's list, and asserted so by
 # `tests/test_ragbits_compaction.py::test_the_model_agnostic_adapters_agree_on_what_an_overflow_is`
@@ -41,12 +43,15 @@ logger = logging.getLogger("serve")
 # list is deliberately shorter: it gates on `openai.BadRequestError` first, so it only ever reads
 # OpenAI's own phrasing.
 _MARKERS = (
-    "context_length_exceeded",
-    "prompt is too long",
+    "context_length_exceeded",  # OpenAI / Azure OpenAI (an error code, not prose)
+    "prompt is too long",  # Anthropic
     "context window",
-    "context length",
+    "context length",  # OpenAI: "This model's maximum context length is 8192 tokens"
     "maximum context",
-    "too many tokens",
+    "too many tokens",  # Mistral, Cohere
+    "input is too long",  # Bedrock: "Input is too long for requested model"
+    "context limit",  # Bedrock: "input length and `max_tokens` exceed context limit"
+    "exceeds the maximum number of tokens",  # Google: "The input token count (N) exceeds ..."
 )
 
 
@@ -80,11 +85,29 @@ def is_context_limit_error(exc: BaseException) -> bool:
 
 
 def is_context_limit_message(text: str) -> bool:
-    """The event-shaped variant of :func:`is_context_limit_error`: Pydantic AI's UI event stream
-    swallows run exceptions and emits a RUN_ERROR event carrying ``str(error)`` instead of
-    raising, so the adapters can only recognise the rejection by its message text."""
+    """The text-only variant, for a failure that never arrived as a :class:`ModelHTTPError`.
+
+    Weaker than :func:`is_context_limit_error` by exactly one gate — it has no status code to check
+    — so it is the fallback half of :func:`is_context_limit`, never the whole decision.
+    """
     lowered = text.lower()
     return any(marker in lowered for marker in _MARKERS)
+
+
+def is_context_limit(exc: BaseException | None, message: str) -> bool:
+    """The rescue's decision: did this turn die because the conversation no longer fits?
+
+    The typed check wins whenever it can classify. A :class:`ModelHTTPError` carries the status
+    code, so a 429 or a 500 that merely *mentions* a context phrase is not an overflow and must not
+    rewrite the user's stored history — the substring path alone cannot tell those apart.
+
+    ``exc`` is ``None`` for a failure the SDK flattened before the adapter could keep it, and is
+    some other exception type when consumer code wrapped the provider's error in its own; both fall
+    back to the message text, which is all that is left to go on. See ADR 0065.
+    """
+    if isinstance(exc, ModelHTTPError):
+        return is_context_limit_error(exc)
+    return is_context_limit_message(message)
 
 
 def _part_text(part: Any, cap: int) -> str | None:

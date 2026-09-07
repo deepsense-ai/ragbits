@@ -54,7 +54,7 @@ from rb2.core.registration import AgentFunction, AgentRegistration, settings_for
 # normalisation (cache reads subtracted from OpenAI input) must not fork.
 from rb2.history.runners._common import sdk_version
 
-from .compaction import CompactionFailed, compact_history, is_context_limit_message
+from .compaction import CompactionFailed, compact_history, is_context_limit
 from .runner import _llm_calls, _usage_dict
 
 logger = logging.getLogger("serve")
@@ -88,7 +88,46 @@ _COMPACTION_UNAVAILABLE = (
 _SDK_VERSION = sdk_version("pydantic-ai", "pydantic-ai-slim")
 
 
-class _PassThroughEventStream(AGUIEventStream):
+class _ClassifyingEventStream(AGUIEventStream):
+    """An ``AGUIEventStream`` that keeps the run exception the SDK is about to throw away.
+
+    Pydantic AI ends a failed run with ``RunErrorEvent(message=str(error))`` and drops the exception
+    object, so the compaction rescue used to classify an overflow from that text alone — with no
+    status code to gate on, a 429 whose body happened to mention a context phrase would rewrite the
+    user's stored history. ``on_error`` is the SDK's own hook and still receives the typed
+    exception, so the rescue reads it from here and only falls back to the text when there is no
+    ``ModelHTTPError`` to read. See ADR 0065 and ``compaction.is_context_limit``.
+    """
+
+    run_error: Exception | None = None
+
+    async def on_error(self, error: Exception) -> AsyncIterator[BaseEvent]:
+        self.run_error = error
+        async for event in super().on_error(error):
+            yield event
+
+
+class _ClassifyingAGUIAdapter(AGUIAdapter):
+    """``AGUIAdapter`` whose event stream is a :class:`_ClassifyingEventStream`, kept reachable.
+
+    ``run_stream`` builds its event stream internally and never hands it back, so the rescue has no
+    way to read the exception off it. Overriding the SDK's own factory keeps every bit of
+    ``run_stream``'s plumbing (version negotiation, ``on_complete``, native-stream construction)
+    while retaining the instance — the alternative, driving ``transform_stream`` over
+    ``run_stream_native`` by hand, would freeze today's ``accept``/``ag_ui_version`` defaults into
+    this repo.
+    """
+
+    event_stream: _ClassifyingEventStream | None = None
+
+    def build_event_stream(self) -> _ClassifyingEventStream:
+        self.event_stream = _ClassifyingEventStream(
+            self.run_input, accept=self.accept, ag_ui_version=self.ag_ui_version
+        )
+        return self.event_stream
+
+
+class _PassThroughEventStream(_ClassifyingEventStream):
     """An ``AGUIEventStream`` that also forwards ready-made AG-UI events the function yields.
 
     The SDK's ``transform_stream`` only knows how to translate Pydantic-AI-native events; any raw
@@ -211,9 +250,8 @@ class PydanticAgentAdapter:
         retrying = False
         emitted_content = False  # anything beyond RUN_STARTED already reached the client
         while True:
-            stream = AGUIAdapter(agent=self.agent, run_input=run_input).run_stream(
-                message_history=history, on_complete=on_complete
-            )
+            agui = _ClassifyingAGUIAdapter(agent=self.agent, run_input=run_input)
+            stream = agui.run_stream(message_history=history, on_complete=on_complete)
             rescue = False
             dropped_started = False
             # The sink must be live before the agent runs so tool code (which calls emit_artifact)
@@ -225,7 +263,9 @@ class PydanticAgentAdapter:
                         self.autocompact
                         and not compacted
                         and isinstance(event, RunErrorEvent)
-                        and is_context_limit_message(event.message)
+                        # A fresh adapter per iteration, so the retry never reads the first
+                        # attempt's exception.
+                        and is_context_limit(agui.event_stream.run_error if agui.event_stream else None, event.message)
                     ):
                         rescue = True
                         # Swallow the SDK's error tail by draining, not aclose(): the stream's
@@ -338,13 +378,13 @@ class PydanticFunctionAdapter:
         # A pass-through stream so the function may interleave its own AG-UI events (e.g. a live
         # subagent-progress card, ADR 0009) with the SDK-native stream it yields. The artifact
         # sink must be live before the function runs so tool code (emit_artifact) can reach it.
-        event_stream: AGUIEventStream = _PassThroughEventStream(run_input=run_input)
+        event_stream = _PassThroughEventStream(run_input=run_input)
         token = set_artifact_sink(ArtifactSink())
         rescue_model: str | None = None
         try:
             stream = event_stream.transform_stream(native_events, on_complete=on_complete)
             async for event in stream:
-                if isinstance(event, RunErrorEvent) and is_context_limit_message(event.message):
+                if isinstance(event, RunErrorEvent) and is_context_limit(event_stream.run_error, event.message):
                     # A consumer function cannot be safely re-run (its side effects already
                     # happened), so the rescue is memory-only: compact the stored history so the
                     # user's NEXT message fits, and fail this turn readably. The summarizer model

@@ -48,6 +48,10 @@ def _long_history(turns: int = 20) -> list[dict]:
         "context_length_exceeded",
         "This model's maximum context length is 8192 tokens",
         "prompt is too long: 250000 tokens",
+        # Verified against real provider text (2026-09-03) — see ADR 0065.
+        "Input is too long for requested model",
+        "input length and `max_tokens` exceed context limit",
+        "The input token count (461428) exceeds the maximum number of tokens allowed (131072).",
     ],
 )
 def test_provider_overflow_messages_are_recognised(message):

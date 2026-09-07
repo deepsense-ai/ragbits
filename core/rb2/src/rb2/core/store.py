@@ -162,7 +162,8 @@ class AguiStore(HistoryStore):
         so redacting here is also what the aggregate receives, with no second transform to keep in
         step. The turn path already ran ``redacted_events`` before opening its transaction (the
         scan must not hold the exclusive writer) and says so with ``pre_redacted=True``; the
-        default re-scans so a direct caller cannot append an unredacted event by omission. It is deliberately the *only* history this touches: the memory journal written in the
+        default re-scans so a direct caller cannot append an unredacted event by omission. It is
+        deliberately the *only* history this touches: the memory journal written in the
         same transaction is what replays into the model, and rewriting that would move the prompt
         prefix and invalidate the provider cache for every turn after it. The log is read by people;
         memory is read by the model. Only the first can afford to change.

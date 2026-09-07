@@ -1160,9 +1160,7 @@ def _persist_turn(
                         "— refusing to persist into it"
                     )
             turn_index = store.next_turn_index(ctx.tenant_id, ctx.conversation_id)
-            store.append_events(
-                ctx.tenant_id, ctx.conversation_id, turn_index, run_id, wire_events, pre_redacted=True
-            )
+            store.append_events(ctx.tenant_id, ctx.conversation_id, turn_index, run_id, wire_events, pre_redacted=True)
             store.append_usage(
                 ctx.tenant_id,
                 ctx.conversation_id,

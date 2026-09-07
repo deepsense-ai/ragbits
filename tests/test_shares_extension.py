@@ -118,7 +118,12 @@ def test_an_invite_with_an_unknown_field_is_rejected(share_client, tenant):
     share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
     response = share_client.post(
         "/api/conversations/invites",
-        json={"conversation_id": "c1", "email": "bob@acme.com", "permission": "read", "tenant_id": "someone-elses-tenant"},
+        json={
+            "conversation_id": "c1",
+            "email": "bob@acme.com",
+            "permission": "read",
+            "tenant_id": "someone-elses-tenant",
+        },
         headers=_bearer("alice", tenant),
     )
     assert response.status_code == 422
@@ -181,7 +186,9 @@ def test_a_pending_share_is_claimed_lazily_on_the_first_permission_check(email_c
     that is the path with no list call to hang the claim off."""
     client, as_user = email_client
     client.post("/agui", json=_run("c1"))
-    client.post("/api/conversations/invites", json={"conversation_id": "c1", "email": "bob@acme.com", "permission": "read"})
+    client.post(
+        "/api/conversations/invites", json={"conversation_id": "c1", "email": "bob@acme.com", "permission": "read"}
+    )
 
     # Bob has never listed anything; his first act is opening the conversation directly.
     as_user("bob", email="bob@acme.com")
@@ -194,7 +201,9 @@ def test_a_pending_share_is_claimed_lazily_on_the_first_permission_check(email_c
 def test_an_unverified_address_still_never_claims_a_pending_share(email_client, db_conn, tenant):
     client, as_user = email_client
     client.post("/agui", json=_run("c1"))
-    client.post("/api/conversations/invites", json={"conversation_id": "c1", "email": "bob@acme.com", "permission": "read"})
+    client.post(
+        "/api/conversations/invites", json={"conversation_id": "c1", "email": "bob@acme.com", "permission": "read"}
+    )
 
     as_user("bob", email="bob@acme.com", verified=False)
     assert client.get("/api/conversations/replay", params={"conversation_id": "c1"}).status_code == 404
@@ -212,8 +221,12 @@ def test_erasing_a_conversation_deletes_its_grants_through_on_erase(share_client
     share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
     alice = _bearer("alice", tenant)
     _grant(db_conn, tenant)
-    share_client.post("/api/conversations/invites", json={"conversation_id": "c1", "email": "nobody@acme.com"}, headers=alice)
-    share_client.post("/api/conversations/share-links", json={"conversation_id": "c1", "permission": "read"}, headers=alice)
+    share_client.post(
+        "/api/conversations/invites", json={"conversation_id": "c1", "email": "nobody@acme.com"}, headers=alice
+    )
+    share_client.post(
+        "/api/conversations/share-links", json={"conversation_id": "c1", "permission": "read"}, headers=alice
+    )
 
     assert share_client.delete("/api/conversations", params={"conversation_id": "c1"}, headers=alice).status_code == 204
 
@@ -269,9 +282,9 @@ def test_an_org_link_row_dies_with_its_conversation(share_client, db_conn, tenan
     through an index rather than a prefix, and therefore the one most likely to be missed."""
     share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
     alice = _bearer("alice", tenant)
-    token = share_client.post("/api/conversations/share-links", json={"conversation_id": "c1", "permission": "read"}, headers=alice).json()[
-        "token"
-    ]
+    token = share_client.post(
+        "/api/conversations/share-links", json={"conversation_id": "c1", "permission": "read"}, headers=alice
+    ).json()["token"]
 
     share_client.delete("/api/conversations", params={"conversation_id": "c1"}, headers=alice)
 

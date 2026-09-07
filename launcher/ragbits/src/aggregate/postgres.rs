@@ -158,7 +158,12 @@ fn params(bound: &[Box<dyn ToSql + Sync>]) -> Vec<&(dyn ToSql + Sync)> {
 
 /// The advisory scope every transaction serializes on: one conversation of one tenant of one
 /// project, the empty conversation standing for that tenant's conversation-less envelopes.
-fn scope_lock(txn: &mut Transaction<'_>, project: &str, tenant: &str, conversation: &str) -> Result<()> {
+fn scope_lock(
+    txn: &mut Transaction<'_>,
+    project: &str,
+    tenant: &str,
+    conversation: &str,
+) -> Result<()> {
     // U+0001 as the joiner, not NUL: Postgres TEXT refuses a zero byte. No identifier here may
     // contain it, so the composite stays injective enough for a lock key.
     let key = format!("{project}\u{1}{tenant}\u{1}{conversation}");
@@ -168,9 +173,7 @@ fn scope_lock(txn: &mut Transaction<'_>, project: &str, tenant: &str, conversati
 
 /// TLS as the module doc promises: plaintext for `disable`, encrypted-unverified otherwise.
 mod tls {
-    use rustls::client::danger::{
-        HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier,
-    };
+    use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
     use rustls::crypto::CryptoProvider;
     use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
     use rustls::{DigitallySignedStruct, SignatureScheme};
@@ -283,7 +286,9 @@ impl PostgresStore {
                     ),
                 };
                 if !dbname.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
-                    bail!("database {dbname:?} does not exist and its name cannot be created safely");
+                    bail!(
+                        "database {dbname:?} does not exist and its name cannot be created safely"
+                    );
                 }
                 let mut admin = config.clone();
                 admin.dbname("postgres");
@@ -304,7 +309,9 @@ impl PostgresStore {
 
     fn load_schemas(client: &mut Client) -> Result<SchemaIndex> {
         let mut index = SchemaIndex::new();
-        for row in client.query("SELECT project, module, tbl, key_json FROM aggregate_tables", &[])? {
+        for row in
+            client.query("SELECT project, module, tbl, key_json FROM aggregate_tables", &[])?
+        {
             let (project, module, table, key_json): (String, String, String, String) =
                 (row.get(0), row.get(1), row.get(2), row.get(3));
             let key: Vec<KeyColumn> = serde_json::from_str(&key_json)
@@ -343,9 +350,10 @@ impl PostgresStore {
         let client = guard.as_mut().unwrap();
         match f(client) {
             Err(err) if client.is_closed() => {
-                *guard = Some(Self::connect(&self.config).with_context(|| {
-                    format!("reconnecting to the aggregate after: {err:#}")
-                })?);
+                *guard =
+                    Some(Self::connect(&self.config).with_context(|| {
+                        format!("reconnecting to the aggregate after: {err:#}")
+                    })?);
                 f(guard.as_mut().unwrap())
             }
             result => result,
@@ -937,17 +945,15 @@ mod tests {
         store
             .ensure_tables(
                 project,
-                &[
-                    TableSchema {
-                        module: "core".into(),
-                        table: "messages".into(),
-                        key: vec![
-                            KeyColumn { name: "tenant_id".into(), kind: KeyKind::Str },
-                            KeyColumn { name: "conversation_id".into(), kind: KeyKind::Str },
-                            KeyColumn { name: "seq".into(), kind: KeyKind::Int },
-                        ],
-                    },
-                ],
+                &[TableSchema {
+                    module: "core".into(),
+                    table: "messages".into(),
+                    key: vec![
+                        KeyColumn { name: "tenant_id".into(), kind: KeyKind::Str },
+                        KeyColumn { name: "conversation_id".into(), kind: KeyKind::Str },
+                        KeyColumn { name: "seq".into(), kind: KeyKind::Int },
+                    ],
+                }],
             )
             .unwrap();
     }
@@ -964,7 +970,9 @@ mod tests {
             rows: vec![RowWrite {
                 table: "core/messages".into(),
                 key: vec![json!("tenant-a"), json!(conversation), json!(seq)],
-                value: Some(json!({"tenant_id": "tenant-a", "conversation_id": conversation, "text": format!("message {seq}")})),
+                value: Some(
+                    json!({"tenant_id": "tenant-a", "conversation_id": conversation, "text": format!("message {seq}")}),
+                ),
             }],
             blob_refs: vec![],
         }
@@ -977,7 +985,8 @@ mod tests {
         schema_for(&project, &store);
 
         // Pre-lease generation passes while no lease exists.
-        let applied = store.apply_turn(&project, &turn(&project, "c1", 1, PRE_LEASE_GENERATION)).unwrap();
+        let applied =
+            store.apply_turn(&project, &turn(&project, "c1", 1, PRE_LEASE_GENERATION)).unwrap();
         assert!(matches!(applied, ApplyOutcome::Applied { .. }));
 
         let lease = store.acquire_lease(&project, "tenant-a", "c1", "instance-1", 60).unwrap();
@@ -986,12 +995,15 @@ mod tests {
         };
 
         // Pre-lease generation is refused once a lease exists.
-        let stale = store.apply_turn(&project, &turn(&project, "c1", 2, PRE_LEASE_GENERATION)).unwrap();
+        let stale =
+            store.apply_turn(&project, &turn(&project, "c1", 2, PRE_LEASE_GENERATION)).unwrap();
         assert!(matches!(stale, ApplyOutcome::StaleLease { .. }));
 
-        let applied = store.apply_turn(&project, &turn(&project, "c1", 2, lease_generation)).unwrap();
+        let applied =
+            store.apply_turn(&project, &turn(&project, "c1", 2, lease_generation)).unwrap();
         assert!(matches!(applied, ApplyOutcome::Applied { .. }));
-        let duplicate = store.apply_turn(&project, &turn(&project, "c1", 2, lease_generation)).unwrap();
+        let duplicate =
+            store.apply_turn(&project, &turn(&project, "c1", 2, lease_generation)).unwrap();
         assert_eq!(duplicate, ApplyOutcome::Duplicate);
 
         // Another instance is refused while the lease is live, granted after release.
@@ -1008,7 +1020,14 @@ mod tests {
         assert_eq!(page.rows.len(), 1);
         let next = page.next.expect("a second row exists");
         let rest = store
-            .read_range(&project, "core", "messages", &[json!("tenant-a"), json!("c1")], Some(&next), 10)
+            .read_range(
+                &project,
+                "core",
+                "messages",
+                &[json!("tenant-a"), json!("c1")],
+                Some(&next),
+                10,
+            )
             .unwrap();
         assert_eq!(rest.rows.len(), 1);
         assert!(rest.next.is_none());
@@ -1032,7 +1051,10 @@ mod tests {
             rows: vec![],
             blob_refs: vec![],
         };
-        assert!(matches!(store.apply_turn(&project, &erase).unwrap(), ApplyOutcome::Applied { .. }));
+        assert!(matches!(
+            store.apply_turn(&project, &erase).unwrap(),
+            ApplyOutcome::Applied { .. }
+        ));
 
         let rows = store
             .read_range(&project, "core", "messages", &[json!("tenant-a"), json!("c2")], None, 10)
@@ -1040,7 +1062,8 @@ mod tests {
         assert!(rows.rows.is_empty());
 
         // The tombstone refuses a late turn — never a resurrection.
-        let late = store.apply_turn(&project, &turn(&project, "c2", 9, PRE_LEASE_GENERATION)).unwrap();
+        let late =
+            store.apply_turn(&project, &turn(&project, "c2", 9, PRE_LEASE_GENERATION)).unwrap();
         assert!(matches!(late, ApplyOutcome::Invalid(_)), "{late:?}");
 
         // A schema re-registration under the same shape stays idempotent.

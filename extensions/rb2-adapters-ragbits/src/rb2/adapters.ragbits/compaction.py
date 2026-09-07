@@ -29,17 +29,20 @@ from .usage import llm_calls
 
 logger = logging.getLogger("serve")
 
-# Providers word the rejection differently (OpenAI: context_length_exceeded; Anthropic: "prompt is
-# too long"), and LiteLLM passes the text through. Identical to the Pydantic adapter's `_MARKERS`
-# on purpose — both adapters are model-agnostic, so both need every provider's wording — and the
-# two are pinned equal by a test, because this comment on its own did not stop them drifting.
+# One marker per provider wording, and LiteLLM passes the text through. Identical to the Pydantic
+# adapter's `_MARKERS` on purpose — both adapters are model-agnostic, so both need every provider's
+# wording — and the two are pinned equal by a test, because this comment on its own did not stop
+# them drifting. ADR 0065 records why the set is widened per provider rather than narrowed.
 _MARKERS = (
-    "context_length_exceeded",
-    "prompt is too long",
+    "context_length_exceeded",  # OpenAI / Azure OpenAI (an error code, not prose)
+    "prompt is too long",  # Anthropic
     "context window",
-    "context length",
+    "context length",  # OpenAI: "This model's maximum context length is 8192 tokens"
     "maximum context",
-    "too many tokens",
+    "too many tokens",  # Mistral, Cohere
+    "input is too long",  # Bedrock: "Input is too long for requested model"
+    "context limit",  # Bedrock: "input length and `max_tokens` exceed context limit"
+    "exceeds the maximum number of tokens",  # Google: "The input token count (N) exceeds ..."
 )
 
 _SUMMARIZER_INSTRUCTIONS = (

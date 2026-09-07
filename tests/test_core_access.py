@@ -141,7 +141,12 @@ def shareless_client(db_conn, tenant, monkeypatch, stub_adapter):
 
 def test_a_conversation_is_unreachable_by_a_non_owner_without_shares(shareless_client, tenant):
     shareless_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
-    assert shareless_client.get("/api/conversations/replay", params={"conversation_id": "c1"}, headers=_bearer("bob", tenant)).status_code == 404
+    assert (
+        shareless_client.get(
+            "/api/conversations/replay", params={"conversation_id": "c1"}, headers=_bearer("bob", tenant)
+        ).status_code
+        == 404
+    )
 
 
 def test_a_blob_is_unreachable_by_a_non_owner_without_shares(shareless_client, db_conn, tenant):
@@ -280,4 +285,9 @@ def test_disabling_shares_leaves_the_server_bootable_and_owner_only(db_conn, ten
     assert "/api/share-links/{token}" not in paths
     with TestClient(app) as client:
         client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
-        assert client.get("/api/conversations/replay", params={"conversation_id": "c1"}, headers=_bearer("bob", tenant)).status_code == 404
+        assert (
+            client.get(
+                "/api/conversations/replay", params={"conversation_id": "c1"}, headers=_bearer("bob", tenant)
+            ).status_code
+            == 404
+        )

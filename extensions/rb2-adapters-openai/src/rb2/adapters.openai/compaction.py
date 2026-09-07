@@ -8,6 +8,11 @@ on the provider's context-length rejection — see ``OpenAIAgentAdapter._stream`
 Detection is deliberately narrow: only the provider's own context-length rejection triggers a
 compaction, never a generic 400 — "compacting" a conversation that failed for another reason would
 silently rewrite its memory without helping.
+
+``_MARKERS`` here is deliberately shorter than the model-agnostic adapters' list and is excluded
+from the test that pins those two equal: ``is_context_limit_error`` gates on
+``openai.BadRequestError`` before reading any text, so this adapter only ever sees OpenAI's own
+phrasing and has no reason to carry Anthropic's, Bedrock's or Google's. See ADR 0065.
 """
 
 from __future__ import annotations

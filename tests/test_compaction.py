@@ -32,6 +32,7 @@ from rb2.adapters.pydantic.compaction import (
     _SUMMARY_HEADER,
     CompactionFailed,
     compact_history,
+    is_context_limit,
     is_context_limit_error,
     is_context_limit_message,
 )
@@ -72,6 +73,52 @@ def test_pydantic_classifier_matches_only_the_context_rejection():
     assert not is_context_limit_error(RuntimeError("context window"))  # only provider rejections count
     assert is_context_limit_message("status_code: 400 ... context_length_exceeded ...")
     assert not is_context_limit_message("tool execution failed")
+
+
+@pytest.mark.parametrize(
+    ("status", "text", "rescues"),
+    [
+        (400, "prompt is too long: 250000", True),
+        (400, "invalid tool schema", False),
+        # The regression this precedence exists to prevent: a rate limit whose body happens to
+        # mention a context phrase is NOT an overflow, and must not rewrite the user's history.
+        (429, "prompt is too long: 250000", False),
+        (500, "this model's maximum context length is 8192", False),
+    ],
+)
+def test_a_typed_rejection_is_judged_by_its_status_not_its_prose(status, text, rescues):
+    exc = ModelHTTPError(status_code=status, model_name="m", body=text)
+    assert is_context_limit(exc, text) is rescues
+
+
+@pytest.mark.parametrize(
+    ("exc", "text", "rescues"),
+    [
+        (None, "prompt is too long: 250000", True),
+        (None, "tool execution failed", False),
+        # A consumer function that wrapped the provider's error in its own: no status code survives,
+        # so the text is all there is to go on.
+        (RuntimeError("upstream said: context_length_exceeded"), "upstream said: context_length_exceeded", True),
+        (RuntimeError("boom"), "boom", False),
+    ],
+)
+def test_an_unclassifiable_failure_falls_back_to_the_message_text(exc, text, rescues):
+    assert is_context_limit(exc, text) is rescues
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        # Verified against real provider text (2026-09-03) — see ADR 0065.
+        "Input is too long for requested model",  # Bedrock
+        "input length and `max_tokens` exceed context limit",  # Bedrock
+        "The input token count (461428) exceeds the maximum number of tokens allowed (131072).",  # Google
+    ],
+)
+def test_every_provider_the_adapter_can_drive_is_recognised(message):
+    """A model-agnostic adapter that does not know a provider's wording never compacts for it: the
+    conversation is dead from the first overflow on, with no signal saying why."""
+    assert is_context_limit_message(message)
 
 
 def test_openai_classifier_matches_only_the_context_rejection():
@@ -201,6 +248,99 @@ async def test_context_rejection_compacts_and_retries_invisibly():
     compaction_rows = [c for c in ctx.llm_calls if c.get("agent_id") == "compaction"]
     assert len(compaction_rows) == len(summarizer_calls)
     assert len(ctx.llm_calls) > len(compaction_rows)  # the retried run's own rows too
+
+
+async def test_a_rate_limit_mentioning_the_context_never_rewrites_the_history():
+    """The status gate, end to end through the real SDK stream.
+
+    Before the typed check was wired, the rescue read only ``RunErrorEvent.message`` — so this 429,
+    whose body carries a context phrase, compacted the conversation and told the user to resend.
+    This test is also what catches Pydantic AI moving off the ``on_error`` hook the rescue reads
+    the exception from: lose that seam and the 429 silently starts rewriting memory again.
+    """
+    from pydantic_ai import Agent
+
+    async def stream_fn(messages, info):
+        raise ModelHTTPError(status_code=429, model_name="m", body=CONTEXT_BODY)
+        yield  # pragma: no cover
+
+    summarizer_calls: list = []
+    adapter = PydanticAgentAdapter(
+        agent=Agent(FunctionModel(stream_function=stream_fn)),
+        compaction_model=_summarizer(summarizer_calls),
+    )
+    ctx = _ctx(_history(20))
+
+    events = [event async for event in adapter.stream(ctx)]
+
+    assert events[-1].type == EventType.RUN_ERROR  # the rate limit reaches the client as itself
+    assert not summarizer_calls  # no needless (billable) compaction call
+    assert memory_full(ctx) is None  # and above all, the stored history is untouched
+
+
+@pytest.mark.parametrize("status", [429, 500])
+async def test_the_function_shape_preserves_history_for_non_context_http_errors(monkeypatch, status):
+    from rb2.adapters.pydantic import adapter as adapter_module
+    from rb2.adapters.pydantic.adapter import PydanticFunctionAdapter
+
+    async def unexpected_compaction(*args):
+        pytest.fail("A non-context HTTP error must not compact stored history")
+
+    monkeypatch.setattr(adapter_module, "compact_history", unexpected_compaction)
+
+    async def fn(user_input, agui_history, agent_history, user_context, settings):
+        raise ModelHTTPError(status_code=status, model_name="m", body=CONTEXT_BODY)
+        yield  # pragma: no cover
+
+    ctx = _ctx(_history(20))
+    events = [event async for event in PydanticFunctionAdapter(fn=fn).stream(ctx)]
+
+    assert events[-1].type == EventType.RUN_ERROR
+    assert str(status) in events[-1].message
+    assert memory_full(ctx) is None
+
+
+async def test_the_function_shape_rescues_an_overflow_its_own_code_wrapped(monkeypatch):
+    """A consumer function may swallow the provider's ``ModelHTTPError`` and raise its own. Nothing
+    typed survives that, so the message fallback is what keeps the rescue working — which is why the
+    text path is kept rather than deleted once the typed check landed.
+
+    ``compact_history`` is patched for the same reason as its neighbour above: this adapter resolves
+    its summarizer to a model *name* off the stored history, so there is no real model to run.
+    """
+    from pydantic_ai import Agent
+    from rb2.adapters.pydantic import adapter as adapter_module
+    from rb2.adapters.pydantic.adapter import PydanticFunctionAdapter
+
+    compacted_with: list = []
+
+    async def _compact(history, model):
+        compacted_with.append(model)
+        return [ModelRequest(parts=[UserPromptPart(content=f"{_SUMMARY_HEADER}\nshort")])], []
+
+    monkeypatch.setattr(adapter_module, "compact_history", _compact)
+
+    async def fn(user_input, agui_history, agent_history, user_context, settings):
+        async def stream_fn(messages, info):
+            raise ModelHTTPError(status_code=400, model_name="m", body=CONTEXT_BODY)
+            yield  # pragma: no cover
+
+        agent = Agent(FunctionModel(stream_function=stream_fn))
+        try:
+            async with agent.run_stream(user_input, message_history=agent_history) as result:
+                yield result
+        except ModelHTTPError as exc:
+            # The typed exception does not survive this — only the text does.
+            raise RuntimeError(f"the research step failed: {exc}") from exc
+
+    ctx = _ctx(_history(20))  # carries a ModelResponse, so a rescue model resolves
+
+    with pytest.raises(ContextWindowExceededError):
+        async for _ in PydanticFunctionAdapter(fn=fn).stream(ctx):
+            pass
+
+    assert compacted_with  # the rescue fired off the message text alone
+    assert _SUMMARY_HEADER.encode() in memory_full(ctx)
 
 
 async def test_second_rejection_after_compaction_gives_up_with_the_sdk_error():
