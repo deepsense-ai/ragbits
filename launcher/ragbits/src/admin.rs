@@ -11,6 +11,9 @@ use axum::Json;
 use serde::Deserialize;
 
 use crate::admin_accounts::{self, WriteOutcome};
+use crate::admin_auth::AdminPrincipal;
+use crate::admin_permissions;
+use crate::admin_roles::{self, RoleOutcome};
 use crate::brand;
 use crate::config::agent_log_path;
 use crate::identity::Scope;
@@ -130,8 +133,33 @@ pub async fn cli_auth(State(state): State<AppState>) -> Response {
 /// was first written was that loopback admitted anyone without a token; ADR 0067 withdrew that,
 /// and the strip outlived it.) No caller of this route reads env values; `known()` deserializes
 /// records with `#[serde(default)]` on the field.
-pub async fn registry(State(state): State<AppState>) -> Json<serde_json::Value> {
-    Json(registry_view(&state.config.read().await.projects))
+/// The registry as `principal` may read it: every project when their `projects.read` is unscoped,
+/// only the named ones when it is narrowed.
+///
+/// The other half of the scoped-permission story. `require_permission` lets someone scoped to one
+/// project past a collection route — refusing it outright would lock them out of the console
+/// entirely — so the filtering has to happen here, or the answer would name every project on the
+/// launcher to somebody who may read one.
+fn readable_projects(
+    principal: &crate::admin_auth::AdminPrincipal,
+    projects: std::collections::BTreeMap<String, crate::config::ProjectRecord>,
+) -> std::collections::BTreeMap<String, crate::config::ProjectRecord> {
+    projects
+        .into_iter()
+        .filter(|(name, _)| {
+            principal
+                .permissions
+                .allows(crate::admin_permissions::PROJECTS_READ, Some(name.as_str()))
+        })
+        .collect()
+}
+
+pub async fn registry(
+    State(state): State<AppState>,
+    Extension(principal): Extension<crate::admin_auth::AdminPrincipal>,
+) -> Json<serde_json::Value> {
+    let projects = readable_projects(&principal, state.config.read().await.projects.clone());
+    Json(registry_view(&projects))
 }
 
 /// The registry as the API serves it: every record verbatim, minus `env`. Cleared rather than
@@ -168,10 +196,13 @@ pub async fn provider(State(state): State<AppState>) -> Json<serde_json::Value> 
 /// Everything the home page shows besides the agent list: overall stats and the (read-only)
 /// launcher settings. Settings are edited in config.toml / via the CLI, so the page only points
 /// at them.
-pub async fn overview(State(state): State<AppState>) -> Json<serde_json::Value> {
+pub async fn overview(
+    State(state): State<AppState>,
+    Extension(principal): Extension<crate::admin_auth::AdminPrincipal>,
+) -> Json<serde_json::Value> {
     // Clone the registry out of the lock before the health probes — each probe can take up to
     // its 2s timeout, and a submission must not wait behind that.
-    let agents = state.config.read().await.projects.clone();
+    let agents = readable_projects(&principal, state.config.read().await.projects.clone());
     let mut running = 0usize;
     for (name, record) in &agents {
         if state.provider.state(name, record).await == crate::provider::ProjectState::Healthy {
@@ -230,9 +261,12 @@ pub fn project_owner(path: &std::path::Path) -> Option<String> {
     }
 }
 
-pub async fn list_agents(State(state): State<AppState>) -> Json<serde_json::Value> {
+pub async fn list_agents(
+    State(state): State<AppState>,
+    Extension(principal): Extension<crate::admin_auth::AdminPrincipal>,
+) -> Json<serde_json::Value> {
     let config = state.config.read().await;
-    let registry = config.projects.clone();
+    let registry = readable_projects(&principal, config.projects.clone());
     let public_url = config.server.public_url.clone();
     drop(config);
     let mut agents = Vec::new();
@@ -302,8 +336,11 @@ fn agent_activity(name: &str) -> serde_json::Value {
 /// Return the installed extension announcements from all reachable projects. The launcher has no
 /// package index, so "available" means available in a running project's server contract; this is
 /// honest for local and air-gapped deployments and leaves Marketplace discovery to a future API.
-pub async fn plugins(State(state): State<AppState>) -> Json<serde_json::Value> {
-    let registry = state.config.read().await.projects.clone();
+pub async fn plugins(
+    State(state): State<AppState>,
+    Extension(principal): Extension<crate::admin_auth::AdminPrincipal>,
+) -> Json<serde_json::Value> {
+    let registry = readable_projects(&principal, state.config.read().await.projects.clone());
     let mut by_id: std::collections::BTreeMap<String, (Vec<String>, bool)> =
         std::collections::BTreeMap::new();
     for (name, record) in &registry {
@@ -780,7 +817,10 @@ pub async fn agent_conversation(
 /// the set the record can answer for, and the two differ in the case that matters: a deleted
 /// registration takes the project away, not what its users said. Enumerating only the registry
 /// would strand those conversations with no way to name them.
-pub async fn aggregate_projects(State(state): State<AppState>) -> Response {
+pub async fn aggregate_projects(
+    State(state): State<AppState>,
+    Extension(principal): Extension<AdminPrincipal>,
+) -> Response {
     let Some(store) = state.aggregate.clone() else {
         return (StatusCode::SERVICE_UNAVAILABLE, "no aggregate: this launcher keeps no copy\n")
             .into_response();
@@ -799,6 +839,9 @@ pub async fn aggregate_projects(State(state): State<AppState>) -> Response {
     let registered = state.config.read().await.projects.clone();
     let rows: Vec<serde_json::Value> = known
         .into_iter()
+        .filter(|name| {
+            principal.permissions.allows(crate::admin_permissions::CONVERSATIONS_READ, Some(name))
+        })
         .map(|name| {
             let is_registered = registered.contains_key(&name);
             serde_json::json!({"name": name, "registered": is_registered})
@@ -929,6 +972,7 @@ pub struct ReportsQuery {
 /// than the registry's, which is why this is not an `/ragbits/api/agents` route.
 pub async fn aggregate_reports(
     State(state): State<AppState>,
+    Extension(principal): Extension<AdminPrincipal>,
     Query(query): Query<ReportsQuery>,
 ) -> Response {
     let Some(store) = state.aggregate.clone() else {
@@ -951,7 +995,15 @@ pub async fn aggregate_reports(
         limit: query.limit,
     };
     let outcome = tokio::task::spawn_blocking(move || {
-        let projects = store.projects()?;
+        let projects: Vec<_> = store
+            .projects()?
+            .into_iter()
+            .filter(|name| {
+                principal
+                    .permissions
+                    .allows(crate::admin_permissions::CONVERSATIONS_READ, Some(name))
+            })
+            .collect();
         anyhow::Ok(crate::reports::list_all(store.as_ref(), &projects, &request))
     })
     .await;
@@ -1632,7 +1684,8 @@ mod layout_scope_tests {
         AdminPrincipal {
             subject: subject.to_owned(),
             display_name: subject.to_owned(),
-            role: crate::admin_accounts::Role::Admin,
+            role: "admin".into(),
+            permissions: crate::admin_roles::Permissions::all(),
         }
     }
 
@@ -2186,11 +2239,17 @@ pub async fn session(State(state): State<AppState>, headers: hyper::HeaderMap) -
         })
     };
     match admin_accounts::resolve_cookie(&state.registry, &headers) {
-        Ok(admin_accounts::SessionOutcome::Resolved { account, must_change_password }) => {
+        Ok(admin_accounts::SessionOutcome::Resolved(session)) => {
+            let admin_accounts::ResolvedSession { account, must_change_password, permissions } =
+                *session;
             let mut payload = base(true);
             payload["subject"] = account.subject.into();
             payload["display_name"] = account.display_name.into();
             payload["role"] = serde_json::json!(account.role);
+            // The gate answers off these, so the sign-in screen renders off them too: a console
+            // that decided what to offer from the role id alone would be wrong for anyone holding
+            // an override.
+            payload["permissions"] = serde_json::json!(permissions);
             payload["must_change_password"] = must_change_password.into();
             Json(payload).into_response()
         }
@@ -2379,7 +2438,10 @@ pub struct CreateAdminBody {
     subject: String,
     #[serde(default)]
     display_name: Option<String>,
-    role: admin_accounts::Role,
+    /// A role id — the key of a row in `admin/roles`. Checked against the store before the account
+    /// is written: an account pointing at a role that does not exist grants nothing at all, which
+    /// would read to an operator as "created, with the role I picked".
+    role: String,
     #[serde(default)]
     password: Option<String>,
     /// A password an administrator chose is one they know (ADR 0047), so the default is on.
@@ -2430,14 +2492,34 @@ pub async fn create_admin(
         }
         None => None,
     };
+    // Before the account is written, and before the argon2 work above is spent on a request that
+    // cannot succeed: an account naming a role this launcher does not hold grants nothing at all
+    // (`admin_roles::resolve`), and would read to the operator as created with the role they
+    // picked.
+    let role = match admin_roles::get_role(&state.registry, &body.role) {
+        Ok(Some(role)) => role.id,
+        Ok(None) => {
+            return (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                format!("no console role {:?} — create it first\n", body.role),
+            )
+                .into_response()
+        }
+        Err(err) => {
+            return (StatusCode::INTERNAL_SERVER_ERROR, format!("{err:#}\n")).into_response()
+        }
+    };
     let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     let account = admin_accounts::Account {
         subject: subject.clone(),
         display_name: body.display_name.clone().unwrap_or_else(|| subject.clone()),
-        role: body.role,
+        role,
         // Filled in as providers actually link (ADR 0069): the operator no longer predicts which
         // one the person will use — any issuer that verifies the address proves them.
         identities: Vec::new(),
+        // A new console user holds exactly their role. Exceptions are a deliberate second act
+        // (`PUT /ragbits/api/users/overrides`), never something a create form can slip in.
+        overrides: Vec::new(),
         disabled: false,
         created_at: now.clone(),
         updated_at: now,
@@ -2466,7 +2548,7 @@ pub async fn create_admin(
             return (StatusCode::INTERNAL_SERVER_ERROR, format!("{err:#}\n")).into_response()
         }
     }
-    tracing::info!(subject = %subject, role = ?body.role, "console account created");
+    tracing::info!(subject = %subject, role = %account.role, "console user created");
     let mut grants = Vec::with_capacity(body.projects.len());
     for grant in &body.projects {
         let outcome = relay_raw(
@@ -2511,11 +2593,50 @@ fn relay_detail(bytes: &axum::body::Bytes, status: StatusCode) -> Option<String>
     Some(detail.chars().take(300).collect())
 }
 
+/// Refuse a write that would lock the caller out of the console with their own hand.
+///
+/// Disabling or deleting your own account takes effect on your **very next request** — the session
+/// is re-resolved per request, not trusted for its lifetime — so the operator who does it loses the
+/// screen they would undo it from, mid-gesture. Every other account is somebody else's to restore;
+/// this one is not, and on a launcher with one administrator it is unrecoverable short of the
+/// break-glass route (ADR 0036).
+///
+/// Enforced here rather than only in the console because the console is one client of several: the
+/// CLI and any script hold the same session and reach the same route.
+///
+/// Deliberately *not* extended to a self role change. Demoting yourself is a legitimate act, it is
+/// reversible by anyone else who governs, and `WriteOutcome::LastAdmin` already refuses the case
+/// where it would leave nobody able to undo it.
+///
+/// Both sides are canonicalised before comparing: `valid_subject` normalises the body, but an
+/// edge-asserted principal carries the identity header verbatim (`AdminPrincipal` is built straight
+/// from it), so `Ada@Example.com` there and `ada@example.com` here are the same operator.
+fn refuse_self_lockout(
+    principal: &crate::admin_auth::AdminPrincipal,
+    subject: &str,
+    verb: &str,
+) -> Option<Response> {
+    let caller = admin_accounts::valid_subject(&principal.subject).ok()?;
+    if caller != subject {
+        return None;
+    }
+    Some(
+        (
+            StatusCode::CONFLICT,
+            format!(
+                "refused: you cannot {verb} your own console account — it would end your session \
+                 on your next request. Ask another administrator, or use a different account.\n"
+            ),
+        )
+            .into_response(),
+    )
+}
+
 #[derive(Deserialize)]
 pub struct UpdateAdminBody {
     subject: String,
     #[serde(default)]
-    role: Option<admin_accounts::Role>,
+    role: Option<String>,
     #[serde(default)]
     disabled: Option<bool>,
     #[serde(default)]
@@ -2526,20 +2647,31 @@ pub struct UpdateAdminBody {
 /// path segment: it is usually an address (ADR 0036 set the precedent for subjects on this API).
 pub async fn update_admin(
     State(state): State<AppState>,
+    Extension(principal): Extension<crate::admin_auth::AdminPrincipal>,
     Json(body): Json<UpdateAdminBody>,
 ) -> Response {
+    let disabling_self = body.disabled == Some(true);
     let update = admin_accounts::AccountUpdate {
         role: body.role,
         disabled: body.disabled,
         display_name: body.display_name,
+        // Not this route's business: overrides are a list, and a PATCH that could half-replace one
+        // is how two operators end up with a set neither chose. `PUT /ragbits/api/users/overrides`.
+        overrides: None,
     };
     // Canonicalised the same way `create` and the password `PUT` canonicalise it. The store keys
-    // rows on the normalized address (ADR 0056) and does no normalizing of its own, so a subject
+    // rows on the normalized address (ADR 0069) and does no normalizing of its own, so a subject
     // taken raw from the body meant `Ada@Example.com` 404'd on this route while the same string
     // worked on the one beside it.
     let Ok(subject) = admin_accounts::valid_subject(&body.subject) else {
         return (StatusCode::NOT_FOUND, "no console account for that subject\n").into_response();
     };
+    // Only a *disable* is refused. Renaming yourself or changing your own role is fine.
+    if disabling_self {
+        if let Some(refused) = refuse_self_lockout(&principal, &subject, "disable") {
+            return refused;
+        }
+    }
     let registry = state.registry.clone();
     match write_off_runtime(move || admin_accounts::update_account(&registry, &subject, update))
         .await
@@ -2550,7 +2682,13 @@ pub async fn update_admin(
         }
         Ok(WriteOutcome::LastAdmin) => (
             StatusCode::CONFLICT,
-            "refused: that would leave this launcher without an enabled admin\n",
+            "refused: that would leave this launcher with nobody able to manage its console users \
+             and roles\n",
+        )
+            .into_response(),
+        Ok(WriteOutcome::NoSuchRole(role)) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!("no console role {role:?} — create it first\n"),
         )
             .into_response(),
         Err(err) => (StatusCode::INTERNAL_SERVER_ERROR, format!("{err:#}\n")).into_response(),
@@ -2560,11 +2698,16 @@ pub async fn update_admin(
 /// `DELETE /ragbits/api/admins` — the account, its credential and its live sessions, together.
 pub async fn delete_admin(
     State(state): State<AppState>,
+    Extension(principal): Extension<crate::admin_auth::AdminPrincipal>,
     Json(body): Json<SubjectBody>,
 ) -> Response {
     let Ok(subject) = admin_accounts::valid_subject(&body.subject) else {
         return (StatusCode::NOT_FOUND, "no console account for that subject\n").into_response();
     };
+    // The same lock-out as a self-disable, and worse: there is no row left to re-enable.
+    if let Some(refused) = refuse_self_lockout(&principal, &subject, "delete") {
+        return refused;
+    }
     let registry = state.registry.clone();
     let echoed = subject.clone();
     match write_off_runtime(move || admin_accounts::delete_account(&registry, &subject)).await {
@@ -2578,7 +2721,13 @@ pub async fn delete_admin(
         }
         Ok(WriteOutcome::LastAdmin) => (
             StatusCode::CONFLICT,
-            "refused: that would leave this launcher without an enabled admin\n",
+            "refused: that would leave this launcher with nobody able to manage its console users \
+             and roles\n",
+        )
+            .into_response(),
+        Ok(WriteOutcome::NoSuchRole(role)) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!("no console role {role:?} — create it first\n"),
         )
             .into_response(),
         Err(err) => (StatusCode::INTERNAL_SERVER_ERROR, format!("{err:#}\n")).into_response(),
@@ -2633,7 +2782,252 @@ pub async fn set_admin_password(
     }
 }
 
-// --- redirect sign-in (`crate::console_oidc`, ADR 0055) ----------------------------------------
+// --- console roles and permissions (ADR 0067) --------------------------------------------------
+
+/// `GET /ragbits/api/permissions` — the catalogue this binary enforces.
+///
+/// Server-driven on purpose: the role builder renders whatever arrives here, so a permission added
+/// to `crate::admin_permissions` reaches the console without a second edit in TypeScript, and the
+/// console can never offer a tick-box for a permission no route checks.
+pub async fn list_permissions() -> Json<serde_json::Value> {
+    Json(serde_json::json!({
+        "permissions": admin_permissions::CATALOGUE,
+        // Which two a role needs before its holder can restore anyone else — what the console
+        // warns about before an operator saves a role edit that would strand the launcher.
+        "governing": admin_permissions::GOVERNING,
+    }))
+}
+
+/// `GET /ragbits/api/roles` — every role, with how many console users hold each.
+///
+/// The counts ride along because the two things the console does with them — warning before an
+/// edit and refusing a delete — both need them, and a per-role round trip for a number would be a
+/// request per row.
+pub async fn list_roles(State(state): State<AppState>) -> Response {
+    let roles = match admin_roles::list_roles(&state.registry) {
+        Ok(roles) => roles,
+        Err(err) => {
+            return (StatusCode::INTERNAL_SERVER_ERROR, format!("{err:#}\n")).into_response()
+        }
+    };
+    let accounts = match admin_accounts::list_accounts(&state.registry) {
+        Ok(accounts) => accounts,
+        Err(err) => {
+            return (StatusCode::INTERNAL_SERVER_ERROR, format!("{err:#}\n")).into_response()
+        }
+    };
+    let mut in_use: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    for account in &accounts {
+        *in_use.entry(account.role.clone()).or_default() += 1;
+    }
+    Json(serde_json::json!({ "roles": roles, "in_use": in_use })).into_response()
+}
+
+/// The shape a role is created or edited with. `grants` is the whole set, never a delta: a role is
+/// a set of permissions, and half-applying an edit to one is how a role ends up granting something
+/// nobody chose.
+#[derive(Deserialize)]
+pub struct RoleBody {
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    display_name: Option<String>,
+    #[serde(default)]
+    description: Option<String>,
+    #[serde(default)]
+    grants: Option<Vec<admin_roles::Grant>>,
+}
+
+/// `POST /ragbits/api/roles` — build a role.
+pub async fn create_role(State(state): State<AppState>, Json(body): Json<RoleBody>) -> Response {
+    let id = match admin_roles::valid_id(body.id.as_deref().unwrap_or_default()) {
+        Ok(id) => id,
+        Err(err) => {
+            return (StatusCode::UNPROCESSABLE_ENTITY, format!("{err:#}\n")).into_response()
+        }
+    };
+    let grants = match admin_roles::valid_grants(&body.grants.unwrap_or_default()) {
+        Ok(grants) => grants,
+        Err(err) => {
+            return (StatusCode::UNPROCESSABLE_ENTITY, format!("{err:#}\n")).into_response()
+        }
+    };
+    let named = admin_roles::valid_display_name(&body.display_name.unwrap_or_default(), &id)
+        .and_then(|display_name| {
+            Ok((
+                display_name,
+                admin_roles::valid_description(&body.description.unwrap_or_default())?,
+            ))
+        });
+    let (display_name, description) = match named {
+        Ok(pair) => pair,
+        Err(err) => {
+            return (StatusCode::UNPROCESSABLE_ENTITY, format!("{err:#}\n")).into_response()
+        }
+    };
+    let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let role = admin_roles::RoleRow {
+        display_name,
+        description,
+        id,
+        grants,
+        built_in: false,
+        created_at: now.clone(),
+        updated_at: now,
+    };
+    let registry = state.registry.clone();
+    match write_off_runtime(move || admin_roles::create_role(&registry, &role)).await {
+        Ok(RoleOutcome::Done(role)) => (StatusCode::CREATED, Json(role)).into_response(),
+        Ok(RoleOutcome::Exists) => {
+            (StatusCode::CONFLICT, "a console role with that id already exists\n").into_response()
+        }
+        Ok(other) => unexpected_role_outcome(other),
+        Err(err) => (StatusCode::INTERNAL_SERVER_ERROR, format!("{err:#}\n")).into_response(),
+    }
+}
+
+/// `PATCH /ragbits/api/roles/{id}` — edit a role. The id rides the path, unlike a console user's
+/// subject: it is a validated slug, not an address (ADR 0067).
+pub async fn update_role(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<RoleBody>,
+) -> Response {
+    let Ok(id) = admin_roles::valid_id(&id) else {
+        return (StatusCode::NOT_FOUND, "no console role with that id\n").into_response();
+    };
+    let grants = match body.grants.as_deref().map(admin_roles::valid_grants).transpose() {
+        Ok(grants) => grants,
+        Err(err) => {
+            return (StatusCode::UNPROCESSABLE_ENTITY, format!("{err:#}\n")).into_response()
+        }
+    };
+    let named = body
+        .display_name
+        .as_deref()
+        .map(|name| admin_roles::valid_display_name(name, &id))
+        .transpose()
+        .and_then(|display_name| {
+            Ok((
+                display_name,
+                body.description.as_deref().map(admin_roles::valid_description).transpose()?,
+            ))
+        });
+    let (display_name, description) = match named {
+        Ok(pair) => pair,
+        Err(err) => {
+            return (StatusCode::UNPROCESSABLE_ENTITY, format!("{err:#}\n")).into_response()
+        }
+    };
+    let update = admin_roles::RoleUpdate { display_name, description, grants };
+    let registry = state.registry.clone();
+    match write_off_runtime(move || admin_roles::update_role(&registry, &id, update)).await {
+        Ok(RoleOutcome::Done(role)) => Json(role).into_response(),
+        Ok(RoleOutcome::Missing) => {
+            (StatusCode::NOT_FOUND, "no console role with that id\n").into_response()
+        }
+        Ok(RoleOutcome::WouldStrand) => (
+            StatusCode::CONFLICT,
+            "refused: that edit would leave this launcher with nobody able to manage its console \
+             users and roles\n",
+        )
+            .into_response(),
+        Ok(other) => unexpected_role_outcome(other),
+        Err(err) => (StatusCode::INTERNAL_SERVER_ERROR, format!("{err:#}\n")).into_response(),
+    }
+}
+
+/// `DELETE /ragbits/api/roles/{id}` — refused while anyone holds it, naming who.
+pub async fn delete_role(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    let Ok(id) = admin_roles::valid_id(&id) else {
+        return (StatusCode::NOT_FOUND, "no console role with that id\n").into_response();
+    };
+    let registry = state.registry.clone();
+    match write_off_runtime(move || admin_roles::delete_role(&registry, &id)).await {
+        Ok(RoleOutcome::Deleted) => StatusCode::NO_CONTENT.into_response(),
+        Ok(RoleOutcome::Missing) => {
+            (StatusCode::NOT_FOUND, "no console role with that id\n").into_response()
+        }
+        Ok(RoleOutcome::InUse(holders)) => (
+            StatusCode::CONFLICT,
+            format!(
+                "refused: {} still hold this role — move them to another one first\n",
+                holders.join(", ")
+            ),
+        )
+            .into_response(),
+        Ok(RoleOutcome::WouldStrand) => (
+            StatusCode::CONFLICT,
+            "refused: deleting that role would leave this launcher with nobody able to manage its \
+             console users and roles\n",
+        )
+            .into_response(),
+        Ok(other) => unexpected_role_outcome(other),
+        Err(err) => (StatusCode::INTERNAL_SERVER_ERROR, format!("{err:#}\n")).into_response(),
+    }
+}
+
+/// An outcome the calling route cannot produce. A 500 rather than a plausible-looking refusal:
+/// silently mapping it to a 409 would hide the wiring bug behind a sentence an operator would read
+/// as a rule of the system.
+fn unexpected_role_outcome(outcome: RoleOutcome) -> Response {
+    tracing::error!("a role write answered {outcome:?} on a route that cannot produce it");
+    (StatusCode::INTERNAL_SERVER_ERROR, "unexpected role write outcome\n").into_response()
+}
+
+/// The body of `PUT /ragbits/api/users/overrides` — the whole list, always.
+#[derive(Deserialize)]
+pub struct OverridesBody {
+    subject: String,
+    #[serde(default)]
+    overrides: Vec<admin_roles::Override>,
+}
+
+/// `PUT /ragbits/api/users/overrides` — replace one console user's per-person exceptions.
+///
+/// A replace rather than an add/remove pair: the set is small, the console edits it as a whole,
+/// and two operators patching one entry each cannot interleave into a set neither of them chose.
+/// `granted_by` is stamped from the acting principal, never read from the body.
+pub async fn set_admin_overrides(
+    State(state): State<AppState>,
+    Extension(principal): Extension<crate::admin_auth::AdminPrincipal>,
+    Json(body): Json<OverridesBody>,
+) -> Response {
+    let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let overrides = match admin_roles::valid_overrides(&body.overrides, &principal.subject, &now) {
+        Ok(overrides) => overrides,
+        Err(err) => {
+            return (StatusCode::UNPROCESSABLE_ENTITY, format!("{err:#}\n")).into_response()
+        }
+    };
+    let Ok(subject) = admin_accounts::valid_subject(&body.subject) else {
+        return (StatusCode::NOT_FOUND, "no console user for that subject\n").into_response();
+    };
+    let update = admin_accounts::AccountUpdate { overrides: Some(overrides), ..Default::default() };
+    let registry = state.registry.clone();
+    match write_off_runtime(move || admin_accounts::update_account(&registry, &subject, update))
+        .await
+    {
+        Ok(WriteOutcome::Done(account)) => Json(serde_json::json!(account)).into_response(),
+        Ok(WriteOutcome::Missing) => {
+            (StatusCode::NOT_FOUND, "no console user for that subject\n").into_response()
+        }
+        Ok(WriteOutcome::LastAdmin) => (
+            StatusCode::CONFLICT,
+            "refused: that would leave this launcher with nobody able to manage its console users \
+             and roles\n",
+        )
+            .into_response(),
+        Ok(WriteOutcome::NoSuchRole(role)) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!("no console role {role:?} — create it first\n"),
+        )
+            .into_response(),
+        Err(err) => (StatusCode::INTERNAL_SERVER_ERROR, format!("{err:#}\n")).into_response(),
+    }
+}
+
+// --- redirect sign-in (`crate::console_oidc`, ADR 0068) ----------------------------------------
 
 /// Where the browser lands after a redirect sign-in, win or lose. Always inside the console: a
 /// `return_to` a caller could choose is an open redirect, and this flow has no legitimate use for
@@ -2893,7 +3287,7 @@ mod cookie_tests {
     use axum::response::IntoResponse;
 
     /// The three routes that name an existing account by subject must canonicalise it the one way
-    /// the store keys rows (ADR 0056), or an operator pasting `Ada@Example.com` gets a 404 from
+    /// the store keys rows (ADR 0069), or an operator pasting `Ada@Example.com` gets a 404 from
     /// two of them and a success from the third. They take only `State` and `Json`, so this drives
     /// the real handlers rather than asserting on a helper they might stop calling.
     #[tokio::test]
@@ -2908,8 +3302,9 @@ mod cookie_tests {
             &crate::admin_accounts::Account {
                 subject: "ada@example.com".into(),
                 display_name: "Ada".into(),
-                role: crate::admin_accounts::Role::Admin,
+                role: "admin".into(),
                 identities: Vec::new(),
+                overrides: Vec::new(),
                 disabled: false,
                 created_at: now.clone(),
                 updated_at: now,
@@ -2924,8 +3319,9 @@ mod cookie_tests {
             &crate::admin_accounts::Account {
                 subject: "grace@example.com".into(),
                 display_name: "Grace".into(),
-                role: crate::admin_accounts::Role::Admin,
+                role: "admin".into(),
                 identities: Vec::new(),
+                overrides: Vec::new(),
                 disabled: false,
                 created_at: now.clone(),
                 updated_at: now,
@@ -2939,6 +3335,7 @@ mod cookie_tests {
 
         let updated = super::update_admin(
             State(state.clone()),
+            caller("grace@example.com"),
             Json(
                 serde_json::from_value(serde_json::json!({"subject": typed, "disabled": true}))
                     .unwrap(),
@@ -2961,6 +3358,7 @@ mod cookie_tests {
 
         let deleted = super::delete_admin(
             State(state.clone()),
+            caller("grace@example.com"),
             Json(serde_json::from_value(serde_json::json!({"subject": typed})).unwrap()),
         )
         .await;
@@ -2973,7 +3371,164 @@ mod cookie_tests {
         );
     }
 
-    /// ADR 0057: every path that issues a session must also clear the pre-Path=/ragbits
+    /// The principal a handler sees, as the auth layer inserts it.
+    fn caller(subject: &str) -> axum::extract::Extension<crate::admin_auth::AdminPrincipal> {
+        axum::extract::Extension(crate::admin_auth::AdminPrincipal {
+            subject: subject.into(),
+            display_name: subject.into(),
+            role: "admin".into(),
+            permissions: crate::admin_roles::Permissions::all(),
+        })
+    }
+
+    /// Two accounts, both governing, so nothing here is refused as "the last administrator" — the
+    /// refusal under test has to be the self-lockout one and not that.
+    fn two_admins() -> crate::server::AppState {
+        let state = crate::admin_auth::test_state();
+        for subject in ["ada@example.com", "grace@example.com"] {
+            let now = chrono::Utc::now().to_rfc3339();
+            crate::admin_accounts::create_account(
+                &state.registry,
+                &crate::admin_accounts::Account {
+                    subject: subject.into(),
+                    display_name: subject.into(),
+                    role: "admin".into(),
+                    identities: Vec::new(),
+                    overrides: Vec::new(),
+                    disabled: false,
+                    created_at: now.clone(),
+                    updated_at: now,
+                },
+                None,
+            )
+            .unwrap();
+        }
+        state
+    }
+
+    /// Disabling yourself ends your own session on the next request, from the screen you would
+    /// undo it on. The console greys the switch, but the console is one client of several.
+    #[tokio::test]
+    async fn an_operator_cannot_disable_or_delete_their_own_account() {
+        use axum::extract::State;
+        use axum::Json;
+
+        let state = two_admins();
+
+        let disabled = super::update_admin(
+            State(state.clone()),
+            caller("ada@example.com"),
+            Json(
+                serde_json::from_value(
+                    serde_json::json!({"subject": "ada@example.com", "disabled": true}),
+                )
+                .unwrap(),
+            ),
+        )
+        .await;
+        assert_eq!(disabled.status(), StatusCode::CONFLICT, "refused, not applied");
+        assert!(
+            !crate::admin_accounts::get_account(&state.registry, "ada@example.com")
+                .unwrap()
+                .unwrap()
+                .disabled,
+            "and the row is untouched — a refusal that half-wrote would be worse than none"
+        );
+
+        let deleted = super::delete_admin(
+            State(state.clone()),
+            caller("ada@example.com"),
+            Json(
+                serde_json::from_value(serde_json::json!({"subject": "ada@example.com"})).unwrap(),
+            ),
+        )
+        .await;
+        assert_eq!(deleted.status(), StatusCode::CONFLICT);
+        assert!(
+            crate::admin_accounts::get_account(&state.registry, "ada@example.com")
+                .unwrap()
+                .is_some(),
+            "the account is still there"
+        );
+    }
+
+    /// The edge plugin builds a principal straight from the identity header, unnormalised, so the
+    /// two sides of the comparison have to be canonicalised or the guard is bypassed by casing.
+    #[tokio::test]
+    async fn the_self_check_survives_a_differently_spelled_caller() {
+        use axum::extract::State;
+        use axum::Json;
+
+        let state = two_admins();
+        let refused = super::update_admin(
+            State(state.clone()),
+            caller("  Ada@Example.COM "),
+            Json(
+                serde_json::from_value(
+                    serde_json::json!({"subject": "ada@example.com", "disabled": true}),
+                )
+                .unwrap(),
+            ),
+        )
+        .await;
+        assert_eq!(refused.status(), StatusCode::CONFLICT);
+    }
+
+    /// The guard is about *your own* account and nothing else: disabling a colleague, and changing
+    /// your own role, both still work.
+    #[tokio::test]
+    async fn it_refuses_only_the_operators_own_disable() {
+        use axum::extract::State;
+        use axum::Json;
+
+        let state = two_admins();
+
+        let other = super::update_admin(
+            State(state.clone()),
+            caller("grace@example.com"),
+            Json(
+                serde_json::from_value(
+                    serde_json::json!({"subject": "ada@example.com", "disabled": true}),
+                )
+                .unwrap(),
+            ),
+        )
+        .await;
+        assert_eq!(
+            other.status(),
+            StatusCode::OK,
+            "somebody else's account is still theirs to disable"
+        );
+
+        // Re-enabling *yourself* is not a lock-out, so it is not refused either.
+        let reenable = super::update_admin(
+            State(state.clone()),
+            caller("ada@example.com"),
+            Json(
+                serde_json::from_value(
+                    serde_json::json!({"subject": "ada@example.com", "disabled": false}),
+                )
+                .unwrap(),
+            ),
+        )
+        .await;
+        assert_eq!(reenable.status(), StatusCode::OK);
+
+        let renamed = super::update_admin(
+            State(state.clone()),
+            caller("grace@example.com"),
+            Json(
+                serde_json::from_value(
+                    serde_json::json!({"subject": "grace@example.com", "display_name": "Grace H"}),
+                )
+                .unwrap(),
+            ),
+        )
+        .await;
+        assert_eq!(renamed.status(), StatusCode::OK, "and your own profile is still yours to edit");
+    }
+
+    /// ADR 0070: every path that issues a session must also clear the pre-Path=/ragbits
     /// cookie, or an upgraded browser carries two `ragbits_admin_session` cookies and trips the
     /// duplicate-refusal 400 on its next request. `set_session_cookie` is the one writer, so this
     /// guards login, logout and the OIDC callback at once.

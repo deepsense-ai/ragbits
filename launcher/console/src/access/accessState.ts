@@ -263,8 +263,19 @@ export function totals(listing: AccessListing): AccessTotals {
  * remove the admin checkbox.
  */
 export function assignableRoles(listing: AccessListing): string[] {
-    const declared = listing.directory.roles ?? []
-    return declared.length ? declared : ['admin']
+    return rolesOrDefault(listing.directory.roles)
+}
+
+/**
+ * The same fallback, over a bare `directory.roles` — the Users page provisions into projects and
+ * needs it without holding a whole `AccessListing`.
+ *
+ * One copy on purpose: two `?? ['admin']` in two files drift the moment one of them learns about a
+ * second legacy shape, and the console would then offer different roles on two screens for the
+ * same project.
+ */
+export function rolesOrDefault(declared: string[] | undefined): string[] {
+    return declared?.length ? declared : ['admin']
 }
 
 /** Whether this project can pre-provision at all: a grant is claimed at sign-in, so with no sign-in
@@ -300,9 +311,28 @@ export interface NewUserDraft {
     mustChangePassword: boolean
 }
 
+/**
+ * The provider a new user is created against — **derived, never asked**.
+ *
+ * The console used to offer this as a choice, and it was a false one. An account is keyed on its
+ * address (ADR 0069), not on the way its owner arrived: a pending grant records no provider at all
+ * and is claimed by the first sign-in that *verifies* the address, through any of them; and a local
+ * account is resolved onto by a later issuer sign-in asserting the same verified address. So
+ * picking `google` over `cognito` wrote an identical row, and picking either over `password`
+ * decided something the operator was not being asked about — whether a password is set now.
+ *
+ * What is left is not a preference but a fact about the project: it either stores accounts itself
+ * or it does not. Prefer the local provider when the project serves one, because that account is
+ * usable immediately *and* still reachable through every issuer the project serves.
+ */
+export function providerFor(listing: AccessListing): string {
+    const providers = listing.directory.providers ?? []
+    return providers.find(isLocalProvider) ?? providers[0] ?? ''
+}
+
 export function emptyDraft(listing: AccessListing): NewUserDraft {
     return {
-        provider: (listing.directory.providers ?? [])[0] ?? '',
+        provider: providerFor(listing),
         roles: [],
         email: '',
         name: '',
@@ -316,8 +346,11 @@ export function emptyDraft(listing: AccessListing): NewUserDraft {
 
 /** Mirrors `ragbits_auth.credentials.EMAIL_PATTERN` — a local account signs in with its email
  *  address (ADR 0069), which is what lets a later Google or SSO sign-in land on the same
- *  account. The project is the authority; this only names the problem beside the field. */
-const EMAIL_PATTERN = /^[a-z0-9._+-]{1,64}@[a-z0-9-]+(\.[a-z0-9-]+)+$/
+ *  account. The project is the authority; this only names the problem beside the field.
+ *
+ *  Exported because the console provisions local accounts from two screens now: here, and the
+ *  Users page's project step. A second copy would drift. */
+export const EMAIL_PATTERN = /^[a-z0-9._+-]{1,64}@[a-z0-9-]+(\.[a-z0-9-]+)+$/
 
 /** Mirrors `ragbits_auth.credentials.MIN_PASSWORD_LENGTH`. */
 export const MIN_PASSWORD_LENGTH = 12

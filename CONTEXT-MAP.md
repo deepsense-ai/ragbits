@@ -71,7 +71,11 @@ Identity and Analytics are *contexts*, not packages: `rb2-auth`, `rb2-analytics`
   may register several Conversation agents.
 - **Role** has two owners: Identity's role is a project-local label an administrator assigns to a
   user; Analytics' role is a label's relationship to its dimension on a fact row. Each context's
-  `_Avoid_` names the other.
+  `_Avoid_` names the other. Identity's *console role* is a third and is never bare — it is a set
+  of console permissions the launcher compares at its own route gates.
+- **Permission** is never bare, and both halves are Identity's: a *share permission* is `read` or
+  `write` on one conversation, an agent-plane word; a *console permission* names a launcher route
+  gate (`logs.read`, `console.users.manage`) and is what a console role is built out of.
 - **Provider** is never bare. Four things are called one and none of them is the same thing: an
   *execution provider* runs a project's instances (Serving & Ops); a *sign-in provider* issues a
   session to a person (Identity); an *identity provider* recognises a credential already presented

@@ -321,6 +321,15 @@ describe('emptyDraft', () => {
     it('leaves the provider blank when there is none to preselect', () => {
         expect(emptyDraft(listing([], null, { providers: [] })).provider).toBe('')
     })
+
+    it('prefers the local provider, so the account is usable now and still reachable by SSO', () => {
+        // Not a preference between issuers — there is nothing to prefer, since a grant records no
+        // provider and any verifying sign-in claims it. The only real difference is whether a
+        // password is set now, and a local account loses nothing: a later issuer sign-in asserting
+        // the same verified address resolves onto it (ADR 0069).
+        expect(emptyDraft(listing([], null, { providers: ['google', 'password'] })).provider).toBe('password')
+        expect(emptyDraft(listing([], null, { providers: ['password', 'google'] })).provider).toBe('password')
+    })
 })
 
 describe('validateNewUser', () => {

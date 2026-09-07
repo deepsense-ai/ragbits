@@ -145,6 +145,12 @@ pub async fn up(mut config: Config) -> Result<()> {
     // which is precisely how every existing 0.0.0.0 deployment failed to boot on upgrade (the
     // ADR 0070). No edge means the bind is loopback already (the guard above), so the seed
     // is loopback-only in effect as well as in intent.
+    // The roles the accounts point at, seeded unconditionally and before any account is: an
+    // account whose role row is missing grants nothing (`admin_roles::resolve`), so seeding only
+    // alongside the bootstrap account would leave an edge-authenticated launcher — which skips the
+    // account seed entirely — with no roles to assign anyone. Seeding is empty-table-only, so a
+    // launcher whose operator has since deleted or rewritten the three does not get them back.
+    crate::admin_roles::seed_roles_if_empty(&registry)?;
     if config.server.admin_auth.is_none() {
         if crate::admin_accounts::seed_if_empty(&registry)? {
             warn!(
@@ -415,91 +421,167 @@ async fn sweep_console_sessions(state: AppState) {
 
 /// The production admin routes, shared with authorization integration tests.
 pub(crate) fn admin_routes(state: &AppState) -> Router<AppState> {
-    // The required console role is declared where each route is registered (proposed ADR 0067):
-    // an unlayered route is readable by any authenticated principal (Viewer); every route that
-    // mutates carries `manager()` or `admin_only()`. On a path whose methods sit in different
-    // tiers, the layer rides the handler, not the route.
-    let manager = || middleware::from_fn(crate::admin_auth::require_manager);
-    let admin_only = || middleware::from_fn(crate::admin_auth::require_admin_role);
+    // The permission each route needs is declared where the route is registered (ADR 0067). Every
+    // route carries one: under the retired role tiers an unlayered route meant "any authenticated
+    // principal", which with configurable roles would mean "reachable by a role that ticks
+    // nothing". On a path whose methods need different permissions, the layer rides the handler,
+    // not the route.
+    //
+    // A permission that can be narrowed to projects is checked against the project in the path
+    // where the route has one, and asked as "anywhere" where it does not — see
+    // `admin_auth::require_permission`.
+    use crate::admin_permissions as perm;
+    let need = |permission: &'static str| {
+        middleware::from_fn_with_state(permission, crate::admin_auth::require_permission)
+    };
     use axum::handler::Handler;
     Router::new()
-        // Listing is a read; registering is code that runs in the cluster (ADR 0028) — Admin.
+        // Listing is a read, filtered to the projects the caller may read; registering is code
+        // that runs in the cluster (ADR 0028), and is launcher-wide.
         .route(
             "/ragbits/api/agents",
-            get(admin::list_agents)
-                .post(admin::submit_agent.layer(admin_only()))
+            get(admin::list_agents.layer(need(perm::PROJECTS_READ)))
+                .post(admin::submit_agent.layer(need(perm::PROJECTS_REGISTER)))
                 .layer(axum::extract::DefaultBodyLimit::max(SUBMIT_BODY_LIMIT)),
         )
-        .route("/ragbits/api/overview", get(admin::overview))
-        .route("/ragbits/api/provider", get(admin::provider))
-        .route("/ragbits/api/registry", get(admin::registry))
-        .route("/ragbits/api/plugins", get(admin::plugins))
+        .route("/ragbits/api/overview", get(admin::overview).layer(need(perm::PROJECTS_READ)))
+        // The provider's own capabilities and registration schema — no project named, and what the
+        // console needs before it can offer registration at all.
+        .route("/ragbits/api/provider", get(admin::provider).layer(need(perm::PROJECTS_READ)))
+        .route("/ragbits/api/registry", get(admin::registry).layer(need(perm::PROJECTS_READ)))
+        .route("/ragbits/api/plugins", get(admin::plugins).layer(need(perm::PROJECTS_READ)))
         .route(
             "/ragbits/api/agents/{name}",
-            get(admin::agent_details).delete(admin::remove_agent.layer(admin_only())),
+            get(admin::agent_details.layer(need(perm::PROJECTS_READ)))
+                .delete(admin::remove_agent.layer(need(perm::PROJECTS_DELETE))),
         )
-        .route("/ragbits/api/agents/{name}/start", post(admin::start_agent).layer(manager()))
-        .route("/ragbits/api/agents/{name}/stop", post(admin::stop_agent).layer(manager()))
-        .route("/ragbits/api/agents/{name}/logs", get(admin::agent_logs))
+        .route(
+            "/ragbits/api/agents/{name}/start",
+            post(admin::start_agent).layer(need(perm::PROJECTS_OPERATE)),
+        )
+        .route(
+            "/ragbits/api/agents/{name}/stop",
+            post(admin::stop_agent).layer(need(perm::PROJECTS_OPERATE)),
+        )
+        .route("/ragbits/api/agents/{name}/logs", get(admin::agent_logs).layer(need(perm::LOGS_READ)))
         .route(
             "/ragbits/api/agents/{name}/users",
-            get(admin::agent_users).post(admin::create_agent_user.layer(manager())),
+            get(admin::agent_users.layer(need(perm::PROJECT_USERS_READ)))
+                .post(admin::create_agent_user.layer(need(perm::PROJECT_USERS_MANAGE))),
         )
         // The console reads a project's analytics through here, not through the public proxy path:
-        // see `admin::agent_analytics_facts`.
-        .route("/ragbits/api/agents/{name}/analytics/facts", get(admin::agent_analytics_facts))
-        .route("/ragbits/api/agents/{name}/analytics/pulse", get(admin::agent_analytics_pulse))
+        // see `admin::agent_analytics_facts`. The fact rows are conversation-grained — one row per
+        // turn, per conversation — so they are the conversation history this launcher serves, and
+        // they gate on that rather than on the usage totals beside them.
+        .route(
+            "/ragbits/api/agents/{name}/analytics/facts",
+            get(admin::agent_analytics_facts).layer(need(perm::CONVERSATIONS_READ)),
+        )
+        .route(
+            "/ragbits/api/agents/{name}/analytics/pulse",
+            get(admin::agent_analytics_pulse).layer(need(perm::ANALYTICS_READ)),
+        )
+        .route(
+            "/ragbits/api/agents/{name}/users/{user_id}",
+            axum::routing::patch(admin::update_agent_user).layer(need(perm::PROJECT_USERS_MANAGE)),
+        )
+        .route(
+            "/ragbits/api/agents/{name}/users/{user_id}/password",
+            axum::routing::put(admin::set_agent_user_password)
+                .layer(need(perm::PROJECT_USERS_MANAGE)),
+        )
         // The transcript behind an id the analytics page shows, read from the launcher's own copy
         // so it opens while the project is stopped: see `admin::agent_conversation`.
         .route(
             "/ragbits/api/agents/{name}/conversation",
-            get(admin::agent_conversation).layer(admin_only()),
+            get(admin::agent_conversation).layer(need(perm::CONVERSATIONS_READ)),
         )
         // The index behind the console's conversation list, and the projects the record can answer
         // for — which outlive their registrations, so this is not `/ragbits/api/agents`.
         .route(
             "/ragbits/api/agents/{name}/conversations",
-            get(admin::agent_conversations).layer(admin_only()),
+            get(admin::agent_conversations).layer(need(perm::CONVERSATIONS_READ)),
         )
-        .route("/ragbits/api/aggregate/projects", get(admin::aggregate_projects).layer(admin_only()))
+        .route(
+            "/ragbits/api/aggregate/projects",
+            get(admin::aggregate_projects).layer(need(perm::CONVERSATIONS_READ)),
+        )
         // Reports are merged, filtered and paged across every project the record holds, so this
         // is one route rather than one per project: see `admin::aggregate_reports`.
-        .route("/ragbits/api/aggregate/reports", get(admin::aggregate_reports).layer(admin_only()))
+        .route(
+            "/ragbits/api/aggregate/reports",
+            get(admin::aggregate_reports).layer(need(perm::CONVERSATIONS_READ)),
+        )
         // The asset base a conversation payload hands the timeline: `<base>/blobs/{digest}`.
         .route(
             "/ragbits/api/agents/{name}/assets/{tenant}/{conversation}/blobs/{reference}",
-            get(admin::agent_conversation_blob).layer(admin_only()),
+            get(admin::agent_conversation_blob).layer(need(perm::CONVERSATIONS_READ)),
         )
-        .route(
-            "/ragbits/api/agents/{name}/users/{user_id}",
-            axum::routing::patch(admin::update_agent_user).layer(manager()),
-        )
-        .route(
-            "/ragbits/api/agents/{name}/users/{user_id}/password",
-            axum::routing::put(admin::set_agent_user_password).layer(manager()),
-        )
+        // `/me` carries no permission: it is how a principal learns what it holds, and gating it
+        // on anything would leave a role that ticks nothing unable even to render the console's
+        // "you may not do that" state.
         .route("/ragbits/api/me", get(admin::me))
-        // Changing your own password is any role, and exempt from the must-change hold — it is
-        // the route that satisfies it.
+        // Changing your own password needs no permission either, and is exempt from the
+        // must-change hold — it is the route that satisfies it.
         .route("/ragbits/api/password", post(admin::change_own_password))
+        // The catalogue this binary enforces, and the roles built out of it. Both readable by any
+        // authenticated principal, deliberately: they are the console's *vocabulary*, not anyone's
+        // access — no permission here names a person, and `in_use` is a count. Gating them on
+        // `console.users.read` looked tidier and was wrong twice over: a role holding only
+        // `console.roles.manage` could open the Roles page and then fail to load either list, and
+        // the Users page needs the role rows to show anybody the name of the role they hold.
+        .route("/ragbits/api/permissions", get(admin::list_permissions))
+        .route(
+            "/ragbits/api/roles",
+            get(admin::list_roles).post(admin::create_role.layer(need(perm::CONSOLE_ROLES_MANAGE))),
+        )
+        .route(
+            "/ragbits/api/roles/{id}",
+            axum::routing::patch(admin::update_role)
+                .delete(admin::delete_role)
+                .layer(need(perm::CONSOLE_ROLES_MANAGE)),
+        )
+        // Console users. Reading who holds what is its own permission, so a role can be built
+        // that audits the console without being able to change it.
+        .route(
+            "/ragbits/api/users",
+            get(admin::list_admins.layer(need(perm::CONSOLE_USERS_READ)))
+                .post(admin::create_admin.layer(need(perm::CONSOLE_USERS_MANAGE)))
+                .patch(admin::update_admin.layer(need(perm::CONSOLE_USERS_MANAGE)))
+                .delete(admin::delete_admin.layer(need(perm::CONSOLE_USERS_MANAGE))),
+        )
+        .route(
+            "/ragbits/api/users/password",
+            axum::routing::put(admin::set_admin_password).layer(need(perm::CONSOLE_USERS_MANAGE)),
+        )
+        // The per-person exceptions: replaced wholesale, never patched entry by entry.
+        .route(
+            "/ragbits/api/users/overrides",
+            axum::routing::put(admin::set_admin_overrides).layer(need(perm::CONSOLE_USERS_MANAGE)),
+        )
+        // The former spelling of the two routes above, kept registered against the same handlers.
+        // The console no longer calls these, but a script or a bookmark might, and this rename
+        // buys nothing worth breaking them over.
         .route(
             "/ragbits/api/admins",
-            get(admin::list_admins)
-                .post(admin::create_admin)
-                .patch(admin::update_admin)
-                .delete(admin::delete_admin)
-                .layer(admin_only()),
+            get(admin::list_admins.layer(need(perm::CONSOLE_USERS_READ)))
+                .post(admin::create_admin.layer(need(perm::CONSOLE_USERS_MANAGE)))
+                .patch(admin::update_admin.layer(need(perm::CONSOLE_USERS_MANAGE)))
+                .delete(admin::delete_admin.layer(need(perm::CONSOLE_USERS_MANAGE))),
         )
         .route(
             "/ragbits/api/admins/password",
-            axum::routing::put(admin::set_admin_password).layer(admin_only()),
+            axum::routing::put(admin::set_admin_password).layer(need(perm::CONSOLE_USERS_MANAGE)),
         )
-        .route("/ragbits/api/analytics/layouts/{project}", get(admin::analytics_layouts))
+        .route(
+            "/ragbits/api/analytics/layouts/{project}",
+            get(admin::analytics_layouts).layer(need(perm::ANALYTICS_READ)),
+        )
         .route(
             "/ragbits/api/analytics/layouts/{project}/{scope}",
             axum::routing::put(admin::save_analytics_layout)
                 .delete(admin::delete_analytics_layout)
-                .layer(manager()),
+                .layer(need(perm::ANALYTICS_LAYOUTS_WRITE)),
         )
         // No role layer: reachable by any authenticated principal, but every handler gates on
         // `LoopbackPeer` — break-glass needs host access, not a role (ADR 0036).

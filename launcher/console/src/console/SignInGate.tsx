@@ -15,7 +15,7 @@
  * straight in.
  */
 import { type FormEvent, type ReactNode, useCallback, useEffect, useState } from 'react'
-import { type SessionInfo, MIN_PASSWORD_LENGTH, SIGNIN_REFUSALS } from '../admins/adminsState'
+import { type SessionInfo, MIN_PASSWORD_LENGTH, SIGNIN_REFUSALS } from '../users/usersState'
 
 type GateState =
     | { kind: 'loading' }

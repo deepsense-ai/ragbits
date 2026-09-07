@@ -31,7 +31,8 @@ use axum::http::{HeaderMap, Request, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 
-use crate::admin_accounts::{Role, SessionOutcome};
+use crate::admin_accounts::SessionOutcome;
+use crate::admin_roles::Permissions;
 use crate::config::AdminAuthConfig;
 use crate::server::AppState;
 
@@ -54,7 +55,13 @@ pub struct LoopbackPeer;
 pub struct AdminPrincipal {
     pub subject: String,
     pub display_name: String,
-    pub role: Role,
+    /// The id of the role this principal holds — for display, and for the console to preselect it.
+    /// Never the thing a gate compares: two people on one role can hold different permissions once
+    /// either carries an override.
+    pub role: String,
+    /// What this principal may actually do, resolved fresh on every request from the role row and
+    /// the live overrides (`crate::admin_roles::resolve`). This is what every gate asks.
+    pub permissions: Permissions,
 }
 
 pub trait AdminAuthPlugin: Send + Sync {
@@ -98,10 +105,14 @@ impl AdminAuthPlugin for ProxyHeadersPlugin<'_> {
         Ok(AdminPrincipal {
             subject: subject.to_owned(),
             display_name: value(&self.config.name_header).unwrap_or(subject).to_owned(),
-            // An edge-asserted administrator is a full admin, as it always was. How an edge would
-            // assert a *finer* role is deliberately still open (`docs/concepts/where-next.md`,
-            // "Finer launcher-side roles"): finer roles exist only on console accounts for now.
-            role: Role::Admin,
+            // An edge-asserted administrator holds everything, as it always did. Deliberately not
+            // resolved through the `admin` role row: this principal has no account here, so an
+            // operator editing that role would silently narrow an identity the *edge* vouched for
+            // — and could lock out the deployment's own administrators, who have no console
+            // account to be rescued through. How an edge asserts a finer role stays open
+            // (`docs/concepts/where-next.md`, "Finer launcher-side roles").
+            role: "edge".into(),
+            permissions: Permissions::all(),
         })
     }
 }
@@ -246,7 +257,12 @@ pub async fn require_admin(
     // 1. A console session cookie names an account of the launcher's own. Fails closed: a store
     //    that cannot be read is not permission to fall through to another way in.
     match crate::admin_accounts::resolve_cookie(&state.registry, request.headers()) {
-        Ok(SessionOutcome::Resolved { account, must_change_password }) => {
+        Ok(SessionOutcome::Resolved(session)) => {
+            let crate::admin_accounts::ResolvedSession {
+                account,
+                must_change_password,
+                permissions,
+            } = *session;
             if let Some(refused) = deny_revoked(&state, &account.subject) {
                 return refused;
             }
@@ -262,6 +278,7 @@ pub async fn require_admin(
                 subject: account.subject,
                 display_name: account.display_name,
                 role: account.role,
+                permissions,
             });
             return next.run(request).await;
         }
@@ -295,7 +312,11 @@ pub async fn require_admin(
         request.extensions_mut().insert(AdminPrincipal {
             subject: LOCAL_ADMIN.into(),
             display_name: "Local administrator".into(),
-            role: Role::Admin,
+            role: LOCAL_ADMIN.into(),
+            // Break-glass is a statement about host access, not about a role, so it is not
+            // resolved through the role table either — an operator cannot edit their way out of
+            // the control that exists for when everything else is wrong.
+            permissions: Permissions::all(),
         });
         return next.run(request).await;
     }
@@ -365,36 +386,80 @@ fn deny_revoked(state: &AppState, subject: &str) -> Option<Response> {
     }
 }
 
-/// Refuse a principal below `required`. Layered *inside* [`require_admin`] (`route_layer` runs
-/// outermost-first), so the principal is always present; a missing one is a wiring bug answered
-/// with 500, never an open door.
-async fn require_role(required: Role, request: Request<Body>, next: Next) -> Response {
-    match request.extensions().get::<AdminPrincipal>() {
-        Some(principal) if principal.role >= required => next.run(request).await,
-        Some(principal) => (
-            StatusCode::FORBIDDEN,
-            format!(
-                "this needs the {required:?} console role and {} holds {:?}\n",
-                principal.subject, principal.role
-            )
-            .to_lowercase(),
-        )
-            .into_response(),
+/// Which project a request is about, for a permission that can be narrowed to projects.
+///
+/// Read from the matched route's own path parameters rather than by splitting the URI, so the
+/// answer is whatever axum bound and no percent-decoding is done twice. Both console shapes are
+/// covered: `/ragbits/api/agents/{name}/…` and `/ragbits/api/analytics/layouts/{project}/…`.
+fn project_of(params: &axum::extract::RawPathParams) -> Option<&str> {
+    params.iter().find(|(key, _)| *key == "name" || *key == "project").map(|(_, value)| value)
+}
+
+/// Route layer: refuse a principal who does not hold `permission` here.
+///
+/// Curried through `middleware::from_fn_with_state(permission, require_permission)` — the state is
+/// the permission's own name, which is how one gate serves every route without a layer type per
+/// permission. Layered *inside* [`require_admin`] (`route_layer` runs outermost-first), so the
+/// principal is always present; a missing one is a wiring bug answered with 500, never an open
+/// door.
+///
+/// Two questions, chosen by whether the matched route names a project:
+///
+/// - a route with a project in its path asks whether the principal holds `permission` **for that
+///   project**, which is what makes a scoped grant mean anything;
+/// - a collection route — `GET /ragbits/api/agents`, the overview — asks only whether they hold it
+///   **somewhere**, and its handler then filters the answer down to what they may read
+///   (`crate::admin::readable_projects`). Refusing the collection outright would lock someone
+///   scoped to one project out of the console entirely, leaving them no way to reach the project
+///   they can read.
+///
+/// An unscopable permission is asked launcher-wide either way: no grant naming one may carry
+/// projects (`admin_roles::valid_grants` refuses that), so no route can bind a project to it.
+pub async fn require_permission(
+    State(permission): State<&'static str>,
+    params: axum::extract::RawPathParams,
+    request: Request<Body>,
+    next: Next,
+) -> Response {
+    let refusal = match request.extensions().get::<AdminPrincipal>() {
         None => {
-            tracing::error!("a role gate ran outside require_admin");
-            (StatusCode::INTERNAL_SERVER_ERROR, "role gate misordered\n").into_response()
+            tracing::error!("a permission gate ran outside require_admin");
+            Some(
+                (StatusCode::INTERNAL_SERVER_ERROR, "permission gate misordered\n").into_response(),
+            )
         }
+        Some(principal) => {
+            let project = project_of(&params);
+            let held = match project {
+                Some(project) => principal.permissions.allows(permission, Some(project)),
+                None if crate::admin_permissions::is_scopable(permission) => {
+                    principal.permissions.allows_anywhere(permission)
+                }
+                None => principal.permissions.allows(permission, None),
+            };
+            (!held).then(|| {
+                (
+                    StatusCode::FORBIDDEN,
+                    match project {
+                        Some(project) => format!(
+                            "this needs the {permission:?} permission for {project:?}, and {} \
+                             does not hold it there\n",
+                            principal.subject
+                        ),
+                        None => format!(
+                            "this needs the {permission:?} permission, and {} does not hold it\n",
+                            principal.subject
+                        ),
+                    },
+                )
+                    .into_response()
+            })
+        }
+    };
+    match refusal {
+        Some(response) => response,
+        None => next.run(request).await,
     }
-}
-
-/// Route layer: operate — start/stop agents, manage a project's users, save layouts.
-pub async fn require_manager(request: Request<Body>, next: Next) -> Response {
-    require_role(Role::Manager, request, next).await
-}
-
-/// Route layer: govern — register/delete agents, manage console accounts.
-pub async fn require_admin_role(request: Request<Body>, next: Next) -> Response {
-    require_role(Role::Admin, request, next).await
 }
 
 #[cfg(test)]
@@ -462,7 +527,14 @@ mod tests {
 
         let principal = plugin.authenticate(&headers, "10.2.3.4".parse().unwrap()).unwrap();
         assert_eq!(principal.subject, "ada@example.com");
-        assert_eq!(principal.role, Role::Admin);
+        // An edge-asserted administrator holds everything and is deliberately not resolved through
+        // a role row — an operator editing `admin` must not narrow an identity the edge vouched
+        // for, and could otherwise lock out administrators who have no console account to be
+        // rescued through.
+        assert_eq!(principal.role, "edge");
+        for entry in crate::admin_permissions::CATALOGUE {
+            assert!(principal.permissions.allows(entry.id, None), "edge lost {}", entry.id);
+        }
         assert!(plugin.authenticate(&headers, "192.0.2.4".parse().unwrap()).is_err());
 
         headers.insert("x-roles", "viewer".parse().unwrap());
@@ -491,7 +563,7 @@ mod gate {
     use tower::ServiceExt;
 
     use super::cross_site_forgery;
-    use crate::admin_accounts::{self, Role};
+    use crate::admin_accounts;
     use crate::config::{AdminAuthConfig, Config};
     use crate::server::AppState;
     use axum::http::HeaderMap;
@@ -503,6 +575,9 @@ mod gate {
             )
             .unwrap(),
         );
+        // As `crate::server` seeds a real launcher: without the role rows, every account resolves
+        // to no permissions and the gate tests would pass for the wrong reason.
+        crate::admin_roles::seed_roles_if_empty(&registry).unwrap();
         let identity =
             Arc::new(crate::identity::LauncherIdentity::load_or_create(&registry).unwrap());
         let client = crate::proxy::http_client();
@@ -545,13 +620,14 @@ mod gate {
         }
     }
 
-    fn account(subject: &str, role: Role) -> admin_accounts::Account {
+    fn account(subject: &str, role: &str) -> admin_accounts::Account {
         let now = chrono::Utc::now().to_rfc3339();
         admin_accounts::Account {
             subject: subject.into(),
             display_name: subject.into(),
-            role,
+            role: role.into(),
             identities: Vec::new(),
+            overrides: Vec::new(),
             disabled: false,
             created_at: now.clone(),
             updated_at: now,
@@ -559,7 +635,7 @@ mod gate {
     }
 
     /// A console account whose holder has completed bootstrap (their password is their own).
-    fn settled_account(state: &AppState, subject: &str, role: Role) -> String {
+    fn settled_account(state: &AppState, subject: &str, role: &str) -> String {
         let hash = admin_accounts::hash_password_blocking("a fine password").unwrap();
         admin_accounts::create_account(
             &state.registry,
@@ -693,7 +769,7 @@ mod gate {
     #[tokio::test]
     async fn a_console_session_is_admitted_from_loopback_and_from_anywhere() {
         let state = state();
-        let session = settled_account(&state, "ada@corp", Role::Admin);
+        let session = settled_account(&state, "ada@corp", "admin");
         let cookie = format!("{}={session}", admin_accounts::SESSION_COOKIE);
 
         assert_eq!(
@@ -709,7 +785,7 @@ mod gate {
     #[tokio::test]
     async fn a_revoked_console_subject_is_refused_though_the_cookie_verifies() {
         let state = state();
-        let session = settled_account(&state, "ada@corp", Role::Admin);
+        let session = settled_account(&state, "ada@corp", "admin");
         crate::revocation::revoke(&state.registry, "ada@corp").unwrap();
         let cookie = format!("{}={session}", admin_accounts::SESSION_COOKIE);
 
@@ -728,7 +804,7 @@ mod gate {
         let hash = admin_accounts::hash_password_blocking("a fine password").unwrap();
         admin_accounts::create_account(
             &state.registry,
-            &account("ada@corp", Role::Admin),
+            &account("ada@corp", "admin"),
             Some((&hash, true)), // must_change_password
         )
         .unwrap();
@@ -757,7 +833,7 @@ mod gate {
         let hash = admin_accounts::hash_password_blocking("a fine password").unwrap();
         admin_accounts::create_account(
             &state.registry,
-            &account("ada@corp", Role::Admin),
+            &account("ada@corp", "admin"),
             Some((&hash, true)),
         )
         .unwrap();
@@ -795,7 +871,7 @@ mod gate {
         let hash = admin_accounts::hash_password_blocking("a fine password").unwrap();
         admin_accounts::create_account(
             &state.registry,
-            &account("ada@corp", Role::Admin),
+            &account("ada@corp", "admin"),
             Some((&hash, true)), // must_change_password, and never told to Ada
         )
         .unwrap();
@@ -828,8 +904,8 @@ mod gate {
     #[tokio::test]
     async fn a_disabled_account_is_refused_not_signed_out() {
         let state = state();
-        let session = settled_account(&state, "ada@corp", Role::Admin);
-        settled_account(&state, "bo@corp", Role::Admin);
+        let session = settled_account(&state, "ada@corp", "admin");
+        settled_account(&state, "bo@corp", "admin");
         admin_accounts::update_account(
             &state.registry,
             "ada@corp",
@@ -844,13 +920,13 @@ mod gate {
         );
     }
 
-    // --- the role gates ------------------------------------------------------------------------
+    // --- the permission gates ------------------------------------------------------------------
 
     #[tokio::test]
-    async fn transcript_routes_require_an_administrator_on_the_production_router() {
+    async fn transcript_routes_refuse_roles_without_permission_on_the_production_router() {
         let state = state();
-        settled_account(&state, "root@corp", Role::Admin);
-        for role in [Role::Viewer, Role::Manager] {
+        settled_account(&state, "root@corp", "admin");
+        for role in ["empty"] {
             let subject = format!("{role:?}@corp");
             let session = settled_account(&state, &subject, role);
             for path in [
@@ -878,18 +954,90 @@ mod gate {
         }
     }
 
-    /// One router shaped like the real one: a read route, an operate route behind
-    /// `require_manager`, a govern route behind `require_admin_role`.
+    #[tokio::test]
+    async fn production_transcript_routes_and_collections_enforce_project_scope() {
+        use crate::aggregate::{AggregateStore, KeyColumn, KeyKind, TableSchema};
+        let mut state = state();
+        let dir = tempfile::tempdir().unwrap();
+        let store =
+            crate::aggregate::sqlite::SqliteStore::open(&dir.path().join("aggregate.db")).unwrap();
+        for project in ["visible", "secret"] {
+            store
+                .ensure_tables(
+                    project,
+                    &[TableSchema {
+                        module: "test".into(),
+                        table: "rows".into(),
+                        key: vec![KeyColumn { name: "id".into(), kind: KeyKind::Str }],
+                    }],
+                )
+                .unwrap();
+        }
+        state.aggregate = Some(Arc::new(store));
+        settled_account(&state, "root@corp", "admin");
+        let session = settled_account(&state, "reader@corp", "empty");
+        admin_accounts::update_account(
+            &state.registry,
+            "reader@corp",
+            admin_accounts::AccountUpdate {
+                overrides: Some(vec![crate::admin_roles::Override {
+                    effect: crate::admin_roles::Effect::Allow,
+                    permission: crate::admin_permissions::CONVERSATIONS_READ.into(),
+                    projects: Some(vec!["visible".into()]),
+                    expires_at: None,
+                    note: None,
+                    granted_by: "root@corp".into(),
+                    granted_at: chrono::Utc::now().to_rfc3339(),
+                }]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        for path in [
+            "/ragbits/api/agents/secret/conversation",
+            "/ragbits/api/agents/secret/conversations",
+            "/ragbits/api/agents/secret/assets/t/c/blobs/ref",
+            "/ragbits/api/aggregate/projects",
+            "/ragbits/api/aggregate/reports",
+        ] {
+            let mut request = Request::builder()
+                .uri(path)
+                .header("cookie", format!("{}={session}", admin_accounts::SESSION_COOKIE))
+                .body(Body::empty())
+                .unwrap();
+            request
+                .extensions_mut()
+                .insert(ConnectInfo(std::net::SocketAddr::from(([203, 0, 113, 9], 4444))));
+            let response = crate::server::admin_routes(&state)
+                .with_state(state.clone())
+                .oneshot(request)
+                .await
+                .unwrap();
+            if path.contains("/secret/") {
+                assert_eq!(response.status(), StatusCode::FORBIDDEN, "{path}");
+            } else {
+                assert_eq!(response.status(), StatusCode::OK, "{path}");
+                let bytes = axum::body::to_bytes(response.into_body(), 10000).await.unwrap();
+                let body = String::from_utf8(bytes.to_vec()).unwrap();
+                assert!(body.contains("visible"), "{path}: {body}");
+                assert!(!body.contains("secret"), "{path}: {body}");
+            }
+        }
+    }
+
+    /// One router shaped like the real one: a collection read with no project in its path, a
+    /// project-scoped read, a project-scoped operate, and a launcher-wide govern route.
     fn role_app(state: AppState) -> Router {
-        let read = Router::new().route("/ragbits/api/overview", get(|| async { "ok" }));
-        let operate = Router::new()
-            .route("/ragbits/api/agents/x/start", get(|| async { "ok" }))
-            .route_layer(axum::middleware::from_fn(super::require_manager));
-        let govern = Router::new()
-            .route("/ragbits/api/admins", get(|| async { "ok" }))
-            .route_layer(axum::middleware::from_fn(super::require_admin_role));
-        read.merge(operate)
-            .merge(govern)
+        use crate::admin_permissions as perm;
+        let need = |permission: &'static str| {
+            axum::middleware::from_fn_with_state(permission, super::require_permission)
+        };
+        let ok = || get(|| async { "ok" });
+        Router::new()
+            .route("/ragbits/api/overview", ok().layer(need(perm::PROJECTS_READ)))
+            .route("/ragbits/api/agents/{name}/logs", ok().layer(need(perm::LOGS_READ)))
+            .route("/ragbits/api/agents/{name}/start", ok().layer(need(perm::PROJECTS_OPERATE)))
+            .route("/ragbits/api/users", ok().layer(need(perm::CONSOLE_USERS_MANAGE)))
             .route_layer(axum::middleware::from_fn_with_state(state.clone(), super::require_admin))
             .with_state(state)
     }
@@ -904,39 +1052,240 @@ mod gate {
         role_app(state).oneshot(request).await.unwrap().status()
     }
 
+    /// Give `subject` a set of overrides, the way `PUT /ragbits/api/users/overrides` does.
+    fn override_with(
+        state: &AppState,
+        subject: &str,
+        overrides: Vec<crate::admin_roles::Override>,
+    ) {
+        let update =
+            admin_accounts::AccountUpdate { overrides: Some(overrides), ..Default::default() };
+        assert!(matches!(
+            admin_accounts::update_account(&state.registry, subject, update).unwrap(),
+            admin_accounts::WriteOutcome::Done(_)
+        ));
+    }
+
+    fn entry(
+        effect: crate::admin_roles::Effect,
+        permission: &str,
+        projects: Option<&[&str]>,
+        expires_at: Option<String>,
+    ) -> crate::admin_roles::Override {
+        crate::admin_roles::Override {
+            effect,
+            permission: permission.into(),
+            projects: projects.map(|list| list.iter().map(|s| (*s).to_string()).collect()),
+            expires_at,
+            note: None,
+            granted_by: "root@corp".into(),
+            granted_at: chrono::Utc::now().to_rfc3339(),
+        }
+    }
+
+    /// The seeded `viewer` role has to keep behaving exactly as the retired `Role::Viewer` tier
+    /// did — this is the tier test, rewritten against permissions rather than an ordering.
     #[tokio::test]
     async fn a_viewer_reads_but_neither_operates_nor_governs() {
         let state = state();
-        settled_account(&state, "root@corp", Role::Admin);
-        let session = settled_account(&state, "eve@corp", Role::Viewer);
+        settled_account(&state, "root@corp", "admin");
+        let session = settled_account(&state, "eve@corp", "viewer");
 
         assert_eq!(call_role(state.clone(), &session, "/ragbits/api/overview").await, StatusCode::OK);
         assert_eq!(
             call_role(state.clone(), &session, "/ragbits/api/agents/x/start").await,
             StatusCode::FORBIDDEN
         );
-        assert_eq!(call_role(state, &session, "/ragbits/api/admins").await, StatusCode::FORBIDDEN);
+        assert_eq!(call_role(state, &session, "/ragbits/api/users").await, StatusCode::FORBIDDEN);
     }
 
     #[tokio::test]
     async fn a_manager_operates_but_does_not_govern() {
         let state = state();
-        settled_account(&state, "root@corp", Role::Admin);
-        let session = settled_account(&state, "val@corp", Role::Manager);
+        settled_account(&state, "root@corp", "admin");
+        let session = settled_account(&state, "val@corp", "manager");
 
         assert_eq!(
             call_role(state.clone(), &session, "/ragbits/api/agents/x/start").await,
             StatusCode::OK
         );
-        assert_eq!(call_role(state, &session, "/ragbits/api/admins").await, StatusCode::FORBIDDEN);
+        assert_eq!(call_role(state, &session, "/ragbits/api/users").await, StatusCode::FORBIDDEN);
     }
 
     #[tokio::test]
     async fn an_admin_governs() {
         let state = state();
-        let session = settled_account(&state, "root@corp", Role::Admin);
+        let session = settled_account(&state, "root@corp", "admin");
 
-        assert_eq!(call_role(state, &session, "/ragbits/api/admins").await, StatusCode::OK);
+        assert_eq!(call_role(state, &session, "/ragbits/api/users").await, StatusCode::OK);
+    }
+
+    /// What the whole feature is for: a permission narrowed to one project opens that project's
+    /// route and refuses the identical route for another.
+    #[tokio::test]
+    async fn a_scoped_grant_opens_one_project_and_refuses_its_neighbour() {
+        use crate::admin_roles::Effect;
+        let state = state();
+        settled_account(&state, "root@corp", "admin");
+        // A role that reads nothing, plus one override: the narrowest useful shape.
+        let session = settled_account(&state, "scout@corp", "viewer");
+        override_with(
+            &state,
+            "scout@corp",
+            vec![entry(Effect::Deny, crate::admin_permissions::LOGS_READ, None, None)],
+        );
+        assert_eq!(
+            call_role(state.clone(), &session, "/ragbits/api/agents/travel/logs").await,
+            StatusCode::FORBIDDEN
+        );
+
+        override_with(
+            &state,
+            "scout@corp",
+            vec![entry(
+                Effect::Deny,
+                crate::admin_permissions::LOGS_READ,
+                Some(&["trip-concierge"]),
+                None,
+            )],
+        );
+        assert_eq!(
+            call_role(state.clone(), &session, "/ragbits/api/agents/travel/logs").await,
+            StatusCode::OK
+        );
+        assert_eq!(
+            call_role(state, &session, "/ragbits/api/agents/trip-concierge/logs").await,
+            StatusCode::FORBIDDEN
+        );
+    }
+
+    /// "For one week" is enforced by the launcher, not by a reminder: the same session that
+    /// reached the route a moment ago is refused once the override lapses, with nothing swept and
+    /// nobody signed out.
+    #[tokio::test]
+    async fn an_override_stops_granting_the_moment_it_expires() {
+        use crate::admin_roles::Effect;
+        let state = state();
+        settled_account(&state, "root@corp", "admin");
+        let session = settled_account(&state, "temp@corp", "viewer");
+        let permission = crate::admin_permissions::PROJECTS_OPERATE;
+
+        let ahead = (chrono::Utc::now() + chrono::Duration::hours(1))
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        override_with(
+            &state,
+            "temp@corp",
+            vec![entry(Effect::Allow, permission, Some(&["travel"]), Some(ahead))],
+        );
+        assert_eq!(
+            call_role(state.clone(), &session, "/ragbits/api/agents/travel/start").await,
+            StatusCode::OK
+        );
+
+        let behind = (chrono::Utc::now() - chrono::Duration::seconds(1))
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        override_with(
+            &state,
+            "temp@corp",
+            vec![entry(Effect::Allow, permission, Some(&["travel"]), Some(behind))],
+        );
+        assert_eq!(
+            call_role(state, &session, "/ragbits/api/agents/travel/start").await,
+            StatusCode::FORBIDDEN
+        );
+    }
+
+    /// A role built the way an operator would: one permission, narrowed to one project.
+    fn scoped_role(state: &AppState, id: &str, permission: &str, projects: &[&str]) {
+        let now = chrono::Utc::now().to_rfc3339();
+        let role = crate::admin_roles::RoleRow {
+            id: id.into(),
+            display_name: id.into(),
+            description: String::new(),
+            grants: vec![crate::admin_roles::Grant {
+                permission: permission.into(),
+                projects: Some(projects.iter().map(|p| (*p).to_string()).collect()),
+            }],
+            built_in: false,
+            created_at: now.clone(),
+            updated_at: now,
+        };
+        assert!(matches!(
+            crate::admin_roles::create_role(&state.registry, &role).unwrap(),
+            crate::admin_roles::RoleOutcome::Done(_)
+        ));
+    }
+
+    /// A collection route has no project to check against, and refusing it would lock a
+    /// project-scoped person out of the console entirely — they would have no page from which to
+    /// reach the one project they can read.
+    #[tokio::test]
+    async fn a_collection_route_admits_someone_who_holds_the_permission_only_somewhere() {
+        let state = state();
+        settled_account(&state, "root@corp", "admin");
+        scoped_role(&state, "travel-only", crate::admin_permissions::PROJECTS_READ, &["travel"]);
+        let session = settled_account(&state, "scout@corp", "travel-only");
+
+        assert_eq!(call_role(state.clone(), &session, "/ragbits/api/overview").await, StatusCode::OK);
+        // And the scope still bites on the routes that do name a project.
+        assert_eq!(
+            call_role(state, &session, "/ragbits/api/agents/trip-concierge/logs").await,
+            StatusCode::FORBIDDEN
+        );
+    }
+
+    /// An unscoped deny beats a scoped allow: "not this permission, anywhere" is the broader
+    /// statement, and a revocation that a narrower grant could undo would not be one.
+    #[tokio::test]
+    async fn a_launcher_wide_deny_beats_a_project_scoped_allow() {
+        use crate::admin_roles::Effect;
+        let state = state();
+        settled_account(&state, "root@corp", "admin");
+        let session = settled_account(&state, "scout@corp", "viewer");
+        override_with(
+            &state,
+            "scout@corp",
+            vec![
+                entry(Effect::Allow, crate::admin_permissions::LOGS_READ, Some(&["travel"]), None),
+                entry(Effect::Deny, crate::admin_permissions::LOGS_READ, None, None),
+            ],
+        );
+        assert_eq!(
+            call_role(state, &session, "/ragbits/api/agents/travel/logs").await,
+            StatusCode::FORBIDDEN
+        );
+    }
+
+    /// An account pointing at a role this launcher no longer holds reaches nothing. The state
+    /// `delete_role` refuses to create, asserted here because it is the direction the gate must
+    /// fail in if it ever arises.
+    #[tokio::test]
+    async fn an_account_whose_role_is_gone_reaches_nothing() {
+        let state = state();
+        settled_account(&state, "root@corp", "admin");
+        let session = settled_account(&state, "ghost@corp", "viewer");
+        // Written straight past the API, which would refuse the role id — the point is what the
+        // gate does with a row in this shape, not how one could be created.
+        let mut account =
+            admin_accounts::get_account(&state.registry, "ghost@corp").unwrap().unwrap();
+        account.role = "retired".into();
+        let txn = state.registry.database().begin_write().unwrap();
+        {
+            let mut accounts = admin_accounts::open_accounts(&txn).unwrap();
+            accounts
+                .insert("ghost@corp", serde_json::to_string(&account).unwrap().as_str())
+                .unwrap();
+        }
+        txn.commit().unwrap();
+
+        assert_eq!(
+            call_role(state.clone(), &session, "/ragbits/api/overview").await,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            call_role(state, &session, "/ragbits/api/agents/travel/logs").await,
+            StatusCode::FORBIDDEN
+        );
     }
 
     /// ADR 0070: the credential is an ambient cookie on an origin agents share, so a
@@ -945,7 +1294,7 @@ mod gate {
     #[tokio::test]
     async fn a_cross_site_browser_write_is_refused_and_a_headerless_one_is_not() {
         let state = state();
-        let session = settled_account(&state, "ada@corp", Role::Admin);
+        let session = settled_account(&state, "ada@corp", "admin");
         let cookie = format!("{}={session}", admin_accounts::SESSION_COOKIE);
         let app = Router::new()
             .route("/ragbits/api/password", axum::routing::post(|| async { "ok" }))
@@ -1030,8 +1379,8 @@ mod gate {
     #[tokio::test]
     async fn two_session_cookies_are_refused_not_resolved() {
         let state = state();
-        let real = settled_account(&state, "ada@corp", Role::Admin);
-        let forced = settled_account(&state, "mallory@corp", Role::Viewer);
+        let real = settled_account(&state, "ada@corp", "admin");
+        let forced = settled_account(&state, "mallory@corp", "viewer");
         let cookie =
             format!("{name}={forced}; {name}={real}", name = admin_accounts::SESSION_COOKIE);
 
@@ -1049,7 +1398,7 @@ mod gate {
         let hash = admin_accounts::hash_password_blocking("a fine password").unwrap();
         admin_accounts::create_account(
             &state.registry,
-            &account("ada@corp", Role::Admin),
+            &account("ada@corp", "admin"),
             Some((&hash, true)), // must_change_password
         )
         .unwrap();
@@ -1072,7 +1421,7 @@ mod gate {
     #[tokio::test]
     async fn a_password_reset_ends_the_subjects_live_sessions() {
         let state = state();
-        let session = settled_account(&state, "ada@corp", Role::Admin);
+        let session = settled_account(&state, "ada@corp", "admin");
         let cookie = format!("{}={session}", admin_accounts::SESSION_COOKIE);
         assert_eq!(
             call(state.clone(), [127, 0, 0, 1], &[("cookie", &cookie)]).await,
@@ -1137,7 +1486,7 @@ mod gate {
     #[tokio::test]
     async fn revocation_is_the_only_route_a_bare_loopback_caller_reaches() {
         let state = state();
-        let session = settled_account(&state, "ada@corp", Role::Admin);
+        let session = settled_account(&state, "ada@corp", "admin");
         let cookie = format!("{}={session}", admin_accounts::SESSION_COOKIE);
 
         // Everything else refuses…

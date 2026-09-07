@@ -201,13 +201,17 @@ a connection is never a credential — and surviving only on the break-glass rev
 where the question is host access rather than identity. The string `local-admin` grants nothing.
 _Avoid_: `local-admin` (as a credential), localhost user, loopback bypass (it is gone)
 
-**Console account**:
-An administrator of the launcher — subject (an address, save for the seeded `admin`), display name, console role,
-optionally an argon2id credential — provisioned in the console, never self-registered, and
-signable-in by password or by any configured provider that verifies the address (ADR 0069). The
-same address may also exist inside projects; the *accounts* stay separate per plane, the sign-in
-methods link within each.
-_Avoid_: launcher user, admin user (ambiguous with an agent's admin role), account (bare)
+**Console user**:
+A person who can sign in to the launcher's console — subject (an address, save for the seeded
+`admin`), display name, one console role, any console overrides, optionally an argon2id
+credential — provisioned in the console, never self-registered, and signable-in by password or by
+any configured provider that verifies the address (ADR 0069). The same address may also exist
+inside projects; the *accounts* stay separate per plane, the sign-in methods link within each.
+The `Console` prefix is what keeps this apart from an agent's user: it is never bare. This names
+the *person*; the row they are stored as is an **Account** on the console plane, which is the
+word the storage records use.
+_Avoid_: administrator (that is the edge-asserted principal), launcher user, admin user
+(ambiguous with an agent's admin role), user (bare), account (bare)
 
 **Console sign-in provider**:
 An OIDC issuer the launcher itself signs an administrator in against — Cognito, Google, a
@@ -217,10 +221,30 @@ edge an `AdminAuthPlugin` believes.
 _Avoid_: IdP (that is the upstream service), admin auth plugin, OAuth provider (bare)
 
 **Console role**:
-What a console account may do to the launcher, a closed set compared exhaustively at the route
-gate: `viewer` reads, `manager` also operates, `admin` also governs. The one role ragbits itself
-compares; an agent's *role* stays agent vocabulary, and the two never cross.
-_Avoid_: role (bare, in launcher prose), permission, launcher role
+A named set of console permissions an operator builds in the console and assigns to console users
+— a row in `admin/roles`, not a fixed tier. `viewer`, `manager` and `admin` are seeded with the
+permissions the three retired tiers granted, and are ordinary rows afterwards. The one role ragbits
+itself compares; an agent's *role* stays agent vocabulary, and the two never cross.
+_Avoid_: role (bare, in launcher prose), permission (a role holds permissions, it is not one),
+tier, launcher role, access level
+
+**Console permission**:
+One thing a console user may do, named by a route gate: `logs.read`, `projects.operate`,
+`console.users.manage`. A closed set the binary declares — an operator builds roles out of them
+and cannot add to them, because a permission no route checks would read as access somebody has
+and grant nothing. Distinct from a *permission* on a share (`read` / `write`), which is agent
+vocabulary; the `console` qualifier is what tells them apart. A permission that names a project
+can be narrowed to projects; one that names the launcher cannot.
+_Avoid_: permission (bare, across the two planes), scope (that is a signed token's), capability,
+right, privilege
+
+**Console override**:
+One console permission granted to, or taken from, a single console user on top of their role,
+optionally narrowed to projects and optionally carrying an expiry. What answers "for this week
+only" without building a role for one person. Effective access is the role's permissions plus the
+allows minus the denies, expired entries ignored — a deny wins wherever it sits.
+_Avoid_: exception (the console's word for it on screen, not the code's), grant (that is a
+project's pending row, ADR 0048), temporary role, elevation
 
 **Subject**:
 The edge-asserted identity string of an administrator — the launcher's only key for a person,

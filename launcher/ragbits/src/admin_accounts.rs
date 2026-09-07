@@ -33,6 +33,7 @@ use argon2::Argon2;
 use base64::Engine;
 use redb::{ReadableTable, TableDefinition};
 
+use crate::admin_permissions;
 use crate::registry::Registry;
 
 /// Table names carry their module, as every ragbits redb table does (ADR 0014). Values are JSON.
@@ -97,27 +98,16 @@ pub const MAX_PASSWORD_LENGTH: usize = 1024;
 
 // --- roles -------------------------------------------------------------------------------------
 
-/// A console role: launcher-wide, closed set, compared exhaustively at the route gate
-/// (`crate::admin_auth`).
+/// The role every account is seeded with when the launcher creates the first one, and the id the
+/// bootstrap account holds.
 ///
-/// The first role ragbits itself compares. A *project* role stays agent vocabulary that nothing in
-/// ragbits compares (ADR 0024) — the two never cross: this one opens console routes, that one rides
-/// to the agent as `UserContext.groups`.
-///
-/// Declaration order is privilege order (`Viewer < Manager < Admin`), and the derived `Ord` is the
-/// gate's comparison.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
-)]
-#[serde(rename_all = "lowercase")]
-pub enum Role {
-    /// Read the console: overview, analytics, project users, logs.
-    Viewer,
-    /// Also operate: start/stop agents, manage project users, save layouts.
-    Manager,
-    /// Also govern: register/delete agents, manage console accounts.
-    Admin,
-}
+/// A console role is no longer an ordered enum this module owns: it is a row in `admin/roles`
+/// naming a set of permissions, built by an operator in the console (`crate::admin_roles`,
+/// ADR 0067). What survives here is the *string* — `Account.role` is a role id, and the three ids
+/// the launcher seeds (`viewer`, `manager`, `admin`) are exactly the lower-cased serialization the
+/// retired enum used, so every account row written before this change keeps working with no
+/// migration and no `SCHEMA_VERSION` bump.
+pub const BOOTSTRAP_ROLE: &str = "admin";
 
 // --- rows --------------------------------------------------------------------------------------
 
@@ -129,7 +119,18 @@ pub struct Account {
     /// address.
     pub subject: String,
     pub display_name: String,
-    pub role: Role,
+    /// A role id — the key of a row in `admin/roles`. A stored `"viewer"` / `"manager"` /
+    /// `"admin"` is the retired enum's serialization and resolves against the seeded role of that
+    /// id, which is what makes this change free of a migration.
+    pub role: String,
+    /// Permissions granted to, or taken from, this person on top of their role — each optionally
+    /// narrowed to projects and optionally expiring (`crate::admin_roles::Override`).
+    ///
+    /// On the row rather than in a table of their own: `resolve_cookie` already reads this row on
+    /// every request, so a second table would buy a second read on the hot path for a handful of
+    /// entries. `#[serde(default)]` is what keeps the field additive.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub overrides: Vec<crate::admin_roles::Override>,
     /// The redirect providers linked to this account so far (ADR 0069) — informational, for the
     /// console to display. The authoritative map is `admin/identities`; this list is refreshed
     /// beside it so a listing needs no join.
@@ -187,7 +188,7 @@ struct SessionRow {
     origin: SessionOrigin,
 }
 
-fn now_rfc3339() -> String {
+pub(crate) fn now_rfc3339() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
 }
 
@@ -507,8 +508,9 @@ pub fn seed_if_empty(registry: &Registry) -> Result<bool> {
             let account = Account {
                 subject: BOOTSTRAP_SUBJECT.into(),
                 display_name: "Administrator".into(),
-                role: Role::Admin,
+                role: BOOTSTRAP_ROLE.into(),
                 identities: Vec::new(),
+                overrides: Vec::new(),
                 disabled: false,
                 created_at: now.clone(),
                 updated_at: now.clone(),
@@ -575,27 +577,40 @@ pub fn create_account(
     Ok(created)
 }
 
-/// A guarded write's answer, so the API can map "no such account" to 404 and "that would remove
-/// the last enabled admin" to 409 without parsing an error message.
+/// A guarded write's answer, so the API can map "no such account" to 404 and "that would strand
+/// the launcher" to 409 without parsing an error message.
 #[derive(Debug)]
 pub enum WriteOutcome<T> {
     Missing,
-    /// Refused: the change would leave the launcher without one enabled admin.
+    /// Refused: the change would leave the launcher with nobody able to govern it. Named
+    /// `LastAdmin` still, because that is what it means to an operator — see
+    /// [`someone_can_still_govern`] for what the launcher actually asks.
     LastAdmin,
+    /// Refused: the account names a role this launcher does not hold.
+    NoSuchRole(String),
     Done(T),
 }
 
 /// What a PATCH may change. `None` means "leave it".
 #[derive(Debug, Default, serde::Deserialize)]
 pub struct AccountUpdate {
-    pub role: Option<Role>,
+    pub role: Option<String>,
     pub disabled: Option<bool>,
     pub display_name: Option<String>,
+    /// Replaced wholesale rather than patched entry by entry, so two operators editing one
+    /// person's overrides at once cannot interleave into a set neither of them chose.
+    pub overrides: Option<Vec<crate::admin_roles::Override>>,
 }
 
-/// Apply an update, refusing any change that would leave the launcher without one enabled admin —
-/// checked inside the write transaction, so two concurrent demotions cannot each see the other
-/// admin still standing.
+/// Apply an update, refusing any change that would leave the launcher with nobody able to govern
+/// it — checked inside the write transaction, so two concurrent demotions cannot each see the
+/// other administrator still standing.
+///
+/// The update is applied to the row first and the question asked afterwards, against the tables
+/// this transaction *would* commit. That is the only order that answers the real question: with
+/// roles configurable, whether a change strands the launcher depends on what the account's new
+/// role grants, and a check written before the write would be asking about the launcher as it is
+/// rather than as it would be.
 pub fn update_account(
     registry: &Registry,
     subject: &str,
@@ -604,6 +619,8 @@ pub fn update_account(
     let txn = registry.database().begin_write()?;
     let outcome = {
         let mut accounts = txn.open_table(ACCOUNTS)?;
+        let roles = crate::admin_roles::open_roles(&txn)?;
+        let governable_before = someone_can_still_govern(&accounts, &roles, None)?;
         let existing = {
             let guard = accounts.get(subject)?;
             guard.map(|json| serde_json::from_str::<Account>(json.value())).transpose()?
@@ -611,32 +628,53 @@ pub fn update_account(
         match existing {
             None => WriteOutcome::Missing,
             Some(mut account) => {
-                let was_enabled_admin = account.role == Role::Admin && !account.disabled;
+                let mut unknown_role = None;
                 if let Some(role) = update.role {
-                    account.role = role;
+                    // An account pointing at a role that does not exist grants nothing at all
+                    // (`admin_roles::resolve`), so this would silently lock the person out under
+                    // the appearance of having been given a role.
+                    if crate::admin_roles::role_from(&roles, &role)?.is_none() {
+                        unknown_role = Some(role);
+                    } else {
+                        account.role = role;
+                    }
                 }
-                if let Some(disabled) = update.disabled {
-                    account.disabled = disabled;
-                }
-                if let Some(display_name) = update.display_name {
-                    account.display_name = display_name;
-                }
-                let still_enabled_admin = account.role == Role::Admin && !account.disabled;
-                if was_enabled_admin
-                    && !still_enabled_admin
-                    && !another_enabled_admin(&accounts, subject)?
-                {
-                    WriteOutcome::LastAdmin
+                if let Some(role) = unknown_role {
+                    WriteOutcome::NoSuchRole(role)
                 } else {
+                    if let Some(disabled) = update.disabled {
+                        account.disabled = disabled;
+                    }
+                    if let Some(display_name) = update.display_name {
+                        account.display_name = display_name;
+                    }
+                    if let Some(overrides) = update.overrides {
+                        account.overrides = overrides;
+                    }
                     account.updated_at = now_rfc3339();
                     accounts.insert(subject, serde_json::to_string(&account)?.as_str())?;
-                    WriteOutcome::Done(account)
+                    if guarded(
+                        governable_before,
+                        someone_can_still_govern(&accounts, &roles, None)?,
+                    ) {
+                        WriteOutcome::Done(account)
+                    } else {
+                        WriteOutcome::LastAdmin
+                    }
                 }
             }
         }
     };
-    // Committed on every arm: the refused arms wrote nothing, and an abort has nothing to undo.
-    txn.commit()?;
+    // The refusals reached after the insert are undone by dropping the transaction; the ones
+    // reached before it wrote nothing, and an abort has nothing to undo either way.
+    match outcome {
+        WriteOutcome::Done(_) | WriteOutcome::Missing | WriteOutcome::NoSuchRole(_) => {
+            // `Missing` and `NoSuchRole` wrote nothing, so committing is a no-op that keeps the
+            // happy path a single exit.
+            txn.commit()?;
+        }
+        WriteOutcome::LastAdmin => drop(txn),
+    }
     Ok(outcome)
 }
 
@@ -646,17 +684,21 @@ pub fn delete_account(registry: &Registry, subject: &str) -> Result<WriteOutcome
     let txn = registry.database().begin_write()?;
     let outcome = {
         let mut accounts = txn.open_table(ACCOUNTS)?;
+        let roles = crate::admin_roles::open_roles(&txn)?;
+        let governable_before = someone_can_still_govern(&accounts, &roles, None)?;
         let existing = {
             let guard = accounts.get(subject)?;
             guard.map(|json| serde_json::from_str::<Account>(json.value())).transpose()?
         };
         match existing {
             None => WriteOutcome::Missing,
-            Some(account) => {
-                if account.role == Role::Admin
-                    && !account.disabled
-                    && !another_enabled_admin(&accounts, subject)?
-                {
+            Some(_) => {
+                // Asked against the accounts as this delete would leave them — `besides` standing
+                // in for the row, still present here, that the commit would not carry.
+                if !guarded(
+                    governable_before,
+                    someone_can_still_govern(&accounts, &roles, Some(subject))?,
+                ) {
                     WriteOutcome::LastAdmin
                 } else {
                     accounts.remove(subject)?;
@@ -731,21 +773,115 @@ fn delete_sessions_for_in(txn: &redb::WriteTransaction, subject: &str) -> Result
     Ok(())
 }
 
-fn another_enabled_admin(
+/// Whether some enabled console user can govern this launcher — hold, launcher-wide, every
+/// permission in `admin_permissions::GOVERNING`.
+///
+/// The successor to "at least one enabled account holds `Role::Admin`", and the reason it had to
+/// change: with roles configurable, governance is not a property of the account row any more. It
+/// is a property of the account *and* the role it points at *and* the overrides on it, so the
+/// question can only be answered by resolving all three — which is exactly what makes it
+/// answerable about an edit to a **role**, the new way to lock every operator out at once.
+///
+/// **Guarded writes compare this before and after**, refusing only a change that takes governance
+/// away (see [`guarded`]). Asking only about the "after" would wedge two legitimate launchers that
+/// never had it: a fresh registry with no console users, and an edge-authenticated deployment
+/// (ADR 0024) where the operators sign in through the edge and any console users are extras. Both
+/// would find every role edit refused for protecting an entrance they do not use.
+///
+/// Takes both tables rather than a transaction because each caller already holds one of them open
+/// and redb will not open the same table twice: an account write opens `admin/accounts` mutably
+/// and reads `admin/roles`, a role write does the reverse.
+///
+/// `besides` excludes a subject about to be deleted — a row still present in the table this
+/// transaction is examining, but not in the one it would commit.
+pub fn someone_can_still_govern(
     accounts: &impl ReadableTable<&'static str, &'static str>,
-    besides: &str,
+    roles: &impl ReadableTable<&'static str, &'static str>,
+    besides: Option<&str>,
 ) -> Result<bool> {
+    let now = chrono::Utc::now();
+    // One role is held by many accounts; resolving it once per account would re-read and re-parse
+    // the same row for every operator on a launcher with a hundred of them.
+    let mut resolved: HashMap<String, bool> = HashMap::new();
     for row in accounts.iter()? {
         let (subject, json) = row?;
-        if subject.value() == besides {
+        if besides == Some(subject.value()) {
             continue;
         }
         let account: Account = serde_json::from_str(json.value())?;
-        if account.role == Role::Admin && !account.disabled {
+        if account.disabled {
+            continue;
+        }
+        // An override can carry governance on its own, and can take it away — so an account with
+        // any override is resolved in full rather than answered from the per-role cache.
+        if account.overrides.is_empty() {
+            if let Some(governs) = resolved.get(&account.role) {
+                if *governs {
+                    return Ok(true);
+                }
+                continue;
+            }
+        }
+        let role = crate::admin_roles::role_from(roles, &account.role)?;
+        // Temporary allows cannot be the last recovery path: they can expire without a write.
+        // Keep denies in the calculation, including temporary ones, so we require authority now
+        // as well as after all temporary grants have lapsed.
+        let durable: Vec<_> = account
+            .overrides
+            .iter()
+            .filter(|entry| {
+                entry.effect == crate::admin_roles::Effect::Deny || entry.expires_at.is_none()
+            })
+            .cloned()
+            .collect();
+        let permissions = crate::admin_roles::resolve(role.as_ref(), &durable, now);
+        let governs = admin_permissions::GOVERNING
+            .iter()
+            .all(|permission| permissions.allows(permission, None));
+        if account.overrides.is_empty() {
+            resolved.insert(account.role.clone(), governs);
+        }
+        if governs {
             return Ok(true);
         }
     }
     Ok(false)
+}
+
+/// Whether a guarded write may stand: refuse it only when it *takes away* the launcher's ability
+/// to govern itself.
+///
+/// `before` is [`someone_can_still_govern`] read before the write was applied, `after` the same
+/// question against the tables the transaction would commit. A launcher that could not govern
+/// itself beforehand is not made worse by this write, and refusing there is how an edge-only
+/// deployment ends up unable to edit a role it is perfectly entitled to edit.
+pub fn guarded(before: bool, after: bool) -> bool {
+    after || !before
+}
+
+/// The subjects of every console user holding `role`, in table order — what a role delete is
+/// refused with, so the console can name who to move first.
+pub fn subjects_holding(
+    accounts: &impl ReadableTable<&'static str, &'static str>,
+    role: &str,
+) -> Result<Vec<String>> {
+    let mut holders = Vec::new();
+    for row in accounts.iter()? {
+        let (subject, json) = row?;
+        let account: Account = serde_json::from_str(json.value())?;
+        if account.role == role {
+            holders.push(subject.value().to_owned());
+        }
+    }
+    Ok(holders)
+}
+
+/// Open the accounts table inside a write transaction, for a sibling module whose write has to ask
+/// a question about the accounts (`crate::admin_roles`).
+pub(crate) fn open_accounts(
+    txn: &redb::WriteTransaction,
+) -> Result<redb::Table<'_, &'static str, &'static str>> {
+    Ok(txn.open_table(ACCOUNTS)?)
 }
 
 /// Set (or first set) a password for an existing account. Clears `seeded` always — any
@@ -1130,15 +1266,25 @@ pub enum SessionOutcome {
     /// A live session for a disabled account: refused, not ignored — falling through to another
     /// way in would let a switch-off be out-waited.
     Disabled,
-    Resolved {
-        account: Account,
-        must_change_password: bool,
-    },
+    /// Boxed: the other three variants carry nothing, and this one grew an account row, a
+    /// credential flag and a resolved permission set — an enum that size is moved on every
+    /// request the gate sees, authenticated or not.
+    Resolved(Box<ResolvedSession>),
 }
 
-/// Resolve the session cookie in `headers`, reading the account row *fresh* — a role change or a
-/// disable lands on the holder's next request, not at their cookie's expiry (the same shape as
-/// `rb2-auth`'s per-request access read).
+/// Everything one live session resolves to, off a single snapshot.
+#[derive(Debug)]
+pub struct ResolvedSession {
+    pub account: Account,
+    pub must_change_password: bool,
+    /// Resolved from the same snapshot as the account row, so a request is never judged against
+    /// an account read at one instant and a role read at another.
+    pub permissions: crate::admin_roles::Permissions,
+}
+
+/// Resolve the session cookie in `headers`, reading the account row *fresh* — a role change, an
+/// edit to that role, an expired override or a disable lands on the holder's next request, not at
+/// their cookie's expiry (the same shape as `rb2-auth`'s per-request access read).
 pub fn resolve_cookie(
     registry: &Registry,
     headers: &axum::http::HeaderMap,
@@ -1179,7 +1325,17 @@ pub fn resolve_cookie(
     let must_change_password = row.origin == SessionOrigin::Password
         && credential_in(&txn, &row.subject)?
             .is_some_and(|credential| credential.must_change_password);
-    Ok(SessionOutcome::Resolved { account, must_change_password })
+    // The fourth row off the same snapshot. A role the launcher no longer holds resolves to
+    // nothing rather than erroring: the gate then refuses every route, which is the direction to
+    // fail in, and the console shows the account as holding a role that is gone.
+    let role = crate::admin_roles::role_in(&txn, &account.role)?;
+    let permissions =
+        crate::admin_roles::resolve(role.as_ref(), &account.overrides, chrono::Utc::now());
+    Ok(SessionOutcome::Resolved(Box::new(ResolvedSession {
+        account,
+        must_change_password,
+        permissions,
+    })))
 }
 
 /// Delete every expired session. Driven hourly from `crate::server`, first pass at boot — the
@@ -1261,18 +1417,23 @@ pub fn cookie_value(headers: &axum::http::HeaderMap, name: &str) -> CookieLookup
 mod tests {
     use super::*;
 
+    /// Seeded with the three built-in roles, as `crate::server` seeds a real one at boot: every
+    /// guarded write here resolves an account's role to answer whether anyone can still govern,
+    /// and against an empty roles table the honest answer is nobody.
     fn registry() -> (tempfile::TempDir, Registry) {
         let dir = tempfile::tempdir().unwrap();
         let registry = Registry::open_at(dir.path().join("registry.redb")).unwrap();
+        crate::admin_roles::seed_roles_if_empty(&registry).unwrap();
         (dir, registry)
     }
 
-    fn account(subject: &str, role: Role) -> Account {
+    fn account(subject: &str, role: &str) -> Account {
         Account {
             subject: subject.into(),
             display_name: subject.into(),
-            role,
+            role: role.into(),
             identities: Vec::new(),
+            overrides: Vec::new(),
             disabled: false,
             created_at: now_rfc3339(),
             updated_at: now_rfc3339(),
@@ -1299,7 +1460,7 @@ mod tests {
         let accounts = list_accounts(&registry).unwrap();
         assert_eq!(accounts.len(), 1);
         assert_eq!(accounts[0].subject, BOOTSTRAP_SUBJECT);
-        assert_eq!(accounts[0].role, Role::Admin);
+        assert_eq!(accounts[0].role, "admin");
         // Seeded means bounded: the flag the boot guard reads, and the forced change.
         assert!(seeded_default_stands(&registry).unwrap());
         let (_, must_change) = credential_for_login(&registry, BOOTSTRAP_SUBJECT).unwrap().unwrap();
@@ -1330,13 +1491,44 @@ mod tests {
     fn creating_an_existing_subject_is_refused_rather_than_reset() {
         let (_dir, registry) = registry();
         let hash = hash_password_blocking("a fine password").unwrap();
-        assert!(create_account(&registry, &account("ada@corp", Role::Admin), Some((&hash, false)))
-            .unwrap());
-        assert!(!create_account(&registry, &account("ada@corp", Role::Viewer), None).unwrap());
+        assert!(
+            create_account(&registry, &account("ada@corp", "admin"), Some((&hash, false))).unwrap()
+        );
+        assert!(!create_account(&registry, &account("ada@corp", "viewer"), None).unwrap());
 
         // The refusal left the original untouched.
         let stored = get_account(&registry, "ada@corp").unwrap().unwrap();
-        assert_eq!(stored.role, Role::Admin);
+        assert_eq!(stored.role, "admin");
+    }
+
+    /// **The no-migration property.** Account rows written before configurable roles existed carry
+    /// `"role":"manager"` — the retired enum's lower-cased serialization — and no `overrides` key
+    /// at all. They have to keep loading, and keep resolving to exactly the tier they named, or
+    /// this change would silently re-permission every existing operator on the upgrade that
+    /// introduced it. This is why `SCHEMA_VERSION` does not move.
+    #[test]
+    fn an_account_row_written_before_configurable_roles_still_loads_and_resolves() {
+        let (_dir, registry) = registry();
+        // Written as the old binary wrote it: the exact JSON, straight into the table.
+        let legacy = r#"{"subject":"val@corp","display_name":"Val","role":"manager",
+                         "created_at":"2026-09-01T10:00:00Z","updated_at":"2026-09-01T10:00:00Z"}"#;
+        let txn = registry.database().begin_write().unwrap();
+        txn.open_table(ACCOUNTS).unwrap().insert("val@corp", legacy).unwrap();
+        txn.commit().unwrap();
+
+        let account = get_account(&registry, "val@corp").unwrap().unwrap();
+        assert_eq!(account.role, "manager");
+        assert!(account.overrides.is_empty());
+        assert!(!account.disabled);
+
+        let role = crate::admin_roles::get_role(&registry, &account.role).unwrap();
+        let permissions =
+            crate::admin_roles::resolve(role.as_ref(), &account.overrides, chrono::Utc::now());
+        // The manager tier, exactly as it was: operates, does not govern.
+        assert!(permissions.allows(crate::admin_permissions::PROJECTS_OPERATE, None));
+        assert!(permissions.allows(crate::admin_permissions::PROJECT_USERS_MANAGE, None));
+        assert!(!permissions.allows(crate::admin_permissions::CONSOLE_USERS_MANAGE, None));
+        assert!(!permissions.allows(crate::admin_permissions::PROJECTS_REGISTER, None));
     }
 
     /// The property the whole role model hangs off: the launcher can never be left with nobody
@@ -1344,10 +1536,10 @@ mod tests {
     #[test]
     fn the_last_enabled_admin_can_be_neither_demoted_disabled_nor_deleted() {
         let (_dir, registry) = registry();
-        create_account(&registry, &account("ada@corp", Role::Admin), None).unwrap();
-        create_account(&registry, &account("val@corp", Role::Manager), None).unwrap();
+        create_account(&registry, &account("ada@corp", "admin"), None).unwrap();
+        create_account(&registry, &account("val@corp", "manager"), None).unwrap();
 
-        let demote = AccountUpdate { role: Some(Role::Manager), ..Default::default() };
+        let demote = AccountUpdate { role: Some("manager".into()), ..Default::default() };
         assert!(matches!(
             update_account(&registry, "ada@corp", demote).unwrap(),
             WriteOutcome::LastAdmin
@@ -1361,8 +1553,8 @@ mod tests {
 
         // With a second enabled admin standing, the same change goes through — and then that
         // second admin is the last one, refused in turn.
-        create_account(&registry, &account("bo@corp", Role::Admin), None).unwrap();
-        let demote = AccountUpdate { role: Some(Role::Manager), ..Default::default() };
+        create_account(&registry, &account("bo@corp", "admin"), None).unwrap();
+        let demote = AccountUpdate { role: Some("manager".into()), ..Default::default() };
         assert!(matches!(
             update_account(&registry, "ada@corp", demote).unwrap(),
             WriteOutcome::Done(_)
@@ -1375,8 +1567,8 @@ mod tests {
     #[test]
     fn deleting_an_account_deletes_its_sessions_with_it() {
         let (_dir, registry) = registry();
-        create_account(&registry, &account("ada@corp", Role::Admin), None).unwrap();
-        create_account(&registry, &account("val@corp", Role::Viewer), None).unwrap();
+        create_account(&registry, &account("ada@corp", "admin"), None).unwrap();
+        create_account(&registry, &account("val@corp", "viewer"), None).unwrap();
         let session = new_session(&registry, "val@corp", SessionOrigin::Password).unwrap();
 
         assert!(matches!(delete_account(&registry, "val@corp").unwrap(), WriteOutcome::Done(())));
@@ -1390,8 +1582,8 @@ mod tests {
     #[test]
     fn a_disabled_account_is_refused_on_a_session_that_was_valid() {
         let (_dir, registry) = registry();
-        create_account(&registry, &account("ada@corp", Role::Admin), None).unwrap();
-        create_account(&registry, &account("val@corp", Role::Viewer), None).unwrap();
+        create_account(&registry, &account("ada@corp", "admin"), None).unwrap();
+        create_account(&registry, &account("val@corp", "viewer"), None).unwrap();
         let session = new_session(&registry, "val@corp", SessionOrigin::Password).unwrap();
         let headers = cookie_headers(&session);
         assert!(matches!(
@@ -1408,7 +1600,7 @@ mod tests {
     #[test]
     fn the_sweeper_removes_only_expired_sessions() {
         let (_dir, registry) = registry();
-        create_account(&registry, &account("ada@corp", Role::Admin), None).unwrap();
+        create_account(&registry, &account("ada@corp", "admin"), None).unwrap();
         let live = new_session(&registry, "ada@corp", SessionOrigin::Password).unwrap();
         // An already-expired row, written directly: `new_session` never mints one.
         let expired_row = SessionRow {
@@ -1442,7 +1634,7 @@ mod tests {
     #[test]
     fn a_redirect_sign_in_with_no_console_account_is_refused() {
         let (_dir, registry) = registry();
-        create_account(&registry, &account("ada@corp", Role::Admin), None).unwrap();
+        create_account(&registry, &account("ada@corp", "admin"), None).unwrap();
 
         assert_eq!(
             account_for_claim(&registry, "google", "sub-x", "stranger@corp", true)
@@ -1458,7 +1650,7 @@ mod tests {
     #[test]
     fn any_provider_that_verifies_the_address_links_to_the_one_account() {
         let (_dir, registry) = registry();
-        create_account(&registry, &account("val@corp", Role::Manager), None).unwrap();
+        create_account(&registry, &account("val@corp", "manager"), None).unwrap();
 
         let via_cognito =
             account_for_claim(&registry, "cognito", "c-1", "val@corp", true).unwrap().unwrap();
@@ -1477,7 +1669,7 @@ mod tests {
     #[test]
     fn an_unverified_address_claims_nothing() {
         let (_dir, registry) = registry();
-        create_account(&registry, &account("val@corp", Role::Manager), None).unwrap();
+        create_account(&registry, &account("val@corp", "manager"), None).unwrap();
 
         assert_eq!(
             account_for_claim(&registry, "cognito", "c-1", "val@corp", false).unwrap().unwrap_err(),
@@ -1541,7 +1733,7 @@ mod tests {
     #[test]
     fn a_linked_identity_survives_the_address_changing_and_verification_lapsing() {
         let (_dir, registry) = registry();
-        create_account(&registry, &account("val@corp", Role::Manager), None).unwrap();
+        create_account(&registry, &account("val@corp", "manager"), None).unwrap();
         account_for_claim(&registry, "cognito", "c-1", "val@corp", true).unwrap().unwrap();
 
         // Same subject, new address, no verification — still the same account.
@@ -1557,13 +1749,13 @@ mod tests {
     #[test]
     fn deleting_an_account_unlinks_its_identities() {
         let (_dir, registry) = registry();
-        create_account(&registry, &account("root@corp", Role::Admin), None).unwrap();
-        create_account(&registry, &account("val@corp", Role::Viewer), None).unwrap();
+        create_account(&registry, &account("root@corp", "admin"), None).unwrap();
+        create_account(&registry, &account("val@corp", "viewer"), None).unwrap();
         account_for_claim(&registry, "google", "val-sub", "val@corp", true).unwrap().unwrap();
 
         assert!(matches!(delete_account(&registry, "val@corp").unwrap(), WriteOutcome::Done(())));
         // The address is re-created for a NEW person, with a higher role.
-        create_account(&registry, &account("val@corp", Role::Admin), None).unwrap();
+        create_account(&registry, &account("val@corp", "admin"), None).unwrap();
 
         // The old holder's identity, unverified: refused — the dangling link is gone.
         assert_eq!(
@@ -1576,7 +1768,7 @@ mod tests {
         // the same bar as any stranger, never a leftover link.
         let relinked =
             account_for_claim(&registry, "google", "val-sub", "val@corp", true).unwrap().unwrap();
-        assert_eq!(relinked.role, Role::Admin);
+        assert_eq!(relinked.role, "admin");
         assert_eq!(relinked.identities, vec!["google".to_string()]);
     }
 
@@ -1585,7 +1777,7 @@ mod tests {
     #[test]
     fn a_subject_with_control_characters_is_refused() {
         let (_dir, registry) = registry();
-        create_account(&registry, &account("val@corp", Role::Admin), None).unwrap();
+        create_account(&registry, &account("val@corp", "admin"), None).unwrap();
 
         assert_eq!(
             account_for_claim(&registry, "google", "x\0y", "val@corp", true).unwrap().unwrap_err(),
@@ -1606,7 +1798,7 @@ mod tests {
     #[test]
     fn a_renamed_administrator_can_still_link_a_second_provider() {
         let (_dir, registry) = registry();
-        create_account(&registry, &account("ada@corp", Role::Admin), None).unwrap();
+        create_account(&registry, &account("ada@corp", "admin"), None).unwrap();
         account_for_claim(&registry, "google", "ada-1", "ada@corp", true).unwrap().unwrap();
 
         // The issuer renames her; the linked identity keeps her account.
@@ -1624,7 +1816,7 @@ mod tests {
     #[test]
     fn an_abandoned_address_reaches_nobody() {
         let (_dir, registry) = registry();
-        create_account(&registry, &account("ada@corp", Role::Admin), None).unwrap();
+        create_account(&registry, &account("ada@corp", "admin"), None).unwrap();
         account_for_claim(&registry, "google", "ada-1", "ada@corp", true).unwrap().unwrap();
         account_for_claim(&registry, "google", "ada-1", "ada@new", true).unwrap().unwrap();
 
@@ -1639,8 +1831,8 @@ mod tests {
     #[test]
     fn an_identity_and_an_address_naming_two_accounts_is_refused() {
         let (_dir, registry) = registry();
-        create_account(&registry, &account("ada@corp", Role::Admin), None).unwrap();
-        create_account(&registry, &account("bo@corp", Role::Viewer), None).unwrap();
+        create_account(&registry, &account("ada@corp", "admin"), None).unwrap();
+        create_account(&registry, &account("bo@corp", "viewer"), None).unwrap();
         account_for_claim(&registry, "google", "ada-1", "ada@corp", true).unwrap().unwrap();
 
         assert_eq!(
@@ -1650,15 +1842,15 @@ mod tests {
         // Neither account moved.
         let bo = account_for_claim(&registry, "okta", "bo-1", "bo@corp", true).unwrap().unwrap();
         assert_eq!(bo.subject, "bo@corp");
-        assert_eq!(bo.role, Role::Viewer);
+        assert_eq!(bo.role, "viewer");
     }
 
     /// A disabled account is refused on this path too — the switch-off reaches every way in.
     #[test]
     fn a_disabled_account_cannot_be_claimed() {
         let (_dir, registry) = registry();
-        create_account(&registry, &account("root@corp", Role::Admin), None).unwrap();
-        create_account(&registry, &account("val@corp", Role::Manager), None).unwrap();
+        create_account(&registry, &account("root@corp", "admin"), None).unwrap();
+        create_account(&registry, &account("val@corp", "manager"), None).unwrap();
         account_for_claim(&registry, "cognito", "c-1", "val@corp", true).unwrap().unwrap();
         update_account(
             &registry,

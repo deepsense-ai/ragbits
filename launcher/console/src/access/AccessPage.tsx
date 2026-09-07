@@ -301,8 +301,13 @@ export function AccessPanel({ project, compact = false }: { project: string; com
 
     const usage = listing?.usage
     const availability: UsageAvailability = listing ? usageAvailability(listing) : 'none'
+    // Every provider bar the local one — the issuers a person could arrive through instead.
+    const otherProviders = (listing?.directory.providers ?? []).filter((name) => !isLocalProvider(name))
+    // `accessScreen` on the panel itself, not on the page shell: this panel is rendered in two
+    // places — the linkable page and the project list's drawer — and the one control scale has to
+    // reach both. Hanging it off the page would leave every control in the drawer off-scale.
     return (
-        <div className={compact ? 'accessPanel compact' : 'accessPanel'}>
+        <div className={compact ? 'accessScreen accessPanel compact' : 'accessScreen accessPanel'}>
             {error && (
                 <p className="error accessNotice" role="alert">
                     {error}
@@ -385,34 +390,34 @@ export function AccessPanel({ project, compact = false }: { project: string; com
                             void create()
                         }}
                     >
-                        <p className="accessCreateNote">
-                            {isLocalProvider(draft.provider)
-                                ? 'This creates an account that can sign in straight away, with the roles set below.'
-                                : 'Access granted here applies the first time this address signs in — the roles are held for them until then.'}{' '}
-                            It is written to <b>{listing.directory.instance ?? 'the instance that answered'}</b>{' '}
-                            only; a project running several instances keeps a separate directory per instance.
-                        </p>
+                        <div className="formStep"><span className="formStepNo">1</span><div>
+                            <h4>Who they are</h4>
+                            {/* No provider question. One address is one account whichever way its
+                                owner arrives (ADR 0069), so asking would offer a choice that
+                                changes nothing — see `providerFor`. */}
+                            <p>
+                                The address is the account.{' '}
+                                {isLocalProvider(draft.provider)
+                                    ? `You set a starting password here, so they can sign in straight away${
+                                          otherProviders.length
+                                              ? ` — and if they later sign in with ${otherProviders.join(' or ')} at this same address, it resolves to this same account.`
+                                              : '.'
+                                      }`
+                                    : `Access is held against this address and claimed the first time they sign in — through ${
+                                          otherProviders.length > 1
+                                              ? `any of ${otherProviders.join(', ')}`
+                                              : otherProviders[0] ?? 'the project’s provider'
+                                      }, whichever they use.`}{' '}
+                                It is written to <b>{listing.directory.instance ?? 'the instance that answered'}</b>{' '}
+                                only — a project running several instances keeps a separate directory per instance.
+                            </p>
+                        </div></div>
+                        {draftErrors.provider && <em className="accessFieldError">{draftErrors.provider}</em>}
+                        {/* The hint and the error sit OUTSIDE the <label>, deliberately: nested
+                            they become part of the field's accessible name, so a field would
+                            stop being addressable by its own label the moment it went invalid —
+                            for a screen reader and for a test alike. */}
                         <div className="accessCreateFields">
-                            {/* The hint and the error sit OUTSIDE the <label>, deliberately: nested
-                                they become part of the field's accessible name, so a field would
-                                stop being addressable by its own label the moment it went invalid —
-                                for a screen reader and for a test alike. */}
-                            <div className="accessField">
-                                <label>
-                                    <span>Signs in with</span>
-                                    <select
-                                        value={draft.provider}
-                                        onChange={(event) => setDraft({ ...draft, provider: event.target.value })}
-                                    >
-                                        {(listing.directory.providers ?? []).map((provider) => (
-                                            <option key={provider} value={provider}>
-                                                {provider}
-                                            </option>
-                                        ))}
-                                    </select>
-                                </label>
-                                {draftErrors.provider && <em className="accessFieldError">{draftErrors.provider}</em>}
-                            </div>
                             {isLocalProvider(draft.provider) ? (
                                 <>
                                     <div className="accessField">
@@ -423,14 +428,17 @@ export function AccessPanel({ project, compact = false }: { project: string; com
                                                 value={draft.username}
                                                 autoFocus
                                                 autoComplete="off"
+                                                placeholder="ada@example.com"
                                                 aria-invalid={Boolean(draftErrors.username)}
                                                 onChange={(event) =>
                                                     setDraft({ ...draft, username: event.target.value })
                                                 }
                                             />
                                         </label>
-                                        {draftErrors.username && (
+                                        {draftErrors.username ? (
                                             <em className="accessFieldError">{draftErrors.username}</em>
+                                        ) : (
+                                            <em className="accessFieldHint">Their login, and the name shown on every row.</em>
                                         )}
                                     </div>
                                     <div className="accessField">
@@ -444,6 +452,7 @@ export function AccessPanel({ project, compact = false }: { project: string; com
                                                 // and saving it would attach another person's credential
                                                 // to this login.
                                                 autoComplete="new-password"
+                                                placeholder={`min ${MIN_PASSWORD_LENGTH} characters`}
                                                 aria-invalid={Boolean(draftErrors.password)}
                                                 onChange={(event) =>
                                                     setDraft({ ...draft, password: event.target.value })
@@ -453,8 +462,11 @@ export function AccessPanel({ project, compact = false }: { project: string; com
                                         {draftErrors.password ? (
                                             <em className="accessFieldError">{draftErrors.password}</em>
                                         ) : (
+                                            // Not the length — the placeholder and the refusal both
+                                            // say that already. What the field cannot show is that
+                                            // this is a secret the operator has to hand over.
                                             <em className="accessFieldHint">
-                                                At least {MIN_PASSWORD_LENGTH} characters.
+                                                You choose it, so you will have to tell them what it is.
                                             </em>
                                         )}
                                     </div>
@@ -468,11 +480,18 @@ export function AccessPanel({ project, compact = false }: { project: string; com
                                                 type="email"
                                                 value={draft.email}
                                                 autoFocus
+                                                placeholder="ada@example.com"
                                                 aria-invalid={Boolean(draftErrors.email)}
                                                 onChange={(event) => setDraft({ ...draft, email: event.target.value })}
                                             />
                                         </label>
-                                        {draftErrors.email && <em className="accessFieldError">{draftErrors.email}</em>}
+                                        {draftErrors.email ? (
+                                            <em className="accessFieldError">{draftErrors.email}</em>
+                                        ) : (
+                                            <em className="accessFieldHint">
+                                                The address {draft.provider} will assert for them.
+                                            </em>
+                                        )}
                                     </div>
                                     <div className="accessField">
                                         <label>
@@ -480,36 +499,20 @@ export function AccessPanel({ project, compact = false }: { project: string; com
                                             <input
                                                 type="text"
                                                 value={draft.name}
+                                                placeholder="Ada Lovelace"
                                                 aria-invalid={Boolean(draftErrors.name)}
                                                 onChange={(event) => setDraft({ ...draft, name: event.target.value })}
                                             />
                                         </label>
-                                        {draftErrors.name && <em className="accessFieldError">{draftErrors.name}</em>}
+                                        {draftErrors.name ? (
+                                            <em className="accessFieldError">{draftErrors.name}</em>
+                                        ) : (
+                                            <em className="accessFieldHint">Shown until the provider sends their own.</em>
+                                        )}
                                     </div>
                                 </>
                             )}
                         </div>
-                        <fieldset className="accessCreateRoles">
-                            <legend>Roles</legend>
-                            {roleChoices.map((role) => (
-                                <label key={role}>
-                                    <input
-                                        type="checkbox"
-                                        checked={draft.roles.includes(role)}
-                                        onChange={() =>
-                                            setDraft({
-                                                ...draft,
-                                                roles: draft.roles.includes(role)
-                                                    ? draft.roles.filter((held) => held !== role)
-                                                    : [...draft.roles, role],
-                                            })
-                                        }
-                                    />
-                                    {role}
-                                </label>
-                            ))}
-                            {draftErrors.roles && <em className="accessFieldError">{draftErrors.roles}</em>}
-                        </fieldset>
                         {isLocalProvider(draft.provider) && (
                             <label className="accessCreateToggle">
                                 <input
@@ -522,8 +525,50 @@ export function AccessPanel({ project, compact = false }: { project: string; com
                                 Make them choose a new password at first sign-in
                             </label>
                         )}
+
+                        <div className="formStep"><span className="formStepNo">2</span><div>
+                            <h4>What they may do in {project}</h4>
+                            <p>
+                                Roles as this project declares them. They govern this project only — a role here is
+                                nothing to do with the console roles that decide who may open this page.
+                            </p>
+                        </div></div>
+                        {/* The legend is the group's accessible name and stays exactly "Roles";
+                            anything else to say goes beside the fieldset, not inside its legend. */}
+                        <fieldset className="accessCreateRoles">
+                            <legend>Roles</legend>
+                            <div className="chips">
+                                {roleChoices.map((role) => (
+                                    <label key={role} className="checkChip">
+                                        <input
+                                            type="checkbox"
+                                            checked={draft.roles.includes(role)}
+                                            onChange={() =>
+                                                setDraft({
+                                                    ...draft,
+                                                    roles: draft.roles.includes(role)
+                                                        ? draft.roles.filter((held) => held !== role)
+                                                        : [...draft.roles, role],
+                                                })
+                                            }
+                                        />
+                                        {role}
+                                    </label>
+                                ))}
+                            </div>
+                        </fieldset>
+                        {draftErrors.roles ? (
+                            <em className="accessFieldError">{draftErrors.roles}</em>
+                        ) : (
+                            <em className="accessFieldHint">
+                                {draft.roles.length === 0
+                                    ? 'None ticked — they will be known to the project with no role yet.'
+                                    : `Ticked: ${draft.roles.join(', ')}.`}
+                            </em>
+                        )}
+
                         <div className="accessCreateActions">
-                            <button type="submit" disabled={creating}>
+                            <button type="submit" className="is-primary" disabled={creating}>
                                 {creating ? 'Adding…' : 'Add user'}
                             </button>
                         </div>

@@ -495,9 +495,7 @@ describe('adding a local password account', () => {
         vi.stubGlobal('fetch', serve({ list: () => ok(bothProviders()), post }))
         render(<AccessPage project="classify" onBack={() => {}} />)
         fireEvent.click(await screen.findByRole('button', { name: 'Add user' }))
-        const form = screen.getByRole('form', { name: 'Add a user' })
-        fireEvent.change(within(form).getByLabelText('Signs in with'), { target: { value: 'password' } })
-        return form
+        return screen.getByRole('form', { name: 'Add a user' })
     }
 
     it('swaps the address fields for a username and a secret', async () => {
@@ -576,14 +574,26 @@ describe('adding a local password account', () => {
         expect(chip(row.closest('tr') as HTMLElement, 'active')).toBeInTheDocument()
     })
 
-    it('keeps what was typed when the provider is switched back', async () => {
-        // Switching is how an operator discovers which half they wanted; discarding their input
-        // would punish them for looking.
+    it('never asks which provider — the project decides, and the answer is the same account', async () => {
+        // The picker was a false choice: a pending grant records no provider and is claimed by the
+        // first sign-in that verifies the address, and a local account is resolved onto by a later
+        // issuer asserting that same address (ADR 0069). Serving `password` means the local half,
+        // and nothing else in the form is a question about it.
         const form = await openWith()
-        fireEvent.change(within(form).getByLabelText('Email address'), { target: { value: 'ada.lovelace@example.com' } })
-        fireEvent.change(within(form).getByLabelText('Signs in with'), { target: { value: 'google' } })
-        expect(within(form).getByLabelText('Email')).toHaveValue('')
-        fireEvent.change(within(form).getByLabelText('Signs in with'), { target: { value: 'password' } })
-        expect(within(form).getByLabelText('Email address')).toHaveValue('ada.lovelace@example.com')
+        expect(within(form).queryByLabelText('Signs in with')).not.toBeInTheDocument()
+        expect(within(form).queryByRole('combobox')).not.toBeInTheDocument()
+        expect(within(form).getByLabelText('Email address')).toBeInTheDocument()
+        // And the form says so, rather than leaving the operator to know it.
+        expect(within(form).getByText(/resolves to this same account/i)).toBeInTheDocument()
+    })
+
+    it('falls back to the held-until-first-sign-in half when the project stores no passwords', async () => {
+        vi.stubGlobal('fetch', serve({ list: () => ok(listing()) }))
+        render(<AccessPage project="classify" onBack={() => {}} />)
+        fireEvent.click(await screen.findByRole('button', { name: 'Add user' }))
+        const form = screen.getByRole('form', { name: 'Add a user' })
+        expect(within(form).queryByLabelText('Signs in with')).not.toBeInTheDocument()
+        expect(within(form).getByLabelText('Email')).toBeInTheDocument()
+        expect(within(form).queryByLabelText('Password')).not.toBeInTheDocument()
     })
 })
