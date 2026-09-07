@@ -44,9 +44,10 @@ from rb2.db import Database
 
 from .backends import OAuth2AuthenticationBackend
 from .config import DEFAULT_OIDC_SCOPES
+from .credentials import normalize_email
 from .providers import OAuth2Provider, SignOutReturnParam, TokenAuth, claim_is_true
 from .registry import ProviderKind, RedirectOutcome, SignInCompleted, SignInFailed, SignInUnavailableError
-from .session_store import PENDING_PREFIX, AuthSessionStore
+from .session_store import AuthSessionStore
 from .types import User
 
 logger = logging.getLogger(__name__)
@@ -54,11 +55,13 @@ logger = logging.getLogger(__name__)
 #: The path every OIDC issuer serves its metadata from (OpenID Connect Discovery 1.0 §4).
 DISCOVERY_PATH = "/.well-known/openid-configuration"
 
-#: What a provider name may be. Lower-case, and **no underscore**: a directory id is
-#: ``f"{provider}_{sub}"``, so a name containing ``_`` could spell another provider's id — a
-#: provider called ``corp_sso`` with subject ``x`` and one called ``corp`` with subject ``sso_x``
-#: would mint the same row. It is also the ``{provider}`` path segment and must survive the
-#: launcher's ``[A-Za-z0-9_.-]`` relay filter.
+#: What a provider name may be. Lower-case, and **no underscore**. The underscore ban outlived its
+#: first reason — identity rows were once keyed by the flat string ``f"{provider}_{sub}"``, where
+#: ``corp_sso``/``x`` and ``corp``/``sso_x`` collided; ``auth/identities`` is keyed by the tuple
+#: ``(provider, subject)`` now (ADR 0071), which cannot be spelled two ways. The rule stays for the
+#: reasons that are still live: this name is a key column, the ``{provider}`` segment of
+#: ``/authorize/{provider}``, and must survive the launcher's ``[A-Za-z0-9_.-]`` relay filter — and
+#: a name shape is not worth widening for its own sake once configurations depend on it.
 _NAME_PATTERN = re.compile(r"^[a-z][a-z0-9-]*$")
 
 #: Hosts an ``http://`` issuer is tolerated on. Everywhere else it is refused: discovery is the
@@ -69,13 +72,6 @@ _INSECURE_OK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "[::1]"})
 #: Imported rather than repeated, so the explicit-construction default and the environment
 #: default cannot drift apart.
 _DEFAULT_SCOPES = DEFAULT_OIDC_SCOPES
-
-#: Names that are not a provider's to take, because ``f"{name}_"`` would spell an id prefix the
-#: directory already means something by. ``pending_<32 hex>`` is an unclaimed grant (ADR 0048), so a
-#: provider called ``pending`` whose issuer lets a signer influence ``sub`` could mint a row *on top
-#: of* a grant — collecting its roles without the verified-address adoption that is the whole
-#: check. Barred at construction for the same reason ``_`` is: an id space with two owners.
-_RESERVED_NAMES = frozenset({PENDING_PREFIX.rstrip("_")})
 
 
 class OidcConfigurationError(ValueError):
@@ -123,11 +119,15 @@ def _insecure_allowed(url: str) -> bool:
 def oidc_user_factory(name: str) -> Callable[[dict[str, Any]], User]:
     """A ``user_factory`` for standard OIDC claims, namespaced under provider ``name``.
 
-    ``sub`` is the only claim OIDC guarantees, and it is the one the directory keys on — so its
-    absence is an error rather than a fallback to email, which would key the row on something the
-    user can change. ``email_verified`` is carried through under the ``verified_email`` name the
-    rest of this package already reads (Google's userinfo spells it that way), so tenant derivation
-    and the pending-grant adoption rule (ADR 0048) work here without a second spelling to check.
+    ``sub`` is the only claim OIDC guarantees, so its absence is an error. It is no longer the
+    account key, though — under ADR 0069 the account is the verified email and ``sub`` is the
+    *identity* that links to it, so a person who signs in here and with a password is one row.
+    A missing email is an error for the same reason: without one there is nothing to link on, and
+    an account keyed on an unlinkable subject is exactly the duplicate this decision removes.
+
+    ``email_verified`` is carried through under the ``verified_email`` name the rest of this
+    package already reads (Google's userinfo spells it that way), so tenant derivation and the
+    linking rule work here without a second spelling to check.
     """
 
     def factory(claims: dict[str, Any]) -> User:
@@ -135,10 +135,13 @@ def oidc_user_factory(name: str) -> Callable[[dict[str, Any]], User]:
         if not subject:
             raise ValueError(f"{name} userinfo missing required claim 'sub': {sorted(claims)}")
         email = claims.get("email")
+        if not email:
+            raise ValueError(f"{name} userinfo missing required claim 'email' for subject {subject}")
         return User(
-            user_id=f"{name}_{subject}",
-            username=str(email).split("@")[0] if email else str(subject),
-            email=str(email) if email else None,
+            user_id=normalize_email(str(email)),
+            subject=str(subject),
+            username=str(email).split("@")[0],
+            email=str(email),
             full_name=str(claims["name"]) if claims.get("name") else None,
             groups=[],
             metadata={
@@ -211,13 +214,8 @@ class OidcSignInProvider:
         if not _NAME_PATTERN.match(name):
             raise OidcConfigurationError(
                 f"Invalid OIDC provider name {name!r}: expected lower-case letters, digits and "
-                "hyphens, starting with a letter, and no underscore (it namespaces directory ids)."
-            )
-        if name in _RESERVED_NAMES:
-            raise OidcConfigurationError(
-                f"Invalid OIDC provider name {name!r}: it is reserved — ids beginning {name}_ are "
-                "pre-created directory grants, and a provider minting one would claim a grant "
-                "without ever proving the address."
+                "hyphens, starting with a letter. It is a path segment on /authorize/{provider} "
+                "and a key column in auth/identities."
             )
         if not issuer:
             raise OidcConfigurationError(f"OIDC provider {name!r} needs an issuer URL")

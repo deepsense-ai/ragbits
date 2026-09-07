@@ -26,7 +26,6 @@ from rb2.auth.credentials import (
     MIN_PASSWORD_LENGTH,
     InvalidCredentialError,
     hash_password,
-    user_id_for,
     validate_username,
     verify_password,
 )
@@ -34,8 +33,18 @@ from rb2.auth.password import LoginAccepted, LoginRefused, PasswordAuthenticatio
 from rb2.serve.identity import Absent, IdentityContribution, IdentityOutcome
 from ragbits_auth.router import AdminUserResponse
 from rb2.auth.session_store import AuthSessionStore
-from rb2.auth.tables import CREDENTIALS, USERS, USERS_BY_EMAIL
+from rb2.auth.tables import ADDRESSES, CREDENTIALS, USERS
 from rb2.auth.throttle import LoginThrottle, LoginThrottles
+
+
+def account_id_for(db, address: str) -> str:
+    """The opaque account id an address names (ADR 0071).
+
+    Account ids are allocated, not derived, so a test that wants one has to ask — which is the
+    whole point: nothing in the system can compute an id from an address any more.
+    """
+    return asyncio.run(AuthSessionStore(db).account_for_address(address))
+
 
 PASSWORD = "correct-horse-battery-staple"
 
@@ -47,24 +56,25 @@ def local_user(db_conn):
     ``auth/*`` is the deliberate tenant-exception namespace, so nothing sweeps these rows for us
     (see ``rb2.auth.tables``) — the same reason the sibling auth suite cleans up by hand.
     """
-    username = "u" + uuid.uuid4().hex[:10]
-    user_id = user_id_for(username)
+    username = "u" + uuid.uuid4().hex[:10] + "@example.com"
     store = AuthSessionStore(db_conn)
     asyncio.run(
         store.set_password(
-            user_id,
+            username,
             username=username,
             password_hash=asyncio.run(hash_password(PASSWORD)),
             must_change_password=False,
         )
     )
+    # Allocated, not derived (ADR 0071): the id only exists once the account does.
+    user_id = account_id_for(db_conn, username)
     try:
         yield username
     finally:
         with db_conn.write_sync("auth") as txn:
             txn.delete(CREDENTIALS, (user_id,))
             txn.delete(USERS, (user_id,))
-            txn.delete(USERS_BY_EMAIL, ("", user_id))
+            txn.delete(ADDRESSES, (username,))
 
 
 @pytest.fixture
@@ -97,25 +107,61 @@ def no_password_client(monkeypatch, tenant, db_conn):
         yield client
 
 
+# --- the session carries the account's tenant (P0-1 of the linking review) -----------------------
+
+
+async def test_a_password_session_carries_the_accounts_stored_tenant(db_conn):
+    """The password half of P0-1: this row was created by a Google sign-in whose tenant is the
+    Workspace domain; a password session stamping `user_id` instead would put the same person's
+    data behind a different isolation boundary."""
+    from rb2.auth.password import LoginAccepted, PasswordAuthenticationBackend
+    from rb2.auth.throttle import LoginThrottles
+
+    store = AuthSessionStore(db_conn)
+    await store.upsert_user(
+        email="tenant-probe@corp.example",
+        name="Ada",
+        provider="google",
+        subject="tp-1",
+        tenant_key="corp.example",
+        email_verified=True,
+    )
+    await store.set_password(
+        "tenant-probe@corp.example",
+        username="tenant-probe@corp.example",
+        password_hash=await hash_password(PASSWORD),
+        must_change_password=False,
+    )
+
+    backend = PasswordAuthenticationBackend(session_store=store, throttles=LoginThrottles())
+    outcome = await backend.authenticate("tenant-probe@corp.example", PASSWORD, address=None)
+
+    assert isinstance(outcome, LoginAccepted)
+    assert outcome.user.metadata["tenant_key"] == "corp.example", "the account's stored tenant, not the address"
+
+
 # --- credential rules ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("raw", ["Alice", " alice ", "ALICE"])
-def test_usernames_normalize_to_one_account(raw):
-    assert validate_username(raw) == "alice"
+@pytest.mark.parametrize("raw", ["Alice@Example.com", " alice@example.com ", "ALICE@EXAMPLE.COM"])
+def test_addresses_normalize_to_one_account(raw):
+    """One person is one account (ADR 0069), so the spelling of their address cannot fork it."""
+    assert validate_username(raw) == "alice@example.com"
 
 
-@pytest.mark.parametrize("raw", ["ab", "1alice", "-alice", "has space", "a" * 65, "", "al!ce"])
-def test_malformed_usernames_are_refused(raw):
+@pytest.mark.parametrize(
+    "raw", ["", "alice", "has space@example.com", "@example.com", "alice@", "alice@example", "a" * 330 + "@e.com"]
+)
+def test_malformed_addresses_are_refused(raw):
     with pytest.raises(InvalidCredentialError):
         validate_username(raw)
 
 
-def test_a_local_username_can_never_spell_an_oauth2_user_id():
-    """The underscore ban is the whole guard: `google_<sub>` is unreachable from this id space, so
-    no set-password call can staple a local credential onto a Google identity."""
-    with pytest.raises(InvalidCredentialError):
-        validate_username("google_1234567890")
+def test_a_local_login_is_an_address_so_it_can_link(_unused=None):
+    """The old rule banned `_` so a local id could never spell `google_<sub>`. That collision is
+    gone because it is now the *point*: a password account and a Google sign-in at one address are
+    one account, resolved through `auth/identities` (ADR 0069)."""
+    assert validate_username("Ada.Lovelace@Corp.example") == "ada.lovelace@corp.example"
 
 
 def test_hash_verifies_and_rejects():
@@ -135,7 +181,7 @@ def test_an_unparseable_stored_hash_is_a_mismatch_not_a_crash():
 
 def test_the_hash_never_appears_in_a_profile_read(db_conn, local_user):
     """The reason `credentials` is its own table: `list_users` is relayed to a browser."""
-    user_id = user_id_for(local_user)
+    user_id = account_id_for(db_conn, local_user)
     users, _ = asyncio.run(AuthSessionStore(db_conn).list_users())
     row = next(user for user in users if user["user_id"] == user_id)
     assert "password_hash" not in row
@@ -146,11 +192,11 @@ def test_the_hash_never_appears_in_a_profile_read(db_conn, local_user):
 def test_setting_a_password_preserves_roles_and_disabled(db_conn, local_user):
     """An administrator resetting a password must not restore access they revoked."""
     store = AuthSessionStore(db_conn)
-    user_id = user_id_for(local_user)
+    user_id = account_id_for(db_conn, local_user)
     asyncio.run(store.update_user_access(user_id, roles=["admin"], disabled=True))
     asyncio.run(
         store.set_password(
-            user_id,
+            local_user,
             username=local_user,
             password_hash=asyncio.run(hash_password("another-long-password")),
             must_change_password=True,
@@ -164,10 +210,10 @@ def test_setting_a_password_preserves_roles_and_disabled(db_conn, local_user):
 def test_a_rehash_does_not_clear_the_forced_change(db_conn, local_user):
     """Raising the cost factors must not let a user past the change screen they never satisfied."""
     store = AuthSessionStore(db_conn)
-    user_id = user_id_for(local_user)
+    user_id = account_id_for(db_conn, local_user)
     asyncio.run(
         store.set_password(
-            user_id,
+            local_user,
             username=local_user,
             password_hash=asyncio.run(hash_password(PASSWORD)),
             must_change_password=True,
@@ -237,21 +283,21 @@ def test_an_accepted_login_writes_a_session_tagged_with_the_password_provider(db
     backend = PasswordAuthenticationBackend(store, LoginThrottles())
     outcome = asyncio.run(backend.authenticate(local_user.upper(), PASSWORD, address="10.0.0.1"))
     assert isinstance(outcome, LoginAccepted)
-    assert outcome.user.user_id == user_id_for(local_user)
+    assert outcome.user.user_id == account_id_for(db_conn, local_user)
     assert outcome.must_change_password is False
 
     session = asyncio.run(store.get_session(outcome.session_id))
     assert session is not None
     assert session.provider == "password"
     assert session.oauth_token == ""
-    assert session.user.metadata["tenant_key"] == user_id_for(local_user)
+    assert session.user.metadata["tenant_key"] == account_id_for(db_conn, local_user)
     asyncio.run(store.delete_session(outcome.session_id))
 
 
 def test_login_refuses_a_disabled_user_at_the_door(db_conn, local_user):
     """Not only at `get_principal`: a switched-off user must not mint a session row at all."""
     store = AuthSessionStore(db_conn)
-    asyncio.run(store.update_user_access(user_id_for(local_user), roles=[], disabled=True))
+    asyncio.run(store.update_user_access(account_id_for(db_conn, local_user), roles=[], disabled=True))
     backend = PasswordAuthenticationBackend(store, LoginThrottles())
     outcome = asyncio.run(backend.authenticate(local_user, PASSWORD, address="10.0.0.1"))
     assert outcome == LoginRefused("disabled")
@@ -277,20 +323,20 @@ def test_a_malformed_username_counts_against_the_address(db_conn):
 # --- the routes, end to end ---------------------------------------------------------------------
 
 
-def test_password_only_server_signs_in_and_reaches_a_protected_route(password_client, local_user):
+def test_password_only_server_signs_in_and_reaches_a_protected_route(db_conn, password_client, local_user):
     """The whole point of the task, and the `SessionCookieProvider` regression in one test: no
     Google client is configured, yet a local login reaches `/api/auth/user`."""
     assert password_client.get("/api/auth/user").status_code == 401
 
     response = password_client.post("/api/auth/login", json={"username": local_user, "password": PASSWORD})
     assert response.status_code == 200, response.text
-    assert response.json()["user_id"] == user_id_for(local_user)
+    assert response.json()["user_id"] == account_id_for(db_conn, local_user)
     assert response.json()["must_change_password"] is False
     assert "session_id" in response.cookies
 
     me = password_client.get("/api/auth/user")
     assert me.status_code == 200, me.text
-    assert me.json()["user_id"] == user_id_for(local_user)
+    assert me.json()["user_id"] == account_id_for(db_conn, local_user)
     assert me.json()["must_change_password"] is False
 
 
@@ -317,7 +363,8 @@ def test_login_is_unavailable_when_the_provider_was_not_asked_for(no_password_cl
 
 
 def test_a_disabled_user_is_refused_with_403_not_401(password_client, db_conn, local_user):
-    asyncio.run(AuthSessionStore(db_conn).update_user_access(user_id_for(local_user), roles=[], disabled=True))
+    account = account_id_for(db_conn, local_user)
+    asyncio.run(AuthSessionStore(db_conn).update_user_access(account, roles=[], disabled=True))
     response = password_client.post("/api/auth/login", json={"username": local_user, "password": PASSWORD})
     assert response.status_code == 403
 
@@ -376,14 +423,16 @@ def two_credentials_client(monkeypatch, tenant, db_conn, stub_provider):
         yield client
 
 
-def test_a_login_naming_its_provider_reaches_that_one_not_the_first(two_credentials_client, stub_provider, local_user):
+def test_a_login_naming_its_provider_reaches_that_one_not_the_first(
+    db_conn, two_credentials_client, stub_provider, local_user
+):
     """The regression this exists for: with the stub declared first, a `provider="password"` login
     must still sign in. Resolving by position would hand the secret to the stub instead."""
     response = two_credentials_client.post(
         "/api/auth/login", json={"username": local_user, "password": PASSWORD, "provider": "password"}
     )
     assert response.status_code == 200, response.text
-    assert response.json()["user_id"] == user_id_for(local_user)
+    assert response.json()["user_id"] == account_id_for(db_conn, local_user)
     assert stub_provider.calls == 0
 
 
@@ -444,14 +493,14 @@ def test_naming_the_only_provider_signs_in_too(password_client, local_user):
 def test_set_password_is_launcher_only_and_creates_the_account(password_client, db_conn, launcher: Launcher):
     """A password user has never signed in, so this route is the only thing that can bring the
     `auth/users` row into existence — without that the provider has no first login."""
-    username = "n" + uuid.uuid4().hex[:10]
-    user_id = user_id_for(username)
+    username = "n" + uuid.uuid4().hex[:10] + "@example.com"
     body = {"password": "provisioned-by-an-admin"}
     try:
-        assert password_client.put(f"/api/auth/admin/users/{user_id}/password", json=body).status_code == 401
+        # The address, not an id: no account exists yet, so there is no id to name (ADR 0071).
+        assert password_client.put(f"/api/auth/admin/users/{username}/password", json=body).status_code == 401
 
         created = password_client.put(
-            f"/api/auth/admin/users/{user_id}/password",
+            f"/api/auth/admin/users/{username}/password",
             headers=launcher.headers(SCOPE_ADMIN),
             json=body,
         )
@@ -465,9 +514,12 @@ def test_set_password_is_launcher_only_and_creates_the_account(password_client, 
         assert signed_in.json()["must_change_password"] is True
         assert password_client.get("/api/auth/user").json()["must_change_password"] is True
     finally:
+        user_id = account_id_for(db_conn, username)
         with db_conn.write_sync("auth") as txn:
-            txn.delete(CREDENTIALS, (user_id,))
-            txn.delete(USERS, (user_id,))
+            if user_id:
+                txn.delete(CREDENTIALS, (user_id,))
+                txn.delete(USERS, (user_id,))
+            txn.delete(ADDRESSES, (username,))
 
 
 def test_set_password_refuses_to_target_an_oauth2_identity(password_client, launcher: Launcher):
@@ -491,10 +543,9 @@ def test_set_password_enforces_the_length_floor(password_client, launcher: Launc
 
 def test_changing_a_password_needs_the_current_one_and_clears_the_forced_change(password_client, db_conn, local_user):
     store = AuthSessionStore(db_conn)
-    user_id = user_id_for(local_user)
     asyncio.run(
         store.set_password(
-            user_id,
+            local_user,
             username=local_user,
             password_hash=asyncio.run(hash_password(PASSWORD)),
             must_change_password=True,
@@ -547,9 +598,12 @@ def _create(client, launcher, **body):
 
 
 def _cleanup_local(db_conn, username: str) -> None:
+    account = account_id_for(db_conn, username)
     with db_conn.write_sync("auth") as txn:
-        txn.delete(CREDENTIALS, (username,))
-        txn.delete(USERS, (username,))
+        if account:
+            txn.delete(CREDENTIALS, (account,))
+            txn.delete(USERS, (account,))
+        txn.delete(ADDRESSES, (username,))
 
 
 def test_the_console_creates_a_local_account_with_roles_in_one_call(password_client, launcher, db_conn):
@@ -557,11 +611,17 @@ def test_the_console_creates_a_local_account_with_roles_in_one_call(password_cli
     access they meant to grant. Two calls would leave a window where it has neither."""
     try:
         created = _create(
-            password_client, launcher, username="ada.lovelace", password="a-long-enough-secret", roles=["admin"]
+            password_client,
+            launcher,
+            username="ada.lovelace@example.com",
+            password="a-long-enough-secret",
+            roles=["admin"],
         )
         assert created.status_code == 201
         row = created.json()
-        assert row["user_id"] == "ada.lovelace"
+        # Allocated, not the address (ADR 0071) — the address is an attribute of the account.
+        assert row["user_id"].startswith("acct_")
+        assert row["email"] == "ada.lovelace@example.com"
         assert row["provider"] == "password"
         assert row["roles"] == ["admin"]
         assert row["disabled"] is False
@@ -570,66 +630,63 @@ def test_the_console_creates_a_local_account_with_roles_in_one_call(password_cli
 
         # And it signs in immediately, with the roles the console set.
         signed_in = password_client.post(
-            "/api/auth/login", json={"username": "ada.lovelace", "password": "a-long-enough-secret"}
+            "/api/auth/login", json={"username": "ada.lovelace@example.com", "password": "a-long-enough-secret"}
         )
         assert signed_in.status_code == 200
         assert signed_in.json()["must_change_password"] is True
         assert password_client.get("/api/auth/user").json()["groups"] == ["admin"]
     finally:
-        _cleanup_local(db_conn, "ada.lovelace")
+        _cleanup_local(db_conn, "ada.lovelace@example.com")
 
 
 def test_a_created_account_never_leaks_its_secret(password_client, launcher, db_conn):
     try:
-        row = _create(password_client, launcher, username="grace.hopper", password="another-long-secret").json()
+        row = _create(
+            password_client, launcher, username="grace.hopper@example.com", password="another-long-secret"
+        ).json()
         # The one response in this package that could plausibly be shaped like a credential record.
         # `provider: "password"` is the account's kind and is fine; a secret or a digest is not.
         assert "another-long-secret" not in json.dumps(row)
         assert not any("hash" in key or key == "password" for key in row)
         assert set(row) <= set(AdminUserResponse.model_fields)
     finally:
-        _cleanup_local(db_conn, "grace.hopper")
+        _cleanup_local(db_conn, "grace.hopper@example.com")
 
 
 def test_adding_an_existing_username_is_refused_rather_than_a_silent_reset(password_client, launcher, db_conn):
     """`PUT .../password` is the route that overwrites a secret, and it says so. "Add a user"
     resetting somebody's password by accident is the surprise this exists to prevent."""
     try:
-        first = _create(password_client, launcher, username="ada.lovelace", password="the-first-secret")
+        first = _create(password_client, launcher, username="ada.lovelace@example.com", password="the-first-secret")
         assert first.status_code == 201
-        clash = _create(password_client, launcher, username="ADA.Lovelace", password="a-different-secret")
+        clash = _create(password_client, launcher, username="ADA.Lovelace@Example.com", password="a-different-secret")
         assert clash.status_code == 409
 
         # The original secret still works — nothing was overwritten.
         assert (
             password_client.post(
-                "/api/auth/login", json={"username": "ada.lovelace", "password": "the-first-secret"}
+                "/api/auth/login", json={"username": "ada.lovelace@example.com", "password": "the-first-secret"}
             ).status_code
             == 200
         )
     finally:
-        _cleanup_local(db_conn, "ada.lovelace")
+        _cleanup_local(db_conn, "ada.lovelace@example.com")
 
 
 @pytest.mark.parametrize("password", ["", "short", "x" * 11])
 def test_a_password_below_the_floor_is_refused(password_client, launcher, password):
-    assert _create(password_client, launcher, username="ada.lovelace", password=password).status_code == 422
+    assert _create(password_client, launcher, username="ada.lovelace@example.com", password=password).status_code == 422
 
 
-@pytest.mark.parametrize("username", ["", "ab", "1alice", "has_underscore", "UPPER!"])
-def test_a_malformed_username_is_refused(password_client, launcher, username):
+@pytest.mark.parametrize("username", ["", "ab", "alice", "has space@x.com", "UPPER!"])
+def test_a_malformed_address_is_refused(password_client, launcher, username):
     assert _create(password_client, launcher, username=username, password="a-long-enough-secret").status_code == 422
 
 
-def test_a_local_account_cannot_be_created_onto_an_oauth2_id(password_client, launcher):
-    """The id spaces cannot overlap — `_` is not a legal local username, so `google_<sub>` is
-    unreachable from this route however an administrator spells it."""
-    refused = _create(password_client, launcher, username="google_1234", password="a-long-enough-secret")
-    assert refused.status_code == 422
-
-
 def test_creating_a_password_user_is_refused_when_the_provider_is_off(no_password_client, launcher):
-    refused = _create(no_password_client, launcher, username="ada.lovelace", password="a-long-enough-secret")
+    refused = _create(
+        no_password_client, launcher, username="ada.lovelace@example.com", password="a-long-enough-secret"
+    )
     assert refused.status_code == 422
     assert "password" in refused.json()["detail"]
 
@@ -646,7 +703,11 @@ def test_a_local_account_can_be_banned_and_its_roles_changed(password_client, la
     same PATCH every other row uses, because the local id is path-safe by construction."""
     try:
         created = _create(
-            password_client, launcher, username="ada.lovelace", password="a-long-enough-secret", roles=["admin"]
+            password_client,
+            launcher,
+            username="ada.lovelace@example.com",
+            password="a-long-enough-secret",
+            roles=["admin"],
         ).json()
 
         patched = password_client.patch(
@@ -659,8 +720,8 @@ def test_a_local_account_can_be_banned_and_its_roles_changed(password_client, la
 
         # Banned means it cannot sign in — refused at the door, distinguishably from a bad password.
         refused = password_client.post(
-            "/api/auth/login", json={"username": "ada.lovelace", "password": "a-long-enough-secret"}
+            "/api/auth/login", json={"username": "ada.lovelace@example.com", "password": "a-long-enough-secret"}
         )
         assert refused.status_code == 403
     finally:
-        _cleanup_local(db_conn, "ada.lovelace")
+        _cleanup_local(db_conn, "ada.lovelace@example.com")

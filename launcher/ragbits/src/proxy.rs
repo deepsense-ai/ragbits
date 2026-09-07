@@ -36,6 +36,67 @@ const HOP_BY_HOP: &[&str] = &[
     "upgrade",
 ];
 
+/// The console's cookies are launcher identity and must never cross into an agent. They are
+/// path-scoped so browsers no longer send them on agent routes at all — but a *legacy*
+/// root-scoped session cookie from before that scoping still would, and forwarding any of them
+/// would hand an agent backend a credential for the launcher's own admin surface: the session is
+/// a bearer, and the OIDC state is the only thing binding a sign-in to the browser that began it.
+/// Exactly those names are removed; the rest of the cookie header — an agent's own session, the
+/// cohort cookie — passes untouched.
+fn strip_console_session(headers: &mut HeaderMap) {
+    let kept: Vec<String> = headers
+        .get_all(hyper::header::COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(';'))
+        .map(str::trim)
+        .filter(|pair| {
+            pair.split_once('=').map(|(name, _)| !is_console_cookie(name)).unwrap_or(true)
+        })
+        .map(str::to_owned)
+        .collect();
+    headers.remove(hyper::header::COOKIE);
+    if !kept.is_empty() {
+        if let Ok(value) = hyper::header::HeaderValue::from_str(&kept.join("; ")) {
+            headers.insert(hyper::header::COOKIE, value);
+        }
+    }
+}
+
+/// Whether a cookie name belongs to the console rather than to an agent. Trimmed and compared
+/// case-sensitively, as cookie names are.
+fn is_console_cookie(name: &str) -> bool {
+    let name = name.trim();
+    crate::admin_accounts::CONSOLE_COOKIES.contains(&name)
+}
+
+/// Drop any upstream `Set-Cookie` for one of the console's cookies, keeping the rest.
+fn strip_console_set_cookie(headers: &mut HeaderMap) {
+    let kept: Vec<hyper::header::HeaderValue> = headers
+        .get_all(hyper::header::SET_COOKIE)
+        .iter()
+        .filter(|value| {
+            value
+                .to_str()
+                .map(|text| {
+                    text.split(';')
+                        .next()
+                        .and_then(|pair| pair.split_once('='))
+                        .map(|(name, _)| !is_console_cookie(name))
+                        .unwrap_or(true)
+                })
+                // A non-UTF-8 Set-Cookie cannot be inspected, so it does not pass: on this one
+                // header, failing closed beats forwarding what we cannot read.
+                .unwrap_or(false)
+        })
+        .cloned()
+        .collect();
+    headers.remove(hyper::header::SET_COOKIE);
+    for value in kept {
+        headers.append(hyper::header::SET_COOKIE, value);
+    }
+}
+
 fn strip_hop_by_hop(headers: &mut HeaderMap) {
     for name in HOP_BY_HOP {
         headers.remove(*name);
@@ -87,6 +148,7 @@ pub async fn proxy_to_agent(
 
     let (mut parts, body) = request.into_parts();
     strip_hop_by_hop(&mut parts.headers);
+    strip_console_session(&mut parts.headers);
     parts.headers.remove(hyper::header::HOST); // hyper sets the upstream host itself
     if let Ok(prefix) = HeaderValue::from_str(&format!("/{agent}")) {
         parts.headers.insert("x-forwarded-prefix", prefix);
@@ -105,6 +167,13 @@ pub async fn proxy_to_agent(
         Ok(response) => {
             let (mut parts, body) = response.into_parts();
             strip_hop_by_hop(&mut parts.headers);
+            // An agent must not set (or clear) any console cookie: the response lands on the
+            // shared origin, a longer-path duplicate outranks the real cookie, and the operator
+            // would silently start administering as whoever the agent chose (ADR 0070). Setting
+            // the OIDC state is the same attack one step earlier — plant a state the agent knows
+            // and the operator completes the *agent's* sign-in. Only those names are dropped; an
+            // agent's own Set-Cookie passes.
+            strip_console_set_cookie(&mut parts.headers);
             stamp_instance(&mut parts.headers, &instance, minted.as_deref());
             // Body::new streams the upstream chunks straight through — SSE frames flow as
             // produced, blob downloads never land in launcher memory.
@@ -228,6 +297,7 @@ mod tests {
             registry,
             config: Arc::new(tokio::sync::RwLock::new(config)),
             server_port: 8000,
+            public_url: None,
             provider: Arc::new(crate::provider::Provider::local(
                 crate::provider::local::LocalProvider::new(
                     client.clone(),
@@ -249,6 +319,10 @@ mod tests {
             analytics_layouts: std::sync::Arc::new(crate::analytics_layout::Store::new(
                 std::env::temp_dir().join("ragbits-proxy-test-layouts.json"),
             )),
+            console_throttles: std::sync::Arc::new(crate::admin_accounts::Throttles::default()),
+            console_providers: std::sync::Arc::new(
+                crate::console_oidc::ConsoleProviders::build(&[]).unwrap(),
+            ),
         }
     }
 
@@ -346,6 +420,58 @@ mod tests {
 
     /// A record without revisions takes the single-instance path: no probe, no cookie, no
     /// launcher-injected stamps beyond the instance headers — its traffic shape is unchanged.
+    /// Both directions, one rule: a cookie the console owns never reaches an agent, and an agent
+    /// never sets one. The OIDC state is here because it was the name the first cut forgot — the
+    /// session was stripped, the state was forwarded, and a state an agent can read *and* plant is
+    /// the whole login-CSRF binding handed to the attacker (ADR 0070).
+    #[test]
+    fn every_console_cookie_is_stripped_on_the_way_to_an_agent() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            hyper::header::COOKIE,
+            "ragbits_admin_session=operator; ragbits_oidc_state=in-flight; agent_own=keep; cohort=keep"
+                .parse()
+                .unwrap(),
+        );
+        super::strip_console_session(&mut headers);
+        let forwarded = headers.get(hyper::header::COOKIE).unwrap().to_str().unwrap();
+        assert!(!forwarded.contains("ragbits_admin_session"), "session forwarded: {forwarded}");
+        assert!(!forwarded.contains("ragbits_oidc_state"), "oidc state forwarded: {forwarded}");
+        assert!(forwarded.contains("agent_own=keep"));
+        assert!(forwarded.contains("cohort=keep"));
+    }
+
+    #[test]
+    fn every_console_cookie_is_stripped_on_the_way_back_from_an_agent() {
+        let mut headers = HeaderMap::new();
+        for cookie in [
+            "ragbits_admin_session=planted; Path=/ragbits",
+            "ragbits_oidc_state=planted; Path=/ragbits/api/callback",
+            "agent_own=fine; Path=/",
+        ] {
+            headers.append(hyper::header::SET_COOKIE, cookie.parse().unwrap());
+        }
+        super::strip_console_set_cookie(&mut headers);
+        let kept: Vec<&str> = headers
+            .get_all(hyper::header::SET_COOKIE)
+            .iter()
+            .map(|v| v.to_str().unwrap())
+            .collect();
+        assert_eq!(kept, vec!["agent_own=fine; Path=/"], "an agent set a console cookie");
+    }
+
+    /// The header with every console cookie removed must not be forwarded as an empty one.
+    #[test]
+    fn a_cookie_header_of_nothing_but_console_cookies_is_removed_entirely() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            hyper::header::COOKIE,
+            "ragbits_admin_session=operator; ragbits_oidc_state=in-flight".parse().unwrap(),
+        );
+        super::strip_console_session(&mut headers);
+        assert!(headers.get(hyper::header::COOKIE).is_none());
+    }
+
     #[tokio::test]
     async fn a_legacy_agent_gets_no_cohort_cookie() {
         let (port, _task) = backend("solo").await;

@@ -2,18 +2,19 @@
 
 The feature under test, stated as the model these tests hold it to:
 
-**The grant state machine.** An operator writes a grant against `(address, provider)` before its
-owner has ever signed in. It is `pending`, carries roles, and is a real directory row.
+**The grant state machine** (ADR 0069). An operator writes a grant against an *address* before its
+owner has ever signed in. It is `pending`, carries roles, and is the very row that address will
+own — one person is one account, whichever provider they arrive through.
 
-    PENDING --(verified sign-in, matching address, same provider)--> ADOPTED (roles move, row deleted)
-    PENDING --(unverified sign-in, same address)------------------> PENDING (new row, no roles)
-    PENDING --(sign-in from another provider)---------------------> PENDING (untouched)
+    PENDING --(verified sign-in, matching address, ANY provider)--> CLAIMED (roles kept, in place)
+    PENDING --(unverified sign-in, same address)------------------> PENDING (sign-in refused)
     PENDING --(sign-in as another address)------------------------> PENDING (untouched)
-    ADOPTED --(anything)------------------------------------------> nothing left to adopt
+    CLAIMED --(a second provider, verified)-----------------------> the same row, one more identity
 
-**What is trusted, and from whom.** `sub` is the identity and the directory key (`corp_<sub>`);
-`email` is only the hook a grant is matched on, and `email_verified` is the issuer's assertion that
-this signer owns it. The issuer is trusted for all three *after* discovery has been pinned to the
+**What is trusted, and from whom.** `sub` is the *identity* — the key of `auth/identities`, which
+resolves to an account — and `email` is the account key itself. `email_verified` is the issuer's
+assertion that this signer owns it, and it is what licenses linking at all. The issuer is trusted for all
+three *after* discovery has been pinned to the
 configured `OIDC_ISSUER`. Everything else — the CSRF state, the role vocabulary, who may write a
 grant — is ours to check.
 
@@ -33,7 +34,6 @@ from rb2.auth.oidc import OidcDiscoveryError
 from rb2.web import extension as web_extension
 from rb2.serve.app import build_fastapi_app
 from rb2.serve.launcher import SCOPE_ADMIN
-from rb2.auth.session_store import pending_user_id
 
 ISSUER = "https://id.corp.example"
 DISCOVERY = f"{ISSUER}/.well-known/openid-configuration"
@@ -131,8 +131,14 @@ def sign_in(client: TestClient, provider: str, claims: dict, *, issuer: str = IS
 
 
 async def directory(store: AuthSessionStore) -> dict[str, dict]:
+    """The directory keyed by **address**, which is what these tests are about.
+
+    Keyed on the address rather than the account id because an id is allocated under ADR 0071 and
+    carries no meaning a test can assert on; every question here — did a second row appear, did
+    this grant get claimed, did two issuers land on one account — is a question about addresses.
+    """
     rows, _ = await store.list_users()
-    return {row["user_id"]: row for row in rows}
+    return {row["email"]: row for row in rows if row.get("email")}
 
 
 # =================================================================================================
@@ -141,67 +147,79 @@ async def directory(store: AuthSessionStore) -> dict[str, dict]:
 
 
 @pytest.mark.asyncio
-async def test_a1_verified_sign_in_adopts_the_grant(client, store):
-    grant = await store.create_pending_user(
-        email="a1-carol@corp.example", name="Carol", roles=["admin"], provider="corp"
-    )
+async def test_a1_verified_sign_in_claims_the_grant(client, store):
+    """The grant row *is* the account row now (ADR 0069), so claiming it is clearing `pending`."""
+    grant = await store.create_pending_user(email="a1-carol@corp.example", name="Carol", roles=["admin"])
     assert grant["pending"] is True
+    assert grant["email"] == "a1-carol@corp.example", "the grant names the address"
 
     response = sign_in(client, "corp", {"sub": "c-1", "email": "a1-carol@corp.example", "email_verified": True})
     assert response.status_code == 302  # noqa: PLR2004
 
     rows = await directory(store)
-    assert grant["user_id"] not in rows, "the pending row must be deleted, not left beside the real one"
-    assert rows["corp_c-1"]["roles"] == ["admin"], "roles move onto the real row"
-    assert rows["corp_c-1"].get("pending") is not True
+    assert [k for k in rows if k.endswith("carol@corp.example")] == ["a1-carol@corp.example"], (
+        "claimed in place — never two rows for one person"
+    )
+    assert rows["a1-carol@corp.example"]["roles"] == ["admin"], "the operator's grant survives"
+    assert rows["a1-carol@corp.example"].get("pending") is not True
 
 
 @pytest.mark.asyncio
-async def test_a2_unverified_sign_in_leaves_the_grant_unclaimed(client, store):
-    grant = await store.create_pending_user(email="dave@corp.example", name="Dave", roles=["admin"], provider="corp")
+async def test_a2_an_unverified_sign_in_is_refused_and_leaves_the_grant(client, store):
+    """Linking is by address, so an issuer that will not verify it reaches nothing at all.
 
-    sign_in(client, "corp", {"sub": "d-1", "email": "dave@corp.example", "email_verified": False})
+    This used to create a second, roleless row keyed on `sub`. That row was the duplicate account
+    this decision removes — and creating it on an unverified assertion is precisely what must not
+    happen now that the address is the key.
+    """
+    grant = await store.create_pending_user(email="dave@corp.example", name="Dave", roles=["admin"])
+
+    response = sign_in(client, "corp", {"sub": "d-1", "email": "dave@corp.example", "email_verified": False})
+    assert response.status_code == 401  # noqa: PLR2004
 
     rows = await directory(store)
-    assert rows["corp_d-1"]["roles"] == [], "an unverified signer must not collect the grant's roles"
-    assert rows[grant["user_id"]]["pending"] is True, "refusing a claim must not burn the grant"
+    assert [k for k in rows if "dave" in k] == ["dave@corp.example"], "no second row was created"
+    assert rows[grant["email"]]["pending"] is True, "refusing a claim must not burn the grant"
+    assert rows[grant["email"]]["roles"] == ["admin"]
 
 
 @pytest.mark.asyncio
 async def test_a3_an_absent_email_verified_claim_is_unverified(client, store):
-    """A claim the issuer did not make is not one to assume. This is the case an IdP that simply
-    does not send `email_verified` produces, and it must fail closed."""
-    grant = await store.create_pending_user(email="erin@corp.example", name="Erin", roles=["admin"], provider="corp")
+    """A claim the issuer did not make is not one to assume — it must fail closed."""
+    grant = await store.create_pending_user(email="erin@corp.example", name="Erin", roles=["admin"])
 
-    sign_in(client, "corp", {"sub": "e-1", "email": "erin@corp.example"})
+    assert sign_in(client, "corp", {"sub": "e-1", "email": "erin@corp.example"}).status_code == 401  # noqa: PLR2004
 
     rows = await directory(store)
-    assert rows["corp_e-1"]["roles"] == []
-    assert rows[grant["user_id"]]["pending"] is True
+    assert rows[grant["email"]]["pending"] is True
 
 
 @pytest.mark.asyncio
-async def test_a4_a_later_verified_sign_in_still_adopts(client, store):
-    """The unverified attempt must not consume the grant — the same person, once their address is
-    verified at the IdP, still gets what the operator granted."""
-    grant = await store.create_pending_user(email="frank@corp.example", name="Frank", roles=["admin"], provider="corp")
+async def test_a4_a_later_verified_sign_in_still_claims_the_grant(client, store):
+    """The unverified attempt must not consume the grant."""
+    grant = await store.create_pending_user(email="frank@corp.example", name="Frank", roles=["admin"])
 
     sign_in(client, "corp", {"sub": "f-1", "email": "frank@corp.example", "email_verified": False})
     rows = await directory(store)
-    assert rows[grant["user_id"]]["pending"] is True
+    assert rows[grant["email"]]["pending"] is True
 
-    # Same subject, now verified. The existing row is authoritative for its own access, so this
-    # documents which of the two rules wins.
     sign_in(client, "corp", {"sub": "f-1", "email": "frank@corp.example", "email_verified": True})
+
     rows = await directory(store)
-    still_pending = grant["user_id"] in rows
-    adopted = rows["corp_f-1"]["roles"] == ["admin"]
-    assert adopted or still_pending, "the grant must either be adopted or still be claimable"
-    # Pinned so a change of behaviour here is a decision, not a drift:
-    assert (adopted, still_pending) == (False, True), (
-        "an existing row's own access is authoritative — the grant stays claimable but is NOT "
-        "retro-applied to a row that already exists"
+    assert rows["frank@corp.example"]["roles"] == ["admin"], "the same person, now verified, gets the grant"
+    assert rows["frank@corp.example"].get("pending") is not True
+
+
+@pytest.mark.asyncio
+async def test_a5_a_second_provider_links_to_the_same_account(client, store):
+    """The requirement ADR 0069 exists for: one person, one row, several ways in."""
+    sign_in(client, "corp", {"sub": "a5-corp", "email": "a5@corp.example", "email_verified": True})
+    sign_in(
+        client, "other", {"sub": "a5-other", "email": "a5@corp.example", "email_verified": True}, issuer=GOOGLE_ISSUER
     )
+
+    rows = await directory(store)
+    assert [k for k in rows if "a5@" in k] == ["a5@corp.example"], "two issuers, two subjects, one account"
 
 
 # =================================================================================================
@@ -236,7 +254,7 @@ async def test_b1_email_verified_coercion_matrix(client, store, tag, claim, shou
     being absent from userinfo entirely.
     """
     address = f"b1-{tag}@corp.example"
-    grant = await store.create_pending_user(email=address, name="X", roles=["admin"], provider="corp")
+    grant = await store.create_pending_user(email=address, name="X", roles=["admin"])
     assert grant is not None, f"fixture collision on {address}"
 
     claims = {"sub": f"b1-{tag}", "email": address}
@@ -245,11 +263,12 @@ async def test_b1_email_verified_coercion_matrix(client, store, tag, claim, shou
     sign_in(client, "corp", claims)
 
     rows = await directory(store)
-    adopted = grant["user_id"] not in rows
-    assert adopted is should_adopt, (
-        f"email_verified={claim!r} should {'adopt' if should_adopt else 'NOT adopt'} the grant"
+    claimed = rows[address].get("pending") is not True
+    assert claimed is should_adopt, (
+        f"email_verified={claim!r} should {'claim' if should_adopt else 'NOT claim'} the grant"
     )
-    assert (rows[f"corp_b1-{tag}"]["roles"] == ["admin"]) is should_adopt, "roles follow adoption"
+    # The roles ride the same row either way; what changes is whether the account is live.
+    assert rows[address]["roles"] == ["admin"]
 
 
 # =================================================================================================
@@ -259,26 +278,34 @@ async def test_b1_email_verified_coercion_matrix(client, store, tag, claim, shou
 
 @pytest.mark.asyncio
 async def test_c1_a_different_address_does_not_touch_the_grant(client, store):
-    grant = await store.create_pending_user(email="gina@corp.example", name="Gina", roles=["admin"], provider="corp")
+    grant = await store.create_pending_user(email="gina@corp.example", name="Gina", roles=["admin"])
 
     sign_in(client, "corp", {"sub": "g-1", "email": "someone-else@corp.example", "email_verified": True})
 
     rows = await directory(store)
-    assert rows["corp_g-1"]["roles"] == []
-    assert rows[grant["user_id"]]["pending"] is True
+    assert rows["someone-else@corp.example"]["roles"] == [], "a different address gets its own account"
+    assert rows[grant["email"]]["pending"] is True, "and Gina's grant is untouched"
 
 
 @pytest.mark.asyncio
-async def test_c2_identity_follows_sub_when_the_email_changes(client, store):
-    """A person whose address changes at the IdP is the same directory row, renamed — not a new
-    account. Keying on the address instead would fork the row on every rename."""
+async def test_c2_a_linked_identity_survives_the_address_changing(client, store):
+    """A person whose address changes at the IdP keeps the account they had.
+
+    The identity is looked up first, so the linked `(corp, h-1)` row still points at the original
+    account and the rename does not fork it. Under ADR 0071 the account also *records* the new
+    address, so it is listed under the address the person actually uses now — and the abandoned
+    one stays theirs rather than becoming free for the next holder.
+    """
     sign_in(client, "corp", {"sub": "h-1", "email": "c2-old@corp.example", "email_verified": True})
+    first = await store.account_for_address("c2-old@corp.example")
     sign_in(client, "corp", {"sub": "h-1", "email": "c2-new@corp.example", "email_verified": True})
 
     rows = await directory(store)
-    mine = {uid: row for uid, row in rows.items() if row.get("email", "").startswith("c2-")}
-    assert list(mine) == ["corp_h-1"], f"one row keyed on sub, not one per address: {list(mine)}"
-    assert rows["corp_h-1"]["email"] == "c2-new@corp.example"
+    mine = {address: row for address, row in rows.items() if address.startswith("c2-")}
+    assert list(mine) == ["c2-new@corp.example"], f"one account, not one per address: {list(mine)}"
+    assert mine["c2-new@corp.example"]["user_id"] == first, "the same account throughout"
+    # The old address did not become free — it still names this account, superseded.
+    assert await store.account_for_address("c2-old@corp.example") is None, "no longer resolves"
 
 
 @pytest.mark.parametrize(
@@ -293,27 +320,27 @@ async def test_c2_identity_follows_sub_when_the_email_changes(client, store):
 async def test_c3_grant_matching_normalizes_case_and_whitespace(client, store, tag, signed_in_as):
     """The operator types an address; the IdP asserts one. Case and surrounding whitespace must not
     decide whether a grant is found — that would be a grant that silently never applies."""
-    grant = await store.create_pending_user(email=f"c3-{tag}@corp.example", name="C", roles=["admin"], provider="corp")
+    grant = await store.create_pending_user(email=f"c3-{tag}@corp.example", name="C", roles=["admin"])
     assert grant is not None
 
     sign_in(client, "corp", {"sub": f"norm-{tag}", "email": signed_in_as, "email_verified": True})
 
     rows = await directory(store)
-    assert grant["user_id"] not in rows, f"{signed_in_as!r} should match the grant"
-    assert rows[f"corp_norm-{tag}"]["roles"] == ["admin"]
+    assert rows[grant["email"]].get("pending") is not True, f"{signed_in_as!r} should match the grant"
+    assert rows[grant["email"]]["roles"] == ["admin"]
 
 
 @pytest.mark.asyncio
 async def test_c4_a_homoglyph_domain_is_a_different_address(client, store):
     """`corp.exampIe` (capital i) is not `corp.example`. Matching must be exact after normalization,
     never fuzzy — a lookalike domain is exactly how a grant would be stolen if it were."""
-    grant = await store.create_pending_user(email="c4-carol@corp.example", name="C", roles=["admin"], provider="corp")
+    grant = await store.create_pending_user(email="c4-carol@corp.example", name="C", roles=["admin"])
 
     sign_in(client, "corp", {"sub": "homo-1", "email": "c4-carol@corp.exampIe", "email_verified": True})
 
     rows = await directory(store)
-    assert rows[grant["user_id"]]["pending"] is True, "a lookalike domain must not claim the grant"
-    assert rows["corp_homo-1"]["roles"] == []
+    assert rows[grant["email"]]["pending"] is True, "a lookalike domain must not claim the grant"
+    assert rows["c4-carol@corp.exampie"]["roles"] == [], "it gets its own, roleless account"
 
 
 # =================================================================================================
@@ -322,115 +349,110 @@ async def test_c4_a_homoglyph_domain_is_a_different_address(client, store):
 
 
 @pytest.mark.asyncio
-async def test_d1_another_providers_sign_in_cannot_claim_a_corp_grant(client, store):
-    grant = await store.create_pending_user(email="ivy@corp.example", name="Ivy", roles=["admin"], provider="corp")
+async def test_d1_any_provider_that_verifies_the_address_claims_the_grant(client, store):
+    """The inversion (ADR 0069 superseding ADR 0048's `(address, provider)` pairing).
+
+    A grant names a person, and any issuer that verifies the address proves that person — so an
+    operator no longer has to predict which provider they will use. What still protects the grant
+    is verification, which `test_a2` pins.
+    """
+    grant = await store.create_pending_user(email="ivy@corp.example", name="Ivy", roles=["admin"])
 
     sign_in(client, "other", {"sub": "i-1", "email": "ivy@corp.example", "email_verified": True}, issuer=GOOGLE_ISSUER)
 
     rows = await directory(store)
-    assert rows[grant["user_id"]]["pending"] is True, "one issuer's assertion must not collect another's grant"
-    assert rows["other_i-1"]["roles"] == []
+    assert rows[grant["email"]].get("pending") is not True, "claimed by the other issuer"
+    assert rows["ivy@corp.example"]["roles"] == ["admin"]
+    assert [k for k in rows if "ivy" in k] == ["ivy@corp.example"], "one row, not one per issuer"
 
 
 @pytest.mark.asyncio
-async def test_d2_two_grants_for_one_address_stay_independent(client, store):
-    corp_grant = await store.create_pending_user(email="jo@corp.example", name="Jo", roles=["admin"], provider="corp")
-    other_grant = await store.create_pending_user(email="jo@corp.example", name="Jo", roles=[], provider="other")
-    assert other_grant is not None, "the same address on another provider is a different user, not a duplicate"
-    assert corp_grant["user_id"] != other_grant["user_id"]
+async def test_d2_one_address_is_one_grant(client, store):
+    """There is no second grant to write: the address is the key."""
+    first = await store.create_pending_user(email="jo@corp.example", name="Jo", roles=["admin"])
+    assert first is not None
 
-    sign_in(client, "corp", {"sub": "j-1", "email": "jo@corp.example", "email_verified": True})
-
-    rows = await directory(store)
-    assert corp_grant["user_id"] not in rows, "the corp grant is claimed"
-    assert rows[other_grant["user_id"]]["pending"] is True, "the other provider's grant is untouched"
-
-
-@pytest.mark.asyncio
-async def test_d3_the_grant_id_is_a_hash_of_provider_and_address(store):
-    """The key that makes the isolation above structural rather than incidental."""
-    assert pending_user_id("jo@corp.example", "corp") != pending_user_id("jo@corp.example", "other")
-    # No concatenation ambiguity: the parts are NUL-joined, so no (provider, address) pair can
-    # straddle the boundary into another's key.
-    assert pending_user_id("x@y.z", "ab") != pending_user_id("b@y.z", "a x")
-
-
-# =================================================================================================
-# E. Grant lifecycle edges
-# =================================================================================================
+    assert await store.create_pending_user(email="jo@corp.example", name="Jo", roles=[]) is None
 
 
 @pytest.mark.asyncio
 async def test_e1_a_duplicate_grant_is_refused_not_duplicated(store):
-    first = await store.create_pending_user(email="kim@corp.example", name="Kim", roles=["admin"], provider="corp")
-    second = await store.create_pending_user(email="kim@corp.example", name="Kim", roles=[], provider="corp")
+    first = await store.create_pending_user(email="kim@corp.example", name="Kim", roles=["admin"])
+    second = await store.create_pending_user(email="kim@corp.example", name="Kim", roles=[])
     assert first is not None
     assert second is None, "a second grant for the same (address, provider) must be refused"
     rows = await directory(store)
     mine = [uid for uid, row in rows.items() if row.get("email") == "kim@corp.example"]
-    assert mine == [first["user_id"]], f"one grant for this address, got {mine}"
+    assert mine == [first["email"]], f"one grant for this address, got {mine}"
 
 
 @pytest.mark.asyncio
 async def test_e2_a_grant_for_an_address_already_signed_in_is_refused(client, store):
     sign_in(client, "corp", {"sub": "l-1", "email": "lee@corp.example", "email_verified": True})
-    refused = await store.create_pending_user(email="lee@corp.example", name="Lee", roles=["admin"], provider="corp")
+    refused = await store.create_pending_user(email="lee@corp.example", name="Lee", roles=["admin"])
     assert refused is None, "edit the person where they are rather than shadowing them with a grant"
 
 
 @pytest.mark.asyncio
 async def test_e3_an_empty_role_grant_adopts_cleanly(client, store):
-    grant = await store.create_pending_user(email="mo@corp.example", name="Mo", roles=[], provider="corp")
+    grant = await store.create_pending_user(email="mo@corp.example", name="Mo", roles=[])
     sign_in(client, "corp", {"sub": "m-1", "email": "mo@corp.example", "email_verified": True})
     rows = await directory(store)
-    assert grant["user_id"] not in rows
-    assert rows["corp_m-1"]["roles"] == []
+    assert rows[grant["email"]].get("pending") is not True
+    assert rows[grant["email"]]["roles"] == []
 
 
 @pytest.mark.asyncio
 async def test_e4_deleting_an_adopted_user_does_not_resurrect_the_grant(client, store):
-    grant = await store.create_pending_user(email="ned@corp.example", name="Ned", roles=["admin"], provider="corp")
+    await store.create_pending_user(email="ned@corp.example", name="Ned", roles=["admin"])
     sign_in(client, "corp", {"sub": "n-1", "email": "ned@corp.example", "email_verified": True})
     # There is no delete on this store — an operator *disables* a row (it keeps replicating and
     # keeps its audit trail). What matters here is that revoking access does not resurrect the
     # grant, leaving a second way in that nobody is looking at.
-    await store.update_user_access("corp_n-1", roles=[], disabled=True)
+    ned = await store.account_for_address("ned@corp.example")
+    await store.update_user_access(ned, roles=[], disabled=True)
 
     rows = await directory(store)
-    assert rows["corp_n-1"]["disabled"] is True
-    assert rows["corp_n-1"]["roles"] == []
-    assert grant["user_id"] not in rows, "the grant was consumed; disabling the user does not bring it back"
+    assert rows["ned@corp.example"]["disabled"] is True
+    assert rows["ned@corp.example"]["roles"] == []
+    assert rows["ned@corp.example"].get("pending") is not True, (
+        "the grant was claimed; disabling the account does not make it pending again"
+    )
 
     # And the address is not re-grantable while its row exists: edit the person where they are.
-    again = await store.create_pending_user(email="ned@corp.example", name="Ned", roles=["admin"], provider="corp")
+    again = await store.create_pending_user(email="ned@corp.example", name="Ned", roles=["admin"])
     assert again is None
 
 
 @pytest.mark.asyncio
-async def test_e5_concurrent_first_sign_ins_adopt_the_grant_exactly_once(store, db_conn):
-    """Two racing first sign-ins for one grant. Whatever interleaving wins, the roles must land on
-    the row once and the pending row must be gone — never a half-deleted grant or a double apply."""
-    grant = await store.create_pending_user(email="olga@corp.example", name="Olga", roles=["admin"], provider="corp")
+async def test_e5_concurrent_first_sign_ins_land_on_one_account(store, db_conn):
+    """Two racing first sign-ins for one address, from two different subjects at one issuer.
 
-    async def arrive(subject: str) -> None:
-        await store.upsert_user(
-            user_id=f"corp_{subject}",
+    Whatever the interleaving, both resolve to the same account row and the grant's roles are held
+    once — there is no "half-claimed" state to reach, because the grant row *is* the account row and
+    both writers key on it.
+    """
+    grant = await store.create_pending_user(email="olga@corp.example", name="Olga", roles=["admin"])
+
+    async def arrive(subject: str) -> str:
+        return await store.upsert_user(
             email="olga@corp.example",
             name="Olga",
             picture=None,
             hd=None,
             provider="corp",
-            tenant_key=f"corp_{subject}",
+            tenant_key="corp",
             email_verified=True,
+            subject=subject,
         )
 
-    await asyncio.gather(arrive("o-1"), arrive("o-2"))
+    landed = await asyncio.gather(arrive("o-1"), arrive("o-2"))
 
+    assert len({r.user_id for r in landed}) == 1, "both racers resolve to the one account"
     rows = await directory(store)
-    assert grant["user_id"] not in rows, "the grant is consumed"
-    racers = {uid: rows[uid] for uid in ("corp_o-1", "corp_o-2") if uid in rows}
-    with_roles = [uid for uid, row in racers.items() if row.get("roles")]
-    assert len(with_roles) == 1, f"exactly one racer may collect the grant, got {with_roles}"
+    assert rows[grant["email"]].get("pending") is not True, "the grant is claimed"
+    assert rows[grant["email"]]["roles"] == ["admin"], "held once, by the one row"
+    assert [k for k in rows if "olga" in k] == ["olga@corp.example"], "never a second row"
 
 
 # =================================================================================================
@@ -609,8 +631,28 @@ async def test_f13_roles_and_the_disabled_bit_are_re_read_per_request(client, st
     sign_in(client, "corp", {"sub": "rev-1", "email": "rev@corp.example", "email_verified": True})
     assert client.get("/api/auth/user").status_code == 200  # noqa: PLR2004
 
-    await store.update_user_access("corp_rev-1", roles=[], disabled=True)
+    revoked = await store.account_for_address("rev@corp.example")
+    await store.update_user_access(revoked, roles=[], disabled=True)
     assert client.get("/api/auth/user").status_code == 403, "revocation must take effect immediately"  # noqa: PLR2004
+
+
+@pytest.mark.asyncio
+async def test_f14_a_disabled_account_is_refused_at_the_redirect_door(client, store):
+    """The two doors agree: the local password backend refuses a disabled account before minting a
+    session, and so does the redirect one.
+
+    Never a bypass — `test_f13` shows every later request re-reads the bit — but a sign-in that
+    still writes a session row for someone an operator switched off leaves rows behind that a
+    later re-enable turns silently back into live logins.
+    """
+    sign_in(client, "corp", {"sub": "off-1", "email": "off@corp.example", "email_verified": True})
+    account = await store.account_for_address("off@corp.example")
+    await store.update_user_access(account, roles=[], disabled=True)
+    client.cookies.clear()
+
+    refused = sign_in(client, "corp", {"sub": "off-1", "email": "off@corp.example", "email_verified": True})
+    assert refused.status_code == 401  # noqa: PLR2004
+    assert client.get("/api/auth/user").status_code == 401, "no session was minted"  # noqa: PLR2004
 
 
 # =================================================================================================

@@ -84,9 +84,10 @@ export interface AccessListing {
 }
 
 /**
- * Why the usage column is what it is — the three states the payload distinguishes, kept apart because
- * the operator's next action differs for each. Collapsing "did not answer" into "not installed" tells
- * someone to install a plugin they already have.
+ * Whether the listing carries usage at all. Two states, not three: an instance that did not answer
+ * and one with no analytics plugin are the same `none` here, because the payload no longer tells
+ * them apart — `listingNotice` below is what says an instance was missed, and it says it from the
+ * listing's own scope rather than from this flag.
  */
 export type UsageAvailability = 'ok' | 'none'
 
@@ -313,9 +314,10 @@ export function emptyDraft(listing: AccessListing): NewUserDraft {
     }
 }
 
-/** Mirrors `ragbits_auth.credentials.USERNAME_PATTERN` — the project is the authority, this only
- *  names the problem beside the field instead of spending a round trip on it. */
-const USERNAME_PATTERN = /^[a-z][a-z0-9.-]{2,63}$/
+/** Mirrors `ragbits_auth.credentials.EMAIL_PATTERN` — a local account signs in with its email
+ *  address (ADR 0069), which is what lets a later Google or SSO sign-in land on the same
+ *  account. The project is the authority; this only names the problem beside the field. */
+const EMAIL_PATTERN = /^[a-z0-9._+-]{1,64}@[a-z0-9-]+(\.[a-z0-9-]+)+$/
 
 /** Mirrors `ragbits_auth.credentials.MIN_PASSWORD_LENGTH`. */
 export const MIN_PASSWORD_LENGTH = 12
@@ -335,15 +337,14 @@ export function validateNewUser(draft: NewUserDraft, listing: AccessListing): Dr
     const errors: DraftErrors = {}
 
     if (isLocalProvider(draft.provider)) {
-        // A local account's id *is* its username, so a clash is a clash on `user_id`, not on an
-        // address — a different row to look for than the OAuth2 half checks.
+        // A local account's id *is* its address (ADR 0069), so the clash to look for is on
+        // `user_id` — the same row a redirect sign-in for that address would land on.
         const username = draft.username.trim().toLowerCase()
-        if (!username) errors.username = 'A username is required.'
-        else if (!USERNAME_PATTERN.test(username))
-            errors.username =
-                '3–64 characters: lowercase letters, digits, "." or "-", starting with a letter.'
+        if (!username) errors.username = 'An email address is required.'
+        else if (!EMAIL_PATTERN.test(username))
+            errors.username = 'An email address, e.g. ada@example.com — it is the account.'
         else if (listing.users.some((user) => user.user_id.toLowerCase() === username))
-            errors.username = 'This project already has a user with that username.'
+            errors.username = 'This project already has an account at that address.'
 
         if (draft.password.length < MIN_PASSWORD_LENGTH)
             errors.password = `At least ${MIN_PASSWORD_LENGTH} characters.`

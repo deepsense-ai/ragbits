@@ -426,7 +426,7 @@ describe('validateNewUser for a local password account', () => {
         roles: ['admin'],
         email: '',
         name: '',
-        username: 'ada.lovelace',
+        username: 'ada.lovelace@example.com',
         password: 'a-long-enough-secret',
         mustChangePassword: true,
         ...overrides,
@@ -443,14 +443,14 @@ describe('validateNewUser for a local password account', () => {
     it('enforces the username shape the project will enforce anyway', () => {
         expect(validateNewUser(local({ username: '' }), withPassword()).username).toBeDefined()
         expect(validateNewUser(local({ username: 'ab' }), withPassword()).username).toBeDefined()
-        expect(validateNewUser(local({ username: '1alice' }), withPassword()).username).toBeDefined()
-        // `_` is banned so a local username can never be spelled onto a `google_<sub>` row.
-        expect(validateNewUser(local({ username: 'google_1' }), withPassword()).username).toBeDefined()
+        expect(validateNewUser(local({ username: 'not-an-address' }), withPassword()).username).toBeDefined()
+        // Plus-addressing is legal all the way through the relay (ADR 0069 review, P1-5).
+        expect(validateNewUser(local({ username: 'ada+ops@example.com' }), withPassword()).username).toBeUndefined()
     })
 
-    it('catches a username already taken, matching on the id a local account owns', () => {
-        const taken = withPassword([user({ user_id: 'ada.lovelace', email: null })])
-        expect(validateNewUser(local({ username: 'ADA.Lovelace' }), taken).username).toContain('already')
+    it('catches an address already taken, matching on the id a local account owns', () => {
+        const taken = withPassword([user({ user_id: 'ada.lovelace@example.com', email: null })])
+        expect(validateNewUser(local({ username: 'ADA.Lovelace@Example.com' }), taken).username).toContain('already')
     })
 
     it('holds the password floor', () => {

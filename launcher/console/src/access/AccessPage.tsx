@@ -25,6 +25,7 @@ import {
     type NewUserDraft,
     type SortDirection,
     type SortKey,
+    type UsageAvailability,
     type UserUsage,
     assignableRoles,
     bulkTargets,
@@ -150,6 +151,10 @@ export function AccessPanel({ project, compact = false }: { project: string; com
     const [draft, setDraft] = useState<NewUserDraft | null>(null)
     const [draftErrors, setDraftErrors] = useState<DraftErrors>({})
     const [creating, setCreating] = useState(false)
+    /** A bulk pass is running. Its writes are sequential, so a second click would interleave two
+     *  loops over the same selection — the same row written twice, and the second pass reading a
+     *  `targets` list the first one is still changing. */
+    const [bulkBusy, setBulkBusy] = useState(false)
 
     const load = useCallback(async () => {
         setLoading(true)
@@ -279,17 +284,23 @@ export function AccessPanel({ project, compact = false }: { project: string; com
         // Failures are collected and reported once at the end. Reporting per iteration meant a later
         // success cleared an earlier failure's message, so a bulk disable that half-worked finished
         // looking clean.
+        if (bulkBusy) return
+        setBulkBusy(true)
         const failures: string[] = []
-        for (const user of targets) {
-            const failure = await applyWrite(user, { roles: user.roles, disabled })
-            if (failure) failures.push(`${displayName(user)}: ${failure}`)
+        try {
+            for (const user of targets) {
+                const failure = await applyWrite(user, { roles: user.roles, disabled })
+                if (failure) failures.push(`${displayName(user)}: ${failure}`)
+            }
+        } finally {
+            setBulkBusy(false)
         }
         setError(failures.join(' '))
         setSelected(new Set())
     }
 
     const usage = listing?.usage
-    const availability = listing ? usageAvailability(listing) : 'no-plugin'
+    const availability: UsageAvailability = listing ? usageAvailability(listing) : 'none'
     return (
         <div className={compact ? 'accessPanel compact' : 'accessPanel'}>
             {error && (
@@ -406,7 +417,7 @@ export function AccessPanel({ project, compact = false }: { project: string; com
                                 <>
                                     <div className="accessField">
                                         <label>
-                                            <span>Username</span>
+                                            <span>Email address</span>
                                             <input
                                                 type="text"
                                                 value={draft.username}
@@ -522,9 +533,13 @@ export function AccessPanel({ project, compact = false }: { project: string; com
                 {targets.length > 0 && (
                     <div className="accessBulk" role="group" aria-label="Bulk access actions">
                         <b>{targets.length} selected</b>
-                        <button onClick={() => void bulk(true)}>Disable selected</button>
-                        <button onClick={() => void bulk(false)}>Enable selected</button>
-                        <button onClick={() => setSelected(new Set())}>Clear</button>
+                        <button disabled={bulkBusy} onClick={() => void bulk(true)}>
+                            {bulkBusy ? 'Working…' : 'Disable selected'}
+                        </button>
+                        <button disabled={bulkBusy} onClick={() => void bulk(false)}>
+                            {bulkBusy ? 'Working…' : 'Enable selected'}
+                        </button>
+                        <button disabled={bulkBusy} onClick={() => setSelected(new Set())}>Clear</button>
                     </div>
                 )}
 
@@ -605,7 +620,7 @@ export function AccessPanel({ project, compact = false }: { project: string; com
                                                     <b>{displayName(user)}</b>
                                                     <small>
                                                         {user.email || user.user_id}
-                                                        {user.provider ? ` · ${user.provider}` : ''}
+                                                        {user.provider ? ` · signed in with ${user.provider}` : ''}
                                                     </small>
                                                 </button>
                                             </td>

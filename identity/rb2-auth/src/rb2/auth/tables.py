@@ -25,16 +25,43 @@ from rb2.db import KeyColumn, ModuleHandle, Schema
 
 AUTH = ModuleHandle("auth")
 
-# -> {email, name, picture, hd, provider, tenant_key, email_verified, created_at, updated_at,
-#     roles, disabled, pending?}
-# One row per known user, refreshed on every sign-in (was ``auth_users`` + ON CONFLICT upsert).
-# ``pending`` marks a row an operator pre-created for someone who has not signed in yet; the first
-# sign-in from that address adopts its access and deletes it (AuthSessionStore.create_pending_user).
+# -> {email, name, picture, hd, provider, tenant_key, created_at, updated_at, roles, disabled,
+#     pending?}
+# One row per account — the person — refreshed on every sign-in. ``user_id`` is an **opaque
+# account id** (`new_account_id`), not an address: addresses are attributes of an account and live
+# in ``addresses`` (ADR 0071). That is what lets a person keep one account, one history and one
+# tenant when their address changes at the issuer.
+#
+# ``email`` is the account's current primary address, denormalized here so the directory listing
+# and the share lookup need no join; ``addresses`` is authoritative and this is maintained beside
+# it. ``pending`` marks a row an operator pre-created for someone who has not signed in yet; the
+# first verified sign-in clears the flag in place — the grant row IS the account row (ADR 0069,
+# which this table's key change supersedes in part).
 USERS = AUTH.table("users", key=("user_id",))
-# (index) -> {updated_at, email_verified} — the invite-by-email lookup (was
-# ``idx_auth_users_email`` on lower(email)). Maintained ONLY by AuthSessionStore.upsert_user
-# (which deletes the stale entry when a user's email changes).
-USERS_BY_EMAIL = AUTH.table("users_by_email", key=("email_lower", "user_id"), replicate=False)
+
+# -> {user_id, is_primary, verified_at, superseded_at} — every address that has ever named an
+# account (ADR 0071). The address is the key, so one address is one account by construction.
+#
+# An address never moves between accounts. When the issuer changes someone's address the old row
+# is stamped ``superseded_at`` and *keeps pointing at the same account*, and the new address is
+# inserted against that account: the person is reachable under either through their linked
+# identity, and the abandoned address is not free for whoever the issuer recycles it to. Handing
+# an address to a genuinely different person is a release (`release_address`), never a transfer.
+#
+# ``verified_at`` records that ownership was once proven — by an operator provisioning a
+# credential, or by the first provider to assert the address verified. It gates who the *share*
+# lookup will resolve (`get_user_by_email`), not who may sign in: a pre-created grant is
+# deliberately unverified and still claimable by a provider-verified sign-in.
+ADDRESSES = AUTH.table("addresses", key=("address",))
+
+# -> {user_id, linked_at} — one row per way a person can prove they are ``user_id`` (ADR 0069).
+# ``(provider, subject)`` is the issuer's own opaque handle; the account it points at is shared.
+# This is what makes "sign in with a password, then with Google" one account rather than two, and
+# what keeps a *re*-sign-in a single point read rather than an email scan.
+#
+# Replicates like ``users`` does: without it a restored instance would re-link every identity from
+# scratch, and a person whose email had since changed at the issuer would land on a new account.
+IDENTITIES = AUTH.table("identities", key=("provider", "subject"))
 
 # -> {user_id, user_data, provider, oauth_token, token_type, created_at, expires_at}
 # One row per active session (was ``auth_sessions``); ``session_id`` is the opaque bearer in the
@@ -67,18 +94,24 @@ CREDENTIALS = AUTH.table("credentials", key=("user_id",))
 
 _ALL = [
     USERS,
-    USERS_BY_EMAIL,
+    ADDRESSES,
+    IDENTITIES,
     SESSIONS,
     SESSIONS_BY_EXPIRY,
     OAUTH_STATES,
     CREDENTIALS,
 ]
 
-# Still v1 with `credentials` added: the version stamps the *row format*, and `apply_schemas`
-# creates every declared table whatever the stamp says (see `rb2.db.schema`). No existing row
-# changed shape, so there is nothing for an upgrade hook to rewrite — bumping would only demand a
-# no-op hook and refuse to boot without one.
-AUTH_SCHEMA = Schema(version=1, tables=list(_ALL))
+# v3: the account key changed meaning again, and for the last time. v2 keyed ``users`` by the
+# normalized verified email (ADR 0069); an address is not stable — issuers change them — so a key
+# made of one silently forked a person into two accounts, with two tenants, the first time theirs
+# changed and they used a second provider (ADR 0071). The key is now an opaque account id and the
+# address is an attribute in ``addresses``.
+#
+# **No upgrade hook, on purpose**, for the same reason v2 shipped without one: every existing row
+# is keyed under a rule that no longer holds, and `apply_schemas` refuses to open an older file
+# rather than reading its rows under assumptions that have changed.
+AUTH_SCHEMA = Schema(version=3, tables=list(_ALL))
 
 
 def now_utc() -> datetime:

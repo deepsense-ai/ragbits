@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
@@ -224,6 +225,26 @@ async def test_the_authorize_url_is_built_from_the_discovered_endpoint():
 
 
 @pytest.mark.asyncio
+async def test_an_endpoint_that_already_carries_a_query_keeps_it():
+    """An issuer may publish an ``authorization_endpoint`` with a query of its own — the shape
+    Keycloak-style and some legacy deployments serve. Every parameter below is escaped, but the
+    base is spliced whole, so an unconditional ``?`` yields ``...?realm=corp?response_type=code``:
+    ``response_type`` is read as part of ``realm``'s value and the request is malformed.
+    """
+    with respx.mock:
+        respx.get(DISCOVERY).mock(
+            return_value=httpx.Response(200, json=_document(authorization_endpoint=f"{AUTHORIZE}?realm=corp"))
+        )
+        url = await _provider().start(None, state="state-123")
+    assert url.startswith(f"{AUTHORIZE}?realm=corp&")
+    assert url.count("?") == 1
+    parsed = parse_qs(urlsplit(url).query)
+    assert parsed["realm"] == ["corp"]
+    assert parsed["response_type"] == ["code"]
+    assert parsed["state"] == ["state-123"]
+
+
+@pytest.mark.asyncio
 async def test_a_providers_extra_params_cannot_displace_the_request_itself():
     """`authorize_params` merges *under* client_id/redirect_uri/state, so nothing a provider
     declares can quietly redirect a sign-in somewhere else."""
@@ -256,11 +277,16 @@ async def test_a_providers_extra_params_cannot_displace_the_request_itself():
 # -- the claims it reads ---------------------------------------------------------------------------
 
 
-def test_the_user_factory_namespaces_the_subject():
-    user = oidc_user_factory("corp")({"sub": "abc", "email": "ada@corp.example", "name": "Ada", "email_verified": True})
-    assert user.user_id == "corp_abc"
-    assert user.username == "ada"
-    assert user.email == "ada@corp.example"
+def test_the_user_factory_keys_the_account_on_the_address(_clean_env):
+    """The account is the address; the subject is the identity that links to it (ADR 0069)."""
+    user = oidc_user_factory("corp")({"sub": "abc", "email": "Ada@Corp.example", "name": "Ada", "email_verified": True})
+    # The factory still proposes the normalized address; the store ignores it and allocates an
+    # account id (ADR 0071). Kept because it is what `oidc_user_factory` puts on the User model
+    # before resolution, and the normalization is the part under test.
+    assert user.user_id == "ada@corp.example", "normalized"
+    assert user.subject == "abc", "the issuer's opaque handle, kept for auth/identities"
+    assert user.username == "Ada"
+    assert user.email == "Ada@Corp.example"
     assert user.full_name == "Ada"
     assert user.metadata["provider"] == "corp"
     # Spelled the way the rest of the package already reads it, so tenant derivation and the
@@ -281,9 +307,14 @@ def test_a_userinfo_without_a_subject_is_an_error():
         oidc_user_factory("corp")({"email": "ada@corp.example"})
 
 
-def test_a_subject_without_an_email_still_makes_a_user():
-    user = oidc_user_factory("corp")({"sub": "abc"})
-    assert (user.user_id, user.username, user.email) == ("corp_abc", "abc", None)
+def test_a_subject_without_an_email_is_refused(_clean_env):
+    """There is nothing to key an account on, and nothing to link against (ADR 0069).
+
+    This used to mint ``corp_abc`` with no address — an account no other provider could ever be
+    recognised as, which is exactly the duplicate this decision removes.
+    """
+    with pytest.raises(ValueError, match="email"):
+        oidc_user_factory("corp")({"sub": "abc"})
 
 
 # -- the whole flow --------------------------------------------------------------------------------
@@ -304,7 +335,10 @@ async def test_a_completed_sign_in_writes_a_session_and_a_directory_row(db_conn)
         )
         outcome = await provider.complete(db_conn, code="the-code")
 
-    assert outcome.user.user_id == "corp_abc"
+    # The id is the account the sign-in resolved to, not the address it asserted (ADR 0071) —
+    # the session must name the account the directory actually holds.
+    assert outcome.user.user_id == await AuthSessionStore(db_conn).account_for_address("ada@corp.example")
+    assert outcome.user.subject == "abc"
     session = await AuthSessionStore(db_conn).get_session(outcome.session_id)
     assert session is not None
     assert session.provider == "corp"
@@ -402,7 +436,7 @@ def test_the_config_describes_the_oidc_provider_beside_the_others(_clean_env, mo
         authentication = client.get("/api/config").json()["authentication"]
     assert authentication["providers"] == [
         {"name": "corp", "display_name": "Corp SSO", "kind": "redirect"},
-        {"name": "password", "display_name": "Username and password", "kind": "credentials"},
+        {"name": "password", "display_name": "Email address and password", "kind": "credentials"},
     ]
     assert authentication["oauth2_providers"] == ["corp"]
 
@@ -497,24 +531,6 @@ def test_an_oidc_name_that_collides_with_google_is_a_boot_error(_clean_env, monk
     monkeypatch.setenv("OIDC_NAME", "google")
     with pytest.raises(DuplicateProviderError, match="google"), TestClient(_oidc_app(db_conn)):
         pass  # the lifespan is what builds the registry
-
-
-def test_a_provider_may_not_be_named_pending(_clean_env):
-    """`pending_<32 hex>` is an unclaimed grant (ADR 0048). A provider called `pending`, at an issuer
-    that lets a signer influence `sub`, could mint a row *on top of* one — collecting its roles
-    without the verified-address adoption that is the entire check."""
-    from rb2.auth.session_store import PENDING_PREFIX, pending_user_id
-
-    with pytest.raises(OidcConfigurationError, match="reserved"):
-        _provider(name="pending")
-
-    # The collision it forecloses, spelled out.
-    grant = pending_user_id("ada@corp.example", "google")
-    forged = oidc_user_factory("pending")({"sub": grant.removeprefix(PENDING_PREFIX), "email": "ada@corp.example"})
-    assert forged.user_id == grant
-
-
-# -- the tenant rule (ADR 0051) ---------------------------------------------------------------------
 
 
 def test_two_users_of_one_issuer_share_a_tenant():

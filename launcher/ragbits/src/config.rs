@@ -59,6 +59,41 @@ pub struct ServerConfig {
     /// Authentication for the operator console. Omit only for loopback-only local development.
     #[serde(default)]
     pub admin_auth: Option<AdminAuthConfig>,
+    /// Redirect sign-in providers the launcher runs itself (ADR 0068) — one button each on the
+    /// console's sign-in screen, beside the password form. Independent of `admin_auth`: that is
+    /// an identity an edge asserts, these are ones this launcher establishes.
+    #[serde(default)]
+    pub console_auth: Option<ConsoleAuthConfig>,
+}
+
+/// `[server.console_auth]` — the redirect providers the console offers.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ConsoleAuthConfig {
+    #[serde(default)]
+    pub providers: Vec<ConsoleProviderConfig>,
+}
+
+/// One OIDC issuer the console can sign in against. Only `name` and `issuer` shape the flow; the
+/// rest of the endpoints come from the issuer's discovery document (ADR 0050's rule, in Rust).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConsoleProviderConfig {
+    /// One path-safe word; it is the `{provider}` in `/ragbits/api/login/{provider}`.
+    pub name: String,
+    /// What the button says. Defaults to `name`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    /// The issuer URL, e.g. `https://accounts.google.com` or a Cognito user-pool URL. Its
+    /// `/.well-known/openid-configuration` names the rest, and must declare *this* issuer back.
+    #[serde(default)]
+    pub issuer: String,
+    #[serde(default)]
+    pub client_id: String,
+    /// Omit for a public client: PKCE is then the whole proof of possession.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_secret: Option<String>,
+    /// Defaults to `openid email profile` — the console needs an address and nothing more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scopes: Option<String>,
 }
 
 /// `[aggregate]` — the record every instance replicates to (ADR 0031). Two engines:
@@ -249,7 +284,13 @@ impl AdminAuthConfig {
 
 impl Default for ServerConfig {
     fn default() -> Self {
-        Self { bind: default_bind(), port: DEFAULT_SERVER_PORT, public_url: None, admin_auth: None }
+        Self {
+            bind: default_bind(),
+            port: DEFAULT_SERVER_PORT,
+            public_url: None,
+            admin_auth: None,
+            console_auth: None,
+        }
     }
 }
 

@@ -2,6 +2,7 @@
 //! and (next milestone) scaffolds new agents with a coding agent of your choice.
 
 mod admin;
+mod admin_accounts;
 mod admin_auth;
 mod admin_ui;
 mod agent_image;
@@ -12,6 +13,7 @@ mod brand;
 mod cli;
 mod coding_agent;
 mod config;
+mod console_oidc;
 mod conversation;
 mod daemon;
 mod home;
@@ -86,8 +88,10 @@ async fn main() -> Result<()> {
         Some(Command::Logs { name, follow, tail, remote }) => {
             cli::logs(&name, follow, tail, &remote).await
         }
-        Some(Command::Login { remote }) => cli::login(remote.as_deref()).await,
-        Some(Command::Logout { remote }) => cli::logout(remote.as_deref()).await,
+        Some(Command::Login { local, subject, .. }) if local => cli::login_local(subject).await,
+        Some(Command::Login { remote, .. }) => cli::login(remote.as_deref()).await,
+        Some(Command::Logout { local, .. }) if local => cli::logout_local().await,
+        Some(Command::Logout { remote, .. }) => cli::logout(remote.as_deref()).await,
         Some(Command::Revoke { subject, undo, list }) => {
             cli::revoke(subject.as_deref(), undo, list).await
         }

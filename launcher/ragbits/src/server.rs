@@ -32,6 +32,9 @@ pub struct AppState {
     /// The port this server bound at boot — fixed for the process lifetime, so it lives outside
     /// the lock.
     pub server_port: u16,
+    /// The browser-visible origin, fixed at boot like the port: the cross-site check compares
+    /// `Origin` against this, never against the transport `Host` an edge rewrites.
+    pub public_url: Option<String>,
     /// The active execution provider — how projects are brought into existence and addressed.
     pub provider: Arc<Provider>,
     /// Where each project's instances answer, refreshed off the request path
@@ -52,6 +55,12 @@ pub struct AppState {
     pub aggregate_blobs: Option<Arc<dyn crate::aggregate::blobs::BlobStore>>,
     /// Saved analytics dashboard layouts, per operator and shared.
     pub analytics_layouts: Arc<crate::analytics_layout::Store>,
+    /// Failed console-login windows (`crate::admin_accounts`): in-memory on purpose — the
+    /// launcher is one process, so unlike the project side there is nothing to fragment across.
+    pub console_throttles: Arc<crate::admin_accounts::Throttles>,
+    /// The redirect sign-in providers the console offers (`crate::console_oidc`, ADR 0068), in
+    /// declared order — which is the order the sign-in screen offers them.
+    pub console_providers: Arc<crate::console_oidc::ConsoleProviders>,
 }
 
 /// `ragbits up`: start autostart agents, serve admin + proxy, tear every child down on ctrl-c or
@@ -129,9 +138,41 @@ pub async fn up(mut config: Config) -> Result<()> {
             anyhow::bail!("a non-loopback server.bind requires server.public_url");
         }
     }
+    // Console accounts (ADR 0067). A connection is never a credential, so a fresh install needs
+    // *some* way in — but only when it has no other: with `server.admin_auth` configured the
+    // edge already signs operators in, and seeding admin/admin there would (a) plant a known
+    // credential on a reachable deployment and (b) trip the guard below on the very next line,
+    // which is precisely how every existing 0.0.0.0 deployment failed to boot on upgrade (the
+    // ADR 0070). No edge means the bind is loopback already (the guard above), so the seed
+    // is loopback-only in effect as well as in intent.
+    if config.server.admin_auth.is_none() {
+        if crate::admin_accounts::seed_if_empty(&registry)? {
+            warn!(
+                "seeded the default console account (admin / admin) — sign in at the console and \
+                 change it; until you do, the only routes that answer are the password change \
+                 itself, `GET /ragbits/api/me` (which is how the console renders that screen), and \
+                 the break-glass revocation route — which gates on a loopback peer of its own \
+                 (ADR 0036), so a convenience credential cannot disable it"
+            );
+        } else if crate::admin_accounts::seeded_default_stands(&registry)? {
+            warn!("the default console password (admin / admin) is still in place — change it");
+        }
+    }
+    if !config.server.bind.is_loopback() && crate::admin_accounts::seeded_default_stands(&registry)?
+    {
+        anyhow::bail!(
+            "the seeded default console password (admin / admin) is still in place; run with a \
+             loopback bind, sign in, change it, and only then bind remotely"
+        );
+    }
     if let Some(auth) = &config.server.admin_auth {
         auth.validate()?;
     }
+    // Built before the listener binds: two providers claiming one name, or a name that is not one
+    // path-safe word, is a boot error rather than a login that silently reaches the wrong issuer.
+    let console_providers = Arc::new(crate::console_oidc::ConsoleProviders::build(
+        config.server.console_auth.as_ref().map(|auth| auth.providers.as_slice()).unwrap_or(&[]),
+    )?);
     let client = proxy::http_client();
     let admin_auth = config.server.admin_auth.clone();
     let identity = Arc::new(crate::identity::LauncherIdentity::load_or_create(&registry)?);
@@ -215,10 +256,12 @@ pub async fn up(mut config: Config) -> Result<()> {
         .filter(|(_, record)| record.autostart)
         .map(|(name, record)| (name.clone(), record.clone()))
         .collect();
+    let public_url = config.server.public_url.clone();
     let state = AppState {
         config: Arc::new(RwLock::new(config)),
         registry,
         server_port,
+        public_url,
         provider: provider.clone(),
         instances: instances.clone(),
         client,
@@ -230,6 +273,8 @@ pub async fn up(mut config: Config) -> Result<()> {
         analytics_layouts: Arc::new(crate::analytics_layout::Store::new(
             crate::config::analytics_layouts_path()?,
         )),
+        console_throttles: Arc::new(crate::admin_accounts::Throttles::default()),
+        console_providers,
     };
 
     for (name, record) in &autostart {
@@ -253,72 +298,20 @@ pub async fn up(mut config: Config) -> Result<()> {
     // populated view rather than paying for a miss.
     state.instances.refresh_all(&state.provider, &*state.config.read().await).await;
     tokio::spawn(refresh_instances(state.clone()));
+    tokio::spawn(sweep_console_sessions(state.clone()));
 
-    let admin_router = Router::new()
+    let admin_router = admin_routes(&state);
+
+    // The console shell — HTML, JS, CSS — is served unauthenticated, and must be: it *is* the
+    // sign-in screen. Behind the gate, a browser with no session gets a 401 body instead of the
+    // page that would let it get one. The assets carry no data; every byte the console displays
+    // comes from `/ragbits/api/*`, which is gated.
+    let console_router = Router::new()
         // The launcher's own home page lives at the root; agents are one path segment deep, so
         // the routes never collide. `/admin` stays as an alias for muscle memory.
         .route("/", get(crate::admin_ui::home))
         .route("/admin", get(|| async { axum::response::Redirect::permanent("/") }))
-        .route(
-            "/ragbits/api/agents",
-            get(admin::list_agents)
-                .post(admin::submit_agent)
-                .layer(axum::extract::DefaultBodyLimit::max(SUBMIT_BODY_LIMIT)),
-        )
-        .route("/ragbits/api/overview", get(admin::overview))
-        .route("/ragbits/api/provider", get(admin::provider))
-        .route("/ragbits/api/registry", get(admin::registry))
-        .route("/ragbits/api/plugins", get(admin::plugins))
-        .route("/ragbits/api/agents/{name}", get(admin::agent_details).delete(admin::remove_agent))
-        .route("/ragbits/api/agents/{name}/start", post(admin::start_agent))
-        .route("/ragbits/api/agents/{name}/stop", post(admin::stop_agent))
-        .route("/ragbits/api/agents/{name}/logs", get(admin::agent_logs))
-        .route(
-            "/ragbits/api/agents/{name}/users",
-            get(admin::agent_users).post(admin::create_agent_user),
-        )
-        // The console reads a project's analytics through here, not through the public proxy path:
-        // see `admin::agent_analytics_facts`.
-        .route("/ragbits/api/agents/{name}/analytics/facts", get(admin::agent_analytics_facts))
-        .route("/ragbits/api/agents/{name}/analytics/pulse", get(admin::agent_analytics_pulse))
-        // The transcript behind an id the analytics page shows, read from the launcher's own copy
-        // so it opens while the project is stopped: see `admin::agent_conversation`.
-        .route("/ragbits/api/agents/{name}/conversation", get(admin::agent_conversation))
-        // The index behind the console's conversation list, and the projects the record can answer
-        // for — which outlive their registrations, so this is not `/ragbits/api/agents`.
-        .route("/ragbits/api/agents/{name}/conversations", get(admin::agent_conversations))
-        .route("/ragbits/api/aggregate/projects", get(admin::aggregate_projects))
-        // Reports are merged, filtered and paged across every project the record holds, so this
-        // is one route rather than one per project: see `admin::aggregate_reports`.
-        .route("/ragbits/api/aggregate/reports", get(admin::aggregate_reports))
-        // The asset base a conversation payload hands the timeline: `<base>/blobs/{digest}`.
-        .route(
-            "/ragbits/api/agents/{name}/assets/{tenant}/{conversation}/blobs/{reference}",
-            get(admin::agent_conversation_blob),
-        )
-        .route(
-            "/ragbits/api/agents/{name}/users/{user_id}",
-            axum::routing::patch(admin::update_agent_user),
-        )
-        .route(
-            "/ragbits/api/agents/{name}/users/{user_id}/password",
-            axum::routing::put(admin::set_agent_user_password),
-        )
-        .route("/ragbits/api/me", get(admin::me))
-        .route("/ragbits/api/analytics/layouts/{project}", get(admin::analytics_layouts))
-        .route(
-            "/ragbits/api/analytics/layouts/{project}/{scope}",
-            axum::routing::put(admin::save_analytics_layout).delete(admin::delete_analytics_layout),
-        )
-        .route(
-            "/ragbits/api/revocations",
-            get(admin::revocations).post(admin::revoke).delete(admin::restore),
-        )
-        .merge(crate::admin_ui::routes())
-        .route_layer(middleware::from_fn_with_state(
-            state.clone(),
-            crate::admin_auth::require_admin,
-        ));
+        .merge(crate::admin_ui::routes());
 
     let router = Router::new()
         .route("/health", get(|| async { "ok\n" }))
@@ -326,6 +319,28 @@ pub async fn up(mut config: Config) -> Result<()> {
         // (ADR 0029). Nothing secret — a public client id and an issuer — and the edge has
         // to exempt this path from browser login for `ragbits login` to work at all.
         .route(crate::remote::CLI_AUTH_PATH, get(admin::cli_auth))
+        // The console-account routes a caller needs *before* it is authenticated (proposed ADR
+        // 0067): becoming signed in, ceasing to be, and what the sign-in gate should render.
+        .merge(
+            Router::new()
+                .route("/ragbits/api/login", post(admin::login))
+                .route("/ragbits/api/logout", post(admin::logout))
+                // Unauthenticated, but not unguarded: a browser on another site may not drive
+                // either one (`refuse_cross_site`). `GET /ragbits/api/session` needs no such layer
+                // — it changes nothing, and a cross-site read of it learns only what the sign-in
+                // screen already shows.
+                .route_layer(middleware::from_fn_with_state(
+                    state.clone(),
+                    crate::admin_auth::refuse_cross_site,
+                )),
+        )
+        .route("/ragbits/api/session", get(admin::session))
+        // Redirect sign-in (ADR 0068): the browser is sent to the issuer and comes back here.
+        // Outside the gate for the same reason the password login is — they are how a caller
+        // becomes authenticated.
+        .route("/ragbits/api/login/{provider}", get(admin::console_login))
+        .route("/ragbits/api/callback/{provider}", get(admin::console_callback))
+        .merge(console_router)
         .merge(admin_router)
         // The aggregate API instances replicate into (ADR 0031): its own bearer check, never
         // the operator console's, and mounted ahead of the proxy so `/ragbits/aggregate/*` is
@@ -378,6 +393,124 @@ async fn refresh_instances(state: AppState) {
         let config = state.config.read().await.clone();
         state.instances.refresh_all(&state.provider, &config).await;
     }
+}
+
+/// Sweep expired console sessions on the project side's cadence: hourly, first pass at boot.
+async fn sweep_console_sessions(state: AppState) {
+    loop {
+        let registry = state.registry.clone();
+        let swept = tokio::task::spawn_blocking(move || {
+            crate::admin_accounts::sweep_expired_sessions(&registry)
+        })
+        .await
+        .unwrap_or_else(|err| Err(anyhow::anyhow!("sweep task failed: {err}")));
+        match swept {
+            Ok(0) => {}
+            Ok(swept) => info!(swept, "expired console sessions removed"),
+            Err(err) => warn!("cannot sweep console sessions: {err:#}"),
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
+    }
+}
+
+/// The production admin routes, shared with authorization integration tests.
+pub(crate) fn admin_routes(state: &AppState) -> Router<AppState> {
+    // The required console role is declared where each route is registered (proposed ADR 0067):
+    // an unlayered route is readable by any authenticated principal (Viewer); every route that
+    // mutates carries `manager()` or `admin_only()`. On a path whose methods sit in different
+    // tiers, the layer rides the handler, not the route.
+    let manager = || middleware::from_fn(crate::admin_auth::require_manager);
+    let admin_only = || middleware::from_fn(crate::admin_auth::require_admin_role);
+    use axum::handler::Handler;
+    Router::new()
+        // Listing is a read; registering is code that runs in the cluster (ADR 0028) — Admin.
+        .route(
+            "/ragbits/api/agents",
+            get(admin::list_agents)
+                .post(admin::submit_agent.layer(admin_only()))
+                .layer(axum::extract::DefaultBodyLimit::max(SUBMIT_BODY_LIMIT)),
+        )
+        .route("/ragbits/api/overview", get(admin::overview))
+        .route("/ragbits/api/provider", get(admin::provider))
+        .route("/ragbits/api/registry", get(admin::registry))
+        .route("/ragbits/api/plugins", get(admin::plugins))
+        .route(
+            "/ragbits/api/agents/{name}",
+            get(admin::agent_details).delete(admin::remove_agent.layer(admin_only())),
+        )
+        .route("/ragbits/api/agents/{name}/start", post(admin::start_agent).layer(manager()))
+        .route("/ragbits/api/agents/{name}/stop", post(admin::stop_agent).layer(manager()))
+        .route("/ragbits/api/agents/{name}/logs", get(admin::agent_logs))
+        .route(
+            "/ragbits/api/agents/{name}/users",
+            get(admin::agent_users).post(admin::create_agent_user.layer(manager())),
+        )
+        // The console reads a project's analytics through here, not through the public proxy path:
+        // see `admin::agent_analytics_facts`.
+        .route("/ragbits/api/agents/{name}/analytics/facts", get(admin::agent_analytics_facts))
+        .route("/ragbits/api/agents/{name}/analytics/pulse", get(admin::agent_analytics_pulse))
+        // The transcript behind an id the analytics page shows, read from the launcher's own copy
+        // so it opens while the project is stopped: see `admin::agent_conversation`.
+        .route(
+            "/ragbits/api/agents/{name}/conversation",
+            get(admin::agent_conversation).layer(admin_only()),
+        )
+        // The index behind the console's conversation list, and the projects the record can answer
+        // for — which outlive their registrations, so this is not `/ragbits/api/agents`.
+        .route(
+            "/ragbits/api/agents/{name}/conversations",
+            get(admin::agent_conversations).layer(admin_only()),
+        )
+        .route("/ragbits/api/aggregate/projects", get(admin::aggregate_projects).layer(admin_only()))
+        // Reports are merged, filtered and paged across every project the record holds, so this
+        // is one route rather than one per project: see `admin::aggregate_reports`.
+        .route("/ragbits/api/aggregate/reports", get(admin::aggregate_reports).layer(admin_only()))
+        // The asset base a conversation payload hands the timeline: `<base>/blobs/{digest}`.
+        .route(
+            "/ragbits/api/agents/{name}/assets/{tenant}/{conversation}/blobs/{reference}",
+            get(admin::agent_conversation_blob).layer(admin_only()),
+        )
+        .route(
+            "/ragbits/api/agents/{name}/users/{user_id}",
+            axum::routing::patch(admin::update_agent_user).layer(manager()),
+        )
+        .route(
+            "/ragbits/api/agents/{name}/users/{user_id}/password",
+            axum::routing::put(admin::set_agent_user_password).layer(manager()),
+        )
+        .route("/ragbits/api/me", get(admin::me))
+        // Changing your own password is any role, and exempt from the must-change hold — it is
+        // the route that satisfies it.
+        .route("/ragbits/api/password", post(admin::change_own_password))
+        .route(
+            "/ragbits/api/admins",
+            get(admin::list_admins)
+                .post(admin::create_admin)
+                .patch(admin::update_admin)
+                .delete(admin::delete_admin)
+                .layer(admin_only()),
+        )
+        .route(
+            "/ragbits/api/admins/password",
+            axum::routing::put(admin::set_admin_password).layer(admin_only()),
+        )
+        .route("/ragbits/api/analytics/layouts/{project}", get(admin::analytics_layouts))
+        .route(
+            "/ragbits/api/analytics/layouts/{project}/{scope}",
+            axum::routing::put(admin::save_analytics_layout)
+                .delete(admin::delete_analytics_layout)
+                .layer(manager()),
+        )
+        // No role layer: reachable by any authenticated principal, but every handler gates on
+        // `LoopbackPeer` — break-glass needs host access, not a role (ADR 0036).
+        .route(
+            "/ragbits/api/revocations",
+            get(admin::revocations).post(admin::revoke).delete(admin::restore),
+        )
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            crate::admin_auth::require_admin,
+        ))
 }
 
 #[cfg(test)]

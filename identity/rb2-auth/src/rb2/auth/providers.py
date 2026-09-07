@@ -11,6 +11,7 @@ from collections.abc import Callable
 from typing import Any, Literal
 from urllib.parse import urlencode
 
+from .credentials import normalize_email
 from .types import User
 
 #: The only values that count as an issuer asserting "yes". Anything else — including the strings
@@ -184,8 +185,13 @@ def _google_user_factory(user_data: dict[str, Any]) -> User:
         raise ValueError(f"Google userinfo missing required field 'id': {list(user_data.keys())}")
     if not email:
         raise ValueError(f"Google userinfo missing required field 'email' for user {user_id}")
+    # The account is the address, not ``google_<sub>`` (ADR 0069): one person is one row whichever
+    # provider they arrive through. The opaque id rides along as ``subject``, which is what
+    # ``auth/identities`` keys on and what survives the person changing their display address at
+    # the issuer.
     return User(
-        user_id=f"google_{user_id}",
+        user_id=normalize_email(str(email)),
+        subject=str(user_id),
         username=str(email).split("@")[0],
         email=str(email),
         full_name=str(user_data["name"]) if user_data.get("name") else None,

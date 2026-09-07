@@ -99,14 +99,28 @@ pub enum Command {
         #[command(flatten)]
         remote: RemoteArg,
     },
-    /// Log in to a remote launcher (OAuth device-code flow at its edge); tokens land in
-    /// credentials.toml.
+    /// Log in to a launcher; the session lands in credentials.toml.
+    ///
+    /// With `--local`, signs in to the launcher on this host with a console account
+    /// (ADR 0067) — the same accounts the console at `/ragbits/admin` uses. Without it, runs the
+    /// remote launcher's OAuth device-code flow at its edge.
     Login {
         /// A `[remotes.<name>]` entry or a URL; default: $RAGBITS_REMOTE, then `default_remote`.
         remote: Option<String>,
+        /// Sign in to the launcher on this host instead of a remote one.
+        #[arg(long, conflicts_with = "remote")]
+        local: bool,
+        /// With --local: the console subject to sign in as; prompted when omitted. The password
+        /// comes from $RAGBITS_CONSOLE_PASSWORD or a prompt — never an argument, which `ps` shows.
+        #[arg(long, requires = "local")]
+        subject: Option<String>,
     },
-    /// Forget the stored tokens for a remote launcher.
-    Logout { remote: Option<String> },
+    /// Forget a stored session: a remote launcher's tokens, or `--local` for this host's.
+    Logout {
+        remote: Option<String>,
+        #[arg(long, conflicts_with = "remote")]
+        local: bool,
+    },
     /// Lock an operator out of this launcher now, without waiting for the identity provider.
     ///
     /// For a stolen `credentials.toml`: the launcher never sees the token (the edge validates it
@@ -292,7 +306,8 @@ async fn admin_call(
     use http_body_util::BodyExt;
 
     let uri: hyper::Uri = format!("http://127.0.0.1:{}{path}", cfg.server.port).parse()?;
-    let builder = hyper::Request::builder().method(method).uri(uri);
+    let builder =
+        local_session_header(hyper::Request::builder().method(method).uri(uri), cfg.server.port)?;
     let request = match &body {
         Some(json) => builder
             .header(hyper::header::CONTENT_TYPE, "application/json")
@@ -309,7 +324,37 @@ async fn admin_call(
     };
     let status = response.status();
     let bytes = response.into_body().collect().await?.to_bytes().to_vec();
+    if status == hyper::StatusCode::UNAUTHORIZED {
+        bail!("{}", sign_in_hint());
+    }
     Ok(Some((status, bytes)))
+}
+
+/// Attach the console session this host holds for `port`, if any.
+///
+/// A connection is no longer a credential (ADR 0067): the launcher refuses an unauthenticated
+/// caller whatever address it came from, so the CLI presents the session `ragbits login --local`
+/// stored, exactly as a browser presents its cookie.
+fn local_session_header(
+    builder: hyper::http::request::Builder,
+    port: u16,
+) -> Result<hyper::http::request::Builder> {
+    match remote::local_session(port)? {
+        Some(stored) => Ok(builder.header(
+            hyper::header::COOKIE,
+            format!("{}={}", crate::admin_accounts::SESSION_COOKIE, stored.session),
+        )),
+        None => Ok(builder),
+    }
+}
+
+/// What to tell someone the launcher just refused. One sentence and the command that fixes it.
+fn sign_in_hint() -> String {
+    format!(
+        "this launcher refused the call — sign in with `{} login --local` (the console at \
+         /ragbits/admin uses the same accounts)",
+        brand::BRAND
+    )
 }
 
 /// What the CLI can see of the launcher's projects.
@@ -436,11 +481,12 @@ pub async fn submit(args: SubmitArgs) -> Result<()> {
     let client = proxy::http_client();
     let uri: hyper::Uri =
         format!("http://127.0.0.1:{}/ragbits/api/agents", cfg.server.port).parse()?;
-    let request = hyper::Request::builder()
-        .method(hyper::Method::POST)
-        .uri(uri)
-        .header(hyper::header::CONTENT_TYPE, "application/json")
-        .body(axum::body::Body::from(serde_json::to_vec(&body)?))?;
+    let request = local_session_header(
+        hyper::Request::builder().method(hyper::Method::POST).uri(uri),
+        cfg.server.port,
+    )?
+    .header(hyper::header::CONTENT_TYPE, "application/json")
+    .body(axum::body::Body::from(serde_json::to_vec(&body)?))?;
     let response = client.request(request).await.with_context(|| {
         format!(
             "launcher server unreachable on port {} — run `{} up -d` first",
@@ -451,6 +497,9 @@ pub async fn submit(args: SubmitArgs) -> Result<()> {
     let status = response.status();
     let bytes = response.into_body().collect().await?.to_bytes();
     if !status.is_success() {
+        if status == hyper::StatusCode::UNAUTHORIZED {
+            bail!("{}", sign_in_hint());
+        }
         bail!("submit: server answered {status}: {}", String::from_utf8_lossy(&bytes).trim_end());
     }
     let answer: serde_json::Value =
@@ -684,10 +733,11 @@ pub async fn server_action(name: &str, action: &str, remote: &RemoteArg) -> Resu
     let client = proxy::http_client();
     let uri: hyper::Uri =
         format!("http://127.0.0.1:{}/ragbits/api/agents/{name}/{action}", cfg.server.port).parse()?;
-    let request = hyper::Request::builder()
-        .method(hyper::Method::POST)
-        .uri(uri)
-        .body(axum::body::Body::empty())?;
+    let request = local_session_header(
+        hyper::Request::builder().method(hyper::Method::POST).uri(uri),
+        cfg.server.port,
+    )?
+    .body(axum::body::Body::empty())?;
     let response = client.request(request).await.with_context(|| {
         format!(
             "launcher server unreachable on port {} — run `{} up` first",
@@ -695,11 +745,29 @@ pub async fn server_action(name: &str, action: &str, remote: &RemoteArg) -> Resu
             brand::BRAND
         )
     })?;
+    if response.status() == hyper::StatusCode::UNAUTHORIZED {
+        bail!("{}", sign_in_hint());
+    }
     if response.status() == hyper::StatusCode::NOT_FOUND {
         bail!("no project named {name:?}");
     }
     if !response.status().is_success() {
-        bail!("{action} {name}: server answered {}", response.status());
+        // The body names the refusal — a Viewer's role 403 says which role it needs, and hiding
+        // that behind a bare status leaves the operator with an unactionable 403.
+        use http_body_util::BodyExt;
+        let status = response.status();
+        let body = response
+            .into_body()
+            .collect()
+            .await
+            .map(|collected| collected.to_bytes())
+            .unwrap_or_default();
+        let detail = String::from_utf8_lossy(&body);
+        let detail = detail.trim();
+        if detail.is_empty() {
+            bail!("{action} {name}: server answered {status}");
+        }
+        bail!("{action} {name}: server answered {status}: {detail}");
     }
     println!("{action} {name}: ok");
     Ok(())
@@ -775,6 +843,140 @@ async fn logs_remote(client: RemoteClient, name: &str, follow: bool, tail: usize
         }
         seen = fresh;
     }
+}
+
+/// `ragbits login --local`: sign in to the launcher on this host and keep the session.
+///
+/// The counterpart to `ragbits login <remote>`, which runs the *edge's* device-code flow. Here the
+/// launcher itself holds the account (ADR 0067), so this is the same POST the console's sign-in
+/// form makes, with the returned session kept in `credentials.toml` (0600) beside the remote
+/// tokens. `ragbits revoke` denies the subject if the file is ever lifted.
+pub async fn login_local(subject: Option<String>) -> Result<()> {
+    use http_body_util::BodyExt;
+
+    let cfg = config::load()?;
+    let port = cfg.server.port;
+    // Promptable, but never *only* promptable: a launcher driven by a script or a CI job has no
+    // terminal to answer, and `inquire` fails there with "not a TTY" rather than anything useful.
+    let subject = match subject {
+        Some(subject) => subject,
+        None => inquire::Text::new("Subject").prompt()?,
+    };
+    let password = match std::env::var(PASSWORD_ENV) {
+        Ok(password) if !password.is_empty() => password,
+        _ => inquire::Password::new("Password").without_confirmation().prompt()?,
+    };
+
+    let uri: hyper::Uri = format!("http://127.0.0.1:{port}/ragbits/api/login").parse()?;
+    let body = serde_json::json!({ "subject": subject, "password": password });
+    let request = hyper::Request::builder()
+        .method(hyper::Method::POST)
+        .uri(uri)
+        .header(hyper::header::CONTENT_TYPE, "application/json")
+        .body(axum::body::Body::from(serde_json::to_vec(&body)?))?;
+    let response = proxy::http_client().request(request).await.with_context(|| {
+        format!("launcher server unreachable on port {port} — run `{} up -d` first", brand::BRAND)
+    })?;
+    let status = response.status();
+    // Read the cookie before the body: the session *is* the Set-Cookie value, and the JSON only
+    // describes who signed in.
+    let session = response
+        .headers()
+        .get_all(hyper::header::SET_COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .find_map(|value| {
+            let pair = value.split(';').next()?.trim();
+            let (name, session) = pair.split_once('=')?;
+            // Skip the empty legacy-clear cookie the login response also sends: relying on header
+            // order to pick the real one is a latent trap.
+            (name == crate::admin_accounts::SESSION_COOKIE && !session.is_empty())
+                .then(|| session.to_owned())
+        });
+    let bytes = response.into_body().collect().await?.to_bytes();
+    match status {
+        hyper::StatusCode::OK => {}
+        hyper::StatusCode::UNAUTHORIZED => bail!("wrong subject or password"),
+        hyper::StatusCode::FORBIDDEN => bail!("that console account is disabled"),
+        hyper::StatusCode::TOO_MANY_REQUESTS => {
+            bail!("too many failed sign-ins — wait a few minutes")
+        }
+        status => bail!("the launcher answered {status}: {}", String::from_utf8_lossy(&bytes)),
+    }
+    let Some(session) = session else {
+        bail!("the launcher accepted the login but sent no session cookie");
+    };
+    let answer: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_default();
+    remote::store_local_session(
+        port,
+        remote::LocalSession { session, subject: Some(subject.clone()) },
+    )?;
+    println!("signed in to the launcher on port {port} as {subject}");
+    if answer["must_change_password"].as_bool().unwrap_or(false) {
+        println!(
+            "this password was set for you — change it at http://127.0.0.1:{port}/ragbits/admin \
+             before anything else answers"
+        );
+    }
+    Ok(())
+}
+
+/// Where a non-interactive `ragbits login --local` reads the password from. An environment variable
+/// rather than a flag: an argument is visible in `ps` and lands in shell history.
+const PASSWORD_ENV: &str = "RAGBITS_CONSOLE_PASSWORD";
+
+/// `ragbits logout --local`: end this host's console session, then forget it.
+///
+/// Both halves, in that order. The launcher minted this session and holds the row; dropping only
+/// the local copy would leave it live for its full 24-hour TTL, so a `credentials.toml` lifted
+/// after the operator "logged out" would still administer the launcher. That is the difference
+/// from `ragbits logout <remote>`, where the token is the IdP's and there is nothing local to
+/// revoke.
+///
+/// The local entry goes whatever the launcher answers. A stopped or erroring launcher must never
+/// be a reason to keep a bearer on disk — and the session it could not be told about expires on
+/// its own.
+pub async fn logout_local() -> Result<()> {
+    let cfg = config::load()?;
+    let port = cfg.server.port;
+    let stored = remote::local_session(port)?;
+    if let Some(session) = &stored {
+        if let Err(err) = end_local_session(port, &session.session).await {
+            eprintln!(
+                "could not tell the launcher on port {port} to end the session ({err:#}) — \
+                 forgetting it locally; it expires on its own within a day"
+            );
+        }
+    }
+    if remote::forget_local_session(port)? {
+        println!("signed out of the launcher on port {port}");
+    } else {
+        println!("no stored console session for port {port}");
+    }
+    Ok(())
+}
+
+/// `POST /ragbits/api/logout` as the browser would send it: the session in the console's cookie.
+/// Deliberately outside the admin gate, so a must-change or expired session still signs out.
+async fn end_local_session(port: u16, session: &str) -> Result<()> {
+    let uri: hyper::Uri = format!("http://127.0.0.1:{port}/ragbits/api/logout").parse()?;
+    let request = hyper::Request::builder()
+        .method(hyper::Method::POST)
+        .uri(uri)
+        .header(
+            hyper::header::COOKIE,
+            format!("{}={session}", crate::admin_accounts::SESSION_COOKIE),
+        )
+        .body(axum::body::Body::empty())?;
+    let response = proxy::http_client()
+        .request(request)
+        .await
+        .with_context(|| format!("launcher server unreachable on port {port}"))?;
+    let status = response.status();
+    if !status.is_success() {
+        bail!("the launcher answered {status}");
+    }
+    Ok(())
 }
 
 /// `ragbits login [remote]`.

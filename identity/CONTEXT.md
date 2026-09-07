@@ -43,6 +43,28 @@ password — as opposed to an identity provider, which only recognises a credent
 presented. Both flows end at one session row; only `Session.provider` records which decided it.
 _Avoid_: login method, auth type (the wire name in `/api/config`), identity provider
 
+**Account**:
+One person, one row. On the agent plane it is keyed by an allocated opaque id (`acct_<hex>`); on
+the launcher plane by the subject an operator chose (ADR 0071). What a sign-in resolves to,
+whichever provider proved it; what roles, conversations and grants hang off. Never keyed by
+anything the identity provider can change.
+_Avoid_: user record (bare), per-provider user, `google_<sub>` and the bare address (both retired
+key shapes)
+
+**Address**:
+An email an account is reachable by, recorded in `auth/addresses` / `admin/addresses` (ADR 0071).
+An attribute of an account, never its key: an account may hold several, one of them primary, and an
+address its holder has moved away from is *superseded* — still theirs, resolving to nobody. An
+address never moves between accounts; handing one to a different person is a **release**.
+_Avoid_: email as id, account key, alias
+
+**Identity** (linked):
+One way a person can prove they are an account: a provider's opaque subject, mapped to the
+account in `auth/identities` / `admin/identities`. Linked on first verified sight, authoritative
+ever after — it survives the address changing at the issuer, and the new address is recorded
+against the same account rather than opening a second one.
+_Avoid_: login (bare), alias, federation
+
 **Sign-in provider**:
 One named entry in the registry an application declares — the thing that owns a sign-in flow, its
 tenant rule and its sign-out, and whose name scopes the identities it issues. Two claiming one name
@@ -53,9 +75,9 @@ fronts), auth method
 
 **Local account**:
 An agent's end user whom this project itself holds a secret for, provisioned through the launcher
-and never self-registered. Its username *is* its user id, lower-case and underscore-free so it can
-never spell an OAuth2 one.
-_Avoid_: password user, native account, registration
+and never self-registered. Its login is an email **address** — an attribute of its account, which
+is what makes it the same account a redirect provider later links to.
+_Avoid_: password user, native account, registration, username (the login is an address)
 
 **Credential**:
 What a local account is checked against: an argon2id digest in `auth/credentials`, keyed by user id
@@ -113,8 +135,8 @@ _Avoid_: creator, author (a turn's author may be a grantee), admin
 
 **Role**:
 An agent-local label an administrator assigns to a user; agent vocabulary that nothing in ragbits
-compares. Analytics' *role* (a fact row's `main` / `additional` / `seen_only`) is a different
-word.
+compares. The launcher's *console role* is a different word — the one role ragbits does compare —
+and analytics' *role* (a fact row's `main` / `additional` / `seen_only`) is a third.
 _Avoid_: permission, platform role, admin role
 
 **Group**:
@@ -159,9 +181,31 @@ narrowly (ADR 0062) — any conversation.
 _Avoid_: operator (a person, not a principal), superuser, root
 
 **Local administrator**:
-An administrator by virtue of a direct loopback connection — a fact about the peer address, never
-a credential; the string `local-admin` grants nothing.
-_Avoid_: `local-admin` (as a credential), localhost user
+What a direct loopback connection once bought: full administration by peer address. Withdrawn —
+a connection is never a credential — and surviving only on the break-glass revocation routes,
+where the question is host access rather than identity. The string `local-admin` grants nothing.
+_Avoid_: `local-admin` (as a credential), localhost user, loopback bypass (it is gone)
+
+**Console account**:
+An administrator of the launcher — subject (an address, save for the seeded `admin`), display name, console role,
+optionally an argon2id credential — provisioned in the console, never self-registered, and
+signable-in by password or by any configured provider that verifies the address (ADR 0069). The
+same address may also exist inside projects; the *accounts* stay separate per plane, the sign-in
+methods link within each.
+_Avoid_: launcher user, admin user (ambiguous with an agent's admin role), account (bare)
+
+**Console sign-in provider**:
+An OIDC issuer the launcher itself signs an administrator in against — Cognito, Google, a
+corporate issuer — configured by name, issuer URL and client id, with the rest discovered. Distinct
+from an *identity provider*, which only recognises a credential already presented, and from the
+edge an `AdminAuthPlugin` believes.
+_Avoid_: IdP (that is the upstream service), admin auth plugin, OAuth provider (bare)
+
+**Console role**:
+What a console account may do to the launcher, a closed set compared exhaustively at the route
+gate: `viewer` reads, `manager` also operates, `admin` also governs. The one role ragbits itself
+compares; an agent's *role* stays agent vocabulary, and the two never cross.
+_Avoid_: role (bare, in launcher prose), permission, launcher role
 
 **Subject**:
 The edge-asserted identity string of an administrator — the launcher's only key for a person,

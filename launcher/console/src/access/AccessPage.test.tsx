@@ -480,9 +480,9 @@ describe('adding a user', () => {
 
 describe('adding a local password account', () => {
     const createdLocal = {
-        user_id: 'ada.lovelace',
+        user_id: 'ada.lovelace@example.com',
         email: null,
-        name: 'ada.lovelace',
+        name: 'ada.lovelace@example.com',
         provider: 'password',
         roles: ['admin'],
         disabled: false,
@@ -502,7 +502,7 @@ describe('adding a local password account', () => {
 
     it('swaps the address fields for a username and a secret', async () => {
         const form = await openWith()
-        expect(within(form).getByLabelText('Username')).toBeInTheDocument()
+        expect(within(form).getByLabelText('Email address')).toBeInTheDocument()
         expect(within(form).getByLabelText('Password')).toBeInTheDocument()
         // The OAuth2 half's fields are gone, not merely ignored — an operator filling in an email
         // for an account that will never have one is a form telling them something untrue.
@@ -522,7 +522,7 @@ describe('adding a local password account', () => {
     it('sends the local half only, never the untouched address fields', async () => {
         const post = vi.fn((_body: unknown) => new Response(JSON.stringify(createdLocal), { status: 201 }))
         const form = await openWith(post)
-        fireEvent.change(within(form).getByLabelText('Username'), { target: { value: '  ADA.Lovelace ' } })
+        fireEvent.change(within(form).getByLabelText('Email address'), { target: { value: '  ADA.Lovelace@Example.com ' } })
         fireEvent.change(within(form).getByLabelText('Password'), { target: { value: 'a-long-enough-secret' } })
         fireEvent.click(within(within(form).getByRole('group', { name: 'Roles' })).getByRole('checkbox', { name: 'admin' }))
         fireEvent.submit(form)
@@ -531,7 +531,7 @@ describe('adding a local password account', () => {
         expect(post.mock.calls[0][0]).toEqual({
             provider: 'password',
             roles: ['admin'],
-            username: 'ada.lovelace',
+            username: 'ada.lovelace@example.com',
             password: 'a-long-enough-secret',
             must_change_password: true,
         })
@@ -544,7 +544,7 @@ describe('adding a local password account', () => {
         expect(toggle).toBeChecked()
 
         fireEvent.click(toggle)
-        fireEvent.change(within(form).getByLabelText('Username'), { target: { value: 'ada.lovelace' } })
+        fireEvent.change(within(form).getByLabelText('Email address'), { target: { value: 'ada.lovelace@example.com' } })
         fireEvent.change(within(form).getByLabelText('Password'), { target: { value: 'a-long-enough-secret' } })
         fireEvent.submit(form)
 
@@ -552,14 +552,14 @@ describe('adding a local password account', () => {
         expect(post.mock.calls[0][0]).toMatchObject({ must_change_password: false })
     })
 
-    it('names a bad username or a short secret without spending a round trip', async () => {
+    it('names a bad address or a short secret without spending a round trip', async () => {
         const post = vi.fn((_body: unknown) => new Response(JSON.stringify(createdLocal), { status: 201 }))
         const form = await openWith(post)
-        fireEvent.change(within(form).getByLabelText('Username'), { target: { value: 'x' } })
+        fireEvent.change(within(form).getByLabelText('Email address'), { target: { value: 'x' } })
         fireEvent.change(within(form).getByLabelText('Password'), { target: { value: 'short' } })
         fireEvent.submit(form)
 
-        expect(await within(form).findByText(/starting with a letter/i)).toBeInTheDocument()
+        expect(await within(form).findByText(/An email address/i)).toBeInTheDocument()
         expect(within(form).getByText(/At least 12 characters\./)).toBeInTheDocument()
         expect(post).not.toHaveBeenCalled()
     })
@@ -567,11 +567,11 @@ describe('adding a local password account', () => {
     it('inserts the new account as active, not pending — it can sign in now', async () => {
         const post = vi.fn((_body: unknown) => new Response(JSON.stringify(createdLocal), { status: 201 }))
         const form = await openWith(post)
-        fireEvent.change(within(form).getByLabelText('Username'), { target: { value: 'ada.lovelace' } })
+        fireEvent.change(within(form).getByLabelText('Email address'), { target: { value: 'ada.lovelace@example.com' } })
         fireEvent.change(within(form).getByLabelText('Password'), { target: { value: 'a-long-enough-secret' } })
         fireEvent.submit(form)
 
-        const row = await screen.findByRole('checkbox', { name: 'Select ada.lovelace' })
+        const row = await screen.findByRole('checkbox', { name: 'Select ada.lovelace@example.com' })
         // eslint-disable-next-line testing-library/no-node-access -- the row is the assertion target
         expect(chip(row.closest('tr') as HTMLElement, 'active')).toBeInTheDocument()
     })
@@ -580,10 +580,10 @@ describe('adding a local password account', () => {
         // Switching is how an operator discovers which half they wanted; discarding their input
         // would punish them for looking.
         const form = await openWith()
-        fireEvent.change(within(form).getByLabelText('Username'), { target: { value: 'ada.lovelace' } })
+        fireEvent.change(within(form).getByLabelText('Email address'), { target: { value: 'ada.lovelace@example.com' } })
         fireEvent.change(within(form).getByLabelText('Signs in with'), { target: { value: 'google' } })
         expect(within(form).getByLabelText('Email')).toHaveValue('')
         fireEvent.change(within(form).getByLabelText('Signs in with'), { target: { value: 'password' } })
-        expect(within(form).getByLabelText('Username')).toHaveValue('ada.lovelace')
+        expect(within(form).getByLabelText('Email address')).toHaveValue('ada.lovelace@example.com')
     })
 })

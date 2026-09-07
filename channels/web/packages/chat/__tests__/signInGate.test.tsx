@@ -24,7 +24,7 @@ const json = (body: unknown, status = 200) =>
 const TWO_CREDENTIALS = [
     {
         name: 'password',
-        displayName: 'Username and password',
+        displayName: 'Email address and password',
         kind: 'credentials' as const,
     },
     {
@@ -146,7 +146,7 @@ describe('SignInGate', () => {
                     { name: 'entra', displayName: 'Microsoft', kind: 'redirect' },
                     {
                         name: 'password',
-                        displayName: 'Username and password',
+                        displayName: 'Email address and password',
                         kind: 'credentials',
                     },
                 ]}
@@ -443,7 +443,7 @@ describe('SignInGate', () => {
                 authProviders={[
                     {
                         name: 'password',
-                        displayName: 'Username and password',
+                        displayName: 'Email address and password',
                         kind: 'credentials',
                     },
                 ]}

@@ -46,7 +46,7 @@ from rb2.serve.app import build_fastapi_app
 from rb2.serve.identity import Principal, get_principal
 from rb2.connections import connections
 from rb2.auth.session_store import AuthSessionStore
-from rb2.auth.tables import USERS, USERS_BY_EMAIL
+from rb2.auth.tables import ADDRESSES, USERS
 from rb2.shares.store import (
     CONVERSATION_SHARES,
     PENDING_SHARES,
@@ -679,34 +679,70 @@ def _revoke_share_link(client, conversation_id: str, token: str, **kwargs):
 
 
 _SEEDED_USER_IDS: set[str] = set()
+#: Addresses seeded alongside them; the address row is a separate key now (ADR 0071).
+_SEEDED_ADDRESSES: set[str] = set()
 
 
 def _seed_user(
-    db_conn, user_id: str, email: str, tenant: str, name: str | None = None, *, email_verified: bool = True
-) -> None:
-    """Insert a signed-in-user directory row so an invite-by-email can resolve it. Tracked for
-    teardown by the autouse fixture below — ``auth/users`` is not tenant-scoped, so the per-test
-    tenant isolation doesn't reach it. ``email_verified`` defaults True (the common signed-in case);
-    only a *verified* row is a resolvable invitee, so pass False to exercise the fallback."""
+    db_conn,
+    email: str,
+    tenant: str,
+    name: str | None = None,
+    *,
+    email_verified: bool = True,
+    opaque_id: str | None = None,
+) -> str:
+    """Seed a signed-in-user account so an invite-by-email can resolve it; answer its account id.
+
+    The id is *returned* rather than chosen, because an account id is allocated under ADR 0071 —
+    a caller that could predict one would be testing a shape the directory can no longer produce.
+    Tracked for teardown by the autouse fixture below: ``auth/users`` is not tenant-scoped, so the
+    per-test tenant isolation does not reach it. ``email_verified`` defaults True (the common
+    signed-in case); only a *verified* address is a resolvable invitee, so pass False to exercise
+    the fallback.
+    """
     with db_conn.write_sync("auth") as txn:
-        # The store's own upsert body (index maintenance included) inside one test transaction.
-        AuthSessionStore._upsert_user_in(
-            txn, user_id, email, name or user_id, None, None, "google", tenant, email_verified
+        # `provider` is named only for a verified row: a provider-named write is a *sign-in*, and a
+        # sign-in cannot reach an account with an unverified address (ADR 0069). An unverified row
+        # is therefore a direct store write, which is exactly what this seeding helper is.
+        resolved = AuthSessionStore._upsert_user_in(
+            txn,
+            email,
+            name or email,
+            None,
+            None,
+            "google" if email_verified else None,
+            tenant,
+            email_verified,
         )
+        user_id = resolved.user_id
+        if opaque_id is not None:
+            # Exercise opaque ids supplied by other directory implementations without making
+            # the HTTP surface depend on this implementation's acct_ spelling.
+            row = txn.get(USERS, (user_id,))
+            txn.delete(USERS, (user_id,))
+            txn.put(USERS, (opaque_id,), row)
+            address = txn.get(ADDRESSES, (email,))
+            address["user_id"] = opaque_id
+            txn.put(ADDRESSES, (email,), address)
+            user_id = opaque_id
     _SEEDED_USER_IDS.add(user_id)
+    _SEEDED_ADDRESSES.add(email.strip().lower())
+    return user_id
 
 
 @pytest.fixture(autouse=True)
 def _cleanup_seeded_users(db_conn):
     _SEEDED_USER_IDS.clear()
+    _SEEDED_ADDRESSES.clear()
     yield
     with db_conn.write_sync("auth") as txn:
         for uid in _SEEDED_USER_IDS:
             row = txn.get(USERS, (uid,))
             if row is not None:
                 txn.delete(USERS, (uid,))
-                if row.get("email"):
-                    txn.delete(USERS_BY_EMAIL, (row["email"].strip().lower(), uid))
+        for address in _SEEDED_ADDRESSES:
+            txn.delete(ADDRESSES, (address,))
     _SEEDED_USER_IDS.clear()
 
 
@@ -744,30 +780,34 @@ def test_sharing_is_503_under_auth_disabled(db_conn, tenant, monkeypatch, stub_a
 
 
 def test_invite_known_user_grants_immediately_and_recipient_can_read(share_client, db_conn, tenant):
-    _seed_user(db_conn, "bob", "bob@acme.com", tenant)
-    share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
+    # The invite resolves the *account*, and its id is the one the share is written against —
+    # so the bearer has to be that account, not the address it happens to answer to (ADR 0071).
+    bob = _seed_user(db_conn, "bob@acme.com", tenant)
+    share_client.post("/agui", json=_run("c1"), headers=_bearer("alice@acme.com", tenant))
 
     # Before sharing, bob can't see it.
-    assert _replay(share_client, "c1", headers=_bearer("bob", tenant)).status_code == 404
+    assert _replay(share_client, "c1", headers=_bearer(bob, tenant)).status_code == 404
 
-    resp = _invite(share_client, "c1", {"email": "bob@acme.com"}, headers=_bearer("alice", tenant))
+    resp = _invite(share_client, "c1", {"email": "bob@acme.com"}, headers=_bearer("alice@acme.com", tenant))
     assert resp.status_code == 200
-    assert resp.json() == {"status": "granted", "grantee_user_id": "bob", "permission": "read"}
+    assert resp.json() == {"status": "granted", "grantee_user_id": bob, "permission": "read"}
 
     # Now bob reads it, marked not-owned, read-only, and with no feedback (ratings stay the owner's).
-    got = _replay(share_client, "c1", headers=_bearer("bob", tenant))
+    got = _replay(share_client, "c1", headers=_bearer(bob, tenant))
     assert got.status_code == 200
     assert got.json()["owned"] is False
     assert got.json()["permission"] == "read"
     assert got.json()["feedback"] == {}
 
     # And it shows up in bob's list as shared-by-alice, while alice sees it as owned.
-    bob_list = share_client.get("/api/conversations", headers=_bearer("bob", tenant)).json()["conversations"]
+    bob_list = share_client.get("/api/conversations", headers=_bearer(bob, tenant)).json()["conversations"]
     assert len(bob_list) == 1
     assert bob_list[0]["conversation_id"] == "c1"
     assert bob_list[0]["owned"] is False
-    assert bob_list[0]["shared_by"] == "alice"
-    alice_list = share_client.get("/api/conversations", headers=_bearer("alice", tenant)).json()["conversations"]
+    assert bob_list[0]["shared_by"] == "alice@acme.com"
+    alice_list = share_client.get("/api/conversations", headers=_bearer("alice@acme.com", tenant)).json()[
+        "conversations"
+    ]
     assert alice_list[0]["owned"] is True and alice_list[0]["shared_by"] is None
     assert alice_list[0]["permission"] == "write" and alice_list[0]["unseen"] is False
 
@@ -829,7 +869,7 @@ def test_outside_org_is_false_for_an_address_in_the_owners_domain():
 def test_invite_known_but_unverified_user_parks_a_pending_share(share_client, db_conn, tenant):
     """A directory row exists, but its email is unverified — not a resolvable invitee, so the share
     waits instead of granting. It lands only once they sign in with a *verified* copy of the address."""
-    _seed_user(db_conn, "bob", "bob@acme.com", tenant, email_verified=False)
+    _seed_user(db_conn, "bob@acme.com", tenant, email_verified=False)
     share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
     resp = _invite(share_client, "c1", {"email": "bob@acme.com"}, headers=_bearer("alice", tenant))
     assert resp.status_code == 200 and resp.json()["status"] == "pending"
@@ -839,19 +879,19 @@ def test_invite_known_but_unverified_user_parks_a_pending_share(share_client, db
 def test_invite_known_user_with_unconfirmed_tenant_parks_a_pending_share(share_client, db_conn, tenant):
     """A directory row from before tenant tracking (no tenant_key) can't be granted directly — the
     invite parks instead, and self-heals once they sign in again."""
-    _seed_user(db_conn, "old-timer", "old@acme.com", tenant)
+    old = _seed_user(db_conn, "old@acme.com", tenant)
     with db_conn.write_sync("auth") as txn:  # simulate a pre-tenant_key row
-        row = txn.get(USERS, ("old-timer",))
+        row = txn.get(USERS, (old,))
         row["tenant_key"] = None
-        txn.put(USERS, ("old-timer",), row)
-    share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
+        txn.put(USERS, (old,), row)
+    share_client.post("/agui", json=_run("c1"), headers=_bearer("alice@acme.com", tenant))
 
-    resp = _invite(share_client, "c1", {"email": "old@acme.com"}, headers=_bearer("alice", tenant))
+    resp = _invite(share_client, "c1", {"email": "old@acme.com"}, headers=_bearer("alice@acme.com", tenant))
     assert resp.status_code == 200 and resp.json()["status"] == "pending"
 
 
 def test_invite_other_tenant_user_is_refused(share_client, db_conn, tenant, tenant2):
-    _seed_user(db_conn, "outsider", "out@other.com", tenant2)
+    _seed_user(db_conn, "out@other.com", tenant2)
     share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
     resp = _invite(share_client, "c1", {"email": "out@other.com"}, headers=_bearer("alice", tenant))
     assert resp.status_code == 400
@@ -888,7 +928,7 @@ def test_inviting_yourself_to_a_conversation_you_do_not_own_404s(share_client, d
     """A non-owner's invite must read as 404 like every other non-owner action — including the
     self-invite corner, which must not short-circuit into a fake 'granted' before the ownership
     check has run."""
-    _seed_user(db_conn, "mallory", "mallory@acme.com", tenant)
+    _seed_user(db_conn, "mallory@acme.com", tenant)
     share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
 
     resp = _invite(share_client, "c1", {"email": "mallory@acme.com"}, headers=_bearer("mallory", tenant))
@@ -948,7 +988,7 @@ def test_sharing_routes_address_an_opaque_conversation_and_grantee_id(share_clie
     grantee_user_id = "oidc/acme/bob"
     owner = _bearer("alice", tenant)
     bob = _bearer(grantee_user_id, tenant)
-    _seed_user(db_conn, grantee_user_id, "bob@acme.com", tenant)
+    _seed_user(db_conn, "bob@acme.com", tenant, opaque_id=grantee_user_id)
     share_client.post("/agui", json=_run(conversation_id), headers=owner)
 
     assert (
@@ -1015,7 +1055,7 @@ def test_owner_can_cancel_a_pending_invite(share_client, db_conn, tenant):
 
 
 def test_shares_listing_shows_grantees_pending_and_the_link(share_client, db_conn, tenant):
-    _seed_user(db_conn, "bob", "bob@acme.com", tenant)
+    bob = _seed_user(db_conn, "bob@acme.com", tenant)
     share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
     _invite(
         share_client,
@@ -1027,7 +1067,7 @@ def test_shares_listing_shows_grantees_pending_and_the_link(share_client, db_con
     _create_share_link(share_client, "c1", "read", headers=_bearer("alice", tenant))
 
     listing = _list_shares(share_client, "c1", headers=_bearer("alice", tenant)).json()
-    assert [s["grantee_user_id"] for s in listing["shares"]] == ["bob"]
+    assert [s["grantee_user_id"] for s in listing["shares"]] == [bob]
     assert listing["shares"][0]["email"] == "bob@acme.com"
     assert listing["shares"][0]["permission"] == "write"
     assert [p["email"] for p in listing["pending"]] == ["new@acme.com"]
@@ -1104,14 +1144,14 @@ def test_write_grantee_can_continue_the_shared_conversation(share_client, db_con
 def test_a_write_grantees_turn_records_who_wrote_it(share_client, db_conn, tenant):
     """With more than one author, an unattributed transcript would credit every turn to whoever is
     reading. The owner's own turns stay unattributed — absent means "the owner"."""
-    _seed_user(db_conn, "bob", "bob@acme.com", tenant, name="Bob Chen")
-    share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
-    _grant(db_conn, tenant, permission=Permission.WRITE)
-    share_client.post("/agui", json=_run("c1", "my turn"), headers=_bearer("bob", tenant))
+    bob = _seed_user(db_conn, "bob@acme.com", tenant, name="Bob Chen")
+    share_client.post("/agui", json=_run("c1"), headers=_bearer("alice@acme.com", tenant))
+    _grant(db_conn, tenant, grantee=bob, owner="alice@acme.com", permission=Permission.WRITE)
+    share_client.post("/agui", json=_run("c1", "my turn"), headers=_bearer(bob, tenant))
 
-    turns = _replay(share_client, "c1", headers=_bearer("alice", tenant)).json()["turns"]
+    turns = _replay(share_client, "c1", headers=_bearer("alice@acme.com", tenant)).json()["turns"]
     assert "author_user_id" not in turns[0]["user"]
-    assert turns[1]["user"]["author_user_id"] == "bob"
+    assert turns[1]["user"]["author_user_id"] == bob
     assert turns[1]["user"]["author_name"] == "Bob Chen"
 
 
@@ -1764,12 +1804,12 @@ def test_erasing_a_conversation_drops_its_shares_links_and_pending_invites(share
 def test_shared_by_shows_the_sharers_display_name(share_client, db_conn, tenant):
     """The grantee's sidebar says who shared it in human terms — the directory name (or email), never
     the raw user id, which falls back only for sharers the directory has never seen."""
-    _seed_user(db_conn, "alice", "alice@acme.com", tenant, name="Alice Kowalska")
-    _seed_user(db_conn, "bob", "bob@acme.com", tenant)
-    share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
-    _invite(share_client, "c1", {"email": "bob@acme.com"}, headers=_bearer("alice", tenant))
+    alice = _seed_user(db_conn, "alice@acme.com", tenant, name="Alice Kowalska")
+    bob = _seed_user(db_conn, "bob@acme.com", tenant)
+    share_client.post("/agui", json=_run("c1"), headers=_bearer(alice, tenant))
+    _invite(share_client, "c1", {"email": "bob@acme.com"}, headers=_bearer(alice, tenant))
 
-    bob_list = share_client.get("/api/conversations", headers=_bearer("bob", tenant)).json()["conversations"]
+    bob_list = share_client.get("/api/conversations", headers=_bearer(bob, tenant)).json()["conversations"]
     assert bob_list[0]["shared_by"] == "Alice Kowalska"
 
 

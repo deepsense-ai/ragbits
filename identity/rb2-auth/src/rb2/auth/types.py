@@ -2,8 +2,16 @@
 
 ``User``/``Session``/``AuthenticationResponse``/``SessionStore`` are from the ``feature/google-sso``
 exploration branch's ``packages/auth`` (framework-agnostic, no FastAPI imports), with one delta:
-``SessionStore.upsert_user`` gains ``user_id``/``picture``/``hd``/``provider`` params (durable
-profile data that used to live only in the ephemeral session blob — see ``session_store.py``).
+``SessionStore.upsert_user`` has grown, in two rounds.
+
+First, durable profile data that used to live only in the ephemeral session blob —
+``user_id``/``picture``/``hd``/``provider`` (see ``session_store.py``). Then linking (ADR 0069):
+``tenant_key``, stamped once at creation; ``subject``, the provider's own opaque id for this
+person, which is what an ``auth/identities`` row maps onto the account; and ``email_verified``,
+which decides whether a sign-in may reach an account by address at all. The return type widened
+with them — ``ResolvedAccountLike`` rather than the bare user row, because linking means the
+account a sign-in lands on is no longer the id the caller passed in, and the tenant it carries is
+whatever was stamped at creation rather than whatever this sign-in asserted.
 
 ``Principal`` and ``DirectoryUser`` are **not** here. They are the shapes core reads identity
 through, so they live in :mod:`rb2.core.principal` and :mod:`rb2.core.identity` and are
@@ -15,7 +23,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from datetime import datetime
-from typing import Any
+from typing import Any, Protocol
 
 from pydantic import BaseModel, Field
 
@@ -27,7 +35,12 @@ from rb2.core.principal import Principal
 
 
 class User(BaseModel):
+    #: The account this sign-in belongs to: a normalized, verified email address (ADR 0069).
+    #: One person is one row, whichever provider they came through.
     user_id: str
+    #: The provider's own opaque id for this person (`sub`, Google's `id`, or the local address).
+    #: Not the account id: linking exists precisely because one account has several of these.
+    subject: str | None = None
     username: str
     email: str | None = None
     full_name: str | None = None
@@ -52,6 +65,19 @@ class AuthenticationResponse(BaseModel):
     error_message: str | None = None
 
 
+class ResolvedAccountLike(Protocol):
+    """What ``upsert_user`` answers: the account a sign-in landed on, and its stored tenant.
+
+    Structural, so the ABC does not import the store; ``AuthSessionStore`` returns its own
+    ``ResolvedAccount`` NamedTuple, which satisfies this.
+    """
+
+    @property
+    def user_id(self) -> str: ...
+    @property
+    def tenant_key(self) -> str | None: ...
+
+
 class SessionStore(ABC):
     @abstractmethod
     async def create_session(self, session: Session) -> str: ...
@@ -66,8 +92,8 @@ class SessionStore(ABC):
     async def save_oauth_state(self, state: str, return_to: str | None = None) -> None: ...
 
     @abstractmethod
-    async def consume_oauth_state(self, state: str) -> tuple[bool, str | None]:
-        """``(True, return_to)`` if ``state`` was valid and is now consumed; ``(False, None)``
+    async def consume_oauth_state(self, state: str) -> tuple[bool, str | None, str | None]:
+        """``(valid, return_to, code_verifier)`` — valid exactly once; ``(False, None, None)``
         if unknown, expired, or already consumed."""
         ...
 
@@ -75,7 +101,6 @@ class SessionStore(ABC):
     async def upsert_user(
         self,
         *,
-        user_id: str,
         email: str | None,
         name: str,
         picture: str | None = None,
@@ -83,7 +108,8 @@ class SessionStore(ABC):
         provider: str | None = None,
         tenant_key: str | None = None,
         email_verified: bool | None = None,
-    ) -> None: ...
+        subject: str | None = None,
+    ) -> ResolvedAccountLike: ...
 
     @abstractmethod
     async def cleanup_expired(self) -> None: ...

@@ -218,7 +218,7 @@ class PasswordSignInProvider:
 
     @property
     def display_name(self) -> str:
-        return "Username and password"
+        return "Email address and password"
 
     @property
     def kind(self) -> ProviderKind:
@@ -282,6 +282,12 @@ class SignInRegistry:
                 # unreachable, and finding that out from a login that silently goes to the wrong
                 # issuer is worse than not booting.
                 raise DuplicateProviderError(f"Duplicate sign-in provider name: {provider.name!r}")
+            if provider.kind == "redirect" and provider.name == PASSWORD_PROVIDER:
+                # `create_local_user` links identities under ("password", <address>); a redirect
+                # issuer wearing that name could resolve those links with its own `sub` claims and
+                # no verification (the linked-identity exemption, ADR 0069). Reserved at boot for
+                # the same reason a duplicate is: finding out from a sign-in is worse.
+                raise DuplicateProviderError(f"{PASSWORD_PROVIDER!r} is reserved for the local credentials provider")
             seen.add(provider.name)
 
     def __iter__(self) -> Iterator[SignInProvider]:

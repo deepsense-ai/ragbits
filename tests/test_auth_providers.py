@@ -78,7 +78,7 @@ def test_the_registry_sorts_providers_by_kind():
     assert registry.by_name("nope") is None
     assert registry.descriptions() == [
         {"name": "google", "display_name": "Google", "kind": "redirect"},
-        {"name": "password", "display_name": "Username and password", "kind": "credentials"},
+        {"name": "password", "display_name": "Email address and password", "kind": "credentials"},
     ]
 
 
@@ -222,6 +222,21 @@ def test_a_denied_consent_bounces_before_the_provider_is_resolved(_clean_env, db
         assert response.headers["location"] == "/"
 
 
+def test_a_bounce_lands_inside_this_agent_not_on_the_launcher(_clean_env, db_conn, monkeypatch):
+    """The fallback is *this server's* home, never a bare ``/``.
+
+    Every agent behind the launcher is served under ``…/{agent}/`` on an origin it shares with the
+    launcher's console. A bare ``/`` sent someone signing in to the *chat* onto the console, which
+    now answers with an administrator login screen — a successful sign-in that looks like a failed
+    one aimed at the wrong system.
+    """
+    monkeypatch.setenv("BASE_URL", "http://localhost:8000/travel")
+    with _client(db_conn) as client:
+        response = client.get("/api/auth/callback/whatever?error=access_denied", follow_redirects=False)
+        assert response.status_code == 302
+        assert response.headers["location"] == "/travel/"
+
+
 # -- the one fact, published four ways -----------------------------------------------------------
 
 
@@ -230,7 +245,7 @@ def test_the_config_describes_every_provider_it_serves(_clean_env, db_conn):
         authentication = client.get("/api/config").json()["authentication"]
         assert authentication["providers"] == [
             {"name": "google", "display_name": "Google", "kind": "redirect"},
-            {"name": "password", "display_name": "Username and password", "kind": "credentials"},
+            {"name": "password", "display_name": "Email address and password", "kind": "credentials"},
         ]
         # Derived from the same registry, for the clients that already parse them.
         assert authentication["auth_types"] == ["oauth2", "password"]
@@ -241,7 +256,7 @@ def test_a_password_only_server_advertises_no_redirect_provider(_clean_env, db_c
     with _client(db_conn, password_auth=True) as client:
         authentication = client.get("/api/config").json()["authentication"]
         assert authentication["providers"] == [
-            {"name": "password", "display_name": "Username and password", "kind": "credentials"}
+            {"name": "password", "display_name": "Email address and password", "kind": "credentials"}
         ]
         assert authentication["auth_types"] == ["password"]
         assert authentication["oauth2_providers"] == []
@@ -274,7 +289,7 @@ def test_the_providers_endpoint_lists_every_way_in(_clean_env, db_conn):
     with _client(db_conn, providers=[OAuth2SignInProvider(_google_config()), PasswordSignInProvider()]) as client:
         assert client.get("/api/auth/providers").json() == [
             {"name": "google", "display_name": "Google", "kind": "redirect"},
-            {"name": "password", "display_name": "Username and password", "kind": "credentials"},
+            {"name": "password", "display_name": "Email address and password", "kind": "credentials"},
         ]
 
 
@@ -286,7 +301,7 @@ def test_the_providers_endpoint_needs_no_web_channel(_clean_env, db_conn):
     with TestClient(app) as client:
         assert client.get("/api/config").status_code == 404  # noqa: PLR2004
         assert client.get("/api/auth/providers").json() == [
-            {"name": "password", "display_name": "Username and password", "kind": "credentials"}
+            {"name": "password", "display_name": "Email address and password", "kind": "credentials"}
         ]
 
 

@@ -31,18 +31,27 @@ from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatc
 #: the stored row and the wire contract cannot drift apart.
 PASSWORD_PROVIDER = "password"
 
-#: A local username, lowercased. Letters/digits/dot/hyphen, starting with a letter.
+#: A local account's login, which is an email address (ADR 0069).
 #:
-#: The underscore is banned, and that is load-bearing rather than taste: the local ``user_id`` *is*
-#: the normalized username (see :func:`user_id_for`), and the OAuth2 side mints ``google_<sub>``
-#: (``providers._google_user_factory``). With ``_`` unavailable no local username can ever be
-#: spelled to land on an OAuth2 user's row — the two id spaces cannot overlap, so a local account
-#: can never be created *onto* a Google identity, whatever an administrator types.
+#: It used to be a bare username, and the underscore was banned so that a local id could never be
+#: spelled to land on ``google_<sub>``. That defence is gone because the collision it prevented is
+#: gone: every provider now resolves to an account keyed by the *same* normalized email, and
+#: landing on the same row is the point. What replaces it is the verification rule — a redirect
+#: provider only links when its issuer says the address is verified (``session_store``).
 #:
-#: The character set is also a subset of what the launcher's admin relay accepts in a path segment
-#: (``crates/ragbits/src/admin.rs`` — alphanumeric plus ``_-.``), so every local user id this package
-#: can produce is addressable through it. A ``:``-separated scheme would not have been.
-USERNAME_PATTERN = re.compile(r"^[a-z][a-z0-9.-]{2,63}$")
+#: Deliberately permissive rather than an RFC 5322 parser: this is a *normalization and sanity*
+#: check, not a decision about whether mail would be delivered. It refuses whitespace, a missing
+#: ``@``, an empty side, and anything over the SMTP path limit — enough that the value is safe as a
+#: key and as a path segment through the launcher's admin relay.
+#: Local part restricted to the characters the whole pipeline supports: the launcher's relay
+#: splices this id into a URL path (`admin.rs::is_relayable_user_id`), so `/?#%` and friends are
+#: not merely unusual — they would create an account the console lists and can never edit.
+#: ``+`` is in (plus-addressing is common and the relay admits it); ``%`` is out (a percent in a
+#: path invites double-decoding somewhere).
+EMAIL_PATTERN = re.compile(r"^[A-Za-z0-9._+-]{1,64}@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$")
+
+#: RFC 5321's ceiling on a reverse-path. Also the bound the console and the launcher agree on.
+MAX_EMAIL_LENGTH = 320
 
 #: Floor on a password's length. Above NIST SP 800-63B's 8, because a local account here has no
 #: second factor, no email-based recovery, and — throttling being per-instance (ADR 0025) —
@@ -82,24 +91,35 @@ class Credential:
     updated_at: datetime
 
 
-def normalize_username(raw: str) -> str:
-    """The canonical form of a typed username: surrounding space dropped, lowercased.
+def normalize_email(raw: str) -> str:
+    """The canonical form of an address: surrounding space dropped, lowercased.
 
-    Applied on *every* path that names a user — login, set, change — so that ``Alice``, ``alice``
-    and `` alice `` are one account rather than three, and so a login can never miss a credential
-    that a differently-cased set-password call wrote.
+    Applied on *every* path that names a user — login, set, change, the directory, a pending
+    grant — so that ``Alice@x.com``, ``alice@x.com`` and `` alice@x.com `` are one account rather
+    than three, and so a login can never miss a credential that a differently-cased set-password
+    call wrote.
+
+    The single spelling on purpose. Under ADR 0069 the address *is* the account key across every
+    provider, so a second copy of this rule anywhere — a bare ``.strip().lower()`` inlined at a
+    call site — is a way for two paths to disagree about which row an address names.
     """
     return raw.strip().lower()
 
 
 def validate_username(raw: str) -> str:
-    """Normalize and check a username, or raise :class:`InvalidCredentialError`."""
-    username = normalize_username(raw)
-    if not USERNAME_PATTERN.match(username):
-        raise InvalidCredentialError(
-            "Username must be 3-64 characters of lowercase letters, digits, '.' or '-', and start with a letter"
-        )
-    return username
+    """Normalize and check a local account's login address, or raise
+    :class:`InvalidCredentialError`.
+
+    Kept under its old name because it is the same slot in every caller — what changed is that the
+    value is an email (ADR 0069), which is what lets a password account and a Google account be one
+    person.
+    """
+    address = normalize_email(raw)
+    if len(address) > MAX_EMAIL_LENGTH:
+        raise InvalidCredentialError(f"An email address is at most {MAX_EMAIL_LENGTH} characters")
+    if not EMAIL_PATTERN.match(address):
+        raise InvalidCredentialError("A local account signs in with an email address, e.g. ada@example.com")
+    return address
 
 
 def validate_password(password: str) -> str:
@@ -116,15 +136,14 @@ def validate_password(password: str) -> str:
     return password
 
 
-def user_id_for(username: str) -> str:
-    """The ``auth/users`` id a local username owns.
-
-    Derived rather than allocated, which is what lets login resolve a credential in one point read
-    with no ``username -> user_id`` index to keep consistent. The cost is that renaming a local user
-    is a new identity, not an update — acceptable for a provider whose whole point is a deployment
-    with no directory behind it, and recorded here so nobody mistakes it for an oversight.
-    """
-    return normalize_username(username)
+def mask_email(email: str | None) -> str:
+    """A log-safe form of an email: keep the domain (useful for debugging RBAC), mask the local part
+    so the full address (PII) doesn't land in logs. ``a***@corp.example``; a malformed value or
+    ``None`` becomes a placeholder rather than leaking whatever it was."""
+    if not email or "@" not in email:
+        return "<redacted>"
+    local, _, domain = email.partition("@")
+    return f"{local[:1]}***@{domain}"
 
 
 async def hash_password(password: str) -> str:

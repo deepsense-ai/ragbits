@@ -56,7 +56,7 @@ function providersFrom(
             ? [
                   {
                       name: PASSWORD,
-                      displayName: 'Username and password',
+                      displayName: 'Email address and password',
                       kind: 'credentials' as const,
                   },
               ]

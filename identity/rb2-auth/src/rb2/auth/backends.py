@@ -17,15 +17,16 @@ import re
 import secrets
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 import httpx
 from rb2.db import Database
 
 from .config import ADMIN_ROLE
+from .credentials import mask_email
 from .google_groups import fetch_google_groups
 from .providers import OAuth2Provider, claim_is_true, derive_tenant_key
-from .session_store import AuthSessionStore
+from .session_store import AddressSuperseded, AuthSessionStore, UnverifiedIdentity
 from .types import AuthenticationResponse, Session, User
 
 logger = logging.getLogger(__name__)
@@ -134,7 +135,13 @@ class OAuth2AuthenticationBackend:
             # thing PKCE exists to keep out of it.
             params["code_challenge"] = code_challenge
             params["code_challenge_method"] = "S256"
-        return f"{self.provider.authorize_url}?{urlencode(params)}"
+        # ``&`` when the endpoint already carries a query, not always ``?``. Every value below is
+        # escaped, but the base is the issuer's own: an ``authorization_endpoint`` published as
+        # ``https://idp.example/auth?realm=corp`` — the shape Keycloak-style deployments serve —
+        # would otherwise become ``...?realm=corp?response_type=code``, where ``response_type`` is
+        # read as part of ``realm``'s value and the request is malformed.
+        separator = "&" if urlsplit(self.provider.authorize_url).query else "?"
+        return f"{self.provider.authorize_url}{separator}{urlencode(params)}"
 
     def generate_authorize_url(self) -> tuple[str, str]:
         """Return (authorize_url, state). Caller must persist the state before redirecting."""
@@ -219,8 +226,11 @@ class OAuth2AuthenticationBackend:
             tenant_key = self.provider.tenant_key_for(user)
             user = user.model_copy(update={"metadata": {**user.metadata, "tenant_key": tenant_key}})
 
-            await self.session_store.upsert_user(
-                user_id=user.user_id,
+            # The account this sign-in resolves to may not be the one the factory proposed: an
+            # identity linked earlier wins over the address (ADR 0069). Take the id back and stamp
+            # the session with it, or ownership and the session would name an account that is not
+            # the one the directory actually holds.
+            resolved = await self.session_store.upsert_user(
                 email=user.email,
                 name=user.full_name or user.username,
                 picture=user.metadata.get("picture"),
@@ -228,7 +238,36 @@ class OAuth2AuthenticationBackend:
                 provider=self.provider.name,
                 tenant_key=user.metadata.get("tenant_key"),
                 email_verified=claim_is_true(user.metadata.get("verified_email")),
+                subject=user.subject,
             )
+            # Adopt both halves of the resolution into the snapshot the session will freeze:
+            # the id (an identity linked earlier wins over the address) and the tenant (the
+            # account's stored one — the tenant THIS provider derived is only used when the
+            # account was created just now). The snapshot is what every later request's
+            # Principal reads, so a provider-fresh tenant here would split one person's data
+            # across two isolation boundaries.
+            user = user.model_copy(
+                update={
+                    "user_id": resolved.user_id,
+                    "metadata": {**user.metadata, "tenant_key": resolved.tenant_key},
+                }
+            )
+
+            # Refused at the door, exactly as the local password backend refuses (`password.py`),
+            # and this is the read that makes that module's "the two doors agree" claim true. A
+            # disabled account was already 403ed on every later request by `_with_project_access`,
+            # so this is not a bypass being closed — it is the session row that should never have
+            # been written: rows an operator's switch-off leaves behind, which a later re-enable
+            # would silently turn back into live logins.
+            _, disabled = await self.session_store.get_user_access(resolved.user_id)
+            if disabled:
+                logger.info(
+                    "Refused a %s sign-in for disabled account '%s' (%s)",
+                    self.provider.name,
+                    resolved.user_id,
+                    mask_email(user.email),
+                )
+                return AuthenticationResponse(success=False, error_message="This account is disabled")
 
             # The live Google access token is deliberately NOT persisted: userinfo and groups were
             # fetched above during this call, nothing reads it back afterwards, and a plaintext ~1h
@@ -242,8 +281,26 @@ class OAuth2AuthenticationBackend:
                 token_type=token_type,
             )
             await self.session_store.create_session(session)
-            logger.info("User '%s' authenticated via %s", user.username, self.provider.name)
+            logger.info(
+                "Account '%s' (%s) authenticated via %s",
+                user.user_id,
+                mask_email(user.email),
+                self.provider.name,
+            )
             return AuthenticationResponse(success=True, user=user, session_id=session.session_id)
+
+        except AddressSuperseded as exc:
+            # The address's previous holder verifiably moved away; whoever the issuer gave it to
+            # next must not inherit the account (P1-4). An administrator has to decide.
+            logger.warning("Refused a %s sign-in: %s", self.provider.name, exc)
+            return AuthenticationResponse(success=False, error_message=str(exc))
+
+        except UnverifiedIdentity as exc:
+            # Not an error in this server: the issuer authenticated someone and would not vouch for
+            # the address, so there is no account this sign-in may reach (ADR 0069). A refusal the
+            # person can act on — ask an administrator — rather than a 500 that reads like a bug.
+            logger.warning("Refused a %s sign-in: %s", self.provider.name, exc)
+            return AuthenticationResponse(success=False, error_message=str(exc))
 
         except Exception:
             logger.exception("OAuth2 authentication failed")

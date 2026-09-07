@@ -39,7 +39,7 @@ from rb2.web import extension as web_extension
 from rb2.auth import extension as auth_extension
 from rb2.auth.embed_tokens import mint_embed_token, verify_embed_token
 from rb2.auth.session_store import AuthSessionStore
-from rb2.auth.tables import SESSIONS, SESSIONS_BY_EXPIRY, USERS, USERS_BY_EMAIL, to_ms
+from rb2.auth.tables import SESSIONS, SESSIONS_BY_EXPIRY, USERS, to_ms
 from rb2.serve.identity import get_principal
 
 
@@ -73,11 +73,8 @@ def _cleanup_auth_rows(db_conn, ids: dict[str, str]) -> None:
         if session is not None:
             txn.delete(SESSIONS, (ids["session_id"],))
             txn.delete(SESSIONS_BY_EXPIRY, (to_ms(session["expires_at"]), ids["session_id"]))
-        user = txn.get(USERS, (ids["user_id"],))
-        if user is not None:
+        if txn.get(USERS, (ids["user_id"],)) is not None:
             txn.delete(USERS, (ids["user_id"],))
-            if user.get("email"):
-                txn.delete(USERS_BY_EMAIL, (user["email"].strip().lower(), ids["user_id"]))
 
 
 # --- AuthSessionStore --------------------------------------------------------------------------
@@ -133,17 +130,26 @@ async def test_oauth_state_return_to_roundtrips(db_conn):
 async def test_upsert_user_updates_on_conflict(db_conn, auth_ids):
     store = AuthSessionStore(db_conn)
     try:
-        await store.upsert_user(user_id=auth_ids["user_id"], email="old@example.com", name="Old Name")
+        first = await store.upsert_user(
+            email="old@example.com",
+            name="Old Name",
+            provider="google",
+            subject=auth_ids["user_id"],
+            email_verified=True,
+        )
         await store.upsert_user(
-            user_id=auth_ids["user_id"],
+            subject=auth_ids["user_id"],
             email="new@example.com",
             name="New Name",
             picture="https://example.com/pic.jpg",
             hd="corp.example",
             provider="google",
+            # A provider-named write is a sign-in, and a sign-in reaches an account only with a
+            # verified address (ADR 0069) — this row stands for one that succeeded.
+            email_verified=True,
         )
         with db_conn.read() as view:
-            row = view.get(USERS, (auth_ids["user_id"],))
+            row = view.get(USERS, (first.user_id,))
         assert row["email"] == "new@example.com"
         assert row["name"] == "New Name"
         assert row["picture"] == "https://example.com/pic.jpg"
@@ -161,17 +167,17 @@ async def test_upsert_user_profile_survives_session_expiry(db_conn, auth_ids):
     session = _make_session(auth_ids["session_id"], user, ttl_hours=-1)
     try:
         await store.create_session(session)
-        await store.upsert_user(
-            user_id=user.user_id,
+        account = await store.upsert_user(
             email=user.email,
             name=user.username,
             picture=user.metadata.get("picture"),
             hd=user.metadata.get("hd"),
             provider="google",
+            email_verified=True,
         )
         await store.cleanup_expired()  # drops the (already-expired) session row
         with db_conn.read() as view:
-            row = view.get(USERS, (auth_ids["user_id"],))
+            row = view.get(USERS, (account.user_id,))
         assert row is not None
         assert row["picture"] == "https://example.com/pic.jpg"
         assert row["hd"] == "corp.example"
@@ -279,12 +285,13 @@ def test_project_user_admin_endpoint_is_launcher_only(app_client, launcher, db_c
     store = AuthSessionStore(db_conn)
     import asyncio
 
-    asyncio.run(store.upsert_user(user_id=auth_ids["user_id"], email="a@example.com", name="Ada"))
+    account = asyncio.run(store.upsert_user(email="a@example.com", name="Ada")).user_id
+    auth_ids["user_id"] = account
     try:
         assert app_client.get("/api/auth/admin/users").status_code == 401
         response = app_client.get("/api/auth/admin/users", headers=launcher.headers(SCOPE_ADMIN))
         assert response.status_code == 200
-        assert any(user["user_id"] == auth_ids["user_id"] for user in response.json())
+        assert any(user["user_id"] == account for user in response.json())
 
         updated = app_client.patch(
             f"/api/auth/admin/users/{auth_ids['user_id']}",
@@ -407,9 +414,9 @@ def test_disabling_a_user_revokes_their_embed_token_immediately(app_client, db_c
     """
     import asyncio
 
-    ids = {"user_id": "embed-revoked", "session_id": "unused"}
     store = AuthSessionStore(db_conn)
-    asyncio.run(store.upsert_user(user_id=ids["user_id"], email="revoked@example.com", name="Revoked"))
+    account = asyncio.run(store.upsert_user(email="revoked@example.com", name="Revoked")).user_id
+    ids = {"user_id": account, "session_id": "unused"}
     token = mint_embed_token(user_id=ids["user_id"], tenant_key="t", secret="test-embed-secret")
     headers = {"Authorization": f"Bearer {token}"}
     try:
@@ -431,9 +438,9 @@ def test_project_roles_reach_an_embed_principal_too(app_client, db_conn):
     two different things depending on how the person arrived."""
     import asyncio
 
-    ids = {"user_id": "embed-roled", "session_id": "unused"}
     store = AuthSessionStore(db_conn)
-    asyncio.run(store.upsert_user(user_id=ids["user_id"], email="roled@example.com", name="Roled"))
+    account = asyncio.run(store.upsert_user(email="roled@example.com", name="Roled")).user_id
+    ids = {"user_id": account, "session_id": "unused"}
     asyncio.run(store.update_user_access(ids["user_id"], roles=["reviewer"], disabled=False))
     token = mint_embed_token(user_id=ids["user_id"], tenant_key="t", secret="test-embed-secret")
     try:
@@ -510,8 +517,10 @@ def test_google_oauth2_flow_authorize_callback_agui_and_history(monkeypatch, db_
     monkeypatch.delenv("RAGBITS_AUTH_DISABLED", raising=False)
     monkeypatch.delenv("EMBED_SIGNING_SECRET", raising=False)
 
-    user_id = f"google_{uuid.uuid4().hex[:8]}"
-    email = f"{user_id}@acme-corp.example"
+    # The address names the account; the account's own id is allocated (ADR 0071), so the test
+    # asks for it after the sign-in rather than predicting it.
+    sub = uuid.uuid4().hex[:8]
+    email = f"user-{sub}@acme-corp.example"
 
     class StubAdapter:
         sdk = "stub"
@@ -537,7 +546,7 @@ def test_google_oauth2_flow_authorize_callback_agui_and_history(monkeypatch, db_
             return_value=httpx.Response(
                 200,
                 json={
-                    "id": user_id.removeprefix("google_"),
+                    "id": sub,
                     "email": email,
                     "name": "E2E Test User",
                     "picture": "https://lh3.googleusercontent.com/e2e.jpg",
@@ -585,6 +594,10 @@ def test_google_oauth2_flow_authorize_callback_agui_and_history(monkeypatch, db_
             conversations = client.get("/api/conversations").json()["conversations"]
             assert any(c["conversation_id"] == "conv-e2e-oauth" for c in conversations)
 
+    import asyncio
+
+    user_id = asyncio.run(AuthSessionStore(db_conn).account_for_address(email))
+    assert user_id is not None, "the sign-in created an account for that address"
     try:
         with db_conn.read() as view:
             # The verified hd claim is what places the conversation in the Workspace tenant.
@@ -610,8 +623,6 @@ def test_google_oauth2_flow_authorize_callback_agui_and_history(monkeypatch, db_
             user = txn.get(USERS, (user_id,))
             if user is not None:
                 txn.delete(USERS, (user_id,))
-                if user.get("email"):
-                    txn.delete(USERS_BY_EMAIL, (user["email"].strip().lower(), user_id))
             for key, row in txn.prefix(SESSIONS):
                 if row["user_id"] == user_id:
                     txn.delete(SESSIONS, key)
@@ -757,7 +768,8 @@ def test_a_legacy_root_cookie_cannot_shadow_a_fresh_sign_in(monkeypatch, tenant,
     # when a legacy root cookie becomes a separate, shadowing cookie rather than one this overwrites.
     monkeypatch.setenv("BASE_URL", "http://localhost:8000/travel")
 
-    user_id = f"google_{uuid.uuid4().hex[:8]}"
+    sub = uuid.uuid4().hex[:8]
+    user_id = f"user-{sub}@acme-corp.example"
     app = build_fastapi_app(adapters={}, db=db_conn)
     with respx.mock(assert_all_called=False) as respx_mock:
         respx_mock.post("https://oauth2.googleapis.com/token").mock(
@@ -767,8 +779,8 @@ def test_a_legacy_root_cookie_cannot_shadow_a_fresh_sign_in(monkeypatch, tenant,
             return_value=httpx.Response(
                 200,
                 json={
-                    "id": user_id.removeprefix("google_"),
-                    "email": f"{user_id}@acme-corp.example",
+                    "id": sub,
+                    "email": user_id,
                     "name": "Shadow Test",
                     "verified_email": True,
                 },
@@ -1205,10 +1217,11 @@ def test_creating_a_user_returns_a_pending_directory_row(provisioning_client, la
 
 
 def test_a_created_user_is_editable_through_the_existing_patch_route(provisioning_client, launcher, address):
-    """The id a create hands back has to survive the launcher's `[A-Za-z0-9_.-]` path check, or the
-    console would list a row it could never edit."""
+    """The id a create hands back has to survive the launcher's path check (`[A-Za-z0-9_.-@]`
+    since ADR 0069 — the id is an address now), or the console would list a row it could never
+    edit."""
     created = _create(provisioning_client, launcher, address).json()
-    assert all(char.isalnum() or char in "_-." for char in created["user_id"])
+    assert all(char.isalnum() or char in "_-.@" for char in created["user_id"])
     updated = provisioning_client.patch(
         f"/api/auth/admin/users/{created['user_id']}",
         headers=launcher.headers(SCOPE_ADMIN),
@@ -1265,11 +1278,11 @@ def test_an_undeclared_role_already_held_stays_editable(provisioning_client, lau
     import asyncio
 
     store = AuthSessionStore(db_conn)
-    asyncio.run(store.upsert_user(user_id="google_legacy", email="grace@example.com", name="Grace"))
-    asyncio.run(store.update_user_access("google_legacy", roles=["wizard"], disabled=False))
+    legacy = asyncio.run(store.upsert_user(email="grace@example.com", name="Grace")).user_id
+    asyncio.run(store.update_user_access(legacy, roles=["wizard"], disabled=False))
 
     updated = provisioning_client.patch(
-        "/api/auth/admin/users/google_legacy",
+        f"/api/auth/admin/users/{legacy}",
         headers=launcher.headers(SCOPE_ADMIN),
         json={"roles": ["wizard", "admin"], "disabled": False},
     )

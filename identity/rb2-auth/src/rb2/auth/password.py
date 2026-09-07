@@ -34,8 +34,8 @@ from .backends import new_session
 from .credentials import (
     PASSWORD_PROVIDER,
     InvalidCredentialError,
+    mask_email,
     spend_absent_user_work,
-    user_id_for,
     validate_username,
     verify_password,
 )
@@ -89,11 +89,18 @@ class PasswordAuthenticationBackend:
             return LoginRefused("credentials")
 
         if self.throttles.blocked(username=normalized, address=address):
-            logger.warning("Local login throttled for username '%s'", normalized)
+            # Masked: this line lands in the agent's log, which the console serves to any
+            # authenticated role (`GET /ragbits/api/agents/{name}/logs` carries no role layer), so a
+            # full address here would make that log an enumerable user directory. The domain is
+            # kept because it is what makes a throttle line useful.
+            logger.warning("Local login throttled for %s", mask_email(normalized))
             return LoginRefused("throttled")
 
-        user_id = user_id_for(normalized)
-        credential = await self.session_store.get_credential(user_id)
+        # The address names the account; it is no longer the account's id (ADR 0071). One point
+        # read, and the same read a redirect sign-in makes — which is what keeps "a password on
+        # Monday, Google on Tuesday" one account.
+        user_id = await self.session_store.account_for_address(normalized)
+        credential = await self.session_store.get_credential(user_id) if user_id else None
         if credential is None:
             await spend_absent_user_work(password)
             self.throttles.record_failure(username=normalized, address=address)
@@ -109,10 +116,11 @@ class PasswordAuthenticationBackend:
             # Refused at the door, not only at `get_principal`. Without this a switched-off user
             # still mints a valid session row on every attempt — rows that outlive nothing useful
             # and that a later re-enable would silently turn back into live logins.
-            logger.info("Local login refused for disabled user '%s'", user_id)
+            logger.info("Local login refused for disabled account '%s' (%s)", user_id, mask_email(normalized))
             return LoginRefused("disabled")
 
         self.throttles.record_success(username=normalized, address=address)
+        tenant_key = await self.session_store.account_tenant(user_id) or user_id
         if rehashed is not None:
             # The argon2 parameters moved since this secret was stored. Nothing the user knows
             # changed, so this must not disturb `must_change_password`.
@@ -129,14 +137,25 @@ class PasswordAuthenticationBackend:
             groups=[],
             metadata={
                 "provider": PASSWORD_PROVIDER,
-                # No hosted domain and no verified address to derive tenancy from, so a local user
-                # is their own tenant — decided once, here, like every other provider.
-                "tenant_key": user_id,
+                # The ACCOUNT's stored tenant, not one derived here: this row may have been
+                # created by a Google sign-in whose tenant is the Workspace domain, and a
+                # password session stamping `user_id` instead would put the same person's data
+                # behind a different isolation boundary (P0-1 of the linking review). The
+                # fallback covers a row provisioned before tenants were stamped.
+                "tenant_key": tenant_key,
             },
         )
         session = new_session(user, provider=PASSWORD_PROVIDER, expiry_hours=self.session_expiry_hours)
         await self.session_store.create_session(session)
-        logger.info("User '%s' authenticated via %s (roles=%d)", user_id, PASSWORD_PROVIDER, len(roles))
+        # The account id correlates this across a rename; the masked address says which domain and
+        # roughly who, at the time of the event, without putting PII in a viewer-readable file.
+        logger.info(
+            "Account '%s' (%s) authenticated via %s (roles=%d)",
+            user_id,
+            mask_email(normalized),
+            PASSWORD_PROVIDER,
+            len(roles),
+        )
         return LoginAccepted(
             user=user,
             session_id=session.session_id,

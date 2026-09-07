@@ -101,6 +101,21 @@ fn checked(name: &str, url: &str, insecure: bool) -> Result<Remote> {
 struct CredentialsFile {
     #[serde(default)]
     remotes: BTreeMap<String, Credential>,
+    /// The console session for the launcher on *this* host, keyed by its port — one machine may
+    /// run more than one. Separate from `remotes`: that map holds IdP tokens an edge validates,
+    /// this holds a session id the launcher itself minted (ADR 0067).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    local: BTreeMap<String, LocalSession>,
+}
+
+/// A console session the CLI holds for the local launcher. The session id is a bearer: the file
+/// is 0600 for the same reason it already was, and `ragbits revoke` is the answer to a stolen one.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LocalSession {
+    pub session: String,
+    /// Who signed in, for `ragbits logout --local` and the home menu to name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subject: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -149,6 +164,26 @@ fn store_credential(remote: &Remote, credential: Credential) -> Result<()> {
     let mut file = load_credentials()?;
     file.remotes.insert(remote.name.clone(), credential);
     save_credentials(&file)
+}
+
+/// The stored console session for the launcher on this host's `port`, if any.
+pub fn local_session(port: u16) -> Result<Option<LocalSession>> {
+    Ok(load_credentials()?.local.remove(&port.to_string()))
+}
+
+pub fn store_local_session(port: u16, session: LocalSession) -> Result<()> {
+    let mut file = load_credentials()?;
+    file.local.insert(port.to_string(), session);
+    save_credentials(&file)
+}
+
+pub fn forget_local_session(port: u16) -> Result<bool> {
+    let mut file = load_credentials()?;
+    let had = file.local.remove(&port.to_string()).is_some();
+    if had {
+        save_credentials(&file)?;
+    }
+    Ok(had)
 }
 
 pub fn forget_credential(remote: &Remote) -> Result<bool> {

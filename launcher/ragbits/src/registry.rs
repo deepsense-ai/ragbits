@@ -199,6 +199,16 @@ impl Registry {
         Ok(value)
     }
 
+    /// The underlying database, for sibling modules that keep their own tables in this file.
+    ///
+    /// `crate::admin_accounts` owns the `admin/*` tables (console accounts, credentials, sessions)
+    /// and follows the same rules this module does — module-prefixed table names (ADR 0014), JSON
+    /// values, reads that tolerate a table never created. Handing out the database rather than
+    /// growing this module keeps the registry about the project map.
+    pub(crate) fn database(&self) -> &redb::Database {
+        &self.db
+    }
+
     /// Remove a project, reporting whether it was registered at all.
     pub fn remove(&self, name: &str) -> Result<bool> {
         let txn = self.db.begin_write()?;

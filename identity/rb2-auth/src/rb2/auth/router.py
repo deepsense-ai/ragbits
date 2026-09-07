@@ -41,7 +41,8 @@ from .credentials import (
     PASSWORD_PROVIDER,
     InvalidCredentialError,
     hash_password,
-    user_id_for,
+    mask_email,
+    normalize_email,
     validate_password,
     validate_username,
     verify_password,
@@ -56,7 +57,7 @@ from .registry import (
     SignInUnavailableError,
     registry_of,
 )
-from .session_store import AuthSessionStore
+from .session_store import AddressSuperseded, AuthSessionStore
 from .types import User
 
 logger = logging.getLogger(__name__)
@@ -372,6 +373,25 @@ async def update_admin_user(user_id: str, body: AdminUserAccess, request: Reques
     return updated
 
 
+@router.delete("/admin/addresses/{address}", status_code=200)
+async def release_admin_address(address: str, request: Request) -> dict:
+    """Detach an address from the account holding it — the recycled-address answer (ADR 0071).
+
+    A release, never a transfer. The address becomes free, so the next verified sign-in under it
+    opens an account of its own; the previous holder keeps their history, their other addresses and
+    every identity linked to them. This is the one lever an administrator has when an issuer has
+    genuinely given someone else's address to a new person, and it is deliberately separate from
+    role changes — the old shape rode along on a role update and unlinked identities as a side
+    effect, which made "fix a mistaken lock" and "hand over an address" the same button.
+    """
+    _require_launcher(request)
+    released = await AuthSessionStore(request.app.state.db).release_address(address)
+    if released is None:
+        raise HTTPException(status_code=404, detail="No account holds that address")
+    logger.info("Address %s released from account '%s'", mask_email(address), released)
+    return {"address": normalize_email(address), "released_from": released}
+
+
 @router.put("/admin/users/{user_id}/password", status_code=204)
 async def set_admin_user_password(user_id: str, body: SetPasswordRequest, request: Request) -> Response:
     """Provision (or reset) a local account's password. Launcher-scoped, like the rest of `/admin`.
@@ -382,28 +402,49 @@ async def set_admin_user_password(user_id: str, body: SetPasswordRequest, reques
     reset of an existing account goes through the same upsert, which preserves its ``roles`` and
     ``disabled`` — resetting a password does not restore access an operator revoked.
 
-    ``user_id`` must be a well-formed local username. That is what keeps this route inside its own
-    id space: without the check an administrator could aim it at ``google_1234…`` and staple a
-    local password onto an OAuth2 identity, turning a directory row nobody can impersonate into one
-    anybody holding this route can.
+    ``user_id`` is an *address* here, not an account id — this route provisions a password for an
+    address, and normalizes it the one way every other path does
+    (:func:`~rb2.auth.credentials.normalize_email`), which is what keeps it landing on the row a
+    sign-in would reach rather than minting a near-miss beside it — ``Ada@Example.com `` and
+    ``ada@example.com`` are one account, and ``ada`` is not an account at all.
+
+    Attaching a password to an account a redirect provider also reaches is the *intended* shape,
+    not the danger it was under provider-scoped ids: one person, one account, several ways in. The
+    one thing this route still refuses outright is an address another account left behind — its
+    previous holder still owns it, and stapling a credential on would reopen an address they have
+    moved away from (409, :class:`~rb2.auth.session_store.AddressSuperseded`).
 
     204 rather than the credential row: there is nothing safe to echo back, and a body here would be
     the one response in the package shaped like a password record.
     """
     _require_launcher(request)
+    store = AuthSessionStore(request.app.state.db)
+    # The console holds account ids (they are what `list_users` returns), while provisioning a
+    # brand-new account can only name an address — nobody can know an id that has not been
+    # allocated yet. So this segment is whichever of the two it turns out to be: an id we already
+    # hold names its own account, and anything else has to be a well-formed address.
+    known = await store.get_account(user_id)
+    address = known.get("email") if known is not None else user_id
     try:
-        username = validate_username(user_id)
+        username = validate_username(address or "")
         validate_password(body.password)
     except InvalidCredentialError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    await AuthSessionStore(request.app.state.db).set_password(
-        user_id_for(username),
-        username=username,
-        password_hash=await hash_password(body.password),
-        must_change_password=body.must_change_password,
-    )
-    logger.info("Local password set for user '%s' (must_change=%s)", username, body.must_change_password)
+    try:
+        await store.set_password(
+            username,
+            username=username,
+            password_hash=await hash_password(body.password),
+            must_change_password=body.must_change_password,
+        )
+    except AddressSuperseded as exc:
+        # The address was left behind by another account and still belongs to it (ADR 0071):
+        # provisioning onto it would hand a new holder the old one. Release it first.
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    # Masked, like every other address this package logs: the agent's log file is served by the
+    # console to any authenticated role, so a full address here is a directory entry anyone can read.
+    logger.info("Local password set for %s (must_change=%s)", mask_email(username), body.must_change_password)
     return Response(status_code=204)
 
 
@@ -491,7 +532,7 @@ async def change_own_password(
         # The row vanished between the read above and this write — the account was removed
         # mid-request. Do not recreate it.
         raise HTTPException(status_code=404, detail="No local credential for this account")
-    logger.info("Local password changed by user '%s'", session.user.user_id)
+    logger.info("Local password changed by account '%s'", session.user.user_id)
     return Response(status_code=204)
 
 
@@ -527,7 +568,12 @@ async def create_admin_user(body: AdminUserCreate, request: Request) -> dict:
 
 
 async def _create_local_user(store: AuthSessionStore, body: AdminUserCreate, roles: list[str]) -> dict:
-    """A complete local account: username, secret and roles, usable the moment this returns."""
+    """A complete local account: address, secret and roles, usable the moment this returns.
+
+    The login is an email under ADR 0069, so this account is the same row a later Google or OIDC
+    sign-in for that address will resolve to. A row an operator already pre-created for the address
+    is adopted rather than refused — it is the same person, now being given a password.
+    """
     try:
         username = validate_username(body.username or "")
         validate_password(body.password or "")
@@ -535,7 +581,7 @@ async def _create_local_user(store: AuthSessionStore, body: AdminUserCreate, rol
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     created = await store.create_local_user(
-        user_id_for(username),
+        username,
         username=username,
         password_hash=await hash_password(body.password or ""),
         roles=roles,
@@ -545,21 +591,26 @@ async def _create_local_user(store: AuthSessionStore, body: AdminUserCreate, rol
         # Refused rather than reset. `set_password` is the route that overwrites an existing
         # secret, and it says so; "add a user" quietly resetting someone's password would be the
         # worst kind of surprise on this surface.
-        raise HTTPException(status_code=409, detail="That username is already taken")
-    logger.info("Local account '%s' created from the console (roles=%d)", username, len(roles))
+        raise HTTPException(status_code=409, detail="That address already has an account")
+    logger.info("Local account created from the console for %s (roles=%d)", mask_email(username), len(roles))
     return created
 
 
 async def _create_pending_user(store: AuthSessionStore, body: AdminUserCreate, roles: list[str]) -> dict:
     """A grant held against an address until its owner first signs in."""
-    email = (body.email or "").strip()
     name = (body.name or "").strip()
-    if not email or "@" not in email or len(email) > 320:
-        raise HTTPException(status_code=422, detail="Invalid email")
+    # The same validation a credential address goes through, not a looser one. A pending row is
+    # keyed by the normalized address (ADR 0069), so anything this accepts that a sign-in would
+    # normalize differently — or reject outright — is a grant nobody can ever claim: `ada@localhost`
+    # and `Ada@Example.com ` both wrote rows no first sign-in matched.
+    try:
+        email = validate_username(body.email or "")
+    except InvalidCredentialError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     if not name or len(name) > 200:
         raise HTTPException(status_code=422, detail="Invalid name")
 
-    created = await store.create_pending_user(email=email, name=name, roles=roles, provider=body.provider)
+    created = await store.create_pending_user(email=email, name=name, roles=roles)
     if created is None:
         raise HTTPException(status_code=409, detail="That address is already in the directory")
     return created
@@ -609,6 +660,20 @@ async def providers(request: Request) -> list[dict[str, str]]:
     *do* something that cannot be done.
     """
     return registry_of(request.app).descriptions()
+
+
+def _own_home() -> str:
+    """Where this server lives, for a sign-in bounce with nowhere better to go.
+
+    Not ``"/"``. Every agent behind the launcher is served under ``…/{agent}/`` on an origin it
+    shares with the launcher's own console, so a bare ``"/"`` sends the person out of the agent
+    they were signing in to and onto the console — which, now that the console requires its own
+    sign-in (ADR 0067), shows them an administrator login screen and makes a successful sign-in
+    look like a failed one aimed at the wrong system. ``cookie_path()`` already derives this
+    server's own path from ``BASE_URL`` for exactly the same "we do not own this origin" reason.
+    """
+    path = cookie_path()
+    return path if path.endswith("/") else f"{path}/"
 
 
 @router.get("/authorize/{provider}", response_model=AuthorizeResponse)
@@ -686,13 +751,13 @@ async def callback(
 
     ``code``/``state`` are optional because a denied-consent (or otherwise failed) authorization
     redirects with ``error=...`` and no ``code`` at all (RFC 6749 §4.1.2.1) — that's handled the
-    same as any other failed auth attempt (a clean bounce to ``/``), never a 422. That check comes
+    same as any other failed auth attempt (a clean bounce to :func:`_own_home`), never a 422. That check comes
     first, before the provider is even resolved, so a user who clicked "cancel" lands somewhere
     sensible rather than on an error page about a provider name they never typed.
     """
     if error or not code or not state:
         logger.warning("OAuth2 callback for '%s' failed before code exchange (error=%s)", provider, error)
-        return RedirectResponse(url="/", status_code=302)
+        return RedirectResponse(url=_own_home(), status_code=302)
 
     redirect_provider = _redirect_provider(request, provider)
     db = request.app.state.db
@@ -710,7 +775,7 @@ async def callback(
 
     match outcome:
         case SignInCompleted(session_id=session_id):
-            redirect = RedirectResponse(url=return_to or "/", status_code=302)
+            redirect = RedirectResponse(url=return_to or _own_home(), status_code=302)
             _issue_session_cookie(redirect, session_id)
             return redirect
         case SignInFailed(reason="exchange", message=message):

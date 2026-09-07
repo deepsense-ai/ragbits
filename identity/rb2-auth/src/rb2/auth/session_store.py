@@ -3,10 +3,10 @@
 Rewritten from the sync-psycopg version: same public async surface, but the rows now live in the
 embedded redb file under the ``auth`` module namespace (see ``tables.py`` for every table and key
 shape). SQL's implicit machinery becomes explicit here: the upsert's ``ON CONFLICT`` is a
-get-before-put inside the write transaction, the ``lower(email)`` index is the ``users_by_email``
-table this class alone maintains, consume-once state deletion is get+check+delete in ONE write
-transaction, and the TTL sweep walks the ``sessions_by_expiry`` index instead of a ``WHERE
-expires_at <= now()`` delete.
+get-before-put inside the write transaction, the by-email lookup is a point read of the account
+the address keys (ADR 0069 — there is no email index to maintain), consume-once state deletion is
+get+check+delete in ONE write transaction, and the TTL sweep walks the ``sessions_by_expiry``
+index instead of a ``WHERE expires_at <= now()`` delete.
 
 The caller hands in the process-wide :class:`rb2.db.Database`; there is no connection lifecycle
 to own. Write bodies are factored as ``_x_in(txn, ...)`` helpers so they compose inside a single
@@ -15,30 +15,28 @@ to own. Write bodies are factored as ``_x_in(txn, ...)`` helpers so they compose
 
 from __future__ import annotations
 
-import hashlib
-from datetime import datetime, timedelta
+import secrets
+from datetime import timedelta
 from typing import NamedTuple
 
 from rb2.ext.identity import ACCOUNT_ORIGINS, ORIGIN_UNKNOWN
 
-from .credentials import PASSWORD_PROVIDER, Credential
+from .credentials import PASSWORD_PROVIDER, Credential, mask_email, normalize_email
 from .tables import (
+    ADDRESSES,
     AUTH,
     CREDENTIALS,
+    IDENTITIES,
     OAUTH_STATES,
     SESSIONS,
     SESSIONS_BY_EXPIRY,
     USERS,
-    USERS_BY_EMAIL,
     now_utc,
     to_ms,
 )
 from .types import DirectoryUser, Session, SessionStore, User
 
 _STATE_TTL_MINUTES = 10
-
-#: Marks the ``user_id`` of a directory row an operator created before its owner ever signed in.
-PENDING_PREFIX = "pending_"
 
 
 class ConsumedState(NamedTuple):
@@ -55,32 +53,89 @@ class ConsumedState(NamedTuple):
     code_verifier: str | None
 
 
-def pending_user_id(email: str, provider: str) -> str:
-    """The directory id a pre-created row for ``email`` on ``provider`` takes until it is claimed.
+class ResolvedAccount(NamedTuple):
+    """What a sign-in resolved to: the account, and the tenant every session for it must carry.
 
-    *Derived from the address*, which is the whole point: an OAuth provider mints its own opaque id
-    (Google's is ``google_<sub>``) that nobody can know in advance, so a pre-created row can only be
-    found again by the one identifier the operator does know. Deriving it also means pre-creating
-    the same address twice is the same key rather than a second row.
-
-    **The provider is part of the key, and that is a security property.** Identities are
-    provider-scoped: ``alice@corp`` via Google and ``alice@corp`` via some other issuer are two
-    different users, and an operator's grant names one of them. Keyed on the address alone, a grant
-    an operator wrote for one provider would be claimed by the first verified sign-in from *any*
-    provider — handing one issuer's assertion the roles meant for another's, which is the merge-by-
-    email hazard this design exists to avoid.
-
-    A hash rather than the address itself, for two reasons. This id travels as a path segment on
-    ``/admin/users/{user_id}`` — which the launcher restricts to ``[A-Za-z0-9_.-]`` before relaying
-    — and an address contains ``@``, so the literal form would produce a row the console could list
-    and never edit. It also keeps an address out of launcher URLs and access logs.
-
-    The two parts are joined by a NUL, which neither an address nor a provider name can contain, so
-    no pair of (address, provider) can collide with another by straddling the boundary.
+    The tenant rides along because the caller is about to mint a session snapshot, and the
+    snapshot — not the row — is what :class:`Principal` is built from on every later request.
+    A session stamped with the *provider's* freshly-derived tenant instead of the account's
+    stored one splits one person's data across two isolation boundaries (P0-1 of the linking
+    review), which is the defect ADR 0069 exists to remove.
     """
-    material = f"{provider.strip().lower()}\0{email.strip().lower()}"
-    digest = hashlib.sha256(material.encode("utf-8")).hexdigest()
-    return f"{PENDING_PREFIX}{digest[:32]}"
+
+    user_id: str
+    tenant_key: str | None
+
+
+class AddressSuperseded(Exception):
+    """This sign-in's identity and its asserted address name two different accounts.
+
+    The issuer's opaque subject is already linked to one account, and the address it now asserts
+    belongs to another. Both are true statements about a person and they cannot both be acted on:
+    merging the two would move history nobody asked to move, re-binding the identity would hand
+    one person's account to whoever the issuer gave the address to next, and opening a third
+    account is the fork ADR 0071 exists to stop. So this sign-in resolves nothing until an
+    administrator decides, and neither account is touched.
+
+    Provisioning raises it for the neighbouring case: an operator naming an address that another
+    account left behind. Same decision, same answer — an administrator releases the address
+    (`release_address`) or picks a different one.
+
+    The only refusal a human is meant to act on, and the only one that needs one.
+    """
+
+
+class UnverifiedIdentity(Exception):
+    """A sign-in tried to reach an account by an address its issuer will not call verified.
+
+    Linking is by address (ADR 0069), so the issuer's assertion that this signer owns it is the
+    entire basis of the match — an issuer that will not make that assertion may not use the
+    address, whether to join an existing account, to claim a pre-created grant, or to open a new
+    one. Its own type because the router answers it with something the person can act on, which is
+    a different thing from a provider that simply failed.
+    """
+
+
+def new_account_id() -> str:
+    """A fresh opaque account id.
+
+    Opaque, and *allocated* rather than derived, which is the whole point of ADR 0071. v2 derived
+    the id from the address so that linking needed no lookup — and paid for it the first time an
+    issuer changed someone's address: the derivation moved, so the person forked into a second
+    account with a second tenant. An id that is never a function of anything mutable cannot do
+    that. The address is looked up instead (``addresses``), which is one point read.
+
+    Prefixed because this value travels a long way from here — ``owner_user_id`` on a turn, a
+    share's ``grantee_user_id``, a launcher relay path — and an unprefixed hex blob in a log is
+    indistinguishable from every other unprefixed hex blob.
+    """
+    return f"acct_{secrets.token_hex(16)}"
+
+
+def _directory_row(user_id: str, row: dict, *, email_verified: bool | None) -> dict:
+    """The stored account row projected onto the directory shape the launcher is answered with.
+
+    A projection, not ``{**row}``. The three places that answer with an account all go through
+    here, and every one of them is relayed by the launcher to a browser — so a column added to
+    ``users`` later reaches the wire the moment it is written, unless the shape is stated somewhere
+    it has to be edited deliberately. The route's ``response_model`` filters unknown fields today,
+    which makes this a footgun rather than a leak; the footgun is what the ``credentials`` table
+    was split off to disarm, and it belongs disarmed at the store as well.
+
+    Field for field, this is ``AdminUserResponse`` (`router.py`); the two are edited together.
+    """
+    return {
+        "user_id": user_id,
+        "email": row.get("email"),
+        "name": row.get("name"),
+        "picture": row.get("picture"),
+        "provider": row.get("provider"),
+        "tenant_key": row.get("tenant_key"),
+        "roles": list(row.get("roles", [])),
+        "disabled": bool(row.get("disabled")),
+        "pending": bool(row.get("pending")),
+        "email_verified": email_verified,
+    }
 
 
 #: Ceiling on one unfiltered directory listing. Deliberately far above any directory an operator
@@ -133,7 +188,6 @@ class AuthSessionStore(SessionStore):
     async def upsert_user(
         self,
         *,
-        user_id: str,
         email: str | None,
         name: str,
         picture: str | None = None,
@@ -141,10 +195,20 @@ class AuthSessionStore(SessionStore):
         provider: str | None = None,
         tenant_key: str | None = None,
         email_verified: bool | None = None,
-    ) -> None:
-        await self.db.awrite(
+        subject: str | None = None,
+    ) -> ResolvedAccount:
+        """Resolve this sign-in to one account and refresh it.
+
+        The caller proposes no id. Under ADR 0071 an account id is allocated, never derived, so
+        there is nothing for a caller to compute — the store resolves the identity and the address
+        and answers with the account both agree on. Both halves of the answer matter: the id,
+        because the session snapshot must name the account the directory actually holds; and the
+        tenant, because it is the account's stored one and never the one this provider would
+        derive today.
+        """
+        return await self.db.awrite(
             lambda txn: self._upsert_user_in(
-                txn, user_id, email, name, picture, hd, provider, tenant_key, email_verified
+                txn, email, name, picture, hd, provider, tenant_key, email_verified, subject
             ),
             AUTH.module_id,
         )
@@ -155,35 +219,28 @@ class AuthSessionStore(SessionStore):
         email: str,
         name: str,
         roles: list[str],
-        provider: str,
     ) -> dict | None:
         """Pre-create a directory row for someone who has never signed in, or ``None`` if this
-        address already has one on ``provider`` (or is already in the directory at all).
+        address is already in the directory.
 
-        This is how an operator grants access ahead of time. The row is a real ``auth/users`` row —
-        so it lists, edits, replicates and erases exactly like any other — under a
-        :func:`pending_user_id`, and it is *adopted* by :meth:`upsert_user` the first time that
-        address authenticates **through this same provider**, which is where the roles set here
-        become the roles the real row carries (ADR 0048).
+        This is how an operator grants access ahead of time. It is a real account — so it lists,
+        edits, replicates and erases exactly like any other — with the address recorded against it,
+        and it is *claimed* by :meth:`upsert_user` the first time that address authenticates
+        through **any** provider that verifies it (ADR 0069), which is where the roles set here
+        become live.
 
-        It is deliberately written ``email_verified=False``: nobody has proved they own this
-        address yet. That is what keeps :meth:`get_user_by_email` from resolving it, so typing an
-        address here can never widen a conversation share to whoever eventually claims it.
+        The address is deliberately written **unverified**: nobody has proved they own it yet. That
+        is what keeps :meth:`get_user_by_email` from resolving it, so typing an address here can
+        never widen a conversation share to whoever eventually claims it.
         """
-        return await self.db.awrite(
-            lambda txn: self._create_pending_user_in(txn, email, name, roles, provider), AUTH.module_id
-        )
+        return await self.db.awrite(lambda txn: self._create_pending_user_in(txn, email, name, roles), AUTH.module_id)
 
     async def get_user_by_email(self, email: str) -> DirectoryUser | None:
         """Resolve an invited collaborator by email (conversation sharing, ADR 0017).
 
-        Email is neither unique nor case-normalised in ``auth/users`` (a user can re-register under
-        a new provider, or change address), so this scans the lowercased address's ``users_by_email``
-        entries and returns the most recently updated match — the row most likely to reflect who that
-        address belongs to now. Only *verified* rows are considered: a share may widen access to a
-        verified address only, so an unverified row is skipped, and the caller falls back to an
-        email-bound invite link. Returns ``None`` for a blank address or one no verified signed-in
-        user has."""
+        One point read since ADR 0069 — the address is the account key. Only a *verified*,
+        non-pending, non-moved row resolves: a share may widen access to a proven address only,
+        so anything else makes the caller fall back to an email-bound invite link."""
         return await self.db.aread(lambda view: self._get_user_by_email_in(view, email))
 
     async def get_users_by_ids(self, user_ids: list[str]) -> dict[str, DirectoryUser]:
@@ -191,6 +248,36 @@ class AuthSessionStore(SessionStore):
         keyed by id. Used to render a conversation's grantee list without an N+1 lookup; ids with no
         row are simply absent from the result (the caller degrades to showing the raw id)."""
         return await self.db.aread(lambda view: self._get_users_by_ids_in(view, user_ids))
+
+    async def get_account(self, user_id: str) -> dict | None:
+        """The account row ``user_id`` names, or ``None``.
+
+        Exists so a caller holding an *id* can ask what address it carries — the reverse of
+        :meth:`account_for_address`, and needed because the two are no longer the same string.
+        """
+        return await self.db.aread(lambda view: view.get(USERS, (user_id,)))
+
+    async def account_for_address(self, address: str) -> str | None:
+        """The account an address currently names, or ``None``.
+
+        The lookup that replaced deriving an id from the address (ADR 0071). ``None`` covers three
+        different things a caller need not distinguish: nobody holds it, it is malformed, or its
+        holder has moved on and left it superseded — none of which may resolve to an account.
+        """
+        normalized = normalize_email(address) if address else ""
+        if not normalized:
+            return None
+        return await self.db.aread(lambda view: self._account_for_address_in(view, normalized))
+
+    async def account_tenant(self, user_id: str) -> str | None:
+        """The tenant stamped on ``user_id``'s account row, or ``None`` for no row / not stamped.
+
+        The password login's half of P0-1: a session must carry the account's stored tenant, and
+        unlike the OAuth path — which gets it back from :meth:`upsert_user` — a password login
+        touches no profile row and has to ask.
+        """
+        row = await self.db.aread(lambda view: view.get(USERS, (user_id,)))
+        return row.get("tenant_key") if row is not None else None
 
     async def get_user_access(self, user_id: str) -> tuple[list[str], bool]:
         row = await self.db.aread(lambda view: view.get(USERS, (user_id,)))
@@ -216,22 +303,38 @@ class AuthSessionStore(SessionStore):
                 if len(rows) >= limit:
                     return (rows, True)
                 rows.append(
-                    {
-                        "user_id": key[0],
-                        **row,
-                        "roles": row.get("roles", []),
-                        "disabled": bool(row.get("disabled")),
-                        "pending": bool(row.get("pending")),
-                    }
+                    _directory_row(
+                        key[0],
+                        row,
+                        # From the address row, not a copy on the account: one place decides
+                        # whether an address is proven, so a profile refresh cannot contradict it.
+                        email_verified=AuthSessionStore._address_verified_in(view, row.get("email")),
+                    )
                 )
             return (rows, False)
 
         return await self.db.aread(read)
 
     async def update_user_access(self, user_id: str, *, roles: list[str], disabled: bool) -> dict | None:
+        """Set an account's project-local access.
+
+        No longer the place a recycled address is resolved: that lever used to ride along here and
+        unlinked every identity on the row as a side effect. It is :meth:`release_address` now,
+        because releasing an address and changing someone's roles are not one decision (ADR 0071).
+        """
         return await self.db.awrite(
-            lambda txn: self._update_user_access_in(txn, user_id, roles, disabled), AUTH.module_id
+            lambda txn: self._update_user_access_in(txn, user_id, roles, disabled),
+            AUTH.module_id,
         )
+
+    async def release_address(self, address: str) -> str | None:
+        """Detach ``address`` from the account holding it; answer which account that was.
+
+        The administrator's answer when an issuer has genuinely recycled an address to a different
+        person. A release, never a transfer — the address becomes free and the next verified
+        sign-in under it opens a new account, while the previous holder keeps everything.
+        """
+        return await self.db.awrite(lambda txn: self._release_address_in(txn, address), AUTH.module_id)
 
     # --- local password credentials ----------------------------------------------------------
 
@@ -245,46 +348,58 @@ class AuthSessionStore(SessionStore):
         return await self.db.aread(lambda view: self._get_credential_in(view, user_id))
 
     async def set_password(
-        self, user_id: str, *, username: str, password_hash: str, must_change_password: bool
+        self, address: str, *, username: str, password_hash: str, must_change_password: bool
     ) -> None:
-        """Create-or-replace a local account: the profile row **and** its credential, atomically.
+        """Create-or-replace a local credential; create or adopt the account as needed.
 
-        One ``awrite`` over two ``_in`` bodies rather than two calls, because the halves are not
-        independently useful: a credential with no profile row is a login that resolves to a user
-        the directory has never heard of, and a profile row with no credential is an account nobody
-        can sign in to that nonetheless occupies its username. Composing the bodies inside the one
-        transaction is also the only shape allowed here — each of these opens its own ``begin_write``
-        if called on its own, and nesting those deadlocks (ADR 0014).
+        Four cases, because a reset lands on whatever account the address already names:
 
-        The profile half goes through the same ``_upsert_user_in`` an OAuth2 sign-in uses, so a
-        re-set preserves ``created_at`` and the project-local ``roles``/``disabled`` exactly as a
-        profile refresh does — an administrator resetting a password does not silently restore
-        access they had revoked.
+        - **No account**: create one, with this address verified — the operator naming it is the
+          assertion — and the local user as its own tenant.
+        - **A pending account**: *adopt* it, exactly as a first sign-in would — clear ``pending``,
+          stamp the address verified, link the ``password`` identity. Leaving it pending stranded
+          an account that could sign in but that no share could resolve.
+        - **A superseded address**: refuse. Its holder moved away and still owns it; stapling a
+          credential on would hand whoever the issuer recycled it to the previous holder's
+          account. An administrator releases it first (:meth:`release_address`).
+        - **Any other account**: leave the profile untouched and only set the credential — a reset
+          changes the secret and nothing else.
         """
 
         def write(txn: WriteView) -> None:
-            self._upsert_user_in(
-                txn,
-                user_id,
-                None,  # email: a local account has none until the console can set one
-                username,
-                None,  # picture
-                None,  # hd — the Google Workspace claim; meaningless here
-                PASSWORD_PROVIDER,
-                # No hosted domain to derive tenancy from, so a local user is their own tenant —
-                # the same answer `derive_tenant_key` falls back to for a personal Google account,
-                # and the isolating one.
-                user_id,
-                False,  # email_verified: nothing verified an address that was never collected
-            )
+            normalized = normalize_email(address)
+            held = txn.get(ADDRESSES, (normalized,)) if normalized else None
+            if held is not None and held.get("superseded_at") is not None:
+                raise AddressSuperseded(
+                    f"{normalized} was left behind by another account and still belongs to it; "
+                    f"release the address before provisioning a new holder"
+                )
+            user_id = self._account_for_address_in(txn, normalized)
+            existing = txn.get(USERS, (user_id,)) if user_id is not None else None
+            if existing is None or existing.get("pending"):
+                resolved = self._upsert_user_in(
+                    txn,
+                    normalized,
+                    username,
+                    None,  # picture
+                    None,  # hd — the Google Workspace claim; meaningless here
+                    PASSWORD_PROVIDER,
+                    # A local user is their own tenant, and `_upsert_user_in` names that tenant by
+                    # the account id it allocates — the isolating answer, and one that cannot move
+                    # when the address does. A pending grant keeps whatever it already has.
+                    None,
+                    True,  # the operator asserted this address by provisioning it
+                    subject=normalized,
+                )
+                user_id = resolved.user_id
             self._set_credential_in(txn, user_id, username, password_hash, must_change_password)
 
         await self.db.awrite(write, AUTH.module_id)
 
     async def create_local_user(
-        self, user_id: str, *, username: str, password_hash: str, roles: list[str], must_change_password: bool
+        self, address: str, *, username: str, password_hash: str, roles: list[str], must_change_password: bool
     ) -> dict | None:
-        """Create a local account *and* its roles in one transaction, or ``None`` if the id is taken.
+        """Create a local account *and* its roles in one transaction, or ``None`` if taken.
 
         The create-shaped sibling of :meth:`set_password`, which is deliberately create-or-replace so
         an administrator can reset a forgotten password. "Add a user" must not silently reset an
@@ -297,22 +412,38 @@ class AuthSessionStore(SessionStore):
         """
 
         def write(txn: WriteView) -> dict | None:
-            if txn.get(USERS, (user_id,)) is not None:
+            normalized = normalize_email(address)
+            row = txn.get(ADDRESSES, (normalized,)) if normalized else None
+            if row is not None and row.get("superseded_at") is not None:
+                raise AddressSuperseded(
+                    f"{normalized} was left behind by another account and still belongs to it; "
+                    f"release the address before provisioning a new holder"
+                )
+            held = self._account_for_address_in(txn, normalized)
+            existing = txn.get(USERS, (held,)) if held is not None else None
+            # A *pending* account is not "taken": an operator pre-granted this address and is now
+            # giving it a password, which is the same person. Any other account holding it is a
+            # refusal — "add a user" must not silently reset someone's secret.
+            if existing is not None and not existing.get("pending"):
                 return None
-            self._upsert_user_in(
+            resolved = self._upsert_user_in(
                 txn,
-                user_id,
-                None,  # email: a local account has none until the console can set one
+                normalized,
                 username,
                 None,  # picture
                 None,  # hd — the Google Workspace claim; meaningless here
                 PASSWORD_PROVIDER,
-                # A local user is their own tenant, exactly as `set_password` decides it.
-                user_id,
-                False,  # email_verified: nothing verified an address that was never collected
+                # A local user is their own tenant, exactly as `set_password` decides it — named
+                # by the allocated account id, not by the address.
+                None,
+                # The operator asserted this address by creating an account with a credential on
+                # it. That is what makes it verified, and it is what lets a redirect provider
+                # later link to this account — that provider still has to verify it independently.
+                True,
+                subject=normalized,
             )
-            self._set_credential_in(txn, user_id, username, password_hash, must_change_password)
-            return self._update_user_access_in(txn, user_id, roles, disabled=False)
+            self._set_credential_in(txn, resolved.user_id, username, password_hash, must_change_password)
+            return self._update_user_access_in(txn, resolved.user_id, roles, disabled=False)
 
         return await self.db.awrite(write, AUTH.module_id)
 
@@ -406,7 +537,6 @@ class AuthSessionStore(SessionStore):
     @staticmethod
     def _upsert_user_in(
         txn: WriteView,
-        user_id: str,
         email: str | None,
         name: str,
         picture: str | None,
@@ -414,93 +544,260 @@ class AuthSessionStore(SessionStore):
         provider: str | None,
         tenant_key: str | None,
         email_verified: bool | None,
-    ) -> None:
-        """The ON CONFLICT upsert, plus THE single maintainer of ``users_by_email``: the stale
-        index entry is deleted when the user's email changes, and a fresh one written for the
-        current address."""
+        subject: str | None = None,
+    ) -> ResolvedAccount:
+        """Resolve this sign-in to *one* account, linking what is new, and refresh the profile.
+
+        **Both lookups always run** (ADR 0071), because the interesting case is the one where they
+        disagree:
+
+        =================  =================  ==========================================
+        ``(provider,sub)`` asserted address   outcome
+        =================  =================  ==========================================
+        account A          no row             account A, and the address is recorded
+                                              against A — this is an issuer-side rename
+        account A          account A          account A
+        account A          account B          :class:`AddressSuperseded` — refuse, touch
+                                              nothing; only an administrator can say
+        no row             account A          account A, and the identity links to it
+        no row             no row             a new account
+        =================  =================  ==========================================
+
+        The old shape resolved identity-first and stopped, which is why a rename forked a person:
+        the address they moved to was never written down anywhere, so the next provider asserting
+        it found nothing and opened a second account with a second tenant.
+
+        **Only a provider-asserted-verified address participates.** An unverified assertion cannot
+        resolve by address, cannot record an address, and cannot supersede one — it rides its
+        linked identity to its account and changes nothing else. That is the whole of the fix for
+        the takeover: an unverified sign-in previously reached the field that locks an address, in
+        both directions, so it could lock a good account or unlock a recycled one.
+
+        A **superseded** address does not resolve at step 2 either. It is kept so the address is
+        not free and an administrator can see where it pointed, but reaching an account by an
+        address its holder has left is exactly how a recycled address becomes a takeover. The
+        person who left it still arrives through their linked identity, which is step 1.
+
+        ``tenant_key`` is written only when the account is created. Every later provider inherits
+        it, so no sign-in can move someone across an isolation boundary (ADR 0045).
+
+        **What that does not settle: which tenant the account is created in.** The stamp is
+        whatever the *first* provider's rule computed — Google answers the Workspace domain, a
+        generic OIDC issuer answers its own provider name, a locally-provisioned password account
+        answers its own address. So in a deployment serving more than one of them, colleagues at
+        one company land in different tenants according to which issuer each of them happened to
+        reach first, permanently. Making the tenant derive from the *organisation* rather than from
+        the provider that got there first is a decision this module cannot take on its own; it is
+        recorded as open in ``docs/concepts/where-next.md``.
+        """
         now = now_utc()
+        asserted = normalize_email(email) if email else None
+        verified = bool(email_verified)
+
+        linked = AuthSessionStore._resolve_identity_in(txn, provider, subject) if provider and subject else None
+        # Only a verified assertion is allowed to name an account by address. An unverified one is
+        # a string the signer chose, and this is the lookup that would hand it someone else's row.
+        by_address = AuthSessionStore._account_for_address_in(txn, asserted) if asserted and verified else None
+
+        if linked is not None and by_address is not None and linked != by_address:
+            raise AddressSuperseded(
+                f"this sign-in is linked to account {linked} but asserts an address held by "
+                f"{by_address}; an administrator has to decide which is right"
+            )
+
+        # A sign-in that reaches no account by either route must be able to open one, and opening
+        # one by address means the address must be proven. The caller has already refused such a
+        # sign-in (`link_or_create_user`); this re-checks rather than trusting that it did, because
+        # the cost of being wrong is landing on — or beside — somebody else's account.
+        if provider and linked is None and not verified:
+            # Masked in the message, not just at the log site: this string is rendered into the
+            # agent's log *and* handed back as `error_message`, and that log is the one the console
+            # serves to every authenticated role. The signer already knows their own address.
+            raise UnverifiedIdentity(
+                f"{provider} did not verify {mask_email(email)}, so this sign-in cannot reach an account"
+            )
+
+        user_id = linked or by_address or new_account_id()
+
+        # The address exists but did not resolve, and belongs to somebody else: its holder moved
+        # away and left it behind. Refusing is the only safe answer — creating here would mint an
+        # account the address cannot be attached to (so its next sign-in would mint another), and
+        # attaching would hand a recycled address the previous holder's account. An administrator
+        # releases it first.
+        held = txn.get(ADDRESSES, (asserted,)) if asserted and verified else None
+        if held is not None and held["user_id"] != user_id:
+            # Masked for the same reason `UnverifiedIdentity` is: this is raised on the *sign-in*
+            # path, where `OAuth2AuthenticationBackend` renders it into the agent's log — the file
+            # the console serves to every authenticated role.
+            raise AddressSuperseded(
+                f"{mask_email(asserted)} belongs to an account that has moved away from it; an "
+                f"administrator has to release the address before anyone else can use it"
+            )
+
         existing = txn.get(USERS, (user_id,))
-        created_at = existing["created_at"] if existing is not None else now
-        # A first sign-in adopts whatever an operator pre-granted to this address, in the same
-        # transaction that creates the real row: the provider's opaque id is only knowable now, so
-        # this is the one moment the pending row and its owner can be connected. For a row that
-        # already exists there is nothing to adopt — its own access is authoritative.
+
+        # Who may write an address row, and why the two cases differ:
         #
-        # Only a *verified* address may claim a grant, and only a grant written for the same
-        # provider. The operator named an address, not a person, so the provider's assertion that
-        # this signer owns it is the whole basis of the match; an unverified sign-in leaves the
-        # pending row in place, where it still reads as unclaimed. And that assertion is only worth
-        # what the issuer behind it is worth, so it claims that issuer's grant and no other.
-        adopted = (
-            AuthSessionStore._adopt_pending_in(txn, email, provider) if existing is None and email_verified else None
+        # - A **verified** assertion writes it and may retire what it replaces. That is the issuer
+        #   renaming someone: a linked identity plus an address we have not seen before.
+        # - A **provider-less** call is not a sign-in at all — it is the store's own provisioning
+        #   path, which vouches for the address itself — so it records one, unverified, but never
+        #   retires anything.
+        # - An **unverified sign-in** writes nothing. Not even for an address nobody holds:
+        #   recording a signer-chosen string would let anyone squat `ceo@corp.example` against
+        #   their own account and turn the real owner's next sign-in into a refusal.
+        if asserted and (verified or provider is None):
+            AuthSessionStore._claim_address_in(txn, asserted, user_id, now, verified=verified)
+
+        primary = AuthSessionStore._primary_address_in(txn, user_id) or (
+            existing.get("email") if existing is not None else None
         )
-        if adopted is not None:
-            created_at = adopted.get("created_at", created_at)
-        access_from = existing if existing is not None else adopted
+        created_at = existing["created_at"] if existing is not None else now
+        row = {
+            # The current primary address, denormalized for the directory listing and the share
+            # lookup. `addresses` is authoritative; this follows it.
+            "email": primary,
+            "name": name,
+            "picture": picture,
+            "hd": hd,
+            # Which provider signed them in *this time*; the full set lives in ``auth/identities``.
+            "provider": provider,
+            # Stamped once — the first non-None wins. "Once" is measured against a real value, not
+            # a row's existence: a pre-created grant row carries ``tenant_key: None`` (nobody had
+            # signed in to derive one), and the adopting sign-in is its one chance to stamp it.
+            # Stamped once — the first non-None wins, measured against a real value rather than
+            # a row's existence: a pre-created grant carries ``tenant_key: None`` (nobody had
+            # signed in to derive one) and the adopting sign-in is its one chance to stamp it.
+            # A brand-new account whose provider offers none is its own tenant, named by its
+            # account id — never by its address, which is exactly the mutable thing a tenant must
+            # not follow (ADR 0071).
+            "tenant_key": (
+                existing.get("tenant_key")
+                if existing is not None and existing.get("tenant_key") is not None
+                else (tenant_key if tenant_key is not None else (None if existing is not None else user_id))
+            ),
+            "created_at": created_at,
+            "updated_at": now,
+            # Access is project-local and managed separately from the IdP profile refresh.
+            "roles": list(existing.get("roles", [])) if existing is not None else [],
+            "disabled": bool(existing.get("disabled")) if existing is not None else False,
+        }
+        txn.put(USERS, (user_id,), row)
+        if provider and subject and linked is None:
+            AuthSessionStore._link_identity_in(txn, provider, subject, user_id)
+        return ResolvedAccount(user_id, row["tenant_key"])
+
+    @staticmethod
+    def _resolve_identity_in(view: ReadView, provider: str, subject: str) -> str | None:
+        """The account this provider's opaque id already belongs to, or ``None`` on a first sight.
+
+        One point read, and the authoritative one: once an identity is linked, the account it
+        points at is settled, so a person whose address later changes at the issuer keeps landing
+        on the row they have always had.
+        """
+        row = view.get(IDENTITIES, (provider, subject))
+        return row["user_id"] if row is not None else None
+
+    @staticmethod
+    def _account_for_address_in(view: ReadView, address: str | None) -> str | None:
+        """The account an address currently names, or ``None``.
+
+        ``None`` for an address nobody holds *and* for one whose holder has moved on: a superseded
+        row still exists — the address is not free, and it records where it pointed — but it no
+        longer resolves. Reaching an account through an address its holder has left is how a
+        recycled address turns into someone else's account.
+        """
+        if not address:
+            return None
+        row = view.get(ADDRESSES, (address,))
+        if row is None or row.get("superseded_at") is not None:
+            return None
+        return row["user_id"]
+
+    @staticmethod
+    def _address_verified_in(view: ReadView, address: str | None) -> bool:
+        """Whether ownership of ``address`` has ever been proven."""
+        if not address:
+            return False
+        row = view.get(ADDRESSES, (address,))
+        return row is not None and row.get("verified_at") is not None
+
+    @staticmethod
+    def _primary_address_in(view: ReadView, user_id: str) -> str | None:
+        """The account's current primary address, for the denormalized ``email`` field."""
+        for (address,), row in view.prefix(ADDRESSES):
+            if row.get("user_id") == user_id and row.get("is_primary") and not row.get("superseded_at"):
+                return address
+        return None
+
+    @staticmethod
+    def _claim_address_in(txn: WriteView, address: str, user_id: str, now, *, verified: bool = True) -> None:
+        """Record that ``address`` names ``user_id``, and retire whatever it replaces.
+
+        Idempotent for the common case — a returning signer asserting the address they already
+        hold rewrites the same row. The interesting case is the rename: the new address becomes
+        primary and the account's previous primary is stamped ``superseded_at``, still pointing
+        here, so it is neither free for a stranger nor a second account for this person.
+
+        An address already held by *another* account is never taken. The caller has refused that
+        case as :class:`AddressSuperseded`; this is the second gate, because silently repointing an
+        address is a takeover with no error message.
+        """
+        held = txn.get(ADDRESSES, (address,))
+        if held is not None and held.get("user_id") != user_id:
+            return
+        # Only a verified assertion retires the address it replaces. An unverified one records an
+        # address this account did not have; it never decides that an address it *did* have is
+        # over, which is the decision the takeover turned on.
+        if verified:
+            for (other,), row in list(txn.prefix(ADDRESSES)):
+                if other != address and row.get("user_id") == user_id and row.get("is_primary"):
+                    row["is_primary"] = False
+                    row["superseded_at"] = row.get("superseded_at") or now
+                    txn.put(ADDRESSES, (other,), row)
         txn.put(
-            USERS,
-            (user_id,),
+            ADDRESSES,
+            (address,),
             {
-                "email": email,
-                "name": name,
-                "picture": picture,
-                "hd": hd,
-                "provider": provider,
-                "tenant_key": tenant_key,
-                "email_verified": email_verified,
-                "created_at": created_at,
-                "updated_at": now,
-                # Access is project-local and managed separately from the IdP profile refresh.
-                "roles": access_from.get("roles", []) if access_from is not None else [],
-                "disabled": bool(access_from.get("disabled")) if access_from is not None else False,
+                "user_id": user_id,
+                "is_primary": True,
+                # Proven once is proven: a later lapse in the issuer's verification must not
+                # un-prove an address, and only this path is reached by a verified assertion.
+                "verified_at": (held or {}).get("verified_at") or (now if verified else None),
+                "superseded_at": None,
             },
         )
-        old_email = existing.get("email") if existing is not None else None
-        old_lower = old_email.strip().lower() if old_email else None
-        new_lower = email.strip().lower() if email else None
-        if old_lower is not None and old_lower != new_lower:
-            txn.delete(USERS_BY_EMAIL, (old_lower, user_id))
-        if new_lower is not None:
-            txn.put(USERS_BY_EMAIL, (new_lower, user_id), {"updated_at": now, "email_verified": email_verified})
 
     @staticmethod
-    def _adopt_pending_in(txn: WriteView, email: str | None, provider: str | None) -> dict | None:
-        """Claim and remove the pending row for ``email`` **on ``provider``**, or ``None`` if there
-        is none.
+    def _link_identity_in(txn: WriteView, provider: str, subject: str, user_id: str) -> None:
+        """Record that ``(provider, subject)`` proves ``user_id``. Written once, on first sight."""
+        txn.put(IDENTITIES, (provider, subject), {"user_id": user_id, "linked_at": now_utc()})
 
-        A keyed lookup, not an index scan: :func:`pending_user_id` derives the id from the address
-        and the provider, which is precisely why pre-creation keys rows that way. Matching on both
-        is what keeps a grant an operator wrote for one issuer from being claimed by a sign-in from
-        another — see :func:`pending_user_id`.
+    @staticmethod
+    def _create_pending_user_in(txn: WriteView, email: str, name: str, roles: list[str]) -> dict | None:
+        """The pre-created account, or ``None`` when this address is already in the directory.
 
-        A sign-in with no provider recorded adopts nothing. There is no address-only grant to claim
-        any more, and guessing which one was meant is exactly the merge this avoids.
+        A grant is an ordinary account row carrying ``pending: True``, plus the address row that
+        names it. The address is written **unverified**: an operator asking for someone to have
+        access is not that person proving they own the address, and until they do, the share
+        lookup must not resolve it (`_get_user_by_email_in`) — otherwise typing an address here
+        would widen a conversation to whoever eventually claims it.
+
+        Claiming it needs no special case: the first provider-verified sign-in asserting this
+        address resolves to this very account and clears the flag.
         """
-        if not email or not provider:
-            return None
-        key = pending_user_id(email, provider)
-        row = txn.get(USERS, (key,))
-        if row is None or not row.get("pending"):
-            return None
-        txn.delete(USERS, (key,))
-        return row
-
-    @staticmethod
-    def _create_pending_user_in(txn: WriteView, email: str, name: str, roles: list[str], provider: str) -> dict | None:
-        normalized = email.strip().lower()
-        if not normalized or AuthSessionStore._email_taken_in(txn, normalized, provider):
+        normalized = normalize_email(email)
+        if not normalized or txn.get(ADDRESSES, (normalized,)) is not None:
             return None
         now = now_utc()
-        user_id = pending_user_id(normalized, provider)
+        user_id = new_account_id()
         row = {
-            "email": email.strip(),
+            "email": normalized,
             "name": name,
             "picture": None,
             "hd": None,
-            "provider": provider,
+            "provider": None,
             "tenant_key": None,
-            # Nobody has proved they own this address yet — see create_pending_user.
-            "email_verified": False,
             "created_at": now,
             "updated_at": now,
             "roles": sorted(set(roles)),
@@ -508,30 +805,16 @@ class AuthSessionStore(SessionStore):
             "pending": True,
         }
         txn.put(USERS, (user_id,), row)
-        # No ``users_by_email`` entry on purpose. That index answers "which signed-in user owns this
-        # address" and every read of it requires a verified row, so a pending entry could only ever
-        # be skipped; leaving it out keeps upsert_user the index's single maintainer (tables.py).
-        return {"user_id": user_id, **row}
+        AuthSessionStore._claim_address_in(txn, normalized, user_id, now, verified=False)
+        return _directory_row(user_id, row, email_verified=False)
 
     @staticmethod
-    def _email_taken_in(view: ReadView, email_lower: str, provider: str) -> bool:
-        """Whether the directory already knows this address — as a signed-in user (verified or not)
-        or as a row someone already pre-created. Both make a second pre-creation a conflict.
-
-        The pending half is scoped to ``provider``: identities are provider-scoped, so a grant for
-        this address on *another* issuer is a different user and not a conflict with this one. The
-        signed-in half deliberately is not — a person already in the directory under this address
-        should be edited where they are, not shadowed by a grant that would give the operator two
-        rows for one person.
-        """
-        if view.get(USERS, (pending_user_id(email_lower, provider),)) is not None:
-            return True
-        for _key, _entry in view.prefix(USERS_BY_EMAIL, email_lower):
-            return True
-        return False
-
-    @staticmethod
-    def _update_user_access_in(txn: WriteView, user_id: str, roles: list[str], disabled: bool) -> dict | None:
+    def _update_user_access_in(
+        txn: WriteView,
+        user_id: str,
+        roles: list[str],
+        disabled: bool,
+    ) -> dict | None:
         row = txn.get(USERS, (user_id,))
         if row is None:
             return None
@@ -539,28 +822,57 @@ class AuthSessionStore(SessionStore):
         row["disabled"] = disabled
         row["updated_at"] = now_utc()
         txn.put(USERS, (user_id,), row)
-        return {"user_id": user_id, **row}
+        return _directory_row(
+            user_id,
+            row,
+            email_verified=AuthSessionStore._address_verified_in(txn, row.get("email")),
+        )
+
+    @staticmethod
+    def _release_address_in(txn: WriteView, address: str) -> str | None:
+        """Detach ``address`` from whatever account holds it, and answer which one that was.
+
+        The administrator's answer to a genuinely recycled address, and deliberately a *release*
+        rather than a transfer: an address never moves between accounts (ADR 0071). The row is
+        deleted, so the address is free; the account keeps its history, its other addresses and
+        every identity linked to it. Whoever the issuer gave the address to next signs in, matches
+        nothing, and gets an account of their own — which is the correct outcome and the one the
+        old "hand the key over, unlink the previous holder's identities" lever only approximated.
+        """
+        normalized = normalize_email(address) if address else ""
+        row = txn.get(ADDRESSES, (normalized,)) if normalized else None
+        if row is None:
+            return None
+        txn.delete(ADDRESSES, (normalized,))
+        user_id = row["user_id"]
+        account = txn.get(USERS, (user_id,))
+        if account is not None and account.get("email") == normalized:
+            account["email"] = AuthSessionStore._primary_address_in(txn, user_id)
+            account["updated_at"] = now_utc()
+            txn.put(USERS, (user_id,), account)
+        return user_id
 
     @staticmethod
     def _get_user_by_email_in(view: ReadView, email: str) -> DirectoryUser | None:
-        normalized = email.strip().lower() if email else ""
+        """Resolve an invited collaborator by email (conversation sharing, ADR 0017).
+
+        Two point reads: the address names the account, the account carries the profile. Only a
+        *verified*, current, non-pending address resolves — a share may widen access to a proven
+        address only, so a pending grant, a superseded address and an address nobody has proved
+        all make the caller fall back to an email-bound invite link.
+        """
+        normalized = normalize_email(email) if email else ""
         if not normalized:
             return None
-        best: tuple[datetime, str] | None = None
-        for key, entry in view.prefix(USERS_BY_EMAIL, normalized):
-            # `email_verified` guards the match: a share may widen access to a verified address
-            # only, so an unverified row is not a resolvable invitee.
-            if not entry.get("email_verified"):
-                continue
-            if best is None or entry["updated_at"] > best[0]:
-                best = (entry["updated_at"], key[1])
-        if best is None:
+        address = view.get(ADDRESSES, (normalized,))
+        if address is None or address.get("superseded_at") is not None or address.get("verified_at") is None:
             return None
-        row = view.get(USERS, (best[1],))
-        if row is None:
+        user_id = address["user_id"]
+        row = view.get(USERS, (user_id,))
+        if row is None or row.get("pending"):
             return None
         return DirectoryUser(
-            user_id=best[1],
+            user_id=user_id,
             email=row.get("email"),
             name=row.get("name"),
             tenant_key=row.get("tenant_key"),
@@ -574,12 +886,16 @@ class AuthSessionStore(SessionStore):
             row = view.get(USERS, (user_id,))
             if row is None:
                 continue
+            # Verification lives on the address row now, so it is read from there rather than
+            # from a copy on the account that a profile refresh could contradict.
+            primary = row.get("email")
+            address = view.get(ADDRESSES, (primary,)) if primary else None
             out[user_id] = DirectoryUser(
                 user_id=user_id,
-                email=row.get("email"),
+                email=primary,
                 name=row.get("name"),
                 tenant_key=row.get("tenant_key"),
-                email_verified=bool(row.get("email_verified")),
+                email_verified=address is not None and address.get("verified_at") is not None,
             )
         return out
 

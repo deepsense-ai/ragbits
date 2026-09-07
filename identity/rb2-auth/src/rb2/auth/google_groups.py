@@ -5,19 +5,11 @@ import logging
 
 import httpx
 
+from .credentials import mask_email
+
 logger = logging.getLogger(__name__)
 
 _DEFAULT_MAX_DEPTH = 5
-
-
-def _mask_email(email: str | None) -> str:
-    """A log-safe form of an email: keep the domain (useful for debugging RBAC), mask the local part
-    so the full address (PII) doesn't land in logs. ``a***@corp.example``; a malformed value or
-    ``None`` becomes a placeholder rather than leaking whatever it was."""
-    if not email or "@" not in email:
-        return "<redacted>"
-    local, _, domain = email.partition("@")
-    return f"{local[:1]}***@{domain}"
 
 
 class GoogleGroupsResolver:
@@ -46,19 +38,19 @@ class GoogleGroupsResolver:
             if response.status_code != 200:  # noqa: PLR2004
                 logger.warning(
                     "Google RBAC - get_google_groups failed for %s: status %d",
-                    _mask_email(email),
+                    mask_email(email),
                     response.status_code,
                 )
                 return []
             data = response.json()
             if not isinstance(data, list):
                 logger.warning(
-                    "Google RBAC - unexpected response shape for %s: %r", _mask_email(email), type(data).__name__
+                    "Google RBAC - unexpected response shape for %s: %r", mask_email(email), type(data).__name__
                 )
                 return []
             return data
         except Exception:
-            logger.warning("Google RBAC - get_google_groups error for %s", _mask_email(email), exc_info=True)
+            logger.warning("Google RBAC - get_google_groups error for %s", mask_email(email), exc_info=True)
             return []
 
     @classmethod
@@ -89,7 +81,7 @@ class GoogleGroupsResolver:
             direct = await cls.fetch_direct_groups(email, client=client, ggg_url=ggg_url, ggg_token=ggg_token)
 
             if not expand_parents or not direct:
-                logger.info("Google RBAC - resolved %d groups for %s", len(direct), _mask_email(email))
+                logger.info("Google RBAC - resolved %d groups for %s", len(direct), mask_email(email))
                 return sorted(direct)
 
             resolved: set[str] = set(direct)
@@ -110,7 +102,7 @@ class GoogleGroupsResolver:
         logger.info(
             "Google RBAC - resolved %d groups for %s (%d direct + %d nested)",
             len(resolved),
-            _mask_email(email),
+            mask_email(email),
             len(direct),
             len(resolved) - len(direct),
         )

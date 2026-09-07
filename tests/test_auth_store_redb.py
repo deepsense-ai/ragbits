@@ -7,12 +7,13 @@ clauses, now stated as store semantics.
 
 from __future__ import annotations
 
+import string
 from datetime import timedelta
 
 import pytest
 from rb2.auth import AUTH_SCHEMA, AuthSessionStore, Session, User
-from rb2.auth.session_store import pending_user_id
-from rb2.auth.tables import OAUTH_STATES, SESSIONS, SESSIONS_BY_EXPIRY, USERS_BY_EMAIL, now_utc
+from rb2.auth.session_store import AddressSuperseded, UnverifiedIdentity
+from rb2.auth.tables import IDENTITIES, OAUTH_STATES, SESSIONS, SESSIONS_BY_EXPIRY, USERS, now_utc
 from rb2.db import Database, apply_schemas
 
 
@@ -26,6 +27,18 @@ def db(tmp_path):
 @pytest.fixture()
 def store(db):
     return AuthSessionStore(db)
+
+
+async def account_of(store, address: str) -> str:
+    """The account id an address names.
+
+    Ids are allocated, never derived (ADR 0071), so a test that wants one has to ask. That is the
+    property under test as much as it is a convenience: nothing in the system can turn an address
+    into an id any more, which is what stops an address change forking a person in two.
+    """
+    resolved = await store.account_for_address(address)
+    assert resolved is not None, f"no account holds {address}"
+    return resolved
 
 
 def make_session(session_id: str, *, user_id: str = "google_1", hours: float = 24.0) -> Session:
@@ -96,31 +109,23 @@ async def test_expired_oauth_state_is_rejected_and_removed(db, store):
 # -- user directory ----------------------------------------------------------------------------
 
 
-async def test_upsert_user_and_get_by_email_picks_verified_newest(store):
+async def test_get_by_email_resolves_the_one_account_that_address_owns(store):
+    """One address is one account (ADR 0069), so there is nothing to disambiguate.
+
+    This used to pick "the newest verified row" among several, because an address could appear on
+    a row per provider. It cannot any more — the address *is* the key — so the only question left
+    is whether the row is resolvable at all.
+    """
     await store.upsert_user(
-        user_id="u-old",
-        email="Ada@Example.com",
-        name="Old Ada",
+        email="ada@example.com",
+        name="Ada",
         tenant_key="example.com",
         email_verified=True,
-    )
-    await store.upsert_user(
-        user_id="u-new",
-        email="ada@example.com",
-        name="New Ada",
-        tenant_key="example.com",
-        email_verified=True,
-    )
-    await store.upsert_user(
-        user_id="u-unverified",
-        email="ada@example.com",
-        name="Impostor",
-        email_verified=False,
     )
 
     resolved = await store.get_user_by_email("ADA@example.COM")
     assert resolved is not None
-    assert resolved.user_id == "u-new"  # newest verified row wins
+    assert resolved.user_id == await account_of(store, "ada@example.com")
     assert resolved.tenant_key == "example.com"
     assert resolved.email_verified is True
 
@@ -128,29 +133,54 @@ async def test_upsert_user_and_get_by_email_picks_verified_newest(store):
     assert await store.get_user_by_email("nobody@example.com") is None
 
 
-async def test_upsert_email_change_moves_index_entry(db, store):
-    await store.upsert_user(user_id="u1", email="old@example.com", name="Ada", email_verified=True)
-    await store.upsert_user(user_id="u1", email="new@example.com", name="Ada", email_verified=True)
+async def test_an_unverified_row_is_not_resolvable_by_email(store):
+    """A share may widen access to a verified address only."""
+    await store.upsert_user(email="ada@example.com", name="Ada", email_verified=False)
 
-    assert await store.get_user_by_email("old@example.com") is None
-    resolved = await store.get_user_by_email("new@example.com")
-    assert resolved is not None and resolved.user_id == "u1"
+    assert await store.get_user_by_email("ada@example.com") is None
+
+
+async def test_a_linked_identity_outranks_a_changed_address(db, store):
+    """The identity is authoritative once linked (ADR 0069).
+
+    A person whose address changes at the issuer keeps the account they have always had — the
+    ``(provider, subject)`` row still points at it — rather than forking a second one under the new
+    address. That is the whole reason the identity is looked up before the address.
+    """
+    first = await store.upsert_user(
+        email="old@example.com",
+        name="Ada",
+        provider="google",
+        subject="sub-1",
+        email_verified=True,
+    )
+    second = await store.upsert_user(
+        email="new@example.com",
+        name="Ada",
+        provider="google",
+        subject="sub-1",
+        email_verified=True,
+    )
+
+    assert first.user_id.startswith("acct_")
+    assert second.user_id == first.user_id, "the linked identity, not the new address, decides"
     with db.read() as view:
-        assert [key for key, _ in view.prefix(USERS_BY_EMAIL)] == [("new@example.com", "u1")]
+        assert [key for key, _ in view.prefix(IDENTITIES)] == [("google", "sub-1")]
 
 
 async def test_project_admin_can_list_and_change_user_access(store):
-    await store.upsert_user(user_id="u1", email="a@example.com", name="A", email_verified=True)
+    await store.upsert_user(email="a@example.com", name="A", email_verified=True)
+    account = await account_of(store, "a@example.com")
 
     users, truncated = await store.list_users()
     assert truncated is False
     assert users[0]["roles"] == []
     assert users[0]["disabled"] is False
 
-    updated = await store.update_user_access("u1", roles=["reviewer", "admin", "admin"], disabled=True)
+    updated = await store.update_user_access(account, roles=["reviewer", "admin", "admin"], disabled=True)
     assert updated is not None
     assert updated["roles"] == ["admin", "reviewer"]
-    assert await store.get_user_access("u1") == (["admin", "reviewer"], True)
+    assert await store.get_user_access(account) == (["admin", "reviewer"], True)
     assert await store.update_user_access("missing", roles=[], disabled=False) is None
 
 
@@ -158,7 +188,7 @@ async def test_a_capped_directory_listing_says_that_it_is_capped(store):
     """A prefix presented as the whole directory is the failure that matters: an operator scanning
     for a user past the cap concludes they are not in the project."""
     for index in range(5):
-        await store.upsert_user(user_id=f"cap-u{index}", email=f"cap{index}@example.com", name=str(index))
+        await store.upsert_user(email=f"cap{index}@example.com", name=str(index))
 
     users, truncated = await store.list_users(limit=3)
     assert len(users) == 3
@@ -169,14 +199,358 @@ async def test_a_capped_directory_listing_says_that_it_is_capped(store):
     assert truncated is False
 
 
-async def test_get_users_by_ids(store):
-    await store.upsert_user(user_id="u1", email="a@example.com", name="A", email_verified=True)
-    await store.upsert_user(user_id="u2", email="b@example.com", name="B", email_verified=False)
+async def test_the_directory_answers_a_stated_shape_not_the_stored_row(db, store):
+    """The directory is a projection, so a column added to `auth/users` later does not reach the
+    launcher — and through it a browser — merely by existing.
 
-    out = await store.get_users_by_ids(["u1", "u2", "missing"])
-    assert set(out) == {"u1", "u2"}
-    assert out["u1"].email_verified is True
-    assert out["u2"].email_verified is False
+    This is the failure the `auth/credentials` table was split off to prevent, one table over: a
+    `**row` splat is one careless column away from publishing whatever is next written on an
+    account. The route's `response_model` filters it today; the store should not be relying on
+    that.
+    """
+    await store.upsert_user(email="shape@example.com", name="Shape", email_verified=True)
+    account = await account_of(store, "shape@example.com")
+
+    with db.write_sync("auth") as view:
+        row = view.get(USERS, (account,))
+        row["a_column_a_later_feature_added"] = "must not be answered with"
+        view.put(USERS, (account,), row)
+
+    expected = {
+        "user_id",
+        "email",
+        "name",
+        "picture",
+        "provider",
+        "tenant_key",
+        "roles",
+        "disabled",
+        "pending",
+        "email_verified",
+    }
+    users, _ = await store.list_users()
+    listed = next(user for user in users if user["user_id"] == account)
+    assert set(listed) == expected
+
+    updated = await store.update_user_access(account, roles=[], disabled=False)
+    assert set(updated) == expected
+
+    granted = await store.create_pending_user(email="grant@example.com", name="Grant", roles=[])
+    assert set(granted) == expected
+
+
+async def test_get_users_by_ids(store):
+    await store.upsert_user(email="a@example.com", name="A", email_verified=True)
+    await store.upsert_user(email="b@example.com", name="B", email_verified=False)
+
+    a, b = await account_of(store, "a@example.com"), await account_of(store, "b@example.com")
+    out = await store.get_users_by_ids([a, b, "missing"])
+    assert set(out) == {a, b}
+    assert out[a].email_verified is True
+    assert out[b].email_verified is False
+
+
+# -- the linking-review fixes (P0-1, P1-1..P1-4) -------------------------------------------------
+
+
+async def test_the_resolved_tenant_is_the_accounts_stored_one(store):
+    """P0-1: every sign-in's session must carry the account's tenant, so `upsert_user` hands it
+    back — a later provider's freshly-derived tenant must never reach a snapshot."""
+    first = await store.upsert_user(
+        email="ada@example.com",
+        name="Ada",
+        provider="google",
+        subject="g1",
+        tenant_key="example.com",
+        email_verified=True,
+    )
+    second = await store.upsert_user(
+        email="ada@example.com",
+        name="Ada",
+        provider="cognito",
+        subject="c1",
+        tenant_key="oidc:cognito",
+        email_verified=True,
+    )
+
+    assert first.tenant_key == "example.com"
+    assert second.tenant_key == "example.com", "the stored tenant, not this provider's"
+    assert await store.account_tenant(await account_of(store, "ada@example.com")) == "example.com"
+    assert await store.account_tenant("nobody@example.com") is None
+
+
+async def test_a_claimed_pending_row_is_stamped_with_the_sign_ins_tenant(store):
+    """P1-3: a pre-created row carries no tenant (nobody signed in to derive one); the claiming
+    sign-in is its one chance to stamp it — "stamped once" measures a value, not a row."""
+    await store.create_pending_user(email="ada@example.com", name="Ada", roles=["admin"])
+
+    resolved = await store.upsert_user(
+        email="ada@example.com",
+        name="Ada",
+        provider="google",
+        subject="g1",
+        tenant_key="example.com",
+        email_verified=True,
+    )
+
+    assert resolved.tenant_key == "example.com"
+    later = await store.upsert_user(
+        email="ada@example.com",
+        name="Ada",
+        provider="cognito",
+        subject="c1",
+        tenant_key="something-else",
+        email_verified=True,
+    )
+    assert later.tenant_key == "example.com", "and it stays stamped"
+
+
+async def test_an_unverified_linked_sign_in_cannot_rewrite_the_address(store):
+    """P1-1: the link proves the *account*, never the address — an unverified, signer-chosen
+    email must not overwrite what a verified sign-in wrote (directory spoofing)."""
+    await store.upsert_user(
+        email="attacker@evil.example",
+        name="Mallory",
+        provider="corp",
+        subject="mal-1",
+        email_verified=True,
+    )
+
+    # The issuer relays a self-edited, unverified profile email naming the victim.
+    await store.upsert_user(
+        email="victim@corp.example",
+        name="Mallory",
+        provider="corp",
+        subject="mal-1",
+        email_verified=False,
+    )
+
+    account = await account_of(store, "attacker@evil.example")
+    users, _ = await store.list_users()
+    row = next(u for u in users if u["user_id"] == account)
+    assert row["email"] == "attacker@evil.example", "the displayed address did not move"
+    # And nothing was recorded for the address it asserted: an unverified sign-in writes no
+    # address row at all, which is what stops it locking or unlocking one (ADR 0071).
+    assert await store.account_for_address("victim@corp.example") is None
+
+
+async def test_a_verified_rename_locks_the_abandoned_address(store):
+    """P1-4 (as decided): issuers recycle addresses, so a key whose holder verifiably moved away
+    resolves nothing by address — linked identities only — until an administrator intervenes."""
+    await store.upsert_user(
+        email="old@corp.example",
+        name="Ada",
+        provider="google",
+        subject="ada-1",
+        tenant_key="corp.example",
+        email_verified=True,
+    )
+    # Ada verifiably renames at the issuer; her linked identity keeps her account.
+    moved = await store.upsert_user(
+        email="new@corp.example",
+        name="Ada",
+        provider="google",
+        subject="ada-1",
+        email_verified=True,
+    )
+    assert moved.user_id == await account_of(store, "new@corp.example"), "one account, new address"
+
+    # The new hire who inherits old@ verifies it — and is refused, not handed Ada's history.
+    with pytest.raises(AddressSuperseded):
+        await store.upsert_user(
+            email="old@corp.example",
+            name="New Hire",
+            provider="google",
+            subject="hire-1",
+            email_verified=True,
+        )
+
+    # Shares must not resolve the moved address either.
+    assert await store.get_user_by_email("old@corp.example") is None
+    # Ada's own linked sign-in still works.
+    again = await store.upsert_user(
+        email="new@corp.example",
+        name="Ada",
+        provider="google",
+        subject="ada-1",
+        email_verified=True,
+    )
+    assert again.user_id == moved.user_id, "still the one account"
+
+
+async def test_a_password_reset_leaves_a_linked_profile_alone(store):
+    """P1-2: an admin reset changes the secret and nothing else — the old behaviour wiped the
+    address off a linked row and silently broke every share to it."""
+    await store.upsert_user(
+        email="ada@corp.example",
+        name="Ada Lovelace",
+        provider="google",
+        subject="g1",
+        tenant_key="corp.example",
+        email_verified=True,
+    )
+
+    await store.set_password(
+        "ada@corp.example",
+        username="ada@corp.example",
+        password_hash="$argon2id$fake",
+        must_change_password=True,
+    )
+
+    resolved = await store.get_user_by_email("ada@corp.example")
+    assert resolved is not None, "the reset did not unresolve her"
+    assert resolved.name == "Ada Lovelace", "nor rename her"
+    assert resolved.tenant_key == "corp.example"
+    assert await store.get_credential(await account_of(store, "ada@corp.example")) is not None
+
+
+async def test_set_password_still_creates_a_fresh_account_in_the_local_shape(store):
+    """The other half of P1-2: provisioning someone new still works, in `create_local_user`'s
+    shape — the address is the account, vouched for by the operator's act of naming it."""
+    await store.set_password(
+        "new@corp.example",
+        username="new@corp.example",
+        password_hash="$argon2id$fake",
+        must_change_password=True,
+    )
+
+    resolved = await store.get_user_by_email("new@corp.example")
+    assert resolved is not None
+    assert resolved.user_id == await account_of(store, "new@corp.example")
+    tenant = await store.account_tenant(resolved.user_id)
+    assert tenant == resolved.user_id, "a local account is its own tenant, named by its account id"
+
+
+# -- address locking, relinking and the verified-claim gate (ADR 0069) ---------------------------
+
+
+async def test_a_reset_cannot_staple_a_password_onto_a_locked_address(store):
+    """P1-1: the lock refuses address-resolution, and `set_password` is the other door to the same
+    row — provisioning a password onto it would hand the recycled address the old account."""
+    await store.upsert_user(
+        email="old@corp",
+        name="Ada",
+        provider="google",
+        subject="ada",
+        tenant_key="corp",
+        email_verified=True,
+    )
+    await store.upsert_user(
+        email="new@corp",
+        name="Ada",
+        provider="google",
+        subject="ada",
+        email_verified=True,
+    )
+
+    with pytest.raises(AddressSuperseded):
+        await store.set_password("old@corp", username="old@corp", password_hash="$fake", must_change_password=True)
+    assert await store.account_for_address("old@corp") is None, "still nobody's to provision"
+
+
+async def test_an_administrator_releases_a_recycled_address_rather_than_transferring_it(db, store):
+    """The recycled-address answer under ADR 0071: a release, never a transfer.
+
+    The old lever handed the *account* to the new holder and unlinked the previous holder's
+    identities to stop them signing back into it — which meant fixing a mistaken lock cost the
+    mover every way they had of signing in. Releasing the address costs them nothing: they keep
+    their account, their history and every identity, and the new holder simply gets an account of
+    their own."""
+    await store.upsert_user(
+        email="old@corp",
+        name="Ada",
+        provider="google",
+        subject="ada",
+        tenant_key="corp",
+        email_verified=True,
+    )
+    await store.upsert_user(
+        email="new@corp",
+        name="Ada",
+        provider="google",
+        subject="ada",
+        email_verified=True,
+    )
+
+    ada = await account_of(store, "new@corp")
+    released_from = await store.release_address("old@corp")
+    assert released_from == ada, "the address came off Ada's account"
+
+    with db.read() as view:
+        assert [key for key, _ in view.prefix(IDENTITIES)] == [("google", "ada")], (
+            "Ada keeps every way she had of signing in — a release is not a punishment"
+        )
+    assert await store.account_for_address("new@corp") == ada, "and keeps her current address"
+
+    # The new holder is now provisionable, and lands on an account of their own.
+    await store.set_password("old@corp", username="old@corp", password_hash="$fake", must_change_password=True)
+    new_holder = await account_of(store, "old@corp")
+    assert new_holder != ada, "a different person, a different account"
+    assert await store.get_credential(new_holder) is not None
+
+
+async def test_the_original_holder_moving_back_lifts_their_own_lock(store):
+    """P1-2: the lock exists to protect the mover; it must not strand them when they return."""
+    await store.upsert_user(
+        email="old@corp",
+        name="Ada",
+        provider="google",
+        subject="ada",
+        tenant_key="corp",
+        email_verified=True,
+    )
+    await store.upsert_user(
+        email="new@corp",
+        name="Ada",
+        provider="google",
+        subject="ada",
+        email_verified=True,
+    )
+
+    back = await store.upsert_user(
+        email="old@corp",
+        name="Ada",
+        provider="google",
+        subject="ada",
+        email_verified=True,
+    )
+
+    assert back.user_id == await account_of(store, "old@corp"), "the same account throughout"
+    assert await store.get_user_by_email("old@corp") is not None, "resolvable again"
+
+
+async def test_a_reset_adopts_a_pending_row_instead_of_stranding_it(store):
+    """P1-6: pre-create a grant, then give the person a password — the natural operator flow. The
+    account must end up live, not pending-yet-signin-able and invisible to every share."""
+    await store.create_pending_user(email="ada@corp", name="Ada", roles=["admin"])
+
+    await store.set_password("ada@corp", username="ada@corp", password_hash="$fake", must_change_password=True)
+
+    account = await account_of(store, "ada@corp")
+    users, _ = await store.list_users()
+    row = next(u for u in users if u["user_id"] == account)
+    assert not row.get("pending"), "claimed, not left waiting"
+    assert row["roles"] == ["admin"], "the operator's grant survives"
+    assert await store.get_user_by_email("ada@corp") is not None, "shares resolve her now"
+
+
+async def test_a_provider_sign_in_without_a_subject_still_faces_the_verification_gate(store):
+    """P1-5: the gate keyed on `subject`, which defaults to None — a custom user_factory that
+    omitted it opted out of verification entirely and could claim a pending grant with its roles."""
+    await store.create_pending_user(email="ada@corp", name="Ada", roles=["admin"])
+
+    with pytest.raises(UnverifiedIdentity):
+        await store.upsert_user(
+            email="ada@corp",
+            name="Spoof",
+            provider="corp",
+            email_verified=False,  # no subject — the old opt-out
+        )
+
+    account = await account_of(store, "ada@corp")
+    users, _ = await store.list_users()
+    row = next(u for u in users if u["user_id"] == account)
+    assert row["pending"] is True, "the grant is still unclaimed"
 
 
 # -- TTL sweep ---------------------------------------------------------------------------------
@@ -203,228 +577,421 @@ async def test_cleanup_expired_sweeps_sessions_and_states(db, store):
 
 
 # ----------------------------------------------------------------------------
-# Pre-created ("pending") directory rows and their adoption at first sign-in
+# One account per person: pre-created rows, and linking a second provider to one
 # ----------------------------------------------------------------------------
 
 
 async def test_create_pending_user_lists_as_a_directory_row(store):
-    created = await store.create_pending_user(
-        email="Ada@Example.com", name="Ada Lovelace", roles=["admin"], provider="google"
-    )
-    assert created is not None
-    assert created["user_id"] == pending_user_id("ada@example.com", "google")
-    assert created["roles"] == ["admin"]
-    assert created["pending"] is True
-    # Nobody has proved they own the address yet.
-    assert created["email_verified"] is False
+    created = await store.create_pending_user(email="Ada@Example.com", name="Ada L", roles=["admin"])
 
-    users, truncated = await store.list_users()
-    assert truncated is False
-    assert [(user["user_id"], user["pending"]) for user in users] == [(created["user_id"], True)]
+    assert created is not None
+    assert created["user_id"].startswith("acct_") and created["email"] == "ada@example.com"
+    assert created["pending"] is True
+    assert created["roles"] == ["admin"]
+    assert await store.get_user_by_email("ada@example.com") is None, "unproven, so no share resolves it"
+
+    users, _truncated = await store.list_users()
+    assert [u["email"] for u in users] == ["ada@example.com"]
 
 
 async def test_create_pending_user_normalizes_the_address_for_its_key(store):
-    first = await store.create_pending_user(email="  ADA@example.com ", name="Ada", roles=[], provider="google")
-    assert first is not None
-    assert first["user_id"] == pending_user_id("ada@example.com", "google")
-    # The display value keeps the operator's spelling, only trimmed.
-    assert first["email"] == "ADA@example.com"
+    first = await store.create_pending_user(email="  ADA@example.COM ", name="Ada", roles=[])
+
+    assert first is not None and first["email"] == "ada@example.com"
+    # The same address in another spelling is the same row, so a second grant is a conflict.
+    assert await store.create_pending_user(email="ada@EXAMPLE.com", name="Ada", roles=[]) is None
 
 
-async def test_create_pending_user_conflicts_with_an_existing_pending_row(store):
-    assert await store.create_pending_user(email="ada@example.com", name="Ada", roles=[], provider="google")
-    assert await store.create_pending_user(email="ADA@EXAMPLE.COM", name="Ada", roles=[], provider="google") is None
+async def test_create_pending_user_conflicts_with_anyone_already_in_the_directory(store):
+    """A person already in the directory is edited where they are, never shadowed by a grant.
+
+    Under the old provider-scoped key this had to be three separate cases (a pending row, a
+    signed-in row, an unverified row). One address is now one row, so it is one case.
+    """
+    await store.upsert_user(email="ada@example.com", name="Ada", email_verified=True)
+
+    assert await store.create_pending_user(email="ada@example.com", name="Ada", roles=["admin"]) is None
 
 
-async def test_create_pending_user_conflicts_with_someone_who_already_signed_in(store):
-    await store.upsert_user(
-        user_id="google_1", email="ada@example.com", name="Ada", provider="google", email_verified=True
-    )
-    assert await store.create_pending_user(email="ada@example.com", name="Ada", roles=[], provider="google") is None
+async def test_first_verified_sign_in_claims_the_grant_and_keeps_its_roles(store):
+    await store.create_pending_user(email="ada@example.com", name="Ada L", roles=["admin", "ops"])
 
-
-async def test_create_pending_user_conflicts_even_when_the_existing_row_is_unverified(store):
-    """An unverified signed-in row is still a row: a second one for the same address would give the
-    operator two entries for one person, only one of which their next sign-in refreshes."""
-    await store.upsert_user(
-        user_id="google_1", email="ada@example.com", name="Ada", provider="google", email_verified=False
-    )
-    assert await store.create_pending_user(email="ada@example.com", name="Ada", roles=[], provider="google") is None
-
-
-async def test_first_sign_in_adopts_the_pending_row_and_keeps_its_roles(store):
-    """The heart of pre-provisioning: the provider's opaque id is unknowable in advance, so the
-    pending row is what carries the operator's grant until a sign-in can claim it."""
-    pending = await store.create_pending_user(
-        email="ada@example.com", name="Ada Lovelace", roles=["admin", "reviewer"], provider="google"
-    )
-    assert pending is not None
-
-    await store.upsert_user(
-        user_id="google_sub_1",
+    account = await store.upsert_user(
         email="ada@example.com",
-        name="Ada L",
+        name="Ada Lovelace",
         provider="google",
+        subject="sub-1",
+        tenant_key="example.com",
+        email_verified=True,
+    )
+
+    assert account.user_id == await account_of(store, "ada@example.com")
+    roles, disabled = await store.get_user_access(account.user_id)
+    assert roles == ["admin", "ops"], "the operator's grant survives the first sign-in"
+    assert disabled is False
+    users, _ = await store.list_users()
+    assert len(users) == 1 and not users[0].get("pending"), "claimed, not duplicated"
+
+
+async def test_a_grant_is_claimed_by_whichever_provider_verifies_the_address(store):
+    """The inversion this decision is for (ADR 0069 superseding ADR 0048's provider pairing).
+
+    A grant is written for a *person*. Any provider that verifies the address proves that person,
+    so the operator no longer has to predict which one they will use.
+    """
+    await store.create_pending_user(email="ada@example.com", name="Ada", roles=["admin"])
+
+    account = await store.upsert_user(
+        email="ada@example.com",
+        name="Ada",
+        provider="cognito",
+        subject="sub-9",
+        email_verified=True,
+    )
+
+    assert account.user_id == await account_of(store, "ada@example.com")
+    assert (await store.get_user_access(account.user_id))[0] == ["admin"]
+
+
+async def test_an_unverified_sign_in_reaches_nothing(store):
+    """The rule that replaces provider-scoping: only a verified address may link, claim or create."""
+    await store.create_pending_user(email="ada@example.com", name="Ada", roles=["admin"])
+
+    with pytest.raises(UnverifiedIdentity):
+        await store.upsert_user(
+            email="ada@example.com",
+            name="Impostor",
+            provider="google",
+            subject="spoof",
+            email_verified=False,
+        )
+
+    users, _ = await store.list_users()
+    assert users[0]["pending"] is True, "the grant is still unclaimed"
+    assert (await store.get_user_access(await account_of(store, "ada@example.com")))[0] == ["admin"]
+
+
+async def test_a_later_verified_sign_in_still_claims_the_grant(store):
+    """Refusing an unverified attempt must not burn the grant."""
+    await store.create_pending_user(email="ada@example.com", name="Ada", roles=["admin"])
+    with pytest.raises(UnverifiedIdentity):
+        await store.upsert_user(
+            email="ada@example.com",
+            name="Ada",
+            provider="google",
+            subject="sub-1",
+            email_verified=False,
+        )
+
+    await store.upsert_user(
+        email="ada@example.com",
+        name="Ada",
+        provider="google",
+        subject="sub-1",
+        email_verified=True,
+    )
+
+    assert (await store.get_user_access(await account_of(store, "ada@example.com")))[0] == ["admin"]
+
+
+async def test_a_password_account_and_a_google_sign_in_are_one_person(store):
+    """The requirement in one test: sign in with a password, then with Google, one account."""
+    await store.create_local_user(
+        "ada@example.com",
+        username="ada@example.com",
+        password_hash="$argon2id$fake",
+        roles=["admin"],
+        must_change_password=False,
+    )
+
+    account = await store.upsert_user(
+        email="ada@example.com",
+        name="Ada",
+        provider="google",
+        subject="google-sub",
+        email_verified=True,
+    )
+
+    assert account.user_id == await account_of(store, "ada@example.com")
+    users, _ = await store.list_users()
+    assert len(users) == 1, "one person, one row"
+    assert (await store.get_user_access(account.user_id))[0] == ["admin"], "roles survive the link"
+    assert await store.get_credential(account.user_id) is not None, "the password still works"
+
+
+async def test_four_providers_at_one_address_are_one_account(store):
+    for provider, subject in (("google", "g1"), ("cognito", "c1"), ("corp", "k1")):
+        account = await store.upsert_user(
+            email="ada@example.com",
+            name="Ada",
+            provider=provider,
+            subject=subject,
+            tenant_key="first-one-wins",
+            email_verified=True,
+        )
+        assert account.user_id == await account_of(store, "ada@example.com")
+
+    users, _ = await store.list_users()
+    assert len(users) == 1
+
+
+async def test_two_addresses_are_two_accounts(store):
+    await store.upsert_user(
+        email="ada@example.com",
+        name="Ada",
+        provider="google",
+        subject="g1",
+        email_verified=True,
+    )
+    await store.upsert_user(
+        email="bo@example.com",
+        name="Bo",
+        provider="google",
+        subject="g2",
         email_verified=True,
     )
 
     users, _ = await store.list_users()
-    assert len(users) == 1, "the pending row must be consumed, not left beside the real one"
-    (adopted,) = users
-    assert adopted["user_id"] == "google_sub_1"
-    assert adopted["roles"] == ["admin", "reviewer"]
-    assert adopted["pending"] is False
-    # The profile is the IdP's now, not the operator's guess at it.
-    assert adopted["name"] == "Ada L"
-    assert adopted["email_verified"] is True
-    # Access predates the sign-in, and the row says so.
-    assert adopted["created_at"] == pending["created_at"]
+    assert sorted(u["email"] for u in users) == ["ada@example.com", "bo@example.com"]
 
 
-async def test_adoption_matches_the_address_case_insensitively(store):
-    await store.create_pending_user(email="Ada@Example.com", name="Ada", roles=["admin"], provider="google")
+async def test_the_tenant_is_stamped_once_and_a_later_provider_inherits_it(store):
+    """ADR 0045 survives linking: two issuers would derive two tenants for one person."""
     await store.upsert_user(
-        user_id="google_sub_1", email="ADA@EXAMPLE.COM", name="Ada", provider="google", email_verified=True
+        email="ada@example.com",
+        name="Ada",
+        provider="google",
+        subject="g1",
+        tenant_key="example.com",
+        email_verified=True,
     )
-    users, _ = await store.list_users()
-    assert len(users) == 1
-    assert users[0]["roles"] == ["admin"]
-
-
-async def test_adoption_never_overrides_the_access_of_someone_already_in_the_directory(store):
-    """A returning user's own row is authoritative. Nothing should be adopted onto it — and there is
-    nothing to adopt, because pre-creating that address was refused in the first place."""
     await store.upsert_user(
-        user_id="google_sub_1", email="ada@example.com", name="Ada", provider="google", email_verified=True
+        email="ada@example.com",
+        name="Ada",
+        provider="cognito",
+        subject="c1",
+        tenant_key="oidc:cognito",
+        email_verified=True,
     )
-    await store.update_user_access("google_sub_1", roles=["admin"], disabled=True)
 
-    await store.upsert_user(
-        user_id="google_sub_1", email="ada@example.com", name="Ada", provider="google", email_verified=True
-    )
-    roles, disabled = await store.get_user_access("google_sub_1")
-    assert (roles, disabled) == (["admin"], True)
+    resolved = await store.get_user_by_email("ada@example.com")
+    assert resolved is not None and resolved.tenant_key == "example.com"
 
 
-async def test_a_pending_row_is_not_resolvable_by_email(store):
-    """The security half of the design. `get_user_by_email` widens conversation shares, so it must
-    only ever resolve an address someone has *proved* they own. Typing an address into the console
-    grants that address roles when its owner signs in — it must not, on its own, hand whoever
-    eventually claims it anything a share was pointed at."""
-    await store.create_pending_user(email="ada@example.com", name="Ada", roles=["admin"], provider="google")
+async def test_a_pending_row_is_not_resolvable_by_email_until_it_is_claimed(store):
+    await store.create_pending_user(email="ada@example.com", name="Ada", roles=["admin"])
     assert await store.get_user_by_email("ada@example.com") is None
 
-
-async def test_a_pending_row_becomes_resolvable_only_once_it_is_adopted(store):
-    await store.create_pending_user(email="ada@example.com", name="Ada", roles=["admin"], provider="google")
     await store.upsert_user(
-        user_id="google_sub_1", email="ada@example.com", name="Ada", provider="google", email_verified=True
+        email="ada@example.com",
+        name="Ada",
+        provider="google",
+        subject="sub-1",
+        email_verified=True,
     )
+
     resolved = await store.get_user_by_email("ada@example.com")
-    assert resolved is not None and resolved.user_id == "google_sub_1"
+    assert resolved is not None and resolved.user_id == await account_of(store, "ada@example.com")
 
 
 async def test_a_pending_row_takes_role_edits_like_any_other(store):
-    """It is a real directory row, so the console's existing PATCH works on it unchanged."""
-    created = await store.create_pending_user(email="ada@example.com", name="Ada", roles=[], provider="google")
+    created = await store.create_pending_user(email="ada@example.com", name="Ada", roles=[])
     assert created is not None
-    updated = await store.update_user_access(created["user_id"], roles=["admin"], disabled=True)
-    assert updated is not None and updated["roles"] == ["admin"] and updated["disabled"] is True
 
-    await store.upsert_user(
-        user_id="google_sub_1", email="ada@example.com", name="Ada", provider="google", email_verified=True
-    )
-    roles, disabled = await store.get_user_access("google_sub_1")
-    assert (roles, disabled) == (["admin"], True), "an edit made before sign-in must survive it"
+    await store.update_user_access(created["user_id"], roles=["ops"], disabled=False)
+
+    assert (await store.get_user_access(created["user_id"]))[0] == ["ops"]
 
 
-async def test_pending_user_ids_do_not_collide_across_addresses(store):
-    assert pending_user_id("ada@example.com", "google") != pending_user_id("grace@example.com", "google")
+async def test_an_account_id_is_safe_in_a_relayed_url_path(store):
+    """The id travels as a path segment on ``/admin/users/{user_id}``.
 
-
-async def test_a_pending_id_is_safe_in_a_url_path(store):
-    """The launcher relays `/admin/users/{user_id}` only for `[A-Za-z0-9_.-]`, so an id outside that
-    set would produce a row the console lists and can never edit."""
-    generated = pending_user_id("ada+tag@example.com", "google")
-    assert all(char.isalnum() or char in "_-." for char in generated)
-
-
-async def test_only_a_verified_address_claims_a_pending_grant(store):
-    """The operator named an address, not a person, so the provider's assertion that this signer
-    owns it is the entire basis of the match. Without it there is nothing tying the two together."""
-    await store.create_pending_user(email="ada@example.com", name="Ada", roles=["admin"], provider="google")
-    await store.upsert_user(
-        user_id="google_sub_1", email="ada@example.com", name="Ada", provider="google", email_verified=False
-    )
-
-    roles, _ = await store.get_user_access("google_sub_1")
-    assert roles == [], "an unverified sign-in must not inherit the grant"
-
-    users, _ = await store.list_users()
-    # The grant is still there, unclaimed, and still says so.
-    pending = [user for user in users if user["pending"]]
-    assert len(pending) == 1 and pending[0]["roles"] == ["admin"]
-
-
-async def test_a_later_verified_sign_in_still_claims_the_grant(store):
-    """Refusing an unverified claim must not burn the grant — it stays until someone proves the
-    address, which is the point of keeping the row rather than deleting it."""
-    await store.create_pending_user(email="ada@example.com", name="Ada", roles=["admin"], provider="google")
-    await store.upsert_user(
-        user_id="google_unverified", email="ada@example.com", name="Ada", provider="google", email_verified=False
-    )
-    await store.upsert_user(
-        user_id="google_verified", email="ada@example.com", name="Ada", provider="google", email_verified=True
-    )
-
-    roles, _ = await store.get_user_access("google_verified")
-    assert roles == ["admin"]
-    assert not [user for user in (await store.list_users())[0] if user["pending"]]
-
-
-async def test_a_grant_is_not_claimed_by_a_sign_in_from_another_provider(store):
-    """The merge-by-email hazard, closed.
-
-    An operator's grant names an address *on an issuer*. Keyed on the address alone it would be
-    claimed by the first verified sign-in from anywhere — so a row written for `github` would hand
-    its roles to whoever signs in with Google from the same address, which is a different person as
-    far as this directory is concerned.
+    The launcher restricts that segment (``admin.rs::is_relayable_user_id``); an address is
+    accepted there because ``@`` cannot steer a request, and it is what makes an account
+    addressable through the console at all.
     """
-    await store.create_pending_user(email="ada@example.com", name="Ada", roles=["admin"], provider="github")
+    created = await store.create_pending_user(email="ada@example.com", name="Ada", roles=[])
+
+    assert created is not None
+    assert set(created["user_id"]) <= set(string.ascii_lowercase + string.digits + "_-.@")
+
+
+async def test_a_returning_identity_survives_the_issuer_dropping_verification(store):
+    """The link is the proof once made; a person is not locked out of an account they own."""
     await store.upsert_user(
-        user_id="google_sub_1", email="ada@example.com", name="Ada", provider="google", email_verified=True
+        email="ada@example.com",
+        name="Ada",
+        provider="google",
+        subject="sub-1",
+        email_verified=True,
     )
 
-    roles, _ = await store.get_user_access("google_sub_1")
-    assert roles == [], "a Google sign-in must not claim a grant written for another provider"
+    account = await store.upsert_user(
+        email="ada@example.com",
+        name="Ada",
+        provider="google",
+        subject="sub-1",
+        email_verified=False,
+    )
 
-    # And the grant is still there for the provider it was actually written for.
-    pending = [user for user in (await store.list_users())[0] if user["pending"]]
-    assert len(pending) == 1 and pending[0]["roles"] == ["admin"]
+    assert account.user_id == await account_of(store, "ada@example.com")
+
+
+# -- the live-probe findings (REVIEW-live-probe.md P0-1, P1-3) -----------------------------------
+
+
+async def test_an_unverified_sign_in_cannot_lift_a_recycled_address_lock(store):
+    """The takeover the probe reproduced: one unverified assertion opened someone else's account.
+
+    ``address_moved`` used to be recomputed from the *asserted* address while the verification flag
+    had already been restored from the stored row — so an unverified sign-in decided, with a
+    borrowed `True`, that an address was no longer superseded. The next holder of the recycled
+    address then walked straight into the previous holder's account, roles and all.
+
+    There is no such field now: whether an address is current lives on the address row, and only a
+    provider-asserted-verified sign-in writes one.
+    """
+    ada = await store.upsert_user(
+        email="ada@corp.example",
+        name="Ada",
+        provider="google",
+        subject="ada-1",
+        tenant_key="corp.example",
+        email_verified=True,
+    )
+    await store.update_user_access(ada.user_id, roles=["admin"], disabled=False)
+    # Ada moves; the old address stays hers, superseded.
+    await store.upsert_user(
+        email="ada@new.example",
+        name="Ada",
+        provider="google",
+        subject="ada-1",
+        email_verified=True,
+    )
+
+    # Ada's issuer stops asserting verification and reports her old address. This is the sign-in
+    # that used to clear the lock.
+    await store.upsert_user(
+        email="ada@corp.example",
+        name="Ada",
+        provider="google",
+        subject="ada-1",
+        email_verified=False,
+    )
+
+    # Mallory is given the recycled address and verifies it.
+    with pytest.raises(AddressSuperseded):
+        await store.upsert_user(
+            email="ada@corp.example",
+            name="Mallory",
+            provider="okta",
+            subject="mal-1",
+            tenant_key="corp.example",
+            email_verified=True,
+        )
+    assert await store.account_for_address("ada@corp.example") is None, "still nobody's to take"
+    roles, _ = await store.get_user_access(ada.user_id)
+    assert roles == ["admin"], "and Ada still holds her own account"
+
+
+async def test_an_unverified_sign_in_cannot_lock_a_good_address_either(store):
+    """The same bug in the other direction: it could *set* the lock on an account that never moved,
+    refusing every provider the person had not yet linked — and the only remedy destroyed their
+    links."""
+    ada = await store.upsert_user(
+        email="ada@corp.example",
+        name="Ada",
+        provider="google",
+        subject="ada-1",
+        tenant_key="corp.example",
+        email_verified=True,
+    )
 
     await store.upsert_user(
-        user_id="github_sub_1", email="ada@example.com", name="Ada", provider="github", email_verified=True
+        email="whatever@attacker.example",
+        name="Ada",
+        provider="google",
+        subject="ada-1",
+        email_verified=False,
     )
-    assert (await store.get_user_access("github_sub_1"))[0] == ["admin"]
+
+    assert await store.account_for_address("ada@corp.example") == ada.user_id, "still current"
+    second = await store.upsert_user(
+        email="ada@corp.example",
+        name="Ada",
+        provider="okta",
+        subject="ada-2",
+        email_verified=True,
+    )
+    assert second.user_id == ada.user_id, "her other provider still reaches her account"
 
 
-async def test_one_address_can_be_granted_on_two_providers(store):
-    """Identities are provider-scoped, so these are two users who happen to share an address — and
-    an operator pre-granting both is expressing exactly that, not making a mistake."""
-    assert await store.create_pending_user(email="ada@example.com", name="Ada", roles=["admin"], provider="google")
-    assert await store.create_pending_user(email="ada@example.com", name="Ada", roles=["reviewer"], provider="github")
+async def test_an_issuer_rename_does_not_fork_a_person_across_providers(store):
+    """The fork the probe reproduced: one person, two accounts, two tenants.
 
+    Under the address-as-key model a rename left the account keyed by the address the person had
+    left, with no record of the one they moved to — so the *next* provider asserting their current
+    address found nothing and opened a second account, with a tenant of its own. The address rows
+    are what close it: the new address is recorded against the same account, so the second provider
+    resolves to it.
+    """
+    ada = await store.upsert_user(
+        email="ada@corp.example",
+        name="Ada",
+        provider="google",
+        subject="ada-1",
+        tenant_key="corp.example",
+        email_verified=True,
+    )
+    moved = await store.upsert_user(
+        email="ada@new.example",
+        name="Ada",
+        provider="google",
+        subject="ada-1",
+        email_verified=True,
+    )
+    assert moved.user_id == ada.user_id
+
+    # A second provider, asserting the address she uses now.
+    okta = await store.upsert_user(
+        email="ada@new.example",
+        name="Ada",
+        provider="okta",
+        subject="ada-2",
+        tenant_key="new.example",
+        email_verified=True,
+    )
+
+    assert okta.user_id == ada.user_id, "one person, one account"
+    assert okta.tenant_key == "corp.example", "and one tenant — never the second provider's"
     users, _ = await store.list_users()
-    assert sorted(user["roles"][0] for user in users if user["pending"]) == ["admin", "reviewer"]
+    assert len(users) == 1, f"no second account was opened: {[u['email'] for u in users]}"
 
 
-async def test_pending_ids_do_not_collide_across_providers(store):
-    assert pending_user_id("ada@example.com", "google") != pending_user_id("ada@example.com", "github")
+async def test_an_identity_and_an_address_naming_two_accounts_is_refused(store):
+    """The case that must never be guessed at: both lookups hit, and they disagree."""
+    await store.upsert_user(
+        email="ada@corp.example",
+        name="Ada",
+        provider="google",
+        subject="ada-1",
+        email_verified=True,
+    )
+    await store.upsert_user(
+        email="bo@corp.example",
+        name="Bo",
+        provider="okta",
+        subject="bo-1",
+        email_verified=True,
+    )
 
-
-async def test_a_sign_in_with_no_provider_recorded_claims_nothing(store):
-    """There is no address-only grant to claim any more, and guessing which one was meant is the
-    merge this avoids."""
-    await store.create_pending_user(email="ada@example.com", name="Ada", roles=["admin"], provider="google")
-    await store.upsert_user(user_id="sub_1", email="ada@example.com", name="Ada", email_verified=True)
-    assert (await store.get_user_access("sub_1"))[0] == []
+    # Ada's google identity now asserts Bo's address.
+    with pytest.raises(AddressSuperseded):
+        await store.upsert_user(
+            email="bo@corp.example",
+            name="Ada",
+            provider="google",
+            subject="ada-1",
+            email_verified=True,
+        )
+    assert await store.account_for_address("bo@corp.example") == await account_of(store, "bo@corp.example")

@@ -1,5 +1,8 @@
 //! The launcher's own surface: authenticated `/ragbits/api/*` JSON for the CLI and React console.
-//! Remote access is guarded by `admin_auth`; loopback keeps the local-development principal.
+//! Every route here is guarded by `admin_auth`, from anywhere — a connection is never a credential
+//! (ADR 0067), so a loopback peer is refused like any other unauthenticated caller. The one
+//! exception is break-glass revocation, which admits a bare loopback caller and grants nothing
+//! else (ADR 0036).
 
 use axum::extract::{Extension, Path, Query, RawQuery, State};
 use axum::http::{Method, StatusCode};
@@ -7,6 +10,7 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::Deserialize;
 
+use crate::admin_accounts::{self, WriteOutcome};
 use crate::brand;
 use crate::config::agent_log_path;
 use crate::identity::Scope;
@@ -122,8 +126,10 @@ pub async fn cli_auth(State(state): State<AppState>) -> Response {
 /// one process at a time (ADR 0014) — so `ragbits list` and the home menu ask here instead of
 /// opening the file. Deliberately raw records, unlike `list_agents`, which enriches them with health
 /// and activity for the console — with one exception: `env` is stripped, because it legitimately
-/// holds credentials and every loopback peer is admitted here without a token. No caller of this
-/// route reads env values; `known()` deserializes records with `#[serde(default)]` on the field.
+/// holds credentials and this route answers every console role, a viewer included. (The reason it
+/// was first written was that loopback admitted anyone without a token; ADR 0067 withdrew that,
+/// and the strip outlived it.) No caller of this route reads env values; `known()` deserializes
+/// records with `#[serde(default)]` on the field.
 pub async fn registry(State(state): State<AppState>) -> Json<serde_json::Value> {
     Json(registry_view(&state.config.read().await.projects))
 }
@@ -1128,12 +1134,16 @@ pub async fn set_agent_user_password(
 /// would resolve away. Either would aim a launcher-signed, admin-scoped call at a route the caller
 /// chose rather than the one written above.
 ///
-/// `.` stays legal *inside* an id because the project's own local usernames use it; only a segment
-/// that is nothing but dots is refused.
+/// `.`, `@` and `+` stay legal *inside* an id: a project's account key is an email address under
+/// ADR 0069 (plus-addressing included), and none of them can steer a request. The charset here and
+/// the project's `EMAIL_PATTERN` are the same set on purpose — anything the project can create,
+/// the console can address. Only a segment that is nothing but dots is refused.
 fn is_relayable_user_id(user_id: &str) -> bool {
     !user_id.is_empty()
         && !user_id.chars().all(|ch| ch == '.')
-        && user_id.chars().all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.'))
+        && user_id
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.' | '@' | '+'))
 }
 
 /// A user-directory lookup is an indexed read of a handful of rows.
@@ -1622,7 +1632,7 @@ mod layout_scope_tests {
         AdminPrincipal {
             subject: subject.to_owned(),
             display_name: subject.to_owned(),
-            roles: vec!["admin".into()],
+            role: crate::admin_accounts::Role::Admin,
         }
     }
 
@@ -1755,6 +1765,13 @@ mod relay_path_tests {
         assert!(is_relayable_user_id("ada"));
         assert!(is_relayable_user_id("ada.lovelace-1"));
         assert!(is_relayable_user_id("google_1234567890"));
+        // The shapes the charset was widened for: an address is a user id on the project plane
+        // (ADR 0069), and an allocated account id is what the console holds (ADR 0071). Asserted
+        // rather than assumed — the guard is only as good as the ids it does not refuse, and a
+        // narrowing here would take out every address-shaped relay without failing a hostile test.
+        assert!(is_relayable_user_id("ada@example.com"));
+        assert!(is_relayable_user_id("ada.b+tag@sub.example.co.uk"));
+        assert!(is_relayable_user_id("acct_0f1e2d3c4b5a69788796a5b4c3d2e1f0"));
     }
 
     #[test]
@@ -1902,5 +1919,1089 @@ mod join_tests {
         assert_eq!(joined.len(), 1);
         assert_eq!(joined[0]["usage"], serde_json::Value::Null);
         assert_eq!(joined[0]["roles"], json!(["admin"]));
+    }
+}
+
+// --- console accounts (`crate::admin_accounts`, proposed ADR 0067) -----------------------------
+
+/// The one Set-Cookie writer, so every path that issues or clears the session agrees on its
+/// attributes. `Path=/ragbits` scopes it to the console and its API (ADR 0070 — see below); the
+/// agent proxy strips it before forwarding (`crate::proxy`), so it never crosses into an agent.
+/// `Secure` follows the deployment's own statement of how browsers reach it (`server.public_url`).
+fn session_cookie(value: &str, max_age_secs: i64, secure: bool) -> String {
+    let secure = if secure { "; Secure" } else { "" };
+    // Path=/ragbits, not /: the console and its API both live under /ragbits, and every agent lives
+    // beside them on the same origin — a root-scoped cookie rode along on every agent request,
+    // which is one half of how an agent page could act as the operator (ADR 0070). The
+    // launcher's own home page at `/` is a redirect to /ragbits/admin/ and needs no cookie.
+    format!(
+        "{}={value}; HttpOnly; SameSite=Lax; Path=/ragbits; Max-Age={max_age_secs}{secure}",
+        admin_accounts::SESSION_COOKIE
+    )
+}
+
+/// An expiry `Set-Cookie` for the pre-Path=/ragbits root-scoped session cookie.
+fn legacy_root_cookie_clear(secure: bool) -> String {
+    let secure = if secure { "; Secure" } else { "" };
+    format!(
+        "{}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0{secure}",
+        admin_accounts::SESSION_COOKIE
+    )
+}
+
+/// The one-flow cookie that binds an OIDC state to the browser that began it. Defined in
+/// `admin_accounts` beside the session cookie, because `crate::proxy` strips both from the same
+/// list — a name defined twice is a name one of the two filters eventually misses.
+const OIDC_STATE_COOKIE: &str = admin_accounts::OIDC_STATE_COOKIE;
+
+/// The `Path` the state cookie is set with, and therefore the only path an expiry for it matches.
+const OIDC_STATE_PATH: &str = "/ragbits/api/callback";
+
+/// An expiry `Set-Cookie` for the one-flow OIDC state cookie.
+///
+/// The server-side single use in `PendingLogins::take` is what actually stops a replay, so this is
+/// not what makes the flow safe. It bounds a *planted* state instead: a cookie an agent set on the
+/// shared origin otherwise stands for its full `Max-Age` waiting for the operator to follow a
+/// callback link, and every terminal outcome of a flow is a chance to take it away.
+fn oidc_state_clear(secure: bool) -> String {
+    let secure = if secure { "; Secure" } else { "" };
+    format!(
+        "{OIDC_STATE_COOKIE}=; HttpOnly; SameSite=Lax; Path={OIDC_STATE_PATH}; Max-Age=0{secure}"
+    )
+}
+
+/// Append a `Set-Cookie` to a response without replacing same-named headers — the reason
+/// [`set_session_cookie`] appends rather than using axum's header-tuple form.
+fn append_cookie(response: &mut Response, cookie: &str) {
+    if let Ok(header) = hyper::header::HeaderValue::from_str(cookie) {
+        response.headers_mut().append(hyper::header::SET_COOKIE, header);
+    }
+}
+
+/// Append the session cookie and the legacy-root clear to a response — the one writer every path
+/// that issues or clears a session uses (login, logout, and the OIDC callback).
+///
+/// Appended, never set through axum's header-tuple form: that form REPLACES same-named headers, so
+/// the legacy clear would overwrite the session cookie — every login a logout. And the legacy clear
+/// must ride *every* issuance, or a browser holding a pre-Path=/ragbits cookie ends up with two
+/// `ragbits_admin_session` cookies and trips the duplicate-refusal 400 (ADR 0070).
+fn set_session_cookie(
+    mut response: Response,
+    value: &str,
+    max_age_secs: i64,
+    secure: bool,
+) -> Response {
+    for cookie in [session_cookie(value, max_age_secs, secure), legacy_root_cookie_clear(secure)] {
+        if let Ok(header) = hyper::header::HeaderValue::from_str(&cookie) {
+            response.headers_mut().append(hyper::header::SET_COOKIE, header);
+        }
+    }
+    response
+}
+
+async fn cookies_secure(state: &AppState) -> bool {
+    state
+        .config
+        .read()
+        .await
+        .server
+        .public_url
+        .as_deref()
+        .is_some_and(|url| url.starts_with("https://"))
+}
+
+#[derive(Deserialize)]
+pub struct LoginBody {
+    subject: String,
+    password: String,
+}
+
+/// `POST /ragbits/api/login` — outside `require_admin`, like `/ragbits/cli-auth`: it is how a caller
+/// *becomes* authenticated.
+///
+/// The refusal order is a security property, ported from the project side (ADR 0047): the
+/// throttle is checked before any hashing, so the limit also bounds the argon2 work an
+/// unauthenticated caller can demand; an absent subject is charged the same work a present one is,
+/// so the answer does not differ in timing any more than it does in the body; and "disabled" is
+/// only ever said to someone who has already proven the password.
+pub async fn login(
+    State(state): State<AppState>,
+    axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>,
+    headers: hyper::HeaderMap,
+    Json(body): Json<LoginBody>,
+) -> Response {
+    const REFUSED: (StatusCode, &str) = (StatusCode::UNAUTHORIZED, "bad credentials\n");
+    // Outside `require_admin`, so it carries its own cross-site check: a page that can POST a
+    // login can sign the operator into an attacker's account (login CSRF) — same gate, same
+    // absent-headers-pass rule that keeps the CLI working.
+    if crate::admin_auth::cross_site_forgery(&headers, state.public_url.as_deref()) {
+        return (StatusCode::FORBIDDEN, "cross-site request refused\n").into_response();
+    }
+    // An unusable subject gets the credentials refusal, not a validation error: which strings
+    // could be accounts is not an unauthenticated caller's business.
+    let Ok(subject) = admin_accounts::valid_subject(&body.subject) else {
+        return REFUSED.into_response();
+    };
+    // Behind an edge the TCP peer is the proxy for everyone, so the per-address window keys on
+    // the forwarded hop when — and only when — the peer is trusted to assert one.
+    let client =
+        crate::admin_auth::throttled_address(&headers, peer.ip(), state.admin_auth.as_ref());
+    if !state.console_throttles.allowed(&subject, client) {
+        return (StatusCode::TOO_MANY_REQUESTS, "too many failed logins — try again later\n")
+            .into_response();
+    }
+    let account = match admin_accounts::get_account(&state.registry, &subject) {
+        Ok(account) => account,
+        Err(err) => {
+            tracing::error!("cannot read console accounts: {err:#}");
+            return (StatusCode::SERVICE_UNAVAILABLE, "console accounts unreadable\n")
+                .into_response();
+        }
+    };
+    let credential = match admin_accounts::credential_for_login(&state.registry, &subject) {
+        Ok(credential) => credential,
+        Err(err) => {
+            tracing::error!("cannot read console credentials: {err:#}");
+            return (StatusCode::SERVICE_UNAVAILABLE, "console accounts unreadable\n")
+                .into_response();
+        }
+    };
+    let (Some(account), Some((hash, must_change_password))) = (account, credential) else {
+        let password = body.password;
+        let _ =
+            tokio::task::spawn_blocking(move || admin_accounts::spend_absent_work(&password)).await;
+        state.console_throttles.record_failure(&subject, client);
+        return REFUSED.into_response();
+    };
+    let password = body.password;
+    let verified = tokio::task::spawn_blocking(move || {
+        admin_accounts::verify_password_blocking(&hash, &password)
+    })
+    .await
+    .unwrap_or(false);
+    if !verified {
+        state.console_throttles.record_failure(&subject, client);
+        return REFUSED.into_response();
+    }
+    state.console_throttles.clear_subject(&subject);
+    if account.disabled {
+        return (StatusCode::FORBIDDEN, "this console account is disabled\n").into_response();
+    }
+    let registry = state.registry.clone();
+    let minted = {
+        let subject = subject.clone();
+        write_off_runtime(move || {
+            admin_accounts::new_session(
+                &registry,
+                &subject,
+                admin_accounts::SessionOrigin::Password,
+            )
+        })
+        .await
+    };
+    let session = match minted {
+        Ok(session) => session,
+        Err(err) => {
+            tracing::error!("cannot mint a console session: {err:#}");
+            return (StatusCode::SERVICE_UNAVAILABLE, "console accounts unreadable\n")
+                .into_response();
+        }
+    };
+    tracing::info!(subject = %subject, "console sign-in");
+    let secure = cookies_secure(&state).await;
+    let response = Json(serde_json::json!({
+        "subject": account.subject,
+        "display_name": account.display_name,
+        "role": account.role,
+        "must_change_password": must_change_password,
+    }))
+    .into_response();
+    set_session_cookie(response, &session, admin_accounts::SESSION_TTL_SECS, secure)
+}
+
+/// `POST /ragbits/api/logout` — deletes whatever session the cookie names and clears it. Outside
+/// `require_admin` on purpose: an expired or must-change session must still be able to sign out.
+/// Run a registry write off the async runtime.
+///
+/// redb commits fsync, so a write on a worker thread parks the whole executor — and this launcher's
+/// executor is also proxying every agent request the box serves. `submit_agent` has spelled this
+/// rule out since ADR 0014; the console-auth writes were quietly breaking it on every sign-in,
+/// sign-out and account edit. A join failure is reported as the write failing, because from the
+/// caller's side it did: nothing can say whether the transaction committed.
+async fn write_off_runtime<T, F>(write: F) -> anyhow::Result<T>
+where
+    F: FnOnce() -> anyhow::Result<T> + Send + 'static,
+    T: Send + 'static,
+{
+    tokio::task::spawn_blocking(write)
+        .await
+        .unwrap_or_else(|err| Err(anyhow::anyhow!("registry write task failed: {err}")))
+}
+
+pub async fn logout(State(state): State<AppState>, headers: hyper::HeaderMap) -> Response {
+    // Delete every session the request carries, not just one: a browser that tripped the
+    // duplicate-cookie 400 (a live session plus a legacy root cookie) recovers by signing out, so
+    // logout must reach the real session row rather than skipping the `Duplicate` case — otherwise
+    // the live session survives to its TTL and the operator is stuck.
+    for session in admin_accounts::cookie_values(&headers, admin_accounts::SESSION_COOKIE) {
+        let registry = state.registry.clone();
+        if let Err(err) =
+            write_off_runtime(move || admin_accounts::delete_session(&registry, &session)).await
+        {
+            tracing::error!("cannot delete a console session: {err:#}");
+            return (StatusCode::SERVICE_UNAVAILABLE, "console accounts unreadable\n")
+                .into_response();
+        }
+    }
+    let secure = cookies_secure(&state).await;
+    set_session_cookie(StatusCode::NO_CONTENT.into_response(), "", 0, secure)
+}
+
+/// `GET /ragbits/api/session` — what the console's sign-in gate renders from, before it has any
+/// credential: whether this cookie is a session, whether password login exists here at all, and
+/// which redirect providers this launcher runs. Outside `require_admin` by necessity; answers
+/// about *this caller*, never about other accounts.
+///
+/// Takes no peer address on purpose. Nothing here is decided by where the caller connected from —
+/// the loopback shortcut lives in `require_admin`, and reporting it here would be a second place
+/// for the same rule to drift.
+pub async fn session(State(state): State<AppState>, headers: hyper::HeaderMap) -> Response {
+    let accounts_exist = match admin_accounts::accounts_exist(&state.registry) {
+        Ok(exist) => exist,
+        Err(_) => {
+            return (StatusCode::SERVICE_UNAVAILABLE, "console accounts unreadable\n")
+                .into_response()
+        }
+    };
+    let base = |authenticated: bool| {
+        serde_json::json!({
+            "authenticated": authenticated,
+            // A credentials form is offered whenever this launcher holds accounts at all.
+            "password_login": accounts_exist,
+            // Redirect sign-in providers this launcher runs itself, for a button each. The
+            // console renders off this list, never off a flag, so what it offers cannot drift
+            // from what the launcher serves.
+            "providers": state.console_providers.describe(),
+            "edge_configured": state.admin_auth.is_some(),
+        })
+    };
+    match admin_accounts::resolve_cookie(&state.registry, &headers) {
+        Ok(admin_accounts::SessionOutcome::Resolved { account, must_change_password }) => {
+            let mut payload = base(true);
+            payload["subject"] = account.subject.into();
+            payload["display_name"] = account.display_name.into();
+            payload["role"] = serde_json::json!(account.role);
+            payload["must_change_password"] = must_change_password.into();
+            Json(payload).into_response()
+        }
+        Ok(_) => Json(base(false)).into_response(),
+        Err(err) => {
+            tracing::error!("cannot read console accounts: {err:#}");
+            (StatusCode::SERVICE_UNAVAILABLE, "console accounts unreadable\n").into_response()
+        }
+    }
+}
+
+#[derive(Deserialize)]
+pub struct ChangePasswordBody {
+    current_password: String,
+    new_password: String,
+}
+
+/// `POST /ragbits/api/password` — a signed-in holder changes their own secret. Inside
+/// `require_admin` but outside every role layer, and exempt from the must-change hold: it is the
+/// route that satisfies it. Re-verifies the current password, because a session proves the browser
+/// signed in once, not that whoever is at the keyboard now knows the secret they are about to
+/// replace (ADR 0047).
+pub async fn change_own_password(
+    State(state): State<AppState>,
+    Extension(principal): Extension<crate::admin_auth::AdminPrincipal>,
+    axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>,
+    headers: hyper::HeaderMap,
+    Json(body): Json<ChangePasswordBody>,
+) -> Response {
+    // Throttled like a login: a stolen session cookie would otherwise allow unlimited full-speed
+    // guessing of the current password on an authenticated route, each attempt paying for argon2.
+    //
+    // Keyed on the same hop `POST /ragbits/api/login` keys on, and for the same reason: behind an
+    // edge the TCP peer is the proxy for every operator, so keying the address window on it would
+    // make one operator's failed attempts count against everyone else's.
+    let client =
+        crate::admin_auth::throttled_address(&headers, peer.ip(), state.admin_auth.as_ref());
+    if !state.console_throttles.allowed(&principal.subject, client) {
+        return (StatusCode::TOO_MANY_REQUESTS, "too many attempts — try again later\n")
+            .into_response();
+    }
+    let hash = match admin_accounts::credential_for_login(&state.registry, &principal.subject) {
+        Ok(Some((hash, _))) => hash,
+        // A bootstrap or edge principal has no console credential to change.
+        Ok(None) => {
+            return (StatusCode::NOT_FOUND, "no console credential for this account\n")
+                .into_response()
+        }
+        // A store we cannot read is a 503 here as everywhere else — never "no credential".
+        Err(err) => {
+            tracing::error!("cannot read console credentials: {err:#}");
+            return (StatusCode::SERVICE_UNAVAILABLE, "console accounts unreadable\n")
+                .into_response();
+        }
+    };
+    let current = body.current_password;
+    let verified = tokio::task::spawn_blocking(move || {
+        admin_accounts::verify_password_blocking(&hash, &current)
+    })
+    .await
+    .unwrap_or(false);
+    if !verified {
+        state.console_throttles.record_failure(&principal.subject, client);
+        return (StatusCode::FORBIDDEN, "the current password is wrong\n").into_response();
+    }
+    state.console_throttles.clear_subject(&principal.subject);
+    if let Err(err) = admin_accounts::validate_password(&body.new_password) {
+        return (StatusCode::UNPROCESSABLE_ENTITY, format!("{err:#}\n")).into_response();
+    }
+    let new_password = body.new_password;
+    let new_hash = match tokio::task::spawn_blocking(move || {
+        admin_accounts::hash_password_blocking(&new_password)
+    })
+    .await
+    {
+        Ok(Ok(hash)) => hash,
+        _ => {
+            return (StatusCode::INTERNAL_SERVER_ERROR, "cannot hash the password\n")
+                .into_response()
+        }
+    };
+    let registry = state.registry.clone();
+    let subject = principal.subject.clone();
+    match write_off_runtime(move || {
+        admin_accounts::set_password(&registry, &subject, &new_hash, false)
+    })
+    .await
+    {
+        Ok(true) => {}
+        Ok(false) => {
+            return (StatusCode::NOT_FOUND, "no console account for this subject\n").into_response()
+        }
+        Err(err) => {
+            return (StatusCode::INTERNAL_SERVER_ERROR, format!("{err:#}\n")).into_response()
+        }
+    }
+    // `set_password` ends every live session for the subject — that is the point of it, and what
+    // makes "her session leaked, reset her password" true. On *this* route the caller is the
+    // holder, so ending their session and stopping there signed them out of the screen they were
+    // standing on: the seeded admin satisfied the must-change hold and landed straight back at
+    // the sign-in form with no explanation. They get a fresh session instead, which is also the
+    // right posture on its own — a new session id after a credential change is what keeps a
+    // pre-change cookie (a fixated one included) from surviving the change that was meant to
+    // invalidate it. A caller with no console session — an edge principal — never reaches here:
+    // they have no credential to change and left at the 404 above.
+    let registry = state.registry.clone();
+    let subject = principal.subject.clone();
+    // Password again: the caller just proved they hold the current one, and a replacement session
+    // that forgot which door it came through would drop the hold for the *next* forced change.
+    match write_off_runtime(move || {
+        admin_accounts::new_session(&registry, &subject, admin_accounts::SessionOrigin::Password)
+    })
+    .await
+    {
+        Ok(session) => {
+            let secure = cookies_secure(&state).await;
+            set_session_cookie(
+                StatusCode::NO_CONTENT.into_response(),
+                &session,
+                admin_accounts::SESSION_TTL_SECS,
+                secure,
+            )
+        }
+        Err(err) => {
+            // The password *did* change. Say so with a status the console can act on rather than
+            // a 500 that reads as "nothing happened": signing in again with the new secret works.
+            tracing::error!(
+                "password changed but the replacement session could not be minted: {err:#}"
+            );
+            (StatusCode::RESET_CONTENT, "password changed — sign in again\n").into_response()
+        }
+    }
+}
+
+/// `GET /ragbits/api/admins` — every console account, credential never included.
+pub async fn list_admins(State(state): State<AppState>) -> Response {
+    let (accounts, default_password_stands) = match (
+        admin_accounts::list_accounts(&state.registry),
+        admin_accounts::seeded_default_stands(&state.registry),
+    ) {
+        (Ok(accounts), Ok(stands)) => (accounts, stands),
+        (Err(err), _) | (_, Err(err)) => {
+            return (StatusCode::INTERNAL_SERVER_ERROR, format!("{err:#}\n")).into_response()
+        }
+    };
+    let subjects: Vec<String> = accounts.iter().map(|account| account.subject.clone()).collect();
+    let has_password = match admin_accounts::have_passwords(&state.registry, &subjects) {
+        Ok(flags) => flags,
+        Err(err) => {
+            return (StatusCode::INTERNAL_SERVER_ERROR, format!("{err:#}\n")).into_response()
+        }
+    };
+    let admins: Vec<serde_json::Value> = accounts
+        .into_iter()
+        .zip(has_password)
+        .map(|(account, has_password)| {
+            let mut row = serde_json::to_value(&account).unwrap_or_default();
+            // Beside the account, not on it: whether a credential exists is the credential
+            // table's fact, and baking it into `Account` would put it one `**row` from the wire
+            // everywhere else the type is serialized.
+            row["has_password"] = serde_json::Value::Bool(has_password);
+            row
+        })
+        .collect();
+    Json(serde_json::json!({
+        "admins": admins,
+        "default_password_stands": default_password_stands,
+    }))
+    .into_response()
+}
+
+/// One project grant riding a console-account creation: relayed verbatim to the project's own
+/// `POST /api/auth/admin/users` — the launcher is a courier here, exactly as it is for
+/// [`create_agent_user`], and the project's rules (provider served, roles declared) stay the
+/// project's.
+#[derive(Deserialize)]
+pub struct ProjectGrant {
+    project: String,
+    #[serde(default)]
+    instance: Option<String>,
+    user: serde_json::Value,
+}
+
+#[derive(Deserialize)]
+pub struct CreateAdminBody {
+    subject: String,
+    #[serde(default)]
+    display_name: Option<String>,
+    role: admin_accounts::Role,
+    #[serde(default)]
+    password: Option<String>,
+    /// A password an administrator chose is one they know (ADR 0047), so the default is on.
+    #[serde(default = "default_true")]
+    must_change_password: bool,
+    #[serde(default)]
+    projects: Vec<ProjectGrant>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// `POST /ragbits/api/admins` — create a console account, and optionally provision the same address
+/// into projects in the same request (one form, two identities — proposed ADR 0067; the project
+/// half is ADR 0048's pending grant, claimed at first verified sign-in).
+///
+/// The grants are per-project relays with **per-project outcomes**: a project that is down or
+/// refuses does not fail the account creation, it is reported beside it — a multi-write with no
+/// transaction across it must say what happened where, not pretend it was atomic.
+pub async fn create_admin(
+    State(state): State<AppState>,
+    Json(body): Json<CreateAdminBody>,
+) -> Response {
+    let subject = match admin_accounts::valid_subject(&body.subject) {
+        Ok(subject) => subject,
+        Err(err) => {
+            return (StatusCode::UNPROCESSABLE_ENTITY, format!("{err:#}\n")).into_response()
+        }
+    };
+    let credential = match &body.password {
+        Some(password) => {
+            if let Err(err) = admin_accounts::validate_password(password) {
+                return (StatusCode::UNPROCESSABLE_ENTITY, format!("{err:#}\n")).into_response();
+            }
+            let password = password.clone();
+            match tokio::task::spawn_blocking(move || {
+                admin_accounts::hash_password_blocking(&password)
+            })
+            .await
+            {
+                Ok(Ok(hash)) => Some(hash),
+                _ => {
+                    return (StatusCode::INTERNAL_SERVER_ERROR, "cannot hash the password\n")
+                        .into_response()
+                }
+            }
+        }
+        None => None,
+    };
+    let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let account = admin_accounts::Account {
+        subject: subject.clone(),
+        display_name: body.display_name.clone().unwrap_or_else(|| subject.clone()),
+        role: body.role,
+        // Filled in as providers actually link (ADR 0069): the operator no longer predicts which
+        // one the person will use — any issuer that verifies the address proves them.
+        identities: Vec::new(),
+        disabled: false,
+        created_at: now.clone(),
+        updated_at: now,
+    };
+    let created = {
+        let registry = state.registry.clone();
+        let account = account.clone();
+        let credential = credential.clone();
+        let must_change = body.must_change_password;
+        write_off_runtime(move || {
+            admin_accounts::create_account(
+                &registry,
+                &account,
+                credential.as_deref().map(|hash| (hash, must_change)),
+            )
+        })
+        .await
+    };
+    match created {
+        Ok(true) => {}
+        Ok(false) => {
+            return (StatusCode::CONFLICT, "that subject already has a console account\n")
+                .into_response()
+        }
+        Err(err) => {
+            return (StatusCode::INTERNAL_SERVER_ERROR, format!("{err:#}\n")).into_response()
+        }
+    }
+    tracing::info!(subject = %subject, role = ?body.role, "console account created");
+    let mut grants = Vec::with_capacity(body.projects.len());
+    for grant in &body.projects {
+        let outcome = relay_raw(
+            &state,
+            RelayTarget { project: &grant.project, instance: grant.instance.as_deref() },
+            Method::POST,
+            "/api/auth/admin/users",
+            Some(grant.user.clone()),
+            Scope::Admin,
+            DIRECTORY_TIMEOUT,
+        )
+        .await;
+        grants.push(match outcome {
+            Ok(relayed) => serde_json::json!({
+                "project": grant.project,
+                "status": relayed.status.as_u16(),
+                "instance": relayed.instance,
+                "detail": relay_detail(&relayed.bytes, relayed.status),
+            }),
+            Err(response) => serde_json::json!({
+                "project": grant.project,
+                "status": response.status().as_u16(),
+                "detail": "the project could not be reached",
+            }),
+        });
+    }
+    (StatusCode::CREATED, Json(serde_json::json!({ "account": account, "projects": grants })))
+        .into_response()
+}
+
+/// The project's own refusal text out of a relayed body, for the per-project outcome list — the
+/// `{detail}` JSON when it is one, a trimmed line otherwise, nothing on success.
+fn relay_detail(bytes: &axum::body::Bytes, status: StatusCode) -> Option<String> {
+    if status.is_success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(bytes);
+    let detail = serde_json::from_str::<serde_json::Value>(&text)
+        .ok()
+        .and_then(|value| value.get("detail")?.as_str().map(str::to_owned))
+        .unwrap_or_else(|| text.trim().to_owned());
+    Some(detail.chars().take(300).collect())
+}
+
+#[derive(Deserialize)]
+pub struct UpdateAdminBody {
+    subject: String,
+    #[serde(default)]
+    role: Option<admin_accounts::Role>,
+    #[serde(default)]
+    disabled: Option<bool>,
+    #[serde(default)]
+    display_name: Option<String>,
+}
+
+/// `PATCH /ragbits/api/admins` — role, disabled, display name. The subject rides the body, never a
+/// path segment: it is usually an address (ADR 0036 set the precedent for subjects on this API).
+pub async fn update_admin(
+    State(state): State<AppState>,
+    Json(body): Json<UpdateAdminBody>,
+) -> Response {
+    let update = admin_accounts::AccountUpdate {
+        role: body.role,
+        disabled: body.disabled,
+        display_name: body.display_name,
+    };
+    // Canonicalised the same way `create` and the password `PUT` canonicalise it. The store keys
+    // rows on the normalized address (ADR 0056) and does no normalizing of its own, so a subject
+    // taken raw from the body meant `Ada@Example.com` 404'd on this route while the same string
+    // worked on the one beside it.
+    let Ok(subject) = admin_accounts::valid_subject(&body.subject) else {
+        return (StatusCode::NOT_FOUND, "no console account for that subject\n").into_response();
+    };
+    let registry = state.registry.clone();
+    match write_off_runtime(move || admin_accounts::update_account(&registry, &subject, update))
+        .await
+    {
+        Ok(WriteOutcome::Done(account)) => Json(serde_json::json!(account)).into_response(),
+        Ok(WriteOutcome::Missing) => {
+            (StatusCode::NOT_FOUND, "no console account for that subject\n").into_response()
+        }
+        Ok(WriteOutcome::LastAdmin) => (
+            StatusCode::CONFLICT,
+            "refused: that would leave this launcher without an enabled admin\n",
+        )
+            .into_response(),
+        Err(err) => (StatusCode::INTERNAL_SERVER_ERROR, format!("{err:#}\n")).into_response(),
+    }
+}
+
+/// `DELETE /ragbits/api/admins` — the account, its credential and its live sessions, together.
+pub async fn delete_admin(
+    State(state): State<AppState>,
+    Json(body): Json<SubjectBody>,
+) -> Response {
+    let Ok(subject) = admin_accounts::valid_subject(&body.subject) else {
+        return (StatusCode::NOT_FOUND, "no console account for that subject\n").into_response();
+    };
+    let registry = state.registry.clone();
+    let echoed = subject.clone();
+    match write_off_runtime(move || admin_accounts::delete_account(&registry, &subject)).await {
+        Ok(WriteOutcome::Done(())) => {
+            // The canonical form is echoed, not the caller's spelling: it is the row that was
+            // actually deleted.
+            Json(serde_json::json!({"subject": echoed, "deleted": true})).into_response()
+        }
+        Ok(WriteOutcome::Missing) => {
+            (StatusCode::NOT_FOUND, "no console account for that subject\n").into_response()
+        }
+        Ok(WriteOutcome::LastAdmin) => (
+            StatusCode::CONFLICT,
+            "refused: that would leave this launcher without an enabled admin\n",
+        )
+            .into_response(),
+        Err(err) => (StatusCode::INTERNAL_SERVER_ERROR, format!("{err:#}\n")).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct SetAdminPasswordBody {
+    subject: String,
+    password: String,
+    #[serde(default = "default_true")]
+    must_change_password: bool,
+}
+
+/// `PUT /ragbits/api/admins/password` — an admin resets someone's password. Sets
+/// `must_change_password` by default: a password an administrator chose is one they know
+/// (ADR 0047). Requires the account to exist — creating one is `POST /ragbits/api/admins`.
+pub async fn set_admin_password(
+    State(state): State<AppState>,
+    Json(body): Json<SetAdminPasswordBody>,
+) -> Response {
+    if let Err(err) = admin_accounts::validate_password(&body.password) {
+        return (StatusCode::UNPROCESSABLE_ENTITY, format!("{err:#}\n")).into_response();
+    }
+    let password = body.password;
+    let hash = match tokio::task::spawn_blocking(move || {
+        admin_accounts::hash_password_blocking(&password)
+    })
+    .await
+    {
+        Ok(Ok(hash)) => hash,
+        _ => {
+            return (StatusCode::INTERNAL_SERVER_ERROR, "cannot hash the password\n")
+                .into_response()
+        }
+    };
+    let Ok(subject) = admin_accounts::valid_subject(&body.subject) else {
+        return (StatusCode::NOT_FOUND, "no console account for that subject\n").into_response();
+    };
+    let registry = state.registry.clone();
+    let must_change = body.must_change_password;
+    match write_off_runtime(move || {
+        admin_accounts::set_password(&registry, &subject, &hash, must_change)
+    })
+    .await
+    {
+        Ok(true) => StatusCode::NO_CONTENT.into_response(),
+        Ok(false) => {
+            (StatusCode::NOT_FOUND, "no console account for that subject\n").into_response()
+        }
+        Err(err) => (StatusCode::INTERNAL_SERVER_ERROR, format!("{err:#}\n")).into_response(),
+    }
+}
+
+// --- redirect sign-in (`crate::console_oidc`, ADR 0055) ----------------------------------------
+
+/// Where the browser lands after a redirect sign-in, win or lose. Always inside the console: a
+/// `return_to` a caller could choose is an open redirect, and this flow has no legitimate use for
+/// one.
+const CONSOLE_PATH: &str = "/ragbits/admin/";
+
+/// Land the browser back on the console with a reason, clearing the one-flow state cookie.
+///
+/// Every terminal outcome of a sign-in passes through here or through the success path, and both
+/// clear it: the flow is over either way, and a state that outlives its flow is only ever useful
+/// to whoever planted it.
+fn to_console(query: &str, secure: bool) -> Response {
+    let mut response =
+        axum::response::Redirect::to(&format!("{CONSOLE_PATH}{query}")).into_response();
+    append_cookie(&mut response, &oidc_state_clear(secure));
+    response
+}
+
+/// `GET /ragbits/api/login/{provider}` — begin a redirect sign-in. Outside `require_admin`: it is
+/// how a caller becomes authenticated.
+pub async fn console_login(
+    State(state): State<AppState>,
+    axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>,
+    Path(provider): Path<String>,
+    headers: hyper::HeaderMap,
+) -> Response {
+    let Some(provider) = state.console_providers.by_name(&provider) else {
+        return (StatusCode::NOT_FOUND, "no such sign-in provider\n").into_response();
+    };
+    if let Some(missing) = provider.missing() {
+        // A provider an operator declared but did not finish: say what it needs rather than
+        // failing somewhere inside the issuer round trip.
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            format!("the {} sign-in provider has no {missing} configured\n", provider.name()),
+        )
+            .into_response();
+    }
+    let public_url = state.config.read().await.server.public_url.clone();
+    // Behind an edge the TCP peer is the proxy for everyone, so the per-address cap keys on the
+    // forwarded hop when — and only when — the peer is trusted to assert one. The same keying
+    // `POST /ragbits/api/login` uses, for the same reason.
+    let client =
+        crate::admin_auth::throttled_address(&headers, peer.ip(), state.admin_auth.as_ref());
+    match provider
+        .start(
+            crate::console_oidc::issuer_client(),
+            &state.console_providers.pending,
+            public_url.as_deref(),
+            state.server_port,
+            client,
+        )
+        .await
+    {
+        Ok(authorization) => {
+            // Mirror the state into a cookie so the callback can prove the same browser began
+            // this flow (login CSRF). Scoped to the callback path, HttpOnly, and short-lived —
+            // it is a one-flow token, not a session.
+            let mut response = axum::response::Redirect::to(&authorization.url).into_response();
+            let cookie = format!(
+                "{OIDC_STATE_COOKIE}={}; HttpOnly; SameSite=Lax; Path=/ragbits/api/callback; \
+                 Max-Age=600{}",
+                authorization.state,
+                if cookies_secure(&state).await { "; Secure" } else { "" },
+            );
+            if let Ok(header) = hyper::header::HeaderValue::from_str(&cookie) {
+                response.headers_mut().append(hyper::header::SET_COOKIE, header);
+            }
+            response
+        }
+        // This caller already has as many sign-ins open as it may. Its own doing, so it is told
+        // so — and told with 429, which is the status that means "yours, and it will pass",
+        // rather than a 503 that reads as the issuer being down and sends an operator to look at
+        // the wrong system.
+        Err(crate::console_oidc::StartError::Full(crate::console_oidc::Full::ThisAddress)) => {
+            tracing::warn!(
+                provider = provider.name(),
+                %client,
+                "refused a console sign-in: too many already in flight from this address"
+            );
+            (
+                StatusCode::TOO_MANY_REQUESTS,
+                "too many sign-ins are already open from here — finish or abandon one, or try \
+                 again in a few minutes\n",
+            )
+                .into_response()
+        }
+        // The whole map is full: real load rather than one caller, and worth a louder log because
+        // no single address can cause it any more.
+        Err(crate::console_oidc::StartError::Full(crate::console_oidc::Full::Everyone)) => {
+            tracing::error!(provider = provider.name(), "the console sign-in map is full");
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "this launcher has too many sign-ins in flight — try again in a few minutes\n",
+            )
+                .into_response()
+        }
+        Err(crate::console_oidc::StartError::Issuer(err)) => {
+            // The issuer's problem, not the caller's, and the detail belongs in the log rather
+            // than in a browser: it names internal URLs.
+            tracing::error!(provider = provider.name(), "starting a console sign-in: {err:#}");
+            (StatusCode::SERVICE_UNAVAILABLE, "that sign-in provider is not answering\n")
+                .into_response()
+        }
+    }
+}
+
+#[derive(Deserialize)]
+pub struct CallbackQuery {
+    #[serde(default)]
+    code: Option<String>,
+    #[serde(default)]
+    state: Option<String>,
+    #[serde(default)]
+    error: Option<String>,
+}
+
+/// `GET /ragbits/api/callback/{provider}` — the issuer sends the browser back here.
+///
+/// Every refusal lands the browser on the console with a reason it can render, rather than a bare
+/// status page: the person is mid-sign-in and needs to know whether to try again or ask an
+/// administrator for an account.
+pub async fn console_callback(
+    State(state): State<AppState>,
+    Path(named): Path<String>,
+    Query(query): Query<CallbackQuery>,
+    headers: hyper::HeaderMap,
+) -> Response {
+    // Read once, before the first refusal: every exit from here writes cookies, and the flag they
+    // all need comes from the same config read.
+    let secure = cookies_secure(&state).await;
+    if let Some(error) = query.error {
+        tracing::warn!(provider = %named, "the issuer refused a console sign-in: {error}");
+        return to_console("?signin=issuer_refused", secure);
+    }
+    let (Some(code), Some(returned_state)) = (query.code, query.state) else {
+        return to_console("?signin=malformed", secure);
+    };
+    // The browser must present the state it was given when this flow began: the pending map
+    // proves *a* flow started, the cookie proves *this browser* started it. Without the pairing an
+    // attacker can complete their own sign-in and hand the victim the callback URL, landing them
+    // in the attacker's account (login CSRF).
+    let mirrored = admin_accounts::cookie_values(&headers, OIDC_STATE_COOKIE);
+    if !mirrored.iter().any(|value| value == &returned_state) {
+        tracing::warn!("a console sign-in callback arrived without its state cookie");
+        return to_console("?signin=malformed", secure);
+    }
+    // Consumed exactly once, and it names the provider — so a callback cannot be replayed, and
+    // cannot be steered at a provider other than the one the flow started with.
+    let Some((provider, verifier)) = state.console_providers.take_pending(&returned_state) else {
+        return to_console("?signin=expired", secure);
+    };
+    if provider.name() != named {
+        return to_console("?signin=malformed", secure);
+    }
+    let public_url = state.config.read().await.server.public_url.clone();
+    let identity = match provider
+        .complete(
+            crate::console_oidc::issuer_client(),
+            &code,
+            &verifier,
+            public_url.as_deref(),
+            state.server_port,
+        )
+        .await
+    {
+        Ok(identity) => identity,
+        Err(err) => {
+            tracing::error!(provider = provider.name(), "completing a console sign-in: {err:#}");
+            return to_console("?signin=exchange_failed", secure);
+        }
+    };
+    let claim = admin_accounts::account_for_claim(
+        &state.registry,
+        provider.name(),
+        &identity.subject,
+        &identity.email,
+        identity.email_verified,
+    );
+    let account = match claim {
+        Ok(Ok(account)) => account,
+        Ok(Err(refusal)) => {
+            // Logged with the address because an operator debugging "why can't Ada sign in"
+            // needs it; never returned in the query, which lands in browser history.
+            tracing::warn!(
+                provider = provider.name(),
+                email = %identity.email,
+                "console sign-in refused: {refusal:?}"
+            );
+            return to_console(
+                match refusal {
+                    admin_accounts::ClaimRefusal::Unverified => "?signin=unverified",
+                    admin_accounts::ClaimRefusal::NoAccount => "?signin=no_account",
+                    admin_accounts::ClaimRefusal::Disabled => "?signin=disabled",
+                    admin_accounts::ClaimRefusal::Ambiguous => "?signin=ambiguous",
+                },
+                secure,
+            );
+        }
+        Err(err) => {
+            tracing::error!("cannot read console accounts: {err:#}");
+            return to_console("?signin=unavailable", secure);
+        }
+    };
+    let session = {
+        let registry = state.registry.clone();
+        let subject = account.subject.clone();
+        // Stamped `Redirect`: the issuer verified the address, so there is no launcher-set password
+        // in this story to force a replacement of. An account provisioned with one and reached this
+        // way would otherwise land on the change-password form holding a secret it was never told.
+        write_off_runtime(move || {
+            admin_accounts::new_session(
+                &registry,
+                &subject,
+                admin_accounts::SessionOrigin::Redirect,
+            )
+        })
+        .await
+    };
+    let session = match session {
+        Ok(session) => session,
+        Err(err) => {
+            tracing::error!("cannot mint a console session: {err:#}");
+            return to_console("?signin=unavailable", secure);
+        }
+    };
+    // Both, and the address as the issuer asserted it *now*: after a rename the account's subject
+    // and the address it was reached by differ, and an incident is reconstructed from what was
+    // true at the time. Full rather than masked because the launcher's own log is not the one the
+    // console serves — only per-agent files are (`GET /ragbits/api/agents/{name}/logs`).
+    tracing::info!(
+        subject = %account.subject,
+        address = %identity.email,
+        provider = provider.name(),
+        "console sign-in"
+    );
+    // The flow is over, so the state cookie goes with it — the same clear every refusal writes.
+    let mut response = set_session_cookie(
+        axum::response::Redirect::to(CONSOLE_PATH).into_response(),
+        &session,
+        admin_accounts::SESSION_TTL_SECS,
+        secure,
+    );
+    append_cookie(&mut response, &oidc_state_clear(secure));
+    response
+}
+
+#[cfg(test)]
+mod cookie_tests {
+    use super::{legacy_root_cookie_clear, set_session_cookie};
+    use crate::admin_accounts::SESSION_COOKIE;
+    use axum::http::{header::SET_COOKIE, StatusCode};
+    use axum::response::IntoResponse;
+
+    /// The three routes that name an existing account by subject must canonicalise it the one way
+    /// the store keys rows (ADR 0056), or an operator pasting `Ada@Example.com` gets a 404 from
+    /// two of them and a success from the third. They take only `State` and `Json`, so this drives
+    /// the real handlers rather than asserting on a helper they might stop calling.
+    #[tokio::test]
+    async fn update_delete_and_set_password_all_canonicalise_the_subject() {
+        use axum::extract::State;
+        use axum::Json;
+
+        let state = crate::admin_auth::test_state();
+        let now = chrono::Utc::now().to_rfc3339();
+        crate::admin_accounts::create_account(
+            &state.registry,
+            &crate::admin_accounts::Account {
+                subject: "ada@example.com".into(),
+                display_name: "Ada".into(),
+                role: crate::admin_accounts::Role::Admin,
+                identities: Vec::new(),
+                disabled: false,
+                created_at: now.clone(),
+                updated_at: now,
+            },
+            None,
+        )
+        .unwrap();
+        // A second admin, so disabling the first is not refused as "the last enabled admin".
+        let now = chrono::Utc::now().to_rfc3339();
+        crate::admin_accounts::create_account(
+            &state.registry,
+            &crate::admin_accounts::Account {
+                subject: "grace@example.com".into(),
+                display_name: "Grace".into(),
+                role: crate::admin_accounts::Role::Admin,
+                identities: Vec::new(),
+                disabled: false,
+                created_at: now.clone(),
+                updated_at: now,
+            },
+            None,
+        )
+        .unwrap();
+
+        // The spelling an operator pastes out of a directory: mixed case, stray space.
+        let typed = "  Ada@Example.COM ";
+
+        let updated = super::update_admin(
+            State(state.clone()),
+            Json(
+                serde_json::from_value(serde_json::json!({"subject": typed, "disabled": true}))
+                    .unwrap(),
+            ),
+        )
+        .await;
+        assert_eq!(updated.status(), StatusCode::OK, "update reached the row");
+
+        let set = super::set_admin_password(
+            State(state.clone()),
+            Json(
+                serde_json::from_value(
+                    serde_json::json!({"subject": typed, "password": "a-long-enough-secret"}),
+                )
+                .unwrap(),
+            ),
+        )
+        .await;
+        assert_eq!(set.status(), StatusCode::NO_CONTENT, "the password PUT reached the row");
+
+        let deleted = super::delete_admin(
+            State(state.clone()),
+            Json(serde_json::from_value(serde_json::json!({"subject": typed})).unwrap()),
+        )
+        .await;
+        assert_eq!(deleted.status(), StatusCode::OK, "delete reached the row");
+        assert!(
+            crate::admin_accounts::get_account(&state.registry, "ada@example.com")
+                .unwrap()
+                .is_none(),
+            "and it is the canonical row that went, not a near-miss beside it"
+        );
+    }
+
+    /// ADR 0057: every path that issues a session must also clear the pre-Path=/ragbits
+    /// cookie, or an upgraded browser carries two `ragbits_admin_session` cookies and trips the
+    /// duplicate-refusal 400 on its next request. `set_session_cookie` is the one writer, so this
+    /// guards login, logout and the OIDC callback at once.
+    #[test]
+    fn every_session_issuance_also_clears_the_legacy_cookie() {
+        let response =
+            set_session_cookie(StatusCode::OK.into_response(), "the-session", 86400, true);
+        let cookies: Vec<&str> = response
+            .headers()
+            .get_all(SET_COOKIE)
+            .iter()
+            .map(|value| value.to_str().unwrap())
+            .collect();
+
+        assert_eq!(cookies.len(), 2, "session + legacy clear, appended not replaced");
+        let session = cookies.iter().find(|c| c.contains("the-session")).unwrap();
+        assert!(session.contains("Path=/ragbits"), "the real cookie is scoped to /ragbits");
+        assert!(session.contains("Secure"));
+        let legacy =
+            cookies.iter().find(|c| c.contains("Path=/;") || c.contains("Path=/ ")).unwrap();
+        assert!(
+            legacy.contains(&format!("{SESSION_COOKIE}=;")),
+            "the legacy clear is an empty value at Path=/"
+        );
+        assert!(legacy.contains("Max-Age=0"));
+    }
+
+    #[test]
+    fn the_legacy_clear_is_a_root_scoped_expiry() {
+        let clear = legacy_root_cookie_clear(false);
+        assert!(clear.starts_with(&format!("{SESSION_COOKIE}=;")));
+        assert!(clear.contains("Path=/;") && clear.contains("Max-Age=0"));
+        assert!(!clear.contains("Secure"));
     }
 }

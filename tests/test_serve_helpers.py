@@ -394,10 +394,14 @@ def test_the_no_auth_hatch_is_not_gated_on_the_cors_answer(monkeypatch):
 
 
 def test_mask_email_keeps_domain_and_masks_local_part():
-    from rb2.auth.google_groups import _mask_email
+    # Moved out of `google_groups` to `credentials` when it stopped being one caller's helper:
+    # every log line in the package that touches an address goes through it now, because the
+    # agent's log file is served by the console to any authenticated role (ADR 0071's logging
+    # note). Same behaviour, one home.
+    from rb2.auth.credentials import mask_email
 
-    assert _mask_email("alice@corp.example") == "a***@corp.example"
-    assert _mask_email("x@d.io") == "x***@d.io"
+    assert mask_email("alice@corp.example") == "a***@corp.example"
+    assert mask_email("x@d.io") == "x***@d.io"
     # Malformed / missing never leaks whatever it was.
-    assert _mask_email(None) == "<redacted>"
-    assert _mask_email("not-an-email") == "<redacted>"
+    assert mask_email(None) == "<redacted>"
+    assert mask_email("not-an-email") == "<redacted>"
