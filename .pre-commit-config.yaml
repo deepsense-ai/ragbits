@@ -19,6 +19,12 @@ repos:
       - id: check-toml
       - id: check-json
       - id: check-yaml
+      # launcher/console/dist is a BUILD ARTIFACT, committed because the launcher compiles it
+      # in (`include_dir!` in launcher/ragbits/src/admin_ui.rs) and the deployment image copies
+      # it. Reformatting minified output edits the console that ships: `pre-commit run
+      # --all-files` rewrote nine lines of index-*.js before this exclude existed. Regenerate
+      # it with a console build, never with a whitespace hook.
       - id: end-of-file-fixer
+        exclude: ^launcher/console/dist/
       - id: trailing-whitespace
-        exclude: \.cursor/|ui-build/.*
+        exclude: \.cursor/|ui-build/.*|^launcher/console/dist/
