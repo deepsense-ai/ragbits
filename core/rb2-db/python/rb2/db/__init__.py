@@ -22,6 +22,7 @@ from .database import (
 from .keys import pack_key, prefix_range, unpack_key
 from .schema import META_TABLE, Schema, SchemaOwnerError, SchemaVersionError, apply_schemas, restamp_owner
 from .tables import KeyColumn, TableRef, TableSpec
+from .values import ValueCodec
 
 __all__ = [
     "ConversationClaim",
@@ -43,6 +44,7 @@ __all__ = [
     "TableRef",
     "TableSpec",
     "WriteView",
+    "ValueCodec",
     "apply_schemas",
     "restamp_owner",
     "pack_key",

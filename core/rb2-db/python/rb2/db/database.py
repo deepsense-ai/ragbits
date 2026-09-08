@@ -38,6 +38,7 @@ from ._native import Database as _NativeDatabase
 from ._native import StorageError
 from .claims import ConversationClaim
 from .tables import KeyColumn, TableRef, TableSpec
+from .values import ValueCodec
 
 logger = logging.getLogger("rb2.db")
 
@@ -124,12 +125,19 @@ class ReadView:
     """Read access to every table, over one transaction (a consistent MVCC snapshot when the
     underlying transaction is a read transaction)."""
 
-    def __init__(self, txn: Any) -> None:
+    def __init__(self, txn: Any, *, codec: ValueCodec | None = None) -> None:
         self._txn = txn
+        self._codec = codec
 
     def get(self, table: TableRef | str, key: tuple) -> dict | None:
-        raw = self._txn.get(_full_name(table), keys.pack_key(*key))
-        return None if raw is None else values.loads(raw)
+        name, packed = _full_name(table), keys.pack_key(*key)
+        raw = self._txn.get(name, packed)
+        return None if raw is None else self._decode(name, packed, raw)
+
+    def _decode(self, name: str, packed: bytes, raw: bytes) -> dict:
+        if self._codec is not None:
+            raw = self._codec.decode(name, packed, raw)
+        return values.loads(raw)
 
     def range(
         self,
@@ -146,7 +154,7 @@ class ReadView:
             if limit == 0:
                 return []
         pairs = self._txn.range(_full_name(table), lo, hi, reverse, limit)
-        return [(keys.unpack_key(k), values.loads(v)) for k, v in pairs]
+        return [(keys.unpack_key(k), self._decode(_full_name(table), k, v)) for k, v in pairs]
 
     def prefix(
         self,
@@ -189,8 +197,15 @@ class WriteView(ReadView):
     erasure, tests) — store code must always use a scoped view.
     """
 
-    def __init__(self, txn: Any, module_id: str | None = None, journal: ChangeJournal | None = None) -> None:
-        super().__init__(txn)
+    def __init__(
+        self,
+        txn: Any,
+        module_id: str | None = None,
+        journal: ChangeJournal | None = None,
+        *,
+        codec: ValueCodec | None = None,
+    ) -> None:
+        super().__init__(txn, codec=codec)
         self.module_id = module_id
         #: Records replicating writes for the outbox (ADR 0027, ADR 0033); ``None`` on a
         #: ``replicate=False`` transaction or before any schema is applied.
@@ -199,7 +214,7 @@ class WriteView(ReadView):
     def scoped(self, module_id: str) -> WriteView:
         """The same transaction (and change journal), re-scoped for another module (extension
         ``in_commit`` hooks)."""
-        return WriteView(self._txn, module_id, self.journal)
+        return WriteView(self._txn, module_id, self.journal, codec=self._codec)
 
     def _check(self, table: TableRef | str) -> str:
         owner = _owner(table)
@@ -212,7 +227,10 @@ class WriteView(ReadView):
 
     def put(self, table: TableRef | str, key: tuple, value: dict) -> None:
         name = self._check(table)
-        self._txn.put(name, keys.pack_key(*key), values.dumps(value))
+        packed, raw = keys.pack_key(*key), values.dumps(value)
+        if self._codec is not None:
+            raw = self._codec.encode(name, packed, raw)
+        self._txn.put(name, packed, raw)
         if self.journal is not None:
             self.journal.record(name, tuple(key), value)
 
@@ -303,8 +321,9 @@ def _claim_private_file(path: Path) -> None:
 class Database:
     """One open redb file. Thread-safe; hand it around freely — views are cheap."""
 
-    def __init__(self, native: Any, path: Path) -> None:
+    def __init__(self, native: Any, path: Path, *, codec: ValueCodec | None = None) -> None:
         self._native = native
+        self._codec = codec
         self.path = path
         # asyncio primitives bind to the loop they first wait on; a long-lived Database can
         # legitimately serve many consecutive loops (test sessions), so key them per loop,
@@ -331,12 +350,12 @@ class Database:
         self._claims_guard = threading.Lock()
 
     @classmethod
-    def open(cls, path: str | Path) -> Database:
+    def open(cls, path: str | Path, *, codec: ValueCodec | None = None) -> Database:
         path = Path(path)
         path.parent.mkdir(parents=True, mode=DB_DIR_MODE, exist_ok=True)
         _claim_private_file(path)
         try:
-            return cls(_NativeDatabase.open(str(path)), path)
+            return cls(_NativeDatabase.open(str(path)), path, codec=codec)
         except StorageError as exc:
             message = str(exc)
             if "lock" in message.lower() or "already open" in message.lower():
@@ -346,14 +365,14 @@ class Database:
             raise
 
     @classmethod
-    def open_postgres(cls, dsn: str, *, schema: str = "ragbits") -> Database:
+    def open_postgres(cls, dsn: str, *, schema: str = "ragbits", codec: ValueCodec | None = None) -> Database:
         """Open the optional PostgreSQL backend (install ``rb2-db[postgres]``).
 
         The diagnostic path deliberately omits the DSN, which may contain credentials.
         """
         from .postgres import PostgresBackend
 
-        return cls(PostgresBackend(dsn, schema), Path(f"postgres/{schema}"))
+        return cls(PostgresBackend(dsn, schema), Path(f"postgres/{schema}"), codec=codec)
 
     def close(self) -> None:
         """Release this handle and refuse new transactions; repeated close is harmless.
@@ -421,7 +440,7 @@ class Database:
         """A consistent MVCC snapshot. Safe from any thread; never blocks."""
         txn = self._require_native().begin_read()
         try:
-            yield ReadView(txn)
+            yield ReadView(txn, codec=self._codec)
         finally:
             txn.close()
 
@@ -463,12 +482,12 @@ class Database:
             claim = self._claim.get()
             if claim is not None:
                 claim.validate(txn)
-            yield WriteView(txn, module_id, journal)
+            yield WriteView(txn, module_id, journal, codec=self._codec)
             if journal is not None and journal.changes and self.outbox_writer is not None:
                 assert context is not None
                 # The writer sees every namespace: the outbox is the core's table, the
                 # transaction may be an extension's; its own puts are not journaled.
-                self.outbox_writer(WriteView(txn, None, None), journal, context)
+                self.outbox_writer(WriteView(txn, None, None, codec=self._codec), journal, context)
             if claim is not None:
                 claim.validate(txn)
         except BaseException:
