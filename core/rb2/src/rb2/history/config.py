@@ -117,3 +117,11 @@ def annotations_refresh_interval_s() -> float:
     (``RAGBITS_ANNOTATIONS_REFRESH_S``, 30 s). The read is conditional on the document's revision, so
     a quiet deployment pays one small request per interval per instance."""
     return max(1.0, _float_env("RAGBITS_ANNOTATIONS_REFRESH_S", 30.0))
+
+
+def annotations_classify_timeout_s() -> float:
+    """How long one configured dimension's classification may take before it is abandoned
+    (``RAGBITS_ANNOTATIONS_CLASSIFY_TIMEOUT_S``, 20 s). Tolerant like every knob here: a value that is
+    not a number is the default, never a boot failure — nothing about annotation may fail a turn,
+    let alone the process."""
+    return max(1.0, _float_env("RAGBITS_ANNOTATIONS_CLASSIFY_TIMEOUT_S", 20.0))

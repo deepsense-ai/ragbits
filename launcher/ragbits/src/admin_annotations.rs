@@ -285,6 +285,24 @@ pub fn get(registry: &Registry, agent: &str) -> Result<AnnotationsDocument> {
     }
 }
 
+/// Forget an agent's document — the deletion path's half of owning a table. `Ok(false)` when
+/// there was nothing to forget, including a registry that never held the table.
+///
+/// Without this a deleted project's taxonomy outlived it, and a project registered later under the
+/// same name inherited a stranger's prompts and revision from its first turn.
+pub fn remove(registry: &Registry, agent: &str) -> Result<bool> {
+    let txn = registry.database().begin_write()?;
+    let removed = {
+        let mut table = read_table!(txn, ANNOTATIONS, false);
+        // Bound to a name rather than left as the block's tail: the guard `remove` returns borrows
+        // the table, and a tail-expression temporary outlives the block it sits in.
+        let existed = table.remove(agent)?.is_some();
+        existed
+    };
+    txn.commit()?;
+    Ok(removed)
+}
+
 /// Replace an agent's dimensions, if the client is writing against the revision it read.
 ///
 /// Whole-document: a dimension the client left out is one the operator deleted, and a partial write
@@ -538,6 +556,32 @@ mod tests {
     }
 
     #[test]
+    fn a_removed_agent_reads_as_the_empty_document_and_a_namesake_starts_over() {
+        let (_dir, registry) = store();
+        let mut edited = input("mood");
+        edited.prompt = "one".into();
+        save(&registry, 0, &[edited]);
+        save(&registry, 1, &[input("mood")]); // revision 2, version 2
+
+        assert!(remove(&registry, "agent").unwrap());
+        assert_eq!(get(&registry, "agent").unwrap(), AnnotationsDocument::default());
+        assert!(!remove(&registry, "agent").unwrap(), "nothing left to forget");
+
+        let fresh = save(&registry, 0, &[input("mood")]);
+        assert_eq!(
+            fresh.revision, 1,
+            "a namesake is a new project, not the old one's continuation"
+        );
+        assert_eq!(fresh.dimensions[0].version, "1");
+    }
+
+    #[test]
+    fn removing_from_a_registry_that_never_held_the_table_is_not_an_error() {
+        let (_dir, registry) = store();
+        assert!(!remove(&registry, "agent").unwrap());
+    }
+
+    #[test]
     fn two_agents_keep_their_own_documents() {
         let (_dir, registry) = store();
         save(&registry, 0, &[input("mood")]);
@@ -684,6 +728,29 @@ mod tests {
             PutOutcome::Invalid(message) => assert!(message.contains("listed twice")),
             other => panic!("expected a refusal, got {other:?}"),
         }
+    }
+
+    /// The document crosses two language boundaries — this launcher writes it, an instance reads it
+    /// in Python and the console in TypeScript — and nothing but a shared example pins its bytes.
+    /// This asserts the published example is exactly what this struct produces: a field added here
+    /// without touching the example fails this test, and the Python side reads the same file
+    /// (`tests/test_annotations_poller.py`). The first version of this feature shipped with two
+    /// envelope fields the instance refused; this is what would have caught it.
+    #[test]
+    fn the_published_example_is_the_document_this_launcher_serves() {
+        let raw =
+            include_str!("../../../contract/agent-image/v1/annotations-document.example.json");
+        let example: serde_json::Value = serde_json::from_str(raw).unwrap();
+
+        let parsed: AnnotationsDocument = serde_json::from_value(example.clone()).unwrap();
+        let reserialised = serde_json::to_value(&parsed).unwrap();
+
+        assert_eq!(
+            reserialised, example,
+            "every field on the wire is one this struct knows, and vice versa"
+        );
+        assert_eq!(parsed.dimensions.len(), 2);
+        assert_eq!(parsed.dimensions[1].model.as_deref(), Some("anthropic:claude-haiku-4-5"));
     }
 
     /// A GET's body must be a valid PUT body: the console round-trips the document it read, and

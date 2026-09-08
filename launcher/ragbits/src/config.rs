@@ -1054,6 +1054,29 @@ mod tests {
         assert!(validate_ports(&config).unwrap_err().to_string().contains("8102"));
     }
 
+    /// The URL an instance dials for its own configuration has to work for a deployment that has
+    /// no aggregate and no reason to have set the aggregate's URL — the case the fallback exists for.
+    #[test]
+    fn the_instance_facing_url_falls_back_from_aggregate_to_public_to_loopback() {
+        let mut config = Config::default();
+        config.server.port = 9001;
+        assert_eq!(config.instance_facing_url(), "http://127.0.0.1:9001");
+
+        config.server.public_url = Some("https://ragbits.example.com/".into());
+        assert_eq!(
+            config.instance_facing_url(),
+            "https://ragbits.example.com",
+            "trailing slash dropped"
+        );
+
+        config.aggregate.url = Some("http://launcher.rb2.svc:8000".into());
+        assert_eq!(
+            config.instance_facing_url(),
+            "http://launcher.rb2.svc:8000",
+            "a deployment that answered this question for the aggregate answered it for everyone"
+        );
+    }
+
     fn record_on_port(port: u16, domain: Option<String>) -> ProjectRecord {
         ProjectRecord {
             config: serde_json::Value::Null,

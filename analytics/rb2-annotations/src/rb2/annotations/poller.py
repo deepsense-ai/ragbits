@@ -68,9 +68,19 @@ class DimensionPoller:
         )
 
     async def run(self) -> None:
-        """Fetch now, then every ``interval_s`` until cancelled."""
+        """Fetch now, then every ``interval_s`` until cancelled.
+
+        Guarded once more here, over and above :meth:`refresh_once`'s own promise: a bug in one tick
+        must cost that tick, not every tick after it. A task that dies quietly leaves an instance
+        polling nothing for the rest of its life with one "exception was never retrieved" line at
+        shutdown, which is the failure nobody finds. Cancellation is not an exception here and passes
+        straight through — it is how the lifespan stops the loop.
+        """
         while True:
-            await self.refresh_once()
+            try:
+                await self.refresh_once()
+            except Exception:
+                logger.exception("annotation dimension refresh failed; trying again next tick")
             await asyncio.sleep(self._interval_s)
 
     async def refresh_once(self) -> bool:
@@ -90,13 +100,13 @@ class DimensionPoller:
                 self._complain(f"the launcher answered {response.status_code} for {ROUTE}")
                 return False
             document = AnnotationsDocument.model_validate(response.json())
+            self._provider.apply_document(document)
         except httpx.HTTPError as exc:
             self._complain(f"could not reach the launcher for {ROUTE}: {exc}")
             return False
-        except Exception as exc:  # a document this version cannot read, or malformed JSON
-            self._complain(f"could not read the annotation dimensions the launcher sent: {exc}")
+        except Exception as exc:  # a document this version cannot read, malformed JSON, or a build bug
+            self._complain(f"could not read or apply the annotation dimensions the launcher sent: {exc}")
             return False
-        self._provider.apply_document(document)
         self._etag = response.headers.get("ETag")
         self._last_complaint = None
         logger.info(

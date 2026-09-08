@@ -1550,6 +1550,20 @@ pub async fn remove_agent(State(state): State<AppState>, Path(name): Path<String
         config.projects.remove(&name);
     }
     state.instances.record(&name, Vec::new()).await;
+    // The project's annotation dimensions go with it. Off the runtime like the registry write, and
+    // *not* a reason to fail the removal: the project is already gone from the provider and the
+    // registry by this line, and a stranded row is the lesser evil — the next same-named
+    // registration overwrites it on its first save. Logged so it is not silent.
+    let forgotten = {
+        let registry = state.registry.clone();
+        let name = name.clone();
+        tokio::task::spawn_blocking(move || crate::admin_annotations::remove(&registry, &name))
+            .await
+            .unwrap_or_else(|join| Err(anyhow::anyhow!("registry write panicked: {join}")))
+    };
+    if let Err(err) = forgotten {
+        tracing::warn!(project = %name, "removing the project's annotation dimensions failed: {err:#}");
+    }
     Json(serde_json::json!({"name": name, "status": "removed"})).into_response()
 }
 
@@ -1757,7 +1771,9 @@ pub struct AnnotationsBody {
     /// The revision the client read. A write against any other one is refused rather than merged:
     /// the document is a set, and merging two edits of a set silently resurrects what one deleted.
     pub revision: u64,
-    #[serde(default)]
+    /// Required, not defaulted: whole-document semantics make an *empty* array a deletion of every
+    /// dimension, and a body that merely forgot the key — a half-written script, a typo'd field —
+    /// must not read as one. The console always sends the array; a 422 here costs it nothing.
     pub dimensions: Vec<crate::admin_annotations::DimensionInput>,
 }
 
@@ -3788,6 +3804,42 @@ mod annotation_tests {
         let refusal = body_of(response).await;
         assert!(refusal["detail"].as_str().unwrap().contains("someone else"));
         assert_eq!(refusal["current"]["dimensions"][0]["name"], "mood");
+    }
+
+    /// The whole-document write means an empty array deletes everything; a body that forgot the
+    /// key must not be read as that array. Asserted at the extractor: `Json<AnnotationsBody>` refuses
+    /// it before the handler runs, which is the 422 the route answers with.
+    #[test]
+    fn a_body_without_the_dimensions_key_is_refused_rather_than_read_as_empty() {
+        let missing =
+            serde_json::from_value::<super::AnnotationsBody>(serde_json::json!({"revision": 0}));
+        assert!(missing.is_err(), "an omitted array is not an empty one");
+        let present = serde_json::from_value::<super::AnnotationsBody>(
+            serde_json::json!({"revision": 0, "dimensions": []}),
+        );
+        assert!(present.is_ok(), "an explicit empty array is the deletion it says it is");
+    }
+
+    /// A project registered later under a removed project's name is a new project: it must not
+    /// inherit the old one's prompts, nor continue its revision counter.
+    #[tokio::test]
+    async fn removing_a_project_forgets_its_dimensions() {
+        let state = state_with_project("shop").await;
+        super::save_agent_annotations(
+            State(state.clone()),
+            caller("ada@example.com"),
+            Path("shop".into()),
+            body(serde_json::json!({"revision": 0, "dimensions": [dimension("mood", "pick one")]})),
+        )
+        .await;
+
+        let removed = super::remove_agent(State(state.clone()), Path("shop".into())).await;
+        assert_eq!(removed.status(), StatusCode::OK);
+
+        // Registered again under the same name: the empty document, revision 0.
+        state.config.write().await.projects.insert("shop".to_string(), record());
+        let read = super::agent_annotations(State(state), Path("shop".into())).await;
+        assert_eq!(body_of(read).await["revision"], 0);
     }
 
     #[tokio::test]

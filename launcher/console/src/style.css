@@ -264,3 +264,13 @@
    join the form-control rules above; what is theirs alone is vertical padding, a resize handle the
    operator can pull down for a long prompt, and no horizontal one that would break the layout. */
 .accessScreen textarea{padding:8px 12px;line-height:1.5;resize:vertical;width:100%}
+/* The Annotations page. A dimension declared in the agent's code is listed read-only: `.is-muted`
+   is what makes "read-only" visible rather than a sentence under an otherwise identical card. The
+   action row and the header are the same shapes the page already uses elsewhere, given names here
+   so a card's switch, Edit and Delete sit in one line rather than wherever the browser puts them. */
+.accessScreen .panel.is-muted{opacity:.62;background:var(--wash);border-style:dashed}
+.accessScreen .panel.is-muted h3{color:var(--ink-dim)}
+.accessScreen .accessActions{display:flex;flex-wrap:wrap;align-items:center;gap:var(--gap-1);margin-top:var(--gap-2)}
+.accessScreen .accessHeader{display:flex;flex-direction:column;gap:var(--gap-1);margin-bottom:var(--gap-3)}
+.accessScreen .accessHeader h2{margin:0}
+.accessScreen .accessHeader p{margin:0;color:var(--ink-dim);max-width:70ch}

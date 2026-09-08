@@ -30,7 +30,7 @@ let stored: AnnotationsDocument
 let live: unknown
 
 /** A fake launcher holding a mutable document, so a write is observable in the next read. */
-function serve(options: { conflictOnce?: AnnotationsDocument } = {}) {
+function serve(options: { conflictOnce?: AnnotationsDocument; detailStatus?: number } = {}) {
     let conflict = options.conflictOnce
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
         const method = init?.method ?? 'GET'
@@ -53,6 +53,7 @@ function serve(options: { conflictOnce?: AnnotationsDocument } = {}) {
             }
             return new Response(JSON.stringify(stored), { status: 200 })
         }
+        if (options.detailStatus) return new Response('forbidden\n', { status: options.detailStatus })
         return new Response(JSON.stringify({ live }), { status: 200 })
     }))
 }
@@ -96,6 +97,17 @@ describe('the two lists', () => {
             .toBeInTheDocument()
         expect(screen.getByRole('heading', { name: 'mood' })).toBeInTheDocument()
     })
+
+    /// A role may hold `annotations.read` without `projects.read`. Then the project detail is a 403,
+    /// which is not the same thing as the project being down and must not be reported as such.
+    it('tells a role that may not read the project so, rather than calling the project stopped', async () => {
+        serve({ detailStatus: 403 })
+        await open()
+
+        expect(screen.getByText(/needs project read access/)).toBeInTheDocument()
+        expect(screen.queryByText(/not running/)).toBeNull()
+        expect(screen.getByRole('heading', { name: 'mood' })).toBeInTheDocument()
+    })
 })
 
 describe('saving', () => {
@@ -126,6 +138,22 @@ describe('saving', () => {
         await waitFor(() => expect(sent.some((call) => call.method === 'PUT')).toBe(true))
         expect((sent.find((call) => call.method === 'PUT')!.body as { dimensions: unknown[] }).dimensions)
             .toEqual([])
+    })
+
+    /// The form seeds its draft once. A card-level save while it is open — here, the switch — changes
+    /// the dimension underneath it; saving that stale draft afterwards would flip the switch back
+    /// without anyone asking. So any save closes the form.
+    it('closes an open form when a card-level save changes the document under it', async () => {
+        await open()
+        fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+        expect(screen.getByRole('heading', { name: 'Edit mood' })).toBeInTheDocument()
+
+        fireEvent.click(screen.getByRole('switch', { name: 'Classify with mood' }))
+
+        await waitFor(() => expect(screen.queryByRole('heading', { name: 'Edit mood' })).toBeNull())
+        const put = sent.find((call) => call.method === 'PUT')!
+        expect((put.body as { dimensions: Dimension[] }).dimensions[0].enabled).toBe(false)
+        expect(sent.filter((call) => call.method === 'PUT')).toHaveLength(1)
     })
 
     it('warns before a save that starts a new taxonomy version', async () => {

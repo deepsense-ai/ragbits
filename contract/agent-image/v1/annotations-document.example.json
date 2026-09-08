@@ -1,0 +1,31 @@
+{
+  "revision": 3,
+  "updated_at": "2026-09-07T12:00:00Z",
+  "updated_by": "ada@example.com",
+  "dimensions": [
+    {
+      "name": "mood",
+      "display_name": "Mood",
+      "labels": ["happy", "neutral", "upset"],
+      "prompt": "Pick the mood of the user's latest message.",
+      "model": null,
+      "phase": "after",
+      "multi_label": false,
+      "input": "message",
+      "version": "2",
+      "enabled": true
+    },
+    {
+      "name": "topic",
+      "display_name": "",
+      "labels": ["billing", "support", "other"],
+      "prompt": "Which topics does the conversation so far touch? The dominant one first.",
+      "model": "anthropic:claude-haiku-4-5",
+      "phase": "before",
+      "multi_label": true,
+      "input": "conversation",
+      "version": "1",
+      "enabled": false
+    }
+  ]
+}

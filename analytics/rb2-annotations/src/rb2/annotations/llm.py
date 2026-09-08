@@ -39,7 +39,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 import re
 from typing import TYPE_CHECKING, Any, Literal, cast
 
@@ -52,11 +51,12 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("rb2.annotations")
 
-#: How long one classification may take before it is abandoned. The examples that declare their
-#: dimensions in code carry no timeout at all — a developer who writes a slow classifier can see it.
-#: A configured dimension is different: nobody who edits a prompt in a console is watching the
-#: latency it adds to every turn, so the ceiling is the module's, not theirs.
-CLASSIFY_TIMEOUT_S = float(os.getenv("RAGBITS_ANNOTATIONS_CLASSIFY_TIMEOUT_S", "20") or 20)
+#: The default ceiling on one classification. The examples that declare their dimensions in code
+#: carry no timeout at all — a developer who writes a slow classifier can see it. A configured
+#: dimension is different: nobody who edits a prompt in a console is watching the latency it adds to
+#: every turn. The host passes the deployment's value in (``rb2.history.config``); this module
+#: reads no environment, so a mistyped variable can never be an import error here.
+DEFAULT_CLASSIFY_TIMEOUT_S = 20.0
 
 #: The install that carries an LLM client, named in the one error an operator will actually see.
 _LLM_EXTRA = 'pip install "rb2-annotations[llm]"'
@@ -165,12 +165,22 @@ class AnnotationsDocument(BaseModel):
     Whole-document, not per-dimension: the set is what a turn classifies with, so it is also what is
     read, written and version-checked. ``revision`` counts writes to the document — it is the record
     owner's optimistic-concurrency handle and has nothing to do with a dimension's taxonomy
-    ``version``.
+    ``version``. ``updated_at`` / ``updated_by`` are the record owner's stamps: the console reads
+    them, an instance does not, but they are on the wire and so they are here.
+
+    The envelope *ignores* a field it does not know, where :class:`DimensionSpec` *forbids* one. The
+    asymmetry is deliberate: an unknown field on a dimension may change what a label means, and
+    silently dropping it would store rows under a taxonomy the instance never read; an unknown field
+    on the envelope is a stamp the record's owner added for someone else, and refusing the whole
+    taxonomy over it is the failure that shipped once already. The exact bytes both sides agree on
+    are pinned by ``contract/agent-image/v1/annotations-document.example.json``.
     """
 
-    model_config = ConfigDict(frozen=True, extra="forbid")
+    model_config = ConfigDict(frozen=True, extra="ignore")
 
     revision: int = Field(default=0, ge=0)
+    updated_at: str = ""
+    updated_by: str = ""
     dimensions: tuple[DimensionSpec, ...] = ()
 
     @model_validator(mode="after")
@@ -206,24 +216,49 @@ def _output_type(spec: DimensionSpec) -> Any:
     )
 
 
-def build_annotator(spec: DimensionSpec, *, default_model: str) -> Annotator:
+def build_annotator(
+    spec: DimensionSpec, *, default_model: str, timeout_s: float = DEFAULT_CLASSIFY_TIMEOUT_S
+) -> Annotator:
     """The :class:`Annotator` a spec describes, classified by an LLM over the closed label set.
 
     The model client is created on the first classification and reused after that (see the module
-    docstring on why not at build). Failures — no API key, a refusal, a malformed reply, a timeout —
-    propagate out of the classifier, where ``classify_annotations`` drops that dimension for the
-    turn and leaves every other one alone: annotation is best-effort by contract, and a configured
+    docstring on why not at build). Two kinds of failure, treated differently on purpose:
+
+    - **Construction** fails for a reason that will not change until the document does — no API key
+      for the provider, an unknown provider prefix. That is logged once, at ERROR, with the reason,
+      and the dimension answers "no call" on every turn after, silently. The alternative — letting it
+      raise per turn — was a stack trace per dimension per turn as the steady state of any instance
+      without a key.
+    - **Classification** fails for a reason that may not recur — a refusal, a malformed reply, a
+      timeout, a 5xx. That propagates, and ``classify_annotations`` drops the dimension for this
+      turn only and logs it, which is right for a transient.
+
+    Either way the turn is unaffected: annotation is best-effort by contract, and a configured
     dimension must not be able to break a turn the operator never sees.
     """
     from pydantic_ai import Agent  # noqa: PLC0415 — lazy: the `llm` extra, not the contract
 
     output_type = _output_type(spec)
     agent: Any = None
+    unbuildable = False
 
-    def _agent() -> Any:
-        nonlocal agent
+    def _agent() -> Any | None:
+        nonlocal agent, unbuildable
+        if unbuildable:
+            return None
         if agent is None:
-            agent = Agent(spec.model or default_model, output_type=output_type, instructions=spec.prompt)
+            try:
+                agent = Agent(spec.model or default_model, output_type=output_type, instructions=spec.prompt)
+            except Exception as exc:
+                unbuildable = True
+                logger.error(
+                    "dimension %r (version %s) cannot classify — its model client could not be created: %s. "
+                    "It stays configured and answers nothing until this is fixed and the document is re-read",
+                    spec.name,
+                    spec.version,
+                    exc,
+                )
+                return None
         return agent
 
     async def classify(turn: TurnText) -> str | list[str] | None:
@@ -231,7 +266,10 @@ def build_annotator(spec: DimensionSpec, *, default_model: str) -> Annotator:
         text = text.strip()
         if not text:
             return None  # nothing to classify is "no call", not a label
-        result = await asyncio.wait_for(_agent().run(text), CLASSIFY_TIMEOUT_S)
+        model = _agent()
+        if model is None:
+            return None  # already reported once; a per-turn repeat would tell nobody anything new
+        result = await asyncio.wait_for(model.run(text), timeout_s)
         if not spec.multi_label:
             return cast(str, result.output)
         output = result.output
@@ -246,7 +284,9 @@ def build_annotator(spec: DimensionSpec, *, default_model: str) -> Annotator:
     )
 
 
-def build_all(document: AnnotationsDocument, *, default_model: str) -> dict[str, Annotator]:
+def build_all(
+    document: AnnotationsDocument, *, default_model: str, timeout_s: float = DEFAULT_CLASSIFY_TIMEOUT_S
+) -> dict[str, Annotator]:
     """Every enabled dimension of ``document``, built. One that cannot be built is logged and left
     out — a single broken spec must not cost an agent the rest of its taxonomy."""
     enabled = [spec for spec in document.dimensions if spec.enabled]
@@ -265,7 +305,7 @@ def build_all(document: AnnotationsDocument, *, default_model: str) -> dict[str,
     built: dict[str, Annotator] = {}
     for spec in enabled:
         try:
-            built[spec.name] = build_annotator(spec, default_model=default_model)
+            built[spec.name] = build_annotator(spec, default_model=default_model, timeout_s=timeout_s)
         except Exception:
             logger.exception("dimension %r (version %s) could not be built and is skipped", spec.name, spec.version)
     return built

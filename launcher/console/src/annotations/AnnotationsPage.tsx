@@ -38,9 +38,15 @@ import {
 /** A refusal that carries a body, which the plain `send` shape throws away. Only the conflict needs
  *  it: recovering from a concurrent write means showing what the other operator saved, and no
  *  amount of `detail` text can carry a document. */
-class ConflictError extends Error {
+class HttpError extends Error {
+    constructor(readonly status: number, detail: string) {
+        super(detail)
+    }
+}
+
+class ConflictError extends HttpError {
     constructor(readonly current: AnnotationsDocument) {
-        super('someone else saved these dimensions first')
+        super(409, 'someone else saved these dimensions first')
     }
 }
 
@@ -53,9 +59,23 @@ async function send<T>(url: string, init?: RequestInit): Promise<T> {
         try { body = JSON.parse(text) as typeof body } catch { /* plain-text refusal */ }
         if (response.status === 409 && body.current) throw new ConflictError(body.current)
         detail = body.detail ?? detail
-        throw new Error(detail || `${response.status}`)
+        throw new HttpError(response.status, detail || `${response.status}`)
     }
     return (text ? JSON.parse(text) : undefined) as T
+}
+
+/** Why the code-declared list cannot be shown. Two reasons look alike from the record's side and
+ *  must not read alike to the operator: a project that is not running has nothing to ask, and a
+ *  role that may configure dimensions but not read the project may not ask it. */
+type DeclaredUnavailable = 'not-running' | 'forbidden'
+
+const DECLARED_NOTE: Record<DeclaredUnavailable, string> = {
+    'not-running':
+        'This project is not running, so the dimensions declared in its code cannot be listed right now. ' +
+        'The ones configured here are unaffected.',
+    forbidden:
+        'You can’t see what this project’s code declares — that needs project read access. ' +
+        'The ones configured here are unaffected.',
 }
 
 /** The sentinel `editing` holds while the create form is open — never a legal dimension name, which
@@ -74,7 +94,7 @@ export function AnnotationsPage({ project, held, onBack }: {
     /** The dimensions the agent's own code declares, or null when the project is not running and
      *  cannot be asked. Absent is not empty: saying "none declared" for a stopped project would be
      *  a claim the console cannot make. */
-    const [declared, setDeclared] = useState<DeclaredDimension[] | null>(null)
+    const [declared, setDeclared] = useState<DeclaredDimension[] | DeclaredUnavailable>('not-running')
     const [error, setError] = useState('')
     const [notice, setNotice] = useState('')
     const [busy, setBusy] = useState(false)
@@ -100,8 +120,8 @@ export function AnnotationsPage({ project, held, onBack }: {
             const detail = await send<{ live?: { features?: { annotations?: { declared?: DeclaredDimension[] } } } }>(
                 `/ragbits/api/agents/${encodeURIComponent(project)}`,
             )
-            setDeclared(detail.live?.features?.annotations?.declared ?? null)
-        } catch { setDeclared(null) }
+            setDeclared(detail.live?.features?.annotations?.declared ?? 'not-running')
+        } catch (e) { setDeclared(e instanceof HttpError && e.status === 403 ? 'forbidden' : 'not-running') }
     }, [project])
     useEffect(() => { void load() }, [load])
 
@@ -116,6 +136,12 @@ export function AnnotationsPage({ project, held, onBack }: {
                 body: JSON.stringify(documentBody(doc.revision, dimensions)),
             })
             setDoc(saved)
+            // Any save closes an open form. A form seeds its draft once, from the dimension as it
+            // was when Edit was clicked; a card-level save (the switch, a delete) can change that
+            // dimension underneath it, and saving the stale draft afterwards would silently undo
+            // the card's change. Closing is the only honest option — the draft was of a document
+            // that no longer exists.
+            setEditing('')
             done?.()
         } catch (e) {
             if (e instanceof ConflictError) {
@@ -141,11 +167,8 @@ export function AnnotationsPage({ project, held, onBack }: {
         {error ? <div className="error accessNotice" role="alert">{error}</div> : null}
         {notice ? <div className="panel accessNotice" role="status">{notice}</div> : null}
 
-        {declared === null
-            ? <p className="accessFieldHint">
-                This project is not running, so the dimensions declared in its code cannot be listed
-                right now. The ones configured here are unaffected.
-            </p>
+        {typeof declared === 'string'
+            ? <p className="accessFieldHint">{DECLARED_NOTE[declared]}</p>
             : declared.map((dimension) => <section key={dimension.name} className="panel is-muted">
                 <h3>{dimension.name}</h3>
                 <div className="chips">
@@ -156,7 +179,7 @@ export function AnnotationsPage({ project, held, onBack }: {
                 </em>
             </section>)}
 
-        {doc === null ? <p>Loading…</p> : configured.length === 0
+        {doc === null ? (error ? null : <p>Loading…</p>) : configured.length === 0
             ? <p>No dimensions configured yet.</p>
             : configured.map((dimension) => <section key={dimension.name} className="panel">
                 <h3>{dimension.display_name || dimension.name}</h3>
@@ -205,7 +228,7 @@ export function AnnotationsPage({ project, held, onBack }: {
             panel={form}
             stored={editingDimension}
             taken={configured.filter((d) => d.name !== editing).map((d) => d.name)}
-            declared={(declared ?? []).map((d) => d.name)}
+            declared={typeof declared === 'string' ? [] : declared.map((d) => d.name)}
             busy={busy}
             onCancel={() => setEditing('')}
             onSave={(draft) => {

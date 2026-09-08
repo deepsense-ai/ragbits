@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import contextlib
 import json
+import pathlib
 import time
 
+import httpx
 import pytest
 from ag_ui.core import (
     RunFinishedEvent,
@@ -469,3 +471,126 @@ def test_the_snapshot_cannot_be_mutated_through():
     extra = Annotator(labels=("b",), classify=lambda t: "b")
     with pytest.raises(TypeError):
         provider.snapshot()["mood"] = extra  # ty: ignore[unsupported-operation]
+
+
+# --- the poller, wired through the lifespan -----------------------------------------------------
+
+
+def _launcher_serving(document: dict) -> httpx.MockTransport:
+    """A launcher that answers the poller with one document, revision as ETag, 304 thereafter."""
+    etag = f'"{document["revision"]}"'
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.headers.get("if-none-match") == etag:
+            return httpx.Response(304, headers={"ETag": etag})
+        return httpx.Response(200, json=document, headers={"ETag": etag})
+
+    return httpx.MockTransport(handle)
+
+
+@contextlib.contextmanager
+def _supervised_client(db_conn, tenant, monkeypatch, document: dict, *, epilogue=None):
+    """An app started the way a launcher starts one — the env pair set — with the poller's HTTP
+    swapped for a transport serving ``document``. Yields the client and the extension, so a test
+    can watch the provider fill and the poll task stop."""
+    import pydantic_ai
+    from pydantic_ai.models.test import TestModel
+    from rb2.annotations.poller import DimensionPoller
+
+    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
+    monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
+    monkeypatch.setenv("RAGBITS_LAUNCHER_URL", "http://launcher")
+    monkeypatch.setenv("RAGBITS_PROJECT_TOKEN", "project-token")
+    monkeypatch.setenv("RAGBITS_ANNOTATIONS_REFRESH_S", "1")
+    # Configured dimensions build a real pydantic-ai Agent on first use; inject a model so no key
+    # is ever asked for and the classification is deterministic (TestModel picks the first label).
+    real_agent = pydantic_ai.Agent
+    monkeypatch.setattr(pydantic_ai, "Agent", lambda _m, **kw: real_agent(TestModel(), **kw))
+
+    transport = _launcher_serving(document)
+    original_init = DimensionPoller.__init__
+
+    def with_fake_transport(self, provider, url, token, *, interval_s, client=None):
+        original_init(
+            self,
+            provider,
+            url,
+            token,
+            interval_s=interval_s,
+            client=httpx.AsyncClient(transport=transport, base_url=url),
+        )
+
+    monkeypatch.setattr(DimensionPoller, "__init__", with_fake_transport)
+
+    ext = discovered_extension()
+    app = build_fastapi_app(
+        adapters={"stub": StubAdapter()},
+        db=db_conn,
+        extensions={"web": web_extension(), "annotations": ext},
+        epilogue=epilogue,
+    )
+    with TestClient(app) as test_client:
+        # The poll task is the one thing in `background_tasks` at this point: the lifespan created
+        # it and no turn has run. Held so the drain below can leave it out — it never finishes on
+        # its own, and the lifespan's exit is what stops it — and so a test can assert that.
+        (poll_task,) = app.state.background_tasks
+        yield test_client, ext, app, poll_task
+        deadline = time.monotonic() + 5
+        while (app.state.background_tasks - {poll_task}) and time.monotonic() < deadline:
+            time.sleep(0.01)
+
+
+def _wait_for(predicate, *, timeout_s: float = 5.0) -> None:
+    deadline = time.monotonic() + timeout_s
+    while not predicate():
+        if time.monotonic() > deadline:
+            raise AssertionError("condition not met in time")
+        time.sleep(0.02)
+
+
+def test_a_launcher_supervised_instance_pulls_its_dimensions_and_a_turn_carries_them(db_conn, tenant, monkeypatch):
+    """End to end through the lifespan: the env pair starts the poller, the launcher's own example
+    document is applied, an enabled dimension labels the next turn, a disabled one does not — and
+    the poll task is stopped by the lifespan on the way out rather than left to shutdown's grace."""
+    example = json.loads(
+        (
+            pathlib.Path(__file__).resolve().parents[1] / "contract/agent-image/v1/annotations-document.example.json"
+        ).read_text()
+    )
+    with _supervised_client(db_conn, tenant, monkeypatch, example) as (client, ext, _app, poll_task):
+        provider = ext.hooks.provider
+        _wait_for(lambda: set(provider.snapshot()) == {"mood"})
+
+        client.post("/agui", json=_run_payload("c-pulled", "how are things"))
+
+        _wait_for(lambda: (_annotations(db_conn, tenant, "c-pulled") or {}).get("mood") is not None)
+        stored = _annotations(db_conn, tenant, "c-pulled")
+        assert stored["mood"]["main"] == "happy", "TestModel picks the first label of the closed set"
+        assert stored["mood"]["version"] == "2", "the version the launcher stamped, not one invented here"
+        assert "topic" not in stored, "enabled: false in the example"
+
+    assert poll_task.cancelled(), "the lifespan stops the poller; it does not wait for shutdown's grace"
+
+
+def test_the_classify_inline_hint_follows_the_dimension_set_not_a_flag(db_conn, tenant, monkeypatch, caplog):
+    """A deployment whose first dimension arrives after boot deserves the hint too. The hint is
+    keyed to the dimension set: once for the set the document brought, not again for the same set."""
+    from rb2.core.epilogue import Epilogue
+
+    def silent(_e: Epilogue):
+        return []
+
+    example = json.loads(
+        (
+            pathlib.Path(__file__).resolve().parents[1] / "contract/agent-image/v1/annotations-document.example.json"
+        ).read_text()
+    )
+    with caplog.at_level("WARNING", logger="annotations"):
+        with _supervised_client(db_conn, tenant, monkeypatch, example, epilogue=[silent]) as (client, ext, _app, _poll):
+            _wait_for(lambda: set(ext.hooks.provider.snapshot()) == {"mood"})
+            client.post("/agui", json=_run_payload("c-hint-1", "one"))
+            client.post("/agui", json=_run_payload("c-hint-2", "two"))
+            _wait_for(lambda: _annotations(db_conn, tenant, "c-hint-2") is not None)
+
+    hints = [r for r in caplog.records if "classify_inline is off" in r.message]
+    assert len(hints) == 1, "once for this dimension set, not once per turn"

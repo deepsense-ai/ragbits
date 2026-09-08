@@ -101,6 +101,27 @@ def test_a_document_round_trips_through_plain_json():
     assert AnnotationsDocument.model_validate(document.model_dump()) == document
 
 
+def test_the_launchers_published_example_validates_and_a_dimension_still_refuses_extras():
+    """The envelope ignores a stamp it does not know (the launcher adds `updated_at`/`updated_by`
+    for the console); a dimension forbids one, because an unknown field there may change what a
+    label means. The example is the launcher's own, asserted byte-for-byte on that side."""
+    import json
+    import pathlib
+
+    example = json.loads(
+        (
+            pathlib.Path(__file__).resolve().parents[1] / "contract/agent-image/v1/annotations-document.example.json"
+        ).read_text()
+    )
+    document = AnnotationsDocument.model_validate(example)
+    assert document.revision == 3 and document.updated_by == "ada@example.com"
+    assert [spec.name for spec in document.dimensions] == ["mood", "topic"]
+
+    assert AnnotationsDocument.model_validate({**example, "a_future_stamp": 1}).revision == 3
+    with pytest.raises(ValidationError):
+        DimensionSpec.model_validate({**example["dimensions"][0], "a_future_field": 1})
+
+
 def test_the_empty_document_is_what_an_unconfigured_agent_reads():
     assert EMPTY.revision == 0 and EMPTY.dimensions == ()
     assert build_all(EMPTY, default_model=MODEL) == {}
@@ -204,19 +225,31 @@ def test_a_classifier_failure_skips_only_its_own_dimension(monkeypatch):
 
 def test_a_slow_classifier_is_abandoned_rather_than_holding_the_turn(monkeypatch):
     """Nobody editing a prompt in a console is watching what it costs every turn, so the ceiling is
-    the module's. A timeout is an ordinary failure: that dimension is absent, the rest apply."""
-    import rb2.annotations.llm as llm
+    the host's to set. A timeout is an ordinary failure: that dimension is absent, the rest apply."""
 
     async def never(messages, info: AgentInfo):
         await asyncio.sleep(10)
 
-    monkeypatch.setattr(llm, "CLASSIFY_TIMEOUT_S", 0.05)
     _install_model(monkeypatch, FunctionModel(never))
-    annotator = build_annotator(_spec(), default_model=MODEL)
+    annotator = build_annotator(_spec(), default_model=MODEL, timeout_s=0.05)
 
     applied = asyncio.run(_run(annotator, TurnText(user_text="hi", assistant_text="")))
 
     assert applied == {}
+
+
+def test_a_malformed_timeout_variable_is_the_default_not_a_boot_failure(monkeypatch):
+    """The first version read the variable at import, so a typo in it failed the agent at boot —
+    worse than any classifier failure the contract guards against. The host's accessor is tolerant
+    (`_float_env`), and this module reads no environment at all."""
+    from rb2.history.config import annotations_classify_timeout_s
+
+    monkeypatch.setenv("RAGBITS_ANNOTATIONS_CLASSIFY_TIMEOUT_S", "20s")
+    assert annotations_classify_timeout_s() == 20.0
+    monkeypatch.setenv("RAGBITS_ANNOTATIONS_CLASSIFY_TIMEOUT_S", "0")
+    assert annotations_classify_timeout_s() == 1.0, "floored, so a zero cannot abandon every call"
+    monkeypatch.setenv("RAGBITS_ANNOTATIONS_CLASSIFY_TIMEOUT_S", "45")
+    assert annotations_classify_timeout_s() == 45.0
 
 
 # --- building a whole document ---------------------------------------------------------------------
@@ -235,10 +268,10 @@ def test_build_all_keeps_the_dimensions_it_can_build(monkeypatch, caplog):
 
     real = llm.build_annotator
 
-    def explode(spec, *, default_model):
+    def explode(spec, *, default_model, timeout_s):
         if spec.name == "broken":
             raise ValueError("nope")
-        return real(spec, default_model=default_model)
+        return real(spec, default_model=default_model, timeout_s=timeout_s)
 
     _install_model(monkeypatch, TestModel())
     monkeypatch.setattr(llm, "build_annotator", explode)
@@ -249,6 +282,34 @@ def test_build_all_keeps_the_dimensions_it_can_build(monkeypatch, caplog):
 
     assert sorted(built) == ["mood"]
     assert "'broken'" in caplog.text
+
+
+def test_a_client_that_cannot_be_built_is_one_error_line_not_one_per_turn(monkeypatch, caplog):
+    """No API key is the *common* failure of a configured dimension, not a rare one — an instance
+    without a provider key is a normal state. Building lazily made it per turn; this makes the
+    report once, and the dimension answers nothing thereafter without saying so again."""
+    import pydantic_ai
+
+    def refuse(_model, **kwargs):
+        raise pydantic_ai.exceptions.UserError("Set the OPENAI_API_KEY environment variable")
+
+    monkeypatch.setattr(pydantic_ai, "Agent", refuse)
+    broken = build_annotator(_spec(), default_model=MODEL)
+    from rb2.annotations import Annotator
+
+    fine = Annotator(labels=("en",), classify=lambda t: "en")
+    text = TurnText(user_text="hi", assistant_text="")
+
+    async def three_turns() -> list[dict]:
+        return [await classify_annotations({"mood": broken, "lang": fine}, text, "after") for _ in range(3)]
+
+    with caplog.at_level("ERROR", logger="rb2.annotations"):
+        applied = asyncio.run(three_turns())
+
+    assert all(set(turn) == {"lang"} for turn in applied), "the other dimension applies every turn"
+    errors = [r for r in caplog.records if r.levelname == "ERROR" and "OPENAI_API_KEY" in r.message]
+    assert len(errors) == 1, "reported once, not once per turn"
+    assert "'mood'" in errors[0].message and "version 1" in errors[0].message
 
 
 def test_without_an_llm_client_the_message_names_the_install(monkeypatch, caplog):

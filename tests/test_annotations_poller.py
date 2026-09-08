@@ -4,6 +4,12 @@ The poller runs beside a serving process, so most of what matters here is failur
 unreachable launcher, a refusal, a document this version cannot read — and in every case the answer
 is the same: keep classifying with what is already loaded, and say so once.
 
+The happy path is driven with the launcher's **published example document**
+(``contract/agent-image/v1/annotations-document.example.json``), the bytes the Rust side asserts it
+serialises — not a document built from this side's own model. The first version of this feature
+passed every test on both sides and applied nothing in production, because each side had only ever
+read what it had written itself.
+
 Driven over ``httpx.MockTransport`` rather than a socket, the shape ``tests/test_history_drain.py``
 uses for the aggregate's client.
 """
@@ -11,6 +17,8 @@ uses for the aggregate's client.
 from __future__ import annotations
 
 import asyncio
+import json
+import pathlib
 
 import httpx
 import pytest
@@ -22,7 +30,14 @@ from rb2.annotations.serve import DimensionProvider
 MODEL = "openai:gpt-4o-mini"
 
 
+#: The launcher's own example — what its `AnnotationsDocument` serialises, pinned on that side too.
+EXAMPLE_PATH = pathlib.Path(__file__).resolve().parents[1] / "contract/agent-image/v1/annotations-document.example.json"
+EXAMPLE = json.loads(EXAMPLE_PATH.read_text())
+
+
 def _document(revision: int, *names: str) -> dict:
+    """A document built from this side's model — for the failure cases only, where the body has to
+    be shaped on purpose. The happy path uses :data:`EXAMPLE`, never this."""
     return AnnotationsDocument(
         revision=revision,
         dimensions=[DimensionSpec(name=name, labels=("a", "b"), prompt="pick one") for name in names],
@@ -56,21 +71,25 @@ def _poller(provider: DimensionProvider, launcher: _Launcher, monkeypatch) -> Di
     return DimensionPoller(provider, "http://launcher", "token", interval_s=30.0, client=client)
 
 
-def test_a_document_is_applied_and_its_revision_remembered(monkeypatch):
-    launcher = _Launcher(httpx.Response(200, json=_document(3, "mood"), headers={"ETag": '"3"'}))
+def test_the_launchers_own_example_document_is_applied(monkeypatch):
+    """The bytes the launcher serialises, read verbatim: two dimensions in the example, one of them
+    disabled, so exactly one reaches the provider — and every envelope stamp the launcher adds
+    (`updated_at`, `updated_by`) is accepted rather than refused."""
+    launcher = _Launcher(httpx.Response(200, json=EXAMPLE, headers={"ETag": '"3"'}))
     provider = DimensionProvider()
     poller = _poller(provider, launcher, monkeypatch)
 
     assert asyncio.run(poller.refresh_once()) is True
 
-    assert sorted(provider.snapshot()) == ["mood"]
+    assert sorted(provider.snapshot()) == ["mood"], "topic is enabled: false in the example"
+    assert provider.snapshot()["mood"].version == "2"
     assert launcher.requests[0].headers.get("authorization") == "Bearer token"
     assert "if-none-match" not in launcher.requests[0].headers, "nothing to be conditional on yet"
 
 
 def test_the_second_read_is_conditional_and_an_unchanged_document_costs_nothing(monkeypatch):
     launcher = _Launcher(
-        httpx.Response(200, json=_document(3, "mood"), headers={"ETag": '"3"'}),
+        httpx.Response(200, json=EXAMPLE, headers={"ETag": '"3"'}),
         httpx.Response(304, headers={"ETag": '"3"'}),
     )
     provider = DimensionProvider()
@@ -97,7 +116,7 @@ def test_the_second_read_is_conditional_and_an_unchanged_document_costs_nothing(
 def test_a_bad_answer_keeps_the_dimensions_already_loaded(monkeypatch, response, why):
     """Dropping to no dimensions because a network blipped would silently stop annotating a
     conversation — the failure nobody would notice until the labels were missing."""
-    launcher = _Launcher(httpx.Response(200, json=_document(1, "mood"), headers={"ETag": '"1"'}), response)
+    launcher = _Launcher(httpx.Response(200, json=EXAMPLE, headers={"ETag": '"3"'}), response)
     provider = DimensionProvider()
     poller = _poller(provider, launcher, monkeypatch)
 
@@ -164,3 +183,51 @@ def test_a_code_declared_dimension_survives_every_configured_set(monkeypatch):
     asyncio.run(poller.refresh_once())
 
     assert provider.snapshot()["topic"] is declared
+
+
+def test_a_failure_while_applying_is_a_complaint_not_a_dead_poller(monkeypatch, caplog):
+    """`apply_document` used to sit outside the `try`: a raise there ended the task with an
+    unobserved exception and an instance that never polled again. Now it is one complaint, the
+    last good set stands, and the next tick still happens."""
+    launcher = _Launcher(
+        httpx.Response(200, json=EXAMPLE, headers={"ETag": '"3"'}),
+        httpx.Response(200, json=EXAMPLE, headers={"ETag": '"3"'}),
+    )
+    provider = DimensionProvider()
+    poller = _poller(provider, launcher, monkeypatch)
+    monkeypatch.setattr(provider, "apply_document", lambda _doc: (_ for _ in ()).throw(RuntimeError("build bug")))
+
+    with caplog.at_level("WARNING", logger="annotations"):
+        assert asyncio.run(poller.refresh_once()) is False
+
+    assert "build bug" in caplog.text and "keeping the dimensions already loaded" in caplog.text
+    assert provider.snapshot() == {}, "nothing half-applied"
+    assert len(launcher.requests) == 1
+
+
+def test_the_loop_survives_a_tick_that_raises(monkeypatch):
+    """Belt and braces over `refresh_once`'s own promise: a bug in one tick costs that tick."""
+    launcher = _Launcher(*[httpx.Response(304) for _ in range(3)])
+    poller = _poller(DimensionProvider(), launcher, monkeypatch)
+    poller._interval_s = 0  # noqa: SLF001 — drive the loop fast
+    ticks = {"n": 0}
+    real = poller.refresh_once
+
+    async def flaky() -> bool:
+        ticks["n"] += 1
+        if ticks["n"] == 1:
+            raise RuntimeError("a bug in the first tick")
+        return await real()
+
+    monkeypatch.setattr(poller, "refresh_once", flaky)
+
+    async def run_three_ticks() -> None:
+        task = asyncio.create_task(poller.run())
+        while ticks["n"] < 3:
+            await asyncio.sleep(0)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(run_three_ticks())
+    assert len(launcher.requests) == 2, "the two ticks after the raise both fetched"
