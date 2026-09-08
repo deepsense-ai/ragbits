@@ -22,6 +22,7 @@ import {
     type DimensionTally,
     type FactsPayload,
     type DeclaredDimension,
+    MAX_DIMENSIONS,
     type Dimension,
     type DimensionDraft,
     type DimensionStatus,
@@ -200,10 +201,15 @@ export function AnnotationsPage({ project, held, onBack }: {
     const configured = doc?.dimensions ?? []
     const editingDimension = configured.find((dimension) => dimension.name === editing)
 
+    /** The one bound that is the document's rather than a draft's, so `validateDimensionDraft` has
+     *  no way to name it: the launcher refuses a document past `MAX_DIMENSIONS`, and without this
+     *  the 65th dimension was a filled-in form and a round trip to find that out. */
+    const atCapacity = configured.length >= MAX_DIMENSIONS
+
     /** The one "Add a dimension" button on the page: in the header once there is something to list,
      *  in the empty state before then — never both, so the empty state's call to action is not a
      *  duplicate of a button already in view. */
-    const canAdd = mayManage && doc !== null && !editing
+    const canAdd = mayManage && doc !== null && !editing && !atCapacity
     const addButton = <button className="dimAdd" onClick={() => setEditing(NEW)}>Add a dimension</button>
 
     return <main>
@@ -219,6 +225,12 @@ export function AnnotationsPage({ project, held, onBack }: {
                 </p>
             </div>
             {canAdd && configured.length > 0 ? addButton : null}
+            {mayManage && atCapacity && !editing
+                ? <p className="dimNote dimCap">
+                    This project is at the limit of {MAX_DIMENSIONS} dimensions. Delete one to add another —
+                    every dimension is a model call on every turn.
+                </p>
+                : null}
         </header>
         <div className="accessScreen dimScreen">
             {error ? <div className="error accessNotice" role="alert">{error}</div> : null}

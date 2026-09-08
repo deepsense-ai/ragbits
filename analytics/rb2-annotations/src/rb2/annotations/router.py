@@ -27,6 +27,7 @@ project's model budget where that one reads a database.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from typing import TYPE_CHECKING, Any
@@ -121,7 +122,12 @@ def build_router(hooks: _AnnotationHooks) -> APIRouter:
             # The whole conversation and the latest message are the same thing for a sample of one,
             # so both are filled and `spec.input` picks whichever it declares.
             outcome = await annotator.classify(TurnText(user_text=text, assistant_text="", conversation=text))
-        except TimeoutError as exc:
+        # Both spellings: on Python 3.11+ `asyncio.TimeoutError` *is* the builtin, but on 3.10 —
+        # which this package still supports — it is a separate class that the builtin does not
+        # catch. Naming only the builtin there sent every slow model down the 502 branch below,
+        # where `asyncio.TimeoutError`'s empty message rendered as "TimeoutError: " and told an
+        # operator nothing.
+        except (TimeoutError, asyncio.TimeoutError) as exc:
             raise HTTPException(
                 status_code=504,
                 detail="The model did not answer in time. A shorter prompt, or a faster model, usually fixes it.",

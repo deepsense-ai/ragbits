@@ -16,6 +16,7 @@ only for this instance, only with this scope" is the whole of their access contr
 
 from __future__ import annotations
 
+import asyncio
 import json
 import pathlib
 
@@ -192,6 +193,35 @@ def test_a_model_that_cannot_be_reached_is_reported_with_its_reason(client, monk
     assert response.status_code == 200, response.text
     assert response.json()["labels"] == []
     assert response.json()["detail"]
+
+
+def test_a_model_that_never_answers_is_a_timeout_the_operator_can_act_on(client, monkeypatch):
+    """A slow model is the failure a preview exists to find *before* the prompt runs on every turn,
+    so it gets its own status and its own advice.
+
+    Pinned on the interpreter as well as the handler: `asyncio.wait_for` raises the builtin
+    `TimeoutError` only from Python 3.11: on 3.10, which this package supports, it raises a separate
+    `asyncio.TimeoutError` that `except TimeoutError` does not catch. Naming only the builtin sent
+    this down the generic 502 branch, where the exception's empty message rendered as
+    `"TimeoutError: "` — a refusal with no reason in it.
+    """
+    import pydantic_ai
+    from pydantic_ai.models.function import AgentInfo, FunctionModel
+
+    async def never(messages, info: AgentInfo):
+        await asyncio.sleep(10)
+
+    real = pydantic_ai.Agent
+    monkeypatch.setattr(pydantic_ai, "Agent", lambda _model, **kw: real(FunctionModel(never), **kw))
+    monkeypatch.setenv("RAGBITS_ANNOTATIONS_CLASSIFY_TIMEOUT_S", "1")
+
+    response = client.post(
+        "/api/annotations/preview",
+        json={"dimension": _spec().model_dump(), "text": "the flight was late"},
+    )
+
+    assert response.status_code == 504, response.text
+    assert "did not answer in time" in response.json()["detail"]
 
 
 # --- status -----------------------------------------------------------------------------------

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ANNOTATIONS_MANAGE, ANNOTATIONS_READ, type Permissions } from '../permissions'
 import { AnnotationsPage } from './AnnotationsPage'
+import { MAX_DIMENSIONS } from './annotationsState'
 import type { AnnotationsDocument, Dimension } from './annotationsState'
 
 const dimension = (overrides: Partial<Dimension> = {}): Dimension => ({
@@ -220,6 +221,40 @@ describe('saving', () => {
 
         expect(await screen.findByText(/Someone else saved/)).toBeInTheDocument()
         expect(screen.getByRole('heading', { name: 'theirs' })).toBeInTheDocument()
+    })
+})
+
+describe('the cap on one project s taxonomy', () => {
+    it('stops offering another dimension at the limit, and says why', async () => {
+        // The one bound the draft form cannot name, because it is the document's and not a field's.
+        // Without it the 65th dimension was a filled-in form, a save, and a 422 from the launcher.
+        stored = {
+            revision: 1,
+            updated_at: 'then',
+            updated_by: 'ada',
+            dimensions: Array.from({ length: MAX_DIMENSIONS }, (_, i) => dimension({ name: `d${i}` })),
+        }
+        serve()
+
+        await open()
+
+        expect(screen.queryByRole('button', { name: 'Add a dimension' })).toBeNull()
+        expect(screen.getByText(/limit of 64 dimensions/)).toBeInTheDocument()
+    })
+
+    it('still offers one with room to spare', async () => {
+        stored = {
+            revision: 1,
+            updated_at: 'then',
+            updated_by: 'ada',
+            dimensions: Array.from({ length: MAX_DIMENSIONS - 1 }, (_, i) => dimension({ name: `d${i}` })),
+        }
+        serve()
+
+        await open()
+
+        expect(screen.getByRole('button', { name: 'Add a dimension' })).toBeInTheDocument()
+        expect(screen.queryByText(/limit of 64 dimensions/)).toBeNull()
     })
 })
 

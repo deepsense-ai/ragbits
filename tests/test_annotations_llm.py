@@ -18,6 +18,7 @@ from rb2.annotations import TurnText, classify_annotations
 from rb2.annotations.llm import (
     EMPTY,
     AnnotationsDocument,
+    ClassifierProbe,
     DimensionSpec,
     build_all,
     build_annotator,
@@ -236,6 +237,71 @@ def test_a_slow_classifier_is_abandoned_rather_than_holding_the_turn(monkeypatch
     applied = asyncio.run(_run(annotator, TurnText(user_text="hi", assistant_text="")))
 
     assert applied == {}
+
+
+def test_a_dimension_that_fails_every_turn_does_not_read_as_never_asked(monkeypatch):
+    """The probe's whole job. A rate limit, a 5xx or a refusal on every turn is the steady state of
+    a project whose prompt or key is wrong — and it is the one failure the console cannot show from
+    anywhere else, because the turn swallows it by contract. Reporting `idle` there renders as "not
+    used yet" for a dimension that has been asked and refused a hundred times."""
+
+    def boom(messages, info: AgentInfo):
+        raise RuntimeError("429 rate_limit_exceeded")
+
+    _install_model(monkeypatch, FunctionModel(boom))
+    probe = ClassifierProbe()
+    annotator = build_annotator(_spec(), default_model=MODEL, probe=probe)
+    assert probe.state == "idle", "nothing has asked it yet"
+
+    for _ in range(3):
+        asyncio.run(_run(annotator, TurnText(user_text="hi", assistant_text="")))
+
+    assert probe.state == "failing"
+    assert "429 rate_limit_exceeded" in probe.detail
+    assert probe.last_ok is None
+
+
+def test_a_timeout_names_its_type_rather_than_an_empty_reason(monkeypatch):
+    """`asyncio.TimeoutError` carries no message, so the reason has to name the type or the console
+    shows an operator a blank line where the failure should be."""
+
+    async def never(messages, info: AgentInfo):
+        await asyncio.sleep(10)
+
+    _install_model(monkeypatch, FunctionModel(never))
+    probe = ClassifierProbe()
+    annotator = build_annotator(_spec(), default_model=MODEL, timeout_s=0.05, probe=probe)
+
+    asyncio.run(_run(annotator, TurnText(user_text="hi", assistant_text="")))
+
+    assert probe.state == "failing"
+    assert probe.detail == "TimeoutError"
+
+
+def test_a_recovered_dimension_stops_reading_as_failing(monkeypatch):
+    """The other half: a transient must not read as permanent. One answer clears the complaint,
+    which is why `failed` records rather than latches."""
+    calls = iter([True, False])
+
+    def flaky(messages, info: AgentInfo):
+        from pydantic_ai.messages import ModelResponse, ToolCallPart
+
+        if next(calls):
+            raise RuntimeError("503 upstream")
+        args = {"main": "happy", "additional": []}
+        return ModelResponse(parts=[ToolCallPart(tool_name=info.output_tools[0].name, args=args)])
+
+    _install_model(monkeypatch, FunctionModel(flaky))
+    probe = ClassifierProbe()
+    annotator = build_annotator(_spec(multi_label=True), default_model=MODEL, probe=probe)
+
+    asyncio.run(_run(annotator, TurnText(user_text="hi", assistant_text="")))
+    assert probe.state == "failing"
+
+    asyncio.run(_run(annotator, TurnText(user_text="hi", assistant_text="")))
+
+    assert (probe.state, probe.detail) == ("running", "")
+    assert probe.last_ok is not None
 
 
 def test_a_malformed_timeout_variable_is_the_default_not_a_boot_failure(monkeypatch):

@@ -277,6 +277,9 @@
 .dimScreen .panelHead p{max-width:72ch;font-size:13px}
 .dimScreen .panelHead code,.dimEmpty code{font:12px 'DM Mono';background:#eef2ea;border-radius:5px;padding:1px 5px}
 .dimNote{margin:0;font-size:13px;line-height:1.55;color:var(--ink-dim);max-width:72ch}
+/* Where the "Add a dimension" button sits when there is room for one, so it is bounded like the
+   button rather than stretching across the header it replaces. */
+.dimCap{flex:none;max-width:34ch;margin-top:8px}
 .dimGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:var(--gap-2);align-items:stretch}
 .dimCard{background:#fff;border:1px solid #dfe5dc;border-radius:14px;padding:18px 20px;display:flex;flex-direction:column;gap:var(--gap-2);min-width:0}
 .dimCard.is-declared{background:var(--wash);border-style:dashed}

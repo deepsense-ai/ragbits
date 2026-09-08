@@ -317,6 +317,10 @@ const LABEL_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/
 export const MAX_PROMPT_CHARS = 8000
 const MIN_LABELS = 2
 const MAX_LABELS = 64
+/** The cap on one agent's whole taxonomy — a document bound rather than a draft one, so it is the
+ *  page that enforces it, not `validateDimensionDraft`. Every dimension costs a model call on every
+ *  turn, which is why the launcher refuses a document past it. */
+export const MAX_DIMENSIONS = 64
 
 /**
  * The launcher re-validates all of this; the form checks it to refuse before a round trip and to say

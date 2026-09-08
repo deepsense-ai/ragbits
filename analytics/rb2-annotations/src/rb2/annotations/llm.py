@@ -210,6 +210,10 @@ class ClassifierProbe:
     Mutated from inside :func:`build_annotator`'s closure, which is the only place that knows; read
     by the extension's status route. Deliberately not a dataclass of the spec: a probe outlives no
     document, and holding the spec would keep a prompt alive in a structure meant to be reported.
+
+    Both outcomes of a real call move it — :meth:`answered` and :meth:`failed` — because a state that
+    only ever moved on success would report "nothing has asked it yet" for a dimension that has been
+    asked a hundred times and refused each one.
     """
 
     __slots__ = ("state", "detail", "last_ok")
@@ -222,6 +226,17 @@ class ClassifierProbe:
 
     def unbuildable(self, reason: str) -> None:
         """Its model client could not be created — permanent until the document is re-read."""
+        self.state, self.detail = "failing", reason
+
+    def failed(self, reason: str) -> None:
+        """A classification was attempted and did not answer: a rate limit, a 5xx, a refusal, a
+        timeout. The client was built, so this is the *other* half of "failing" — and by far the
+        likelier half for a prompt an operator wrote, which is why it has to move a probe at all.
+
+        Held until one succeeds, since :meth:`answered` is what clears it: a transient reads as
+        ``running`` again on the next turn, a permanent one stays visible. ``last_ok`` is untouched
+        on purpose — "when did this last work" is the other half of reading a failure.
+        """
         self.state, self.detail = "failing", reason
 
     def skipped(self, reason: str) -> None:
@@ -240,6 +255,15 @@ class ClassifierProbe:
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _reason(exc: BaseException) -> str:
+    """One failure, as the line an operator reads in the console.
+
+    The type is always named because some of the ones that land here carry no message at all —
+    ``asyncio.TimeoutError`` is the common one — and ``"": ""`` tells nobody what happened.
+    """
+    return f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
 
 
 def _output_type(spec: DimensionSpec) -> Any:
@@ -280,7 +304,9 @@ def build_annotator(
       without a key.
     - **Classification** fails for a reason that may not recur — a refusal, a malformed reply, a
       timeout, a 5xx. That propagates, and ``classify_annotations`` drops the dimension for this
-      turn only and logs it, which is right for a transient.
+      turn only and logs it, which is right for a transient. It is recorded on the ``probe`` on the
+      way past, because "transient" is a guess until it stops happening: the same rate limit on
+      every turn is the steady state of a misconfigured project, and nothing else would show it.
 
     Either way the turn is unaffected: annotation is best-effort by contract, and a configured
     dimension must not be able to break a turn the operator never sees.
@@ -305,7 +331,7 @@ def build_annotator(
             except Exception as exc:
                 unbuildable = True
                 if probe is not None:
-                    probe.unbuildable(f"{type(exc).__name__}: {exc}")
+                    probe.unbuildable(_reason(exc))
                 logger.error(
                     "dimension %r (version %s) cannot classify — its model client could not be created: %s. "
                     "It stays configured and answers nothing until this is fixed and the document is re-read",
@@ -324,7 +350,18 @@ def build_annotator(
         model = _agent()
         if model is None:
             return None  # already reported once; a per-turn repeat would tell nobody anything new
-        result = await asyncio.wait_for(model.run(text), timeout_s)
+        try:
+            result = await asyncio.wait_for(model.run(text), timeout_s)
+        except Exception as exc:
+            # Recorded, then re-raised unchanged: `classify_annotations` still drops this dimension
+            # for this turn alone and logs it, which is the right handling for a transient. What the
+            # probe adds is that a dimension failing on *every* turn stops reading as `idle` — "not
+            # used yet" — which is the opposite of what an operator needs to see. `CancelledError` is
+            # a BaseException and so is never caught here: a client disconnect is not a fact about
+            # the classifier.
+            if probe is not None:
+                probe.failed(_reason(exc))
+            raise
         # Answered, so the client works — recorded before the output is shaped, since a render
         # problem below is this module's bug and not a fact about the deployment.
         if probe is not None:
