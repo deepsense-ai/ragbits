@@ -10,9 +10,12 @@ import os
 import random
 import stat
 import string
+import subprocess
+import sys
 
 import pytest
 from rb2.db import (
+    ConversationClaimLost,
     Database,
     DatabaseLockedError,
     ModuleHandle,
@@ -30,9 +33,9 @@ CORE = ModuleHandle("core")
 OTHER = ModuleHandle("feedback")
 
 
-@pytest.fixture()
-def db(tmp_path):
-    return Database.open(tmp_path / "test.redb")
+@pytest.fixture
+def db(storage_db):
+    return storage_db
 
 
 # -- key codec ---------------------------------------------------------------------------------
@@ -166,9 +169,178 @@ async def test_awrite_and_aread(db):
     assert await db.aread(lambda view: view.get(t, ("k",))) == {"v": 1}
 
 
-def test_second_process_open_fails(db, tmp_path):
-    with pytest.raises(DatabaseLockedError):
-        Database.open(tmp_path / "test.redb")
+def test_second_process_open_fails(tmp_path):
+    db = Database.open(tmp_path / "test.redb")
+    try:
+        with pytest.raises(DatabaseLockedError):
+            Database.open(tmp_path / "test.redb")
+    finally:
+        db.close()
+
+
+def test_snapshot_is_fixed_at_entry_and_does_not_block_writer(db):
+    with db.write_sync("core") as txn:
+        txn.put("core/rows", ("key",), {"v": 1})
+    with db.read() as before:
+        # Do not read before committing: snapshot must be fixed at view entry.
+        with db.write_sync("core") as txn:
+            txn.put("core/rows", ("key",), {"v": 2})
+        assert before.get("core/rows", ("key",)) == {"v": 1}
+    with db.read() as after:
+        assert after.get("core/rows", ("key",)) == {"v": 2}
+
+
+def test_outbox_failure_rolls_back_all_namespaces(db):
+    apply_schemas(db, {"core": Schema(version=1, tables=[TableSpec("rows", key=("id",))])})
+
+    def fail(view, journal, context):
+        view.put("outbox/pending", (1,), {"changes": len(journal)})
+        raise RuntimeError("outbox unavailable")
+
+    db.outbox_writer = fail
+    with pytest.raises(RuntimeError, match="outbox unavailable"):
+        with db.write_sync("core") as txn:
+            txn.put("core/rows", ("key",), {"value": 1})
+            txn.scoped("feedback").put("feedback/ratings", ("key",), {"rating": 1})
+    with db.read() as view:
+        assert view.get("core/rows", ("key",)) is None
+        assert view.get("feedback/ratings", ("key",)) is None
+        assert view.get("outbox/pending", (1,)) is None
+
+
+def test_outbox_commits_with_scoped_writes(db):
+    apply_schemas(db, {"core": Schema(version=1, tables=[TableSpec("rows", key=("id",))])})
+    db.outbox_writer = lambda view, journal, context: view.put("outbox/pending", (1,), {"changes": len(journal)})
+    with db.write_sync("core") as txn:
+        txn.put("core/rows", ("key",), {})
+    with db.read() as view:
+        assert view.get("core/rows", ("key",)) == {}
+        assert view.get("outbox/pending", (1,)) == {"changes": 1}
+
+
+def test_ordered_binary_keys_and_empty_table_discovery(db):
+    with db.write_sync("core") as txn:
+        txn.create_table("core/empty")
+        for key in [b"\xff", b"\x00", b"", b"\x00\xff"]:
+            txn.put("core/rows", (key,), {})
+    with db.read() as view:
+        assert "core/empty" in view.tables()
+        assert view.count("core/empty") == 0
+        assert [key[0] for key, _ in view.prefix("core/rows")] == [b"", b"\x00", b"\x00\xff", b"\xff"]
+        assert view.prefix("core/rows", limit=0) == []
+
+
+def test_postgres_process_writers_serialize_and_reopen(db):
+    if db.path.parts[0] != "postgres":
+        pytest.skip("redb excludes a second opener; PostgreSQL permits multiple workers")
+    worker = """
+import os, sys, time
+from rb2.db import Database
+db = Database.open_postgres(os.environ['RAGBITS_TEST_POSTGRES_DSN'], schema=sys.argv[1])
+sys.stdin.readline()
+for _ in range(15):
+    with db.write_sync('core') as txn:
+        count = (txn.get('core/counter', ('key',)) or {'n': 0})['n']
+        time.sleep(0.01)
+        txn.put('core/counter', ('key',), {'n': count + 1})
+db.close()
+"""
+    processes = [
+        subprocess.Popen(
+            [sys.executable, "-c", worker, db.path.name],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        for _ in range(2)
+    ]
+    try:
+        for process in processes:
+            process.stdin.write("start\n")
+            process.stdin.flush()
+        for process in processes:
+            _, error = process.communicate(timeout=30)
+            assert process.returncode == 0, error
+        reopened = Database.open_postgres(os.environ["RAGBITS_TEST_POSTGRES_DSN"], schema=db.path.name)
+        try:
+            with reopened.read() as view:
+                assert view.get("core/counter", ("key",)) == {"n": 30}
+        finally:
+            reopened.close()
+    finally:
+        for process in processes:
+            if process.poll() is None:
+                process.kill()
+            process.communicate()
+
+
+@pytest.mark.parametrize("schema", ["public", "pg_catalog", "information_schema", "a;DROP SCHEMA public", "a" * 64])
+def test_postgres_rejects_unsafe_or_shared_schema_before_connecting(schema):
+    with pytest.raises(ValueError):
+        Database.open_postgres("not a valid DSN", schema=schema)
+
+
+def test_conversation_claims_isolate_tenants_and_reject_released_writes(db):
+    first = db.try_claim_conversation("a", "same")
+    other = db.try_claim_conversation("b", "same")
+    assert first is not None and other is not None
+    try:
+        assert db.try_claim_conversation("a", "same") is None
+        with db.claim_scope(first):
+            with db.write_sync("core") as txn:
+                txn.put("core/rows", ("key",), {"v": 1})
+            first.close()
+            with pytest.raises(ConversationClaimLost):
+                with db.write_sync("core") as txn:
+                    txn.put("core/rows", ("key",), {"v": 2})
+        with db.read() as view:
+            assert view.get("core/rows", ("key",)) == {"v": 1}
+    finally:
+        first.close()
+        other.close()
+    next_claim = db.try_claim_conversation("a", "same")
+    assert next_claim is not None
+    next_claim.close()
+
+
+def test_postgres_lost_connection_and_successor_fence_old_run(db):
+    if db.path.parts[0] != "postgres":
+        pytest.skip("PostgreSQL session loss")
+    old = db.try_claim_conversation("tenant", "conversation")
+    assert old is not None
+    old._conn.close()  # Simulate server connection loss without marking the claim released.
+    with db.claim_scope(old):
+        with pytest.raises(ConversationClaimLost):
+            with db.write_sync("core"):
+                pass
+    successor = db.try_claim_conversation("tenant", "conversation")
+    assert successor is not None
+    try:
+        with db.claim_scope(successor):
+            with db.write_sync("core") as txn:
+                txn.put("core/rows", ("key",), {"v": "new"})
+        with db.claim_scope(old):
+            with pytest.raises(ConversationClaimLost):
+                with db.write_sync("core") as txn:
+                    txn.put("core/rows", ("key",), {"v": "stale"})
+        with db.read() as view:
+            assert view.get("core/rows", ("key",)) == {"v": "new"}
+    finally:
+        old.close()
+        successor.close()
+
+
+def test_claim_loss_inside_write_rolls_back_before_commit(db):
+    claim = db.try_claim_conversation("tenant", "conversation")
+    assert claim is not None
+    with db.claim_scope(claim):
+        with pytest.raises(ConversationClaimLost):
+            with db.write_sync("core") as txn:
+                txn.put("core/rows", ("key",), {})
+                claim.close()
+    with db.read() as view:
+        assert view.get("core/rows", ("key",)) is None
 
 
 # -- at-rest access control --------------------------------------------------------------------

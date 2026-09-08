@@ -1,10 +1,4 @@
-"""Opening the embedded database: path resolution + the one process-wide handle.
-
-Postgres is gone (see the storage ADR): each agent server owns one redb file, opened through
-``rb2.db`` (the PyO3 binding + Python layer). This module only decides *where* the file lives
-and wraps the locked-file failure in operator language. Everything about access — views,
-namespaces, transactions, the write discipline — lives in ``rb2.db``.
-"""
+"""Explicit storage selection; redb remains the default backend."""
 
 from __future__ import annotations
 
@@ -44,6 +38,19 @@ def resolve_db_path() -> Path:
 def open_database(path: str | Path | None = None) -> Database:
     """Open (creating if missing) the server's database. Raises ``DatabaseLockedError`` with an
     operator-facing message when another process owns the file."""
+    load_env()
+    backend = os.getenv("RAGBITS_DB_BACKEND", "redb")
+    if backend == "postgres":
+        if path is not None or os.getenv(ENV_DB_PATH):
+            raise ValueError("PostgreSQL backend cannot be combined with a redb database path")
+        dsn = os.getenv("RAGBITS_POSTGRES_DSN")
+        if not dsn:
+            raise ValueError("RAGBITS_DB_BACKEND=postgres requires RAGBITS_POSTGRES_DSN")
+        return Database.open_postgres(dsn, schema=os.getenv("RAGBITS_POSTGRES_SCHEMA", "ragbits"))
+    if backend != "redb":
+        raise ValueError("RAGBITS_DB_BACKEND must be redb or postgres")
+    if os.getenv("RAGBITS_POSTGRES_DSN") or os.getenv("RAGBITS_POSTGRES_SCHEMA"):
+        raise ValueError("PostgreSQL configuration requires RAGBITS_DB_BACKEND=postgres")
     if os.getenv("DATABASE_URL"):
         logger.warning(
             "DATABASE_URL is set but ignored — ragbits uses an embedded database file (resolved to %s), not Postgres",

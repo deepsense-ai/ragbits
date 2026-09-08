@@ -7,6 +7,7 @@ table declarations (key columns, replication), ``schema`` for versioned formats.
 """
 
 from ._native import StorageError
+from .claims import ConversationClaim, ConversationClaimLost
 from .database import (
     ChangeJournal,
     Context,
@@ -23,6 +24,8 @@ from .schema import META_TABLE, Schema, SchemaOwnerError, SchemaVersionError, ap
 from .tables import KeyColumn, TableRef, TableSpec
 
 __all__ = [
+    "ConversationClaim",
+    "ConversationClaimLost",
     "ChangeJournal",
     "Context",
     "OutboxWriter",

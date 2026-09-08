@@ -5,6 +5,9 @@ description = "Embedded storage for ragbits agent servers: a redb file with modu
 requires-python = ">=3.10"
 dependencies = ["msgpack>=1"]
 
+[project.optional-dependencies]
+postgres = ["psycopg[binary]>=3.2,<4"]
+
 [build-system]
 requires = ["maturin>=1.7,<2"]
 build-backend = "maturin"

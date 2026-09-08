@@ -202,6 +202,9 @@ class TurnHandle:
             self._pending = False
         if self._exhausted:
             raise StopAsyncIteration
+        if self._task is not None and self._task.done() and self._queue.empty():
+            self._exhausted = True
+            raise StopAsyncIteration
         item = await self._queue.get()
         if item is _STREAM_DONE:
             self._exhausted = True
@@ -220,14 +223,10 @@ class TurnHandle:
 
 
 class _ActiveTurns:
-    """One-turn-at-a-time-per-conversation gate, replacing the old Postgres advisory lock.
+    """Local runtime gate, complemented by Database conversation claims across workers.
 
-    A plain in-process set is sufficient now: exactly one process owns the conversation's
-    database file, so there is no cross-process writer to guard against. ``try_acquire`` and
-    ``release`` run synchronously on the event loop (no await between check and add), which is
-    all the atomicity a single-threaded loop needs. The producer's ``finally`` releases — a
-    cancelled turn never strands the claim, mirroring the connection-close release the advisory
-    lock relied on.
+    ``try_acquire`` and ``release`` run synchronously on the event loop. The database
+    claim remains held until the producer task finishes, even after this local gate releases.
     """
 
     def __init__(self) -> None:
@@ -458,6 +457,14 @@ class AgentRuntime:
         return merge_capabilities(parts)
 
     async def run_turn(self, principal: Principal, run_input: RunAgentInput, *, channel: str) -> TurnHandle:
+        """Authorize and start a turn, retaining database admission until its task finishes."""
+        if not run_input.thread_id:
+            run_input = run_input.model_copy(update={"thread_id": new_id()})
+        return await self._start_turn(principal, run_input, channel=channel, claimed=False)
+
+    async def _start_turn(
+        self, principal: Principal, run_input: RunAgentInput, *, channel: str, claimed: bool
+    ) -> TurnHandle:
         """Start one agent turn for ``principal`` and return its handle.
 
         Only the trailing user message of ``run_input`` is read; the conversation is
@@ -508,6 +515,33 @@ class AgentRuntime:
                 # this turn was authorized against, or it would read as an ownership violation
                 # and silently drop the grantee's turn.
                 authorized_owner = row["user_id"]
+
+        if not claimed:
+            claim = await db.aclaim_conversation(tenant_id, conversation_id)
+            if claim is None:
+                raise ConversationBusy(conversation_id)
+            try:
+                # Re-read and re-authorize after admission: the preceding run may have
+                # committed between the initial access check and acquiring the claim.
+                with db.claim_scope(claim):
+                    handle = await self._start_turn(principal, run_input, channel=channel, claimed=True)
+            except BaseException:
+                claim.close()
+                raise
+            if handle._task is None:
+                claim.close()
+            else:
+
+                def release_claim(_task: asyncio.Task) -> None:
+                    claim.close()
+                    # Includes cancellation before the producer's first instruction.
+                    self.active_turns.release(tenant_id, conversation_id)
+                    if _task.cancelled():
+                        with contextlib.suppress(asyncio.QueueFull):
+                            handle._queue.put_nowait(_STREAM_DONE)
+
+                handle._task.add_done_callback(release_claim)
+            return handle
 
         # A write-shared conversation has more than one possible author, so two turns can now
         # race. Persistence itself is safe (seq allocation and the memory journal's base-seq
@@ -736,7 +770,9 @@ class AgentRuntime:
                     # Close the adapter generator chain so each SDK's own cleanup runs now (kill the CLI
                     # subprocess / abort the httpx stream) rather than lingering until GC finalization.
                     try:
-                        await agen.aclose()
+                        close_stream = getattr(agen, "aclose", None)
+                        if close_stream is not None:
+                            await close_stream()
                     except asyncio.CancelledError:
                         # Cancelled while the SDK was tearing down — possibly *after* the stream
                         # completed. suppress(Exception) would let this BaseException unwind past
@@ -1192,7 +1228,7 @@ def _persist_turn(
         # would have justified them.
         with db.write_sync(CORE.module_id) as cleanup:
             rotated = turn_outcome.session_id if isinstance(turn_outcome, SelfManaged) else None
-            session_ids = {ctx.session_id, rotated} - {None}
+            session_ids = {session_id for session_id in (ctx.session_id, rotated) if session_id is not None}
             if session_ids:
                 delete_sessions(cleanup, ctx.tenant_id, session_ids)
             # Blobs dehydrated during this turn would be orphaned forever (their conversation

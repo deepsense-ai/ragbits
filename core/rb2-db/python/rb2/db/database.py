@@ -28,6 +28,7 @@ import time
 import weakref
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypeVar
@@ -35,6 +36,7 @@ from typing import Any, TypeVar
 from . import keys, values
 from ._native import Database as _NativeDatabase
 from ._native import StorageError
+from .claims import ConversationClaim
 from .tables import KeyColumn, TableRef, TableSpec
 
 logger = logging.getLogger("rb2.db")
@@ -138,6 +140,11 @@ class ReadView:
         reverse: bool = False,
         limit: int | None = None,
     ) -> list[tuple[tuple, dict]]:
+        if limit is not None:
+            if limit < 0:
+                raise ValueError("limit must be nonnegative")
+            if limit == 0:
+                return []
         pairs = self._txn.range(_full_name(table), lo, hi, reverse, limit)
         return [(keys.unpack_key(k), values.loads(v)) for k, v in pairs]
 
@@ -319,6 +326,9 @@ class Database:
         #: (ADR 0030: the commit, not a clock, triggers the replication drain). Runs on the
         #: committing thread, so a hook must only signal — never block or write.
         self._commit_hooks: list[Callable[[ChangeJournal], None]] = []
+        self._claim: ContextVar[ConversationClaim | None] = ContextVar("ragbits_conversation_claim", default=None)
+        self._claimed: set[tuple[str, str]] = set()
+        self._claims_guard = threading.Lock()
 
     @classmethod
     def open(cls, path: str | Path) -> Database:
@@ -334,6 +344,16 @@ class Database:
                     f"another server owns this agent's database ({path}); stop it before starting a second one"
                 ) from exc
             raise
+
+    @classmethod
+    def open_postgres(cls, dsn: str, *, schema: str = "ragbits") -> Database:
+        """Open the optional PostgreSQL backend (install ``rb2-db[postgres]``).
+
+        The diagnostic path deliberately omits the DSN, which may contain credentials.
+        """
+        from .postgres import PostgresBackend
+
+        return cls(PostgresBackend(dsn, schema), Path(f"postgres/{schema}"))
 
     def close(self) -> None:
         """Release this handle and refuse new transactions; repeated close is harmless.
@@ -351,6 +371,48 @@ class Database:
         if native is None:
             raise RuntimeError(f"database is closed ({self.path})")
         return native
+
+    def try_claim_conversation(self, tenant: str, conversation_id: str) -> ConversationClaim | None:
+        """Try admission without queueing behind another run; call on a worker thread."""
+        native = self._require_native()
+        if hasattr(native, "try_claim_conversation"):
+            return native.try_claim_conversation(tenant, conversation_id)
+        key = (tenant, conversation_id)
+        with self._claims_guard:
+            if key in self._claimed:
+                return None
+            self._claimed.add(key)
+
+        def release() -> None:
+            with self._claims_guard:
+                self._claimed.discard(key)
+
+        return ConversationClaim(release)
+
+    async def aclaim_conversation(self, tenant: str, conversation_id: str) -> ConversationClaim | None:
+        """Cancellable admission; a claim acquired after cancellation is immediately released."""
+        task = asyncio.create_task(asyncio.to_thread(self.try_claim_conversation, tenant, conversation_id))
+        try:
+            return await asyncio.shield(task)
+        except asyncio.CancelledError:
+
+            def release_result(done: asyncio.Task) -> None:
+                if not done.cancelled() and done.exception() is None:
+                    claim = done.result()
+                    if claim is not None:
+                        claim.close()
+
+            task.add_done_callback(release_result)
+            raise
+
+    @contextmanager
+    def claim_scope(self, claim: ConversationClaim) -> Iterator[None]:
+        """Fence writes from this context and its child tasks/worker threads."""
+        token = self._claim.set(claim)
+        try:
+            yield
+        finally:
+            self._claim.reset(token)
 
     # -- sync (worker-thread) access ---------------------------------------------------------
 
@@ -398,11 +460,17 @@ class Database:
             context = replicate if isinstance(replicate, Context) else Context()
         txn = self._require_native().begin_write()
         try:
+            claim = self._claim.get()
+            if claim is not None:
+                claim.validate(txn)
             yield WriteView(txn, module_id, journal)
             if journal is not None and journal.changes and self.outbox_writer is not None:
+                assert context is not None
                 # The writer sees every namespace: the outbox is the core's table, the
                 # transaction may be an extension's; its own puts are not journaled.
-                self.outbox_writer(WriteView(txn, None, None), journal, context)  # type: ignore[arg-type]
+                self.outbox_writer(WriteView(txn, None, None), journal, context)
+            if claim is not None:
+                claim.validate(txn)
         except BaseException:
             txn.abort()
             raise

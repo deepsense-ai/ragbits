@@ -28,6 +28,12 @@ One agent execution on the wire, opened and closed by lifecycle events. A turn i
 run; a resume run is a recorded turn that carries no new user input.
 _Avoid_: invocation, call, request
 
+**Conversation claim**:
+Admission for one producer, held until its task finishes. The database rejects a competing
+claim for the same tenant and conversation. PostgreSQL also validates ownership before
+record writes, so a replaced claimant cannot commit stale history.
+_Avoid_: write transaction (a claim spans the run; a write transaction never does)
+
 **Delivered prefix**:
 The events the client had received when a turn was cancelled; what a cancelled turn records.
 _Avoid_: buffer, partial response

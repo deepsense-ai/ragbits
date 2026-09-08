@@ -1,14 +1,15 @@
 """Shared pytest fixtures for the history tests.
 
-DB-backed tests use the ``db_conn`` fixture: a session-scoped embedded database in a temp file —
-no external services, so every DB-backed test always runs (the old Postgres skip/``RAGBITS_REQUIRE_DB``
-machinery is gone). The ``tenant`` fixtures hand each test an isolated tenant id; isolation comes
-from id uniqueness (every key is tenant-prefixed) and the file being thrown away with the session,
-so no row cleanup is needed.
+DB-backed tests use the ``db_conn`` fixture: a session-scoped redb database by default.
+``RAGBITS_TEST_BACKEND=postgres`` selects a disposable schema in ``RAGBITS_TEST_POSTGRES_DSN``;
+an explicitly requested but unconfigured backend fails instead of silently skipping.
+The ``tenant`` fixtures hand each test an isolated tenant id. The file/schema is removed
+after the session, so no per-row cleanup is needed.
 """
 
 from __future__ import annotations
 
+import os
 import uuid
 
 import pytest
@@ -20,13 +21,32 @@ from rb2.db import Database, apply_schemas
 def db_conn(tmp_path_factory):
     from rb2.serve.schemas import installed_schemas
 
-    db = Database.open(tmp_path_factory.mktemp("rb2-db") / "test.redb")
+    backend = os.environ.get("RAGBITS_TEST_BACKEND", "redb")
+    if backend == "postgres":
+        import psycopg
+        from psycopg import sql
+
+        dsn = os.environ.get("RAGBITS_TEST_POSTGRES_DSN")
+        if not dsn:
+            pytest.fail("RAGBITS_TEST_BACKEND=postgres requires RAGBITS_TEST_POSTGRES_DSN")
+        schema = "test_" + uuid.uuid4().hex
+        db = Database.open_postgres(dsn, schema=schema)
+    elif backend == "redb":
+        db = Database.open(tmp_path_factory.mktemp("rb2-db") / "test.redb")
+    else:
+        pytest.fail(f"unknown RAGBITS_TEST_BACKEND: {backend}")
     # The same schema set the server's lifespan applies: core plus every installed extension's
     # declared tables — auth among them, since it is an extension like any other (ADR 0039).
     # Asked for by name rather than assembled here, so the fixture cannot drift from the boot path
     # it is meant to reproduce, and so the shared fixture needs no import of a specific extension.
-    apply_schemas(db, installed_schemas())
-    return db
+    try:
+        apply_schemas(db, installed_schemas())
+        yield db
+    finally:
+        db.close()
+        if backend == "postgres":
+            with psycopg.connect(dsn) as conn:
+                conn.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema)))
 
 
 @pytest.fixture
@@ -88,3 +108,28 @@ SIGN_IN_ENV = (
     "GGG_URL",
     "GGG_TOKEN",
 )
+
+
+@pytest.fixture(params=["redb", "postgres"])
+def storage_db(tmp_path, request):
+    if request.param == "postgres":
+        dsn = os.environ.get("RAGBITS_TEST_POSTGRES_DSN")
+        if not dsn:
+            pytest.skip("set RAGBITS_TEST_POSTGRES_DSN for PostgreSQL storage contracts")
+        import psycopg
+        from psycopg import sql
+
+        schema = "test_" + uuid.uuid4().hex
+        database = Database.open_postgres(dsn, schema=schema)
+        try:
+            yield database
+        finally:
+            database.close()
+            with psycopg.connect(dsn) as conn:
+                conn.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema)))
+    else:
+        database = Database.open(tmp_path / "test.redb")
+        try:
+            yield database
+        finally:
+            database.close()
