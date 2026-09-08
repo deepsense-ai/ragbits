@@ -172,6 +172,8 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      # Every distribution requirements.txt names is built here: the image installs from this
+      # wheelhouse alone, so a package missing from it fails the build with "no versions of ...".
       # The wheelhouse needs rb2-db, a native (PyO3) wheel. It is built on the runner, not in
       # the image's own Debian, so a glibc-symbol mismatch is possible in principle — if one ever
       # appears, this job fails at container boot (the image never answers), which is the gate
@@ -192,6 +194,7 @@ jobs:
           uv build --wheel --package ragbits --out-dir infra/docker/agent/wheels
           uv build --wheel --package rb2-auth --out-dir infra/docker/agent/wheels
           uv build --wheel --package rb2-db --out-dir infra/docker/agent/wheels
+          uv build --wheel --package rb2-annotations --out-dir infra/docker/agent/wheels
 
       # The image installs wheels, so only wheels ride the build context above — but these three are
       # published distributions and an unbuildable sdist would be found by whoever consumed one,

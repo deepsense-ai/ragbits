@@ -165,6 +165,8 @@ rm -rf "$wheels"
 uv build --wheel --package rb2 --out-dir "$wheels"
 uv build --wheel --package rb2-auth --out-dir "$wheels"
 uv build --wheel --package rb2-db --out-dir "$wheels"
+# requirements.txt asks for rb2-annotations[llm]; the image installs from this wheelhouse alone.
+uv build --wheel --package rb2-annotations --out-dir "$wheels"
 docker buildx build infra/docker/agent -f launcher/ragbits/assets/agent-image/Dockerfile \
   --build-context wheelhouse="$wheels" \
   --build-arg GIT_REVISION="$(git rev-parse HEAD)" \
@@ -183,6 +185,8 @@ rm -rf "$wheels"
 uv build --wheel --package rb2 --out-dir "$wheels"
 uv build --wheel --package rb2-auth --out-dir "$wheels"
 uv build --wheel --package rb2-db --out-dir "$wheels"
+# requirements.txt asks for rb2-annotations[llm]; the image installs from this wheelhouse alone.
+uv build --wheel --package rb2-annotations --out-dir "$wheels"
 docker buildx build infra/docker/agent -f launcher/ragbits/assets/agent-image/Dockerfile \
   --build-context wheelhouse="$wheels" \
   --build-arg GIT_REVISION="$(git rev-parse HEAD)" \
