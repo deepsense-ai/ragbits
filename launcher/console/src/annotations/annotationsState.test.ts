@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+    type AnnotationFact,
     type Dimension,
     type DimensionDraft,
+    asFacts,
     bumpsVersion,
     dimensionFromDraft,
     documentBody,
@@ -10,6 +12,7 @@ import {
     emptyDimensionDraft,
     labelsFromText,
     nextVersion,
+    tally,
     toggled,
     validateDimensionDraft,
     withDimension,
@@ -180,5 +183,133 @@ describe('the document', () => {
         const [mood, topic] = toggled([dimension(), dimension({ name: 'topic' })], 'mood')
         expect(mood.enabled).toBe(false)
         expect(topic.enabled).toBe(true)
+    })
+})
+
+describe('tallying what a dimension has labelled', () => {
+    const fact = (over: Partial<AnnotationFact> = {}): AnnotationFact => ({
+        conversation_id: 'c1',
+        dimension: 'intent',
+        label: 'search',
+        role: 'main',
+        version: '1',
+        at: '2026-09-08T10:00:00Z',
+        ...over,
+    })
+
+    it('counts conversations, not rows', () => {
+        // One conversation classified over twenty turns is one conversation about that label.
+        const facts = [
+            fact({ conversation_id: 'c1' }),
+            fact({ conversation_id: 'c1' }),
+            fact({ conversation_id: 'c2' }),
+        ]
+        const counts = tally(facts, 'intent', ['search', 'book'])
+
+        expect(counts.conversations).toBe(2)
+        expect(counts.labels.find((l) => l.label === 'search')?.main).toBe(2)
+    })
+
+    /// The reason to show numbers at all: a label the model never picks is dead weight, and it is
+    /// invisible in anything that only plots what occurred.
+    it('keeps a declared label nothing has ever landed on', () => {
+        const counts = tally([fact()], 'intent', ['search', 'book', 'cancel'])
+
+        expect(counts.labels.map((l) => l.label)).toEqual(['search', 'book', 'cancel'])
+        expect(counts.labels.filter((l) => l.main === 0)).toHaveLength(2)
+    })
+
+    it('orders declared labels by how much they catch', () => {
+        const facts = [
+            fact({ conversation_id: 'c1', label: 'book' }),
+            fact({ conversation_id: 'c2', label: 'book' }),
+            fact({ conversation_id: 'c3', label: 'search' }),
+        ]
+        const counts = tally(facts, 'intent', ['search', 'book', 'cancel'])
+
+        expect(counts.labels.map((l) => l.label)).toEqual(['book', 'search', 'cancel'])
+        expect(counts.labels[0].share).toBeCloseTo(2 / 3)
+    })
+
+    it('separates the label a conversation leads with from one it merely touched', () => {
+        const facts = [
+            fact({ conversation_id: 'c1', label: 'book' }),
+            fact({ conversation_id: 'c1', label: 'search', role: 'seen_only' }),
+        ]
+        const counts = tally(facts, 'intent', ['search', 'book'])
+
+        // The sticky `seen` set is a different question from "what is this conversation about", and
+        // collapsing them would make every conversation look like it was about everything.
+        expect(counts.conversations).toBe(1)
+        expect(counts.labels.find((l) => l.label === 'search')).toMatchObject({ main: 0, seenOnly: 1 })
+        expect(counts.labels.find((l) => l.label === 'book')).toMatchObject({ main: 1, seenOnly: 0 })
+    })
+
+    /// Rows written before the label set changed still mean what they meant; dropping them would
+    /// quietly under-count the past.
+    it('keeps a label the dimension no longer declares, marked retired', () => {
+        const counts = tally([fact({ label: 'refund' })], 'intent', ['search', 'book'])
+
+        const retired = counts.labels.find((l) => l.label === 'refund')
+        expect(retired).toMatchObject({ retired: true, main: 1 })
+        // Retired labels sort after the declared ones, however busy they were.
+        expect(counts.labels.at(-1)?.label).toBe('refund')
+    })
+
+    it('splits the conversations by the taxonomy version that judged them', () => {
+        const facts = [
+            fact({ conversation_id: 'c1', version: '1' }),
+            fact({ conversation_id: 'c2', version: '2' }),
+            fact({ conversation_id: 'c3', version: '2' }),
+        ]
+        const counts = tally(facts, 'intent', ['search'])
+
+        expect(counts.versions).toEqual([
+            { version: '2', conversations: 2 },
+            { version: '1', conversations: 1 },
+        ])
+    })
+
+    it('ignores facts belonging to another dimension', () => {
+        const facts = [fact(), fact({ dimension: 'trip_purpose', label: 'leisure' })]
+        const counts = tally(facts, 'intent', ['search'])
+
+        expect(counts.conversations).toBe(1)
+        expect(counts.labels).toHaveLength(1)
+    })
+
+    it('is empty rather than broken for a dimension nothing has classified', () => {
+        const counts = tally([], 'intent', ['search', 'book'])
+
+        expect(counts.conversations).toBe(0)
+        expect(counts.labels.every((l) => l.main === 0 && l.share === 0)).toBe(true)
+        expect(counts.lastAt).toBe('')
+    })
+
+    it('reports the most recent classification', () => {
+        const facts = [
+            fact({ at: '2026-09-08T10:00:00Z' }),
+            fact({ conversation_id: 'c2', at: '2026-09-08T12:00:00Z' }),
+        ]
+        expect(tally(facts, 'intent', ['search']).lastAt).toBe('2026-09-08T12:00:00Z')
+    })
+})
+
+describe('reading the analytics payload', () => {
+    it('refuses a body that is not one, so a stale endpoint costs the numbers and not the page', () => {
+        expect(asFacts(null)).toBeNull()
+        expect(asFacts({ detail: 'no such route' })).toBeNull()
+        expect(asFacts('nope')).toBeNull()
+    })
+
+    it('drops fact rows missing what a tally needs', () => {
+        const payload = asFacts({
+            annotations: [
+                { conversation_id: 'c1', dimension: 'intent', label: 'search', role: 'main', version: '1', at: 'now' },
+                { dimension: 'intent' },
+            ],
+        })
+
+        expect(payload?.annotations).toHaveLength(1)
     })
 })

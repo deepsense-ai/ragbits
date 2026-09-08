@@ -24,7 +24,9 @@
 //! The table is additive, so `SCHEMA_VERSION` stays `"1"` for the reason `crate::admin_accounts`
 //! records: `check_schema` refuses *any* mismatch, and a bump would strand every existing registry.
 
-use anyhow::{bail, Result};
+use std::path::Path;
+
+use anyhow::{bail, Context, Result};
 use redb::{ReadableTable, TableDefinition};
 
 use crate::registry::Registry;
@@ -350,6 +352,78 @@ pub fn put(
         _ => drop(txn),
     }
     Ok(outcome)
+}
+
+/// The file a project may ship to propose its own starting taxonomy.
+pub const SEED_FILE: &str = "annotations.json";
+
+/// Adopt `<path>/annotations.json` into an agent's document, **once**, if the document is still
+/// empty. `Ok(true)` when something was adopted.
+///
+/// Seeding rather than syncing, which is what keeps the record the operator's. A project ships a
+/// taxonomy worth starting from — the alternative is an empty page and a blank form on every fresh
+/// install — but the moment anyone saves in the console the file stops being read, so an operator's
+/// edit is never reverted by a redeploy and a deleted dimension never comes back. Exactly
+/// `admin_roles::seed_roles_if_empty`'s bargain, and the emptiness test is the same one: the write
+/// goes in against expected revision 0, so a document that has been written answers `Conflict` and
+/// is left alone. The check therefore happens inside `put`'s write transaction rather than in a
+/// read before it, which is what makes it correct against a concurrent writer.
+///
+/// Every bound applies: this file is a client like any other, and one that is malformed, oversized
+/// or names a bad label is refused with the same message the console would show. The caller logs
+/// that and carries on — a project must still register and still boot when its suggestion is bad.
+pub fn seed_from_file_if_empty(
+    registry: &Registry,
+    agent: &str,
+    project_dir: &Path,
+) -> Result<bool> {
+    let file = project_dir.join(SEED_FILE);
+    let text = match std::fs::read_to_string(&file) {
+        Ok(text) => text,
+        // Not shipping one is the common case, not a problem worth a word in the log.
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(err) => bail!("reading {}: {err}", file.display()),
+    };
+    let seed: Seed = serde_json::from_str(&text)
+        .with_context(|| format!("{} is not a valid annotations document", file.display()))?;
+    let now = crate::admin_accounts::now_rfc3339();
+    match put(registry, agent, 0, &seed.dimensions, SEED_SUBJECT, &now)? {
+        PutOutcome::Saved(document) => Ok(!document.dimensions.is_empty()),
+        // Already configured — the operator owns it now, and this is the whole point of seeding.
+        PutOutcome::Conflict(_) => Ok(false),
+        PutOutcome::Invalid(detail) => bail!("{}: {detail}", file.display()),
+    }
+}
+
+/// What `updated_by` says for a document nobody typed. Not an address, and deliberately not empty:
+/// the console shows this field, and "who last wrote this" has an answer here.
+const SEED_SUBJECT: &str = "the project's annotations.json";
+
+/// The seed file's shape. The dimension list may be the whole body or sit under `dimensions`, since
+/// the document the console reads back has the second shape and copying one is the obvious way to
+/// write one.
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum SeedBody {
+    Wrapped { dimensions: Vec<DimensionInput> },
+    Bare(Vec<DimensionInput>),
+}
+
+struct Seed {
+    dimensions: Vec<DimensionInput>,
+}
+
+impl<'de> serde::Deserialize<'de> for Seed {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        Ok(Seed {
+            dimensions: match SeedBody::deserialize(deserializer)? {
+                SeedBody::Wrapped { dimensions } => dimensions,
+                SeedBody::Bare(dimensions) => dimensions,
+            },
+        })
+    }
 }
 
 /// Validate every incoming dimension and stamp each with the version it keeps or moves to.
@@ -753,6 +827,29 @@ mod tests {
         assert_eq!(parsed.dimensions[1].model.as_deref(), Some("anthropic:claude-haiku-4-5"));
     }
 
+    /// The preview body the console builds and this launcher relays, pinned from this side too.
+    ///
+    /// The launcher never parses it — `preview_agent_annotation` forwards the JSON object as it
+    /// arrives, which is right (a spec's fields are the instance's business, and re-validating them
+    /// here would be a fourth copy of one specification). But "never parses it" is exactly what
+    /// makes a shared example the only thing standing between the console and the instance: assert
+    /// the published request is one a *stored* dimension could have been, so a field the console
+    /// learns to send is a field this launcher has a place for.
+    #[test]
+    fn the_published_preview_request_carries_a_dimension_this_launcher_would_store() {
+        let raw = include_str!("../../../contract/agent-image/v1/annotation-preview.example.json");
+        let example: serde_json::Value = serde_json::from_str(raw).unwrap();
+
+        let input: DimensionInput =
+            serde_json::from_value(example["request"]["dimension"].clone()).unwrap();
+        let dimension = valid_dimension(&input).expect("the published draft is a storable one");
+
+        assert_eq!(dimension.name, "mood");
+        assert!(example["request"]["text"].is_string(), "a preview classifies a sample");
+        // No version: it is the launcher's to compute on a save, and a preview is not a save.
+        assert!(example["request"]["dimension"].get("version").is_none());
+    }
+
     /// A GET's body must be a valid PUT body: the console round-trips the document it read, and
     /// making it strip a field the launcher itself wrote would be a trap.
     #[test]
@@ -765,5 +862,104 @@ mod tests {
 
         assert_eq!(round_tripped.len(), 1);
         assert_eq!(round_tripped[0].name, "mood");
+    }
+    // --- seeding from a project's own file ------------------------------------------------------
+
+    /// A project directory holding `file` (or nothing, for `None`).
+    fn project_dir(file: Option<&str>) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        if let Some(body) = file {
+            std::fs::write(dir.path().join(SEED_FILE), body).unwrap();
+        }
+        dir
+    }
+
+    const SEED: &str = r#"{"dimensions":[{"name":"intent","labels":["book","other"],
+        "prompt":"what is asked for","multi_label":true}]}"#;
+
+    #[test]
+    fn a_project_file_seeds_an_empty_document_and_the_launcher_still_stamps_the_version() {
+        let (_tmp, registry) = store();
+        let dir = project_dir(Some(SEED));
+        assert!(seed_from_file_if_empty(&registry, "travel", dir.path()).unwrap());
+        let document = get(&registry, "travel").unwrap();
+        assert_eq!(document.revision, 1);
+        assert_eq!(document.dimensions.len(), 1);
+        assert_eq!(document.dimensions[0].name, "intent");
+        // Version is computed here like any other write — a seed file cannot assert its own.
+        assert_eq!(document.dimensions[0].version, "1");
+        assert_eq!(document.updated_by, SEED_SUBJECT);
+    }
+
+    /// The property that makes this a seed rather than a sync: once an operator has saved, the file
+    /// is inert. Otherwise every restart would revert their edit and resurrect what they deleted.
+    #[test]
+    fn a_configured_document_is_never_reseeded() {
+        let (_tmp, registry) = store();
+        let dir = project_dir(Some(SEED));
+        assert!(seed_from_file_if_empty(&registry, "travel", dir.path()).unwrap());
+        // The operator deletes everything the file proposed.
+        let saved = match put(&registry, "travel", 1, &[], "ada@corp", "now").unwrap() {
+            PutOutcome::Saved(document) => document,
+            other => panic!("expected a save, got {other:?}"),
+        };
+        assert!(saved.dimensions.is_empty());
+        assert!(!seed_from_file_if_empty(&registry, "travel", dir.path()).unwrap());
+        assert!(get(&registry, "travel").unwrap().dimensions.is_empty());
+    }
+
+    #[test]
+    fn a_project_that_ships_no_file_is_not_an_error() {
+        let (_tmp, registry) = store();
+        let dir = project_dir(None);
+        assert!(!seed_from_file_if_empty(&registry, "travel", dir.path()).unwrap());
+        assert_eq!(get(&registry, "travel").unwrap().revision, 0);
+    }
+
+    /// The bare list is accepted beside the wrapped one: an operator writing a seed copies the
+    /// document the console shows, and that has the `dimensions` key.
+    #[test]
+    fn the_dimension_list_may_be_bare_or_wrapped() {
+        let (_tmp, registry) = store();
+        let dir = project_dir(Some(
+            r#"[{"name":"mood","labels":["happy","upset"],"prompt":"the mood"}]"#,
+        ));
+        assert!(seed_from_file_if_empty(&registry, "shop", dir.path()).unwrap());
+        assert_eq!(get(&registry, "shop").unwrap().dimensions[0].name, "mood");
+    }
+
+    /// A bad file is refused with the message the console would have shown, and leaves no document —
+    /// the caller logs it and registration carries on.
+    #[test]
+    fn a_refused_seed_names_the_field_and_writes_nothing() {
+        let (_tmp, registry) = store();
+        let dir = project_dir(Some(
+            r#"{"dimensions":[{"name":"intent","labels":["book"],"prompt":"x"}]}"#,
+        ));
+        let err = seed_from_file_if_empty(&registry, "travel", dir.path()).unwrap_err();
+        assert!(format!("{err:#}").contains("between 2 and 64 labels"), "{err:#}");
+        assert_eq!(get(&registry, "travel").unwrap().revision, 0);
+    }
+
+    /// The same canonicalisation every write gets: a seed file is a client like any other, so its
+    /// name is lower-cased rather than refused, and its labels are the stored ones.
+    #[test]
+    fn a_seed_is_canonicalised_the_way_a_console_write_is() {
+        let (_tmp, registry) = store();
+        let dir = project_dir(Some(
+            r#"{"dimensions":[{"name":" Intent ","labels":["Book","OTHER"],"prompt":" x "}]}"#,
+        ));
+        assert!(seed_from_file_if_empty(&registry, "travel", dir.path()).unwrap());
+        let stored = &get(&registry, "travel").unwrap().dimensions[0];
+        assert_eq!(stored.name, "intent");
+        assert_eq!(stored.labels, ["book", "other"]);
+        assert_eq!(stored.prompt, "x");
+    }
+
+    #[test]
+    fn a_file_that_is_not_json_is_refused_rather_than_panicking() {
+        let (_tmp, registry) = store();
+        let dir = project_dir(Some("not json at all"));
+        assert!(seed_from_file_if_empty(&registry, "travel", dir.path()).is_err());
     }
 }

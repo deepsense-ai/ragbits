@@ -58,6 +58,11 @@ pub enum Scope {
     /// dimensions an operator configured. Audience the launcher, like `Aggregate`, and read-only:
     /// an instance asks what it was told to run, it never writes what it was told.
     Project,
+    /// An instance's annotation surface: classify one sample under a draft dimension, and report
+    /// what the loaded dimensions are actually doing. The opposite direction from `Project` — the
+    /// launcher calls the instance — and its own scope rather than a widening of `Analytics`,
+    /// because it spends the project's model budget and `Analytics` reads a database.
+    Annotations,
 }
 
 impl Scope {
@@ -67,6 +72,7 @@ impl Scope {
             Self::Analytics => "analytics",
             Self::Aggregate => "aggregate",
             Self::Project => "project",
+            Self::Annotations => "annotations",
         }
     }
 }

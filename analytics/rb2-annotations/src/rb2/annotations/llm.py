@@ -40,6 +40,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, create_model, field_validator, model_validator
@@ -197,6 +198,50 @@ class AnnotationsDocument(BaseModel):
 EMPTY = AnnotationsDocument()
 
 
+class ClassifierProbe:
+    """What one dimension's classifier has been *observed* to do, for an operator to read.
+
+    Health here is observation, never prediction, and the difference is forced by the design: the
+    model client is created on the first classification (see the module docstring), so a dimension
+    whose API key is missing builds perfectly and fails only when a turn arrives. Reporting "healthy"
+    at build time would be a guarantee this module cannot make. So a probe starts at ``idle`` — built
+    and loaded, nothing has asked it yet — and only a real call moves it.
+
+    Mutated from inside :func:`build_annotator`'s closure, which is the only place that knows; read
+    by the extension's status route. Deliberately not a dataclass of the spec: a probe outlives no
+    document, and holding the spec would keep a prompt alive in a structure meant to be reported.
+    """
+
+    __slots__ = ("state", "detail", "last_ok")
+
+    def __init__(self) -> None:
+        self.state: str = "idle"
+        self.detail: str = ""
+        #: ISO-8601 UTC of the last classification the model actually answered, or ``None``.
+        self.last_ok: str | None = None
+
+    def unbuildable(self, reason: str) -> None:
+        """Its model client could not be created — permanent until the document is re-read."""
+        self.state, self.detail = "failing", reason
+
+    def skipped(self, reason: str) -> None:
+        """The spec could not be turned into an annotator at all, so no turn will use it."""
+        self.state, self.detail = "skipped", reason
+
+    def unavailable(self, reason: str) -> None:
+        """This instance has no LLM client, so the whole document is inert."""
+        self.state, self.detail = "unavailable", reason
+
+    def answered(self) -> None:
+        """The model answered. Clears a stale failure: a transient one must not read as permanent."""
+        self.state, self.detail = "running", ""
+        self.last_ok = _now_iso()
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def _output_type(spec: DimensionSpec) -> Any:
     """The type the model must produce: the closed label set, expressed so the client enforces it.
 
@@ -217,7 +262,11 @@ def _output_type(spec: DimensionSpec) -> Any:
 
 
 def build_annotator(
-    spec: DimensionSpec, *, default_model: str, timeout_s: float = DEFAULT_CLASSIFY_TIMEOUT_S
+    spec: DimensionSpec,
+    *,
+    default_model: str,
+    timeout_s: float = DEFAULT_CLASSIFY_TIMEOUT_S,
+    probe: ClassifierProbe | None = None,
 ) -> Annotator:
     """The :class:`Annotator` a spec describes, classified by an LLM over the closed label set.
 
@@ -235,6 +284,10 @@ def build_annotator(
 
     Either way the turn is unaffected: annotation is best-effort by contract, and a configured
     dimension must not be able to break a turn the operator never sees.
+
+    ``probe`` is how either of those becomes visible to anyone who is not reading the log. Optional
+    because the contract does not need it — an app declaring its dimensions in code has the code —
+    and because a caller that does not pass one gets exactly the previous behaviour.
     """
     from pydantic_ai import Agent  # noqa: PLC0415 — lazy: the `llm` extra, not the contract
 
@@ -251,6 +304,8 @@ def build_annotator(
                 agent = Agent(spec.model or default_model, output_type=output_type, instructions=spec.prompt)
             except Exception as exc:
                 unbuildable = True
+                if probe is not None:
+                    probe.unbuildable(f"{type(exc).__name__}: {exc}")
                 logger.error(
                     "dimension %r (version %s) cannot classify — its model client could not be created: %s. "
                     "It stays configured and answers nothing until this is fixed and the document is re-read",
@@ -270,6 +325,10 @@ def build_annotator(
         if model is None:
             return None  # already reported once; a per-turn repeat would tell nobody anything new
         result = await asyncio.wait_for(model.run(text), timeout_s)
+        # Answered, so the client works — recorded before the output is shaped, since a render
+        # problem below is this module's bug and not a fact about the deployment.
+        if probe is not None:
+            probe.answered()
         if not spec.multi_label:
             return cast(str, result.output)
         output = result.output
@@ -285,11 +344,25 @@ def build_annotator(
 
 
 def build_all(
-    document: AnnotationsDocument, *, default_model: str, timeout_s: float = DEFAULT_CLASSIFY_TIMEOUT_S
+    document: AnnotationsDocument,
+    *,
+    default_model: str,
+    timeout_s: float = DEFAULT_CLASSIFY_TIMEOUT_S,
+    probes: dict[str, ClassifierProbe] | None = None,
 ) -> dict[str, Annotator]:
     """Every enabled dimension of ``document``, built. One that cannot be built is logged and left
-    out — a single broken spec must not cost an agent the rest of its taxonomy."""
+    out — a single broken spec must not cost an agent the rest of its taxonomy.
+
+    ``probes``, when given, is filled with one :class:`ClassifierProbe` per **enabled** dimension,
+    including the ones that do not make it into the returned mapping. That asymmetry is the point:
+    a spec that could not be built vanishes from the result entirely, and a caller comparing the
+    document against the result can see *that* a dimension is missing but never *why*. A disabled
+    dimension gets no probe — it was not asked to run, so it has no health to report.
+    """
     enabled = [spec for spec in document.dimensions if spec.enabled]
+    if probes is not None:
+        for spec in enabled:
+            probes.setdefault(spec.name, ClassifierProbe())
     if not enabled:
         return {}
     try:
@@ -301,11 +374,21 @@ def build_all(
             len(enabled),
             _LLM_EXTRA,
         )
+        if probes is not None:
+            for spec in enabled:
+                probes[spec.name].unavailable(f"this instance has no LLM client ({_LLM_EXTRA})")
         return {}
     built: dict[str, Annotator] = {}
     for spec in enabled:
         try:
-            built[spec.name] = build_annotator(spec, default_model=default_model, timeout_s=timeout_s)
-        except Exception:
+            built[spec.name] = build_annotator(
+                spec,
+                default_model=default_model,
+                timeout_s=timeout_s,
+                probe=probes[spec.name] if probes is not None else None,
+            )
+        except Exception as exc:
             logger.exception("dimension %r (version %s) could not be built and is skipped", spec.name, spec.version)
+            if probes is not None:
+                probes[spec.name].skipped(f"{type(exc).__name__}: {exc}")
     return built

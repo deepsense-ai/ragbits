@@ -289,6 +289,17 @@ pub async fn up(mut config: Config) -> Result<()> {
         console_providers,
     };
 
+    // Before anything starts: a project registered before this launcher could seed has never been
+    // offered its own `annotations.json`, and an instance reads the document at boot. Every
+    // project, not just the autostart ones — a stopped project is configurable too, which is half
+    // the point of the launcher owning the record (ADR 0075).
+    {
+        let projects = state.config.read().await.projects.clone();
+        for (name, record) in &projects {
+            crate::admin::seed_annotations(&state, name, record).await;
+        }
+    }
+
     for (name, record) in &autostart {
         match provider.start(name, record).await {
             Ok(()) => {
@@ -497,6 +508,16 @@ pub(crate) fn admin_routes(state: &AppState) -> Router<AppState> {
             "/ragbits/api/agents/{name}/annotations",
             get(admin::agent_annotations.layer(need(perm::ANNOTATIONS_READ)))
                 .put(admin::save_agent_annotations.layer(need(perm::ANNOTATIONS_MANAGE))),
+        )
+        // Both relay into the project. `preview` is `manage` rather than `read` because it spends
+        // the project's model budget; `status` only reports what is already running.
+        .route(
+            "/ragbits/api/agents/{name}/annotations/preview",
+            post(admin::preview_agent_annotation).layer(need(perm::ANNOTATIONS_MANAGE)),
+        )
+        .route(
+            "/ragbits/api/agents/{name}/annotations/status",
+            get(admin::agent_annotations_status).layer(need(perm::ANNOTATIONS_READ)),
         )
         .route(
             "/ragbits/api/agents/{name}/users/{user_id}",

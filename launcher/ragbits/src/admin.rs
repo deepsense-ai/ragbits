@@ -1467,6 +1467,12 @@ pub async fn submit_agent(
         (name, record)
     };
 
+    // A project may propose its own starting taxonomy; the launcher adopts it once, here, and the
+    // operator owns it from then on (`admin_annotations::seed_from_file_if_empty`). A bad file is a
+    // log line, never a failed registration: the project is registered either way, and an operator
+    // who wanted dimensions can still type them.
+    seed_annotations(&state, &name, &record).await;
+
     state.instances.refresh(&state.provider, &name, &record).await;
 
     let mut agent_state = crate::provider::ProjectState::Stopped;
@@ -1739,6 +1745,44 @@ async fn known_project(state: &AppState, name: &str) -> bool {
     state.config.read().await.projects.contains_key(name)
 }
 
+/// Adopt a project's `annotations.json`, if it ships one and its document is still empty. Shared by
+/// registration and boot, because a project registered before this existed has never been offered
+/// its own seed and would otherwise need re-registering to get one.
+///
+/// Local paths only: `record.path` is empty for a project the remote provider runs, which has no
+/// directory on this machine to read.
+pub(crate) async fn seed_annotations(
+    state: &AppState,
+    name: &str,
+    record: &crate::config::ProjectRecord,
+) {
+    if record.path.as_os_str().is_empty() {
+        return;
+    }
+    let registry = state.registry.clone();
+    let (agent, dir) = (name.to_string(), record.path.clone());
+    // redb parks its thread on a write; the same `spawn_blocking` every other registry write here
+    // goes through.
+    let seeded = tokio::task::spawn_blocking(move || {
+        crate::admin_annotations::seed_from_file_if_empty(&registry, &agent, &dir)
+    })
+    .await;
+    match seeded {
+        Ok(Ok(true)) => tracing::info!(
+            agent = %name,
+            "adopted the annotation dimensions from {}",
+            crate::admin_annotations::SEED_FILE
+        ),
+        Ok(Ok(false)) => {}
+        Ok(Err(err)) => tracing::warn!(
+            agent = %name,
+            "ignoring {}: {err:#}",
+            crate::admin_annotations::SEED_FILE
+        ),
+        Err(join) => tracing::warn!(agent = %name, "seeding annotations panicked: {join}"),
+    }
+}
+
 // --- annotation dimensions ------------------------------------------------------------------------
 
 /// One project's configured annotation dimensions (ADR 0010): the closed label sets an LLM picks
@@ -1746,6 +1790,63 @@ async fn known_project(state: &AppState, name: &str) -> bool {
 ///
 /// Registered projects only, the rule the layout routes keep — a document nobody can route to is a
 /// document nobody can see the effect of.
+/// A preview classifies one sample with a model, so the budget is a classification's, not a
+/// directory lookup's: `DIRECTORY_TIMEOUT` (5 s) is shorter than the instance's own 20 s ceiling on
+/// one call, and relaying with it would report a timeout the instance had not reached.
+const PREVIEW_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// `POST /ragbits/api/agents/{name}/annotations/preview` — try a draft dimension on one sample.
+///
+/// Relayed rather than answered here, and that is the whole point: the model credentials, the model
+/// default and the classifier are the project's. A preview the launcher ran would prove nothing
+/// about the process that actually classifies — least of all the thing an operator most needs to
+/// learn, which is whether *that* process can reach a model at all.
+///
+/// `annotations.manage`, not `read`: this spends the project's model budget on demand.
+pub async fn preview_agent_annotation(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    Query(target): Query<InstanceQuery>,
+    Json(body): Json<serde_json::Value>,
+) -> Response {
+    if !body.is_object() {
+        return (StatusCode::UNPROCESSABLE_ENTITY, "expected a JSON object\n").into_response();
+    }
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: target.instance.as_deref() },
+        Method::POST,
+        "/api/annotations/preview",
+        Some(body),
+        Scope::Annotations,
+        PREVIEW_TIMEOUT,
+    )
+    .await
+}
+
+/// `GET /ragbits/api/agents/{name}/annotations/status` — what an instance is actually running.
+///
+/// One healthy instance answers, which is what `relay_to_project` reaches. That makes this a claim
+/// about "the configuration loads and this instance can classify", not about every replica being
+/// converged; the response carries the instance id in `INSTANCE_HEADER` so the console can say
+/// which one spoke. Per-replica rollout is a fan-out over `list_instances` and is not this route.
+pub async fn agent_annotations_status(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    Query(target): Query<InstanceQuery>,
+) -> Response {
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: target.instance.as_deref() },
+        Method::GET,
+        "/api/annotations/status",
+        None,
+        Scope::Annotations,
+        DIRECTORY_TIMEOUT,
+    )
+    .await
+}
+
 pub async fn agent_annotations(
     State(state): State<AppState>,
     Path(name): Path<String>,

@@ -28,6 +28,17 @@ let sent: { url: string; method: string; body: unknown }[]
 let stored: AnnotationsDocument
 /** What the project's own `/api/config` reports, or null for a project that is not running. */
 let live: unknown
+/** What the running instance answers for `/annotations/status`, or a status code to fail with —
+ *  a stopped project, or an image whose annotations extension has no such route. */
+let running: unknown
+let statusStatus = 200
+/** What a preview answers, or a status code to refuse with. */
+let preview: unknown
+let previewStatus = 200
+/** The launcher's annotation fact rows, or a status to fail with — reading them needs
+ *  `conversations.read`, which a role holding only annotation permissions need not have. */
+let annotationFacts: unknown
+let factsStatus = 200
 
 /** A fake launcher holding a mutable document, so a write is observable in the next read. */
 function serve(options: { conflictOnce?: AnnotationsDocument; detailStatus?: number } = {}) {
@@ -53,6 +64,18 @@ function serve(options: { conflictOnce?: AnnotationsDocument; detailStatus?: num
             }
             return new Response(JSON.stringify(stored), { status: 200 })
         }
+        if (url.includes('/analytics/facts')) {
+            return new Response(JSON.stringify(annotationFacts), { status: factsStatus })
+        }
+        if (url.endsWith('/annotations/status')) {
+            return new Response(JSON.stringify(running), { status: statusStatus })
+        }
+        if (url.endsWith('/annotations/preview')) {
+            return new Response(
+                previewStatus === 200 ? JSON.stringify(preview) : JSON.stringify({ detail: preview }),
+                { status: previewStatus },
+            )
+        }
         if (options.detailStatus) return new Response('forbidden\n', { status: options.detailStatus })
         return new Response(JSON.stringify({ live }), { status: 200 })
     }))
@@ -67,6 +90,21 @@ beforeEach(() => {
     sent = []
     stored = { revision: 1, updated_at: 'then', updated_by: 'ada', dimensions: [dimension()] }
     live = { features: { annotations: { declared: [{ name: 'topic', phase: 'before', labels: ['a', 'b'] }] } } }
+    running = { revision: 1, updated_at: 'then', applied_at: 'now', dimensions: [
+        { name: 'mood', state: 'running', detail: '', last_ok: 'now' },
+    ] }
+    statusStatus = 200
+    preview = { labels: ['happy'], duration_ms: 42, detail: '' }
+    previewStatus = 200
+    annotationFacts = {
+        stats: { returned_conversations: 3, truncated: false },
+        annotations: [
+            { conversation_id: 'c1', dimension: 'mood', label: 'happy', role: 'main', version: '1', at: '2026-09-08T10:00:00Z' },
+            { conversation_id: 'c2', dimension: 'mood', label: 'happy', role: 'main', version: '1', at: '2026-09-08T11:00:00Z' },
+            { conversation_id: 'c3', dimension: 'mood', label: 'upset', role: 'main', version: '1', at: '2026-09-08T12:00:00Z' },
+        ],
+    }
+    factsStatus = 200
     serve()
 })
 
@@ -193,5 +231,199 @@ describe('without permission to manage', () => {
         expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull()
         expect(screen.queryByRole('button', { name: 'Add a dimension' })).toBeNull()
         expect(screen.queryByRole('switch')).toBeNull()
+    })
+})
+
+describe('what the running instance is doing', () => {
+    it('reports a dimension that classifies nothing, with the reason', async () => {
+        // The case the whole status route exists for: saved, enabled, and silently inert because the
+        // project has no API key. Before this it read as "on" for as long as the key stayed missing.
+        running = { revision: 1, updated_at: 'then', applied_at: 'now', dimensions: [
+            { name: 'mood', state: 'failing', detail: 'UserError: Set the OPENAI_API_KEY environment variable', last_ok: null },
+        ] }
+        await open()
+
+        expect(screen.getByText('not classifying')).toBeInTheDocument()
+        expect(screen.getByText(/OPENAI_API_KEY/)).toBeInTheDocument()
+        expect(screen.queryByText('on')).toBeNull()
+    })
+
+    it('says a dimension has not been used yet rather than calling it healthy', async () => {
+        running = { revision: 1, updated_at: 'then', applied_at: 'now', dimensions: [
+            { name: 'mood', state: 'idle', detail: '', last_ok: null },
+        ] }
+        await open()
+
+        expect(screen.getByText('not used yet')).toBeInTheDocument()
+        expect(screen.getByText(/No turn has used this yet/)).toBeInTheDocument()
+    })
+
+    it('marks the pill unverified when no instance could be asked, and still shows the record', async () => {
+        statusStatus = 503
+        await open()
+
+        expect(screen.getByText('on · unverified')).toBeInTheDocument()
+        expect(screen.getByRole('heading', { name: 'mood' })).toBeInTheDocument()
+    })
+
+    /// The relayed body comes from another process — an older image, a route that never existed. It
+    /// must cost the reading, never the page, since the record itself is the launcher's and is fine.
+    it('survives a status body of the wrong shape', async () => {
+        running = { detail: 'no such route' }
+        await open()
+
+        expect(screen.getByRole('heading', { name: 'mood' })).toBeInTheDocument()
+        expect(screen.getByText('on · unverified')).toBeInTheDocument()
+    })
+
+    it('says so when the instance is behind the revision just saved', async () => {
+        running = { revision: 1, updated_at: 'then', applied_at: 'now', dimensions: [] }
+        stored = { revision: 4, updated_at: 'then', updated_by: 'ada', dimensions: [dimension()] }
+        await open()
+
+        expect(screen.getByText(/still running revision 1; you have saved 4/)).toBeInTheDocument()
+    })
+})
+
+describe('testing a draft before saving it', () => {
+    it('classifies the sample and shows the label, without saving anything', async () => {
+        await open()
+        fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+        fireEvent.change(screen.getByLabelText('Try it on a message'), {
+            target: { value: 'my flight was cancelled' },
+        })
+        fireEvent.click(screen.getByRole('button', { name: 'Test' }))
+
+        // Scoped to the result line: "happy" is also a label chip on the card above it.
+        const verdict = await screen.findByText(/Classified as/)
+        expect(verdict).toHaveTextContent('Classified as happy in 42 ms.')
+        const previewed = sent.filter((call) => call.url.endsWith('/annotations/preview'))
+        expect(previewed).toHaveLength(1)
+        expect((previewed[0].body as { dimension: { name: string } }).dimension.name).toBe('mood')
+        // The point of previewing a draft: it is not a write.
+        expect(sent.filter((call) => call.method === 'PUT')).toHaveLength(0)
+    })
+
+    it('tests what is typed, not what is stored', async () => {
+        await open()
+        fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+        fireEvent.change(screen.getByLabelText('Prompt'), { target: { value: 'a rewritten question' } })
+        fireEvent.change(screen.getByLabelText('Try it on a message'), { target: { value: 'hello' } })
+        fireEvent.click(screen.getByRole('button', { name: 'Test' }))
+
+        await screen.findByText(/Classified as/)
+        const [call] = sent.filter((c) => c.url.endsWith('/annotations/preview'))
+        expect((call.body as { dimension: { prompt: string } }).dimension.prompt).toBe('a rewritten question')
+    })
+
+    it('shows the instance’s own reason when the model cannot be reached', async () => {
+        previewStatus = 502
+        preview = 'UserError: Set the OPENAI_API_KEY environment variable'
+        await open()
+        fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+        fireEvent.change(screen.getByLabelText('Try it on a message'), { target: { value: 'hello' } })
+        fireEvent.click(screen.getByRole('button', { name: 'Test' }))
+
+        expect(await screen.findByText(/OPENAI_API_KEY/)).toBeInTheDocument()
+    })
+
+    it('will not test an empty sample', async () => {
+        await open()
+        fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+
+        expect(screen.getByRole('button', { name: 'Test' })).toBeDisabled()
+        expect(sent.filter((call) => call.url.endsWith('/annotations/preview'))).toHaveLength(0)
+    })
+})
+
+describe('what the dimension has been labelling', () => {
+    it('shows the counts on the card without opening anything', async () => {
+        await open()
+
+        expect(screen.getByText('3 conversations labelled')).toBeInTheDocument()
+        expect(screen.getByRole('button', { name: 'Statistics' })).toBeInTheDocument()
+    })
+
+    it('opens the full table, including labels nothing ever landed on', async () => {
+        // A label the model never picks is dead weight in the taxonomy, and it is exactly what a
+        // chart of what *did* happen cannot show.
+        stored = {
+            revision: 1,
+            updated_at: 'then',
+            updated_by: 'ada',
+            dimensions: [dimension({ labels: ['happy', 'upset', 'furious'] })],
+        }
+        await open()
+        fireEvent.click(screen.getByRole('button', { name: 'Statistics' }))
+
+        const table = screen.getByRole('table')
+        expect(table).toHaveTextContent('furious')
+        expect(screen.getByText(/Nothing has ever been labelled furious/)).toBeInTheDocument()
+        expect(screen.getByText(/Counted over 3 conversations/)).toBeInTheDocument()
+    })
+
+    it('closes again, and only one dimension is open at a time', async () => {
+        await open()
+        const toggle = screen.getByRole('button', { name: 'Statistics' })
+        fireEvent.click(toggle)
+        expect(screen.getByRole('table')).toBeInTheDocument()
+
+        fireEvent.click(screen.getByRole('button', { name: 'Hide statistics' }))
+        expect(screen.queryByRole('table')).toBeNull()
+    })
+
+    it('warns that labels from different taxonomy versions do not compare', async () => {
+        annotationFacts = {
+            stats: { returned_conversations: 2, truncated: false },
+            annotations: [
+                { conversation_id: 'c1', dimension: 'mood', label: 'happy', role: 'main', version: '1', at: 'a' },
+                { conversation_id: 'c2', dimension: 'mood', label: 'happy', role: 'main', version: '2', at: 'b' },
+            ],
+        }
+        await open()
+        fireEvent.click(screen.getByRole('button', { name: 'Statistics' }))
+
+        expect(screen.getByText(/v2 \(1\), v1 \(1\)/)).toBeInTheDocument()
+        expect(screen.getByText(/judged by different instructions/)).toBeInTheDocument()
+    })
+
+    it('says so when nothing has been classified yet', async () => {
+        annotationFacts = { stats: { returned_conversations: 0, truncated: false }, annotations: [] }
+        await open()
+
+        expect(screen.getByText('No conversation carries this label yet.')).toBeInTheDocument()
+        expect(screen.queryByRole('button', { name: 'Statistics' })).toBeNull()
+    })
+
+    /// The numbers come from the analytics endpoint, gated on `conversations.read`. A role without
+    /// it must still get the page — the record and its health are not analytics.
+    it('shows the card without numbers when the facts cannot be read', async () => {
+        factsStatus = 403
+        await open()
+
+        expect(screen.getByRole('heading', { name: 'mood' })).toBeInTheDocument()
+        expect(screen.queryByText(/conversations labelled/)).toBeNull()
+        expect(screen.queryByRole('button', { name: 'Statistics' })).toBeNull()
+    })
+
+    it('survives a facts body of the wrong shape', async () => {
+        annotationFacts = { detail: 'no such route' }
+        await open()
+
+        expect(screen.getByRole('heading', { name: 'mood' })).toBeInTheDocument()
+        expect(screen.queryByText(/conversations labelled/)).toBeNull()
+    })
+
+    it('says when the scan was capped, so a count is not mistaken for a total', async () => {
+        annotationFacts = {
+            stats: { returned_conversations: 500, truncated: true },
+            annotations: [
+                { conversation_id: 'c1', dimension: 'mood', label: 'happy', role: 'main', version: '1', at: 'a' },
+            ],
+        }
+        await open()
+        fireEvent.click(screen.getByRole('button', { name: 'Statistics' }))
+
+        expect(screen.getByText(/most recent 500 conversations/)).toBeInTheDocument()
     })
 })

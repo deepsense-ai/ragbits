@@ -1,0 +1,26 @@
+{
+  "dimensions": [
+    {
+      "name": "intent",
+      "display_name": "Traveller intent",
+      "labels": ["search", "compare", "book", "change", "cancel", "other"],
+      "prompt": "Classify what the traveller is asking for in this message. `search`: find flights or routes. `compare`: weigh options, prices or airlines already on the table. `book`: proceed with a booking, or ask how to. `change`: alter the dates, passengers or route of a trip under discussion. `cancel`: cancel or refund. `other`: anything else, small talk included. Put the dominant one first; add others only when the message clearly asks for them too.",
+      "model": null,
+      "phase": "after",
+      "multi_label": true,
+      "input": "message",
+      "enabled": true
+    },
+    {
+      "name": "trip_purpose",
+      "display_name": "Trip purpose",
+      "labels": ["leisure", "business", "family", "unclear"],
+      "prompt": "From everything the traveller has said so far, decide why they are travelling. `leisure`: a holiday, sightseeing, a weekend away. `business`: work, a conference, a client visit. `family`: visiting relatives, or travelling with children. `unclear`: nothing said yet points one way — prefer this over guessing.",
+      "model": null,
+      "phase": "after",
+      "multi_label": false,
+      "input": "conversation",
+      "enabled": true
+    }
+  ]
+}

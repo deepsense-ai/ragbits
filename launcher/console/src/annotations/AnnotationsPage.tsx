@@ -14,13 +14,22 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { analyticsPath } from '../launcherAnalytics'
 import { ANNOTATIONS_MANAGE, allows, type Permissions } from '../permissions'
 import {
     type AnnotationsDocument,
+    type AnnotationsStatus,
+    type DimensionTally,
+    type FactsPayload,
     type DeclaredDimension,
     type Dimension,
     type DimensionDraft,
+    type DimensionStatus,
+    type PreviewResult,
+    STATE_LABEL,
     annotationsUrl,
+    asFacts,
+    asStatus,
     bumpsVersion,
     describePhase,
     dimensionFromDraft,
@@ -29,6 +38,12 @@ import {
     emptyDimensionDraft,
     labelsFromText,
     nextVersion,
+    previewBody,
+    previewUrl,
+    stateTone,
+    statusOf,
+    statusUrl,
+    tally,
     toggled,
     validateDimensionDraft,
     withDimension,
@@ -95,6 +110,17 @@ export function AnnotationsPage({ project, held, onBack }: {
      *  cannot be asked. Absent is not empty: saying "none declared" for a stopped project would be
      *  a claim the console cannot make. */
     const [declared, setDeclared] = useState<DeclaredDimension[] | DeclaredUnavailable>('not-running')
+    /** What the running instance says it is doing, or null when it could not be asked — a stopped
+     *  project, or a launcher that could not reach one. Never merged into `doc`: the document is the
+     *  record and always readable, this is a live reading of one instance and often is not. */
+    const [status, setStatus] = useState<AnnotationsStatus | null>(null)
+    /** The launcher's annotation fact rows, or null when they could not be read — this endpoint is
+     *  gated on `conversations.read`, which a role holding only annotation permissions need not have.
+     *  Absent means "no numbers", never an error: the record and its health are unaffected. */
+    const [facts, setFacts] = useState<FactsPayload | null>(null)
+    /** Which dimension has its statistics open. One at a time: the panel is tall, and two open at
+     *  once turns a list of cards into a page nobody can scan. */
+    const [detailed, setDetailed] = useState('')
     const [error, setError] = useState('')
     const [notice, setNotice] = useState('')
     const [busy, setBusy] = useState(false)
@@ -122,6 +148,21 @@ export function AnnotationsPage({ project, held, onBack }: {
             )
             setDeclared(detail.live?.features?.annotations?.declared ?? 'not-running')
         } catch (e) { setDeclared(e instanceof HttpError && e.status === 403 ? 'forbidden' : 'not-running') }
+        try {
+            // The launcher's own analytics endpoint, through the one function that builds its URL —
+            // it already folds each conversation's labels into fact rows, so this page counts rather
+            // than computing anything the read model does not already know.
+            setFacts(asFacts(await send<unknown>(analyticsPath(project, 'facts'))))
+        } catch {
+            setFacts(null)
+        }
+        try {
+            setStatus(asStatus(await send<unknown>(statusUrl(project))))
+        } catch {
+            // A third separately-failing read, for the reason the second one is: the record stays
+            // editable whether or not an instance is up to answer for it.
+            setStatus(null)
+        }
     }, [project])
     useEffect(() => { void load() }, [load])
 
@@ -136,6 +177,11 @@ export function AnnotationsPage({ project, held, onBack }: {
                 body: JSON.stringify(documentBody(doc.revision, dimensions)),
             })
             setDoc(saved)
+            // The saved revision reaches an instance on its own schedule, so this reads what is
+            // running *now* — which is deliberately still the old revision for the next half minute.
+            void send<unknown>(statusUrl(project))
+                .then((body) => setStatus(asStatus(body)))
+                .catch(() => setStatus(null))
             // Any save closes an open form. A form seeds its draft once, from the dimension as it
             // was when Edit was clicked; a card-level save (the switch, a delete) can change that
             // dimension underneath it, and saving the stale draft afterwards would silently undo
@@ -154,95 +200,310 @@ export function AnnotationsPage({ project, held, onBack }: {
     const configured = doc?.dimensions ?? []
     const editingDimension = configured.find((dimension) => dimension.name === editing)
 
-    return <main className="accessScreen">
-        <header className="accessHeader">
-            <button onClick={onBack}>← Back</button>
-            <h2>Annotations · {project}</h2>
-            <p>
-                A dimension is a closed set of labels a small model picks from on every turn — labels,
-                never quotes, so they outlive the conversation they describe. Changes reach every
-                running instance within about half a minute.
-            </p>
+    /** The one "Add a dimension" button on the page: in the header once there is something to list,
+     *  in the empty state before then — never both, so the empty state's call to action is not a
+     *  duplicate of a button already in view. */
+    const canAdd = mayManage && doc !== null && !editing
+    const addButton = <button className="dimAdd" onClick={() => setEditing(NEW)}>Add a dimension</button>
+
+    return <main>
+        <button className="back" onClick={onBack}>← {project}</button>
+        <header>
+            <div>
+                <p className="eyebrow">PROJECT / {project.toUpperCase()}</p>
+                <h1>Annotation dimensions</h1>
+                <p>
+                    A dimension is a closed set of labels a small model picks from on every turn — labels,
+                    never quotes, so they outlive the conversation they describe. Changes reach every
+                    running instance within about half a minute.
+                </p>
+            </div>
+            {canAdd && configured.length > 0 ? addButton : null}
         </header>
-        {error ? <div className="error accessNotice" role="alert">{error}</div> : null}
-        {notice ? <div className="panel accessNotice" role="status">{notice}</div> : null}
+        <div className="accessScreen dimScreen">
+            {error ? <div className="error accessNotice" role="alert">{error}</div> : null}
+            {notice ? <div className="panel accessNotice" role="status">{notice}</div> : null}
 
-        {typeof declared === 'string'
-            ? <p className="accessFieldHint">{DECLARED_NOTE[declared]}</p>
-            : declared.map((dimension) => <section key={dimension.name} className="panel is-muted">
-                <h3>{dimension.name}</h3>
-                <div className="chips">
-                    {dimension.labels.map((label) => <span key={label} className="accessState">{label}</span>)}
+            <section className="panel">
+                <div className="panelHead">
+                    <div>
+                        <h2>Declared in code</h2>
+                        <p>
+                            Registered by the agent’s own code with <code>app.use(annotations(…))</code>. Its
+                            code may read these labels while it answers, so they are edited there, not here.
+                        </p>
+                    </div>
+                    <span className="accessState">read-only</span>
                 </div>
-                <em className="accessFieldHint">
-                    Declared in this project’s code, {describePhase(dimension.phase)} — edit it there.
-                </em>
-            </section>)}
+                {typeof declared === 'string'
+                    ? <p className="dimNote">{DECLARED_NOTE[declared]}</p>
+                    : declared.length === 0
+                        ? <p className="dimNote">This project’s code declares no dimensions.</p>
+                        : <div className="dimGrid">
+                            {declared.map((dimension) => <article key={dimension.name} className="dimCard is-declared">
+                                <div className="dimCardTop">
+                                    <div>
+                                        <h3>{dimension.name}</h3>
+                                        <p>{dimension.labels.length} labels · {describePhase(dimension.phase)}</p>
+                                    </div>
+                                    <div className="dimCardTags"><span className="accessState">code</span></div>
+                                </div>
+                                <Labels labels={dimension.labels} />
+                                <em className="dimCardHint">
+                                    Declared in this project’s code, {describePhase(dimension.phase)} — edit it there.
+                                </em>
+                            </article>)}
+                        </div>}
+            </section>
 
-        {doc === null ? (error ? null : <p>Loading…</p>) : configured.length === 0
-            ? <p>No dimensions configured yet.</p>
-            : configured.map((dimension) => <section key={dimension.name} className="panel">
-                <h3>{dimension.display_name || dimension.name}</h3>
-                <span className="accessState">v{dimension.version}</span>
-                <span className="accessState">{describePhase(dimension.phase)}</span>
-                {dimension.enabled ? null : <span className="accessState disabled">off</span>}
-                <div className="chips">
-                    {dimension.labels.slice(0, LABELS_SHOWN).map((label) =>
-                        <span key={label} className="accessState">{label}</span>)}
-                    {dimension.labels.length > LABELS_SHOWN
-                        ? <span className="accessState">+{dimension.labels.length - LABELS_SHOWN} more</span>
-                        : null}
+            <section className="panel">
+                <div className="panelHead">
+                    <div>
+                        <h2>Configured here</h2>
+                        <p>
+                            Held by the launcher and read by every instance of this project — including one
+                            that starts later, and while the project is stopped. A code-declared name always
+                            wins a clash.
+                        </p>
+                    </div>
+                    {doc ? <span className="accessState">{configured.length} configured</span> : null}
                 </div>
-                {mayManage ? <div className="accessActions">
-                    <button
-                        className="accessSwitch"
-                        role="switch"
-                        aria-checked={dimension.enabled}
-                        aria-label={`Classify with ${dimension.name}`}
-                        disabled={busy}
-                        onClick={() => void save(toggled(configured, dimension.name))}
-                    ><i /></button>
-                    <button disabled={busy} onClick={() => setEditing(dimension.name)}>Edit</button>
-                    <button disabled={busy} onClick={() => setDeleting(dimension.name)}>Delete</button>
-                </div> : null}
-                {deleting === dimension.name ? <div className="confirmDelete">
-                    <b>Delete {dimension.name}?</b>
-                    <span>
-                        Labels it already wrote stay on their conversations; nothing new is classified.
-                    </span>
-                    <button
-                        className="is-danger"
-                        disabled={busy}
-                        onClick={() => void save(withoutDimension(configured, dimension.name), () => setDeleting(''))}
-                    >{busy ? 'Working…' : `Delete ${dimension.name}`}</button>
-                    <button disabled={busy} onClick={() => setDeleting('')}>Cancel</button>
-                </div> : null}
-            </section>)}
+                {doc && status && status.revision !== doc.revision ? <p className="dimNote">
+                    This project is still running revision {status.revision}; you have saved {doc.revision}.
+                    Instances pick a change up within about half a minute.
+                </p> : null}
+                {doc === null
+                    ? (error ? null : <p className="dimNote">Loading…</p>)
+                    : configured.length === 0
+                        ? <div className="dimEmpty">
+                            <b>No dimensions configured yet.</b>
+                            <p>
+                                Add one with a name, a closed label set and a prompt — say, an <code>intent</code>
+                                with <code>question</code>, <code>complaint</code>, <code>other</code>. Every running
+                                instance starts classifying with it within half a minute; nothing restarts.
+                            </p>
+                            {canAdd ? addButton : null}
+                        </div>
+                        : <div className="dimGrid">
+                            {configured.map((dimension) => <article
+                                key={dimension.name}
+                                className={dimension.enabled ? 'dimCard' : 'dimCard is-off'}
+                            >
+                                <div className="dimCardTop">
+                                    <div>
+                                        <h3>{dimension.display_name || dimension.name}</h3>
+                                        <p>{dimension.display_name ? `${dimension.name} · ` : ''}{describePhase(dimension.phase)}</p>
+                                    </div>
+                                    <div className="dimCardTags">
+                                        <span className="accessState">v{dimension.version}</span>
+                                        {dimension.enabled
+                                            ? <StateBadge status={statusOf(status, dimension.name)} known={status !== null} />
+                                            : <span className="accessState disabled">off</span>}
+                                    </div>
+                                </div>
+                                <Labels labels={dimension.labels} />
+                                <p className="dimCardPrompt" title={dimension.prompt}>{dimension.prompt}</p>
+                                <StateNote status={statusOf(status, dimension.name)} enabled={dimension.enabled} />
+                                <Distribution
+                                    tally={facts ? tally(facts.annotations, dimension.name, dimension.labels) : null}
+                                    open={detailed === dimension.name}
+                                    onToggle={() => setDetailed(detailed === dimension.name ? '' : dimension.name)}
+                                    scanned={facts?.stats?.returned_conversations}
+                                    truncated={facts?.stats?.truncated === true}
+                                />
+                                <div className="dimCardMeta">
+                                    <span>{dimension.input === 'conversation' ? 'whole conversation' : 'latest message'}</span>
+                                    <span>{dimension.multi_label ? 'several labels' : 'one label'}</span>
+                                    <span>{dimension.model ?? 'project’s default model'}</span>
+                                </div>
+                                {mayManage ? <div className="dimCardFoot">
+                                    <button
+                                        className="accessSwitch"
+                                        role="switch"
+                                        aria-checked={dimension.enabled}
+                                        aria-label={`Classify with ${dimension.name}`}
+                                        disabled={busy}
+                                        onClick={() => void save(toggled(configured, dimension.name))}
+                                    ><i /></button>
+                                    <button disabled={busy} onClick={() => setEditing(dimension.name)}>Edit</button>
+                                    <button disabled={busy} onClick={() => setDeleting(dimension.name)}>Delete</button>
+                                </div> : null}
+                                {deleting === dimension.name ? <div className="confirmDelete">
+                                    <b>Delete {dimension.name}?</b>
+                                    <span>
+                                        Labels it already wrote stay on their conversations; nothing new is classified.
+                                    </span>
+                                    <button
+                                        className="is-danger"
+                                        disabled={busy}
+                                        onClick={() => void save(withoutDimension(configured, dimension.name), () => setDeleting(''))}
+                                    >{busy ? 'Working…' : `Delete ${dimension.name}`}</button>
+                                    <button disabled={busy} onClick={() => setDeleting('')}>Cancel</button>
+                                </div> : null}
+                            </article>)}
+                        </div>}
+            </section>
 
-        {mayManage && doc !== null && !editing
-            ? <button onClick={() => setEditing(NEW)}>Add a dimension</button>
-            : null}
-
-        {mayManage && editing ? <DimensionForm
-            key={editing}
-            panel={form}
-            stored={editingDimension}
-            taken={configured.filter((d) => d.name !== editing).map((d) => d.name)}
-            declared={typeof declared === 'string' ? [] : declared.map((d) => d.name)}
-            busy={busy}
-            onCancel={() => setEditing('')}
-            onSave={(draft) => {
-                const next = dimensionFromDraft(draft)
-                const rest = editingDimension
-                    ? withoutDimension(configured, editingDimension.name)
-                    : configured
-                void save(withDimension<Omit<Dimension, 'version'>>(rest, next), () => setEditing(''))
-            }}
-        /> : null}
+            {mayManage && editing ? <DimensionForm
+                key={editing}
+                project={project}
+                panel={form}
+                stored={editingDimension}
+                taken={configured.filter((d) => d.name !== editing).map((d) => d.name)}
+                declared={typeof declared === 'string' ? [] : declared.map((d) => d.name)}
+                busy={busy}
+                onCancel={() => setEditing('')}
+                onSave={(draft) => {
+                    const next = dimensionFromDraft(draft)
+                    const rest = editingDimension
+                        ? withoutDimension(configured, editingDimension.name)
+                        : configured
+                    void save(withDimension<Omit<Dimension, 'version'>>(rest, next), () => setEditing(''))
+                }}
+            /> : null}
+        </div>
     </main>
 }
 
-function DimensionForm({ panel, stored, taken, declared, busy, onCancel, onSave }: {
+/** What a dimension is observed to be doing, as one pill.
+ *
+ * `known` distinguishes the two ways there can be no reading: an instance answered and said nothing
+ * about this dimension (it was never asked to run — disabled when the document was applied), and no
+ * instance could be reached at all. Only the second is worth a word on every card, and it is a
+ * property of the project rather than of the dimension, so it reads as "unknown" rather than as a
+ * complaint about this one.
+ */
+function StateBadge({ status, known }: { status: DimensionStatus | undefined; known: boolean }) {
+    if (!known) return <span className="accessState" title="No running instance answered.">on · unverified</span>
+    if (!status) return <span className="accessState active">on</span>
+    return <span className={`accessState ${stateTone(status.state)}`}>{STATE_LABEL[status.state]}</span>
+}
+
+/** The reason a dimension is not classifying, in the operator's own view rather than a server log.
+ *
+ * This is the whole point of reporting status at all: before it, a dimension whose model client
+ * could not be built looked saved, enabled and healthy while classifying nothing, for as long as the
+ * key stayed missing. `idle` gets a line too — it is not a fault, but "nothing has asked it yet" is
+ * what an operator needs to hear instead of assuming silence means working.
+ */
+function StateNote({ status, enabled }: { status: DimensionStatus | undefined; enabled: boolean }) {
+    if (!enabled || !status || status.state === 'running') return null
+    return <p className={status.state === 'idle' ? 'dimCardNote' : 'dimCardNote is-bad'}>
+        {status.state === 'idle'
+            ? 'No turn has used this yet — Test it from Edit to check the prompt now.'
+            : status.detail || STATE_LABEL[status.state]}
+    </p>
+}
+
+/** How many labels the compact bar shows before the rest need the panel. */
+const BARS_SHOWN = 4
+
+const percent = (share: number): string => `${Math.round(share * 100)}%`
+
+/**
+ * What this dimension has actually been labelling.
+ *
+ * Status answers "does the classifier work"; this answers "is the taxonomy any good", and they are
+ * different questions with different failure modes. A dimension can be perfectly `running` and still
+ * be useless — every conversation landing on one label means the prompt is not discriminating, and a
+ * label nothing ever lands on is dead weight. Neither is visible from a list of labels, and neither
+ * is visible from a chart that only plots what occurred, which is why the zero rows are kept.
+ *
+ * Compact by default because a card is a summary; the panel is for when a number looks wrong.
+ */
+function Distribution({ tally: counts, open, onToggle, scanned, truncated }: {
+    tally: DimensionTally | null
+    open: boolean
+    onToggle: () => void
+    scanned: number | undefined
+    truncated: boolean
+}) {
+    // No numbers at all: reading them needs `conversations.read`, which a role may hold none of. A
+    // card without bars is the right outcome, not an error — the record and its health still show.
+    if (!counts) return null
+    if (!counts.conversations) {
+        return <p className="dimCardNote">No conversation carries this label yet.</p>
+    }
+    const shown = counts.labels.filter((label) => label.main > 0).slice(0, BARS_SHOWN)
+    return <div className="dimStats">
+        <div className="dimStatsHead">
+            <small>{counts.conversations} conversation{counts.conversations === 1 ? '' : 's'} labelled</small>
+            <button className="dimStatsMore" onClick={onToggle} aria-expanded={open}>
+                {open ? 'Hide statistics' : 'Statistics'}
+            </button>
+        </div>
+        {shown.map((label) => <div key={label.label} className="dimBar">
+            <span className="dimBarLabel">{label.label}</span>
+            <span className="dimBarTrack"><i style={{ width: percent(label.share) }} /></span>
+            <span className="dimBarCount">{label.main}</span>
+        </div>)}
+        {open ? <DistributionDetail counts={counts} scanned={scanned} truncated={truncated} /> : null}
+    </div>
+}
+
+/**
+ * Every label, including the ones nothing landed on, plus the taxonomy versions in the data.
+ *
+ * The version split is here rather than on the card because it is the thing that makes a stored label
+ * readable a year later: rows under `v1` were judged by a different prompt than rows under `v2`, and
+ * comparing them as though they mean the same thing is the mistake the version exists to prevent.
+ */
+function DistributionDetail({ counts, scanned, truncated }: {
+    counts: DimensionTally
+    scanned: number | undefined
+    truncated: boolean
+}) {
+    const unused = counts.labels.filter((label) => !label.retired && label.main === 0 && label.seenOnly === 0)
+    return <div className="dimStatsPanel">
+        <table className="dimStatsTable">
+            <thead>
+                <tr><th>Label</th><th>Leading</th><th>Share</th><th>Also seen</th></tr>
+            </thead>
+            <tbody>
+                {counts.labels.map((label) => <tr
+                    key={label.label}
+                    className={label.main === 0 && label.seenOnly === 0 ? 'is-unused' : undefined}
+                >
+                    <td>
+                        {label.label}
+                        {label.retired ? <em title="Not in the current label set — written under an older version"> retired</em> : null}
+                    </td>
+                    <td>{label.main}</td>
+                    <td>{label.main ? percent(label.share) : '—'}</td>
+                    <td>{label.seenOnly || '—'}</td>
+                </tr>)}
+            </tbody>
+        </table>
+        {counts.versions.length > 1 ? <p className="dimStatsNote">
+            Written under {counts.versions.map((v) => `v${v.version} (${v.conversations})`).join(', ')} —
+            labels from different versions were judged by different instructions and do not compare
+            directly.
+        </p> : null}
+        {unused.length ? <p className="dimStatsNote">
+            Nothing has ever been labelled {unused.map((label) => label.label).join(', ')}. A label the
+            model never picks is either unnecessary or unexplained by the prompt.
+        </p> : null}
+        <p className="dimStatsNote">
+            {truncated
+                ? `Counted over the most recent ${scanned ?? 0} conversations — the scan was capped, so older ones are not included.`
+                : `Counted over ${scanned ?? counts.conversations} conversations.`}
+            {counts.lastAt ? ` Last classified ${counts.lastAt.replace('T', ' ').replace('Z', ' UTC')}.` : ''}
+        </p>
+    </div>
+}
+
+/** A label set as chips, the long tail folded into a count so a 40-label card stays a card. */
+function Labels({ labels }: { labels: string[] }) {
+    return <div className="chips">
+        {labels.slice(0, LABELS_SHOWN).map((label) => <span key={label} className="accessState">{label}</span>)}
+        {labels.length > LABELS_SHOWN
+            ? <span className="accessState" title={labels.slice(LABELS_SHOWN).join(', ')}>+{labels.length - LABELS_SHOWN} more</span>
+            : null}
+    </div>
+}
+
+function DimensionForm({ project, panel, stored, taken, declared, busy, onCancel, onSave }: {
+    project: string
     panel: React.RefObject<HTMLElement | null>
     stored: Dimension | undefined
     taken: string[]
@@ -258,36 +519,51 @@ function DimensionForm({ panel, stored, taken, declared, busy, onCancel, onSave 
     const change = (fields: Partial<DimensionDraft>) => setDraft({ ...draft, ...fields })
     const willBump = bumpsVersion(stored, draft)
 
-    return <section className="panel" ref={panel}>
-        <h3>{stored ? `Edit ${stored.name}` : 'New dimension'}</h3>
+    return <section className="panel dimForm" ref={panel}>
+        <div className="panelHead">
+            <div>
+                <h3>{stored ? `Edit ${stored.name}` : 'New dimension'}</h3>
+                <p>{stored
+                    ? 'Saved whole, with the revision you read — if someone else saved first, the page reloads theirs.'
+                    : 'Three steps: what the labels are, how the model chooses, and when it runs.'}</p>
+            </div>
+        </div>
 
         <div className="formStep">
             <span className="formStepNo">1</span>
+            <div className="formStepBody">
             <h4>Name and labels</h4>
             <p>The name becomes a column in Analytics. The labels are the only values that can ever
                 be stored — anything else the model says is dropped.</p>
-            <div className="accessField">
-                <label><span>Name</span>
-                    <input
-                        value={draft.name}
-                        disabled={Boolean(stored)}
-                        aria-invalid={Boolean(draft.name && errors.name)}
-                        onChange={(e) => change({ name: e.target.value })}
-                    />
-                </label>
-                {draft.name && errors.name
-                    ? <em className="accessFieldError">{errors.name}</em>
-                    : <em className="accessFieldHint">
-                        {stored ? 'A name is permanent — the rows already written use it.' : 'Lower-case letters, digits and underscores.'}
-                    </em>}
-            </div>
-            <div className="accessField">
-                <label><span>Display name</span>
-                    <input value={draft.displayName} onChange={(e) => change({ displayName: e.target.value })} />
-                </label>
-                {errors.displayName
-                    ? <em className="accessFieldError">{errors.displayName}</em>
-                    : <em className="accessFieldHint">Optional — how it reads on this page.</em>}
+            <div className="dimFields">
+                <div className="accessField">
+                    <label><span>Name</span>
+                        <input
+                            value={draft.name}
+                            disabled={Boolean(stored)}
+                            placeholder="intent"
+                            aria-invalid={Boolean(draft.name && errors.name)}
+                            onChange={(e) => change({ name: e.target.value })}
+                        />
+                    </label>
+                    {draft.name && errors.name
+                        ? <em className="accessFieldError">{errors.name}</em>
+                        : <em className="accessFieldHint">
+                            {stored ? 'A name is permanent — the rows already written use it.' : 'Lower-case letters, digits and underscores.'}
+                        </em>}
+                </div>
+                <div className="accessField">
+                    <label><span>Display name</span>
+                        <input
+                            value={draft.displayName}
+                            placeholder="Traveller intent"
+                            onChange={(e) => change({ displayName: e.target.value })}
+                        />
+                    </label>
+                    {errors.displayName
+                        ? <em className="accessFieldError">{errors.displayName}</em>
+                        : <em className="accessFieldHint">Optional — how it reads on this page.</em>}
+                </div>
             </div>
             <div className="accessField">
                 <label><span>Labels</span>
@@ -312,10 +588,12 @@ function DimensionForm({ panel, stored, taken, declared, busy, onCancel, onSave 
                 />
                 <span>Several labels may apply at once</span>
             </label>
+            </div>
         </div>
 
         <div className="formStep">
             <span className="formStepNo">2</span>
+            <div className="formStepBody">
             <h4>Classifier</h4>
             <p>The prompt reaches a model on every turn of every conversation, so keep it short and
                 say what each label means.</p>
@@ -332,11 +610,12 @@ function DimensionForm({ panel, stored, taken, declared, busy, onCancel, onSave 
                     ? <em className="accessFieldError">{errors.prompt}</em>
                     : <em className="accessFieldHint">{draft.prompt.trim().length} characters.</em>}
             </div>
+            <TryIt project={project} draft={draft} ready={Object.keys(errors).length === 0} />
             <div className="accessField">
                 <label><span>Model</span>
                     <input
                         value={draft.model}
-                        placeholder="the project’s default"
+                        placeholder="openai:gpt-4o-mini"
                         aria-invalid={Boolean(errors.model)}
                         onChange={(e) => change({ model: e.target.value })}
                     />
@@ -345,10 +624,12 @@ function DimensionForm({ panel, stored, taken, declared, busy, onCancel, onSave 
                     ? <em className="accessFieldError">{errors.model}</em>
                     : <em className="accessFieldHint">Leave empty to use whatever the project runs.</em>}
             </div>
+            </div>
         </div>
 
         <div className="formStep">
             <span className="formStepNo">3</span>
+            <div className="formStepBody">
             <h4>When it runs</h4>
             <p>After the reply costs the conversation nothing. Before it delays the first token, and
                 is only worth it when the agent itself reads the labels.</p>
@@ -378,18 +659,84 @@ function DimensionForm({ panel, stored, taken, declared, busy, onCancel, onSave 
                 />
                 <span>Classify the whole conversation rather than the latest message</span>
             </label>
+            </div>
         </div>
 
-        {willBump ? <em className="accessFieldHint">
+        {willBump ? <p className="dimBump" role="status">
             Saving starts taxonomy version {nextVersion(stored, draft)} — labels already stored keep
             version {stored?.version}, and are not reclassified.
-        </em> : null}
-        <div className="accessActions">
+        </p> : null}
+        <div className="accessActions dimFormActions">
+            <button disabled={busy} onClick={onCancel}>Cancel</button>
             <button
+                className="is-primary"
                 disabled={busy || Object.keys(errors).length > 0}
                 onClick={() => onSave(draft)}
             >{busy ? 'Saving…' : stored ? 'Save' : 'Create'}</button>
-            <button disabled={busy} onClick={onCancel}>Cancel</button>
         </div>
     </section>
+}
+
+/**
+ * Run this draft on one sample, before it is saved.
+ *
+ * The reason this exists at all: whatever is typed above reaches a model on **every turn of every
+ * conversation** once saved, and until now the only way to find out whether it worked was to save it
+ * and read the aggregate the next day. One click here answers the prompt, the label set, the model
+ * and the project's credentials at once — and it is the only way to learn that this project cannot
+ * reach a model at all without waiting for a real conversation to fail quietly.
+ *
+ * It classifies a *draft*, never the stored dimension, and changes nothing: the instance builds a
+ * throwaway classifier and drops it. So this is safe to press on a half-written prompt, which is
+ * exactly when it is worth pressing.
+ */
+function TryIt({ project, draft, ready }: { project: string; draft: DimensionDraft; ready: boolean }) {
+    const [text, setText] = useState('')
+    const [busy, setBusy] = useState(false)
+    const [result, setResult] = useState<PreviewResult | null>(null)
+    const [failed, setFailed] = useState('')
+
+    const run = async () => {
+        setBusy(true)
+        setResult(null)
+        setFailed('')
+        try {
+            setResult(await send<PreviewResult>(previewUrl(project), {
+                method: 'POST',
+                body: JSON.stringify(previewBody(draft, text)),
+            }))
+        } catch (e) {
+            // The instance's own words: "no API key", "model not found", a provider's refusal. Which
+            // one it is decides what the operator does next, so none of it is summarized away.
+            setFailed(String(e instanceof Error ? e.message : e))
+        } finally { setBusy(false) }
+    }
+
+    return <div className="dimTry">
+        <div className="accessField">
+            <label><span>Try it on a message</span>
+                <textarea
+                    rows={2}
+                    value={text}
+                    placeholder="Paste something a user might actually send"
+                    onChange={(e) => setText(e.target.value)}
+                />
+            </label>
+            <em className="accessFieldHint">
+                Runs in this project, on its model and its credentials. Nothing is saved.
+            </em>
+        </div>
+        <div className="accessActions">
+            <button disabled={busy || !ready || !text.trim()} onClick={() => void run()}>
+                {busy ? 'Testing…' : 'Test'}
+            </button>
+            {!ready ? <em className="accessFieldHint">Fix the fields above first.</em> : null}
+        </div>
+        {failed ? <p className="dimTryOut is-bad" role="status">{failed}</p> : null}
+        {result ? <p className="dimTryOut" role="status">
+            {result.labels.length
+                ? <>Classified as <b>{result.labels.join(', ')}</b> in {result.duration_ms} ms.</>
+                : <>{result.detail}</>}
+        </p> : null}
+    </div>
 }

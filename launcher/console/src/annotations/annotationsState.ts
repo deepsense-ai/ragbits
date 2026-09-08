@@ -49,6 +49,212 @@ export interface DeclaredDimension {
 export const annotationsUrl = (project: string): string =>
     `/ragbits/api/agents/${encodeURIComponent(project)}/annotations`
 
+/** Try a draft on one sample, in the instance. The launcher relays it: the model credentials are the
+ *  project's, so a preview run anywhere else would prove nothing about what a turn will do. */
+export const previewUrl = (project: string): string => `${annotationsUrl(project)}/preview`
+
+/** What the running instance says it is doing. Answered by one healthy instance, so it reports that
+ *  the taxonomy loads and that instance can classify — not that every replica has converged. */
+export const statusUrl = (project: string): string => `${annotationsUrl(project)}/status`
+
+/** One classification of one sample. `labels` is already filtered to the declared set, so an empty
+ *  list with a `detail` is the honest answer for "the model said something we will not store". */
+export interface PreviewResult {
+    labels: string[]
+    duration_ms: number
+    detail: string
+}
+
+/** What a dimension is *observed* to be doing. Never predicted: the model client is built on the
+ *  first classification, so a freshly applied dimension is `idle` until something asks it — which is
+ *  what the Test button is for. Mirrors `ClassifierProbe` in `ragbits_annotations/llm.py`. */
+export type DimensionState = 'running' | 'failing' | 'idle' | 'skipped' | 'unavailable' | 'shadowed'
+
+export interface DimensionStatus {
+    name: string
+    state: DimensionState
+    detail: string
+    last_ok: string | null
+}
+
+export interface AnnotationsStatus {
+    revision: number
+    updated_at: string
+    applied_at: string
+    dimensions: DimensionStatus[]
+}
+
+/** How a state reads on a card, and whether it is a complaint. `tone` drives the pill's colour, so
+ *  the three that mean "this is not classifying" cannot be styled apart by accident. */
+export const STATE_LABEL: Record<DimensionState, string> = {
+    running: 'running',
+    idle: 'not used yet',
+    failing: 'not classifying',
+    skipped: 'not loaded',
+    unavailable: 'no model client',
+    shadowed: 'overridden by code',
+}
+
+export const stateTone = (state: DimensionState): 'ok' | 'warn' | 'bad' =>
+    state === 'running' ? 'ok' : state === 'idle' ? 'warn' : 'bad'
+
+/** The status of one dimension, or undefined when the project could not be asked. Kept as a lookup
+ *  rather than joined into the document: the document is the record and is always readable, the
+ *  status is a live reading of one instance and often is not. */
+export const statusOf = (
+    status: AnnotationsStatus | null,
+    name: string,
+): DimensionStatus | undefined => status?.dimensions.find((d) => d.name === name)
+
+/**
+ * A status body, or null for anything that is not one.
+ *
+ * This answer comes from another process, relayed: an instance running an older image, a project
+ * that never had the route, a proxy that answered something else entirely. The console reads it on
+ * every page load, so a body of an unexpected shape has to be "no reading" rather than a crash that
+ * takes the whole page — including the record, which is the launcher's and was perfectly readable.
+ */
+export function asStatus(value: unknown): AnnotationsStatus | null {
+    if (typeof value !== 'object' || value === null) return null
+    const body = value as Partial<AnnotationsStatus>
+    if (typeof body.revision !== 'number' || !Array.isArray(body.dimensions)) return null
+    const dimensions = body.dimensions.filter(
+        (d): d is DimensionStatus => typeof d?.name === 'string' && typeof d?.state === 'string',
+    )
+    return {
+        revision: body.revision,
+        updated_at: body.updated_at ?? '',
+        applied_at: body.applied_at ?? '',
+        dimensions,
+    }
+}
+
+/**
+ * One row of the launcher's annotation fact table: a label a conversation carries under a dimension.
+ *
+ * `role` is `main` for the dimension's primary label on the latest turn that classified it, and
+ * `seen_only` for one the conversation touched earlier and no longer leads with. Counting the two
+ * apart is the difference between "what these conversations are about" and "what they have ever
+ * touched" — a distinction the sticky `seen` set exists to preserve (ADR 0010).
+ */
+export interface AnnotationFact {
+    conversation_id: string
+    dimension: string
+    label: string
+    role: string
+    version: string
+    at: string
+}
+
+/** The subset of the analytics payload this page reads. The dashboard reads far more of it. */
+export interface FactsPayload {
+    annotations: AnnotationFact[]
+    stats?: { returned_conversations?: number; truncated?: boolean }
+}
+
+export interface LabelCount {
+    label: string
+    /** Conversations whose primary label for this dimension is this one. */
+    main: number
+    /** Conversations that touched it earlier but do not lead with it. */
+    seenOnly: number
+    /** `main` as a fraction of the dimension's classified conversations, 0 when there are none. */
+    share: number
+    /** A label the dimension no longer declares, still carried by rows written before it changed. */
+    retired: boolean
+}
+
+export interface DimensionTally {
+    /** Conversations carrying a primary label for this dimension. */
+    conversations: number
+    /** Every declared label, busiest first, then any retired ones still present in the data. */
+    labels: LabelCount[]
+    /** How many conversations were classified under each taxonomy version, newest version first. */
+    versions: { version: string; conversations: number }[]
+    /** The most recent classification, or '' when there is none. */
+    lastAt: string
+}
+
+/**
+ * Fold the fact rows for one dimension into what a card shows.
+ *
+ * `declared` is the dimension's current label set, and every one of them appears in the result even
+ * with a count of zero. That is the whole reason to show numbers here: a label nothing ever lands on
+ * is dead weight in the taxonomy, and a label catching nearly everything means the prompt is not
+ * discriminating — neither is visible in a list that only shows what occurred. A label in the data
+ * that is *not* declared any more is kept too, marked `retired`: those rows were written under an
+ * older version and still mean what they meant.
+ */
+export function tally(facts: AnnotationFact[], name: string, declared: string[]): DimensionTally {
+    const mine = facts.filter((fact) => fact.dimension === name)
+    const main = new Map<string, Set<string>>()
+    const seenOnly = new Map<string, Set<string>>()
+    const versions = new Map<string, Set<string>>()
+    let lastAt = ''
+    for (const fact of mine) {
+        // Counted as conversations rather than rows: one conversation classified over twenty turns is
+        // one conversation about that label, not twenty.
+        const into = fact.role === 'main' ? main : seenOnly
+        if (!into.has(fact.label)) into.set(fact.label, new Set())
+        into.get(fact.label)!.add(fact.conversation_id)
+        if (fact.role === 'main') {
+            if (!versions.has(fact.version)) versions.set(fact.version, new Set())
+            versions.get(fact.version)!.add(fact.conversation_id)
+        }
+        if (fact.at > lastAt) lastAt = fact.at
+    }
+    const classified = new Set(mine.filter((f) => f.role === 'main').map((f) => f.conversation_id))
+    const count = (map: Map<string, Set<string>>, label: string) => map.get(label)?.size ?? 0
+    const build = (label: string, retired: boolean): LabelCount => ({
+        label,
+        main: count(main, label),
+        seenOnly: count(seenOnly, label),
+        share: classified.size ? count(main, label) / classified.size : 0,
+        retired,
+    })
+    const byCount = (a: LabelCount, b: LabelCount) =>
+        b.main - a.main || b.seenOnly - a.seenOnly || a.label.localeCompare(b.label)
+    const known = new Set(declared)
+    const retired = [...new Set([...main.keys(), ...seenOnly.keys()])].filter((l) => !known.has(l))
+    return {
+        conversations: classified.size,
+        labels: [
+            ...declared.map((label) => build(label, false)).sort(byCount),
+            ...retired.map((label) => build(label, true)).sort(byCount),
+        ],
+        versions: [...versions.entries()]
+            .map(([version, ids]) => ({ version, conversations: ids.size }))
+            .sort((a, b) => Number(b.version) - Number(a.version) || b.version.localeCompare(a.version)),
+        lastAt,
+    }
+}
+
+/** A facts payload, or null for anything that is not one — the same defence `asStatus` makes, for
+ *  the same reason: this body is assembled by another process and read on every page load. */
+export function asFacts(value: unknown): FactsPayload | null {
+    if (typeof value !== 'object' || value === null) return null
+    const body = value as Partial<FactsPayload>
+    if (!Array.isArray(body.annotations)) return null
+    return {
+        annotations: body.annotations.filter(
+            (f): f is AnnotationFact =>
+                typeof f?.dimension === 'string' &&
+                typeof f?.label === 'string' &&
+                typeof f?.conversation_id === 'string',
+        ),
+        stats: body.stats,
+    }
+}
+
+/** The body a preview sends: the whole dimension, because the instance validates it with the same
+ *  model that validates a saved one — previewing something a save would refuse would be a preview of
+ *  a dimension the operator cannot have. The version is left out, as it is on a save: it is the
+ *  launcher's to compute, and a preview is not a write anyway. */
+export const previewBody = (draft: DimensionDraft, text: string): Record<string, unknown> => ({
+    dimension: dimensionFromDraft(draft),
+    text,
+})
+
 export interface DimensionDraft {
     name: string
     displayName: string

@@ -1,0 +1,21 @@
+{
+  "request": {
+    "dimension": {
+      "name": "mood",
+      "display_name": "Mood",
+      "labels": ["happy", "neutral", "upset"],
+      "prompt": "Pick the mood of the user's latest message.",
+      "model": null,
+      "phase": "after",
+      "multi_label": false,
+      "input": "message",
+      "enabled": true
+    },
+    "text": "my flight was cancelled and nobody told me"
+  },
+  "response": {
+    "labels": ["upset"],
+    "duration_ms": 412,
+    "detail": ""
+  }
+}

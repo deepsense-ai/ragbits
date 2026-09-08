@@ -48,6 +48,7 @@ import asyncio
 import logging
 from collections.abc import Mapping
 from contextlib import asynccontextmanager, suppress
+from datetime import datetime, timezone
 from functools import partial
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
@@ -73,7 +74,7 @@ from . import (
     merge_annotations,
     normalize_stored_annotations,
 )
-from .llm import AnnotationsDocument, build_all
+from .llm import AnnotationsDocument, ClassifierProbe, build_all
 from .poller import DimensionPoller
 
 if TYPE_CHECKING:
@@ -94,6 +95,10 @@ EXTENSION_ID = "annotations"
 
 #: The kind of the context block the before-phase labels ride the model on.
 BEFORE_BLOCK = "annotations.before"
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _before(ctx: TurnContext) -> dict[str, AppliedAnnotation]:
@@ -159,6 +164,14 @@ class DimensionProvider:
         self._configured: dict[str, Annotator] = {}
         self._snapshot: Mapping[str, Annotator] = MappingProxyType({})
         self._shadowed: set[str] = set()
+        #: The document last applied, as an operator would recognize it. Kept because
+        #: `apply_document` is the only place that sees both the record and what was built from it,
+        #: and because "which revision is this instance actually running" is the first thing anyone
+        #: asks after saving in a console — a question nothing could answer before.
+        self._revision: int = 0
+        self._updated_at: str = ""
+        self._applied_at: str = ""
+        self._probes: dict[str, ClassifierProbe] = {}
         self._rebuild()
 
     def apply(self, configured: dict[str, Annotator]) -> None:
@@ -175,13 +188,20 @@ class DimensionProvider:
         runs (``PYDANTIC_AI_MODEL``), so changing that default does not mean rewriting every
         dimension.
         """
-        self.apply(
-            build_all(
-                document,
-                default_model=pydantic_ai_model(),
-                timeout_s=annotations_classify_timeout_s(),
-            )
+        probes: dict[str, ClassifierProbe] = {}
+        built = build_all(
+            document,
+            default_model=pydantic_ai_model(),
+            timeout_s=annotations_classify_timeout_s(),
+            probes=probes,
         )
+        # Recorded before `apply`, so a reader of `status()` can never see a taxonomy applied under
+        # a revision this provider has not yet admitted to running.
+        self._revision = document.revision
+        self._updated_at = document.updated_at
+        self._applied_at = _now_iso()
+        self._probes = probes
+        self.apply(built)
 
     def snapshot(self) -> Mapping[str, Annotator]:
         """The merged set as one immutable mapping — what a turn classifies with, start to finish.
@@ -190,6 +210,40 @@ class DimensionProvider:
         :meth:`apply`, not per turn.
         """
         return self._snapshot
+
+    def status(self) -> dict[str, Any]:
+        """What this instance is running, and what each configured dimension is observed to do.
+
+        Configured dimensions only. The declared ones are the agent's own code — an operator cannot
+        act on them from a console, and they are already published by ``/api/config``; listing them
+        here would invite the page to offer an edit that cannot exist.
+
+        A dimension the record names but this instance never built has no entry in `snapshot()`, so
+        the list is driven by the probes (one per *enabled* dimension of the document, built or not)
+        rather than by what survived. `shadowed` is checked first: a configured dimension whose name
+        lost to code is ignored no matter how healthy its classifier is, and saying "running" for one
+        would be the single most misleading thing this route could report.
+        """
+        dimensions = [
+            {
+                "name": name,
+                "state": "shadowed" if name in self.declared else probe.state,
+                "detail": (
+                    "a dimension of this name is declared in the agent's code, which wins — "
+                    "rename this one, or remove it from the code"
+                    if name in self.declared
+                    else probe.detail
+                ),
+                "last_ok": probe.last_ok,
+            }
+            for name, probe in sorted(self._probes.items())
+        ]
+        return {
+            "revision": self._revision,
+            "updated_at": self._updated_at,
+            "applied_at": self._applied_at,
+            "dimensions": dimensions,
+        }
 
     def _rebuild(self) -> None:
         merged = {**self._configured, **self.declared}
@@ -361,6 +415,12 @@ class _AnnotationHooks(TurnHooks):
             logger.exception("annotation task failed (conversation=%s)", ctx.conversation_id)
 
 
+def _build_router(hooks: _AnnotationHooks) -> Any:
+    from .router import build_router  # noqa: PLC0415 — see the call site
+
+    return build_router(hooks)
+
+
 def _build(declared: dict[str, Annotator]) -> Extension:
     """The extension over one provider. The hooks are held in a local rather than read back off
     ``Extension.hooks`` (typed ``TurnHooks | None``) so the provider stays reachable concretely."""
@@ -384,6 +444,9 @@ def _build(declared: dict[str, Annotator]) -> Extension:
         lifespan=hooks.lifespan,
         capability=_AnnotationsCapability(),
         config=_config,
+        # Imported here rather than at module scope: `router` imports this module for the extension
+        # id, and it is the only part of this package that needs FastAPI.
+        routers=[_build_router(hooks)],
     )
 
 

@@ -1,0 +1,19 @@
+{
+  "revision": 3,
+  "updated_at": "2026-09-07T12:00:00Z",
+  "applied_at": "2026-09-07T12:00:31Z",
+  "dimensions": [
+    {
+      "name": "mood",
+      "state": "running",
+      "detail": "",
+      "last_ok": "2026-09-07T12:04:18Z"
+    },
+    {
+      "name": "sentiment",
+      "state": "failing",
+      "detail": "UserError: Set the OPENAI_API_KEY environment variable",
+      "last_ok": null
+    }
+  ]
+}

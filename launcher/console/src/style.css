@@ -264,13 +264,83 @@
    join the form-control rules above; what is theirs alone is vertical padding, a resize handle the
    operator can pull down for a long prompt, and no horizontal one that would break the layout. */
 .accessScreen textarea{padding:8px 12px;line-height:1.5;resize:vertical;width:100%}
-/* The Annotations page. A dimension declared in the agent's code is listed read-only: `.is-muted`
-   is what makes "read-only" visible rather than a sentence under an otherwise identical card. The
-   action row and the header are the same shapes the page already uses elsewhere, given names here
-   so a card's switch, Edit and Delete sit in one line rather than wherever the browser puts them. */
-.accessScreen .panel.is-muted{opacity:.62;background:var(--wash);border-style:dashed}
-.accessScreen .panel.is-muted h3{color:var(--ink-dim)}
+/* The Annotations page. The shell is the project page's — eyebrow, h1, panels — and the two lists
+   are card grids in the Roles page's shape, so a dimension reads like a role: a name, a mono line
+   under it, tags on the right, a body, a footer of actions. A dimension declared in the agent's
+   code is dashed and washed rather than opaque-and-greyed: it is real and running, just not
+   editable here. `.is-off` is the switch's state made visible from across the grid. */
+.dimAdd{border:1px solid #314b38;background:#314b38;color:#fff;border-radius:9px;padding:9px 14px;cursor:pointer;font-size:13px;white-space:nowrap;margin-top:8px;flex:none}
+.dimAdd:hover{background:#243a2a}
+.dimScreen{margin-top:30px}
+.dimScreen .panelHead{align-items:flex-start}
+.dimScreen .panelHead>.accessState{flex:none;margin-top:4px}
+.dimScreen .panelHead p{max-width:72ch;font-size:13px}
+.dimScreen .panelHead code,.dimEmpty code{font:12px 'DM Mono';background:#eef2ea;border-radius:5px;padding:1px 5px}
+.dimNote{margin:0;font-size:13px;line-height:1.55;color:var(--ink-dim);max-width:72ch}
+.dimGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:var(--gap-2);align-items:stretch}
+.dimCard{background:#fff;border:1px solid #dfe5dc;border-radius:14px;padding:18px 20px;display:flex;flex-direction:column;gap:var(--gap-2);min-width:0}
+.dimCard.is-declared{background:var(--wash);border-style:dashed}
+.dimCard.is-off{background:#fafbf9}
+.dimCard.is-off h3,.dimCard.is-off .dimCardPrompt{color:var(--ink-dim)}
+.dimCardTop{display:flex;align-items:flex-start;gap:12px}
+.dimCardTop>div:first-child{min-width:0;flex:1}
+.dimCard h3{margin:0;font-size:15px;overflow-wrap:anywhere}
+.dimCardTop p{margin:3px 0 0;color:#7b857e;font:12px 'DM Mono';overflow-wrap:anywhere}
+.dimCardTags{display:flex;flex-wrap:wrap;gap:5px;justify-content:flex-end;flex:none;max-width:45%}
+.dimCardPrompt{margin:0;font-size:12px;line-height:1.55;color:#66736a;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.dimCardMeta{display:flex;flex-wrap:wrap;gap:4px 0;font-size:11px;color:var(--ink-faint)}
+.dimCardMeta span+span::before{content:'·';margin:0 7px}
+/* The state a dimension is observed to be in. Three tones, not two: `running` is the only one that
+   means it works, `idle` means nobody has asked it yet, and everything else means it is configured
+   and classifying nothing — the state that used to be invisible outside a server log. */
+.dimCard .accessState.ok{background:#e6f5db;color:#39751d}
+.dimCard .accessState.warn{background:#fdf2dd;color:#8a6412}
+.dimCard .accessState.bad{background:#fbe4de;color:#a2432e}
+.dimCardNote{margin:0;font-size:11px;line-height:1.5;color:var(--ink-faint)}
+.dimCardNote.is-bad{color:#a2432e}
+/* What the dimension has been labelling. Bars are shares of the classified conversations, so the
+   eye compares them to each other rather than to a scale nobody stated. The zero rows only appear
+   in the panel: on the card they would be noise, in the panel they are the point. */
+.dimStats{display:grid;gap:5px;border-top:1px solid #edf0eb;padding-top:var(--gap-2);margin-top:auto}
+.dimStatsHead{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+.dimStatsHead small{font:500 10px 'DM Mono';color:#78837c;letter-spacing:1.1px}
+.dimStatsMore{min-height:0!important;padding:0!important;border:0!important;background:none!important;color:#3f5b2d!important;font-size:11px;text-decoration:underline;cursor:pointer;flex:none}
+.dimBar{display:grid;grid-template-columns:minmax(64px,88px) 1fr auto;gap:8px;align-items:center;font-size:11px;color:#66736a}
+.dimBarLabel{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dimBarTrack{position:relative;height:6px;border-radius:99px;background:#eef0ed;overflow:hidden}
+.dimBarTrack i{position:absolute;inset:0 auto 0 0;background:#9fc47a;border-radius:99px;min-width:2px}
+.dimBarCount{font:500 11px 'DM Mono';color:var(--ink)}
+.dimStatsPanel{display:grid;gap:9px;margin-top:var(--gap-1);padding-top:var(--gap-1);border-top:1px dashed #e3e8e0}
+.dimStatsTable{width:100%;border-collapse:collapse;font-size:11px}
+.dimStatsTable th{text-align:left;font:500 10px 'DM Mono';color:#78837c;letter-spacing:1.1px;padding:0 8px 5px 0;font-weight:500}
+.dimStatsTable th:not(:first-child),.dimStatsTable td:not(:first-child){text-align:right;padding-left:8px}
+.dimStatsTable td{padding:3px 8px 3px 0;border-top:1px solid #f1f4ef;color:var(--ink)}
+.dimStatsTable tr.is-unused td{color:var(--ink-faint)}
+.dimStatsTable em{font-style:normal;font-size:10px;color:var(--ink-faint)}
+.dimStatsNote{margin:0;font-size:11px;line-height:1.5;color:var(--ink-faint)}
+/* The try-it block sits inside step 2, under the prompt it tests, and is set off from the fields
+   around it because pressing it costs a model call — that should not look like typing in a box. */
+.dimTry{display:grid;gap:var(--gap-1);background:var(--wash);border:1px solid var(--line-soft);border-radius:10px;padding:14px 16px;margin-top:var(--gap-2)}
+.dimTry .accessActions{margin-top:0}
+.dimTryOut{margin:0;font-size:12px;line-height:1.55;color:#3f5b2d;background:#eef5e6;border-radius:8px;padding:9px 12px;overflow-wrap:anywhere}
+.dimTryOut.is-bad{color:#a2432e;background:#fdf6f4}
+.dimTryOut b{font-weight:600}
+.dimCardHint{font-style:normal;font-size:11px;line-height:1.5;color:var(--ink-faint);margin-top:auto}
+.dimCardFoot{display:flex;align-items:center;gap:var(--gap-1);border-top:1px solid #edf0eb;margin-top:auto;padding-top:var(--gap-2)}
+.dimCardFoot .accessSwitch{margin-right:auto}
+.dimEmpty{display:grid;justify-items:start;gap:var(--gap-2);padding:24px;border:1px dashed #b9c8b9;border-radius:12px;background:#fbfcfa;color:#557144;font-size:13px;line-height:1.55}
+.dimEmpty b{font-size:14px;color:var(--ink)}
+.dimEmpty p{margin:0;max-width:64ch;color:#66736a}
+.dimEmpty .dimAdd{margin-top:0}
+.dimForm .panelHead h3{margin:0 0 4px;font-size:18px}
+.dimForm .panelHead p{font-size:13px}
+.dimForm label{display:grid;gap:5px;font-size:12px;color:#66736a}
+.dimForm label>span{font:500 10px 'DM Mono';letter-spacing:1.3px;color:#78837c;text-transform:uppercase}
+.dimForm input[aria-invalid=true],.dimForm textarea[aria-invalid=true]{border-color:#d8a294;background:#fffaf9}
+.dimForm .checkRow{margin-top:var(--gap-1)}
+.dimFields{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:var(--gap-2);align-items:start}
+.formStepBody{display:grid;gap:var(--gap-1);min-width:0;flex:1}
+.formStepBody>p{margin-bottom:6px}
+.dimBump{margin:var(--gap-2) 0 0;padding:10px 14px;border-radius:9px;background:#fdf2dd;color:#8a6412;font-size:12px;line-height:1.5}
+.dimFormActions{justify-content:flex-end;border-top:1px solid var(--line-soft);padding-top:var(--gap-2)}
 .accessScreen .accessActions{display:flex;flex-wrap:wrap;align-items:center;gap:var(--gap-1);margin-top:var(--gap-2)}
-.accessScreen .accessHeader{display:flex;flex-direction:column;gap:var(--gap-1);margin-bottom:var(--gap-3)}
-.accessScreen .accessHeader h2{margin:0}
-.accessScreen .accessHeader p{margin:0;color:var(--ink-dim);max-width:70ch}

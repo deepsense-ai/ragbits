@@ -108,3 +108,20 @@ It registers the agent with `@ragbits.init_agent`: the decorated function gets
 `(user_input, agui_history, agent_history, user_context, settings)` and yields the native
 Pydantic AI event stream; the `rb2-adapters-pydantic` package translates it to AG-UI events
 and the serving layer streams + persists everything (event log, agent memory, usage) per turn.
+
+## Annotations
+
+This example ships `annotations.json`: two [annotation dimensions](../../docs/features/annotations/configuring-dimensions-from-the-console.md)
+— `intent` (what the traveller is asking for, several labels allowed, judged on the latest message)
+and `trip_purpose` (one label, judged on the conversation so far). After every turn commits, a small
+model picks from each closed set and the labels are stored on the conversation: content-free, so they
+outlive the transcript, and readable in the console's Analytics as `ann_intent` / `ann_trip_purpose`.
+
+The file is a **starting point, not the source of truth**. The launcher adopts it once, the first
+time this project is registered, and never reads it again — from then on the dimensions live in the
+console at *travel → Annotation dimensions*, where they can be edited, tested against a sample
+message, added to and deleted without touching this directory or restarting anything. Changes reach
+the running server within about half a minute.
+
+They use the same model and key as the agent (`PYDANTIC_AI_MODEL`, `OPENAI_API_KEY`). Without a key
+the console reports them as *not classifying* rather than leaving you to find out from a log.

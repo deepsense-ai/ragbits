@@ -268,10 +268,10 @@ def test_build_all_keeps_the_dimensions_it_can_build(monkeypatch, caplog):
 
     real = llm.build_annotator
 
-    def explode(spec, *, default_model, timeout_s):
+    def explode(spec, *, default_model, timeout_s, probe=None):
         if spec.name == "broken":
             raise ValueError("nope")
-        return real(spec, default_model=default_model, timeout_s=timeout_s)
+        return real(spec, default_model=default_model, timeout_s=timeout_s, probe=probe)
 
     _install_model(monkeypatch, TestModel())
     monkeypatch.setattr(llm, "build_annotator", explode)
