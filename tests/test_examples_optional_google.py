@@ -20,7 +20,7 @@ import pytest
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
 
 #: Examples that declare a Google connection and document it as optional.
-OPTIONAL_GOOGLE = ["pydantic_travel", "openai_travel", "claude_travel", "ragbits_travel", "trip_concierge"]
+OPTIONAL_GOOGLE = ["pydantic_travel", "openai_travel", "claude_travel", "trip_concierge"]
 
 
 def _module(name: str) -> ast.Module:

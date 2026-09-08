@@ -145,6 +145,23 @@ The JSON-Schema form an app declares through `register`; until one is declared t
 inert.
 _Avoid_: schema (bare), config form
 
+### skills
+
+**Skill**:
+A named procedure an agent can follow, written as a `SKILL.md` in the deployment's skills
+directory: a description the model chooses on, and a body it reads only after choosing.
+_Avoid_: prompt template, saved prompt, command, playbook
+
+**Skill set**:
+Every skill one directory defines, loaded and validated when the server boots; the unit the
+extension holds and builds each turn's capability from.
+_Avoid_: catalog (that is connections'), registry, library
+
+**Skill menu**:
+The name-and-description list of every loaded skill, handed to the model as one system context
+block — the bodies are not in it, and are read one at a time through `skills__read_skill`.
+_Avoid_: skill list (bare), index, prompt (bare)
+
 ### otel
 
 **Turn span**:

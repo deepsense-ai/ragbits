@@ -1,16 +1,18 @@
-"""In-code agent registration: the ``init_agent`` decorator and the adapter-package glue.
+"""App-owned agent registration, adapter-package glue, and the deprecated global shim.
 
 This is how an application hands its own agent to the serving layer:
 
     import rb2
 
-    @rb2.init_agent(name="flight_search")
+    app = rb2.create_app()
+
+    @app.agent(name="flight_search")
     async def flight_search(user_input, agui_history, agent_history, user_context, settings):
         async with my_agent.run_stream_events(user_input, message_history=agent_history) as events:
             async for event in events:
                 yield event
 
-    rb2.run()
+    app.run()
 
 The registered function yields **framework-native** events (for Pydantic AI: what
 ``Agent.run_stream_events`` yields, terminated by ``AgentRunResultEvent``). Everything
@@ -29,6 +31,7 @@ Core therefore never imports an SDK; it only carries the registry and this contr
 from __future__ import annotations
 
 import importlib.metadata
+import warnings
 from collections.abc import AsyncIterator, Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -73,7 +76,7 @@ class UserContext:
 
 @dataclass(frozen=True)
 class AgentRegistration:
-    """One ``init_agent`` call: the function, which adapter package can serve it, and the
+    """One ``app.agent`` registration: the function, which adapter package can serve it, and the
     agent's extension roster (ADR 0038) — which installed extensions are in *this* agent's
     agent space and in what order. An undeclared roster is every installed extension,
     alphabetically."""
@@ -101,7 +104,7 @@ def init_agent(
     extensions: Sequence[str] | None = None,
     rest: RestPlacement = "after",
 ) -> Any:
-    """Register an agent function under ``name`` (default: the function's name).
+    """Deprecated process-global compatibility decorator. Register under ``name`` (default: the function's name).
 
     Usable bare (``@init_agent``) or with arguments (``@init_agent(name=..., framework=...)``).
     The name is what conversations pin to and what ``forwardedProps.agent`` selects; with a single
@@ -120,11 +123,30 @@ def init_agent(
         async def flight_search(...): ...
     """
 
+    warnings.warn(
+        "process-global init_agent() is deprecated; use app = rb2.create_app() and @app.agent instead",
+        DeprecationWarning,
+        stacklevel=2,
+    )
+    return register_agent(_registry, fn, name=name, framework=framework, extensions=extensions, rest=rest)
+
+
+def register_agent(
+    registry: dict[str, AgentRegistration],
+    fn: AgentFunction | None = None,
+    *,
+    name: str | None = None,
+    framework: str = "pydantic_ai",
+    extensions: Sequence[str] | None = None,
+    rest: RestPlacement = "after",
+) -> Any:
+    """The shared decorator implementation; the caller owns the registry."""
+
     def register(func: AgentFunction) -> AgentFunction:
-        agent_name = name or func.__name__
-        if agent_name in _registry:
+        agent_name = name or getattr(func, "__name__")
+        if agent_name in registry:
             raise ValueError(f"agent {agent_name!r} is already registered")
-        _registry[agent_name] = AgentRegistration(
+        registry[agent_name] = AgentRegistration(
             name=agent_name, framework=framework, fn=func, roster=roster_from(extensions, rest)
         )
         return func

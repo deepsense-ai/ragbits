@@ -32,7 +32,7 @@ plugin is registered under it. Changing an id is a data migration nothing in the
 Spell the id **once** per distribution, as one constant the entry point, the ``Extension.id`` and
 the ``rb2.db.ModuleHandle`` all read; ``apply_schemas`` stamps the distribution owning each
 module id and refuses a changed owner at boot. Custom event naming is not the id's business:
-``ragbits.*`` events are governed by ADR 0004, and an extension may prefix its own or not.
+``ragbits.*`` events are governed by ADR 0001, and an extension may prefix its own or not.
 
 Ordering: core-space and channel-space parts are applied in extension-id order (stable,
 alphabetical); that order is not observable, and one server serves every agent. Agent-space parts
@@ -48,8 +48,7 @@ from __future__ import annotations
 import importlib.metadata
 import logging
 import re
-from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
-from contextlib import asynccontextmanager
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -319,18 +318,6 @@ class ExtensionRoster:
 def roster_from(extensions: Sequence[str] | None = None, rest: RestPlacement = "after") -> ExtensionRoster:
     """The ``init_agent`` keywords as a roster (``extensions=None`` is an undeclared pin)."""
     return ExtensionRoster(extensions=tuple(extensions or ()), rest=rest)
-
-
-@asynccontextmanager
-async def extension_lifespans(app: FastAPI, extensions: dict[str, Extension]) -> AsyncIterator[None]:
-    """Enter every extension's lifespan (in id order), exit in reverse on shutdown."""
-    from contextlib import AsyncExitStack
-
-    async with AsyncExitStack() as stack:
-        for ext in extensions.values():
-            if ext.lifespan is not None:
-                await stack.enter_async_context(ext.lifespan(app))
-        yield
 
 
 def resolve_identity(extensions: Mapping[str, Extension]) -> IdentityContribution | None:

@@ -205,7 +205,7 @@ class OpenAIAgentAdapter:
         # just the prior items. Appending an old message again — or a fabricated {"role": "user",
         # "content": ""} — would be replayed to the model *and* persisted into the memory journal by
         # result.to_input_list(), so the duplicate would haunt every later turn.
-        # Uploaded files ride the trailing user message as native multimodal content (ADR 0004).
+        # Uploaded files ride the trailing user message as native multimodal content (ADR 0011).
         input_items = [*prior, {"role": "user", "content": _user_content(run_input, user[1])}] if user else list(prior)
 
         mapper = OpenAIAguiMapper()

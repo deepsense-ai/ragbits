@@ -1,4 +1,6 @@
-"""Reactive context-window compaction for the Pydantic AI adapters (ADR 0015, issue #34).
+"""Reactive context-window compaction for the Pydantic AI adapters (issue #34).
+
+The rule is the journal ADR's (ADR 0015): compaction is reactive, with one retry.
 
 Unlike OpenAI (server-side ``responses.compact``) and Claude (built-in autocompact), Pydantic AI
 ships only the *hook* for history processing — the summary itself is a model call someone must

@@ -275,11 +275,11 @@ export class HistoryClient {
     }
 
     /** One conversation's replay: a foldable log, plus the ratings to re-light its thumbs. */
-    async load(conversationId: string): Promise<ConversationReplay> {
+    async load(conversationId: string, signal?: AbortSignal): Promise<ConversationReplay> {
         const path = withQuery('/api/conversations/replay', {
             conversation_id: conversationId,
         })
-        const payload = (await this.get(path)) as {
+        const payload = (await this.get(path, signal)) as {
             turns?: ReplayTurn[]
             feedback?: Record<string, FeedbackRow>
             owned?: boolean
@@ -557,8 +557,8 @@ export class HistoryClient {
      * or another organization's) throws `HistoryApiError`, as does the 401 that means "sign in first",
      * which the widget distinguishes so it can keep the token across the OAuth round-trip.
      */
-    async resolveShareLink(token: string): Promise<{ conversationId: string }> {
-        const payload = (await this.get(`/api/share-links/${encodeURIComponent(token)}`)) as {
+    async resolveShareLink(token: string, signal?: AbortSignal): Promise<{ conversationId: string }> {
+        const payload = (await this.get(`/api/share-links/${encodeURIComponent(token)}`, signal)) as {
             conversation_id?: string
         }
         return { conversationId: payload.conversation_id ?? '' }
@@ -566,8 +566,9 @@ export class HistoryClient {
 
     /** GET that surfaces the status (and FastAPI's `detail`) as a `HistoryApiError` — callers here
      *  branch on 401 vs 404, which a bare `Error` can't express. */
-    private async get(path: string): Promise<unknown> {
+    private async get(path: string, signal?: AbortSignal): Promise<unknown> {
         const response = await fetch(`${this.baseUrl}${path}`, {
+            ...(signal ? { signal } : {}),
             credentials: 'include',
             headers: this.headers,
         })

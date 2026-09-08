@@ -88,7 +88,7 @@ description = "Pick an example to run"
 run = """
 #!/usr/bin/env bash
 set -euo pipefail
-options=(pydantic-travel openai-travel claude-travel ragbits-travel ragbits-knowledge-desk agent-artifacts product-review newsletter-research classification classification-per-message agui-components embedded-chat)
+options=(trip-concierge pydantic-travel openai-travel claude-travel ragbits-knowledge-desk agui-components)
 PS3="Run example: "
 select opt in "${options[@]}"; do
   if [[ -n "${opt:-}" ]]; then
@@ -141,7 +141,7 @@ rm -rf "$wheels"
 uv build --wheel --package rb2 --out-dir "$wheels"
 uv build --wheel --package rb2-auth --out-dir "$wheels"
 uv build --wheel --package rb2-db --out-dir "$wheels"
-# Configured annotation dimensions (ADR 0075) are read by the extension in this wheel; without it
+# Configured annotation dimensions (ADR 0078) are read by the extension in this wheel; without it
 # an operator can save dimensions in the console that no instance will ever run.
 uv build --wheel --package rb2-annotations --out-dir "$wheels"
 """
@@ -277,8 +277,8 @@ mise run analytics:seed
 cargo build -p ragbits
 # Captured, not piped, for the same SIGPIPE/pipefail reason ragbits:demo documents.
 listing="$(./target/debug/ragbits list 2>/dev/null || true)"
-grep -q '^classify ' <<<"$listing" || \
-  ./target/debug/ragbits add --name classify --set path=examples/classification --set port=8110
+grep -q '^trip-concierge ' <<<"$listing" || \
+  ./target/debug/ragbits add --name trip-concierge --set path=examples/trip_concierge --set port=8110
 echo "dashboard: http://127.0.0.1:8000/ragbits/admin/analytics"
 exec ./target/debug/ragbits up
 """
@@ -300,17 +300,6 @@ run = """
 #!/usr/bin/env bash
 set -euo pipefail
 uv run examples/openai_travel/server.py &
-server_pid=$!
-trap 'kill "$server_pid" 2>/dev/null' EXIT
-cd channels/web && npm run dev:chat
-"""
-
-[tasks."examples:ragbits-travel"]
-description = "Run the ragbits v1 travel agent on the v2 server: AG-UI server + chat frontend"
-run = """
-#!/usr/bin/env bash
-set -euo pipefail
-uv run examples/ragbits_travel/server.py &
 server_pid=$!
 trap 'kill "$server_pid" 2>/dev/null' EXIT
 cd channels/web && npm run dev:chat
@@ -338,61 +327,6 @@ trap 'kill "$server_pid" 2>/dev/null' EXIT
 cd channels/web && npm run dev:chat
 """
 
-[tasks."examples:newsletter-research"]
-description = "Run the newsletter research pipeline: AG-UI server + chat frontend"
-run = """
-#!/usr/bin/env bash
-set -euo pipefail
-uv run examples/newsletter_research/server.py &
-server_pid=$!
-trap 'kill "$server_pid" 2>/dev/null' EXIT
-cd channels/web && npm run dev:chat
-"""
-
-[tasks."examples:agent-artifacts"]
-description = "Run the artifact-I/O agent: upload files in, download produced files out (AG-UI server + chat frontend)"
-run = """
-#!/usr/bin/env bash
-set -euo pipefail
-uv run examples/agent_artifacts/server.py &
-server_pid=$!
-trap 'kill "$server_pid" 2>/dev/null' EXIT
-cd channels/web && npm run dev:chat
-"""
-
-[tasks."examples:product-review"]
-description = "Run the product-review aggregator: AG-UI server + chat frontend"
-run = """
-#!/usr/bin/env bash
-set -euo pipefail
-uv run examples/product_review/server.py &
-server_pid=$!
-trap 'kill "$server_pid" 2>/dev/null' EXIT
-cd channels/web && npm run dev:chat
-"""
-
-[tasks."examples:classification"]
-description = "Run the intent classifier with write-time annotations: AG-UI server + chat frontend"
-run = """
-#!/usr/bin/env bash
-set -euo pipefail
-uv run examples/classification/server.py &
-server_pid=$!
-trap 'kill "$server_pid" 2>/dev/null' EXIT
-cd channels/web && npm run dev:chat
-"""
-
-[tasks."examples:classification-per-message"]
-description = "Run the per-message intent classifier with write-time annotations: AG-UI server + chat frontend"
-run = """
-#!/usr/bin/env bash
-set -euo pipefail
-uv run examples/classification_per_message/server.py &
-server_pid=$!
-trap 'kill "$server_pid" 2>/dev/null' EXIT
-cd channels/web && npm run dev:chat
-"""
-
 [tasks."examples:trip-concierge"]
 description = "Run the trip-concierge master example (every framework feature on one Pydantic AI agent): one server, API + built chat UI"
 run = """
@@ -402,17 +336,6 @@ set -euo pipefail
 # (app.set_frontend), so the OAuth2 session cookie and every fetch share one host.
 (cd channels/web && npm install --no-audit --no-fund && npm run build --workspace=apps/chat)
 uv run examples/trip_concierge/server.py
-"""
-
-[tasks."examples:embedded-chat"]
-description = "Run the embedded-chat demo: AG-UI mock server + host app embedding the chat (sidebar + popup)"
-run = """
-#!/usr/bin/env bash
-set -euo pipefail
-(cd examples/agui-components/server && uv run uvicorn server:app --reload --port 8100) &
-server_pid=$!
-trap 'kill "$server_pid" 2>/dev/null' EXIT
-cd channels/web && npm run dev:embed
 """
 
 [tasks."examples:agui-components"]

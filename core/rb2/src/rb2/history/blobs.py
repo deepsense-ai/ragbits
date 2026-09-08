@@ -1,11 +1,10 @@
 """Blob store: multimodal bytes live OUT of the conversation log, referenced by a ``blob://`` URI.
 
-The append-only message log stores only a small content-addressed reference; the bytes live here.
-Locally that is the ``core/blobs`` table (dedup by sha256). In production the same ``BlobStore``
-interface is implemented by ``GCSBlobStore`` so bytes land in a GCP bucket and the ``blobs`` row
-keeps only the ``gs://`` uri. The reference is OURS — the model never sees it; we hydrate it to
-real bytes right before a call and dehydrate new bytes back to a reference before appending to
-the log.
+The append-only message log stores only a small content-addressed reference; the bytes live here —
+the ``core/blobs`` table, dedup by sha256 per tenant. ``RedbBlobStore`` is the one implementation;
+``BlobStore`` is the seam a bucket-backed store would enter through, and none is built (ADR 0011).
+The reference is OURS — the model never sees it; we hydrate it to real bytes right before a call
+and dehydrate new bytes back to a reference before appending to the log.
 """
 
 from __future__ import annotations
@@ -61,7 +60,7 @@ def record_blob_refs(
 
 
 class BlobStore(Protocol):
-    """The swap point between the local embedded table and production GCS.
+    """The store seam: one implementation today, ``RedbBlobStore`` over the embedded table.
 
     The sync pair is the primary contract (runners and the persist path call it from worker
     threads); ``aput``/``aget`` are the async surface for event-loop callers (serve endpoints).
@@ -81,8 +80,7 @@ class RedbBlobStore:
 
     Insert-only with get-before-put — identical bytes are stored once *per tenant*. Dedup
     deliberately does not cross tenants: ``get()`` is keyed by tenant, and deleting a tenant's
-    data must never strand (or expose) another tenant's blob. Swap for ``GCSBlobStore`` in
-    production without touching callers.
+    data must never strand (or expose) another tenant's blob.
     """
 
     def __init__(self, db: Database) -> None:

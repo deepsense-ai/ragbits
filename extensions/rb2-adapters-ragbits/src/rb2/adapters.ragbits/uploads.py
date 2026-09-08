@@ -1,6 +1,6 @@
 """Uploaded files → ragbits v1 message content.
 
-An upload rides native AG-UI multimodal content on the trailing user message (ADR 0004,
+An upload rides native AG-UI multimodal content on the trailing user message (ADR 0011,
 ADR 0005); ``rb2.core.artifacts.attachment_parts`` is the shared seam that pulls those parts
 off the run input, and every adapter renders them into whatever its SDK reads.
 

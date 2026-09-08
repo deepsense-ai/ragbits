@@ -26,6 +26,10 @@ logger = logging.getLogger(__name__)
 # not permitted, which only shows up under a stricter ``permission_mode``.
 SERVER_NAME = "capabilities"
 
+#: What the SDK prefixes onto every tool this server carries. Built once, here, so the allow-list
+#: entries and :func:`wire_name` cannot drift apart — the drift this module's header warns about.
+TOOL_PREFIX = f"mcp__{SERVER_NAME}__"
+
 
 def _as_sdk_tool(spec: ToolSpec) -> tuple[SdkMcpTool, str]:
     """Wrap one ``ToolSpec`` as a Claude SDK tool plus its ``allowed_tools`` identifier.
@@ -71,7 +75,31 @@ def _as_sdk_tool(spec: ToolSpec) -> tuple[SdkMcpTool, str]:
         return {"content": [{"type": "text", "text": text}]}
 
     sdk_tool = tool(tool_name, spec.description, spec.parameters)(_run)
-    return sdk_tool, f"mcp__{SERVER_NAME}__{tool_name}"
+    return sdk_tool, f"{TOOL_PREFIX}{tool_name}"
+
+
+def wire_name(claude_tool_name: str) -> str:
+    """Claude's name for a tool, as core named it — the inverse of :data:`TOOL_PREFIX`.
+
+    Core qualifies every tool once, as ``{qualifier}__{method_name}``, precisely so that an adapter
+    *cannot* forget to namespace and every SDK shows the model the same string
+    (``rb2.core.tools.ToolDescriptor``). Claude is the one edge that must then carry those tools
+    over a transport of its own — an in-process MCP server — and the SDK reports the calls it makes
+    under ``mcp__{server}__{tool}``. That prefix is the transport, not the tool: left on, the same
+    ToolSpec reaches the wire as one name on Pydantic and OpenAI and a different one here, so
+    anything keyed on a tool name (the frontend's plan-tool fold, analytics, a tool-name allowlist
+    in a channel) silently stops matching for Claude alone.
+
+    Stripped here rather than at the consumer because this module owns the prefix: the constant and
+    its inverse sit together, and a consumer cannot know which MCP server a name came from.
+
+    **Only our own server's prefix is removed.** Claude's built-in tools (``WebSearch``, ``Bash``)
+    carry no prefix, and a third-party MCP server a deployment attaches keeps its own — that name
+    is genuinely that server's, and flattening it could collide with ours.
+    """
+    if claude_tool_name.startswith(TOOL_PREFIX):
+        return claude_tool_name[len(TOOL_PREFIX) :]
+    return claude_tool_name
 
 
 def build_tools(capability: Capability | None = None) -> tuple[McpSdkServerConfig | None, list[str]]:

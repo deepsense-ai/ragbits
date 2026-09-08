@@ -8,8 +8,9 @@ would point `ragbits api run chat:KnowledgeDesk` at — and it does not import r
 serve_chat_interface(app, KnowledgeDesk, name="knowledge_desk")
 ```
 
-Where [`../ragbits_travel/`](../ragbits_travel/README.md) reuses a v1 *agent* inside a
-ragbits-shaped server, this example rewrites nothing at all.
+The distribution carries two levels — `ragbits` (a v1 `Agent` driven by a ragbits-shaped server
+function) and `ragbits_chat` (a whole v1 application, mounted). This example is the second: it
+rewrites nothing at all.
 
 ## What it exercises
 

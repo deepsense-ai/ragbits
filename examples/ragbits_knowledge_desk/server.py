@@ -6,9 +6,9 @@ points ``ragbits api run chat:KnowledgeDesk`` at — and it does not know this f
 ``ui_customization`` becomes the ragbits app's welcome screen, and its ``ChatContext.state``
 round-trips through the ``ragbits_chat`` extension instead of the v1 client.
 
-Contrast with ``examples/ragbits_travel/server.py``, which is the *agent*-level path: there the v1
-agent is reused but the server entrypoint is rewritten as a ragbits agent function. Here nothing is
-rewritten at all.
+Contrast with the *agent*-level path (``@app.agent(framework="ragbits")``, the other adapter the
+distribution declares): there a v1 agent is reused but the server entrypoint is rewritten as a ragbits
+agent function. Here nothing is rewritten at all.
 
 Run (workspace venv — no database service needed; storage is an embedded file created on first run):
 

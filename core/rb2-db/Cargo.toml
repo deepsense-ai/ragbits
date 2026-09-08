@@ -13,6 +13,9 @@ crate-type = ["cdylib", "rlib"]
 extension-module = ["pyo3/extension-module"]
 
 [dependencies]
+ragbits-analytics-core = { path = "analytics" }
+serde_json = "1"
+anyhow = "1"
 pyo3 = { version = "0.24", features = ["abi3-py310"] }
 redb = "2"
 

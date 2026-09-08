@@ -31,8 +31,8 @@ from pathlib import Path
 from typing import Any
 
 from rb2.core.epilogue import DEFAULT_EPILOGUE_BUDGET_S, EpilogueProducer
-from rb2.core.extension import Extension, RestPlacement, discover_extensions, normalize_extensions, roster_from
-from rb2.core.registration import AgentFunction, AgentRegistration, build_adapters_for, rosters_for
+from rb2.core.extension import Extension, RestPlacement
+from rb2.core.registration import AgentFunction, AgentRegistration, build_adapters_for, register_agent, rosters_for
 
 
 @dataclass
@@ -121,16 +121,7 @@ class RagbitsApp:
         Usable bare (``@app.agent``) or with arguments (``@app.agent(name=..., framework=...)``).
         """
 
-        def register(func: AgentFunction) -> AgentFunction:
-            agent_name = name or func.__name__
-            if agent_name in self._registry:
-                raise ValueError(f"agent {agent_name!r} is already registered")
-            self._registry[agent_name] = AgentRegistration(
-                name=agent_name, framework=framework, fn=func, roster=roster_from(extensions, rest)
-            )
-            return func
-
-        return register(fn) if fn is not None else register
+        return register_agent(self._registry, fn, name=name, framework=framework, extensions=extensions, rest=rest)
 
     def agents(self) -> dict[str, AgentRegistration]:
         return dict(self._registry)
@@ -163,7 +154,7 @@ class RagbitsApp:
 
         Off by default. When on, ``GET /api/config`` reports ``supports_upload: true`` and the
         frontend shows the attach button; uploaded files ride the trailing user message as native
-        AG-UI multimodal content (ADR 0004, ADR 0005).
+        AG-UI multimodal content (ADR 0011, ADR 0005).
         """
         self.ui.uploads = enabled
         return self
@@ -254,14 +245,9 @@ class RagbitsApp:
         return self
 
     def _resolve_extensions(self) -> dict[str, Extension]:
-        import os
+        from .configuration import resolve_extensions
 
-        resolved = discover_extensions()
-        resolved.update(self._extension_overrides)
-        env_disabled = {e.strip() for e in os.environ.get("RAGBITS_DISABLE_EXTENSIONS", "").split(",") if e.strip()}
-        for ext_id in self._disabled_extensions | env_disabled:
-            resolved.pop(ext_id, None)
-        return normalize_extensions(resolved)
+        return resolve_extensions(overrides=self._extension_overrides, disabled=self._disabled_extensions)
 
     # --- serving ---------------------------------------------------------------------------
 
@@ -273,26 +259,18 @@ class RagbitsApp:
         """
         from .app import build_fastapi_app
 
-        if self._registry:
-            overrides.setdefault("adapters", build_adapters_for(self._registry))
-            overrides.setdefault("rosters", rosters_for(self._registry))
+        # An empty app is still an explicit registry. Never fall through to the deprecated
+        # process-global registrations (or build adapters the caller explicitly replaced).
+        if "adapters" not in overrides or overrides["adapters"] is None:
+            overrides["adapters"] = build_adapters_for(self._registry)
+        overrides.setdefault("rosters", rosters_for(self._registry))
         if self._routers:
             overrides.setdefault("extra_routers", list(self._routers))
         if self._epilogue:
             overrides.setdefault("epilogue", self._epilogue)
             overrides.setdefault("classify_inline", self._epilogue_classify_inline)
             overrides.setdefault("epilogue_budget_s", self._epilogue_budget_s)
-        if "extensions" not in overrides:
-            overrides["extensions"] = self._resolve_extensions()
-        else:
-            overrides["extensions"] = normalize_extensions(overrides["extensions"])
-        # Boot-time introspection: an extension that needs to validate against this app's
-        # configuration gets the app itself, before any request is served. The web channel reads
-        # its frontend dist, UI payload and auth config off the app here (``rb2.web``).
-        for extension in overrides["extensions"].values():
-            if extension.configure is not None:
-                extension.configure(self)
-        return build_fastapi_app(**overrides)
+        return build_fastapi_app(**overrides, _application=self)
 
     def run(self, host: str | None = None, port: int | None = None, uds: str | None = None) -> None:
         """Serve with uvicorn — the ``app.run()`` entry point. Binds a unix socket instead of
@@ -301,7 +279,8 @@ class RagbitsApp:
 
         from rb2.core.config import serve_bind_kwargs, serve_shutdown_kwargs
 
-        uvicorn.run(self.fastapi(), **serve_bind_kwargs(host, port, uds), **serve_shutdown_kwargs())
+        bind: dict[str, Any] = serve_bind_kwargs(host, port, uds)
+        uvicorn.run(self.fastapi(), **bind, **serve_shutdown_kwargs())
 
 
 def create_app(

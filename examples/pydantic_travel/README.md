@@ -36,6 +36,32 @@ calendar without handing over the mailbox is a state a user can actually be in �
 existing connection's scopes would read as Disconnected for everyone already on it. They are not
 even in the same risk class: Drive's scope is non-sensitive, Gmail's two are restricted.
 
+## Skills
+
+Four house procedures the agent follows, written as files rather than paragraphs bolted onto
+`agent.py`'s `SYSTEM_PROMPT` ([Skills](../../docs/features/extensions/skills.md)). They live in
+[`../_shared/skills/`](../_shared/skills/) and are shared verbatim with
+[`../claude_travel/`](../claude_travel/README.md), the same way the connected tool classes are: a
+house procedure belongs to the travel desk, not to the SDK serving it.
+
+- `trip_briefing/SKILL.md` — the five-section format every trip summary goes out in.
+- `booking_change/SKILL.md` — what to confirm before promising anything about a booked trip.
+- `baggage_and_fare_rules/SKILL.md` — how to answer an allowance or fare-condition question without
+  inventing an airline's numbers.
+- `visa_and_entry_docs/SKILL.md` — passport validity, visas and transit, and the rule never to state
+  an entry requirement as settled fact.
+
+Only the four descriptions reach the prompt; the bodies stay on disk until the model calls
+`skills__read_skill`. Because this example takes the **agent-function** path rather than a class
+adapter, `server.py` splices the menu in itself — that is the `instructions=build_context("system")`
+argument on `run_stream_events`, and without it the read tool is offered while the menu is not.
+Pydantic AI appends run-level instructions to the agent's own, which is what keeps `agent.py` a
+standalone SDK script that knows nothing about ragbits.
+
+Ask for *"the trip briefing for my Lisbon booking"*, *"how much is a second bag on my Lisbon
+flight?"* or *"do I need a visa for Japan on a Polish passport?"* and watch the transcript: the
+`skills__read_skill` call comes first, then an answer in that skill's shape.
+
 ## Run it
 
 ```bash
@@ -58,7 +84,9 @@ each connection's scopes added to its OAuth consent screen. Only the Gmail scope
 ## Signing in
 
 This example is also the repo's sign-in test bed: it states **four ways in** as a list, which is the
-whole of adding a provider (`server.py`, and
+whole of adding a provider ([`../_shared/sign_in.py`](../_shared/sign_in.py), shared verbatim with
+the OpenAI and Claude examples so all three offer the same ways in and build the same callback
+URLs, and
 [Browser authentication](../../docs/features/authentication-and-isolation/browser-authentication.md)).
 
 | Provider | Comes from | On when |
@@ -104,7 +132,7 @@ uv run examples/pydantic_travel/server.py   # AG-UI server on http://127.0.0.1:8
 cd channels/web && npm run dev:chat             # ragbits chat UI on http://localhost:5173
 ```
 
-It registers the agent with `@ragbits.init_agent`: the decorated function gets
+It registers the agent with `@app.agent` on its own `rb2.create_app()` instance: the decorated function gets
 `(user_input, agui_history, agent_history, user_context, settings)` and yields the native
 Pydantic AI event stream; the `rb2-adapters-pydantic` package translates it to AG-UI events
 and the serving layer streams + persists everything (event log, agent memory, usage) per turn.

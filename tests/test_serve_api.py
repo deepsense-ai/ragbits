@@ -250,7 +250,7 @@ _CONFIRMATION_RESUME = [{"interruptId": "conf-1", "status": "resolved", "payload
 
 @pytest.mark.parametrize("preamble", [None, "This action needs your approval:"])
 def test_resume_after_a_confirmation_carries_no_new_user_input(client, preamble):
-    """Both real interrupt-resume wire shapes (ADR 0017, verified against `ChatStore`).
+    """Both real interrupt-resume wire shapes (ADR 0005, verified against `ChatStore`).
 
     The widget answers a confirmation by re-posting the conversation plus a `resume` entry; the
     user typed nothing new. `messagesOfConversation` emits only user and assistant-text items —
@@ -1031,6 +1031,40 @@ def test_delete_conversation_erases_it_end_to_end(client, db_conn, tenant):
     assert [key[1].startswith("deleted:") for key in turn_keys] == [True]
 
 
+@pytest.mark.parametrize("factory", ["application", "compatibility"])
+@pytest.mark.parametrize("erase_usage", ["tombstone", "delete"])
+def test_application_erase_policy_reaches_runtime_through_http(db_conn, tenant, monkeypatch, factory, erase_usage):
+    from rb2 import create_app
+
+    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
+    monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
+    monkeypatch.setenv("BASE_URL", "http://localhost:8000")
+    options = {
+        "adapters": {"stub": StubAdapter()},
+        "db": db_conn,
+        "extensions": {"web": web_extension()},
+        "erase_usage": erase_usage,
+    }
+    app = create_app().fastapi(**options) if factory == "application" else build_fastapi_app(**options)
+    with TestClient(app) as http:
+        response = http.post("/agui", json=_run_payload("policy", "record this turn"))
+        assert _sse_events(response.text)[-1]["type"] == "RUN_FINISHED"
+        assert _delete_conversation(http, "policy").status_code == 204
+        assert _replay(http, "policy").status_code == 404
+    with db_conn.read() as view:
+        assert view.prefix(AGUI_EVENTS, tenant) == []
+        assert view.prefix(MEMORY_JOURNAL, tenant) == []
+        for table in (TURNS, LLM_CALLS):
+            rows = view.prefix(table, tenant)
+            if erase_usage == "delete":
+                assert rows == []
+            else:
+                assert len(rows) == 1
+                key, row = rows[0]
+                assert key[1].startswith("deleted:")
+                assert row["input_tokens"] == 7
+
+
 def test_erase_landing_mid_run_cannot_be_resurrected_by_the_late_persist(client, db_conn, tenant):
     """The user deletes the conversation while the agent is still answering: the stream finishes
     for the client, but the turn's persistence is dropped — the erased conversation stays gone
@@ -1783,7 +1817,7 @@ def test_the_shutdown_budget_clips_what_teardown_may_still_spend(monkeypatch: py
     teardown — the replication drain, the background-task grace — runs after it and uvicorn bounds
     none of it. The contract's budget bounds the *process*, so every wait left in teardown is
     clipped to what remains of it (contract/agent-image/v1.md, "The process")."""
-    from rb2.serve import app as serve_app
+    from rb2.serve import lifecycle as serve_app
 
     monkeypatch.setattr(serve_app, "_shutdown_deadline", None)
     assert serve_app._remaining(20.0) == 20.0, "no budget stated: the wait keeps its own default"

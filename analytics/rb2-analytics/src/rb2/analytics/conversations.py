@@ -30,7 +30,9 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 
-from .facts import CURRENT_ROLES, labels_with_roles
+from rb2.db.analytics import calculate, calculation_row
+
+from ._bridge import decode_fact
 from .turns import TurnFact
 
 #: Prefix for the per-dimension label columns. Namespaced because a dimension is developer-named and
@@ -135,81 +137,17 @@ def conversation_fact(
     conversation: dict,
     turns: list[TurnFact],
 ) -> ConversationFact:
-    """Build one conversation's fact row from rows already read out of the database.
+    """Fold turn facts through the shared Rust calculation module.
 
-    Pure by construction: token, message, latency and cost rules are already settled in the turn
-    facts. This row only folds those additive measures to the conversation grain.
-
-    A gravestone (an erased conversation, whose ``metadata`` is ``None``) yields a row with
-    ``annotated=0`` and no label columns. It still has turns and spend, and hiding it would make the
-    table's totals disagree with the money actually spent.
+    Naive fact dates mean UTC; aware dates retain their offsets. Returned dates are aware.
     """
-    annotations = (conversation.get("metadata") or {}).get("annotations") or {}
-
-    main_labels: dict[str, str] = {}
-    labels = dropped = dimensions = 0
-    for dimension, record in sorted(annotations.items()):
-        if not isinstance(record, dict):
-            continue
-        pairs = labels_with_roles(record)
-        if not pairs:
-            continue
-        dimensions += 1
-        for label, role in pairs:
-            if role == "main":
-                main_labels[dimension] = label
-            if role in CURRENT_ROLES:
-                labels += 1
-            else:
-                dropped += 1
-
-    providers = {turn.provider for turn in turns if turn.provider is not None}
-    models = {turn.model for turn in turns if turn.model is not None}
-    starts = [turn.created_at for turn in turns]
-    priced_calls = sum(turn.priced_calls for turn in turns)
-    known_costs = [turn.cost_usd for turn in turns if turn.cost_usd is not None]
-    maxima = [turn.duration_ms for turn in turns if turn.duration_ms is not None]
-    created_at = conversation["created_at"]
-    last_activity_at = max(starts, default=None)
-
-    return ConversationFact(
-        tenant_id=tenant_id,
-        conversation_id=conversation_id,
-        agent=conversation.get("sdk"),
-        user_id=conversation.get("user_id"),
-        status=conversation.get("status"),
-        provider=next(iter(providers)) if len(providers) == 1 else None,
-        model=next(iter(models)) if len(models) == 1 else None,
-        created_at=created_at,
-        last_activity_at=last_activity_at,
-        duration_seconds=round(((last_activity_at or created_at) - created_at).total_seconds()),
-        turns=len(turns),
-        failed_turns=sum(turn.failed for turn in turns),
-        unharvested_turns=sum(turn.unharvested for turn in turns),
-        user_messages=sum(turn.user_messages for turn in turns),
-        assistant_messages=sum(turn.assistant_messages for turn in turns),
-        messages=sum(turn.messages for turn in turns),
-        tool_calls=sum(turn.tool_calls for turn in turns),
-        input_tokens=sum(turn.input_tokens for turn in turns),
-        output_tokens=sum(turn.output_tokens for turn in turns),
-        cached_tokens=sum(turn.cached_tokens for turn in turns),
-        total_tokens=sum(turn.total_tokens for turn in turns),
-        llm_calls=sum(turn.billed_calls for turn in turns),
-        billed_input_tokens=sum(turn.billed_input_tokens for turn in turns),
-        billed_output_tokens=sum(turn.billed_output_tokens for turn in turns),
-        billed_cached_tokens=sum(turn.billed_cached_tokens for turn in turns),
-        billed_cache_write_tokens=sum(turn.billed_cache_write_tokens for turn in turns),
-        priced_calls=priced_calls,
-        unpriced_calls=sum(turn.unpriced_calls for turn in turns),
-        cost_usd=sum(known_costs) if priced_calls else None,
-        latency_ms_total=sum(turn.latency_ms_total for turn in turns),
-        latency_samples=sum(turn.latency_samples for turn in turns),
-        max_latency_ms=max(maxima) if maxima else None,
-        providers=len(providers),
-        models=len(models),
-        dimensions=dimensions,
-        labels=labels,
-        dropped_labels=dropped,
-        annotated=int(dimensions > 0),
-        main_labels=main_labels,
+    row = calculate(
+        "conversation",
+        {
+            "tenant_id": tenant_id,
+            "conversation_id": conversation_id,
+            "conversation": calculation_row(conversation),
+            "turns": [turn.as_row() for turn in turns],
+        },
     )
+    return decode_fact(ConversationFact, row)

@@ -23,8 +23,9 @@ queryable uniformly.
 Storage is one embedded redb file per agent server (`$RAGBITS_STATE_DIR/ragbits.redb` when launched,
 `RAGBITS_DB_PATH` to override, `./.ragbits/ragbits.redb` for bare dev runs), opened through `rb2.db`
 (the PyO3 binding + Python layer: `Database`/`ReadView`/`WriteView`, module-namespaced
-`<module>/<table>` tables, write-own/read-all). Multimodal bytes go to `core/blobs` locally; the
-`GCSBlobStore` stub remains the swap point for production bytes in a GCP bucket.
+`<module>/<table>` tables, write-own/read-all). Multimodal bytes go to `core/blobs`,
+content-addressed by sha256 per tenant; no object-store backend sits behind it, and tiering the
+bytes to a bucket is not built ([where next](../../docs/concepts/where-next.md)).
 
 ### Design under test
 
@@ -71,7 +72,7 @@ rollup edits, no constraints to grow (the `sdk` fields are deliberately unconstr
 |------|------|
 | `history/config.py` | env loading, tenant + model defaults |
 | `history/db.py` | resolves the database file path (`RAGBITS_DB_PATH` / `$RAGBITS_STATE_DIR/ragbits.redb` / `./.ragbits/ragbits.redb`) and opens the one process-wide `rb2.db.Database` handle |
-| `history/blobs.py` | `BlobStore` protocol; `RedbBlobStore` (`core/blobs`, content-addressed per tenant) + `GCSBlobStore` stub |
+| `history/blobs.py` | `BlobStore` protocol; `RedbBlobStore` (`core/blobs`, content-addressed per tenant, insert-only) |
 | `history/tables.py` | the core module's table registry — every `core/*` table, its key shape, and the versioned schema (applied automatically at boot via `rb2.db.apply_schemas`) |
 | `history/stores/` | `base.py` = the single `HistoryStore` (all writes) + per-SDK codec modules — **pure storage code, imports no SDK** (fast + testable) |
 | `history/runners/` | shared runner bits (SDK version stamping, error summaries) used by the serve-path adapters |
@@ -128,8 +129,8 @@ report` prints the per-model cost rollup.
 
 Bytes never go inline in the log. Each runner replaces image/file bytes with a content-addressed
 `blob://<sha256>` reference (dedup for free) and stores the bytes via `BlobStore`; they are rehydrated
-right before a model call. Swap `RedbBlobStore` for `GCSBlobStore` in production without touching
-callers.
+right before a model call. `RedbBlobStore` is the one implementation of the core `BlobStore`
+seam; no second backing store is built.
 
 ### Identity & per-conversation stats
 
@@ -228,9 +229,10 @@ store = OpenAIAgentsStore(db)
    `raw_responses` order for OpenAI Agents.
 6. **Deployment** — the Cloud SQL plans this section used to carry are superseded by the embedded
    model ([ADR 0014](../../docs/adr/0014-storage-is-an-embedded-redb-file-per-agent-server.md)): one server process per database file, the launcher exports the state dir,
-   backup = copy the file while the server is down. What remains cloud-shaped: blobs → GCS via
-   `GCSBlobStore` (`blobs.storage='gcs'` + `uri`, swap point ready); API keys → Secret Manager
-   (not env); metrics API/UI as a separate service; access via least-privilege service accounts.
+   backup = copy the file while the server is down. What remains cloud-shaped: API keys → Secret
+   Manager (not env); metrics API/UI as a separate service; access via least-privilege service
+   accounts. Tiering blobs to a bucket is direction, not a decision taken here — it is recorded in
+   [where next](../../docs/concepts/where-next.md).
 7. **Security** — secrets in a secret manager (never in the database file / log); tenant isolation is
    enforced in the store layer (every key leads with `tenant_id`) — plus OS-level file permissions on
    the state dir; PII handling (we store full transcripts, so hash / pseudonymise `user_id` and redact
@@ -292,9 +294,11 @@ Decisions taken with this design (2026-07-06, task 0006) and the open ends:
   dumps a conversation (event log + metadata, one JSONL per conversation) to blob storage before
   deleting it from the database file — turning "delete" into "move to cold storage". Deferred until
   someone needs it; the purge engine is the hook point.
-- **GCS tiering (deferred):** `GCSBlobStore` stays a stub for now — with storage embedded per server
-  ([ADR 0014](../../docs/adr/0014-storage-is-an-embedded-redb-file-per-agent-server.md)), blob tiering to a bucket is the piece of the cloud story that survives; it will be
-  built when production bytes need it, not ahead of it.
+- **Blob tiering is not built:** the blob store as built is `core/blobs` — content-addressed by
+  sha256 per tenant (`RedbBlobStore`, insert-only, get-before-put). No object-store backend sits
+  behind it; tiering the bytes to a bucket is direction, not a decision
+  ([ADR 0011](../../docs/adr/0011-artifacts-and-blobs.md)), and it is recorded in
+  [where next](../../docs/concepts/where-next.md).
 - **Per-conversation erasure is implemented** (`erase_conversation` +
   `DELETE /api/conversations?conversation_id=…`): everything retention spares goes too — annotations, the
   attachment blobs the transcript references (shared uploads survive via the
@@ -536,7 +540,7 @@ get the memory-only rescue — consumer code is never silently re-run.
 
 - Frontend consumption of the history endpoints is not wired yet — the UI still lists conversations
   from IndexedDB; the server-side log is the source a future ChatHistoryPlugin fetch would replay
-  through the existing `mapToChatResponse` mapper.
+  through the web channel's fold (`channels/web/packages/agui/src/reducer.ts`).
 - Human-in-the-loop confirmations (`ragbits.confirmation_request` round-trip) and file upload are
   not implemented for the real agents.
 - One AG-UI event = one `agui_events` row (chatty; batch/compact per turn before production).

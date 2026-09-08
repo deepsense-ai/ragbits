@@ -1,4 +1,4 @@
-"""DB round-trips for the snapshot-SDK memory journal (ADR 0015 experiment).
+"""DB round-trips for the snapshot-SDK memory journal (ADR 0015).
 
 Runs on the shared embedded-database ``db_conn`` fixture. Payloads are synthetic JSON array
 chunks — the store never interprets deeper than "parse, concatenate", so no SDK is involved.

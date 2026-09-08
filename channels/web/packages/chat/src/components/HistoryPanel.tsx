@@ -26,8 +26,8 @@ export function HistoryPanel({
     client: HistoryClient
     activeId: string | null
     refreshKey?: string
-    /** Loads the picked conversation; the panel closes only once this resolves. */
-    onOpen: (conversationId: string) => Promise<void> | void
+    /** Loads the picked conversation; false means it failed or was superseded and keeps the panel open. */
+    onOpen: (conversationId: string) => Promise<void | boolean> | void
     onNew: () => void
     onDeleted: (conversationId: string) => void
     /** Enables the per-row rename action (opt-in, like in the sidebar). Renaming, like
@@ -45,8 +45,8 @@ export function HistoryPanel({
         setOpening(true)
         setError(null)
         try {
-            await onOpen(conversationId)
-            onDone()
+            const opened = await onOpen(conversationId)
+            if (opened !== false) onDone()
         } catch (err: unknown) {
             setError(err instanceof Error ? err.message : String(err))
         } finally {

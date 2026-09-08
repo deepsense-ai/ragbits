@@ -16,7 +16,8 @@ surface an app of this shape actually uses:
 - ``create_state_update`` to remember, across turns, which topics this user has already asked about,
 - ``create_followup_messages`` to suggest what to ask next,
 - ``create_usage_response`` to report what the turn cost,
-- ``ui_customization`` to brand the welcome screen.
+- ``ui_customization`` to brand the welcome screen,
+- ``create_confirmation_hook`` to gate a tool behind the reader's approval.
 
 Nothing here imports ragbits. ``server.py`` next to it is the entire v2 integration.
 
@@ -30,9 +31,17 @@ import os
 from collections.abc import AsyncGenerator
 
 from dotenv import load_dotenv
-from ragbits.agents import Agent
+from ragbits.agents import Agent, AgentRunContext
+from ragbits.agents.confirmation import ConfirmationRequest
+from ragbits.agents.hooks import create_confirmation_hook
 from ragbits.chat.interface import ChatInterface
-from ragbits.chat.interface.types import ChatContext, ChatResponseUnion, LiveUpdateType
+from ragbits.chat.interface.types import (
+    ChatContext,
+    ChatResponseUnion,
+    ConfirmationRequestContent,
+    ConfirmationRequestResponse,
+    LiveUpdateType,
+)
 from ragbits.chat.interface.ui_customization import HeaderCustomization, UICustomization
 from ragbits.core.llms import LiteLLM
 
@@ -80,9 +89,21 @@ DOCS: list[dict[str, str]] = [
 
 SYSTEM_PROMPT = """\
 You are a documentation help desk. Answer only from the excerpts you are given, quoting the exact \
-wording where it helps. If the excerpts do not cover the question, say so plainly and suggest what \
-the reader could look for instead — never invent behaviour.
+wording where it helps. If the excerpts do not cover the question, say so plainly — never invent \
+behaviour — and offer to file a documentation gap with `open_doc_ticket` so the writers learn what \
+is missing. Call that tool only when the reader agrees to it.
 """
+
+
+def open_doc_ticket(title: str, area: str) -> str:
+    """File a documentation gap with the docs team. Visible to the whole team, so it needs approval.
+
+    Args:
+        title: One line naming what the documentation fails to explain.
+        area: The part of the product it belongs to, e.g. "memory" or "adapters".
+    """
+    print(f"\n[open_doc_ticket] {area}: {title}")
+    return f"Filed DOC-{abs(hash(title)) % 10000:04d} ({area}): {title}"
 
 
 def _retrieve(question: str, limit: int = 2) -> list[dict[str, str]]:
@@ -129,24 +150,50 @@ class KnowledgeDesk(ChatInterface):
         for doc in docs:
             yield self.create_reference(title=doc["title"], content=doc["content"], url=doc["url"])
 
-        if not docs:
-            yield self.create_text_response(
-                "I could not find anything about that in the documentation. Try asking about "
-                "memory, adapters, connections, or artifacts."
-            )
-            return
-
-        excerpts = "\n\n".join(f"## {doc['title']}\n{doc['content']}" for doc in docs)
-        agent = Agent(llm=self._llm, prompt=SYSTEM_PROMPT)
+        # A miss is not a dead end: the agent still runs, so it can offer to file the gap as a
+        # ticket. Answering "nothing found" without that offer is what left the corpus stale.
+        excerpts = (
+            "\n\n".join(f"## {doc['title']}\n{doc['content']}" for doc in docs)
+            if docs
+            else "(nothing in the corpus matches this question)"
+        )
+        agent = Agent(
+            llm=self._llm,
+            prompt=SYSTEM_PROMPT,
+            tools=[open_doc_ticket],
+            # `open_doc_ticket` is visible to the whole docs team, so v1 pauses and asks before
+            # running it. Served on v2 that pause becomes an AG-UI run interrupt and the answer
+            # comes back as a resume — the approve/deny card in the chat UI is this hook, end to end.
+            hooks=[create_confirmation_hook(tool_names=["open_doc_ticket"])],
+        )
         agent.history = list(history)
         agent.keep_history = True
 
-        handle = agent.run_streaming(f"Excerpts:\n{excerpts}\n\nQuestion: {message}")
+        # v1 reads the reader's answer off the run context. `ChatContext.tool_confirmations` is
+        # where the mounted app receives it — on v1 from its own client, here from the resume the
+        # serving layer translated. Without it the desk would ask again on every turn.
+        run_context = AgentRunContext(tool_confirmations=list(context.tool_confirmations or []))
+        handle = agent.run_streaming(f"Excerpts:\n{excerpts}\n\nQuestion: {message}", context=run_context)
+
+        awaiting_approval = False
         async for item in handle:
             if isinstance(item, str):
                 yield self.create_text_response(item)
+            elif isinstance(item, ConfirmationRequest):
+                # v1's pause. The mapper turns this into the run's interrupt outcome, and the turn
+                # deliberately stores no memory, so the approved re-run reissues the same call.
+                awaiting_approval = True
+                yield ConfirmationRequestResponse(content=ConfirmationRequestContent(confirmation_request=item))
 
         yield self.create_usage_response(handle.usage)
+
+        # An unanswered question is not a covered topic: leave state and follow-ups until the
+        # reader answers, or the desk would count a ticket it never filed as ground covered.
+        if awaiting_approval:
+            return
+
+        if not docs:
+            return
 
         # State is how a v1 app remembers something *besides* the transcript. Here: the topics this
         # reader has already covered, which drives the follow-up suggestions below.

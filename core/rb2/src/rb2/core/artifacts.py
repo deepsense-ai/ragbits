@@ -5,10 +5,10 @@ collected in a per-turn :class:`ArtifactSink` (held in a ``ContextVar`` the adap
 run), then — right before ``RUN_FINISHED`` — persisted to the tenant's blob store and streamed as a
 ``ragbits.artifact`` CUSTOM event by :func:`drain_artifacts`. AG-UI multimodal content is input-only,
 so a produced file has no native protocol shape and earns the ``ragbits.artifact`` name
-(ADR 0004, generalizing the ``ragbits.image`` precedent).
+(ADR 0001, ADR 0011; generalizing the ``ragbits.image`` precedent).
 
 **Inbound** (user → agent): an uploaded file rides *native* AG-UI multimodal content on the trailing
-user message (ADR 0004: anything the protocol carries natively rides the protocol; ADR 0005:
+user message (ADR 0011: anything the protocol carries natively rides the protocol; ADR 0005:
 only the trailing message is new input). :func:`attachment_parts` pulls those parts off the run
 input; :func:`dehydrate_attachments` stores their bytes as tenant-scoped blobs and returns lean
 ``{name, mimeType, url}`` references for the log — the bytes stay out of the event log (*Blob* in

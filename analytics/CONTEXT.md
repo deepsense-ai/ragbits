@@ -24,7 +24,7 @@ _Avoid_: `Annotator` (the code name), category, taxonomy (bare)
 **Configured dimension**:
 A dimension an operator declared in the console rather than an app in code: a closed label set and
 a prompt an LLM classifies with, held by the launcher per agent and pulled by every instance
-([ADR 0075](../docs/adr/0075-annotation-dimensions-are-configured-in-the-launcher-and-pulled-by-instances.md)).
+([ADR 0078](../docs/adr/0078-annotation-dimensions-are-configured-in-the-launcher-and-pulled-by-instances.md)).
 _Avoid_: annotator config, taxonomy editor, dynamic dimension
 
 **Label**:
@@ -60,10 +60,10 @@ One full, index-free read of an agent's database across every tenant that produc
 tables and a summary computed over the whole scan; bounded by a deadline and a row cap.
 _Avoid_: query, report, aggregation
 
-**Analytics port**:
-The launcher's Rust re-implementation of the scan over the aggregate, which follows the Python
-module as the reference and is kept in sync by hand.
-_Avoid_: launcher analytics, second implementation
+**Analytics reader**:
+One source of a scan's conversation records: the embedded history or the launcher's aggregate,
+answering under the same calculation rules.
+_Avoid_: analytics port, second implementation
 
 **Pulse**:
 A small rollup of one scan for the console's agent card — totals, a last-hour usage series,
@@ -93,6 +93,6 @@ unpriced call is counted beside spend, never priced at zero.
 _Avoid_: paid call, priced request
 
 **Pricing**:
-The per-model, dated price rows spend is computed from; seeded in the Python module and
-duplicated by the analytics port.
+The per-model, dated price rows spend is computed from; both analytics readers share the
+same defaults, which an application can override.
 _Avoid_: rates, tariff, cost table

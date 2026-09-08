@@ -267,7 +267,7 @@ export type AguiContentPart = AguiTextPart | AguiFilePart
 export interface AguiMessage {
     id?: string
     role?: 'user' | 'assistant' | 'system' | 'tool' | 'developer' | string
-    /** Plain text, or multimodal parts when the user attached files (ADR 0004). */
+    /** Plain text, or multimodal parts when the user attached files (ADR 0011). */
     content?: string | AguiContentPart[] | null
     name?: string
     toolCalls?: Array<{

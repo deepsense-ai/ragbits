@@ -17,6 +17,7 @@ import sys
 from datetime import datetime
 
 from rb2.db import Database, ReadView
+from rb2.db.analytics import calculate
 
 from .pricing import call_row_cost_usd
 from .tables import CONVERSATIONS, LLM_CALLS, MESSAGES, TURNS
@@ -35,10 +36,7 @@ def total_tokens(row: dict) -> int:
     *or stored as NULL*, so a row missing one of them contributes what it does know rather than
     dropping out of the sum — or, before, raising on the addition.
     """
-    total = row.get("total_tokens")
-    if total is not None:
-        return total
-    return (row.get("input_tokens") or 0) + (row.get("output_tokens") or 0)
+    return calculate("total_tokens", {key: row.get(key) for key in ("total_tokens", "input_tokens", "output_tokens")})
 
 
 def _nones_last(value: object) -> tuple[bool, object]:

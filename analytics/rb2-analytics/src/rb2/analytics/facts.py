@@ -32,6 +32,10 @@ from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass
 from datetime import datetime
 
+from rb2.db.analytics import calculate, calculation_row
+
+from ._bridge import decode_fact
+
 #: A label's relationship to its dimension, in descending certainty.
 #:
 #: ``main`` and ``additional`` are what the conversation carries *now*, both written by the turn
@@ -93,32 +97,11 @@ class Fact:
 
 
 def labels_with_roles(record: dict) -> list[tuple[str, str]]:
-    """Split one stored dimension record into ``(label, role)`` pairs, order-preserving.
-
-    Handles both shipped renderers — ``ranked_labels`` writes ``{main, additional}``, ``single_label``
-    writes ``{main}`` alone — and tolerates a custom ``render`` that wrote neither, in which case
-    every label is recovered from ``seen`` as ``seen_only``. A label is emitted exactly once, at its
-    strongest role, so ``main`` also appearing in ``additional`` or ``seen`` cannot double-count it.
-    """
-    pairs: list[tuple[str, str]] = []
-    claimed: set[str] = set()
-
-    main = record.get("main")
-    if isinstance(main, str) and main:
-        pairs.append((main, "main"))
-        claimed.add(main)
-
-    for label in record.get("additional") or ():
-        if isinstance(label, str) and label and label not in claimed:
-            pairs.append((label, "additional"))
-            claimed.add(label)
-
-    for label in record.get("seen") or ():
-        if isinstance(label, str) and label and label not in claimed:
-            pairs.append((label, "seen_only"))
-            claimed.add(label)
-
-    return pairs
+    """Return each label once at its strongest role, using the shared calculation."""
+    return [
+        tuple(pair)
+        for pair in calculate("labels", {key: record[key] for key in ("main", "additional", "seen") if key in record})
+    ]
 
 
 def facts_for_conversation(
@@ -129,56 +112,27 @@ def facts_for_conversation(
     turn_time: Callable[[int], datetime | None],
     conv_turns: int,
 ) -> Iterator[Fact]:
-    """Flatten one conversation's annotations into facts.
+    """Resolve caller-owned turn times, then flatten annotations in the shared module.
 
-    ``turn_time`` resolves a ``turn_index`` to that turn's start; it is injected rather than looked
-    up here so this stays pure and testable without a database — the same seam
-    ``rb2.annotations`` uses for its own store. When it returns ``None`` (no turn row for the
-    stamped index) the conversation's own ``created_at`` stands in and every row from that dimension
-    is marked ``time_exact=False``.
-
-    Yields nothing for a conversation with no annotations, and for an erased gravestone — whose
-    ``metadata`` is ``None`` by construction, which is how annotations die.
+    Naive fact dates mean UTC; aware dates retain their offsets. Returned dates are aware.
     """
     annotations = (conversation.get("metadata") or {}).get("annotations") or {}
-    if not annotations:
-        return
-
-    conv_created_at = conversation["created_at"]
-    agent = conversation.get("sdk")
-    user_id = conversation.get("user_id")
-
-    for dimension, record in sorted(annotations.items()):
-        if not isinstance(record, dict):
-            continue
-        pairs = labels_with_roles(record)
-        if not pairs:
-            continue
-
-        turn_index = record.get("turn_index")
-        turn_index = turn_index if isinstance(turn_index, int) else 0
-        at = turn_time(turn_index)
-        dimension_time_exact = at is not None
-        at = at or conv_created_at
-
-        seen = record.get("seen") or ()
-        dim_label_count = sum(1 for _, role in pairs if role in CURRENT_ROLES)
-
-        for label, role in pairs:
-            yield Fact(
-                tenant_id=tenant_id,
-                conversation_id=conversation_id,
-                dimension=dimension,
-                label=label,
-                role=role,
-                version=str(record.get("version") or ""),
-                turn_index=turn_index,
-                at=at,
-                time_exact=dimension_time_exact and role in CURRENT_ROLES,
-                agent=agent,
-                user_id=user_id,
-                conv_created_at=conv_created_at,
-                conv_turns=conv_turns,
-                dim_label_count=dim_label_count,
-                dim_seen_count=len(seen),
-            )
+    times = {}
+    for record in annotations.values():
+        if isinstance(record, dict) and labels_with_roles(record):
+            index = record.get("turn_index")
+            index = index if isinstance(index, int) else 0
+            at = turn_time(index)
+            if at is not None:
+                times[index] = at
+    for row in calculate(
+        "annotations",
+        {
+            "tenant_id": tenant_id,
+            "conversation_id": conversation_id,
+            "conversation": calculation_row(conversation),
+            "times": times,
+            "conv_turns": conv_turns,
+        },
+    ):
+        yield decode_fact(Fact, row)

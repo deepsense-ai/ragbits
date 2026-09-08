@@ -78,6 +78,7 @@ jobs:
           --cov=extensions/rb2-bugreports/src
           --cov=extensions/rb2-connections/src
           --cov=extensions/rb2-feedback/src
+          --cov=extensions/rb2-skills/src
           --cov-fail-under=80
           tests/
 

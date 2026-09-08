@@ -71,6 +71,15 @@ class ToolDescriptor:
     model reaches the wrong provider) or refuses to run at all (Pydantic AI raises ``UserError`` and
     kills the turn). Baking the qualified name in here means an adapter *cannot* forget to namespace.
 
+    The obligation runs the other way too: **an adapter may not re-namespace on the wire.** Whatever
+    an SDK needs to call the tool internally, the name reaching the event log is this one, so a
+    consumer keyed on a tool name — the frontend's plan-tool fold, analytics, a channel's allowlist —
+    matches on every adapter or on none. Claude is the case that proves it: its tools ride an
+    in-process MCP server and the SDK reports them as ``mcp__{server}__{tool}``, so its mapper strips
+    that prefix back off (``rb2.adapters.claude.connected_tools.wire_name``). See
+    ``tests/test_tool_name_parity_across_adapters.py``, which checks the adapters against each other
+    rather than each against itself — the only way this class of drift shows up.
+
     ``method_name`` is the bare Python method, kept for logs and error messages. ``parameters`` is
     JSON Schema derived from the signature; adapters that infer schemas natively (Pydantic AI, OpenAI)
     ignore it, adapters that require an explicit one (Claude) read it.

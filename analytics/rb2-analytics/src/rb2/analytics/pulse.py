@@ -13,8 +13,10 @@ series rather than clamped into an edge bucket, which would draw a spike that ne
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from typing import Any
+
+from rb2.db.analytics import calculate
 
 from .scan import ScanResult
 
@@ -32,64 +34,14 @@ RECENT_LIMIT = 5
 TOTAL_KEYS = ("conversations", "turns", "messages", "total_tokens", "cost_usd", "complete")
 
 
-def _utc(moment: datetime) -> datetime:
-    """History rows carry aware timestamps; treat a naive one as UTC rather than crashing."""
-    return moment if moment.tzinfo is not None else moment.replace(tzinfo=timezone.utc)
-
-
 def pulse_payload(result: ScanResult, *, now: datetime) -> dict[str, Any]:
-    """Fold one :class:`ScanResult` into the card payload. Pure — ``now`` is the caller's."""
-    now = _utc(now)
-    start = now - timedelta(minutes=WINDOW_MINUTES)
-    bucket_span = timedelta(minutes=BUCKET_MINUTES)
-    bucket_count = WINDOW_MINUTES // BUCKET_MINUTES
-    buckets = [
-        {"start": (start + index * bucket_span).isoformat(), "turns": 0, "total_tokens": 0}
-        for index in range(bucket_count)
-    ]
-
-    window_turns = 0
-    window_tokens = 0
-    window_failed = 0
-    latest_by_agent: dict[str, Any] = {}
-    for turn in result.turns:
-        at = _utc(turn.created_at)
-        previous = latest_by_agent.get(turn.agent)
-        if previous is None or at > previous[0]:
-            latest_by_agent[turn.agent] = (at, turn)
-        if not (start <= at <= now):
-            continue
-        window_turns += 1
-        window_tokens += turn.total_tokens
-        window_failed += turn.failed
-        index = min(int((at - start) / bucket_span), bucket_count - 1)
-        buckets[index]["turns"] += 1
-        buckets[index]["total_tokens"] += turn.total_tokens
-
-    recent = sorted(latest_by_agent.values(), key=lambda pair: pair[0], reverse=True)[:RECENT_LIMIT]
-    totals = {key: result.totals.get(key) for key in TOTAL_KEYS}
-    return {
-        "generated_at": now.isoformat(),
-        "window": {
-            "minutes": WINDOW_MINUTES,
-            "bucket_minutes": BUCKET_MINUTES,
-            "start": start.isoformat(),
-            "end": now.isoformat(),
+    """Fold the retained turns through the same calculation the launcher uses."""
+    return calculate(
+        "pulse",
+        {
+            "turns": [turn.as_row() for turn in result.turns],
+            "totals": result.totals,
+            "stats": result.stats.as_dict(),
+            "now": now,
         },
-        "totals": totals,
-        "window_totals": {"turns": window_turns, "total_tokens": window_tokens, "failed_turns": window_failed},
-        "buckets": buckets,
-        "recent": [
-            {
-                "agent": turn.agent,
-                "at": at.isoformat(),
-                "conversation_id": turn.conversation_id,
-                "status": turn.status,
-            }
-            for at, turn in recent
-        ],
-        # A truncated scan retained only some turn rows, so the series (folded from retained
-        # rows) may undercount. Said outright so the card can mark itself approximate instead
-        # of presenting a sample as the population.
-        "exact": not result.stats.truncated and result.stats.summary_complete,
-    }
+    )

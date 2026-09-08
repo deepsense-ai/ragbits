@@ -1,0 +1,38 @@
+[
+  {
+    "provider": "openai",
+    "model": "gpt-4o-mini",
+    "effective_from": "2026-01-01T00:00:00+00:00",
+    "input_usd_per_mtok": 0.15,
+    "output_usd_per_mtok": 0.6,
+    "cached_input_usd_per_mtok": 0.075,
+    "cache_write_usd_per_mtok": null
+  },
+  {
+    "provider": "openai",
+    "model": "gpt-4o-mini-2024-07-18",
+    "effective_from": "2026-01-01T00:00:00+00:00",
+    "input_usd_per_mtok": 0.15,
+    "output_usd_per_mtok": 0.6,
+    "cached_input_usd_per_mtok": 0.075,
+    "cache_write_usd_per_mtok": null
+  },
+  {
+    "provider": "anthropic",
+    "model": "claude-haiku-4-5",
+    "effective_from": "2026-01-01T00:00:00+00:00",
+    "input_usd_per_mtok": 1.0,
+    "output_usd_per_mtok": 5.0,
+    "cached_input_usd_per_mtok": 0.1,
+    "cache_write_usd_per_mtok": 1.25
+  },
+  {
+    "provider": "anthropic",
+    "model": "claude-haiku-4-5-20251001",
+    "effective_from": "2026-01-01T00:00:00+00:00",
+    "input_usd_per_mtok": 1.0,
+    "output_usd_per_mtok": 5.0,
+    "cached_input_usd_per_mtok": 0.1,
+    "cache_write_usd_per_mtok": 1.25
+  }
+]

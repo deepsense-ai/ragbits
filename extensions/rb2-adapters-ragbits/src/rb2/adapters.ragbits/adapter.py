@@ -199,7 +199,7 @@ def _with_attachments(prior: list[dict], run_input: Any, *, resuming: bool = Fal
     uploaded file becomes part of the conversation the next turn continues from — the same
     treatment the OpenAI adapter gives it. The bytes ride the memory journal inline (a ``data:``
     URI) because that is what the model has to see on a later turn; the *event log* stores only the
-    ``blob://`` ref the serve layer dehydrated (ADR 0004).
+    ``blob://`` ref the serve layer dehydrated (ADR 0011).
 
     ``resuming`` makes the lookup walk back to the last *user* message instead of reading the tail:
     on a confirmation resume the interrupted turn stored no memory and the replay ends with v1's

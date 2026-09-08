@@ -14,8 +14,11 @@ import { ChatStore } from '@ragbits/agui'
 import { TurnNotice, useTurnNotice } from '../src/components/TurnNotice'
 import { ChatWidget } from '../src/ChatWidget'
 
+const harnessStores: ChatStore[] = []
+
 afterEach(() => {
     cleanup()
+    harnessStores.splice(0).forEach((store) => store.dispose())
     vi.unstubAllGlobals()
 })
 
@@ -28,7 +31,17 @@ const BACK_IN_COMPOSER = /back in the composer/i
 const DISMISS_BUTTON = /dismiss/i
 
 function newStore(): ChatStore {
-    return new ChatStore({ url: 'http://test.local/agui' })
+    // These harness tests deliver their own wire events. A real request can fail later and
+    // overwrite the refusal under test with a transport error; keep it pending until teardown.
+    vi.stubGlobal('fetch', vi.fn((_url: string, init: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+            init.signal?.addEventListener('abort', () =>
+                reject(new DOMException('Aborted', 'AbortError')))
+        })
+    ))
+    const store = new ChatStore({ url: 'http://test.local/agui' })
+    harnessStores.push(store)
+    return store
 }
 
 /** The wire frames of one complete, successful turn. */

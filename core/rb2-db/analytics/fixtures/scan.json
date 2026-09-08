@@ -1,0 +1,1444 @@
+{
+  "now": "2026-08-01T12:10:00+00:00",
+  "rows": {
+    "conversations": [
+      {
+        "key": [
+          "a",
+          "same"
+        ],
+        "value": {
+          "sdk": "agent",
+          "user_id": "owner",
+          "status": "active",
+          "created_at": "2026-08-01T12:00:00+00:00",
+          "metadata": {
+            "annotations": {
+              "topic": {
+                "main": "billing",
+                "additional": [
+                  "billing",
+                  "other",
+                  "",
+                  "other"
+                ],
+                "seen": [
+                  "billing",
+                  "old"
+                ],
+                "turn_index": 0,
+                "version": 0
+              },
+              "missing": {
+                "seen": [
+                  "lost"
+                ],
+                "turn_index": 99
+              }
+            }
+          }
+        }
+      },
+      {
+        "key": [
+          "a",
+          "skipped"
+        ],
+        "value": {
+          "sdk": null,
+          "user_id": "owner",
+          "status": "active",
+          "created_at": "2026-08-01T12:00:00+00:00",
+          "metadata": {}
+        }
+      },
+      {
+        "key": [
+          "b",
+          "same"
+        ],
+        "value": {
+          "sdk": "second",
+          "user_id": "owner",
+          "status": "deleted",
+          "created_at": "2026-08-01T12:00:00+00:00",
+          "metadata": null
+        }
+      },
+      {
+        "key": [
+          "b",
+          "untouched"
+        ],
+        "value": {
+          "sdk": "empty",
+          "user_id": "owner",
+          "status": "active",
+          "created_at": "2026-08-01T12:00:00+00:00",
+          "metadata": {}
+        }
+      }
+    ],
+    "turns": [
+      {
+        "key": [
+          "a",
+          "same",
+          0,
+          0
+        ],
+        "value": {
+          "sdk": "agent",
+          "provider": "openai",
+          "model": "gpt-4o-mini",
+          "input_tokens": 100,
+          "output_tokens": 20,
+          "total_tokens": null,
+          "cached_tokens": null,
+          "tool_calls": 0,
+          "latency_ms": 500,
+          "status": "ok",
+          "error": null,
+          "raw": {},
+          "actor_user_id": "user-1",
+          "created_at": "2026-08-01T12:00:00.500001+00:00"
+        }
+      },
+      {
+        "key": [
+          "a",
+          "same",
+          0,
+          1
+        ],
+        "value": {
+          "sdk": "agent",
+          "provider": "anthropic",
+          "model": "other",
+          "input_tokens": 100,
+          "output_tokens": 20,
+          "total_tokens": 999,
+          "cached_tokens": null,
+          "tool_calls": 0,
+          "latency_ms": 501,
+          "status": "error",
+          "error": null,
+          "raw": {},
+          "actor_user_id": "user-1",
+          "created_at": "2026-08-01T12:00:01+00:00"
+        }
+      },
+      {
+        "key": [
+          "a",
+          "same",
+          1,
+          0
+        ],
+        "value": {
+          "sdk": "agent",
+          "provider": "openai",
+          "model": "gpt-4o-mini",
+          "input_tokens": 100,
+          "output_tokens": 20,
+          "total_tokens": null,
+          "cached_tokens": null,
+          "tool_calls": 0,
+          "latency_ms": null,
+          "status": "unharvested",
+          "error": null,
+          "raw": {},
+          "actor_user_id": "user-1",
+          "created_at": "2026-08-01T12:05:00+00:00"
+        }
+      },
+      {
+        "key": [
+          "b",
+          "same",
+          0,
+          0
+        ],
+        "value": {
+          "sdk": "agent",
+          "provider": "openai",
+          "model": "gpt-4o-mini",
+          "input_tokens": null,
+          "output_tokens": null,
+          "total_tokens": null,
+          "cached_tokens": null,
+          "tool_calls": 0,
+          "latency_ms": null,
+          "status": "ok",
+          "error": null,
+          "raw": {},
+          "actor_user_id": "user-1",
+          "created_at": "2026-08-01T12:00:00+00:00"
+        }
+      }
+    ],
+    "llm_calls": [
+      {
+        "key": [
+          "a",
+          "same",
+          0,
+          0
+        ],
+        "value": {
+          "sdk": "agent",
+          "provider": "openai",
+          "model": "gpt-4o-mini",
+          "agent_id": null,
+          "provider_response_id": "resp-0",
+          "input_tokens": 1000,
+          "output_tokens": 100,
+          "cached_tokens": null,
+          "cache_write_tokens": null,
+          "raw": {},
+          "created_at": "2026-08-01T12:00:00+00:00"
+        }
+      },
+      {
+        "key": [
+          "a",
+          "same",
+          0,
+          1
+        ],
+        "value": {
+          "sdk": "agent",
+          "provider": "openai",
+          "model": "gpt-4o-mini",
+          "agent_id": null,
+          "provider_response_id": "resp-0",
+          "input_tokens": 1000,
+          "output_tokens": 100,
+          "cached_tokens": null,
+          "cache_write_tokens": null,
+          "raw": {},
+          "created_at": "malformed"
+        }
+      },
+      {
+        "key": [
+          "a",
+          "same",
+          1,
+          0
+        ],
+        "value": {
+          "sdk": "agent",
+          "provider": "openai",
+          "model": "gpt-4o-mini",
+          "agent_id": null,
+          "provider_response_id": "resp-0",
+          "input_tokens": null,
+          "output_tokens": null,
+          "cached_tokens": null,
+          "cache_write_tokens": null,
+          "raw": {},
+          "created_at": "2026-08-01T12:00:00+00:00"
+        }
+      },
+      {
+        "key": [
+          "b",
+          "same",
+          0,
+          0
+        ],
+        "value": {
+          "sdk": "agent",
+          "provider": "openai",
+          "model": "unknown",
+          "agent_id": null,
+          "provider_response_id": "resp-0",
+          "input_tokens": 1000,
+          "output_tokens": 100,
+          "cached_tokens": null,
+          "cache_write_tokens": null,
+          "raw": {},
+          "created_at": "2026-08-01T12:00:00+00:00"
+        }
+      }
+    ],
+    "agui_events": [
+      {
+        "key": [
+          "a",
+          "same",
+          0
+        ],
+        "value": {
+          "turn_index": 0,
+          "created_at": "2026-08-01T12:00:00+00:00",
+          "event_type": "CUSTOM",
+          "event": {
+            "type": "CUSTOM",
+            "name": "ragbits.user_message"
+          }
+        }
+      },
+      {
+        "key": [
+          "a",
+          "same",
+          1
+        ],
+        "value": {
+          "turn_index": 0,
+          "created_at": "2026-08-01T12:00:00+00:00",
+          "event_type": "TEXT_MESSAGE_START",
+          "event": {
+            "type": "TEXT_MESSAGE_START"
+          }
+        }
+      },
+      {
+        "key": [
+          "a",
+          "same",
+          2
+        ],
+        "value": {
+          "turn_index": 0,
+          "created_at": "2026-08-01T12:00:00+00:00",
+          "event_type": "ACTIVITY_SNAPSHOT",
+          "event": {
+            "type": "ACTIVITY_SNAPSHOT",
+            "activityType": "SUBAGENTS",
+            "content": {
+              "subagents": [
+                {
+                  "label": "worker"
+                },
+                {
+                  "label": "worker"
+                },
+                null
+              ]
+            }
+          }
+        }
+      },
+      {
+        "key": [
+          "a",
+          "same",
+          3
+        ],
+        "value": {
+          "turn_index": 0,
+          "created_at": "2026-08-01T12:00:00+00:00",
+          "event_type": "TEXT_MESSAGE_CONTENT",
+          "event": {
+            "type": "TEXT_MESSAGE_CONTENT"
+          }
+        }
+      }
+    ]
+  },
+  "cases": [
+    {
+      "limit": 10000,
+      "facts": {
+        "scope": {
+          "all_tenants": true,
+          "agents": [
+            "agent",
+            "empty",
+            "second"
+          ],
+          "limit": 10000,
+          "deadline_seconds": 10.0
+        },
+        "stats": {
+          "total_conversations": 3,
+          "scanned_conversations": 3,
+          "returned_conversations": 3,
+          "returned_rows": 11,
+          "annotated_conversations": 1,
+          "annotation_facts": 4,
+          "returned_annotation_facts": 4,
+          "inexact_time_facts": 2,
+          "truncated": false,
+          "summary_complete": true,
+          "stop_reason": null
+        },
+        "summary": {
+          "complete": true,
+          "facts": 4,
+          "current_facts": 2,
+          "sticky_only_facts": 2,
+          "annotated_conversations": 1,
+          "dimensions": 2,
+          "labels": 4,
+          "inexact_time_facts": 2,
+          "first_at": "2026-08-01T12:00:00.500001+00:00",
+          "last_at": "2026-08-01T12:00:00.500001+00:00",
+          "total_conversations": 3,
+          "annotated_share": 0.3333333333333333
+        },
+        "totals": {
+          "complete": true,
+          "conversations": 3,
+          "annotated_conversations": 1,
+          "user_messages": 1,
+          "assistant_messages": 1,
+          "messages": 2,
+          "turns": 3,
+          "failed_turns": 1,
+          "unharvested_turns": 1,
+          "tool_calls": 0,
+          "input_tokens": 300,
+          "output_tokens": 60,
+          "cached_tokens": 0,
+          "total_tokens": 1239,
+          "billed_calls": 4,
+          "billed_input_tokens": 3000,
+          "billed_output_tokens": 300,
+          "billed_cached_tokens": 0,
+          "billed_cache_write_tokens": 0,
+          "priced_calls": 2,
+          "unpriced_calls": 2,
+          "cost_usd": 0.00021,
+          "latency_ms_total": 1001,
+          "latency_samples": 2,
+          "avg_latency_ms": 500,
+          "max_latency_ms": 501
+        },
+        "dimensions": [
+          "missing",
+          "topic"
+        ],
+        "label_columns": [
+          "ann_missing",
+          "ann_topic"
+        ],
+        "conversations": [
+          {
+            "tenant_id": "a",
+            "conversation_id": "same",
+            "agent": "agent",
+            "user_id": "owner",
+            "status": "active",
+            "provider": "openai",
+            "model": "gpt-4o-mini",
+            "created_at": "2026-08-01T12:00:00+00:00",
+            "last_activity_at": "2026-08-01T12:00:00+00:00",
+            "duration_seconds": 0,
+            "turns": 2,
+            "failed_turns": 1,
+            "unharvested_turns": 1,
+            "user_messages": 1,
+            "assistant_messages": 1,
+            "messages": 2,
+            "tool_calls": 0,
+            "input_tokens": 300,
+            "output_tokens": 60,
+            "cached_tokens": 0,
+            "total_tokens": 1239,
+            "llm_calls": 3,
+            "billed_input_tokens": 2000,
+            "billed_output_tokens": 200,
+            "billed_cached_tokens": 0,
+            "billed_cache_write_tokens": 0,
+            "priced_calls": 2,
+            "unpriced_calls": 1,
+            "cost_usd": 0.00021,
+            "latency_ms_total": 1001,
+            "latency_samples": 2,
+            "max_latency_ms": 501,
+            "providers": 1,
+            "models": 1,
+            "dimensions": 2,
+            "labels": 2,
+            "dropped_labels": 2,
+            "annotated": 1,
+            "ann_missing": null,
+            "ann_topic": "billing"
+          },
+          {
+            "tenant_id": "b",
+            "conversation_id": "same",
+            "agent": "second",
+            "user_id": "owner",
+            "status": "deleted",
+            "provider": "openai",
+            "model": null,
+            "created_at": "2026-08-01T12:00:00+00:00",
+            "last_activity_at": "2026-08-01T12:00:00+00:00",
+            "duration_seconds": 0,
+            "turns": 1,
+            "failed_turns": 0,
+            "unharvested_turns": 0,
+            "user_messages": 0,
+            "assistant_messages": 0,
+            "messages": 0,
+            "tool_calls": 0,
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "cached_tokens": 0,
+            "total_tokens": 0,
+            "llm_calls": 1,
+            "billed_input_tokens": 1000,
+            "billed_output_tokens": 100,
+            "billed_cached_tokens": 0,
+            "billed_cache_write_tokens": 0,
+            "priced_calls": 0,
+            "unpriced_calls": 1,
+            "cost_usd": null,
+            "latency_ms_total": 0,
+            "latency_samples": 0,
+            "max_latency_ms": null,
+            "providers": 1,
+            "models": 0,
+            "dimensions": 0,
+            "labels": 0,
+            "dropped_labels": 0,
+            "annotated": 0,
+            "ann_missing": null,
+            "ann_topic": null
+          },
+          {
+            "tenant_id": "b",
+            "conversation_id": "untouched",
+            "agent": "empty",
+            "user_id": "owner",
+            "status": "active",
+            "provider": null,
+            "model": null,
+            "created_at": "2026-08-01T12:00:00+00:00",
+            "last_activity_at": null,
+            "duration_seconds": 0,
+            "turns": 0,
+            "failed_turns": 0,
+            "unharvested_turns": 0,
+            "user_messages": 0,
+            "assistant_messages": 0,
+            "messages": 0,
+            "tool_calls": 0,
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "cached_tokens": 0,
+            "total_tokens": 0,
+            "llm_calls": 0,
+            "billed_input_tokens": 0,
+            "billed_output_tokens": 0,
+            "billed_cached_tokens": 0,
+            "billed_cache_write_tokens": 0,
+            "priced_calls": 0,
+            "unpriced_calls": 0,
+            "cost_usd": null,
+            "latency_ms_total": 0,
+            "latency_samples": 0,
+            "max_latency_ms": null,
+            "providers": 0,
+            "models": 0,
+            "dimensions": 0,
+            "labels": 0,
+            "dropped_labels": 0,
+            "annotated": 0,
+            "ann_missing": null,
+            "ann_topic": null
+          }
+        ],
+        "turns": [
+          {
+            "tenant_id": "a",
+            "conversation_id": "same",
+            "turn_index": 0,
+            "agent": "agent",
+            "provider": null,
+            "model": null,
+            "status": "error",
+            "created_at": "2026-08-01T12:00:00+00:00",
+            "duration_ms": 501,
+            "source_rows": 2,
+            "failed": 1,
+            "unharvested": 0,
+            "user_messages": 1,
+            "assistant_messages": 1,
+            "messages": 2,
+            "tool_calls": 0,
+            "input_tokens": 200,
+            "output_tokens": 40,
+            "cached_tokens": 0,
+            "total_tokens": 1119,
+            "billed_calls": 2,
+            "billed_input_tokens": 2000,
+            "billed_output_tokens": 200,
+            "billed_cached_tokens": 0,
+            "billed_cache_write_tokens": 0,
+            "priced_calls": 1,
+            "unpriced_calls": 1,
+            "cost_usd": 0.00021,
+            "latency_ms_total": 1001,
+            "latency_samples": 2
+          },
+          {
+            "tenant_id": "a",
+            "conversation_id": "same",
+            "turn_index": 1,
+            "agent": "agent",
+            "provider": "openai",
+            "model": "gpt-4o-mini",
+            "status": "unharvested",
+            "created_at": "2026-08-01T12:00:00+00:00",
+            "duration_ms": null,
+            "source_rows": 1,
+            "failed": 0,
+            "unharvested": 1,
+            "user_messages": 0,
+            "assistant_messages": 0,
+            "messages": 0,
+            "tool_calls": 0,
+            "input_tokens": 100,
+            "output_tokens": 20,
+            "cached_tokens": 0,
+            "total_tokens": 120,
+            "billed_calls": 1,
+            "billed_input_tokens": 0,
+            "billed_output_tokens": 0,
+            "billed_cached_tokens": 0,
+            "billed_cache_write_tokens": 0,
+            "priced_calls": 1,
+            "unpriced_calls": 0,
+            "cost_usd": 0.0,
+            "latency_ms_total": 0,
+            "latency_samples": 0
+          },
+          {
+            "tenant_id": "b",
+            "conversation_id": "same",
+            "turn_index": 0,
+            "agent": "second",
+            "provider": "openai",
+            "model": null,
+            "status": "ok",
+            "created_at": "2026-08-01T12:00:00+00:00",
+            "duration_ms": null,
+            "source_rows": 1,
+            "failed": 0,
+            "unharvested": 0,
+            "user_messages": 0,
+            "assistant_messages": 0,
+            "messages": 0,
+            "tool_calls": 0,
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "cached_tokens": 0,
+            "total_tokens": 0,
+            "billed_calls": 1,
+            "billed_input_tokens": 1000,
+            "billed_output_tokens": 100,
+            "billed_cached_tokens": 0,
+            "billed_cache_write_tokens": 0,
+            "priced_calls": 0,
+            "unpriced_calls": 1,
+            "cost_usd": null,
+            "latency_ms_total": 0,
+            "latency_samples": 0
+          }
+        ],
+        "annotations": [
+          {
+            "tenant_id": "a",
+            "conversation_id": "same",
+            "dimension": "missing",
+            "label": "lost",
+            "role": "seen_only",
+            "version": "",
+            "turn_index": 99,
+            "at": "2026-08-01T12:00:00+00:00",
+            "time_exact": 0,
+            "agent": "agent",
+            "user_id": "owner",
+            "conv_created_at": "2026-08-01T12:00:00+00:00",
+            "conv_turns": 2,
+            "dim_label_count": 0,
+            "dim_seen_count": 1,
+            "is_current": 0
+          },
+          {
+            "tenant_id": "a",
+            "conversation_id": "same",
+            "dimension": "topic",
+            "label": "billing",
+            "role": "main",
+            "version": "",
+            "turn_index": 0,
+            "at": "2026-08-01T12:00:00.500001+00:00",
+            "time_exact": 1,
+            "agent": "agent",
+            "user_id": "owner",
+            "conv_created_at": "2026-08-01T12:00:00+00:00",
+            "conv_turns": 2,
+            "dim_label_count": 2,
+            "dim_seen_count": 2,
+            "is_current": 1
+          },
+          {
+            "tenant_id": "a",
+            "conversation_id": "same",
+            "dimension": "topic",
+            "label": "other",
+            "role": "additional",
+            "version": "",
+            "turn_index": 0,
+            "at": "2026-08-01T12:00:00.500001+00:00",
+            "time_exact": 1,
+            "agent": "agent",
+            "user_id": "owner",
+            "conv_created_at": "2026-08-01T12:00:00+00:00",
+            "conv_turns": 2,
+            "dim_label_count": 2,
+            "dim_seen_count": 2,
+            "is_current": 1
+          },
+          {
+            "tenant_id": "a",
+            "conversation_id": "same",
+            "dimension": "topic",
+            "label": "old",
+            "role": "seen_only",
+            "version": "",
+            "turn_index": 0,
+            "at": "2026-08-01T12:00:00.500001+00:00",
+            "time_exact": 0,
+            "agent": "agent",
+            "user_id": "owner",
+            "conv_created_at": "2026-08-01T12:00:00+00:00",
+            "conv_turns": 2,
+            "dim_label_count": 2,
+            "dim_seen_count": 2,
+            "is_current": 0
+          }
+        ],
+        "subagents": [
+          {
+            "tenant_id": "a",
+            "conversation_id": "same",
+            "turn_index": 0,
+            "agent": "agent",
+            "subagent": "worker",
+            "at": "2026-08-01T12:00:00+00:00"
+          }
+        ]
+      },
+      "pulse": {
+        "generated_at": "2026-08-01T12:10:00+00:00",
+        "window": {
+          "minutes": 60,
+          "bucket_minutes": 5,
+          "start": "2026-08-01T11:10:00+00:00",
+          "end": "2026-08-01T12:10:00+00:00"
+        },
+        "totals": {
+          "conversations": 3,
+          "turns": 3,
+          "messages": 2,
+          "total_tokens": 1239,
+          "cost_usd": 0.00021,
+          "complete": true
+        },
+        "window_totals": {
+          "turns": 3,
+          "total_tokens": 1239,
+          "failed_turns": 1
+        },
+        "buckets": [
+          {
+            "start": "2026-08-01T11:10:00+00:00",
+            "turns": 0,
+            "total_tokens": 0
+          },
+          {
+            "start": "2026-08-01T11:15:00+00:00",
+            "turns": 0,
+            "total_tokens": 0
+          },
+          {
+            "start": "2026-08-01T11:20:00+00:00",
+            "turns": 0,
+            "total_tokens": 0
+          },
+          {
+            "start": "2026-08-01T11:25:00+00:00",
+            "turns": 0,
+            "total_tokens": 0
+          },
+          {
+            "start": "2026-08-01T11:30:00+00:00",
+            "turns": 0,
+            "total_tokens": 0
+          },
+          {
+            "start": "2026-08-01T11:35:00+00:00",
+            "turns": 0,
+            "total_tokens": 0
+          },
+          {
+            "start": "2026-08-01T11:40:00+00:00",
+            "turns": 0,
+            "total_tokens": 0
+          },
+          {
+            "start": "2026-08-01T11:45:00+00:00",
+            "turns": 0,
+            "total_tokens": 0
+          },
+          {
+            "start": "2026-08-01T11:50:00+00:00",
+            "turns": 0,
+            "total_tokens": 0
+          },
+          {
+            "start": "2026-08-01T11:55:00+00:00",
+            "turns": 0,
+            "total_tokens": 0
+          },
+          {
+            "start": "2026-08-01T12:00:00+00:00",
+            "turns": 3,
+            "total_tokens": 1239
+          },
+          {
+            "start": "2026-08-01T12:05:00+00:00",
+            "turns": 0,
+            "total_tokens": 0
+          }
+        ],
+        "recent": [
+          {
+            "agent": "agent",
+            "at": "2026-08-01T12:00:00+00:00",
+            "conversation_id": "same",
+            "status": "error"
+          },
+          {
+            "agent": "second",
+            "at": "2026-08-01T12:00:00+00:00",
+            "conversation_id": "same",
+            "status": "ok"
+          }
+        ],
+        "exact": true
+      }
+    },
+    {
+      "limit": 1,
+      "facts": {
+        "scope": {
+          "all_tenants": true,
+          "agents": [
+            "agent",
+            "empty",
+            "second"
+          ],
+          "limit": 1,
+          "deadline_seconds": 10.0
+        },
+        "stats": {
+          "total_conversations": 3,
+          "scanned_conversations": 3,
+          "returned_conversations": 0,
+          "returned_rows": 0,
+          "annotated_conversations": 1,
+          "annotation_facts": 4,
+          "returned_annotation_facts": 0,
+          "inexact_time_facts": 2,
+          "truncated": true,
+          "summary_complete": true,
+          "stop_reason": null
+        },
+        "summary": {
+          "complete": true,
+          "facts": 4,
+          "current_facts": 2,
+          "sticky_only_facts": 2,
+          "annotated_conversations": 1,
+          "dimensions": 2,
+          "labels": 4,
+          "inexact_time_facts": 2,
+          "first_at": "2026-08-01T12:00:00.500001+00:00",
+          "last_at": "2026-08-01T12:00:00.500001+00:00",
+          "total_conversations": 3,
+          "annotated_share": 0.3333333333333333
+        },
+        "totals": {
+          "complete": true,
+          "conversations": 3,
+          "annotated_conversations": 1,
+          "user_messages": 1,
+          "assistant_messages": 1,
+          "messages": 2,
+          "turns": 3,
+          "failed_turns": 1,
+          "unharvested_turns": 1,
+          "tool_calls": 0,
+          "input_tokens": 300,
+          "output_tokens": 60,
+          "cached_tokens": 0,
+          "total_tokens": 1239,
+          "billed_calls": 4,
+          "billed_input_tokens": 3000,
+          "billed_output_tokens": 300,
+          "billed_cached_tokens": 0,
+          "billed_cache_write_tokens": 0,
+          "priced_calls": 2,
+          "unpriced_calls": 2,
+          "cost_usd": 0.00021,
+          "latency_ms_total": 1001,
+          "latency_samples": 2,
+          "avg_latency_ms": 500,
+          "max_latency_ms": 501
+        },
+        "dimensions": [
+          "missing",
+          "topic"
+        ],
+        "label_columns": [
+          "ann_missing",
+          "ann_topic"
+        ],
+        "conversations": [],
+        "turns": [],
+        "annotations": [],
+        "subagents": []
+      },
+      "pulse": {
+        "generated_at": "2026-08-01T12:10:00+00:00",
+        "window": {
+          "minutes": 60,
+          "bucket_minutes": 5,
+          "start": "2026-08-01T11:10:00+00:00",
+          "end": "2026-08-01T12:10:00+00:00"
+        },
+        "totals": {
+          "conversations": 3,
+          "turns": 3,
+          "messages": 2,
+          "total_tokens": 1239,
+          "cost_usd": 0.00021,
+          "complete": true
+        },
+        "window_totals": {
+          "turns": 0,
+          "total_tokens": 0,
+          "failed_turns": 0
+        },
+        "buckets": [
+          {
+            "start": "2026-08-01T11:10:00+00:00",
+            "turns": 0,
+            "total_tokens": 0
+          },
+          {
+            "start": "2026-08-01T11:15:00+00:00",
+            "turns": 0,
+            "total_tokens": 0
+          },
+          {
+            "start": "2026-08-01T11:20:00+00:00",
+            "turns": 0,
+            "total_tokens": 0
+          },
+          {
+            "start": "2026-08-01T11:25:00+00:00",
+            "turns": 0,
+            "total_tokens": 0
+          },
+          {
+            "start": "2026-08-01T11:30:00+00:00",
+            "turns": 0,
+            "total_tokens": 0
+          },
+          {
+            "start": "2026-08-01T11:35:00+00:00",
+            "turns": 0,
+            "total_tokens": 0
+          },
+          {
+            "start": "2026-08-01T11:40:00+00:00",
+            "turns": 0,
+            "total_tokens": 0
+          },
+          {
+            "start": "2026-08-01T11:45:00+00:00",
+            "turns": 0,
+            "total_tokens": 0
+          },
+          {
+            "start": "2026-08-01T11:50:00+00:00",
+            "turns": 0,
+            "total_tokens": 0
+          },
+          {
+            "start": "2026-08-01T11:55:00+00:00",
+            "turns": 0,
+            "total_tokens": 0
+          },
+          {
+            "start": "2026-08-01T12:00:00+00:00",
+            "turns": 0,
+            "total_tokens": 0
+          },
+          {
+            "start": "2026-08-01T12:05:00+00:00",
+            "turns": 0,
+            "total_tokens": 0
+          }
+        ],
+        "recent": [],
+        "exact": false
+      }
+    },
+    {
+      "limit": 10,
+      "facts": {
+        "scope": {
+          "all_tenants": true,
+          "agents": [
+            "agent",
+            "empty",
+            "second"
+          ],
+          "limit": 10,
+          "deadline_seconds": 10.0
+        },
+        "stats": {
+          "total_conversations": 3,
+          "scanned_conversations": 3,
+          "returned_conversations": 2,
+          "returned_rows": 10,
+          "annotated_conversations": 1,
+          "annotation_facts": 4,
+          "returned_annotation_facts": 4,
+          "inexact_time_facts": 2,
+          "truncated": true,
+          "summary_complete": true,
+          "stop_reason": null
+        },
+        "summary": {
+          "complete": true,
+          "facts": 4,
+          "current_facts": 2,
+          "sticky_only_facts": 2,
+          "annotated_conversations": 1,
+          "dimensions": 2,
+          "labels": 4,
+          "inexact_time_facts": 2,
+          "first_at": "2026-08-01T12:00:00.500001+00:00",
+          "last_at": "2026-08-01T12:00:00.500001+00:00",
+          "total_conversations": 3,
+          "annotated_share": 0.3333333333333333
+        },
+        "totals": {
+          "complete": true,
+          "conversations": 3,
+          "annotated_conversations": 1,
+          "user_messages": 1,
+          "assistant_messages": 1,
+          "messages": 2,
+          "turns": 3,
+          "failed_turns": 1,
+          "unharvested_turns": 1,
+          "tool_calls": 0,
+          "input_tokens": 300,
+          "output_tokens": 60,
+          "cached_tokens": 0,
+          "total_tokens": 1239,
+          "billed_calls": 4,
+          "billed_input_tokens": 3000,
+          "billed_output_tokens": 300,
+          "billed_cached_tokens": 0,
+          "billed_cache_write_tokens": 0,
+          "priced_calls": 2,
+          "unpriced_calls": 2,
+          "cost_usd": 0.00021,
+          "latency_ms_total": 1001,
+          "latency_samples": 2,
+          "avg_latency_ms": 500,
+          "max_latency_ms": 501
+        },
+        "dimensions": [
+          "missing",
+          "topic"
+        ],
+        "label_columns": [
+          "ann_missing",
+          "ann_topic"
+        ],
+        "conversations": [
+          {
+            "tenant_id": "a",
+            "conversation_id": "same",
+            "agent": "agent",
+            "user_id": "owner",
+            "status": "active",
+            "provider": "openai",
+            "model": "gpt-4o-mini",
+            "created_at": "2026-08-01T12:00:00+00:00",
+            "last_activity_at": "2026-08-01T12:00:00+00:00",
+            "duration_seconds": 0,
+            "turns": 2,
+            "failed_turns": 1,
+            "unharvested_turns": 1,
+            "user_messages": 1,
+            "assistant_messages": 1,
+            "messages": 2,
+            "tool_calls": 0,
+            "input_tokens": 300,
+            "output_tokens": 60,
+            "cached_tokens": 0,
+            "total_tokens": 1239,
+            "llm_calls": 3,
+            "billed_input_tokens": 2000,
+            "billed_output_tokens": 200,
+            "billed_cached_tokens": 0,
+            "billed_cache_write_tokens": 0,
+            "priced_calls": 2,
+            "unpriced_calls": 1,
+            "cost_usd": 0.00021,
+            "latency_ms_total": 1001,
+            "latency_samples": 2,
+            "max_latency_ms": 501,
+            "providers": 1,
+            "models": 1,
+            "dimensions": 2,
+            "labels": 2,
+            "dropped_labels": 2,
+            "annotated": 1,
+            "ann_missing": null,
+            "ann_topic": "billing"
+          },
+          {
+            "tenant_id": "b",
+            "conversation_id": "same",
+            "agent": "second",
+            "user_id": "owner",
+            "status": "deleted",
+            "provider": "openai",
+            "model": null,
+            "created_at": "2026-08-01T12:00:00+00:00",
+            "last_activity_at": "2026-08-01T12:00:00+00:00",
+            "duration_seconds": 0,
+            "turns": 1,
+            "failed_turns": 0,
+            "unharvested_turns": 0,
+            "user_messages": 0,
+            "assistant_messages": 0,
+            "messages": 0,
+            "tool_calls": 0,
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "cached_tokens": 0,
+            "total_tokens": 0,
+            "llm_calls": 1,
+            "billed_input_tokens": 1000,
+            "billed_output_tokens": 100,
+            "billed_cached_tokens": 0,
+            "billed_cache_write_tokens": 0,
+            "priced_calls": 0,
+            "unpriced_calls": 1,
+            "cost_usd": null,
+            "latency_ms_total": 0,
+            "latency_samples": 0,
+            "max_latency_ms": null,
+            "providers": 1,
+            "models": 0,
+            "dimensions": 0,
+            "labels": 0,
+            "dropped_labels": 0,
+            "annotated": 0,
+            "ann_missing": null,
+            "ann_topic": null
+          }
+        ],
+        "turns": [
+          {
+            "tenant_id": "a",
+            "conversation_id": "same",
+            "turn_index": 0,
+            "agent": "agent",
+            "provider": null,
+            "model": null,
+            "status": "error",
+            "created_at": "2026-08-01T12:00:00+00:00",
+            "duration_ms": 501,
+            "source_rows": 2,
+            "failed": 1,
+            "unharvested": 0,
+            "user_messages": 1,
+            "assistant_messages": 1,
+            "messages": 2,
+            "tool_calls": 0,
+            "input_tokens": 200,
+            "output_tokens": 40,
+            "cached_tokens": 0,
+            "total_tokens": 1119,
+            "billed_calls": 2,
+            "billed_input_tokens": 2000,
+            "billed_output_tokens": 200,
+            "billed_cached_tokens": 0,
+            "billed_cache_write_tokens": 0,
+            "priced_calls": 1,
+            "unpriced_calls": 1,
+            "cost_usd": 0.00021,
+            "latency_ms_total": 1001,
+            "latency_samples": 2
+          },
+          {
+            "tenant_id": "a",
+            "conversation_id": "same",
+            "turn_index": 1,
+            "agent": "agent",
+            "provider": "openai",
+            "model": "gpt-4o-mini",
+            "status": "unharvested",
+            "created_at": "2026-08-01T12:00:00+00:00",
+            "duration_ms": null,
+            "source_rows": 1,
+            "failed": 0,
+            "unharvested": 1,
+            "user_messages": 0,
+            "assistant_messages": 0,
+            "messages": 0,
+            "tool_calls": 0,
+            "input_tokens": 100,
+            "output_tokens": 20,
+            "cached_tokens": 0,
+            "total_tokens": 120,
+            "billed_calls": 1,
+            "billed_input_tokens": 0,
+            "billed_output_tokens": 0,
+            "billed_cached_tokens": 0,
+            "billed_cache_write_tokens": 0,
+            "priced_calls": 1,
+            "unpriced_calls": 0,
+            "cost_usd": 0.0,
+            "latency_ms_total": 0,
+            "latency_samples": 0
+          },
+          {
+            "tenant_id": "b",
+            "conversation_id": "same",
+            "turn_index": 0,
+            "agent": "second",
+            "provider": "openai",
+            "model": null,
+            "status": "ok",
+            "created_at": "2026-08-01T12:00:00+00:00",
+            "duration_ms": null,
+            "source_rows": 1,
+            "failed": 0,
+            "unharvested": 0,
+            "user_messages": 0,
+            "assistant_messages": 0,
+            "messages": 0,
+            "tool_calls": 0,
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "cached_tokens": 0,
+            "total_tokens": 0,
+            "billed_calls": 1,
+            "billed_input_tokens": 1000,
+            "billed_output_tokens": 100,
+            "billed_cached_tokens": 0,
+            "billed_cache_write_tokens": 0,
+            "priced_calls": 0,
+            "unpriced_calls": 1,
+            "cost_usd": null,
+            "latency_ms_total": 0,
+            "latency_samples": 0
+          }
+        ],
+        "annotations": [
+          {
+            "tenant_id": "a",
+            "conversation_id": "same",
+            "dimension": "missing",
+            "label": "lost",
+            "role": "seen_only",
+            "version": "",
+            "turn_index": 99,
+            "at": "2026-08-01T12:00:00+00:00",
+            "time_exact": 0,
+            "agent": "agent",
+            "user_id": "owner",
+            "conv_created_at": "2026-08-01T12:00:00+00:00",
+            "conv_turns": 2,
+            "dim_label_count": 0,
+            "dim_seen_count": 1,
+            "is_current": 0
+          },
+          {
+            "tenant_id": "a",
+            "conversation_id": "same",
+            "dimension": "topic",
+            "label": "billing",
+            "role": "main",
+            "version": "",
+            "turn_index": 0,
+            "at": "2026-08-01T12:00:00.500001+00:00",
+            "time_exact": 1,
+            "agent": "agent",
+            "user_id": "owner",
+            "conv_created_at": "2026-08-01T12:00:00+00:00",
+            "conv_turns": 2,
+            "dim_label_count": 2,
+            "dim_seen_count": 2,
+            "is_current": 1
+          },
+          {
+            "tenant_id": "a",
+            "conversation_id": "same",
+            "dimension": "topic",
+            "label": "other",
+            "role": "additional",
+            "version": "",
+            "turn_index": 0,
+            "at": "2026-08-01T12:00:00.500001+00:00",
+            "time_exact": 1,
+            "agent": "agent",
+            "user_id": "owner",
+            "conv_created_at": "2026-08-01T12:00:00+00:00",
+            "conv_turns": 2,
+            "dim_label_count": 2,
+            "dim_seen_count": 2,
+            "is_current": 1
+          },
+          {
+            "tenant_id": "a",
+            "conversation_id": "same",
+            "dimension": "topic",
+            "label": "old",
+            "role": "seen_only",
+            "version": "",
+            "turn_index": 0,
+            "at": "2026-08-01T12:00:00.500001+00:00",
+            "time_exact": 0,
+            "agent": "agent",
+            "user_id": "owner",
+            "conv_created_at": "2026-08-01T12:00:00+00:00",
+            "conv_turns": 2,
+            "dim_label_count": 2,
+            "dim_seen_count": 2,
+            "is_current": 0
+          }
+        ],
+        "subagents": [
+          {
+            "tenant_id": "a",
+            "conversation_id": "same",
+            "turn_index": 0,
+            "agent": "agent",
+            "subagent": "worker",
+            "at": "2026-08-01T12:00:00+00:00"
+          }
+        ]
+      },
+      "pulse": {
+        "generated_at": "2026-08-01T12:10:00+00:00",
+        "window": {
+          "minutes": 60,
+          "bucket_minutes": 5,
+          "start": "2026-08-01T11:10:00+00:00",
+          "end": "2026-08-01T12:10:00+00:00"
+        },
+        "totals": {
+          "conversations": 3,
+          "turns": 3,
+          "messages": 2,
+          "total_tokens": 1239,
+          "cost_usd": 0.00021,
+          "complete": true
+        },
+        "window_totals": {
+          "turns": 3,
+          "total_tokens": 1239,
+          "failed_turns": 1
+        },
+        "buckets": [
+          {
+            "start": "2026-08-01T11:10:00+00:00",
+            "turns": 0,
+            "total_tokens": 0
+          },
+          {
+            "start": "2026-08-01T11:15:00+00:00",
+            "turns": 0,
+            "total_tokens": 0
+          },
+          {
+            "start": "2026-08-01T11:20:00+00:00",
+            "turns": 0,
+            "total_tokens": 0
+          },
+          {
+            "start": "2026-08-01T11:25:00+00:00",
+            "turns": 0,
+            "total_tokens": 0
+          },
+          {
+            "start": "2026-08-01T11:30:00+00:00",
+            "turns": 0,
+            "total_tokens": 0
+          },
+          {
+            "start": "2026-08-01T11:35:00+00:00",
+            "turns": 0,
+            "total_tokens": 0
+          },
+          {
+            "start": "2026-08-01T11:40:00+00:00",
+            "turns": 0,
+            "total_tokens": 0
+          },
+          {
+            "start": "2026-08-01T11:45:00+00:00",
+            "turns": 0,
+            "total_tokens": 0
+          },
+          {
+            "start": "2026-08-01T11:50:00+00:00",
+            "turns": 0,
+            "total_tokens": 0
+          },
+          {
+            "start": "2026-08-01T11:55:00+00:00",
+            "turns": 0,
+            "total_tokens": 0
+          },
+          {
+            "start": "2026-08-01T12:00:00+00:00",
+            "turns": 3,
+            "total_tokens": 1239
+          },
+          {
+            "start": "2026-08-01T12:05:00+00:00",
+            "turns": 0,
+            "total_tokens": 0
+          }
+        ],
+        "recent": [
+          {
+            "agent": "agent",
+            "at": "2026-08-01T12:00:00+00:00",
+            "conversation_id": "same",
+            "status": "error"
+          },
+          {
+            "agent": "second",
+            "at": "2026-08-01T12:00:00+00:00",
+            "conversation_id": "same",
+            "status": "ok"
+          }
+        ],
+        "exact": false
+      }
+    }
+  ]
+}

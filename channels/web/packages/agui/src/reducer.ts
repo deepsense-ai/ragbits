@@ -1107,7 +1107,7 @@ function applyCustom(conv: Conversation, event: CustomEvent): Conversation {
 /**
  * A user message's wire `content`: plain text, or multimodal parts when files are attached. The
  * inline base64 `data` (just-sent) or `/blobs/{id}` `url` (replayed) rides along so the trailing
- * message carries the bytes/reference the backend needs (ADR 0004, ADR 0005).
+ * message carries the bytes/reference the backend needs (ADR 0011, ADR 0005).
  */
 function userContent(
     text: string,

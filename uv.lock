@@ -29,6 +29,7 @@ members = [
     "rb2-provider-kubernetes",
     "rb2-settings",
     "rb2-shares",
+    "rb2-skills",
 ]
 overrides = [{ name = "griffelib", marker = "sys_platform == 'never'" }]
 
@@ -3360,6 +3361,7 @@ dependencies = [
     { name = "rb2-provider-kubernetes" },
     { name = "rb2-settings" },
     { name = "rb2-shares" },
+    { name = "rb2-skills" },
 ]
 
 [package.dev-dependencies]
@@ -3396,6 +3398,7 @@ requires-dist = [
     { name = "rb2-provider-kubernetes", editable = "launcher/provider-kubernetes" },
     { name = "rb2-settings", editable = "extensions/rb2-settings" },
     { name = "rb2-shares", editable = "extensions/rb2-shares" },
+    { name = "rb2-skills", editable = "extensions/rb2-skills" },
 ]
 
 [package.metadata.requires-dev]
@@ -4075,6 +4078,21 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.115" },
     { name = "rb2", editable = "core/rb2" },
     { name = "rb2-db", editable = "core/rb2-db" },
+]
+
+[[package]]
+name = "rb2-skills"
+version = "0.1.0"
+source = { editable = "extensions/rb2-skills" }
+dependencies = [
+    { name = "pyyaml" },
+    { name = "rb2" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "pyyaml", specifier = ">=6" },
+    { name = "rb2", editable = "core/rb2" },
 ]
 
 [[package]]

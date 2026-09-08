@@ -3,7 +3,7 @@
 A standalone FastAPI app that speaks the [AG-UI protocol](https://github.com/ag-ui-protocol/ag-ui)
 (`ag-ui-protocol`) and drives the ragbits chat UI in AG-UI mode. It has **no ragbits Python
 imports** — it emits plain `ag_ui` events plus the namespaced `ragbits.*` `CUSTOM` events that the
-UI's AG-UI adapter (`@ragbits/api-client`'s `mapToChatResponse`) expects.
+web channel's fold (`channels/web/packages/agui/src/reducer.ts`) expects.
 
 ## Run
 

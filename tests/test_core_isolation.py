@@ -117,6 +117,7 @@ EXTENSION_DISTRIBUTIONS = (
     "rb2.connections",
     "rb2.feedback",
     "rb2.settings",
+    "rb2.skills",
     "rb2.adapters.pydantic",
 )
 

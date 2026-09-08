@@ -15,6 +15,8 @@
 // redb's error enums are as large as they are; boxing them in every closure buys nothing here.
 #![allow(clippy::result_large_err)]
 
+mod analytics;
+
 use std::ops::Bound as RangeBound;
 use std::sync::{Arc, Mutex, RwLock};
 
@@ -334,6 +336,8 @@ impl WriteTxn {
 
 #[pymodule]
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(analytics::analytics_calculate, m)?)?;
+    m.add_function(wrap_pyfunction!(analytics::analytics_scan, m)?)?;
     m.add_class::<Database>()?;
     m.add_class::<ReadTxn>()?;
     m.add_class::<WriteTxn>()?;

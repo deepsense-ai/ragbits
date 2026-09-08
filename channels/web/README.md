@@ -60,7 +60,9 @@ chrome and compacts the header; `showHeader={false}` removes the header entirely
 Hosts using Tailwind must add `@source '<path>/packages/chat/src'` (and the
 `agui-react` source) so the widget's utility classes are generated — see
 `apps/embed-demo/src/index.css`. `apps/embed-demo` is a working demo of both embedded
-variants inside a fake host app (`mise r examples:embedded-chat` runs it end to end).
+variants inside a fake host app. Run it with `npm run dev:embed` here, against any AG-UI
+backend on :8100 — `mise r examples:agui-components` starts the mock server, or use a travel
+example's own server.
 
 ## Architecture in one paragraph
 

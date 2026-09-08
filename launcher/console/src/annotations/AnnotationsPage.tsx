@@ -1,6 +1,6 @@
 /**
  * One project's annotation dimensions: the closed label sets an LLM picks from as each turn
- * persists (ADR 0010, ADR 0075).
+ * persists (ADR 0010, ADR 0078).
  *
  * Two lists, and the difference between them is the whole shape of the page. Dimensions **declared**
  * in the agent's code are read-only here — the agent function may read their labels, so the console

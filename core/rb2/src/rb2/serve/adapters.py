@@ -145,8 +145,11 @@ def build_adapters() -> dict[str, AgentAdapter]:
 
 
 def default_adapters() -> dict[str, AgentAdapter]:
-    """What ``create_app()`` serves when not given adapters: ``init_agent`` registrations when
-    there are any, the demo pair otherwise."""
+    """Legacy global-registry fallback, retained for callers of this exported helper.
+
+    Application-owned registries do not use this fallback: an empty ``RagbitsApp`` serves no
+    agents. Direct callers get ``init_agent`` registrations, or the installed demo adapters.
+    """
     from rb2.core.registration import build_registered_adapters, registered_agents
 
     if registered_agents():

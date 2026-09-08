@@ -1,0 +1,23 @@
+[project]
+name = "rb2-skills"
+version = "0.1.0"
+description = "SKILL.md-style skills for the ragbits serving layer — a serve extension"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "rb2",
+    "pyyaml>=6",
+]
+
+[project.entry-points."rb2.extensions"]
+skills = "rb2.skills:extension"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/rb2.skills"]
+
+[tool.uv.sources]
+rb2 = { workspace = true }

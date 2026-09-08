@@ -10,9 +10,9 @@ Design under test (see README in this package):
   one SDK per project; adding an SDK is a Python-only change (codec, no schema change).
 * ``aggregate`` is the stable read API for metrics (token usage + USD cost), computed
   as Python rollups over the core tables (the old SQL views).
-* Multimodal content is stored out-of-band in a blob store (the embedded ``core/blobs``
-  table locally, GCS in production) and referenced from the log by a content-addressed
-  ``blob://`` URI.
+* Multimodal content is stored out-of-band in the blob store (the embedded ``core/blobs``
+  table, keyed by tenant + sha256) and referenced from the log by a content-addressed
+  ``blob://`` URI; no object-store backend is built.
 """
 
 from __future__ import annotations

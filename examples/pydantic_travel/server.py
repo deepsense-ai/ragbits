@@ -28,7 +28,7 @@ Or just run ``mise r examples:pydantic-travel`` to start both at once.
 from __future__ import annotations
 
 import sys
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
@@ -38,26 +38,12 @@ import rb2
 from agent import FlightSearchDeps, flight_agent
 from pydantic_ai import AgentRunResultEvent
 from pydantic_ai.messages import AgentStreamEvent, ModelMessage
-from rb2.adapters.pydantic import build_tools
-from rb2.auth import (
-    AuthConfig,
-    GoogleOAuth2Provider,
-    OAuth2SignInProvider,
-    OidcSignInProvider,
-    PasswordSignInProvider,
-    SignInProvider,
-    auth,
-    oidc_provider_from_env,
-)
-from rb2.auth.config import (
-    declared_roles,
-    ggg_token,
-    ggg_url,
-    oidc_clock_skew_s,
-    oidc_jwks_min_refetch_s,
-)
+from rb2.auth.config import declared_roles
+from rb2.config import configured, load_env
+from rb2.connections import GOOGLE, OAuth2Resolver, connections
 from rb2.connections.config import google_client_id, google_client_secret
 from rb2.skills import skills
+from rb2.slack import declare_connection as declare_slack_link
 
 # The connected tool classes are shared verbatim across the travel examples — add examples/_shared
 # to the path. None of them imports an agent SDK; each is a plain httpx client the framework
@@ -67,95 +53,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
 from calendar_tools import GoogleCalendarTools  # noqa: E402  # ty: ignore[unresolved-import]
 from drive_tools import GoogleDriveTools  # noqa: E402  # ty: ignore[unresolved-import]
 from gmail_tools import GmailTools  # noqa: E402  # ty: ignore[unresolved-import]
+from sign_in import sign_in_providers  # noqa: E402  # ty: ignore[unresolved-import]
 
 app = rb2.create_app()
 
 # --- Signing in ---------------------------------------------------------------------------------
 #
-# Every way into this app, stated as a list. Delete a line and that way is gone — from the routes,
-# from `/api/auth/providers`, from the sign-in screen and from the console's create-user form,
-# because all four read this one registry (ADR 0049). Nothing else has to be touched.
-#
-# The alternative is to pass nothing (`app.use(auth())`) and let the environment decide
-# (GOOGLE_CLIENT_ID / OIDC_ISSUER / LOCAL_PASSWORD_AUTH); the two are mutually exclusive, because
-# which one wins would otherwise be guesswork.
-
-#: Where this app is actually reached — the launcher sets BASE_URL to the URL it publishes this
-#: agent at, and every OAuth2 redirect_uri below is built from it. Read at import, not hard-coded:
-#: a callback URL that disagrees with the browser's address is the whole of `redirect_uri_mismatch`.
-BASE = rb2.config.base_url().rstrip("/")
-
-#: The stand-in company IdP: `examples/_shared/dev_oidc_issuer.py`, started by `mise run server`.
-#: Fixed rather than configurable — it is this repo's test fixture, and a login that needs no cloud
-#: account is the point of it. A *real* issuer goes in the OIDC_* slot below, beside it rather than
-#: instead of it, so both can be exercised in one run.
-CORP_ISSUER = "http://localhost:9000"
-
-
-def sign_in_providers(roles: Sequence[str]) -> list[SignInProvider]:
-    """The providers this deployment offers, in the order the sign-in screen renders them.
-
-    ``roles`` is the project's role vocabulary — every name an administrator may assign in the
-    console's access panel. Passed in rather than read from the environment here, because half of it
-    now comes from the connections catalog (ADR 0074) and a vocabulary assembled in two places is a
-    role that exists in one of them.
-    """
-    providers: list[SignInProvider] = []
-
-    # 1. Google. Skipped rather than half-configured when there is no client: a button that leads
-    #    to an error page is worse than no button.
-    if google_client_id() and google_client_secret():
-        providers.append(
-            OAuth2SignInProvider(
-                AuthConfig(
-                    provider=GoogleOAuth2Provider,
-                    client_id=google_client_id(),
-                    client_secret=google_client_secret(),
-                    redirect_uri=f"{BASE}/api/auth/callback/google",
-                    ggg_url=ggg_url(),
-                    ggg_token=ggg_token(),
-                    roles=tuple(roles),
-                )
-            )
-        )
-
-    # 2. Company SSO — the dev issuer, so there is always one OIDC login to drive with no account
-    #    anywhere. Endpoints come from its discovery document like any other (ADR 0050).
-    providers.append(
-        OidcSignInProvider(
-            name="corp",
-            display_name="Company SSO",
-            issuer=CORP_ISSUER,
-            client_id="demo-client",
-            client_secret="demo-secret",
-            redirect_uri=f"{BASE}/api/auth/callback/corp",
-            # The two knobs worth turning while poking at the dev issuer: a restart there is a key
-            # rotation, and the refetch floor decides how soon the new key is picked up (ADR 0059).
-            clock_skew_s=oidc_clock_skew_s(),
-            jwks_min_refetch_s=oidc_jwks_min_refetch_s(),
-        )
-    )
-
-    # 3. A real OpenID Connect issuer — an AWS Cognito user pool, an Okta org, a Keycloak realm.
-    #    Skipped rather than half-configured, for the reason Google is. Everything that differs
-    #    between issuers is discovered or configured, not coded: the endpoints, whether the token
-    #    endpoint wants HTTP Basic, and where to end the session upstream (ADR 0050, ADR 0051).
-    #
-    #    `OIDC_NAME` is the `{provider}` segment of the route and the redirect_uri, so it must match
-    #    the callback URL registered at the issuer — with OIDC_NAME=cognito that is
-    #    `{BASE}/api/auth/callback/cognito`.
-    #    Built by the same factory the package uses when an app states no providers, so the example
-    #    cannot drift from it — the four ID-token settings (`OIDC_AUDIENCE`, `OIDC_CLOCK_SKEW_S`,
-    #    `OIDC_JWKS_TTL_S`, `OIDC_JWKS_MIN_REFETCH_S`, ADR 0059) are read there too.
-    if (real_issuer := oidc_provider_from_env()) is not None:
-        providers.append(real_issuer)
-
-    # 4. Local username/password, for whoever the IdPs do not cover. Accounts are provisioned from
-    #    the console — never self-registration (ADR 0047).
-    providers.append(PasswordSignInProvider())
-
-    return providers
-
+# Every way into this app — Google, the dev issuer's Company SSO, a real OIDC issuer, and local
+# username/password — is stated as a list in `../_shared/sign_in.py`, shared verbatim with the
+# OpenAI and Claude travel examples so all three offer the same ways in and build the same
+# redirect_uri from BASE_URL. Read that file to see what adding or deleting a provider costs; the
+# whole of using it is the one `app.use(auth(...))` line below.
 
 # Three optional capabilities the user opts into from the widget, one Connect button each:
 # connecting one grants the extra Google scope on the same account (incremental authorization) and
@@ -257,6 +165,15 @@ else:
 app.use(auth(sign_in_providers([*declared_roles(), *(conns.required_roles() if conns else [])])))
 
 
+# The house procedures this agent follows, kept as files rather than pasted into `agent.py`'s
+# SYSTEM_PROMPT. Shared with the other travel examples the same way the connected tool classes above
+# are: one procedure, one file, read by whichever SDK is serving it. Only the names and descriptions
+# reach the prompt; the model calls `skills__read_skill` for a body on the turns where it decided the
+# procedure applies, so the prompt does not grow by a procedure per skill (ADR 0075). Adding a skill
+# is a new directory and no code.
+app.use(skills(Path(__file__).resolve().parent.parent / "_shared" / "skills"))
+
+
 @app.agent(name="flight_search")
 async def flight_search(
     user_input: str,
@@ -276,8 +193,16 @@ async def flight_search(
     """
     deps = FlightSearchDeps()  # per-turn plan scratchpad; the plan itself streams as tool calls
     toolsets = build_tools()
+    # An agent function owns its own prompt, so it splices in what the turn's capability set wants
+    # said — here the skills menu (a name and a description per skill). Pydantic AI appends run-level
+    # `instructions` to the agent's own, so `agent.py` stays SDK-only and unaware of ragbits. Without
+    # this line `skills__read_skill` is offered and the menu is not, and the model never calls it.
     async with flight_agent.run_stream_events(
-        user_input, deps=deps, message_history=agent_history, toolsets=toolsets or None
+        user_input,
+        deps=deps,
+        message_history=agent_history,
+        toolsets=toolsets or None,
+        instructions=build_context("system") or None,
     ) as events:
         async for event in events:
             yield event

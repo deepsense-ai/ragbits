@@ -1,7 +1,7 @@
 """The launcher-only surface of a configured taxonomy: try a dimension, and say what the loaded
 ones are doing.
 
-Configuring a dimension from a console (ADR 0075) put the taxonomy on the right side of the deploy
+Configuring a dimension from a console (ADR 0078) put the taxonomy on the right side of the deploy
 boundary and left two questions with no answer anywhere but a server log. Both are answered here,
 and both have to be answered *in the instance* rather than in the launcher, for the same reason:
 the model credentials, the model default and the classifier code are the project's, not the

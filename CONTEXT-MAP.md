@@ -37,7 +37,7 @@ agent editing one of these paths reads the context named here.
 | Identity | `identity/` | `core/rb2/src/rb2/core/{identity,principal}.py`, `core/rb2/src/rb2/serve/{identity,shares}.py`; `launcher/ragbits/src/{admin_auth,identity,revocation}.rs` |
 | Extensions | `extensions/` | `core/rb2/src/rb2/core/{extension,capability,hooks,registration,epilogue}.py` |
 | Channels | `channels/` | `core/rb2/src/rb2/core/channel.py`, `core/rb2/src/rb2/web/` |
-| Analytics | `analytics/` | `launcher/ragbits/src/{analytics,analytics_layout}.rs` (the analytics port); `launcher/console/src/analytics` |
+| Analytics | `analytics/` | `launcher/ragbits/src/{analytics,analytics_layout}.rs` (the aggregate analytics reader); `launcher/console/src/analytics` |
 
 Identity and Analytics are *contexts*, not packages: `rb2-auth`, `rb2-analytics` and
 `rb2-annotations` are extensions by packaging and contexts by vocabulary. Adapters live under
@@ -59,7 +59,7 @@ Identity and Analytics are *contexts*, not packages: `rb2-auth`, `rb2-analytics`
   the aggregate; the envelope is the shared type.
 - **Analytics → Conversation**: writes annotations inside the turn transaction (through
   `rb2-annotations`); reads turns, usage and messages in-process from the embedded history.
-- **Analytics ← Serving & Ops**: the launcher's analytics port answers the same questions from the
+- **Analytics ← Serving & Ops**: the launcher's analytics reader answers the same questions from the
   aggregate; launcher-supervised access to it comes from Identity.
 
 ## One word, two contexts

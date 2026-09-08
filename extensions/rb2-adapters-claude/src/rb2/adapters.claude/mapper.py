@@ -1,8 +1,8 @@
 """Claude Agent SDK message stream → AG-UI events.
 
 The Claude Agent SDK has no AG-UI support, so this mapper is the Claude half of "one protocol for
-every SDK". It consumes the objects ``query()`` yields and emits the AG-UI vocabulary the ragbits
-frontend adapter consumes (``mapToChatResponse.ts`` is the spec):
+every SDK". It consumes the objects ``query()`` yields and emits the AG-UI vocabulary the web
+channel's fold consumes (``channels/web/packages/agui/src/reducer.ts`` is the spec, ADR 0003):
 
 - token-level streaming comes from ``StreamEvent`` (requires ``include_partial_messages=True``):
   raw Anthropic stream events — ``content_block_start/delta/stop`` — become
@@ -49,6 +49,8 @@ from claude_agent_sdk.types import (
     ToolUseBlock,
 )
 from rb2.core.events import flatten_tool_result, new_id
+
+from .connected_tools import wire_name
 
 
 class ClaudeAguiMapper:
@@ -104,7 +106,8 @@ class ClaudeAguiMapper:
                 tool_id = block.get("id") or new_id()
                 self._open_blocks[index] = ("tool", tool_id)
                 self.tool_calls += 1
-                return [ToolCallStartEvent(tool_call_id=tool_id, tool_call_name=block.get("name", ""))]
+                # The MCP prefix is Claude's transport, not the tool's name — see wire_name.
+                return [ToolCallStartEvent(tool_call_id=tool_id, tool_call_name=wire_name(block.get("name", "")))]
             self._open_blocks[index] = ("other", "")
             return []
 
@@ -165,7 +168,7 @@ class ClaudeAguiMapper:
             elif isinstance(block, ToolUseBlock):
                 self.tool_calls += 1
                 events += [
-                    ToolCallStartEvent(tool_call_id=block.id, tool_call_name=block.name),
+                    ToolCallStartEvent(tool_call_id=block.id, tool_call_name=wire_name(block.name)),
                     ToolCallArgsEvent(tool_call_id=block.id, delta=json.dumps(block.input)),
                     ToolCallEndEvent(tool_call_id=block.id),
                 ]

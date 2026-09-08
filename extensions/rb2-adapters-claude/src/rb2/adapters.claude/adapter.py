@@ -121,7 +121,7 @@ class ClaudeAgentAdapter:
 
         user = last_user_message(run_input)
         # Uploaded files ride the trailing user message as native Anthropic content blocks
-        # (ADR 0004); a multimodal message goes through the SDK's streaming-input envelope.
+        # (ADR 0011); a multimodal message goes through the SDK's streaming-input envelope.
         # Context blocks an extension handed the model this turn (ADR 0038): ``system`` ones
         # join the system prompt, ``turn`` ones ride ahead of this message's text.
         content = _content_blocks(run_input, _with_turn_context(ctx, user[1] if user else ""))

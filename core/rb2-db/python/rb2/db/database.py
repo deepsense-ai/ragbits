@@ -335,12 +335,29 @@ class Database:
                 ) from exc
             raise
 
+    def close(self) -> None:
+        """Release this handle and refuse new transactions; repeated close is harmless.
+
+        The owner must stop work using this database before closing it. Existing transaction
+        views retain their native handles until they exit; closing does not interrupt or roll
+        back a transaction in progress. The file lock is released once those views also exit.
+        """
+        self._native = None
+        self._commit_hooks.clear()
+        self.outbox_writer = None
+
+    def _require_native(self) -> Any:
+        native = self._native
+        if native is None:
+            raise RuntimeError(f"database is closed ({self.path})")
+        return native
+
     # -- sync (worker-thread) access ---------------------------------------------------------
 
     @contextmanager
     def read(self) -> Iterator[ReadView]:
         """A consistent MVCC snapshot. Safe from any thread; never blocks."""
-        txn = self._native.begin_read()
+        txn = self._require_native().begin_read()
         try:
             yield ReadView(txn)
         finally:
@@ -379,7 +396,7 @@ class Database:
         else:
             journal = ChangeJournal(self.replicating)
             context = replicate if isinstance(replicate, Context) else Context()
-        txn = self._native.begin_write()
+        txn = self._require_native().begin_write()
         try:
             yield WriteView(txn, module_id, journal)
             if journal is not None and journal.changes and self.outbox_writer is not None:
@@ -444,4 +461,4 @@ class Database:
         return await asyncio.to_thread(run)
 
     def compact(self) -> bool:
-        return self._native.compact()
+        return self._require_native().compact()

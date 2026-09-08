@@ -27,20 +27,19 @@ is useful; one that doesn't is a lie about the data.
 
 from __future__ import annotations
 
-import time
-from collections.abc import Callable, Iterator, Sequence
+import json
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
-from itertools import groupby
 
+from rb2.history import pricing
 from rb2.history.tables import AGUI_EVENTS, CONVERSATIONS, LLM_CALLS, TURNS
-from rb2.db import Database, ReadView, TableRef, pack_key, prefix_range
+from rb2.db.analytics import dumps, raw_rows, scan_pages
+from rb2.ext.record import AGUI_EVENTS, CONVERSATIONS, LLM_CALLS, TURNS
 
-from .aggregate import SummaryAccumulator
-from .conversations import ConversationFact, conversation_fact
-from .facts import Fact, facts_for_conversation
-from .project import ProjectAccumulator
-from .turns import SubagentFact, TurnFact, turn_facts
+from ._bridge import decode_fact
+from .conversations import ConversationFact, label_column
+from .facts import Fact
+from .turns import SubagentFact, TurnFact
 
 SCAN_CHUNK_SIZE = 256
 
@@ -100,83 +99,6 @@ class ScanResult:
     stats: ScanStats = field(default_factory=ScanStats)
 
 
-@dataclass
-class _ScanControl:
-    started: float
-    deadline_seconds: float | None
-    cancelled: Callable[[], bool] | None
-    reason: str | None = None
-
-    def stopped(self) -> bool:
-        if self.reason is not None:
-            return True
-        if self.cancelled is not None and self.cancelled():
-            self.reason = "cancelled"
-        elif self.deadline_seconds is not None and time.monotonic() - self.started >= self.deadline_seconds:
-            self.reason = "deadline"
-        return self.reason is not None
-
-
-def _rows(
-    view: ReadView,
-    table: TableRef,
-    tenant_id: str | None,
-    control: _ScanControl,
-) -> Iterator[tuple[tuple, dict]]:
-    """One tenant, or the whole project file, in bounded materialized chunks."""
-    lo, hi = prefix_range(tenant_id) if tenant_id is not None else (None, None)
-    while not control.stopped():
-        chunk = view.range(table, lo=lo, hi=hi, limit=SCAN_CHUNK_SIZE)
-        if not chunk:
-            return
-        for item in chunk:
-            if control.stopped():
-                return
-            yield item
-        # Native ranges include the lower bound. This invalid-but-ordered byte suffix excludes the
-        # last complete key while retaining any later key.
-        lo = pack_key(*chunk[-1][0]) + b"\x00"
-
-
-ConversationKey = tuple[str, str]
-GroupedRows = tuple[ConversationKey, list[tuple[tuple, dict]]]
-
-
-def _groups(rows: Iterator[tuple[tuple, dict]]) -> Iterator[GroupedRows]:
-    for conversation, group in groupby(rows, key=lambda item: (item[0][0], item[0][1])):
-        yield conversation, list(group)
-
-
-def _advance(
-    current: GroupedRows | None,
-    groups: Iterator[GroupedRows],
-    conversation: ConversationKey,
-) -> tuple[GroupedRows | None, list[tuple[tuple, dict]]]:
-    while current is not None and current[0] < conversation:
-        current = next(groups, None)
-    if current is None or current[0] != conversation:
-        return current, []
-    rows = current[1]
-    return next(groups, None), rows
-
-
-def _turn_times(turn_rows: list[tuple[tuple, dict]]) -> dict[int, datetime]:
-    """One conversation's ``turn_index -> earliest start`` map.
-
-    A turn index can carry several rows — ``sub`` exists because the pre-pivot schema never
-    constrained one row per turn — so the turn's start is the **earliest** of them.
-    """
-    times: dict[int, datetime] = {}
-    for key, row in turn_rows:
-        turn_index = key[2]
-        created_at = row.get("created_at")
-        if created_at is not None:
-            known = times.get(turn_index)
-            if known is None or created_at < known:
-                times[turn_index] = created_at
-    return times
-
-
 def scan(
     db: Database,
     tenant_id: str | None = None,
@@ -186,94 +108,42 @@ def scan(
     limit: int | None = None,
     cancelled: Callable[[], bool] | None = None,
 ) -> ScanResult:
-    """One project snapshot. ``tenant_id=None`` intentionally covers every tenant."""
-    result = ScanResult()
-    control = _ScanControl(time.monotonic(), deadline_seconds, cancelled)
-    annotation_summary = SummaryAccumulator(track_conversations=False)
-    project = ProjectAccumulator()
-    dimensions: set[str] = set()
-    allowed_agents = frozenset(agents) if agents is not None else None
-    retaining_rows = True
-    row_limit_reached = False
-
+    """One redb snapshot, supplied in bounded pages to the shared Rust scan."""
+    tables = {"conversations": CONVERSATIONS, "turns": TURNS, "llm_calls": LLM_CALLS, "agui_events": AGUI_EVENTS}
+    lo, hi = prefix_range(tenant_id) if tenant_id is not None else (None, None)
     with db.read() as view:
-        turn_groups = iter(_groups(_rows(view, TURNS, tenant_id, control)))
-        call_groups = iter(_groups(_rows(view, LLM_CALLS, tenant_id, control)))
-        event_groups = iter(_groups(_rows(view, AGUI_EVENTS, tenant_id, control)))
-        current_turns = next(turn_groups, None)
-        current_calls = next(call_groups, None)
-        current_events = next(event_groups, None)
 
-        for key, conversation in _rows(view, CONVERSATIONS, tenant_id, control):
-            tenant, conversation_id = key[0], key[1]
-            conversation_key = (tenant, conversation_id)
-            current_turns, turn_rows = _advance(current_turns, turn_groups, conversation_key)
-            current_calls, call_rows = _advance(current_calls, call_groups, conversation_key)
-            current_events, event_rows = _advance(current_events, event_groups, conversation_key)
-            if control.stopped():
-                break
-            agent = conversation.get("sdk")
-            if not isinstance(agent, str) or (allowed_agents is not None and agent not in allowed_agents):
-                continue
+        def page(table: str, after_json: str, page_size: int) -> str:
+            after = json.loads(after_json)
+            lower = pack_key(*after) + b"\x00" if after is not None else lo
+            return dumps(raw_rows(view.range(tables[table], lo=lower, hi=hi, limit=page_size), table=table))
 
-            turns, subagents = turn_facts(
-                tenant_id=tenant,
-                conversation_id=conversation_id,
-                agent=agent,
-                turn_rows=turn_rows,
-                call_rows=call_rows,
-                event_rows=event_rows,
-            )
-            times = _turn_times(turn_rows)
-            conversation_row = conversation_fact(
-                tenant_id=tenant,
-                conversation_id=conversation_id,
-                conversation=conversation,
-                turns=turns,
-            )
-            project.add(conversation_row)
-
-            result.stats.scanned_conversations += 1
-            annotations = list(
-                facts_for_conversation(
-                    tenant_id=tenant,
-                    conversation_id=conversation_id,
-                    conversation=conversation,
-                    turn_time=times.get,
-                    conv_turns=len(turns),
-                )
-            )
-            for annotation in annotations:
-                annotation_summary.add(annotation)
-                dimensions.add(annotation.dimension)
-                result.stats.annotation_facts += 1
-                result.stats.inexact_time_facts += int(not annotation.time_exact)
-
-            result.stats.annotated_conversations += int(bool(annotations))
-            conversation_rows = 1 + len(turns) + len(annotations) + len(subagents)
-            keep = retaining_rows and (limit is None or result.stats.returned_rows + conversation_rows <= limit)
-            if retaining_rows and not keep:
-                retaining_rows = False
-                row_limit_reached = True
-            if keep:
-                result.conversations.append(conversation_row)
-                result.turns.extend(turns)
-                result.annotations.extend(annotations)
-                result.subagents.extend(subagents)
-                result.stats.returned_conversations += 1
-                result.stats.returned_annotation_facts += len(annotations)
-                result.stats.returned_rows += conversation_rows
-
-    result.stats.stop_reason = control.reason
-    result.stats.summary_complete = control.reason is None
-    if result.stats.summary_complete:
-        result.stats.total_conversations = result.stats.scanned_conversations
-    result.stats.truncated = row_limit_reached or not result.stats.summary_complete
-    result.dimensions = tuple(sorted(dimensions))
-    result.summary = annotation_summary.as_dict(
-        total_conversations=result.stats.total_conversations,
-        annotated_conversations=result.stats.annotated_conversations,
-        complete=result.stats.summary_complete,
+        payload = scan_pages(
+            page,
+            cancelled or (lambda: False),
+            options={
+                "limit": max(limit, 0) if limit is not None else None,
+                "deadline_seconds": deadline_seconds,
+                "agents": list(agents) if agents is not None else None,
+                "page_size": SCAN_CHUNK_SIZE,
+            },
+            prices=pricing.MODEL_PRICING,
+        )
+    conversations = []
+    for row in payload["conversations"]:
+        row["main_labels"] = {
+            dimension: row[label_column(dimension)]
+            for dimension in payload["dimensions"]
+            if row[label_column(dimension)] is not None
+        }
+        conversations.append(decode_fact(ConversationFact, row))
+    return ScanResult(
+        conversations=conversations,
+        turns=[decode_fact(TurnFact, row) for row in payload["turns"]],
+        annotations=[decode_fact(Fact, row) for row in payload["annotations"]],
+        subagents=[decode_fact(SubagentFact, row) for row in payload["subagents"]],
+        dimensions=tuple(payload["dimensions"]),
+        summary=payload["summary"],
+        totals=payload["totals"],
+        stats=ScanStats(**payload["stats"]),
     )
-    result.totals = project.as_dict(complete=result.stats.summary_complete)
-    return result

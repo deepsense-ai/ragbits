@@ -1,4 +1,6 @@
-"""Reactive context-window compaction for the OpenAI Agents adapters (ADR 0015, issue #34).
+"""Reactive context-window compaction for the OpenAI Agents adapters (issue #34).
+
+The rule is the journal ADR's (ADR 0015): compaction is reactive, with one retry.
 
 The Responses API ships server-side compaction (``client.responses.compact``): OpenAI folds the
 old items into a single ``compaction`` summary item and returns the replacement item list, so the

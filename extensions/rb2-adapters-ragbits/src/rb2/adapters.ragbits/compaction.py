@@ -1,8 +1,9 @@
-"""Reactive context-window compaction for the ragbits v1 adapters (ADR 0015).
+"""Reactive context-window compaction for the ragbits v1 adapters.
 
-The rule ADR 0015 sets: when a conversation outgrows the model's context window, the turn is not
-simply lost — the stored history is folded into a summary so the *next* message fits, and the turn
-itself is retried once when that is safe.
+The rule is the journal ADR's (ADR 0015): compaction is reactive, with one retry. When a
+conversation outgrows the model's context window, the turn is not simply lost — the stored history
+is folded into a summary so the *next* message fits, and the turn itself is retried once when that
+is safe.
 
 This is the simplest of the four implementations, because v1 memory is a `ChatFormat` list of plain
 OpenAI-shaped message dicts: folding a prefix into a summary is list surgery, not SDK-specific

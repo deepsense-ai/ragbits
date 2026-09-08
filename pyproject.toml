@@ -20,6 +20,7 @@ dependencies = [
     "rb2-feedback",
     "rb2-shares",
     "rb2-settings",
+    "rb2-skills",
     "rb2-bugreports",
     "rb2-analytics",
     "rb2-provider-kubernetes",
@@ -57,6 +58,7 @@ rb2-otel = { workspace = true }
 rb2-feedback = { workspace = true }
 rb2-shares = { workspace = true }
 rb2-settings = { workspace = true }
+rb2-skills = { workspace = true }
 rb2-bugreports = { workspace = true }
 rb2-analytics = { workspace = true }
 rb2-provider-kubernetes = { workspace = true }
@@ -115,6 +117,7 @@ root_packages = [
     "rb2.provider_kubernetes",
     "rb2.settings",
     "rb2.shares",
+    "rb2.skills",
 ]
 
 [[tool.importlinter.contracts]]
@@ -156,6 +159,7 @@ forbidden_modules = [
     "rb2.provider_kubernetes",
     "rb2.settings",
     "rb2.shares",
+    "rb2.skills",
 ]
 # The history CLI's `backfill` needs the schema set the *server* applied (auth + every
 # installed extension); that set is assembled in the HTTP layer. One documented upward edge.
@@ -185,6 +189,7 @@ forbidden_modules = [
     "rb2.otel",
     "rb2.provider_kubernetes",
     "rb2.settings",
+    "rb2.skills",
 ]
 
 # ---- ty ----

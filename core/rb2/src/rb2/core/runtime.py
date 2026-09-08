@@ -1,8 +1,8 @@
 """The runtime seam: one object a channel is handed, and the whole turn lifecycle behind it.
 
 ``AgentRuntime`` (ADR 0034) is the entire import surface a channel gets — ``run_turn``,
-``read_conversation``, ``list_conversations``, ``read_blob``. It is built once in the server's
-lifespan and holds the database, the adapters, the extension hooks and the epilogue; it never
+``read_conversation``, ``list_conversations``, ``rename_conversation``, ``erase_conversation``,
+``read_blob``. It holds the database, the adapters, the extension hooks and the epilogue; it never
 touches an ASGI app, a request, or ``app.state``, which is what lets a channel — or a test — hold
 a runtime and nothing else.
 
@@ -43,10 +43,14 @@ from rb2.db import Database
 
 from rb2.history.blobs import RedbBlobStore
 from rb2.history.memory_journal import MemoryJournalStore, PayloadCipher, journal_delta
+from rb2.history.retention import ERASE_USAGE_MODES
 from rb2.history.runners._common import error_summary
 from rb2.history.stores.base import ConversationErasedError, ConversationOwnershipError
 from rb2.history.tables import BLOB_REFS, BLOBS, CORE, TURN_STATUS_UNHARVESTED
 
+from . import _conversations
+from ._conversations import MAX_TITLE_LENGTH as MAX_TITLE_LENGTH
+from ._conversations import InvalidConversationTitle as InvalidConversationTitle
 from .access import AccessPolicy, OwnerOnlyAccess, resolve_access
 from .adapter import (
     AdapterCut,
@@ -62,13 +66,12 @@ from .adapter import (
     memory_outcome_of,
     memory_policy_of,
 )
-from .artifacts import attachment_parts, blob_ref, dehydrate_attachments, reject_attachments
+from .artifacts import attachment_parts, dehydrate_attachments, reject_attachments
 from .capability import Capability, merge_capabilities, reset_turn_capabilities, set_turn_capabilities
 from .config import default_agent
 from .context import reset_turn_context, set_turn_context
 from .epilogue import ANNOTATIONS_EXTRA_KEY, DEFAULT_EPILOGUE_BUDGET_S, Epilogue, EpilogueProducer
 from .events import (
-    USER_MESSAGE_EVENT,
     assistant_text_from_events,
     event_to_wire,
     last_user_message,
@@ -108,8 +111,6 @@ _inflight_runs: set[asyncio.Task] = set()
 #: to an extension id. Diagnostic only — the hook is never interrupted, because it is inside the
 #: turn's transaction and killing it mid-write is not a repair.
 IN_COMMIT_BUDGET_S = 0.25
-
-MAX_TITLE_LENGTH = 80  # matches the auto-title cap in _persist_turn's title_hint[:80]
 
 #: What a writer is told when the turn ran but could not be recorded (ADR 0056). A fixed literal:
 #: the exceptions behind it quote the conversation id, and a persist-path failure must never reach
@@ -319,6 +320,8 @@ class AgentRuntime:
 
         ``extensions`` is the resolved extension set the runtime runs with (id-sorted); it is what
         :meth:`feature_config` snapshots and what a channel reads its surfaces off (ADR 0020).
+        ``erase_usage`` is validated at construction and applies to every conversation erasure:
+        ``"tombstone"`` (default) keeps anonymous billing; ``"delete"`` removes the billing rows.
 
     The dev escape hatch is not a runtime flag: it rides the principal
         (``principal.anonymous``, ADR 0039), so an ownerless row is claimable, and sharing off,
@@ -341,7 +344,11 @@ class AgentRuntime:
         memory_cipher: PayloadCipher | None = None,
         user_names: UserNames | None = None,
         access: AccessPolicy | None = None,
+        erase_usage: str = "tombstone",
     ) -> None:
+        if erase_usage not in ERASE_USAGE_MODES:
+            raise ValueError(f"erase_usage must be one of {ERASE_USAGE_MODES}, got {erase_usage!r}")
+        self._erase_usage = erase_usage
         self._db: Database | None = None
         self._adapters: dict[str, AgentAdapter] | None = None
         self.extensions: dict[str, Extension] = dict(extensions or {})
@@ -389,6 +396,15 @@ class AgentRuntime:
             self._adapters = {}
         if user_names is not None:
             self._user_names = user_names
+
+    def close(self) -> None:
+        """Detach lifespan resources after the caller has stopped all runtime work.
+
+        The database belongs to the caller and remains open. Repeated close is harmless;
+        a later :meth:`open` may attach a new database and adapter registry.
+        """
+        self._db = None
+        self._adapters = None
 
     @property
     def db(self) -> Database:
@@ -919,7 +935,7 @@ class AgentRuntime:
             else:
                 await queue.put(_STREAM_DONE)
 
-    # --- reads -----------------------------------------------------------------------------------
+    # --- conversations and blobs -----------------------------------------------------------------
 
     async def list_conversations(self, principal: Principal) -> dict:
         """The caller's conversations, latest first.
@@ -931,32 +947,7 @@ class AgentRuntime:
         absent on a server without one. The row shape is identical either way; owned rows come
         first, and neither half sorts the other's.
         """
-        tenant_id = principal.tenant_key
-        db = self.db
-        owned = await AguiStore(db).alist_conversations(
-            tenant_id, principal.user_id, allow_null_owner=principal.anonymous
-        )
-
-        def _summary(r: dict) -> dict:
-            return {
-                "conversation_id": r["conversation_id"],
-                "title": r["title"],
-                "sdk": r["sdk"],
-                "status": r["status"],
-                "created_at": r["created_at"].isoformat(),
-                "updated_at": r["updated_at"].isoformat(),
-                # An owner always has full reach and nothing to be notified about; a sharing
-                # extension's rows carry the other three values, in the same shape.
-                "owned": True,
-                "shared_by": None,
-                "permission": Permission.WRITE.value,
-                "unseen": False,
-            }
-
-        payload = {"conversations": [_summary(r) for r in owned]}
-        for _ext_id, hooks in self.turn_hooks:
-            payload = await hooks.augment_conversation_list(principal, db, payload)
-        return payload
+        return await _conversations.list_conversations(self.db, principal, hooks=self.turn_hooks)
 
     async def read_conversation(self, principal: Principal, conversation_id: str) -> dict | None:
         """Turn-grouped replay: the stored AG-UI events, exactly as they went over the wire.
@@ -970,50 +961,36 @@ class AgentRuntime:
         caller may reply, ``read`` transcript only — and ``owned`` still gates the owner-only
         affordances (rename, delete, ratings).
         """
-        tenant_id = principal.tenant_key
-        db = self.db
-        store = AguiStore(db)
-        row = await store.aget_conversation(tenant_id, conversation_id)
-        if row is None:
-            return None
-        owned = owned_by(row["user_id"], principal.user_id, allow_null_owner=principal.anonymous)
-        if principal.anonymous:
-            # Sharing is off under the dev escape hatch, so no grant or link can legitimately
-            # exist there; ownership is the whole answer (mirrors the list's skip).
-            permission = Permission.WRITE if owned else Permission.NONE
-        else:
-            permission = await asyncio.to_thread(self.access.permission, db, principal, conversation_id, is_owner=owned)
-        if not permission.can_read:
-            return None
-        event_rows = await store.aload_events(tenant_id, conversation_id)
+        return await _conversations.read_conversation(
+            self.db, principal, conversation_id, access=self.access, hooks=self.turn_hooks
+        )
 
-        turns: list[dict] = []
-        by_index: dict[int, dict] = {}
-        for event_row in event_rows:
-            turn = by_index.get(event_row["turn_index"])
-            if turn is None:
-                turn = {"turn_index": event_row["turn_index"], "user": None, "events": []}
-                by_index[event_row["turn_index"]] = turn
-                turns.append(turn)
-            event = event_row["event"]
-            if event.get("type") == "CUSTOM" and event.get("name") == USER_MESSAGE_EVENT:
-                turn["user"] = event.get("value")
-            else:
-                turn["events"].append(event)
-        payload = {
-            "conversation_id": row["conversation_id"],
-            "title": row["title"],
-            "sdk": row["sdk"],
-            "status": row["status"],
-            "owned": owned,
-            "permission": permission.value,
-            "turns": turns,
-        }
-        # Extension enrichment — e.g. rb2-feedback merges the owner's stored ratings in, so
-        # replay shows the thumbs the user already gave.
-        for _ext_id, hooks in self.turn_hooks:
-            payload = await hooks.augment_conversation(principal, db, payload)
-        return payload
+    async def rename_conversation(self, principal: Principal, conversation_id: str, title: str) -> dict | None:
+        """Rename an owned conversation without changing its activity ordering.
+
+        Strip and validate the title before accessing storage; raise ``InvalidConversationTitle``
+        for an empty title or one over ``MAX_TITLE_LENGTH`` characters. Return the conversation
+        id and normalized title, or ``None`` for a missing, erased or non-owned conversation.
+        A share never grants administration; only anonymous principals may rename ownerless rows.
+        """
+        return await _conversations.rename_conversation(self.db, principal, conversation_id, title)
+
+    async def erase_conversation(self, principal: Principal, conversation_id: str) -> bool:
+        """Erase an owned conversation, leaving a gravestone that refuses late persistence.
+
+        Return ``False`` for a missing, erased or non-owned conversation. Run every installed
+        extension's ``on_erase``, regardless of agent roster, inside the same transaction as
+        erasing both histories, unreferenced blobs, and pending replication envelopes. A hook
+        failure aborts the transaction and propagates to the caller.
+
+        The constructor's ``erase_usage`` policy decides whether to preserve anonymous billing
+        (``"tombstone"``, the default) or remove it (``"delete"``). A share grants no administration,
+        and only anonymous principals may erase ownerless rows. Tenant scope always comes from
+        the principal.
+        """
+        return await _conversations.erase_conversation(
+            self.db, principal, conversation_id, usage=self._erase_usage, extensions=self.extensions
+        )
 
     async def read_blob(self, principal: Principal, blob_id: str) -> tuple[bytes, str] | None:
         """An artifact's bytes and media type. Readable by the conversation's owner OR anyone it is
@@ -1023,19 +1000,7 @@ class AgentRuntime:
         ``blob_id`` is the bare sha256 hexdigest ``ragbits.artifact`` events and user-message
         attachment refs carry (``blobs.make_ref``); the bytes live in the blob store, never in the
         event log (*Blob* in ``core/CONTEXT.md``)."""
-        tenant_id = principal.tenant_key
-        ref = blob_ref(blob_id)
-        db = self.db
-        try:
-            store = AguiStore(db)
-            can_read = await store.aowns_blob(tenant_id, ref, principal.user_id, allow_null_owner=principal.anonymous)
-            if not can_read and not principal.anonymous:
-                can_read = await asyncio.to_thread(self.access.blob_is_visible, db, principal, ref)
-            if not can_read:
-                return None
-            return await RedbBlobStore(db).aget(ref, tenant_id=tenant_id)
-        except KeyError:
-            return None
+        return await _conversations.read_blob(self.db, principal, blob_id, access=self.access)
 
 
 # --- persistence ---------------------------------------------------------------------------------
@@ -1055,7 +1020,7 @@ def _register_conversation(db: Database, sdk: str, ctx: TurnContext, title_hint:
     - **No journal write.** ``_persist_journal_memory`` writes a full-state checkpoint instead of
       the adapter's delta whenever the journal head moved since the turn loaded its memory. A
       turn-start append would move the head every time, silently degrading every turn to a
-      checkpoint and undoing the per-turn deltas ADR 0015's journal exists for. Nothing here
+      checkpoint and undoing the per-turn deltas the journal (ADR 0015) exists for. Nothing here
       touches ``memory_journal``.
     - **No ``agui_events`` or ``turns`` row.** ``next_turn_index`` allocates from the MAX over both
       tables under the persist lock; a row written here would consume index N and leave the rest of

@@ -5,6 +5,7 @@ edition = "2021"
 description = "The ragbits launcher: register, supervise, and reverse-proxy AG-UI agent servers"
 
 [dependencies]
+ragbits-analytics-core = { path = "../../core/rb2-db/analytics" }
 anyhow = "1"
 argon2 = "0.5"
 axum = "0.8"

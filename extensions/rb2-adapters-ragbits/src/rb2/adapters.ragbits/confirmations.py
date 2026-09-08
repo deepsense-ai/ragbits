@@ -133,7 +133,7 @@ def run_finished(run_input: RunAgentInput, requests: list[ConfirmationRequest]) 
 def unanswered_user_text(run_input: RunAgentInput) -> str:
     """The question a resume run is still answering, read off the frontend's replayed messages.
 
-    ``last_user_message`` deliberately returns ``None`` on a resume (ADR 0017): for every other
+    ``last_user_message`` deliberately returns ``None`` on a resume (ADR 0005): for every other
     adapter the interrupted turn's work is already in stored memory, so re-reading the trailing
     user message would duplicate it. Here it is the opposite — the interrupted turn stored **no**
     memory (see the module docstring), so that message is not in the agent's history at all and the

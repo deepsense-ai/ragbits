@@ -1,10 +1,10 @@
 """AG-UI event helpers shared by the adapters and the app.
 
-The ``ragbits.*`` CUSTOM-event names emitted here are the contract the ragbits frontend adapter
-(``frontend/@ragbits/api-client/src/agui/mapToChatResponse.ts``) already consumes — that mapper is
-the spec for what the backend may emit. ``ragbits.user_message`` is ours: it is never streamed to the
-client (the client already displays its own input); it exists only in the stored event log so replay
-knows each turn's user message.
+The ``ragbits.*`` CUSTOM-event names emitted here are the reserved namespace of ADR 0001; the web
+channel's fold (``channels/web/packages/agui/src/reducer.ts``, ADR 0003) is the spec for what the
+backend may emit. ``ragbits.user_message`` is ours: it is never streamed to the client (the client
+already displays its own input); it exists only in the stored event log so replay knows each turn's
+user message.
 """
 
 from __future__ import annotations
@@ -27,12 +27,12 @@ from ag_ui.core import (
 
 USER_MESSAGE_EVENT = "ragbits.user_message"
 # Outbound produced file. AG-UI multimodal is input-only, so a file the agent hands back has no
-# native protocol shape — it earns a ``ragbits.*`` name (ADR 0004), generalizing the
+# native protocol shape — it earns a ``ragbits.*`` name (ADR 0001, ADR 0011), generalizing the
 # image-only ``ragbits.image`` precedent to any mime type.
 ARTIFACT_EVENT = "ragbits.artifact"
 
 # The ``activityType`` a multi-agent turn uses to render its subagents as a live, expandable card.
-# ACTIVITY is a *native* AG-UI shape (no new ``ragbits.*`` name needed — ADR 0004), and the
+# ACTIVITY is a *native* AG-UI shape (no new ``ragbits.*`` name needed — ADR 0001), and the
 # frontend already folds ACTIVITY_SNAPSHOT/ACTIVITY_DELTA into one item patched in place.
 SUBAGENTS_ACTIVITY = "SUBAGENTS"
 
@@ -283,7 +283,7 @@ def is_resume(run_input: RunAgentInput) -> bool:
     (``ChatStore.respondToConfirmation`` in ``channels/web/packages/agui/src/store.ts``). Position
     alone cannot decide this: an interrupt raised *before* the agent streamed any assistant text
     (a tool-first confirmation) leaves the turn's already-answered user message trailing, and the
-    trailing-only rule would then read it as new input and duplicate it (ADR 0017).
+    trailing-only rule would then read it as new input and duplicate it (ADR 0005).
     """
     return bool(run_input.resume)
 
@@ -291,8 +291,8 @@ def is_resume(run_input: RunAgentInput) -> bool:
 def last_user_message(run_input: RunAgentInput) -> tuple[str, str] | None:
     """(message_id, text) of the turn's NEW user message; None when the run carries none.
 
-    Only a user message in the *trailing* position counts (ADR 0005), and only on a run that
-    is not a resume (ADR 0017). ``run_input.messages`` is the frontend replaying the whole
+    Only a user message in the *trailing* position counts, and only on a run that is not a
+    resume — both halves of ADR 0005. ``run_input.messages`` is the frontend replaying the whole
     conversation, so a user message followed by assistant/tool content is an old, already-answered
     one — demonstrated for a reconnect-style re-post. Treating it as new would duplicate it — into
     the event log (the user shows twice on replay) and, worse, into agent memory, where snapshot
@@ -321,7 +321,7 @@ def newest_user_messages(run_input: RunAgentInput) -> list:
     history the frontend replays back at us — already contained in the stored memory — and must be
     dropped to avoid feeding the agent duplicated history. A run whose trailing entry is not a
     user message carries no new input at all (ADR 0005; demonstrated for a reconnect-style
-    re-post), and neither does a resume run, whatever sits trailing (ADR 0017): return nothing
+    re-post), and neither does a resume run, whatever sits trailing (ADR 0005): return nothing
     rather than resurface an old, already-answered message. (A trailing user message left by a
     failed earlier turn was never answered, so returning just it stays the correct retry
     semantics.)

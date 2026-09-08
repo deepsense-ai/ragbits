@@ -63,6 +63,14 @@ conversation could be priced, matching `SUM`'s treatment of NULL in `rb2.history
 table `conv_turns`, `dim_label_count` and `dim_seen_count` are attributes *of the conversation*,
 repeated per row: filter and group by them, never sum them.
 
+## Shared calculation
+
+The Python storage reader and launcher aggregate reader use `ragbits-analytics-core`, shipped through
+the existing `rb2-db` wheel. Public Python fact and pricing interfaces remain compatible; runtime
+`register_pricing` overrides are passed into the shared calculation. The launcher uses the same
+embedded default seed; application overrides are not replicated to it. See
+[ADR 0077](../../docs/adr/0077-analytics-calculations-are-shared-rust.md).
+
 ## Cost and bounds
 
 Every request is a **full project scan** across all tenants — four scans with a msgpack decode per row, and no
@@ -157,3 +165,15 @@ Notes for whoever touches the frontend next:
   visibly-correct charts as failed.
 - `build.target: 'esnext'` is required and sufficient — verified against upstream's own Vite example.
   No WASM plugin, and **no COOP/COEP headers**.
+
+## Public calculation inputs
+
+The Python fact functions accept timezone-naive datetimes as UTC and return timezone-aware
+facts (`+00:00`). Aware inputs retain their offsets and microsecond precision. This includes
+`facts_for_conversation()` turn-time callbacks and `conversation_fact()` inputs containing
+caller-built `TurnFact` dates. Model-call pricing keeps its stricter contract: a naive call
+timestamp remains unpriced, and `resolve_price()` requires an aware datetime.
+
+Annotation calculations ignore non-string labels and unrelated renderer values. Unsupported
+items in `seen` still count toward `dim_seen_count`; removing them would change the recorded
+size of the sticky history. Versions retain Python's `str(value or "")` conversion.

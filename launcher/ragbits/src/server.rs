@@ -292,7 +292,7 @@ pub async fn up(mut config: Config) -> Result<()> {
     // Before anything starts: a project registered before this launcher could seed has never been
     // offered its own `annotations.json`, and an instance reads the document at boot. Every
     // project, not just the autostart ones — a stopped project is configurable too, which is half
-    // the point of the launcher owning the record (ADR 0075).
+    // the point of the launcher owning the record (ADR 0078).
     {
         let projects = state.config.read().await.projects.clone();
         for (name, record) in &projects {

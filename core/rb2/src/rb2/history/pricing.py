@@ -11,7 +11,9 @@ the moment being priced, so price changes never rewrite history. No match means 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime
+
+from rb2.db.analytics import calculate, pricing_row
 
 
 @dataclass(frozen=True)
@@ -44,18 +46,10 @@ class ModelPrice:
             )
 
 
-_SEED_EFFECTIVE = datetime(2026, 1, 1, tzinfo=timezone.utc)
-
-#: Seed: list prices (2026-07) for the models the demo uses. Each model is seeded under BOTH the
-#: alias and the dated snapshot id, because a usage row carries whichever id the provider resolved
-#: the request to — for OpenAI that is the dated form, never the alias the caller asked for. Seeding
-#: only the alias priced nothing: every call came back `cost_usd = NULL`, visibly unpriced rather
-#: than silently $0, but no cost figure at all. Seed both forms for any model added from here on.
+#: Default versions come from the shared crate; applications can still mutate or extend this list.
 MODEL_PRICING: list[ModelPrice] = [
-    ModelPrice("openai", "gpt-4o-mini", _SEED_EFFECTIVE, 0.15, 0.60, 0.075, None),
-    ModelPrice("openai", "gpt-4o-mini-2024-07-18", _SEED_EFFECTIVE, 0.15, 0.60, 0.075, None),
-    ModelPrice("anthropic", "claude-haiku-4-5", _SEED_EFFECTIVE, 1.00, 5.00, 0.10, 1.25),
-    ModelPrice("anthropic", "claude-haiku-4-5-20251001", _SEED_EFFECTIVE, 1.00, 5.00, 0.10, 1.25),
+    ModelPrice(**{**row, "effective_from": datetime.fromisoformat(row["effective_from"].replace("Z", "+00:00"))})
+    for row in calculate("seed_prices")
 ]
 
 
@@ -83,13 +77,10 @@ def resolve_price(provider: str | None, model: str | None, at: datetime) -> Mode
     rather than being read under an assumed zone. Callers reading a *stored row* should go through
     :func:`call_row_cost_usd`, which turns an instant it cannot use into an unpriced call.
     """
-    best: ModelPrice | None = None
-    for row in MODEL_PRICING:
-        if row.provider != provider or row.model != model or row.effective_from > at:
-            continue
-        if best is None or row.effective_from > best.effective_from:
-            best = row
-    return best
+    if at.tzinfo is None and any(row.provider == provider and row.model == model for row in MODEL_PRICING):
+        raise TypeError("can't compare offset-naive and offset-aware datetimes")
+    index = calculate("resolve_price", {"prices": MODEL_PRICING, "provider": provider, "model": model, "at": at})
+    return MODEL_PRICING[index] if index is not None else None
 
 
 def call_cost_usd(
@@ -101,16 +92,18 @@ def call_cost_usd(
 ) -> float | None:
     """One call's USD cost under ``price`` — the old ``v_cost`` arithmetic; ``None`` price
     means ``None`` cost (the call still appears in reports, visibly unpriced)."""
-    if price is None:
-        return None
-    return (
-        input_tokens * price.input_usd_per_mtok
-        + output_tokens * price.output_usd_per_mtok
-        + (cached_tokens or 0)
-        * (price.cached_input_usd_per_mtok if price.cached_input_usd_per_mtok is not None else price.input_usd_per_mtok)
-        + (cache_write_tokens or 0)
-        * (price.cache_write_usd_per_mtok if price.cache_write_usd_per_mtok is not None else price.input_usd_per_mtok)
-    ) / 1e6
+    return calculate(
+        "call_cost",
+        {
+            "price": price,
+            "row": {
+                "input_tokens": input_tokens,
+                "output_tokens": output_tokens,
+                "cached_tokens": cached_tokens,
+                "cache_write_tokens": cache_write_tokens,
+            },
+        },
+    )
 
 
 def call_row_cost_usd(row: dict) -> float | None:
@@ -131,13 +124,4 @@ def call_row_cost_usd(row: dict) -> float | None:
     means the provider reported nothing on that axis, which bills as 0 rather than refusing to price
     the call.
     """
-    at = row.get("created_at")
-    if not isinstance(at, datetime) or at.tzinfo is None:
-        return None
-    return call_cost_usd(
-        resolve_price(row.get("provider"), row.get("model"), at),
-        row.get("input_tokens") or 0,
-        row.get("output_tokens") or 0,
-        row.get("cached_tokens"),
-        row.get("cache_write_tokens"),
-    )
+    return calculate("call_row_cost", {"prices": MODEL_PRICING, "row": pricing_row(row)})

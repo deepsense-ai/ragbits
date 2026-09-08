@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import datetime
+
+from rb2.db.analytics import calculate
 
 from .facts import Fact
 
@@ -23,16 +25,15 @@ class SummaryAccumulator:
     last_at: datetime | None = None
 
     def add(self, fact: Fact) -> None:
-        self.facts += 1
-        self.current_facts += int(fact.is_current)
-        if self.track_conversations:
-            self.conversations.add((fact.tenant_id, fact.conversation_id))
-        self.dimensions.add(fact.dimension)
-        self.labels.add((fact.dimension, fact.label))
-        self.inexact_time_facts += int(not fact.time_exact)
-        if fact.time_exact:
-            self.first_at = fact.at if self.first_at is None else min(self.first_at, fact.at)
-            self.last_at = fact.at if self.last_at is None else max(self.last_at, fact.at)
+        state = calculate("summary_add", {"state": asdict(self), "fact": fact.as_row()})
+        for name, value in state.items():
+            if name in ("conversations", "labels"):
+                value = {tuple(item) for item in value}
+            elif name == "dimensions":
+                value = set(value)
+            elif name in ("first_at", "last_at") and value is not None:
+                value = datetime.fromisoformat(value)
+            setattr(self, name, value)
 
     def as_dict(
         self,
@@ -41,21 +42,12 @@ class SummaryAccumulator:
         annotated_conversations: int | None = None,
         complete: bool = True,
     ) -> dict:
-        annotated = len(self.conversations) if annotated_conversations is None else annotated_conversations
-        out: dict = {
-            "complete": complete,
-            "facts": self.facts,
-            "current_facts": self.current_facts,
-            "sticky_only_facts": self.facts - self.current_facts,
-            "annotated_conversations": annotated,
-            "dimensions": len(self.dimensions),
-            "labels": len(self.labels),
-            "inexact_time_facts": self.inexact_time_facts,
-        }
-        if self.facts:
-            out["first_at"] = self.first_at.isoformat() if self.first_at else None
-            out["last_at"] = self.last_at.isoformat() if self.last_at else None
-        if total_conversations is not None:
-            out["total_conversations"] = total_conversations
-            out["annotated_share"] = annotated / total_conversations if total_conversations else None
-        return out
+        return calculate(
+            "summary_finish",
+            {
+                "state": asdict(self),
+                "total_conversations": total_conversations,
+                "annotated_conversations": annotated_conversations,
+                "complete": complete,
+            },
+        )

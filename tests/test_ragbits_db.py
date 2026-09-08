@@ -245,3 +245,60 @@ def test_apply_schemas_refuses_downgrade_and_missing_upgrade(db):
     apply_schemas(db, {"auth": Schema(version=1, tables=[])})
     with pytest.raises(SchemaVersionError, match="no upgrade path"):
         apply_schemas(db, {"auth": Schema(version=2, tables=[])})
+
+
+def test_close_is_idempotent_and_releases_file_for_reopen(tmp_path):
+    path = tmp_path / "closed.redb"
+    database = Database.open(path)
+    schema = Schema(version=1, tables=[TableSpec("rows", key=("id",))])
+    apply_schemas(database, {"core": schema})
+    with database.write_sync("core") as view:
+        view.put("core/rows", ("one",), {"value": 1})
+    database.close()
+    database.close()
+    with pytest.raises(RuntimeError, match="database is closed"):
+        with database.read():
+            pass
+    with pytest.raises(RuntimeError, match="database is closed"):
+        with database.write_sync():
+            pass
+    with pytest.raises(RuntimeError, match="database is closed"):
+        database.compact()
+    reopened = Database.open(path)
+    try:
+        with reopened.read() as view:
+            assert view.get("core/rows", ("one",)) == {"value": 1}
+    finally:
+        reopened.close()
+
+
+def test_close_releases_commit_hook_and_outbox_writer_owners(tmp_path):
+    import weakref
+
+    class Drain:
+        def nudge(self, journal):
+            pass
+
+    class Writer:
+        def __call__(self, *args):
+            pass
+
+    database = Database.open(tmp_path / "hooks.redb")
+    drain, writer = Drain(), Writer()
+    drain_ref, writer_ref = weakref.ref(drain), weakref.ref(writer)
+    database.on_commit(drain.nudge)
+    database.outbox_writer = writer
+    del drain, writer
+    assert drain_ref() is not None
+    assert writer_ref() is not None
+    database.close()
+    assert drain_ref() is None
+    assert writer_ref() is None
+
+
+def test_hook_unregistration_remains_safe_after_close(tmp_path):
+    database = Database.open(tmp_path / "unregister.redb")
+    unregister = database.on_commit(lambda journal: None)
+    database.close()
+    unregister()
+    unregister()

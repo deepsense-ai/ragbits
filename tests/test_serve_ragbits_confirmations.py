@@ -82,7 +82,7 @@ def test_no_resume_entries_means_no_answers():
 
 
 def test_the_unanswered_question_is_read_off_the_replayed_messages():
-    """``last_user_message`` refuses this on a resume (ADR 0017); it is safe here only because
+    """``last_user_message`` refuses this on a resume (ADR 0005); it is safe here only because
     the interrupted turn stored no memory, so the replay is the only copy left."""
     assert unanswered_user_text(_run_input(text="book it")) == "book it"
     assert unanswered_user_text(_run_input(text=None)) == ""

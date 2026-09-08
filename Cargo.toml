@@ -1,3 +1,3 @@
 [workspace]
 resolver = "2"
-members = ["launcher/ragbits", "core/rb2-db"]
+members = ["launcher/ragbits", "core/rb2-db", "core/rb2-db/analytics"]

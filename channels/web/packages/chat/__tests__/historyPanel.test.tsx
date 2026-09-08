@@ -76,6 +76,13 @@ describe('HistoryPanel — the panel closes only after the conversation actually
         expect(screen.getByText('Tokyo trip')).toBeInTheDocument() // list still there to retry
     })
 
+    it('stays open when the controller reports a failed or superseded selection', async () => {
+        const { props, view } = renderPanel({ onOpen: vi.fn(async () => false) })
+        fireEvent.click(await screen.findByText('Tokyo trip'))
+        await waitFor(() => expect(view.container.firstElementChild).not.toHaveAttribute('aria-busy'))
+        expect(props.onDone).not.toHaveBeenCalled()
+    })
+
     it('ignores a second tap while the first load is in flight', async () => {
         const load = deferred<void>()
         const { props } = renderPanel({ onOpen: vi.fn(() => load.promise) })

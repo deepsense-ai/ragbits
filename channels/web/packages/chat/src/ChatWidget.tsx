@@ -29,13 +29,11 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-    ChatStore,
+    type ChatStore,
     EMPTY_UI_CONFIG,
-    HistoryClient,
+    type HistoryClient,
     fetchUiConfig,
     signOut,
-    HistoryApiError,
-    type EventPlugin,
     type UiConfig,
 } from '@ragbits/agui'
 import {
@@ -52,7 +50,6 @@ import {
 import { ShareModal } from './components/ShareModal'
 import {
     activeChatPlugins,
-    eventPluginsOf,
     renderersOf,
     type ChatPlugin,
     type ChatPluginUiContext,
@@ -66,6 +63,7 @@ import { Header } from './components/Header'
 import { HistoryPanel } from './components/HistoryPanel'
 import { TurnNotice, useTurnNotice } from './components/TurnNotice'
 import { SignInGate } from './components/SignInGate'
+import { useConversationController } from './useConversationController'
 
 export type ChatWidgetVariant = 'full' | 'embedded'
 
@@ -172,19 +170,6 @@ const safeStorage = {
     },
 }
 
-/** A history call that failed with HTTP 401 — the caller's auth (embed token / cookie) was rejected. */
-function is401(err: unknown): boolean {
-    return err instanceof HistoryApiError && err.status === 401
-}
-
-/** What to tell the user when a share link won't open. The server's own reason (403 "meant for
- *  another account", 404 "expired") rides on `HistoryApiError.message` and is the useful one. */
-function shareFailureMessage(err: unknown): string {
-    return err instanceof Error
-        ? err.message
-        : 'This share link could not be opened.'
-}
-
 // ConversationSidebar's rename button is opt-in via callback presence (same convention as
 // onDeleted/onNew) — nothing in ChatWidget today needs to react to a rename (no per-conversation
 // title is displayed outside the sidebar row itself), so this just switches the button on.
@@ -217,7 +202,18 @@ function PluginUiHost({
     return <Ui ctx={pluginCtx} />
 }
 
-export function ChatWidget({
+export function ChatWidget(props: ChatWidgetProps) {
+    // A credential may identify another principal. Never reuse its predecessor's conversation,
+    // permissions, web-surface state or pending requests, even for an in-place host token change.
+    return (
+        <ChatWidgetSession
+            key={JSON.stringify([props.url, props.apiUrl, props.token, props.variant ?? 'full'])}
+            {...props}
+        />
+    )
+}
+
+function ChatWidgetSession({
     url,
     apiUrl,
     token,
@@ -236,43 +232,10 @@ export function ChatWidget({
     // The history API lives on the same origin as the run endpoint.
     const baseUrl = apiUrl ?? url.replace(/\/agui\/?$/, '')
 
-    // Auth-expiry recovery: a rejected embed token (401) sets a banner and signals the host once so it
-    // can re-mint + re-mount. `handleAuthError` is stable (reads the prop via a ref) so wiring it into
-    // the store config below never rebuilds the store — which would drop the live conversation.
-    const [authExpired, setAuthExpired] = useState(false)
-    const onAuthErrorRef = useRef(onAuthError)
-    onAuthErrorRef.current = onAuthError
-    const authSignalledRef = useRef(false)
-    const handleAuthError = useCallback(() => {
-        setAuthExpired(true)
-        if (!authSignalledRef.current) {
-            authSignalledRef.current = true
-            onAuthErrorRef.current?.()
-        }
-    }, [])
-    const headers = useMemo(
-        () => (token ? { Authorization: `Bearer ${token}` } : undefined),
-        [token]
-    )
-    const historyClient = useMemo(
-        () => new HistoryClient({ baseUrl, headers }),
-        [baseUrl, headers]
-    )
-
-    const newStore = useCallback(
-        (plugins?: EventPlugin[]): ChatStore =>
-            new ChatStore({
-                // Until the server config arrives, only host plugins fold; the core fold (plan
-                // cards etc.) is built into the store itself.
-                plugins: plugins ?? eventPluginsOf(activeChatPlugins([], hostPlugins)),
-                url,
-                headers,
-                onAuthError: handleAuthError,
-            }),
-        [url, headers, handleAuthError, hostPlugins]
-    )
-
-    const [store, setStore] = useState(() => newStore())
+    const owner = useConversationController({
+        url, baseUrl, token, variant, hostPlugins, onAuthError,
+    })
+    const controller = owner?.controller
     const [uiConfig, setUiConfig] = useState<UiConfig>(EMPTY_UI_CONFIG)
     // Until /api/config lands its `defaultTheme`, render in the product look rather than the
     // console one — otherwise every load flashes a different palette for a frame.
@@ -289,6 +252,7 @@ export function ChatWidget({
 
     // The server decides the UI shell: welcome copy, starters, themes, enabled plugins.
     useEffect(() => {
+        if (!controller) return
         let cancelled = false
         let retryTimer: ReturnType<typeof setTimeout> | undefined
 
@@ -296,22 +260,13 @@ export function ChatWidget({
             fetchUiConfig(baseUrl)
                 .then((config) => {
                     if (cancelled) return
+                    // Install the fold before newly enabled plugin UIs can start a turn.
+                    controller.setPlugins(activeChatPlugins(config.plugins, hostPlugins))
                     setUiConfig(config)
                     setConfigReady(true)
                     if (!forcedTheme && config.defaultTheme) {
                         setTheme(config.defaultTheme)
                     }
-                    // Config arrives at boot; only swap the store while nothing happened yet.
-                    setStore((current) =>
-                        current.getState().conversation.items.length === 0
-                            ? (current.dispose(),
-                              newStore(
-                                  eventPluginsOf(
-                                      activeChatPlugins(config.plugins, hostPlugins)
-                                  )
-                              ))
-                            : current
-                    )
                 })
                 .catch((error: unknown) => {
                     // Network/parse failure — whether auth is enabled is genuinely unknown here,
@@ -336,7 +291,7 @@ export function ChatWidget({
             cancelled = true
             if (retryTimer) clearTimeout(retryTimer)
         }
-    }, [baseUrl, forcedTheme, newStore, hostPlugins])
+    }, [baseUrl, forcedTheme, controller, hostPlugins])
 
     // The conversations panel is opt-in. Only the full variant persists the preference —
     // it belongs to the standalone app's sidebar; an embedded popup toggling a shared key
@@ -357,10 +312,9 @@ export function ChatWidget({
         [uiConfig.plugins, hostPlugins]
     )
 
-    const makeStore = useCallback(
-        () => newStore(eventPluginsOf(activePlugins)),
-        [newStore, activePlugins]
-    )
+    useEffect(() => {
+        controller?.setPlugins(activePlugins)
+    }, [controller, activePlugins])
 
     // The render half of the plugins in force: blocks and custom-event renderers, merged for the
     // provider (undefined when no active plugin brings any — the built-ins then render everything).
@@ -375,118 +329,6 @@ export function ChatWidget({
         FeedbackContribution | undefined
     >(undefined)
 
-    // The conversation last opened from history, as plugins need it: identity per open (a
-    // re-open of the same conversation is a new object) plus the raw replay for seeding
-    // plugin state (e.g. stored ratings).
-    const [openedConversation, setOpenedConversation] =
-        useState<OpenedConversation | null>(null)
-
-    // True while the open conversation is one this user may read but not continue — either shared
-    // read-only, or reachable through a view-only org link (ADR 0017). The composer and
-    // rename are gated on it. Keyed off the *permission*, not ownership: a write grantee doesn't
-    // own the conversation but must still be able to reply. A fresh conversation is always your own,
-    // so this clears on New.
-    const [readOnly, setReadOnly] = useState(false)
-    // True while the open conversation belongs to someone else — the owner-only affordances (rename,
-    // delete, plugin-owned ratings) stay off even for a grantee who may reply.
-    const [sharedWithMe, setSharedWithMe] = useState(false)
-    // A message shown when a share link couldn't be opened (revoked, or from another organization).
-    const [shareNotice, setShareNotice] = useState<string | null>(null)
-
-    const newConversation = useCallback(() => {
-        setOpenedConversation(null)
-        setReadOnly(false) // a conversation you start is your own
-        setSharedWithMe(false)
-        setStore((current) => {
-            current.dispose()
-            return makeStore()
-        })
-    }, [makeStore])
-
-    const openConversation = useCallback(
-        async (conversationId: string) => {
-            const replay = await historyClient.load(conversationId)
-            // A share that grants `write` opens with a live composer; anything less is view-only.
-            setReadOnly(replay.permission !== 'write')
-            setSharedWithMe(!replay.owned)
-            // A fresh object per open — plugin effects keyed on its identity re-seed (e.g. the
-            // thumbs the user already gave stay lit after a reload).
-            setOpenedConversation({ id: conversationId, replay })
-            setStore((current) => {
-                current.dispose()
-                const next = makeStore()
-                next.loadLog(replay.entries)
-                return next
-            })
-        },
-        [historyClient, makeStore]
-    )
-
-    // `openConversation` throws (deleted elsewhere, network, expired auth) and stays throwing so the
-    // `?share=` open keeps its own handling — every *UI-triggered* open goes through this instead,
-    // which surfaces the failure the one way the widget has: a 401 routes to the auth-expiry banner,
-    // anything else to a dismissible notice. Returns whether the conversation was actually replaced.
-    const tryOpenConversation = useCallback(
-        async (
-            conversationId: string,
-            fallbackMessage: string
-        ): Promise<boolean> => {
-            try {
-                await openConversation(conversationId)
-                return true
-            } catch (err: unknown) {
-                if (is401(err)) {
-                    handleAuthError()
-                    return false
-                }
-                setShareNotice(
-                    err instanceof Error ? err.message : fallbackMessage
-                )
-                return false
-            }
-        },
-        [openConversation, handleAuthError]
-    )
-
-    // The sidebar's open path: the full variant wires it directly to `onSelect`, so without this a
-    // failed open is a silent unhandled rejection — the old conversation just stays.
-    const selectConversation = useCallback(
-        async (conversationId: string) => {
-            await tryOpenConversation(
-                conversationId,
-                'This conversation could not be opened.'
-            )
-        },
-        [tryOpenConversation]
-    )
-
-    // The divergence-recovery path: after a transport RUN_ERROR the client holds
-    // deltas the server never persisted, so re-reading the server's log is what reconciles them.
-    // Same refetch-and-rebuild as the sidebar open — deliberately not a second reload mechanism.
-    const reloadConversation = useCallback(
-        (conversationId: string) =>
-            tryOpenConversation(
-                conversationId,
-                'This conversation could not be reloaded.'
-            ),
-        [tryOpenConversation]
-    )
-
-    // The one share-opening flow, shared by both triggers below: resolve the token to the
-    // conversation it points at, then open it — `openConversation` renders it read-only unless the
-    // link grants write. Only the *trigger* differs between the variants.
-    //
-    // Nothing is consumed or redeemed (ADR 0017): the link is a standing grant to the
-    // organization, so opening it twice, or by two people, is the ordinary case rather than a race —
-    // which is also why a token swapped in later can simply be opened again.
-    const openShare = useCallback(
-        async (token: string) => {
-            const { conversationId } = await historyClient.resolveShareLink(token)
-            await openConversation(conversationId)
-        },
-        [historyClient, openConversation]
-    )
-
     // Full-app trigger: open a `?share=<token>` link on load and strip the param. Runs per page load
     // (guarded once), which is also how the full OAuth flow arrives — the login redirect reloads this
     // page with the token still in the URL and a valid session, so the second load succeeds. A
@@ -496,7 +338,7 @@ export function ChatWidget({
     useEffect(() => {
         // Only the full/standalone app owns its URL — an embedded widget reads its host's location,
         // whose `?share=` (if any) is not ours to consume. Embedded hosts pass `shareToken` instead.
-        if (variant !== 'full' || !configReady || shareOpenedRef.current) return
+        if (variant !== 'full' || !configReady || !controller || shareOpenedRef.current) return
         const params = new URLSearchParams(window.location.search)
         const urlToken = params.get('share')
         if (!urlToken) return
@@ -510,21 +352,14 @@ export function ChatWidget({
                 `${window.location.pathname}${qs ? `?${qs}` : ''}${window.location.hash}`
             )
         }
-        void (async () => {
-            try {
-                await openShare(urlToken)
+        void controller.openShare(urlToken).then((result) => {
+            if (result === 'unauthenticated') {
+                shareOpenedRef.current = false
+            } else if (result !== 'superseded') {
                 strip()
-            } catch (err: unknown) {
-                if (err instanceof HistoryApiError && err.status === 401) {
-                    // Not signed in yet — leave the token for the post-login reload to retry.
-                    shareOpenedRef.current = false
-                    return
-                }
-                strip()
-                setShareNotice(shareFailureMessage(err))
             }
-        })()
-    }, [variant, configReady, openShare])
+        })
+    }, [variant, configReady, controller])
 
     // Host-driven trigger: the embedded widget opens only what its host explicitly hands it (see
     // ChatWidgetProps.shareToken). Keyed on the token *value*, not on mount, so a host that swaps in
@@ -533,24 +368,11 @@ export function ChatWidget({
     // arrives would pin the store to the default plugins (the config effect only swaps an empty one).
     const openedShareTokenRef = useRef<string | null>(null)
     useEffect(() => {
-        if (variant === 'full' || !configReady || !shareToken) return
+        if (variant === 'full' || !configReady || !shareToken || !controller) return
         if (openedShareTokenRef.current === shareToken) return
         openedShareTokenRef.current = shareToken
-        setShareNotice(null) // a fresh link deserves a fresh verdict
-        void (async () => {
-            try {
-                await openShare(shareToken)
-            } catch (err: unknown) {
-                // Unlike the full app, an embedded widget can't run a login to recover from a 401 —
-                // its embed token was rejected, so hand that to the host (banner + onAuthError).
-                if (is401(err)) {
-                    handleAuthError()
-                    return
-                }
-                setShareNotice(shareFailureMessage(err))
-            }
-        })()
-    }, [variant, configReady, shareToken, openShare, handleAuthError])
+        void controller.openShare(shareToken)
+    }, [variant, configReady, shareToken, controller])
 
     // The embedded-widget case authenticates via `token` (host-owned auth) and is never gated
     // here; the full variant is gated only once the server confirms it can sign someone in. Which
@@ -559,9 +381,9 @@ export function ChatWidget({
     // fallback for a server that predates the provider list.
     const authGate = variant === 'full' && uiConfig.authEnabled && !token
 
-    if (variant === 'full' && !token && !configReady) {
+    if (!owner || !controller || (variant === 'full' && !token && !configReady)) {
         return (
-            <div className="flex h-dvh items-center justify-center bg-paper">
+            <div className={`flex items-center justify-center bg-paper ${variant === 'full' ? 'h-dvh' : 'h-full'}`}>
                 <span
                     aria-hidden
                     className="size-2 animate-pulse rounded-full bg-ink-faint"
@@ -569,6 +391,9 @@ export function ChatWidget({
             </div>
         )
     }
+
+    const { state, historyClient, headers } = owner
+    const { store, openedConversation, readOnly, sharedWithMe, shareNotice, authExpired } = state
 
     return (
         <Chat
@@ -587,9 +412,9 @@ export function ChatWidget({
             showHeader={showHeader}
             onClose={onClose}
             className={className}
-            onNewConversation={newConversation}
-            onOpenConversation={selectConversation}
-            onReloadConversation={reloadConversation}
+            onNewConversation={controller.newConversation}
+            onOpenConversation={controller.open}
+            onReloadConversation={controller.reload}
             showHistory={showHistory}
             onToggleHistory={toggleHistory}
             theme={theme}
@@ -610,9 +435,9 @@ export function ChatWidget({
             // surface learns an extension is on (ADR 0059).
             sharingEnabled={(!!token || uiConfig.authEnabled) && 'shares' in uiConfig.features}
             shareNotice={shareNotice}
-            onDismissShareNotice={() => setShareNotice(null)}
+            onDismissShareNotice={controller.dismissNotice}
             authExpired={authExpired}
-            onAuthErrorSignal={handleAuthError}
+            onAuthErrorSignal={controller.authError}
         />
     )
 }
@@ -673,7 +498,7 @@ function Chat({
     className: string
     onNewConversation: () => void
     // Promise-returning so the embedded HistoryPanel can close only after the load succeeds.
-    onOpenConversation: (conversationId: string) => Promise<void> | void
+    onOpenConversation: (conversationId: string) => Promise<boolean>
     /** Re-read the open conversation from the server after a transport error; resolves whether it
      *  landed, so the prompt can stay up when the reload itself failed. */
     onReloadConversation: (conversationId: string) => Promise<boolean>

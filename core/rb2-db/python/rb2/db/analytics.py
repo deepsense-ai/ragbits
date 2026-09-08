@@ -1,0 +1,125 @@
+"""Value conversion for the shared Rust analytics calculations shipped in this wheel.
+
+Storage readers and pricing registries belong to callers. The bridge neither opens a database
+nor retains a process-global pricing registry.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import asdict, is_dataclass
+from datetime import datetime
+from typing import Any
+
+from ._native import analytics_calculate, analytics_scan
+
+
+def _default(value: Any) -> Any:
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if is_dataclass(value):
+        return asdict(value)
+    if isinstance(value, (set, frozenset)):
+        return sorted(value)
+    raise TypeError(f"unsupported analytics value: {type(value).__name__}")
+
+
+def dumps(value: Any) -> str:
+    return json.dumps(value, default=_default)
+
+
+def annotation_record(record: dict) -> dict:
+    """Keep calculation values; retain unsupported seen items as slots in dim_seen_count."""
+    main = record.get("main")
+    index = record.get("turn_index")
+    return {
+        "main": main if isinstance(main, str) else None,
+        "additional": [label if isinstance(label, str) else None for label in record.get("additional") or ()],
+        "seen": [label if isinstance(label, str) else None for label in record.get("seen") or ()],
+        "version": str(record.get("version") or ""),
+        "turn_index": index if isinstance(index, int) else 0,
+    }
+
+
+def calculate(operation: str, data: Any = None) -> Any:
+    if operation == "labels":
+        data = annotation_record(data)
+    return json.loads(analytics_calculate(operation, dumps(data)))
+
+
+def scan_pages(page, cancelled, *, options: dict, prices: list) -> dict:
+    return json.loads(analytics_scan(page, cancelled, dumps(options), dumps(prices)))
+
+
+def calculation_row(row: dict, *, table: str = "conversations") -> dict:
+    """Project stored values onto calculation columns; opaque SDK payloads never cross the seam.
+
+    Python's history codec returns datetime objects. A caller-built string is not a dated row,
+    even if it happens to look like ISO 8601; the aggregate reader has its own wire date codec.
+    """
+    fields = {
+        "conversations": ("sdk", "user_id", "status"),
+        "turns": (
+            "status",
+            "provider",
+            "model",
+            "actor_user_id",
+            "input_tokens",
+            "output_tokens",
+            "cached_tokens",
+            "total_tokens",
+            "tool_calls",
+            "latency_ms",
+        ),
+        "llm_calls": ("provider", "model", "input_tokens", "output_tokens", "cached_tokens", "cache_write_tokens"),
+        "agui_events": ("turn_index", "event_type"),
+    }[table]
+    out = {key: row[key] for key in fields if key in row}
+    metadata = row.get("metadata")
+    if table == "conversations" and isinstance(metadata, dict):
+        annotations = metadata.get("annotations")
+        if isinstance(annotations, dict):
+            out["metadata"] = {
+                "annotations": {
+                    dimension: annotation_record(record)
+                    for dimension, record in annotations.items()
+                    if isinstance(record, dict)
+                }
+            }
+    event = row.get("event")
+    if table == "agui_events" and isinstance(event, dict):
+        # The fact counts only the start marker, custom-event name, or subagent labels.
+        projected = {}
+        if row.get("event_type") == "CUSTOM":
+            projected = {"name": event.get("name")}
+        elif row.get("event_type") == "ACTIVITY_SNAPSHOT":
+            projected = {"activityType": event.get("activityType")}
+            if event.get("activityType") == "SUBAGENTS":
+                content = event.get("content")
+                entries = content.get("subagents") if isinstance(content, dict) else None
+                if isinstance(entries, list):
+                    projected["content"] = {
+                        "subagents": [
+                            {"label": entry.get("label")} if isinstance(entry, dict) else None for entry in entries
+                        ]
+                    }
+        out["event"] = projected
+    at = row.get("created_at")
+    out["created_at"] = at if isinstance(at, datetime) else None
+    return out
+
+
+def raw_rows(rows: list, *, table: str) -> list[dict]:
+    return [{"key": key, "value": calculation_row(row, table=table)} for key, row in rows]
+
+
+def pricing_row(row: dict) -> dict:
+    """Pricing never needs annotations, events, or opaque SDK values."""
+    out = {
+        key: row[key]
+        for key in ("provider", "model", "input_tokens", "output_tokens", "cached_tokens", "cache_write_tokens")
+        if key in row
+    }
+    at = row.get("created_at")
+    out["created_at"] = at if isinstance(at, datetime) else None
+    return out
