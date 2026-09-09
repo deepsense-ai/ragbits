@@ -8,7 +8,7 @@ const noSnapshot = () => null
 
 /** Resource acquisition belongs to the effect: StrictMode cleanup/setup gets a fresh controller. */
 export function useConversationController({
-    url, baseUrl, token, variant, hostPlugins, onAuthError,
+    url, baseUrl, token, variant, hostPlugins, onAuthError, getForwardedProps,
 }: {
     url: string
     baseUrl: string
@@ -16,9 +16,10 @@ export function useConversationController({
     variant: 'full' | 'embedded'
     hostPlugins: ChatPlugin[]
     onAuthError?: () => void
+    getForwardedProps?: () => Record<string, unknown>
 }) {
-    const latest = useRef({ hostPlugins, onAuthError })
-    latest.current = { hostPlugins, onAuthError }
+    const latest = useRef({ hostPlugins, onAuthError, getForwardedProps })
+    latest.current = { hostPlugins, onAuthError, getForwardedProps }
     const [owner, setOwner] = useState<{
         controller: ConversationController
         historyClient: HistoryClient
@@ -33,6 +34,7 @@ export function useConversationController({
             plugins: latest.current.hostPlugins,
             shareAuth: variant === 'full' ? 'sign-in' : 'expire',
             onAuthError: () => latest.current.onAuthError?.(),
+            getForwardedProps: () => latest.current.getForwardedProps?.() ?? {},
         })
         setOwner({ controller, historyClient, headers })
         return () => controller.dispose()

@@ -232,3 +232,17 @@ describe('server-enabled plugins', () => {
             })).toBeInTheDocument()
         })
 })
+
+it('supplies host metadata to the actual widget store without resetting it on a callback update', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => json({})))
+    const observer = observePlugin()
+    const first = vi.fn(() => { throw new Error('first metadata') })
+    const next = vi.fn(() => { throw new Error('next metadata') })
+    const { rerender } = render(<ChatWidget url="/agui" plugins={observer.plugins} getForwardedProps={first} />)
+    await waitFor(() => expect(observer.context()).toBeDefined())
+    const store = observer.context().store
+    expect(() => store.sendMessage('hello')).toThrow('first metadata')
+    rerender(<ChatWidget url="/agui" plugins={observer.plugins} getForwardedProps={next} />)
+    expect(observer.context().store).toBe(store)
+    expect(() => store.respondToConfirmation('confirmation', true)).toThrow('next metadata')
+})

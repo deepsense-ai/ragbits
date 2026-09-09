@@ -63,6 +63,8 @@ export interface ChatStoreConfig {
     /** AG-UI run endpoint, e.g. `http://localhost:8100/agui`. */
     url: string
     headers?: Record<string, string>
+    /** Client metadata evaluated before each send/resume; never trusted identity or authorization. */
+    getForwardedProps?: () => Record<string, unknown>
     /** Stream batch interval; 50 ms keeps renders at ~20/s during streaming. */
     flushIntervalMs?: number
     /** Application event plugins, folded in plugin-first order (see EventPlugin). */
@@ -253,6 +255,7 @@ export class ChatStore {
         const trimmed = text.trim()
         // An upload with no text is still a real turn; only block a fully empty send.
         if ((trimmed === '' && !attachments?.length) || this.connection === 'streaming') return
+        const forwardedProps = this.config.getForwardedProps?.() ?? {}
         const id = newId()
         // Cleared so a previous refusal's draft cannot outlive the send that replaces it.
         this.refusedDraft = null
@@ -272,7 +275,7 @@ export class ChatStore {
         // only because of an ordering two call sites away. Assigning after `append` removes the
         // dependency rather than documenting it.
         this.pendingSendId = id
-        this.startRun({})
+        this.startRun(forwardedProps)
     }
 
     /** The composer has the refused draft; the notice can stop offering it and say where it went. */
@@ -286,10 +289,11 @@ export class ChatStore {
      *  way — a resume entry addressing the interrupt on the next input. */
     respondToConfirmation(confirmationId: string, confirmed: boolean): void {
         if (this.connection === 'streaming') return
+        const forwardedProps = this.config.getForwardedProps?.() ?? {}
         this.append([
             { type: 'CONFIRMATION_RESPONSE', confirmationId, confirmed },
         ])
-        this.startRun({}, [
+        this.startRun(forwardedProps, [
             {
                 interruptId: confirmationId,
                 status: 'resolved',

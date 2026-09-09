@@ -16,6 +16,7 @@ type OpenResult = 'opened' | 'failed' | 'unauthenticated' | 'superseded'
 interface ControllerConfig {
     url: string
     headers?: Record<string, string>
+    getForwardedProps?: () => Record<string, unknown>
     history: Pick<HistoryClient, 'load' | 'resolveShareLink'>
     plugins: ChatPlugin[]
     /** Only the full widget can preserve a share link across a sign-in redirect. */
@@ -116,6 +117,7 @@ export class ConversationController {
         const store = new ChatStore({
             url: this.config.url,
             headers: this.config.headers,
+            getForwardedProps: this.config.getForwardedProps,
             plugins: eventPluginsOf(this.plugins),
             // A late 401 from a replaced store cannot expire its successor.
             onAuthError: () => {

@@ -142,6 +142,8 @@ export interface ChatWidgetProps {
      * stable array (module constant or memo), not an inline literal.
      */
     plugins?: ChatPlugin[]
+    /** Client metadata for each send/resume. Changing the callback preserves the conversation. */
+    getForwardedProps?: () => Record<string, unknown>
 }
 
 const SIDEBAR_PREF_KEY = 'agui.sidebar'
@@ -228,12 +230,13 @@ function ChatWidgetSession({
     className = '',
     onAuthError,
     plugins: hostPlugins = NO_PLUGINS,
+    getForwardedProps,
 }: ChatWidgetProps) {
     // The history API lives on the same origin as the run endpoint.
     const baseUrl = apiUrl ?? url.replace(/\/agui\/?$/, '')
 
     const owner = useConversationController({
-        url, baseUrl, token, variant, hostPlugins, onAuthError,
+        url, baseUrl, token, variant, hostPlugins, onAuthError, getForwardedProps,
     })
     const controller = owner?.controller
     const [uiConfig, setUiConfig] = useState<UiConfig>(EMPTY_UI_CONFIG)
