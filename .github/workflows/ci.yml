@@ -110,6 +110,12 @@ jobs:
       - name: Build composed frontend
         run: npm run build
 
+      - name: Build the packages and extension web surfaces
+        run: npm run build:lib
+
+      - name: Consumer smoke check
+        run: npm run smoke
+
   # The launcher's operator console: its own npm workspace, compiled into the binary from the
   # committed launcher/console/dist.
   console:

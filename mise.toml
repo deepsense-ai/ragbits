@@ -106,9 +106,9 @@ description = "Run fast unit/contract tests"
 run = "uv run pytest tests/test_core_isolation.py tests/test_annotations_optional.py tests/test_serve_extensions.py -q"
 
 [tasks."test:frontend"]
-description = "Typecheck, test, and build every web-channel app (channels/web)"
+description = "Typecheck, test, and build every web-channel app, then the library build of every package and extension web surface and its consumer smoke check (channels/web)"
 dir = "channels/web"
-run = "npm run typecheck && npm test && npm run build"
+run = "npm run typecheck && npm test && npm run build && npm run build:lib && npm run smoke"
 
 [tasks."test:console"]
 description = "Typecheck, test, and build the launcher's operator console (launcher/console)"

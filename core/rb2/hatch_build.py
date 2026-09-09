@@ -24,11 +24,14 @@ from typing import Any
 from hatchling.builders.hooks.plugin.interface import BuildHookInterface
 
 #: What the app build reads, relative to the repo's `channels/web/`. The root `package.json` and its lock
-#: ship verbatim: `workspaces` are globs, so they describe an npm workspace of exactly these members,
-#: and `npm install` takes its resolutions from the lock this repo tested with.
+#: ship verbatim: `workspaces` are globs, so they describe an npm workspace of exactly these members
+#: (the extension-UI glob matches nothing here, and npm ignores a lock entry for a member it cannot
+#: find), and `npm install` takes its resolutions from the lock this repo tested with. The base
+#: tsconfig is what every package's own `tsconfig.json` extends, and Vite reads it per source file.
 SOURCES = (
     "package.json",
     "package-lock.json",
+    "tsconfig.base.json",
     "apps/chat",
     "packages/agui",
     "packages/agui-react",

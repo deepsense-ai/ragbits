@@ -1,16 +1,39 @@
 {
   "name": "@ragbits/agui-react",
   "version": "0.1.0",
-  "private": true,
   "type": "module",
   "description": "Pure React components and hooks for rendering AG-UI event logs.",
-  "main": "./src/index.ts",
+  "license": "UNLICENSED",
+  "repository": {
+    "type": "git",
+    "url": "git+ssh://git@github.com/deepsense-ai/ragbits.git",
+    "directory": "channels/web/packages/agui-react"
+  },
+  "publishConfig": {
+    "access": "restricted"
+  },
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
   "exports": {
-    ".": "./src/index.ts",
-    "./theme.css": "./src/theme.css",
-    "./base.css": "./src/styles/base.css",
-    "./themes/ragbits.css": "./src/styles/themes/ragbits.css",
-    "./themes/deepsense.css": "./src/styles/themes/deepsense.css"
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./theme.css": "./dist/theme.css",
+    "./base.css": "./dist/styles/base.css",
+    "./themes/ragbits.css": "./dist/styles/themes/ragbits.css",
+    "./themes/deepsense.css": "./dist/styles/themes/deepsense.css"
+  },
+  "files": [
+    "dist"
+  ],
+  "sideEffects": [
+    "**/*.css"
+  ],
+  "scripts": {
+    "build": "node ../../scripts/build-lib.mjs"
   },
   "dependencies": {
     "@ragbits/agui": "*",
@@ -20,5 +43,12 @@
   "peerDependencies": {
     "react": "^18.0.0 || ^19.0.0",
     "react-dom": "^18.0.0 || ^19.0.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.0",
+    "vite": "^6.3.5",
+    "vite-plugin-dts": "^5.1.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0"
   }
 }

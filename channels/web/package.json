@@ -4,7 +4,8 @@
   "type": "module",
   "workspaces": [
     "packages/*",
-    "apps/*"
+    "apps/*",
+    "../../extensions/*/src/*/ui"
   ],
   "scripts": {
     "dev": "npm run dev --workspace=apps/chat",
@@ -12,11 +13,15 @@
     "dev:browser": "npm run dev --workspace=apps/event-browser",
     "dev:embed": "npm run dev --workspace=apps/embed-demo",
     "build": "npm run build --workspace=apps/chat && npm run build --workspace=apps/event-browser && npm run build --workspace=apps/embed-demo",
+    "build:packages": "npm run build --workspace=packages/agui --workspace=packages/agui-react --workspace=packages/chat",
+    "build:extensions": "npm run build --workspace=@ragbits-ext/bugreports --workspace=@ragbits-ext/connections --workspace=@ragbits-ext/feedback --workspace=@ragbits-ext/settings",
+    "build:lib": "npm run build:packages && npm run build:extensions",
     "preview:chat": "npm run preview --workspace=apps/chat",
     "preview:browser": "npm run preview --workspace=apps/event-browser",
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "smoke": "bash scripts/consumer-smoke.sh"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.1.10",
@@ -31,6 +36,7 @@
     "tailwindcss": "^4.1.10",
     "typescript": "^5.8.0",
     "vite": "^6.3.5",
+    "vite-plugin-dts": "^5.1.0",
     "vitest": "^3.2.0"
   }
 }

@@ -1,12 +1,42 @@
 {
   "name": "@ragbits/agui",
   "version": "0.1.0",
-  "private": true,
   "type": "module",
   "description": "Framework-free AG-UI protocol core: event types, SSE transport, and the pure event-log -> conversation fold.",
-  "main": "./src/index.ts",
+  "license": "UNLICENSED",
+  "repository": {
+    "type": "git",
+    "url": "git+ssh://git@github.com/deepsense-ai/ragbits.git",
+    "directory": "channels/web/packages/agui"
+  },
+  "publishConfig": {
+    "access": "restricted"
+  },
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
   "exports": {
-    ".": "./src/index.ts",
-    "./fixtures": "./src/fixtures/index.ts"
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./fixtures": {
+      "types": "./dist/fixtures/index.d.ts",
+      "import": "./dist/fixtures.js",
+      "default": "./dist/fixtures.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "build": "node ../../scripts/build-lib.mjs"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.0",
+    "vite": "^6.3.5",
+    "vite-plugin-dts": "^5.1.0"
   }
 }

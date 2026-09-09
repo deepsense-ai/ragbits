@@ -44,6 +44,12 @@ built-in block, feature UI beside the conversation. Enabled per deployment by th
 unconditionally by the host page.
 _Avoid_: plugin (`plugins.ts` is the file name), event plugin, frontend plugin, UI extension
 
+**Library build**:
+The `dist/` a web-channel package or a web surface ships for a host outside `ragbits-ui build`: ESM
+plus declarations behind the package's `exports`, produced by one script from the package's own
+`exports` field. The host app and the deploy-time composition keep compiling sources.
+_Avoid_: bundle (the host app's built output), npm package (the name, not the output), prebuilt UI
+
 **Widget**:
 The embeddable chat UI, mounted *full* (page-owning) or *embedded* (box-filling); each mounted
 widget owns its own conversation, state, theme and scrolling.
