@@ -57,6 +57,7 @@ from rb2.core.extension import (
     Extension,
     ExtensionRoster,
 )
+from rb2.core.persistence import PersistencePolicy
 from rb2.core.principal import Principal
 from rb2.core.runtime import AgentRuntime, InvalidConversationTitle
 from rb2.history.memory_journal import PayloadCipher
@@ -217,6 +218,7 @@ def build_fastapi_app(
     extra_routers: list[tuple[APIRouter, str]] | None = None,
     rosters: Mapping[str, ExtensionRoster] | None = None,
     *,
+    persistence_policy: PersistencePolicy | None = None,
     _application: RagbitsApp | None = None,
 ) -> FastAPI:
     """FastAPI factory. ``adapters``/``db`` are injectable for tests (``db``
@@ -277,6 +279,7 @@ def build_fastapi_app(
         epilogue=epilogue or [],
         epilogue_budget_s=epilogue_budget_s,
         memory_cipher=memory_cipher,
+        persistence_policy=persistence_policy,
     )
 
     lifecycle = ApplicationLifecycle(runtime, config, db=db)

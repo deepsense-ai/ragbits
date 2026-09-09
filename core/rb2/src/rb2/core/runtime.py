@@ -80,6 +80,7 @@ from .events import (
 )
 from .extension import Extension, ExtensionRoster
 from .hooks import TurnHooks
+from .persistence import PersistencePolicy, PersistencePolicyError, TurnRecord
 from .principal import Principal
 from .registration import user_context_from
 from .session_store import RedbSessionStore, delete_sessions
@@ -341,6 +342,7 @@ class AgentRuntime:
         epilogue: Sequence[EpilogueProducer] = (),
         epilogue_budget_s: float = DEFAULT_EPILOGUE_BUDGET_S,
         memory_cipher: PayloadCipher | None = None,
+        persistence_policy: PersistencePolicy | None = None,
         user_names: UserNames | None = None,
         access: AccessPolicy | None = None,
         erase_usage: str = "tombstone",
@@ -367,6 +369,7 @@ class AgentRuntime:
         self.epilogue = list(epilogue)
         self.epilogue_budget_s = epilogue_budget_s
         self.memory_cipher = memory_cipher
+        self.persistence_policy = persistence_policy
         self._user_names: UserNames = user_names or _no_user_names
         # The one access decision (ADR 0017, ADR 0059), resolved once at construction: which
         # extension answers "may this caller reach a conversation they do not own". Resolved from
@@ -690,7 +693,13 @@ class AgentRuntime:
                 # key) is what _persist_turn pins, and the pin lands on whichever INSERT wins the
                 # first insert, so both paths must name it identically or a continuation would
                 # look up an sdk that was never registered.
-                await asyncio.to_thread(_register_conversation, db, adapter.sdk, ctx, user[1] if user else None)
+                await asyncio.to_thread(
+                    _register_conversation,
+                    db,
+                    adapter.sdk,
+                    ctx,
+                    user[1] if user and self.persistence_policy is None else None,
+                )
 
             # Pre-stream extension hooks (e.g. the annotations extension's `before`-phase classify).
             # Best-effort: a failure here must never break or fail the turn. Awaited on the loop,
@@ -828,8 +837,37 @@ class AgentRuntime:
             # dropped (the conversation was erased, or a write grant revoked, mid-run).
             turn_index: int | None = None
             dropped = False  # the persist refused to record this turn — the writer has to be told
-            persist = asyncio.ensure_future(
-                asyncio.to_thread(
+
+            async def prepare_and_persist() -> int:
+                title = user[1] if user else None
+                if self.persistence_policy is not None:
+                    try:
+                        record = await self.persistence_policy.prepare(
+                            copy.deepcopy(
+                                TurnRecord(
+                                    events_to_persist,
+                                    ctx.memory_outcome,
+                                    usage,
+                                    ctx.llm_calls,
+                                    title,
+                                    ctx.user_text,
+                                    extension_state=ctx.extras,
+                                )
+                            )
+                        )
+                    except Exception:
+                        raise PersistencePolicyError("turn content preparation failed") from None
+                    events_to_persist[:] = record.events
+                    ctx.memory_outcome = record.memory
+                    ctx.llm_calls = record.llm_calls
+                    ctx.extras = record.extension_state
+                    usage.clear()
+                    usage.update(record.usage)
+                    ctx.user_text = record.user_text
+                    ctx.usage = record.usage
+                    ctx.assistant_text = assistant_text_from_events(record.events)
+                    title = record.title
+                return await asyncio.to_thread(
                     _persist_turn,
                     db,
                     adapter.sdk,
@@ -837,20 +875,21 @@ class AgentRuntime:
                     ctx,
                     events_to_persist,
                     usage,
-                    user[1] if user else None,
+                    title,
                     "cancelled" if cancelled else ("error" if error else "active"),
                     self.memory_cipher,
                     space.turn_hooks,
                     access=self.access,
                 )
-            )
+
+            persist = asyncio.ensure_future(prepare_and_persist())
             try:
                 turn_index = await asyncio.shield(persist)
-            except (ConversationErasedError, ConversationOwnershipError):
+            except (ConversationErasedError, ConversationOwnershipError, PersistencePolicyError):
                 # Caught by type, not by the outer `except Exception` below: that one reports
                 # `internal_error`, which would tell the writer the server broke when in fact it
-                # refused on purpose. The compensating cleanup has already committed inside
-                # _persist_turn; nothing is left to undo here.
+                # refused on purpose. A content-policy refusal happens before the transaction;
+                # ownership/erasure refusals perform their cleanup inside _persist_turn.
                 dropped = True
             except asyncio.CancelledError:
                 # Cancelled mid-persist. Our one-shot cancel was consumed by the shield; the
@@ -858,10 +897,11 @@ class AgentRuntime:
                 consumer_gone = True
                 try:
                     turn_index = await persist
-                except (ConversationErasedError, ConversationOwnershipError):
+                except (ConversationErasedError, ConversationOwnershipError, PersistencePolicyError):
                     # Dropped *and* abandoned. Caught only to keep a deliberate refusal out of the
                     # `logger.exception` below, which would report it as a persistence failure;
-                    # _persist_turn has already logged it at INFO with its cause. Deliberately does
+                    # policy errors carry no content and ownership errors are logged in _persist_turn.
+                    # Deliberately does
                     # not set `dropped`: `consumer_gone` is True on this path, so there is nobody to
                     # tell, and setting it would imply an emit that can never happen from here.
                     pass
