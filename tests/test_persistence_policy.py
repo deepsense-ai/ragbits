@@ -5,10 +5,10 @@ import json
 
 import pytest
 from ag_ui.core import RunAgentInput, RunFinishedEvent, RunStartedEvent, TextMessageContentEvent, UserMessage
-from rb2.core.adapter import AppCut, MemoryStamp
+from rb2.core.adapter import AppCut, MemoryStamp, TurnContext
 from rb2.core.extension import Extension
 from rb2.core.hooks import TurnHooks
-from rb2.core.persistence import TurnRecord
+from rb2.core.persistence import TurnRecord, apply_record
 from rb2.core.principal import Principal
 from rb2.core.runtime import AgentRuntime
 from rb2.db import Schema, TableSpec, apply_schemas
@@ -69,12 +69,13 @@ class StateHooks(TurnHooks):
         txn.put("probe/state", (ctx.tenant_id,), ctx.extras["probe"])
 
 
-async def begin(db, policy):
+async def begin(db, policy, *, defer_title=True):
     install(db)
     runtime = AgentRuntime(
         db,
         adapters={"stub": ReplyAdapter()},
         persistence_policy=policy,
+        defer_title=defer_title,
         extensions={"probe": Extension(id="probe", hooks=StateHooks())},
     )
     handle = await runtime.run_turn(
@@ -99,9 +100,9 @@ async def begin(db, policy):
     return handle, consumer
 
 
-async def test_policy_defers_title_and_transforms_before_outbox(db_conn):
+async def test_deferred_title_waits_for_the_transformed_record(db_conn):
     policy = RedactingPolicy(db_conn)
-    _, consumer = await begin(db_conn, policy)
+    _, consumer = await begin(db_conn, policy, defer_title=True)
     with db_conn.read() as view:
         assert not view.get(CONVERSATIONS, ("tenant", "conversation"))["title"]
         assert not view.prefix(AGUI_EVENTS)
@@ -142,3 +143,66 @@ async def test_cancel_during_preparation_waits_for_safe_commit(db_conn):
     with db_conn.read() as view:
         assert view.prefix(AGUI_EVENTS)
         assert "private" not in json.dumps(view.prefix(REPLICATION_OUTBOX), default=str)
+
+
+async def test_policy_alone_keeps_the_early_title(db_conn):
+    """A configured policy does not change when the title lands; only the explicit flag does."""
+    policy = RedactingPolicy(db_conn)
+    _, consumer = await begin(db_conn, policy, defer_title=False)
+    with db_conn.read() as view:
+        assert view.get(CONVERSATIONS, ("tenant", "conversation"))["title"] == "private input"
+    policy.release.set()
+    await asyncio.wait_for(consumer, 5)
+    with db_conn.read() as view:
+        # The early title stays: the policy's title is a late, idempotent no-op on a set title.
+        assert view.get(CONVERSATIONS, ("tenant", "conversation"))["title"] == "private input"
+        assert "private" not in json.dumps(view.prefix(AGUI_EVENTS), default=str)
+
+
+async def test_deferred_title_without_a_policy_lands_in_the_final_transaction(db_conn):
+    install(db_conn)
+    runtime = AgentRuntime(db_conn, adapters={"stub": ReplyAdapter()}, defer_title=True)
+    handle = await runtime.run_turn(
+        Principal(user_id="alice", tenant_key="tenant"),
+        RunAgentInput(
+            thread_id="conversation",
+            run_id="run",
+            messages=[UserMessage(id="user", content="first words")],
+            state={},
+            tools=[],
+            context=[],
+            forwarded_props={},
+        ),
+        channel="test",
+    )
+    seen = []
+    async for event in handle:
+        seen.append(event)
+        if isinstance(event, RunStartedEvent):
+            with db_conn.read() as view:
+                assert not view.get(CONVERSATIONS, ("tenant", "conversation"))["title"]
+    with db_conn.read() as view:
+        assert view.get(CONVERSATIONS, ("tenant", "conversation"))["title"] == "first words"
+
+
+def test_apply_record_is_the_one_write_back():
+    ctx = TurnContext(tenant_id="tenant", conversation_id="conversation", run_input=None)
+    ctx.extras = {"probe": {"text": "private"}}
+    ctx.llm_calls = [{"model": "private"}]
+    ctx.user_text = "private input"
+    events = [{"type": "TEXT_MESSAGE_CONTENT", "messageId": "reply", "delta": "private prose"}]
+    usage = {"input_tokens": 1}
+    record = TurnRecord(
+        events=[{"type": "TEXT_MESSAGE_CONTENT", "messageId": "reply", "delta": "masked reply"}],
+        memory=AppCut(full=b'"masked memory"', stamp=MemoryStamp(sdk="stub", version="1")),
+        usage={"input_tokens": 2},
+        llm_calls=[],
+        title="masked title",
+        user_text="masked input",
+        extension_state={"probe": {"text": "masked"}},
+    )
+    assert apply_record(record, ctx, events, usage) == "masked title"
+    assert events == record.events and usage == {"input_tokens": 2}
+    assert ctx.memory_outcome is record.memory
+    assert ctx.llm_calls == [] and ctx.extras == {"probe": {"text": "masked"}}
+    assert (ctx.usage, ctx.user_text, ctx.assistant_text) == ({"input_tokens": 2}, "masked input", "masked reply")

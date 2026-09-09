@@ -221,6 +221,7 @@ def build_fastapi_app(
     cors_origins: Sequence[str] | None = None,
     db_factory: Callable[[], Database] | None = None,
     persistence_policy: PersistencePolicy | None = None,
+    defer_title: bool = False,
     _application: RagbitsApp | None = None,
 ) -> FastAPI:
     """FastAPI factory. ``adapters``/``db`` are injectable for tests (``db``
@@ -240,7 +241,10 @@ def build_fastapi_app(
     ``RagbitsApp``); ``None`` discovers every installed one, the web channel included. ``rosters``
     is each agent's declared extension roster (``{agent name: ExtensionRoster}``, ADR 0038);
     ``None`` with no ``adapters`` reads the process-global ``init_agent`` registry's, and an agent
-    without one gets every installed extension in id order."""
+    without one gets every installed extension in id order. ``persistence_policy`` prepares
+    buffered turn content before the write (ADR 0083); ``defer_title`` moves the first-turn
+    title from first contact into the final turn transaction — set it alongside a policy
+    that transforms titles, since a policy alone does not change when the title lands."""
 
     # The bare factory retains the old process-global entry point as a compatibility shim.
     # RagbitsApp always supplies its own adapters, including an explicitly empty registry.
@@ -282,6 +286,7 @@ def build_fastapi_app(
         epilogue_budget_s=epilogue_budget_s,
         memory_cipher=memory_cipher,
         persistence_policy=persistence_policy,
+        defer_title=defer_title,
     )
 
     lifecycle = ApplicationLifecycle(runtime, config, db=db, db_factory=db_factory)

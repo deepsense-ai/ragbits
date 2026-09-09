@@ -80,7 +80,7 @@ from .events import (
 )
 from .extension import Extension, ExtensionRoster
 from .hooks import TurnHooks
-from .persistence import PersistencePolicy, PersistencePolicyError, TurnRecord
+from .persistence import PersistencePolicy, PersistencePolicyError, TurnRecord, apply_record
 from .principal import Principal
 from .registration import user_context_from
 from .session_store import RedbSessionStore, delete_sessions
@@ -343,6 +343,7 @@ class AgentRuntime:
         epilogue_budget_s: float = DEFAULT_EPILOGUE_BUDGET_S,
         memory_cipher: PayloadCipher | None = None,
         persistence_policy: PersistencePolicy | None = None,
+        defer_title: bool = False,
         user_names: UserNames | None = None,
         access: AccessPolicy | None = None,
         erase_usage: str = "tombstone",
@@ -370,6 +371,11 @@ class AgentRuntime:
         self.epilogue_budget_s = epilogue_budget_s
         self.memory_cipher = memory_cipher
         self.persistence_policy = persistence_policy
+        # Whether the first-turn title waits for the final turn transaction instead of landing
+        # with the registry row at first contact (ADR 0083). Explicit, not implied by a policy:
+        # an application whose policy transforms the title sets it; one that redacts events
+        # only keeps the early title and the sidebar entry it gives a run killed mid-stream.
+        self.defer_title = defer_title
         self._user_names: UserNames = user_names or _no_user_names
         # The one access decision (ADR 0017, ADR 0059), resolved once at construction: which
         # extension answers "may this caller reach a conversation they do not own". Resolved from
@@ -698,7 +704,7 @@ class AgentRuntime:
                     db,
                     adapter.sdk,
                     ctx,
-                    user[1] if user and self.persistence_policy is None else None,
+                    user[1] if user and not self.defer_title else None,
                 )
 
             # Pre-stream extension hooks (e.g. the annotations extension's `before`-phase classify).
@@ -857,16 +863,7 @@ class AgentRuntime:
                         )
                     except Exception:
                         raise PersistencePolicyError("turn content preparation failed") from None
-                    events_to_persist[:] = record.events
-                    ctx.memory_outcome = record.memory
-                    ctx.llm_calls = record.llm_calls
-                    ctx.extras = record.extension_state
-                    usage.clear()
-                    usage.update(record.usage)
-                    ctx.user_text = record.user_text
-                    ctx.usage = record.usage
-                    ctx.assistant_text = assistant_text_from_events(record.events)
-                    title = record.title
+                    title = apply_record(record, ctx, events_to_persist, usage)
                 return await asyncio.to_thread(
                     _persist_turn,
                     db,
