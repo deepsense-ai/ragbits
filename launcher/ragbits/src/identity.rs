@@ -51,6 +51,11 @@ pub enum Scope {
     Admin,
     /// The project's analytics read model, which spans every tenant in its database.
     Analytics,
+    WorkflowsRead,
+    WorkflowsManage,
+    WorkflowsRun,
+    BusinessAnalyticsRead,
+    BusinessAnalyticsWrite,
     /// The launcher's own aggregate API, called *by* an instance (`crate::aggregate`). Its
     /// audience is the launcher rather than an instance.
     Aggregate,
@@ -70,6 +75,11 @@ impl Scope {
         match self {
             Self::Admin => "admin",
             Self::Analytics => "analytics",
+            Self::WorkflowsRead => "workflows-read",
+            Self::WorkflowsManage => "workflows-manage",
+            Self::WorkflowsRun => "workflows-run",
+            Self::BusinessAnalyticsRead => "business-analytics-read",
+            Self::BusinessAnalyticsWrite => "business-analytics-write",
             Self::Aggregate => "aggregate",
             Self::Project => "project",
             Self::Annotations => "annotations",

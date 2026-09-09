@@ -218,3 +218,7 @@ export const fromLocalInput = (value: string): string | null => {
     const at = new Date(value)
     return Number.isNaN(at.getTime()) ? null : at.toISOString()
 }
+
+export const WORKFLOWS_READ = 'workflows.read'
+export const WORKFLOWS_MANAGE = 'workflows.manage'
+export const WORKFLOWS_RUN = 'workflows.run'

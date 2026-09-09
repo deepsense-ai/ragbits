@@ -498,6 +498,9 @@ pub fn built_in_roles(now: &str) -> Vec<RoleRow> {
     ]));
     let mut admin = manager.clone();
     admin.extend(unscoped(&[
+        p::WORKFLOWS_READ,
+        p::WORKFLOWS_MANAGE,
+        p::WORKFLOWS_RUN,
         p::PROJECTS_REGISTER,
         p::PROJECTS_DELETE,
         p::CONSOLE_USERS_READ,

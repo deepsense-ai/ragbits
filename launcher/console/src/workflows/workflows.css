@@ -1,0 +1,167 @@
+.workflowsPage {
+  min-width: 0;
+}
+.workflowsPage header,
+.workflowFilters,
+.workflowMetrics {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.workflowMetrics {
+  margin: 16px 0 24px;
+}
+.workflowMetrics span {
+  padding: 12px;
+  background: var(--paper);
+  border-radius: 8px;
+}
+.workflowMetrics b {
+  display: block;
+  font-size: 22px;
+}
+.workflowsPage label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.workflowFilters {
+  margin-bottom: 16px;
+}
+.workflowTable {
+  overflow-x: auto;
+}
+.workflowTable table {
+  border-collapse: collapse;
+  width: 100%;
+}
+.workflowTable th,
+.workflowTable td {
+  padding: 12px;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+}
+.workflowTable td p {
+  font-size: 12px;
+  min-width: 160px;
+  max-width: 340px;
+}
+.workflowTable td:last-child {
+  min-width: 200px;
+}
+.workflowTable td button {
+  margin: 3px;
+}
+.workflowBadge {
+  font-size: 12px;
+  border-radius: 5px;
+  padding: 3px 5px;
+  white-space: nowrap;
+}
+.workflowsPage .success {
+  background: #cde9c7;
+  color: #205b24;
+}
+.workflowsPage .warning {
+  background: #f8e4b8;
+  color: #775019;
+}
+.workflowsPage .danger {
+  background: #f4cdcd;
+  color: #8b2626;
+}
+.workflowTrend {
+  display: flex;
+  align-items: end;
+  gap: 4px;
+  height: 120px;
+  margin: 20px 0;
+  position: relative;
+}
+.workflowTrend > div {
+  position: relative;
+  height: 100%;
+  flex: 1;
+  display: flex;
+  align-items: end;
+}
+.workflowTrend span {
+  width: 100%;
+  min-height: 2px;
+}
+.workflowTrend small {
+  display: none;
+}
+.workflowTrend > div:first-child small,
+.workflowTrend > div:last-child small {
+  display: block;
+  position: absolute;
+  bottom: -20px;
+  white-space: nowrap;
+  font-size: 10px;
+}
+.workflowTrend > div:last-child small {
+  right: 0;
+}
+.workflowTrend > p {
+  position: absolute;
+  top: 20px;
+}
+.workflowOverlay {
+  position: fixed;
+  inset: 0;
+  background: #0005;
+  z-index: 80;
+  display: flex;
+  justify-content: end;
+}
+.workflowEditor {
+  background: #fff;
+  padding: 28px;
+  width: min(650px, 100%);
+  overflow-y: auto;
+  color: var(--ink);
+}
+.workflowEditor .form-group {
+  margin-block: 14px;
+}
+.workflowEditor label {
+  display: block;
+  margin-bottom: 5px;
+}
+.workflowEditor input:not([type='checkbox']),
+.workflowEditor select,
+.workflowEditor textarea {
+  max-width: 100%;
+  width: 100%;
+}
+.workflowEditor fieldset {
+  min-width: 0;
+  border: 0;
+  padding: 0;
+}
+.workflowEditor .help-block {
+  font-size: 12px;
+  color: var(--ink-faint);
+}
+.workflowEditor .text-danger {
+  color: #962b2b;
+}
+.workflowEditor details {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+@media (max-width: 760px) {
+  .workflowEditor {
+    padding: 16px;
+  }
+  .workflowMetrics {
+    gap: 6px;
+  }
+}
+
+.workflowsPage :is(select, input:not([type=checkbox]), textarea) {
+    padding: 7px 10px; border: 1px solid var(--line); border-radius: 7px;
+    color: var(--ink); background: #fff; font: inherit; min-width: 0;
+}

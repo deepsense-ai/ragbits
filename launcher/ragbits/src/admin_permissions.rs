@@ -33,6 +33,9 @@ pub struct PermissionInfo {
 // Route gates name these constants rather than string literals, so a typo is a compile error
 // instead of a route nobody can reach.
 
+pub const WORKFLOWS_READ: &str = "workflows.read";
+pub const WORKFLOWS_MANAGE: &str = "workflows.manage";
+pub const WORKFLOWS_RUN: &str = "workflows.run";
 pub const PROJECTS_READ: &str = "projects.read";
 pub const PROJECTS_OPERATE: &str = "projects.operate";
 pub const PROJECTS_REGISTER: &str = "projects.register";
@@ -61,6 +64,27 @@ pub const GOVERNING: &[&str] = &[CONSOLE_USERS_MANAGE, CONSOLE_ROLES_MANAGE];
 
 /// The whole catalogue, in the order the role builder renders it.
 pub const CATALOGUE: &[PermissionInfo] = &[
+    PermissionInfo {
+        id: WORKFLOWS_READ,
+        group: "Workflows",
+        label: "Read workflows",
+        help: "View workflow configuration, run history and success rates.",
+        scopable: true,
+    },
+    PermissionInfo {
+        id: WORKFLOWS_MANAGE,
+        group: "Workflows",
+        label: "Configure workflows",
+        help: "Enable, disable and edit workflow configuration.",
+        scopable: true,
+    },
+    PermissionInfo {
+        id: WORKFLOWS_RUN,
+        group: "Workflows",
+        label: "Run workflows",
+        help: "Manually execute workflows, including their external actions.",
+        scopable: true,
+    },
     PermissionInfo {
         id: PROJECTS_READ,
         group: "Projects",

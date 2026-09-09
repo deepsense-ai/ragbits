@@ -3965,3 +3965,260 @@ mod annotation_tests {
             .contains("between 2 and 64 labels"));
     }
 }
+
+// Business dashboards use a fixed route vocabulary, never an operator-supplied upstream URL.
+fn business_segment(value: &str) -> String {
+    value
+        .bytes()
+        .map(|byte| {
+            if byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_' {
+                (byte as char).to_string()
+            } else {
+                format!("%{byte:02X}")
+            }
+        })
+        .collect()
+}
+
+pub async fn workflow_list(State(state): State<AppState>, Path(name): Path<String>) -> Response {
+    let path = format!("/api/console/workflows");
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::GET,
+        &path,
+        None,
+        Scope::WorkflowsRead,
+        std::time::Duration::from_secs(30),
+    )
+    .await
+}
+
+pub async fn workflow_timeseries(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    RawQuery(query): RawQuery,
+) -> Response {
+    let mut path = format!("/api/console/workflows/timeseries");
+    if let Some(query) = query {
+        path.push('?');
+        path.push_str(&query);
+    }
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::GET,
+        &path,
+        None,
+        Scope::WorkflowsRead,
+        std::time::Duration::from_secs(30),
+    )
+    .await
+}
+
+pub async fn workflow_config(
+    State(state): State<AppState>,
+    Path((name, id)): Path<(String, String)>,
+) -> Response {
+    if !is_relayable_user_id(&id) {
+        return StatusCode::UNPROCESSABLE_ENTITY.into_response();
+    }
+    let id = business_segment(&id);
+    let path = format!("/api/console/workflows/{id}/config");
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::GET,
+        &path,
+        None,
+        Scope::WorkflowsRead,
+        std::time::Duration::from_secs(30),
+    )
+    .await
+}
+
+pub async fn workflow_save(
+    State(state): State<AppState>,
+    Path((name, id)): Path<(String, String)>,
+    Json(body): Json<serde_json::Value>,
+) -> Response {
+    if !is_relayable_user_id(&id) {
+        return StatusCode::UNPROCESSABLE_ENTITY.into_response();
+    }
+    let id = business_segment(&id);
+    let path = format!("/api/console/workflows/{id}/config");
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::PUT,
+        &path,
+        Some(body),
+        Scope::WorkflowsManage,
+        std::time::Duration::from_secs(30),
+    )
+    .await
+}
+
+pub async fn workflow_enable(
+    State(state): State<AppState>,
+    Path((name, id)): Path<(String, String)>,
+    Json(body): Json<serde_json::Value>,
+) -> Response {
+    if !is_relayable_user_id(&id) {
+        return StatusCode::UNPROCESSABLE_ENTITY.into_response();
+    }
+    let id = business_segment(&id);
+    let path = format!("/api/console/workflows/{id}/enabled");
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::PUT,
+        &path,
+        Some(body),
+        Scope::WorkflowsManage,
+        std::time::Duration::from_secs(30),
+    )
+    .await
+}
+
+pub async fn workflow_run(
+    State(state): State<AppState>,
+    Path((name, id)): Path<(String, String)>,
+    Json(body): Json<serde_json::Value>,
+) -> Response {
+    if !is_relayable_user_id(&id) {
+        return StatusCode::UNPROCESSABLE_ENTITY.into_response();
+    }
+    let id = business_segment(&id);
+    let path = format!("/api/console/workflows/{id}/run");
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::POST,
+        &path,
+        Some(body),
+        Scope::WorkflowsRun,
+        std::time::Duration::from_secs(660),
+    )
+    .await
+}
+
+pub async fn workflow_runs(
+    State(state): State<AppState>,
+    Path((name, id)): Path<(String, String)>,
+    RawQuery(query): RawQuery,
+) -> Response {
+    if !is_relayable_user_id(&id) {
+        return StatusCode::UNPROCESSABLE_ENTITY.into_response();
+    }
+    let id = business_segment(&id);
+    let mut path = format!("/api/console/workflows/{id}/runs");
+    if let Some(query) = query {
+        path.push('?');
+        path.push_str(&query);
+    }
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::GET,
+        &path,
+        None,
+        Scope::WorkflowsRead,
+        std::time::Duration::from_secs(30),
+    )
+    .await
+}
+
+pub async fn business_analytics_facts(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    RawQuery(query): RawQuery,
+) -> Response {
+    let mut path = format!("/api/console/business-analytics/facts");
+    if let Some(query) = query {
+        path.push('?');
+        path.push_str(&query);
+    }
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::GET,
+        &path,
+        None,
+        Scope::BusinessAnalyticsRead,
+        std::time::Duration::from_secs(30),
+    )
+    .await
+}
+
+pub async fn business_analytics_layouts(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    Extension(principal): Extension<AdminPrincipal>,
+) -> Response {
+    let mut path = format!("/api/console/business-analytics/layouts");
+    path.push_str(&format!("?operator={}", business_segment(&principal.subject)));
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::GET,
+        &path,
+        None,
+        Scope::BusinessAnalyticsRead,
+        std::time::Duration::from_secs(30),
+    )
+    .await
+}
+
+pub async fn business_analytics_save(
+    State(state): State<AppState>,
+    Path((name, id)): Path<(String, String)>,
+    Extension(principal): Extension<AdminPrincipal>,
+    Json(body): Json<serde_json::Value>,
+) -> Response {
+    if id != "personal" && id != "main" {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    if !is_relayable_user_id(&id) {
+        return StatusCode::UNPROCESSABLE_ENTITY.into_response();
+    }
+    let id = business_segment(&id);
+    let mut path = format!("/api/console/business-analytics/layouts/{id}");
+    path.push_str(&format!("?operator={}", business_segment(&principal.subject)));
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::PUT,
+        &path,
+        Some(body),
+        Scope::BusinessAnalyticsWrite,
+        std::time::Duration::from_secs(30),
+    )
+    .await
+}
+
+pub async fn business_analytics_delete(
+    State(state): State<AppState>,
+    Path((name, id)): Path<(String, String)>,
+    Extension(principal): Extension<AdminPrincipal>,
+) -> Response {
+    if id != "personal" && id != "main" {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    if !is_relayable_user_id(&id) {
+        return StatusCode::UNPROCESSABLE_ENTITY.into_response();
+    }
+    let id = business_segment(&id);
+    let mut path = format!("/api/console/business-analytics/layouts/{id}");
+    path.push_str(&format!("?operator={}", business_segment(&principal.subject)));
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::DELETE,
+        &path,
+        None,
+        Scope::BusinessAnalyticsWrite,
+        std::time::Duration::from_secs(30),
+    )
+    .await
+}

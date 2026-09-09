@@ -1,3 +1,4 @@
+import { ensureEngine } from "../analytics/engine";
 /**
  * The analytics dashboard: a grid of Perspective viewers over the project fact tables.
  *
@@ -36,8 +37,6 @@
  * filter panel; it keeps movable, resizable panels and everything the viewers are for, since each
  * carries its own group-by, split-by, filters, sort, aggregates and plugin list.
  */
-import perspective from '@finos/perspective'
-import perspective_viewer from '@finos/perspective-viewer'
 import '@finos/perspective-viewer-datagrid'
 import '@finos/perspective-viewer-d3fc'
 import type * as psp from '@finos/perspective'
@@ -67,8 +66,6 @@ import {
 } from './dashboardState'
 import { type ConversationTarget, openableConversation } from '../conversation/conversationState'
 
-import SERVER_WASM from '@finos/perspective/dist/wasm/perspective-server.wasm?url'
-import CLIENT_WASM from '@finos/perspective-viewer/dist/wasm/perspective-viewer.wasm?url'
 
 /** What the page hands the dashboard: for now, where a clicked conversation should open. */
 export interface AnalyticsOptions {
@@ -1071,14 +1068,7 @@ async function loadCurrent(source: Source, attempt: LoadAttempt): Promise<void> 
  * call, and the page can be mounted, left, and mounted again without a reload — so the WASM boot is
  * a module-level singleton the mounts share.
  */
-let engine: Promise<psp.Client> | null = null
-function ensureEngine(): Promise<psp.Client> {
-    engine ??= Promise.all([
-        perspective.init_server(fetch(SERVER_WASM)),
-        perspective_viewer.init_client(fetch(CLIENT_WASM)),
-    ]).then(() => perspective.worker())
-    return engine
-}
+
 
 /** Bumped by every mount and unmount, so an async boot from a page already left goes quiet. */
 let mountGeneration = 0

@@ -987,6 +987,51 @@ mod gate {
     }
 
     #[tokio::test]
+    async fn production_business_routes_enforce_action_and_project_permissions() {
+        let state = state();
+        settled_account(&state, "root@corp", "admin");
+        scoped_role(
+            &state,
+            "workflow-reader",
+            crate::admin_permissions::WORKFLOWS_READ,
+            &["visible"],
+        );
+        let session = settled_account(&state, "reader@corp", "workflow-reader");
+        for (method, path, expected) in [
+            ("GET", "/ragbits/api/agents/visible/workflows", StatusCode::NOT_FOUND),
+            ("GET", "/ragbits/api/agents/secret/workflows", StatusCode::FORBIDDEN),
+            ("GET", "/ragbits/api/agents/visible/workflows/job/config", StatusCode::NOT_FOUND),
+            ("PUT", "/ragbits/api/agents/visible/workflows/job/config", StatusCode::FORBIDDEN),
+            ("PUT", "/ragbits/api/agents/visible/workflows/job/enabled", StatusCode::FORBIDDEN),
+            ("POST", "/ragbits/api/agents/visible/workflows/job/run", StatusCode::FORBIDDEN),
+            ("GET", "/ragbits/api/agents/visible/business-analytics/facts", StatusCode::FORBIDDEN),
+            ("GET", "/ragbits/api/agents/visible/business-analytics/layouts", StatusCode::FORBIDDEN),
+            (
+                "PUT",
+                "/ragbits/api/agents/visible/business-analytics/layouts/main",
+                StatusCode::FORBIDDEN,
+            ),
+        ] {
+            let mut request = Request::builder()
+                .method(method)
+                .uri(path)
+                .header("cookie", format!("{}={session}", admin_accounts::SESSION_COOKIE))
+                .header("content-type", "application/json")
+                .body(Body::from("{}"))
+                .unwrap();
+            request
+                .extensions_mut()
+                .insert(ConnectInfo(std::net::SocketAddr::from(([203, 0, 113, 9], 4444))));
+            let response = crate::server::admin_routes(&state)
+                .with_state(state.clone())
+                .oneshot(request)
+                .await
+                .unwrap();
+            assert_eq!(response.status(), expected, "{method} {path}");
+        }
+    }
+
+    #[tokio::test]
     async fn production_transcript_routes_and_collections_enforce_project_scope() {
         use crate::aggregate::{AggregateStore, KeyColumn, KeyKind, TableSchema};
         let mut state = state();

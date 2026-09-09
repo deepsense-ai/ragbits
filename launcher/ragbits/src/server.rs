@@ -491,6 +491,50 @@ pub(crate) fn admin_routes(state: &AppState) -> Router<AppState> {
             get(admin::agent_users.layer(need(perm::PROJECT_USERS_READ)))
                 .post(admin::create_agent_user.layer(need(perm::PROJECT_USERS_MANAGE))),
         )
+        .route(
+            "/ragbits/api/agents/{name}/workflows",
+            axum::routing::get(admin::workflow_list.layer(need(perm::WORKFLOWS_READ))),
+        )
+        .route(
+            "/ragbits/api/agents/{name}/workflows/timeseries",
+            axum::routing::get(admin::workflow_timeseries.layer(need(perm::WORKFLOWS_READ))),
+        )
+        .route(
+            "/ragbits/api/agents/{name}/workflows/{id}/config",
+            axum::routing::get(admin::workflow_config.layer(need(perm::WORKFLOWS_READ)))
+                .put(admin::workflow_save.layer(need(perm::WORKFLOWS_MANAGE))),
+        )
+        .route(
+            "/ragbits/api/agents/{name}/workflows/{id}/enabled",
+            axum::routing::put(admin::workflow_enable.layer(need(perm::WORKFLOWS_MANAGE))),
+        )
+        .route(
+            "/ragbits/api/agents/{name}/workflows/{id}/run",
+            axum::routing::post(admin::workflow_run.layer(need(perm::WORKFLOWS_RUN))),
+        )
+        .route(
+            "/ragbits/api/agents/{name}/workflows/{id}/runs",
+            axum::routing::get(admin::workflow_runs.layer(need(perm::WORKFLOWS_READ))),
+        )
+        .route(
+            "/ragbits/api/agents/{name}/business-analytics/facts",
+            axum::routing::get(
+                admin::business_analytics_facts.layer(need(perm::CONVERSATIONS_READ)),
+            ),
+        )
+        .route(
+            "/ragbits/api/agents/{name}/business-analytics/layouts",
+            axum::routing::get(
+                admin::business_analytics_layouts.layer(need(perm::CONVERSATIONS_READ)),
+            ),
+        )
+        .route(
+            "/ragbits/api/agents/{name}/business-analytics/layouts/{scope}",
+            axum::routing::put(
+                admin::business_analytics_save.layer(need(perm::ANALYTICS_LAYOUTS_WRITE)),
+            )
+            .delete(admin::business_analytics_delete.layer(need(perm::ANALYTICS_LAYOUTS_WRITE))),
+        )
         // The console reads a project's analytics through here, not through the public proxy path:
         // see `admin::agent_analytics_facts`. The fact rows are conversation-grained — one row per
         // turn, per conversation — so they are the conversation history this launcher serves, and
