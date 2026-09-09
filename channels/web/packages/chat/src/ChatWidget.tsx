@@ -416,6 +416,7 @@ function ChatWidgetSession({
             onClose={onClose}
             className={className}
             onNewConversation={controller.newConversation}
+            onResetSession={controller.resetSession}
             onOpenConversation={controller.open}
             onReloadConversation={controller.reload}
             showHistory={showHistory}
@@ -462,6 +463,7 @@ function Chat({
     onClose,
     className,
     onNewConversation,
+    onResetSession,
     onOpenConversation,
     onReloadConversation,
     showHistory,
@@ -500,6 +502,7 @@ function Chat({
     onClose?: () => void
     className: string
     onNewConversation: () => void
+    onResetSession: () => void
     // Promise-returning so the embedded HistoryPanel can close only after the load succeeds.
     onOpenConversation: (conversationId: string) => Promise<boolean>
     /** Re-read the open conversation from the server after a transport error; resolves whether it
@@ -609,18 +612,24 @@ function Chat({
 
     // Bumped after sign-out to force SignInGate to remount (via `key`) and re-check `/api/auth/user`.
     const [authNonce, setAuthNonce] = useState(0)
+    const handleSessionChange = useCallback(() => {
+        setSharing(null)
+        onFeedbackContribution(undefined)
+        onResetSession()
+    }, [onResetSession, onFeedbackContribution])
     const handleSignOut = useCallback(async () => {
         const signOutUrl = await signOut(apiUrl)
+        handleSessionChange()
+        setAuthNonce((n) => n + 1)
         if (signOutUrl) {
             // A full navigation, not a fetch: ending a session at the issuer means the browser
             // presenting its cookie to the issuer, which is what a redirect does and what a
-            // cross-origin fetch cannot. The issuer sends it back to `BASE_URL` afterwards, so the
-            // gate remounts on the way in rather than here.
+            // cross-origin fetch cannot. Local private state is already cleared even if the
+            // browser cannot complete this navigation.
             window.location.assign(signOutUrl)
             return
         }
-        setAuthNonce((n) => n + 1)
-    }, [apiUrl])
+    }, [apiUrl, handleSessionChange])
 
     // The widget scrolls its own container so it can live inside any box.
     const scrollRef = useRef<HTMLDivElement>(null)
@@ -894,31 +903,7 @@ function Chat({
                     </>
                 )}
             </div>
-        </>
-    )
-
-    return (
-        <div
-            data-agui-theme={themeBase === 'default' ? undefined : themeBase}
-            className={`relative flex overflow-hidden bg-paper font-sans text-[15px] text-ink antialiased ${
-                variant === 'full' ? 'h-dvh' : 'h-full'
-            } ${dark ? 'dark' : ''} ${className}`}
-        >
-            {authGate ? (
-                <SignInGate
-                    key={authNonce}
-                    apiUrl={apiUrl}
-                    authTypes={uiConfig.authTypes}
-                    authProviders={uiConfig.authProviders}
-                >
-                    {content}
-                </SignInGate>
-            ) : (
-                content
-            )}
-            {/* Active plugins' shell UI, mounted outside the auth gate (their placed UI portals
-                into slots that only exist once the gate opens; overlays they render directly are
-                scoped to the widget root, not the page). */}
+            {/* Effects and overlays belong to the authenticated subtree, not just their portals. */}
             {activePlugins.map((plugin) =>
                 plugin.Ui ? (
                     <PluginUiHost
@@ -935,6 +920,29 @@ function Chat({
                     conversationTitle={sharing.title}
                     onClose={() => setSharing(null)}
                 />
+            )}
+        </>
+    )
+
+    return (
+        <div
+            data-agui-theme={themeBase === 'default' ? undefined : themeBase}
+            className={`relative flex overflow-hidden bg-paper font-sans text-[15px] text-ink antialiased ${
+                variant === 'full' ? 'h-dvh' : 'h-full'
+            } ${dark ? 'dark' : ''} ${className}`}
+        >
+            {authGate ? (
+                <SignInGate
+                    key={authNonce}
+                    apiUrl={apiUrl}
+                    authTypes={uiConfig.authTypes}
+                    authProviders={uiConfig.authProviders}
+                    onSessionChange={handleSessionChange}
+                >
+                    {content}
+                </SignInGate>
+            ) : (
+                content
             )}
             {shareNotice && (
                 <div className="absolute inset-x-0 top-0 z-30 flex justify-center p-3">

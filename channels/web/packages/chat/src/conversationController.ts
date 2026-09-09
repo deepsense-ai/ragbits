@@ -77,6 +77,13 @@ export class ConversationController {
         }
     }
 
+    /** Called by the sign-in gate when the verified cookie session changes or is lost. */
+    resetSession = (): void => {
+        if (this.disposed) return
+        this.state = { ...this.state, authExpired: false, shareNotice: null }
+        this.newConversation()
+    }
+
     newConversation = (): void => {
         if (this.disposed) return
         this.cancelPending()

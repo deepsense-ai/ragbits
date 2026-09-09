@@ -659,3 +659,17 @@ describe('SignInGate', () => {
         expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
     })
 })
+
+it.each([401, 403])('unmounts private children and clears host state after definitive %s', async (status) => {
+    let admitted = true
+    const changed = vi.fn()
+    const fetcher = vi.fn(async () => admitted ? json({ user_id: 'alice' }) : json({}, status))
+    vi.stubGlobal('fetch', fetcher)
+    render(<SignInGate apiUrl="http://x" onSessionChange={changed}><div>Private content</div></SignInGate>)
+    await screen.findByText('Private content')
+    expect(changed).not.toHaveBeenCalled()
+    admitted = false
+    fireEvent.focus(window)
+    await waitFor(() => expect(screen.queryByText('Private content')).not.toBeInTheDocument())
+    expect(changed).toHaveBeenCalledOnce()
+})

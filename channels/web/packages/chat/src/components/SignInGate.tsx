@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useId, useRef, useState } from 'react'
 import { signOut } from '@ragbits/agui'
 import { returnToFor } from '../returnTo'
 
@@ -13,7 +13,14 @@ interface AuthorizeResponse {
     authorize_url: string
 }
 
+interface CheckResult {
+    status: Status
+    userId?: string
+    definitive: boolean
+}
+
 interface UserResponse {
+    user_id?: string
     must_change_password?: boolean
 }
 
@@ -115,6 +122,7 @@ export function SignInGate({
     authTypes,
     authProviders,
     children,
+    onSessionChange,
 }: {
     apiUrl: string
     /** Defaults to the Google flow: a server that reports sign-in is on but names no types is one
@@ -124,10 +132,31 @@ export function SignInGate({
      *  server sends it; empty or absent falls back to `authTypes`. */
     authProviders?: Provider[]
     children: React.ReactNode
+    /** Clear host-owned private state before admitting another cookie session. */
+    onSessionChange?: () => void
 }) {
     const [status, setStatus] = useState<Status>('checking')
+    const [sessionKey, setSessionKey] = useState(0)
+    const previous = useRef<{ initialized: boolean; active: boolean; userId?: string }>({ initialized: false, active: false })
+    const latestSessionChange = useRef(onSessionChange)
+    latestSessionChange.current = onSessionChange
+    const mounted = useRef(true)
+    useEffect(() => {
+        mounted.current = true
+        return () => { mounted.current = false }
+    }, [])
+    const applyCheck = useCallback((result: CheckResult) => {
+        if (!mounted.current) return
+        const active = result.status === 'signed-in'
+        if (previous.current.initialized && (active !== previous.current.active || (active && result.userId !== previous.current.userId))) {
+            latestSessionChange.current?.()
+            setSessionKey(key => key + 1)
+        }
+        previous.current = { initialized: true, active, userId: result.userId }
+        setStatus(result.status)
+    }, [])
 
-    const check = useCallback(async (): Promise<Status> => {
+    const check = useCallback(async (): Promise<CheckResult> => {
         try {
             const res = await fetch(`${apiUrl}/api/auth/user`, {
                 credentials: 'include',
@@ -135,42 +164,45 @@ export function SignInGate({
             // 403 is the server saying the credential is fine and the *person* is not — an
             // operator switched the account off (`ragbits_auth.identity`). Sending them to the
             // sign-in screen would be a lie: signing in again lands straight back here.
-            if (res.status === 403) return 'deactivated'
-            if (!res.ok) return 'signed-out'
+            if (res.status === 403) return { status: 'deactivated', definitive: true }
+            if (!res.ok) return { status: 'signed-out', definitive: res.status === 401 }
             const user = (await res.json()) as UserResponse
-            return user.must_change_password === true
-                ? 'must-change-password'
-                : 'signed-in'
+            return {
+                status: user.must_change_password === true ? 'must-change-password' : 'signed-in',
+                userId: typeof user.user_id === 'string' ? user.user_id : undefined,
+                definitive: true,
+            }
         } catch {
-            return 'signed-out'
+            return { status: 'signed-out', definitive: false }
         }
     }, [apiUrl])
 
     useEffect(() => {
         let cancelled = false
         void check().then((next) => {
-            if (!cancelled) setStatus(next)
+            if (!cancelled) applyCheck(next)
         })
         return () => {
             cancelled = true
         }
-    }, [check])
+    }, [check, applyCheck])
 
     // A deactivation lands mid-session, not at a sign-in: the browser is already inside the app
     // when the operator flips the switch. Ask again when the tab comes back to the foreground —
     // the common shape, since the change is made in another window — and on a slow interval for a
     // tab nobody leaves.
     //
-    // Only a definitive `deactivated` acts on the answer. `check()` reports a network failure as
-    // `signed-out`, and a dropped connection must not throw a working session out of the app.
+    // Only verified responses revoke/change an admitted session; network failures keep it intact.
     useEffect(() => {
         if (status !== 'signed-in') return
         let cancelled = false
+        let pending = false
         const revalidate = () => {
-            if (document.visibilityState === 'hidden') return
+            if (pending || document.visibilityState === 'hidden') return
+            pending = true
             void check().then((next) => {
-                if (!cancelled && next === 'deactivated') setStatus('deactivated')
-            })
+                if (!cancelled && next.definitive) applyCheck(next)
+            }).finally(() => { pending = false })
         }
         const timer = setInterval(revalidate, RECHECK_INTERVAL_MS)
         window.addEventListener('focus', revalidate)
@@ -181,7 +213,7 @@ export function SignInGate({
             window.removeEventListener('focus', revalidate)
             document.removeEventListener('visibilitychange', revalidate)
         }
-    }, [status, check])
+    }, [status, check, applyCheck])
 
     if (status === 'checking') {
         return (
@@ -198,7 +230,7 @@ export function SignInGate({
         return (
             <ChangePassword
                 apiUrl={apiUrl}
-                onChanged={() => void check().then(setStatus)}
+                onChanged={() => void check().then(applyCheck)}
             />
         )
     }
@@ -208,33 +240,17 @@ export function SignInGate({
             <SignedOut
                 apiUrl={apiUrl}
                 providers={providersFrom(authProviders, authTypes ?? [OAUTH2])}
-                onSignedIn={() => void check().then(setStatus)}
-                onDeactivated={() => setStatus('deactivated')}
+                onSignedIn={() => void check().then(applyCheck)}
+                onDeactivated={() => applyCheck({ status: 'deactivated', definitive: true })}
             />
         )
     }
 
     if (status === 'deactivated') {
-        // Whatever the gate was showing stays on screen behind the dialog — inert and
-        // unreachable, but it makes plain *what* was taken away, which a bare page does not.
-        // Nothing behind it can still be used: the server refuses every call this session makes.
-        return (
-            <div className="relative flex h-full flex-1 flex-col">
-                <div
-                    aria-hidden
-                    className="pointer-events-none flex h-full flex-1 flex-col select-none"
-                >
-                    {children}
-                </div>
-                <Deactivated
-                    apiUrl={apiUrl}
-                    onSignedOut={() => void check().then(setStatus)}
-                />
-            </div>
-        )
+        return <Deactivated apiUrl={apiUrl} onSignedOut={() => void check().then(applyCheck)} />
     }
 
-    return <>{children}</>
+    return <Fragment key={sessionKey}>{children}</Fragment>
 }
 
 /**

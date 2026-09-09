@@ -246,3 +246,44 @@ it('supplies host metadata to the actual widget store without resetting it on a 
     expect(observer.context().store).toBe(store)
     expect(() => store.respondToConfirmation('confirmation', true)).toThrow('next metadata')
 })
+
+it('gates plugin effects and clears the old conversation when a cookie identifies another user', async () => {
+    const initial = deferred<Response>()
+    let user = 'alice'
+    let first = true
+    const mounted = vi.fn()
+    const removed = vi.fn()
+    let current: ChatPluginUiContext
+    const plugin: ChatPlugin = { name: 'private-probe', Ui: ({ ctx }) => {
+        current = ctx
+        useEffect(() => { mounted(); return removed }, [])
+        return <span data-testid="private-plugin">Private plugin</span>
+    } }
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+        if (url.endsWith('/api/config')) return json({ authentication: { enabled: true, auth_types: ['password'] } })
+        if (url.endsWith('/api/auth/user')) {
+            if (first) { first = false; return initial.promise }
+            return user ? json({ user_id: user }) : json({}, 401)
+        }
+        return json({ conversations: [] })
+    }))
+    render(<ChatWidget url="/agui" plugins={[plugin]} />)
+    await waitFor(() => expect(first).toBe(false))
+    expect(mounted).not.toHaveBeenCalled()
+    await act(async () => initial.resolve(json({ user_id: 'alice' })))
+    await screen.findByTestId('private-plugin')
+    const old = current!.store
+    act(() => old.append([{ type: 'USER_MESSAGE', id: 'secret', content: 'Alice private draft' }]))
+    await screen.findByText('Alice private draft')
+    user = 'bob'
+    fireEvent.focus(window)
+    await waitFor(() => expect(current!.store).not.toBe(old))
+    expect(current!.store.getState().log).toEqual([])
+    expect(screen.queryByText('Alice private draft')).not.toBeInTheDocument()
+    expect(removed).toHaveBeenCalledOnce()
+    expect(mounted).toHaveBeenCalledTimes(2)
+    user = ''
+    fireEvent.focus(window)
+    await waitFor(() => expect(screen.queryByTestId('private-plugin')).not.toBeInTheDocument())
+    expect(removed).toHaveBeenCalledTimes(2)
+})
