@@ -271,7 +271,14 @@ export type TimelineItem =
  * `unknown_agent`, the attachment refusals and the provider failures are all things a writer reads
  * once, in place, with no action attached.
  */
+/** Input refusals emitted before RUN_STARTED; the writer can edit and resend the draft. */
+export const INPUT_REFUSAL_CODES: ReadonlySet<string> = new Set([
+    'request_rejected', 'too_many_attachments', 'attachment_too_large',
+    'attachment_invalid', 'attachments_too_large',
+])
+
 export const NOTICE_OWNED_ERROR_CODES: ReadonlySet<string> = new Set([
+    ...INPUT_REFUSAL_CODES,
     'conversation_busy',
     'turn_not_saved',
 ])

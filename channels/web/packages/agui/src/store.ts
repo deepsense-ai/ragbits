@@ -20,6 +20,7 @@ import type { AguiEvent } from './events'
 import { newId } from './input'
 import type { ResumeEntry, RunAgentInput } from './input'
 import {
+    INPUT_REFUSAL_CODES,
     coalesceEntries,
     emptyConversation,
     foldLog,
@@ -80,12 +81,12 @@ export const DEFAULT_FLUSH_INTERVAL_MS = 50
 /**
  * Whether this entry is the server refusing a turn before it started.
  *
- * Only `conversation_busy` retracts. `not_found` is deliberately excluded even though it too means
+ * Busy and input-validation refusals retract. `not_found` is deliberately excluded even though it too means
  * nothing was stored: handing that text back would invite the writer to re-send it into a
  * conversation they may not write to, which fails identically the second time (ADR 0056).
  */
 const isRefusal = (entry: LogEntry): boolean =>
-    entry.type === 'RUN_ERROR' && entry.code === 'conversation_busy'
+    entry.type === 'RUN_ERROR' && (entry.code === 'conversation_busy' || (entry.code !== undefined && INPUT_REFUSAL_CODES.has(entry.code)))
 
 export class ChatStore {
     private readonly config: Required<Pick<ChatStoreConfig, 'url'>> &
@@ -193,7 +194,7 @@ export class ChatStore {
     }
 
     /**
-     * Take back the message a `conversation_busy` refusal rejected, and keep it for the composer.
+     * Take back the message a pre-run refusal rejected, and keep it for the composer.
      *
      * Located **by the id `sendMessage` minted**, never by position: a write-shared conversation has
      * more than one author, so "the last USER_MESSAGE" is not reliably this writer's, and retracting
@@ -345,7 +346,7 @@ export class ChatStore {
                 onError: (error) => {
                     this.flushBuffer()
                     this.append([
-                        { type: 'RUN_ERROR', message: error.message },
+                        { type: 'RUN_ERROR', message: error.message, ...(error instanceof RunAgentError && [413, 415, 422].includes(error.status ?? 0) ? { code: 'request_rejected' } : {}) },
                     ])
                     // A rejected token surfaces on every send; signal it out-of-band so the widget
                     // can prompt re-auth instead of just showing the raw 401 in the log.

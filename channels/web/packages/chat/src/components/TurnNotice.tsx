@@ -30,7 +30,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { ChatStore } from '@ragbits/agui'
-import { NOTICE_OWNED_ERROR_CODES } from '@ragbits/agui'
+import { INPUT_REFUSAL_CODES, NOTICE_OWNED_ERROR_CODES } from '@ragbits/agui'
 import { useChatSelector } from '@ragbits/agui-react'
 
 /** What happened to the turn, or null when there is nothing to say. */
@@ -38,7 +38,7 @@ export type Notice =
     | { kind: 'diverged'; conversationId: string }
     | { kind: 'dropped'; conversationId: string }
     /** `taken`: the composer has the text. `hasDraft`: there was any text to give back. */
-    | { kind: 'refused'; taken: boolean; hasDraft: boolean }
+    | { kind: 'refused'; taken: boolean; hasDraft: boolean; reason?: string }
 
 /**
  * The notice this conversation should be showing, if any.
@@ -59,6 +59,7 @@ export function useTurnNotice(
 ): { notice: Notice | null; dismiss: () => void } {
     const status = useChatSelector(store, (s) => s.conversation.status)
     const errorCode = useChatSelector(store, (s) => s.conversation.errorCode)
+    const error = useChatSelector(store, (s) => s.conversation.error)
     const refusedDraft = useChatSelector(store, (s) => s.refusedDraft)
     const [divergedFor, setDivergedFor] = useState<string | null>(null)
     const [dismissed, setDismissed] = useState(false)
@@ -114,9 +115,10 @@ export function useTurnNotice(
                 ? null
                 : { kind: 'dropped', conversationId }
         }
-        if (errorCode === 'conversation_busy') {
+        if (errorCode === 'conversation_busy' || (errorCode !== null && INPUT_REFUSAL_CODES.has(errorCode))) {
             return {
                 kind: 'refused',
+                ...(errorCode === 'conversation_busy' ? {} : { reason: error ?? 'The server rejected this message. Check its attachments.' }),
                 taken: refusedDraft?.taken ?? false,
                 hasDraft: refusedDraft !== null,
             }
@@ -248,7 +250,7 @@ export function TurnNotice({
     return (
         <Banner>
             <span>
-                Someone else is replying in this conversation — your message wasn't sent.
+                {notice.reason ?? "Someone else is replying in this conversation — your message wasn't sent."}
                 {notice.taken ? " It's back in the composer." : ''}
             </span>
             <span className="flex shrink-0 items-center gap-2">
