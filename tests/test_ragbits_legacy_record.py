@@ -54,6 +54,14 @@ async def test_native_snapshot_keeps_response_types_and_ids_without_credentials(
     events = [event.model_dump(by_alias=True) async for event in adapter.stream(ctx)]
     record = ctx.extras["ragbits_chat"]["legacy_record"]
     assert record["complete"] is True
+    assert record["version"] == 2
+    assert record["expected_events"] == len(events)
+    assert all(frame["mapped"] for frame in record["frames"])
+    text_frame = record["frames"][0]
+    assert [event["type"] for event in events[text_frame["start"] : text_frame["end"]]] == [
+        "TEXT_MESSAGE_START",
+        "TEXT_MESSAGE_CONTENT",
+    ]
     assert record["message"] == "question"
     assert record["response"] == "final"
     starts = [event["messageId"] for event in events if event["type"] == "TEXT_MESSAGE_START"]
@@ -117,3 +125,19 @@ async def test_native_snapshot_identifies_refused_and_unfinished_artifacts(ctx: 
     assert record["unfinished_chunk_ids"] == ["unfinished"]
     assert record["refused_chunk_ids"] == ["refused"]
     assert record["refused_chunk_ids_truncated"] is False
+
+
+@pytest.mark.asyncio
+async def test_native_response_span_stops_at_generated_event_when_closed_during_mapping(ctx: TurnContext) -> None:
+    class Interrupted(ChatInterface):
+        async def chat(self, message: str, history: list, context: ChatContext) -> AsyncGenerator[Any, None]:
+            yield self.create_text_response("not-yet-delivered")
+
+    stream = RagbitsChatAdapter(Interrupted(), capture_legacy_record=True).stream(ctx)
+    assert (await anext(stream)).type == "RUN_STARTED"
+    assert (await anext(stream)).type == "TEXT_MESSAGE_START"
+    await stream.aclose()
+    record = ctx.extras["ragbits_chat"]["legacy_record"]
+    assert record["complete"] is False
+    assert record["expected_events"] == 2
+    assert record["frames"] == [{"type": "text", "extra_index": None, "start": 1, "end": 2, "mapped": False}]

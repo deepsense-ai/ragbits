@@ -592,6 +592,8 @@ class RagbitsChatAdapter:
             else None
         )
         native_responses: list[dict] = []
+        native_frames: list[dict] = []
+        native_event_count = 1  # RUN_STARTED above; excludes core's log-only user event.
         native_complete = False
         # This turn's capability tools reach the interface through ``connected_tools()`` /
         # ``build_context()``, off the ambient set the runtime installed (ADR 0038) — the
@@ -604,14 +606,29 @@ class RagbitsChatAdapter:
                 # outside the turn (and outside the ContextVars reset in the `finally`).
                 async with aclosing(self.interface.chat(message, list(history), chat_context)) as responses:
                     async for response in responses:
+                        extra_index = None
                         if self.capture_legacy_record and response.get_type() not in {
                             "text",
                             "state_update",
                             *_SERVER_OWNED,
                         }:
+                            extra_index = len(native_responses)
                             native_responses.append({"type": response.get_type(), "content": _dump(response.content)})
+                        frame = {
+                            "type": response.get_type(),
+                            "extra_index": extra_index,
+                            "start": native_event_count,
+                            "end": native_event_count,
+                            "mapped": False,
+                        }
+                        if self.capture_legacy_record:
+                            native_frames.append(frame)
                         for event in mapper.map(response):
+                            native_event_count += 1
+                            frame["end"] = native_event_count
                             yield event
+                        frame["mapped"] = True
+                        frame["message_id"] = mapper.message_id
                         if mapper.error is not None:
                             break  # RUN_ERROR is terminal — see ChatResponseMapper._on_error
             except Exception as exc:
@@ -645,6 +662,7 @@ class RagbitsChatAdapter:
             _finalize(ctx, prior, history, message, mapper, self.history_persistence, chat_context)
             if mapper.error is None:
                 for event in mapper.finish():
+                    native_event_count += 1
                     yield event
                 for chunk_id in mapper.unfinished_chunks():
                     logger.warning(
@@ -655,15 +673,19 @@ class RagbitsChatAdapter:
                 if mapper.usage:
                     # Keyed by the model name, not v1's backend-tagged id — the agent path's
                     # `usage_by_model` emits it that way and one event must not mean two things.
+                    native_event_count += 1
                     yield usage_event({model_of(model_id): entry for model_id, entry in mapper.usage.items()})
                 async for event in drain_artifacts(ctx):
+                    native_event_count += 1
                     yield event
             native_complete = True
         finally:
             if self.capture_legacy_record:
                 scratch["legacy_record"] = {
-                    "version": 1,
+                    "version": 2,
                     "complete": native_complete,
+                    "frames": native_frames,
+                    "expected_events": native_event_count + int(native_complete and mapper.error is None),
                     "message": message,
                     "response": mapper.text,
                     "message_id": mapper.message_id,
