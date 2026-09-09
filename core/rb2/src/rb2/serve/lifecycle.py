@@ -200,10 +200,20 @@ class _BackgroundTasks(set[asyncio.Task]):
 class ApplicationLifecycle:
     """Start and unwind one runtime; injected databases remain the caller's property."""
 
-    def __init__(self, runtime: AgentRuntime, config: ApplicationConfig, *, db: Database | None = None) -> None:
+    def __init__(
+        self,
+        runtime: AgentRuntime,
+        config: ApplicationConfig,
+        *,
+        db: Database | None = None,
+        db_factory: Callable[[], Database] | None = None,
+    ) -> None:
+        if db is not None and db_factory is not None:
+            raise ValueError("Pass either db or db_factory, not both")
         self.runtime = runtime
         self.config = config
         self._injected_db = db
+        self._db_factory = db_factory or open_database
         self._running = False
 
     @asynccontextmanager
@@ -214,7 +224,7 @@ class ApplicationLifecycle:
         try:
             async with AsyncExitStack() as resources:
                 resources.callback(self._reset_shutdown_deadline)
-                database = self._injected_db if self._injected_db is not None else open_database()
+                database = self._injected_db if self._injected_db is not None else self._db_factory()
                 resources.callback(self._release_database, database, app)
                 # Schema application is one synchronous transaction. Cancellation must join the
                 # worker before releasing its database; cancelling to_thread alone cannot stop it.

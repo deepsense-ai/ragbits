@@ -575,3 +575,27 @@ def test_runtime_close_detaches_resources_without_closing_the_callers_database(d
     assert runtime.db is db
     assert runtime.adapters == second
     runtime.close()
+
+
+async def test_database_factory_is_lazy_and_owned_by_lifespan(tmp_path):
+    opened = []
+
+    def factory():
+        database = Database.open(tmp_path / "factory.redb")
+        opened.append(database)
+        return database
+
+    app = build_fastapi_app(adapters={}, extensions={}, db_factory=factory)
+    assert opened == []
+    async with app.router.lifespan_context(app):
+        assert len(opened) == 1
+        assert app.state.db is opened[0]
+        with opened[0].read() as view:
+            assert view.tables()
+    with pytest.raises(RuntimeError, match="closed"), opened[0].read():
+        pass
+
+
+def test_database_factory_and_injected_handle_are_mutually_exclusive(db):
+    with pytest.raises(ValueError, match="either db or db_factory"):
+        build_fastapi_app(adapters={}, db=db, db_factory=lambda: db)

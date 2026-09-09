@@ -40,7 +40,7 @@ import logging
 import os
 import re
 from collections import Counter
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from typing import TYPE_CHECKING, Annotated, Any
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, Response
@@ -218,6 +218,8 @@ def build_fastapi_app(
     extra_routers: list[tuple[APIRouter, str]] | None = None,
     rosters: Mapping[str, ExtensionRoster] | None = None,
     *,
+    cors_origins: Sequence[str] | None = None,
+    db_factory: Callable[[], Database] | None = None,
     persistence_policy: PersistencePolicy | None = None,
     _application: RagbitsApp | None = None,
 ) -> FastAPI:
@@ -282,7 +284,7 @@ def build_fastapi_app(
         persistence_policy=persistence_policy,
     )
 
-    lifecycle = ApplicationLifecycle(runtime, config, db=db)
+    lifecycle = ApplicationLifecycle(runtime, config, db=db, db_factory=db_factory)
     app = FastAPI(title="Unified AG-UI server", lifespan=lifecycle.lifespan)
     app.state.configuration = config
     app.state.lifecycle = lifecycle
@@ -292,7 +294,7 @@ def build_fastapi_app(
     # origin — AGUI_ALLOWED_ORIGINS must name every origin (e.g. the Vite dev server) explicitly.
     # Browsers reject `*` + credentials client-side with no server-visible signal, so fail loudly
     # here instead of silently constructing a CORS config that can never actually work.
-    origins = allowed_origins()
+    origins = list(cors_origins) if cors_origins is not None else allowed_origins()
     if "*" in origins:
         raise RuntimeError(
             "AGUI_ALLOWED_ORIGINS cannot include '*' — wildcard origins are incompatible with "
@@ -306,7 +308,7 @@ def build_fastapi_app(
     # the origin rather than the allowlist alone, and why `ragbits run` and every example still boot
     # with nothing set. Not gated on the no-auth hatch: that combination is already refused on a
     # reachable http:// origin, and on an https:// one there is no session to steal.
-    if not no_auth and cors_origins_defaulted() and not base_url_is_local():
+    if cors_origins is None and not no_auth and cors_origins_defaulted() and not base_url_is_local():
         raise RuntimeError(
             f"AGUI_ALLOWED_ORIGINS is unset, but BASE_URL is not a local origin ({base_url()}) — "
             "CORS would default to this repo's localhost dev origins with credentials allowed, "
