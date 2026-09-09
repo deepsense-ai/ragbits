@@ -33,7 +33,7 @@ import inspect
 import json
 import logging
 import time
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import aclosing
 from dataclasses import dataclass, field
 from typing import Any
@@ -148,14 +148,15 @@ class ChatResponseMapper:
     once the stream ends.
     """
 
-    def __init__(self, message_id: str) -> None:
+    def __init__(self, message_id: str, *, id_factory: Callable[[], str] | None = None) -> None:
+        self._new_id = id_factory or new_id
         self.message_id = message_id
         self._text_open = False
         self._reasoning_id: str | None = None
         self._progress: SubagentProgress | None = None
         self._live_ids: set[str] = set()
         self._plan: dict[str, dict[str, Any]] = {}
-        self._plan_id = new_id()
+        self._plan_id = self._new_id()
         self._chunks: dict[str, dict[str, Any]] = {}
         #: Chunked ids dropped this turn (too large, too many at once, malformed) — their remaining
         #: chunks are ignored rather than starting a fresh buffer. Capped; see :meth:`_refuse`.
@@ -219,7 +220,7 @@ class ChatResponseMapper:
             yield CustomEvent(name="ragbits.reasoning", value=_dump(content))
             return
         if self._reasoning_id is None:
-            self._reasoning_id = new_id()
+            self._reasoning_id = self._new_id()
             yield ReasoningStartEvent(message_id=self._reasoning_id)
             yield ReasoningMessageStartEvent(message_id=self._reasoning_id, role="reasoning")
         yield ReasoningMessageContentEvent(message_id=self._reasoning_id, delta=delta)
@@ -255,7 +256,7 @@ class ChatResponseMapper:
         """
         yield from self._close_text()
         self.text = ""
-        self.message_id = new_id()
+        self.message_id = self._new_id()
 
     # --- citations, images, suggestions ----------------------------------------------------------
 
@@ -295,7 +296,7 @@ class ChatResponseMapper:
 
     def _live_progress(self) -> SubagentProgress:
         if self._progress is None:
-            self._progress = SubagentProgress()
+            self._progress = SubagentProgress(message_id=self._new_id())
         return self._progress
 
     def _on_plan_item(self, content: Any) -> Iterator[BaseEvent]:
