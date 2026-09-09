@@ -365,14 +365,18 @@ class Database:
             raise
 
     @classmethod
-    def open_postgres(cls, dsn: str, *, schema: str = "ragbits", codec: ValueCodec | None = None) -> Database:
+    def open_postgres(
+        cls, dsn: str, *, schema: str = "ragbits", codec: ValueCodec | None = None, read_only: bool = False
+    ) -> Database:
         """Open the optional PostgreSQL backend (install ``rb2-db[postgres]``).
 
+        ``read_only=True`` skips bootstrap DDL and refuses writes and conversation
+        claims. The destination must already exist.
         The diagnostic path deliberately omits the DSN, which may contain credentials.
         """
         from .postgres import PostgresBackend
 
-        return cls(PostgresBackend(dsn, schema), Path(f"postgres/{schema}"), codec=codec)
+        return cls(PostgresBackend(dsn, schema, read_only=read_only), Path(f"postgres/{schema}"), codec=codec)
 
     def close(self) -> None:
         """Release this handle and refuse new transactions; repeated close is harmless.

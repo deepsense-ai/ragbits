@@ -21,17 +21,20 @@ from .keys import pack_key
 
 
 class PostgresBackend:
-    def __init__(self, dsn: str, schema: str = "ragbits") -> None:
+    def __init__(self, dsn: str, schema: str = "ragbits", *, read_only: bool = False) -> None:
         if not re.fullmatch(r"[a-z_][a-z0-9_]{0,62}", schema) or schema in {"public", "information_schema"}:
             raise ValueError("PostgreSQL requires a dedicated lowercase schema name (1–63 characters)")
         if schema.startswith("pg_"):
             raise ValueError("PostgreSQL system schemas are reserved")
         self._dsn = dsn
+        self.read_only = read_only
         self.schema = schema
         self._rows = sql.Identifier(schema, "records")
         self._tables = sql.Identifier(schema, "namespaces")
         self._guard = sql.Identifier(schema, "writer_guard")
         self._fences = sql.Identifier(schema, "run_fences")
+        if read_only:
+            return  # Inspection never bootstraps a missing destination.
         # Serialise first-open DDL, including concurrent CREATE SCHEMA calls.
         bootstrap_key = int.from_bytes(
             hashlib.sha256(f"ragbits-bootstrap:{schema}".encode()).digest()[:8], "big", signed=True
@@ -55,12 +58,18 @@ class PostgresBackend:
             )
 
     def connect(self) -> psycopg.Connection:
-        return psycopg.connect(self._dsn, connect_timeout=10)
+        return psycopg.connect(
+            self._dsn,
+            connect_timeout=10,
+            **({"options": "-c default_transaction_read_only=on"} if self.read_only else {}),
+        )
 
     def begin_read(self) -> PostgresTransaction:
         return PostgresTransaction(self, write=False)
 
     def begin_write(self) -> PostgresTransaction:
+        if self.read_only:
+            raise PermissionError("PostgreSQL inspection handle is read-only")
         return PostgresTransaction(self, write=True)
 
     def compact(self) -> bool:
@@ -68,6 +77,8 @@ class PostgresBackend:
         return False
 
     def try_claim_conversation(self, tenant: str, conversation_id: str) -> ConversationClaim | None:
+        if self.read_only:
+            raise PermissionError("PostgreSQL inspection handle cannot claim conversations")
         key = int.from_bytes(
             hashlib.sha256(pack_key("ragbits-run", self.schema, tenant, conversation_id)).digest()[:8], "big", signed=True
         )
