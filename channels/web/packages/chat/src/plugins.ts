@@ -74,6 +74,8 @@ export interface ChatPluginUiContext {
     slots: {
         headerActions: HTMLElement | null
         sidebar: HTMLElement | null
+        /** Notices above the composer/read-only notice in both widget variants. */
+        composerAbove: HTMLElement | null
     }
     /** Thread a per-message feedback UI (thumbs) into the core timeline; `undefined` clears it.
      *  Single-slot by nature — the last plugin to set it wins. */

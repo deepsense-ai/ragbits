@@ -561,6 +561,7 @@ function Chat({
     // once it mounts — a portal into a null target renders nothing.
     const [headerSlot, setHeaderSlot] = useState<HTMLElement | null>(null)
     const [sidebarSlot, setSidebarSlot] = useState<HTMLElement | null>(null)
+    const [composerSlot, setComposerSlot] = useState<HTMLElement | null>(null)
 
     // The context every active plugin's Ui gets (minus its per-plugin featureConfig, which
     // PluginUiHost slices off uiConfig.features).
@@ -574,7 +575,7 @@ function Chat({
             readOnly,
             sharedWithMe,
             openedConversation,
-            slots: { headerActions: headerSlot, sidebar: sidebarSlot },
+            slots: { headerActions: headerSlot, sidebar: sidebarSlot, composerAbove: composerSlot },
             setFeedback: onFeedbackContribution,
             onAuthError: onAuthErrorSignal,
         }),
@@ -589,6 +590,7 @@ function Chat({
             openedConversation,
             headerSlot,
             sidebarSlot,
+            composerSlot,
             onFeedbackContribution,
             onAuthErrorSignal,
         ]
@@ -833,6 +835,7 @@ function Chat({
                             onDismiss={dismissNotice}
                             suppressed={authExpired}
                         />
+                        <div ref={setComposerSlot} data-chat-slot="composer-above" />
                         {readOnly ? (
                             // Shared for viewing only: no composer at all. Sending would target
                             // someone else's conversation and be refused server-side.

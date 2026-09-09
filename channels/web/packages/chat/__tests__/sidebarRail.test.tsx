@@ -167,4 +167,16 @@ describe('sidebar rail', () => {
         )
         expect(screen.queryByText('a plugin section')).not.toBeInTheDocument()
     })
+    it.each(['full', 'embedded'] as const)('mounts application notices above the %s composer', async (variant) => {
+        const notice: ChatPlugin = {
+            name: 'notice',
+            Ui: ({ ctx }) => ctx.slots.composerAbove
+                ? createPortal(<p>Application notice</p>, ctx.slots.composerAbove)
+                : null,
+        }
+        const { container } = render(<ChatWidget url={AGUI_URL} variant={variant} plugins={[notice]} />)
+        const rendered = await screen.findByText('Application notice')
+        expect(container.querySelector('[data-chat-slot="composer-above"]')).toContainElement(rendered)
+    })
+
 })
