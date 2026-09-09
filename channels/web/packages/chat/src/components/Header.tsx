@@ -64,7 +64,7 @@ export function Header({
                 <p className="truncate text-sm font-semibold tracking-tight">
                     {title}
                     {subtitle && (
-                        <span className="ml-1.5 font-mono text-xs font-normal text-ink-faint">
+                        <span className="ml-1.5 hidden font-mono text-xs font-normal text-ink-faint sm:inline">
                             {subtitle}
                         </span>
                     )}
@@ -124,7 +124,10 @@ export function Header({
                     {/* Plugin header actions land here (portals) — the bug-report button,
                         whatever else the enabled extensions bring. Connections is NOT one of
                         them any more: it lives in the sidebar rail, under the toggle above. */}
-                    <span ref={actionsSlotRef} className="contents" />
+                    <details className="relative">
+                        <summary className="agui-button cursor-pointer" aria-label="Chat tools">Tools</summary>
+                        <div ref={actionsSlotRef} className="absolute right-0 z-30 mt-2 flex max-h-[70dvh] w-64 flex-col items-stretch gap-1 overflow-y-auto rounded-lg border border-line bg-paper p-2 shadow-lg" />
+                    </details>
                     <button
                         type="button"
                         onClick={onNewConversation}

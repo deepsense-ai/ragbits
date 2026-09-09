@@ -55,3 +55,18 @@ describe('Composer', () => {
         expect(form().className).not.toContain('bg-accent-soft')
     })
 })
+
+it('uses server limits, previews images, and sends accepted files only after reads complete', async () => {
+    const onSend = vi.fn()
+    const { container } = render(<Composer streaming={false} onSend={onSend} onStop={() => {}} allowUploads
+        uploadLimits={{ maxSizeBytes: 10 * 1024 * 1024, maxAttachments: 2, allowedMimeTypes: ['image/png', 'application/pdf'] }} />)
+    const ui = within(container)
+    const input = container.querySelector('input[type=file]')!
+    fireEvent.change(input, { target: { files: [new File(['png'], 'image.png', { type: 'image/png' })] } })
+    expect(ui.getByRole('button', { name: 'Send' })).toBeDisabled()
+    expect(await ui.findByRole('img', { name: 'image.png' })).toHaveAttribute('src', 'data:image/png;base64,cG5n')
+    fireEvent.change(input, { target: { files: [new File(['bad'], 'audio.mp3', { type: 'audio/mpeg' })] } })
+    expect(await ui.findByRole('alert')).toHaveTextContent('not supported')
+    fireEvent.click(ui.getByRole('button', { name: 'Send' }))
+    expect(onSend).toHaveBeenCalledWith('', [expect.objectContaining({ name: 'image.png', kind: 'image' })])
+})

@@ -140,3 +140,7 @@ function SettingsUi({ ctx }: { ctx: ChatPluginUiContext }) {
 
 const plugin: ChatPlugin = { name: 'settings', Ui: SettingsUi }
 export default plugin
+
+export { SettingsModal } from "./SettingsModal"
+export { parseSettingsConfig } from "./schema"
+export type { SettingsField } from "./schema"

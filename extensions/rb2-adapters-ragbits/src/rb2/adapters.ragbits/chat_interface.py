@@ -76,7 +76,7 @@ from rb2.history.runners._common import sdk_version
 from .compaction import is_context_limit_error, trim_history
 from .confirmations import confirmations_from_resume, run_finished, unanswered_user_text
 from .state import EXTENSION_ID
-from .uploads import attachments_message, upload_files
+from .uploads import attachments_message, context_attachments, context_attachments_message, upload_files
 from .usage import model_of, provider_of
 
 logger = logging.getLogger("serve")
@@ -500,6 +500,9 @@ class RagbitsChatAdapter:
     history_persistence: Any = None
     # Private input to an application-owned transactional compatibility exporter.
     capture_legacy_record: bool = False
+    # Opt-in for interfaces that validate structured files and build provider-native content.
+    attachments_in_context: bool = False
+    max_context_attachments: int | None = None
     # setup() is awaited once, lazily. The lock matters: two conversations can open concurrently,
     # and a bare flag around an await would let both run it (v1's own server calls it exactly once).
     _setup_done: bool = field(default=False, init=False, repr=False)
@@ -572,11 +575,18 @@ class RagbitsChatAdapter:
         # the agent adapters do, and the reason ``uploads._resumed_attachment_parts`` exists.
         # Without it the approved rerun executes with no attachment in history and the file is
         # permanently absent from the interface's memory.
-        uploads = attachments_message(run_input, resuming=bool(approvals))
+        uploads = None if self.attachments_in_context else attachments_message(run_input, resuming=bool(approvals))
         history = [*prior, uploads] if uploads else prior
 
         scratch = ctx.extras.setdefault(EXTENSION_ID, {})
         chat_context = _chat_context(ctx, scratch, approvals)
+        if self.attachments_in_context:
+            chat_context.attachments = context_attachments(run_input, resuming=bool(approvals))
+            if (
+                self.max_context_attachments is not None
+                and len(chat_context.attachments) > self.max_context_attachments
+            ):
+                raise ValueError(f"Attach at most {self.max_context_attachments} files per message.")
 
         mapper = ChatResponseMapper(chat_context.message_id or new_id())
         native_context = (
@@ -656,7 +666,12 @@ class RagbitsChatAdapter:
 
             # Usage is folded in either way — those tokens were really spent — but a turn that ended
             # on RUN_ERROR stores no memory and emits nothing further: the run is already over.
-            _finalize(ctx, prior, history, message, mapper, self.history_persistence, chat_context)
+            memory_history = history
+            if self.attachments_in_context:
+                retained = context_attachments_message(chat_context.attachments)
+                if retained:
+                    memory_history = [*history, retained]
+            _finalize(ctx, prior, memory_history, message, mapper, self.history_persistence, chat_context)
             if mapper.error is None:
                 for event in mapper.finish():
                     native_event_count += 1

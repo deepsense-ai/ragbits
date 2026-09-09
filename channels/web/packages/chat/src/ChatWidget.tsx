@@ -58,7 +58,7 @@ import {
 } from './plugins'
 import type { UserAttachment } from '@ragbits/agui'
 import { ConversationRouteBinding } from './components/ConversationRouteBinding'
-import { Composer } from './components/Composer'
+import { Composer, type UploadLimits } from './components/Composer'
 import { EmptyState } from './components/EmptyState'
 import { Header } from './components/Header'
 import { HistoryPanel } from './components/HistoryPanel'
@@ -151,6 +151,9 @@ export interface ChatWidgetProps {
      */
     plugins?: ChatPlugin[]
     /** Client metadata for each send/resume. Changing the callback preserves the conversation. */
+    /** Show protocol details in the footer; product hosts can turn these off. */
+    showProtocol?: boolean
+    uploadLimits?: UploadLimits | null
     getForwardedProps?: () => Record<string, unknown>
 }
 
@@ -241,6 +244,8 @@ function ChatWidgetSession({
     onAuthError,
     plugins: hostPlugins = NO_PLUGINS,
     getForwardedProps,
+    uploadLimits,
+    showProtocol = true,
 }: ChatWidgetProps) {
     // The history API lives on the same origin as the run endpoint.
     const baseUrl = apiUrl ?? url.replace(/\/agui\/?$/, '')
@@ -412,6 +417,8 @@ function ChatWidgetSession({
         <Chat
             store={store}
             historyClient={historyClient}
+            showProtocol={showProtocol}
+            uploadLimits={uploadLimits}
             uiConfig={uiConfig}
             activePlugins={activePlugins}
             pluginRenderers={pluginRenderers}
@@ -462,6 +469,8 @@ function Chat({
     store,
     historyClient,
     uiConfig,
+    uploadLimits,
+    showProtocol,
     activePlugins,
     pluginRenderers,
     url,
@@ -497,6 +506,8 @@ function Chat({
 }: {
     store: ChatStore
     historyClient: HistoryClient
+    showProtocol: boolean
+    uploadLimits?: UploadLimits | null
     uiConfig: UiConfig
     /** The plugins in force (server-enabled + host); their `Ui` components are mounted below. */
     activePlugins: ChatPlugin[]
@@ -905,7 +916,8 @@ function Chat({
                                     streaming={streaming}
                                     onSend={sendMessage}
                                     onStop={() => store.stop()}
-                                    allowUploads={uiConfig.supportsUpload}
+                                    allowUploads={uiConfig.supportsUpload && uploadLimits !== null}
+                                    uploadLimits={uploadLimits ?? undefined}
                                     draft={refusedDraft}
                                     restoreNonce={restoreNonce}
                                     onDraftRestored={() =>
@@ -916,7 +928,7 @@ function Chat({
                         )}
                         <div className="flex items-center justify-between">
                             <UsageLine usage={usage} />
-                            {!compact && (
+                            {!compact && showProtocol && (
                                 <p className="font-mono text-[11px] text-ink-faint">
                                     POST {url}
                                 </p>

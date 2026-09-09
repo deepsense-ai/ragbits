@@ -8,7 +8,7 @@
  * Focus is trapped while open and returned to whatever opened it on close — a modal you can tab out
  * of behind the backdrop is a modal a keyboard user cannot finish.
  */
-import { useEffect, useId, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { initialValue, type SettingsField, type SettingsForm } from './schema'
 
 const FOCUSABLE =
@@ -134,7 +134,13 @@ export function SettingsModal({
     saved,
     onSave,
     onClose,
+    renderField,
+    actions,
+    disabled = false,
 }: {
+    disabled?: boolean
+    renderField?: (field: SettingsField, value: unknown, onChange: (next: unknown) => void) => ReactNode
+    actions?: ReactNode
     form: SettingsForm
     saved: Record<string, unknown>
     onSave: (values: Record<string, unknown>) => Promise<void>
@@ -180,7 +186,7 @@ export function SettingsModal({
     }, [onClose])
 
     const save = async () => {
-        if (saving) return
+        if (saving || disabled) return
         setSaving(true)
         setError(null)
         try {
@@ -213,7 +219,7 @@ export function SettingsModal({
                 role="dialog"
                 aria-modal="true"
                 aria-labelledby={titleId}
-                className="w-full max-w-lg rounded-lg border border-line bg-paper p-5 shadow-lg"
+                className="max-h-[85dvh] overflow-y-auto w-full max-w-lg rounded-lg border border-line bg-paper p-5 shadow-lg"
             >
                 <div className="flex items-start justify-between gap-3">
                     <h2 id={titleId} className="text-sm font-semibold">
@@ -235,14 +241,14 @@ export function SettingsModal({
 
                 <div className="mt-4 space-y-4">
                     {form.fields.map((field) => (
-                        <Field
+                        <div key={field.name}>{renderField?.(field, values[field.name], (next) => setValues(current => ({ ...current, [field.name]: next }))) ?? <Field
                             key={field.name}
                             field={field}
                             value={values[field.name]}
                             onChange={(next) =>
                                 setValues((current) => ({ ...current, [field.name]: next }))
                             }
-                        />
+                        />}</div>
                     ))}
                 </div>
 
@@ -255,9 +261,10 @@ export function SettingsModal({
                     </p>
                 )}
 
-                {error && <p className="mt-3 text-xs text-alert">{error}</p>}
+                {error && <p role="alert" className="mt-3 text-xs text-alert">{error}</p>}
 
-                <div className="mt-5 flex justify-end gap-2">
+                <div className="mt-5 flex flex-wrap justify-end gap-2">
+                    {actions}
                     <button
                         type="button"
                         onClick={onClose}
@@ -271,7 +278,7 @@ export function SettingsModal({
                         <button
                             type="button"
                             onClick={save}
-                            disabled={saving}
+                            disabled={saving || disabled}
                             className="rounded-md bg-ink px-3 py-1 text-xs text-paper disabled:opacity-60"
                         >
                             {saving ? 'Saving…' : 'Save'}

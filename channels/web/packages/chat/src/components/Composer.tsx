@@ -3,7 +3,16 @@ import type { UserAttachment } from '@ragbits/agui'
 import { Icon } from '@ragbits/agui-react'
 
 /** Uploads ride the request body as base64, so keep them small. */
-const MAX_UPLOAD_BYTES = 5 * 1024 * 1024
+export interface UploadLimits {
+    maxSizeBytes: number
+    maxAttachments: number
+    allowedMimeTypes: string[]
+}
+const DEFAULT_UPLOAD_LIMITS: UploadLimits = {
+    maxSizeBytes: 5 * 1024 * 1024,
+    maxAttachments: 5,
+    allowedMimeTypes: [],
+}
 
 /** Read a File into a raw base64 string (no `data:` prefix). */
 function readAsBase64(file: File): Promise<string> {
@@ -33,6 +42,7 @@ export function Composer({
     onSend,
     onStop,
     allowUploads = false,
+    uploadLimits = DEFAULT_UPLOAD_LIMITS,
     placeholder = 'Message the agent — try "make a plan"',
     draft = null,
     restoreNonce,
@@ -43,6 +53,7 @@ export function Composer({
     onStop: () => void
     /** Whether the server allows uploading files to the agent (`supports_upload`). */
     allowUploads?: boolean
+    uploadLimits?: UploadLimits
     placeholder?: string
     /**
      * A message the server refused, offered back to the writer (ADR 0056).
@@ -62,7 +73,9 @@ export function Composer({
     const textareaRef = useRef<HTMLTextAreaElement>(null)
     const fileInputRef = useRef<HTMLInputElement>(null)
 
-    const canSend = text.trim() !== '' || attachments.length > 0
+    const [reading, setReading] = useState(false)
+    const readingRef = useRef(false)
+    const canSend = !reading && (text.trim() !== '' || attachments.length > 0)
 
     // This ref exists so the arrival effect below can read `text` WITHOUT listing it as a dep.
     // That is not a lint workaround — the missing dep IS the behaviour: with `text` in the dep list
@@ -111,12 +124,22 @@ export function Composer({
     }
 
     const addFiles = async (files: FileList | null) => {
-        if (!files?.length) return
+        if (!files?.length || readingRef.current || streaming) return
+        readingRef.current = true
+        setReading(true)
         setError(null)
         const next: UserAttachment[] = []
         for (const file of Array.from(files)) {
-            if (file.size > MAX_UPLOAD_BYTES) {
-                setError(`${file.name} is larger than 5 MB.`)
+            if (attachments.length + next.length >= uploadLimits.maxAttachments) {
+                setError(`Attach at most ${uploadLimits.maxAttachments} files per message.`)
+                break
+            }
+            if (uploadLimits.allowedMimeTypes.length && !uploadLimits.allowedMimeTypes.includes(file.type)) {
+                setError(`${file.name}: this file type is not supported.`)
+                continue
+            }
+            if (file.size > uploadLimits.maxSizeBytes) {
+                setError(`${file.name} is larger than ${uploadLimits.maxSizeBytes / 1024 / 1024} MB.`)
                 continue
             }
             try {
@@ -132,6 +155,8 @@ export function Composer({
         }
         if (next.length) setAttachments((current) => [...current, ...next])
         if (fileInputRef.current) fileInputRef.current.value = ''
+        readingRef.current = false
+        setReading(false)
     }
 
     const removeAttachment = (index: number) => {
@@ -175,11 +200,14 @@ export function Composer({
                             key={`${att.name}-${index}`}
                             className="rounded-agui inline-flex items-center gap-1.5 border border-line bg-surface px-2 py-1 text-xs text-ink-muted"
                         >
-                            <Icon name="paperclip" />
+                            {att.kind === 'image' && ['image/png', 'image/jpeg', 'image/webp'].includes(att.mimeType) ? (
+                                <img src={`data:${att.mimeType};base64,${att.data}`} alt={att.name} className="size-12 rounded object-cover" />
+                            ) : <Icon name="paperclip" />}
                             <span className="max-w-40 truncate">{att.name}</span>
                             <button
                                 type="button"
                                 aria-label={`Remove ${att.name}`}
+                                disabled={reading}
                                 onClick={() => removeAttachment(index)}
                                 className="flex items-center text-ink-faint hover:text-alert"
                             >
@@ -189,7 +217,7 @@ export function Composer({
                     ))}
                 </ul>
             )}
-            {error && <p className="text-xs text-alert">{error}</p>}
+            {error && <p role="alert" className="text-xs text-alert">{error}</p>}
             <form
                 className={`flex items-end gap-1.5 rounded-agui-lg border p-1.5 transition-colors ${
                     dragging
@@ -210,11 +238,14 @@ export function Composer({
                             ref={fileInputRef}
                             type="file"
                             multiple
+                            accept={uploadLimits.allowedMimeTypes.join(",")}
+                            disabled={reading || streaming}
                             className="hidden"
                             onChange={(event) => void addFiles(event.target.files)}
                         />
                         <button
                             type="button"
+                            disabled={reading || streaming}
                             aria-label="Attach files"
                             title="Attach files"
                             onClick={() => fileInputRef.current?.click()}

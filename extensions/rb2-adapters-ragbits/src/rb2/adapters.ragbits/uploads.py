@@ -202,3 +202,52 @@ def upload_files(run_input: RunAgentInput) -> list[Any]:
             )
         )
     return files
+
+
+def context_attachments(run_input: RunAgentInput, *, resuming: bool = False) -> list[dict[str, str]]:
+    """Inline attachments for interfaces that consume structured files on ChatContext.
+
+    Refuse URL inputs: these interfaces require validated bytes and must not fetch client URLs.
+    The same selection is used on sends and confirmation resumes.
+    """
+    parts = attachment_parts(run_input)
+    if resuming:
+        for message in reversed(run_input.messages or []):
+            if getattr(message, "role", None) == "user":
+                content = getattr(message, "content", None)
+                parts = (
+                    [part for part in content if getattr(part, "type", None) in MULTIMODAL_PART_TYPES]
+                    if isinstance(content, list)
+                    else []
+                )
+                break
+    if refusal := reject_attachments(parts):
+        raise ValueError(refusal[0])
+    result: list[dict[str, str]] = []
+    for index, part in enumerate(parts):
+        if part.type not in _SUPPORTED or part.source.type != "data":
+            raise ValueError("This attachment type is not supported. Upload an image or document file.")
+        value = part.source.value
+        if value.startswith("data:") and ";base64," in value:
+            value = value.split(";base64,", 1)[1]
+        result.append(
+            {
+                "filename": _safe_filename(part, index),
+                "mime_type": part.source.mime_type or "application/octet-stream",
+                "base64": value,
+            }
+        )
+    return result
+
+
+def context_attachments_message(attachments: list[dict[str, str]]) -> dict[str, Any] | None:
+    """Retain accepted context files for later turns using provider-native file content."""
+    parts = []
+    for attachment in attachments:
+        mime = attachment["mime_type"]
+        url = f"data:{mime};base64,{attachment['base64']}"
+        if mime.startswith("image/"):
+            parts.append({"type": "image_url", "image_url": {"url": url}})
+        else:
+            parts.append({"type": "file", "file": {"file_data": url}})
+    return {"role": "user", "content": parts} if parts else None

@@ -36,7 +36,13 @@ export function BugReportModal({
     kinds,
     onSubmit,
     onClose,
+    consentLabel = "Include this conversation",
+    maxLength = 10000,
+    defaultIncludeConversation = true,
 }: {
+    consentLabel?: string
+    maxLength?: number
+    defaultIncludeConversation?: boolean
     draft: BugReportDraft
     kinds: string[]
     onSubmit: (report: {
@@ -51,9 +57,7 @@ export function BugReportModal({
     const options = kinds.length ? kinds : ['bug', 'feedback']
     const [kind, setKind] = useState(options[0])
     const [description, setDescription] = useState('')
-    const [includeConversation, setIncludeConversation] = useState(
-        draft.conversationId !== null
-    )
+    const [includeConversation, setIncludeConversation] = useState(defaultIncludeConversation && draft.conversationId !== null)
     const [submitting, setSubmitting] = useState(false)
     const [sent, setSent] = useState(false)
     const [error, setError] = useState<string | null>(null)
@@ -105,7 +109,7 @@ export function BugReportModal({
 
     const submit = async () => {
         const text = description.trim()
-        if (!text || submitting) return
+        if (!text || text.length > maxLength || submitting) return
         setSubmitting(true)
         setError(null)
         try {
@@ -179,9 +183,10 @@ export function BugReportModal({
                         </div>
 
                         <textarea
+                            aria-label="Description"
                             ref={textRef}
                             rows={5}
-                            maxLength={10000}
+                            maxLength={maxLength}
                             value={description}
                             onChange={(event) =>
                                 setDescription(event.target.value)
@@ -207,9 +212,7 @@ export function BugReportModal({
                                     className="mt-0.5"
                                 />
                                 <span>
-                                    Let the team read this conversation. It helps
-                                    a lot — without it they only see your
-                                    description.
+                                    {consentLabel}
                                 </span>
                             </label>
                         )}
