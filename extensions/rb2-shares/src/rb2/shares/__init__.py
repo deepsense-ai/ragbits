@@ -24,8 +24,18 @@ from rb2.core.extension import Extension
 from rb2.serve.identity import user_directory
 
 from .access import SharesAccess, SharesHooks
+from .options import SharingOptions
 from .router import shares_router
 from .store import EXTENSION_ID, SCHEMA, ConversationShareStore, erase_conversation, erase_tenant
+
+_REGISTRY_ATTR = "_rb2.sharing_options"
+
+
+def register(app: Any, *, org_links: bool = True) -> None:
+    """Configure sharing before app.fastapi(); individual invitations remain available."""
+    if not isinstance(org_links, bool):
+        raise TypeError("org_links must be a boolean")
+    setattr(app, _REGISTRY_ATTR, org_links)
 
 
 def extension() -> Extension:
@@ -35,11 +45,14 @@ def extension() -> Extension:
     them out with an erased conversation, the management routes, the "Shared with you" enrichment,
     and the one access policy core asks about a conversation the caller does not own.
 
-    No ``config``: key presence in ``/api/config["features"]`` is how a frontend learns a feature
-    is on, and the share UI still ships inside the chat widget rather than as a plugin surface
-    (ADR 0059's out-of-scope list). Nothing to announce until it moves.
+    Configuration announces org_links; hosts can disable that capability while keeping
+    individual invitations. The same options gate routes, access and list enrichment.
     """
-    hooks = SharesHooks()
+    options = SharingOptions()
+    hooks = SharesHooks(options)
+
+    def configure(app: Any) -> None:
+        options.org_links = getattr(app, _REGISTRY_ATTR, True)
 
     @asynccontextmanager
     async def _lifespan(fastapi_app: Any):
@@ -57,9 +70,11 @@ def extension() -> Extension:
         on_tenant_erase=erase_tenant,
         # Called here, not at module scope: the caps live in the router's closure (ADR 0049 /
         # ADR 0058), so each app build — each `extension()` call — gets its own counters.
-        routers=[shares_router()],
+        routers=[shares_router(options)],
+        configure=configure,
+        config=lambda: {"org_links": options.org_links},
         hooks=hooks,
-        access=SharesAccess,
+        access=lambda: SharesAccess(options),
         lifespan=_lifespan,
     )
 
@@ -71,4 +86,5 @@ __all__ = [
     "erase_conversation",
     "erase_tenant",
     "extension",
+    "register",
 ]

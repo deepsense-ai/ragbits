@@ -41,6 +41,7 @@ from rb2.core.store import AguiStore, Permission, owned_by, parse_permission
 from rb2.serve.identity import Principal, UserDirectory, get_principal, user_directory
 from rb2.serve.limits import FixedWindowLimit, enforce_cap, principal_key
 
+from .options import SharingOptions
 from .store import ConversationShareStore
 
 # A deliberately liberal sanity check — a local part, an ``@``, and a dotted domain, none containing
@@ -151,7 +152,7 @@ async def _require_owner(db, tenant_id: str, conversation_id: str, principal: Pr
         raise HTTPException(status_code=404, detail="unknown conversation")
 
 
-def shares_router() -> APIRouter:
+def shares_router(options: SharingOptions | None = None) -> APIRouter:
     """The sharing routes over their own pair of hourly caps — one router per app, like
     ``WebSurface.router()``.
 
@@ -170,6 +171,7 @@ def shares_router() -> APIRouter:
     the guard bounds the per-request database read, nothing more. Revoking and listing stay
     uncapped: both are idempotent and neither grows a table.
     """
+    options = options or SharingOptions()
     router = APIRouter(tags=["shares"], dependencies=[Depends(_require_named_principal)])
     share_actions = FixedWindowLimit(share_actions_per_hour)
     share_lookups = FixedWindowLimit(share_lookups_per_hour)
@@ -270,7 +272,11 @@ def shares_router() -> APIRouter:
         shares = ConversationShareStore(db)
         grants = await asyncio.to_thread(shares.list_shares, tenant_id, conversation_id, principal.user_id)
         pending = await asyncio.to_thread(shares.list_pending_shares, tenant_id, conversation_id, principal.user_id)
-        link = await asyncio.to_thread(shares.get_org_link, tenant_id, conversation_id, principal.user_id)
+        link = (
+            await asyncio.to_thread(shares.get_org_link, tenant_id, conversation_id, principal.user_id)
+            if options.org_links
+            else None
+        )
         identities = await directory.get_users_by_ids([g["grantee_user_id"] for g in grants])
 
         def _grantee(g: dict) -> dict:
@@ -370,6 +376,8 @@ def shares_router() -> APIRouter:
         Changing read↔write keeps the existing token, so a URL already circulating in a channel keeps
         working. Rotating it is deliberately a separate act: revoke, then create.
         """
+        if not options.org_links:
+            raise HTTPException(status_code=403, detail="Organization-wide links are disabled")
         enforce_cap(
             share_actions, principal_key(principal), detail="too many sharing changes recently; try again later"
         )
@@ -416,6 +424,8 @@ def shares_router() -> APIRouter:
         404s — all indistinguishable, since a token is unguessable and the only way to probe here is to
         already hold one.
         """
+        if not options.org_links:
+            raise HTTPException(status_code=404, detail="this link is no longer valid")
         enforce_cap(
             share_lookups, principal_key(principal), detail="too many share-link lookups recently; try again later"
         )

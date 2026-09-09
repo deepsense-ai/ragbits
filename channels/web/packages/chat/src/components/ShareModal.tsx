@@ -81,11 +81,13 @@ export function ShareModal({
     conversationId,
     conversationTitle,
     onClose,
+    orgLinks = true,
 }: {
     client: HistoryClient
     conversationId: string
     conversationTitle: string | null
     onClose: () => void
+    orgLinks?: boolean
 }) {
     const [state, setState] = useState<ConversationShares | null>(null)
     const [email, setEmail] = useState('')
@@ -354,52 +356,54 @@ export function ShareModal({
                 )}
 
                 {/* The org link */}
-                <div className="mt-4 flex items-center justify-between gap-2">
-                    <span className="text-xs font-medium text-ink-muted">
-                        Anyone in your organization with the link
-                    </span>
-                    <div className="flex gap-2">
-                        <PermissionSelect
-                            value={link ? link.permission : linkPermission}
-                            onChange={(next) =>
-                                link ? void applyLinkPermission(next) : setLinkPermission(next)
-                            }
-                            label="Permission for the link"
-                            disabled={busy}
-                        />
-                        <button
-                            type="button"
-                            onClick={() => void createOrCopyLink()}
-                            disabled={busy}
-                            className="agui-button"
-                            data-variant="bordered"
-                            data-size="sm"
-                        >
-                            {copied === 'org-link'
-                                ? 'Copied'
-                                : link
-                                  ? 'Copy link'
-                                  : 'Create link'}
-                        </button>
-                        {link && (
+                {orgLinks && (
+                    <div className="mt-4 flex items-center justify-between gap-2">
+                        <span className="text-xs font-medium text-ink-muted">
+                            Anyone in your organization with the link
+                        </span>
+                        <div className="flex gap-2">
+                            <PermissionSelect
+                                value={link ? link.permission : linkPermission}
+                                onChange={(next) =>
+                                    link ? void applyLinkPermission(next) : setLinkPermission(next)
+                                }
+                                label="Permission for the link"
+                                disabled={busy}
+                            />
                             <button
                                 type="button"
-                                onClick={() => void revokeLink()}
-                                aria-label="Revoke the shareable link"
+                                onClick={() => void createOrCopyLink()}
+                                disabled={busy}
                                 className="agui-button"
                                 data-variant="bordered"
                                 data-size="sm"
-                                data-tone="danger"
                             >
-                                Revoke link
+                                {copied === 'org-link'
+                                    ? 'Copied'
+                                    : link
+                                      ? 'Copy link'
+                                      : 'Create link'}
                             </button>
-                        )}
+                            {link && (
+                                <button
+                                    type="button"
+                                    onClick={() => void revokeLink()}
+                                    aria-label="Revoke the shareable link"
+                                    className="agui-button"
+                                    data-variant="bordered"
+                                    data-size="sm"
+                                    data-tone="danger"
+                                >
+                                    Revoke link
+                                </button>
+                            )}
+                        </div>
                     </div>
-                </div>
+                )}
 
                 {/* The live link's URL, always visible — clipboard writes fail in non-HTTPS
                     contexts, and a link the user can only ever copy blind is a dead end there. */}
-                {link && (
+                {orgLinks && link && (
                     <input
                         readOnly
                         value={shareUrl(link.token)}

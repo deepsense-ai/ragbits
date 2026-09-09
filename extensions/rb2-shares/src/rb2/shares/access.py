@@ -35,6 +35,7 @@ from rb2.core.identity import Principal
 from rb2.core.store import Permission, highest, parse_permission
 from rb2.ext.record import Permission, highest, parse_permission
 
+from .options import SharingOptions
 from .store import ConversationShareStore
 
 if TYPE_CHECKING:
@@ -71,6 +72,9 @@ class SharesAccess:
     transaction's open ``WriteView``, where the only thing it may take is a read view.
     """
 
+    def __init__(self, options: SharingOptions | None = None) -> None:
+        self.options = options or SharingOptions()
+
     def permission(self, db: Database, principal: Principal, conversation_id: str, *, is_owner: bool) -> Permission:
         """Owner ∪ per-person grant ∪ live org link ∪ pending email invite, highest wins (ADR 0017).
 
@@ -81,7 +85,7 @@ class SharesAccess:
         Gated on ``email_verified`` — an unverified (or embed-token, which carries none) principal
         must never reach a grant addressed to an address it has not proven.
         """
-        store = ConversationShareStore(db)
+        store = ConversationShareStore(db, org_links=self.options.org_links)
         best = store.effective_permission(principal.tenant_key, conversation_id, principal.user_id, is_owner=is_owner)
         if not is_owner and not principal.anonymous and principal.email and principal.email_verified:
             best = highest(best, store.pending_permission(principal.tenant_key, conversation_id, principal.email))
@@ -90,7 +94,9 @@ class SharesAccess:
     def blob_is_visible(self, db: Database, principal: Principal, ref: str) -> bool:
         """Whether a share reaches this artifact — the server-written link between a blob and a
         conversation the caller may read. A mere mention of the ref in a payload never grants."""
-        return ConversationShareStore(db).blob_is_shared_with(principal.tenant_key, ref, principal.user_id)
+        return ConversationShareStore(db, org_links=self.options.org_links).blob_is_shared_with(
+            principal.tenant_key, ref, principal.user_id
+        )
 
 
 class SharesHooks(TurnHooks):
@@ -106,7 +112,8 @@ class SharesHooks(TurnHooks):
     one caller's need, would be the wrong direction.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, options: SharingOptions | None = None) -> None:
+        self.options = options or SharingOptions()
         self._directory: UserDirectory | None = None
 
     def bind_directory(self, directory: UserDirectory | None) -> None:
@@ -137,7 +144,9 @@ class SharesHooks(TurnHooks):
         # app loads, which is the whole point of never mailing them a link.
         await asyncio.to_thread(_claim_pending, db, principal)
         shared = await asyncio.to_thread(
-            ConversationShareStore(db).list_shared_with, principal.tenant_key, principal.user_id
+            ConversationShareStore(db, org_links=self.options.org_links).list_shared_with,
+            principal.tenant_key,
+            principal.user_id,
         )
         if not shared:
             return payload

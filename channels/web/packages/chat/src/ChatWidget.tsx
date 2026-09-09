@@ -942,6 +942,7 @@ function Chat({
                     client={historyClient}
                     conversationId={sharing.id}
                     conversationTitle={sharing.title}
+                    orgLinks={(uiConfig.features.shares as { org_links?: boolean } | undefined)?.org_links !== false}
                     onClose={() => setSharing(null)}
                 />
             )}

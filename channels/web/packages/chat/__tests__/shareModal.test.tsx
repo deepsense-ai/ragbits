@@ -224,3 +224,18 @@ describe('ShareModal access list', () => {
         )
     })
 })
+
+it('hides organization links while retaining individual invitations when disabled', async () => {
+    const client = stubClient({ listShares: vi.fn().mockResolvedValue({
+        ...EMPTY, link: { token: 'old-link', permission: 'write' },
+    }) })
+    render(<ShareModal client={client} conversationId="c1" conversationTitle="Chat"
+        orgLinks={false} onClose={vi.fn()} />)
+    await waitFor(() => expect(client.listShares).toHaveBeenCalled())
+    expect(screen.queryByLabelText('Shareable link')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Permission for the link')).not.toBeInTheDocument()
+    fireEvent.change(emailBox(), { target: { value: 'bob@example.com' } })
+    fireEvent.click(inviteButton())
+    await waitFor(() => expect(client.invite).toHaveBeenCalled())
+    expect(client.createShareLink).not.toHaveBeenCalled()
+})

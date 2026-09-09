@@ -290,3 +290,34 @@ def test_an_org_link_row_dies_with_its_conversation(share_client, db_conn, tenan
 
     with db_conn.read() as view:
         assert view.get(SHARE_LINKS, (token,)) is None
+
+
+@pytest.mark.asyncio
+async def test_org_links_can_be_disabled_without_removing_individual_grants(share_client, db_conn, tenant):
+    from types import SimpleNamespace
+
+    import rb2.shares
+
+    share_client.post("/agui", json=_run("configured"), headers=_bearer("alice", tenant))
+    store = ConversationShareStore(db_conn)
+    store.upsert_org_link(tenant, "configured", "alice", Permission.WRITE)
+    ref = RedbBlobStore(db_conn).put(b"private", "text/plain", tenant_id=tenant)
+    with db_conn.write_sync("core") as txn:
+        record_blob_refs(txn, tenant, "configured", [ref], link=True)
+    app = SimpleNamespace()
+    rb2.shares.register(app, org_links=False)
+    configured = rb2.shares.extension()
+    configured.configure(app)
+    policy = configured.access()
+    reader = Principal(user_id="bob", tenant_key=tenant)
+    assert configured.config() == {"org_links": False}
+    assert policy.permission(db_conn, reader, "configured", is_owner=False) == Permission.NONE
+    assert not policy.blob_is_visible(db_conn, reader, ref)
+    store.create_share(tenant, "configured", "bob", "alice", Permission.READ)
+    assert policy.permission(db_conn, reader, "configured", is_owner=False) == Permission.READ
+    assert policy.blob_is_visible(db_conn, reader, ref)
+    listed = await configured.hooks.augment_conversation_list(reader, db_conn, {"conversations": []})
+    assert listed["conversations"][0]["permission"] == "read"
+    default = rb2.shares.extension()
+    assert default.config() == {"org_links": True}
+    assert default.access().permission(db_conn, reader, "configured", is_owner=False) == Permission.WRITE

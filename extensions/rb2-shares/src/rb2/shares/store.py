@@ -158,8 +158,9 @@ class ConversationShareStore:
     they never write a grant.
     """
 
-    def __init__(self, db: Database) -> None:
+    def __init__(self, db: Database, *, org_links: bool = True) -> None:
         self.db = db
+        self.org_links = org_links
 
     # --- grants (the rows the read path consults) -----------------------------------------------
 
@@ -258,6 +259,8 @@ class ConversationShareStore:
 
     def _live_link(self, view: ReadView, tenant_id: str, conversation_id: str) -> tuple[str, dict] | None:
         """The conversation's live org link as ``(token, link_row)``, or ``None``."""
+        if not self.org_links:
+            return None
         pointer = view.get(SHARE_LINK_LIVE, (tenant_id, conversation_id))
         if pointer is None:
             return None
