@@ -498,6 +498,8 @@ class RagbitsChatAdapter:
     # The interface's v1 ``history_persistence``, moved here by ``serve_chat_interface`` so v1's own
     # pre-commit call cannot fire — the extension runs it post-commit instead.
     history_persistence: Any = None
+    # Private input to an application-owned transactional compatibility exporter.
+    capture_legacy_record: bool = False
     # setup() is awaited once, lazily. The lock matters: two conversations can open concurrently,
     # and a bare flag around an await would let both run it (v1's own server calls it exactly once).
     _setup_done: bool = field(default=False, init=False, repr=False)
@@ -580,6 +582,17 @@ class RagbitsChatAdapter:
         chat_context = _chat_context(ctx, scratch, approvals)
 
         mapper = ChatResponseMapper(chat_context.message_id or new_id())
+        native_context = (
+            json.loads(
+                chat_context.model_dump_json(
+                    include={"conversation_id", "message_id", "user", "user_settings", "timezone", "tool_confirmations"}
+                )
+            )
+            if self.capture_legacy_record
+            else None
+        )
+        native_responses: list[dict] = []
+        native_complete = False
         # This turn's capability tools reach the interface through ``connected_tools()`` /
         # ``build_context()``, off the ambient set the runtime installed (ADR 0038) — the
         # ChatInterface owns its agent and its prompt, so there is no argument to pass them through.
@@ -591,6 +604,12 @@ class RagbitsChatAdapter:
                 # outside the turn (and outside the ContextVars reset in the `finally`).
                 async with aclosing(self.interface.chat(message, list(history), chat_context)) as responses:
                     async for response in responses:
+                        if self.capture_legacy_record and response.get_type() not in {
+                            "text",
+                            "state_update",
+                            *_SERVER_OWNED,
+                        }:
+                            native_responses.append({"type": response.get_type(), "content": _dump(response.content)})
                         for event in mapper.map(response):
                             yield event
                         if mapper.error is not None:
@@ -639,7 +658,22 @@ class RagbitsChatAdapter:
                     yield usage_event({model_of(model_id): entry for model_id, entry in mapper.usage.items()})
                 async for event in drain_artifacts(ctx):
                     yield event
+            native_complete = True
         finally:
+            if self.capture_legacy_record:
+                scratch["legacy_record"] = {
+                    "version": 1,
+                    "complete": native_complete,
+                    "message": message,
+                    "response": mapper.text,
+                    "message_id": mapper.message_id,
+                    "initial_message_id": (native_context or {}).get("message_id"),
+                    "context": native_context,
+                    "extra_responses": native_responses,
+                    "unfinished_chunk_ids": mapper.unfinished_chunks(),
+                    "refused_chunk_ids": sorted(mapper._refused),
+                    "refused_chunk_ids_truncated": mapper._refused_capped,
+                }
             reset_artifact_sink(token)
         if mapper.error is None:
             yield run_finished(run_input, mapper.confirmations)
