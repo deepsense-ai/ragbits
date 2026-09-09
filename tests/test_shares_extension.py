@@ -294,9 +294,8 @@ def test_an_org_link_row_dies_with_its_conversation(share_client, db_conn, tenan
 
 @pytest.mark.asyncio
 async def test_org_links_can_be_disabled_without_removing_individual_grants(share_client, db_conn, tenant):
-    from types import SimpleNamespace
-
     import rb2.shares
+    from rb2.serve.application import RagbitsApp
 
     share_client.post("/agui", json=_run("configured"), headers=_bearer("alice", tenant))
     store = ConversationShareStore(db_conn)
@@ -304,10 +303,15 @@ async def test_org_links_can_be_disabled_without_removing_individual_grants(shar
     ref = RedbBlobStore(db_conn).put(b"private", "text/plain", tenant_id=tenant)
     with db_conn.write_sync("core") as txn:
         record_blob_refs(txn, tenant, "configured", [ref], link=True)
-    app = SimpleNamespace()
-    rb2.shares.register(app, org_links=False)
-    configured = rb2.shares.extension()
-    configured.configure(app)
+    # The option travels inside the extension object: handing it over leaves nothing on the app.
+    app = RagbitsApp()
+    before = dict(vars(app))
+    configured = rb2.shares.shares(org_links=False)
+    app.use(configured)
+    assert {k: v for k, v in vars(app).items() if k != "_extension_overrides"} == {
+        k: v for k, v in before.items() if k != "_extension_overrides"
+    }
+    assert app._resolve_extensions()["shares"] is configured
     policy = configured.access()
     reader = Principal(user_id="bob", tenant_key=tenant)
     assert configured.config() == {"org_links": False}

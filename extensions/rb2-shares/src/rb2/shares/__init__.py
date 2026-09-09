@@ -28,31 +28,26 @@ from .options import SharingOptions
 from .router import shares_router
 from .store import EXTENSION_ID, SCHEMA, ConversationShareStore, erase_conversation, erase_tenant
 
-_REGISTRY_ATTR = "_rb2.sharing_options"
 
+def shares(*, org_links: bool = True) -> Extension:
+    """The sharing extension, configured — what a host hands to ``app.use()`` (ADR 0098)::
 
-def register(app: Any, *, org_links: bool = True) -> None:
-    """Configure sharing before app.fastapi(); individual invitations remain available."""
-    if not isinstance(org_links, bool):
-        raise TypeError("org_links must be a boolean")
-    setattr(app, _REGISTRY_ATTR, org_links)
-
-
-def extension() -> Extension:
-    """The ``rb2.extensions`` entry point.
+        from rb2.shares import shares
+        app.use(shares(org_links=False))
 
     Everything sharing contributes, in one place: the ``shares/*`` tables, the sweep that takes
     them out with an erased conversation, the management routes, the "Shared with you" enrichment,
     and the one access policy core asks about a conversation the caller does not own.
 
-    Configuration announces org_links; hosts can disable that capability while keeping
-    individual invitations. The same options gate routes, access and list enrichment.
+    ``org_links`` is the one option: whether a conversation can carry a standing grant to every
+    principal in its tenant. Off, individual invitations remain available. The same options
+    object gates the routes, the access policy and the list enrichment, and is published as
+    ``features.shares.org_links`` — the option lives in the extension object, never on the app.
     """
-    options = SharingOptions()
+    if not isinstance(org_links, bool):
+        raise TypeError("org_links must be a boolean")
+    options = SharingOptions(org_links=org_links)
     hooks = SharesHooks(options)
-
-    def configure(app: Any) -> None:
-        options.org_links = getattr(app, _REGISTRY_ATTR, True)
 
     @asynccontextmanager
     async def _lifespan(fastapi_app: Any):
@@ -71,12 +66,17 @@ def extension() -> Extension:
         # Called here, not at module scope: the caps live in the router's closure (ADR 0049 /
         # ADR 0058), so each app build — each `extension()` call — gets its own counters.
         routers=[shares_router(options)],
-        configure=configure,
         config=lambda: {"org_links": options.org_links},
         hooks=hooks,
         access=lambda: SharesAccess(options),
         lifespan=_lifespan,
     )
+
+
+def extension() -> Extension:
+    """The ``rb2.extensions`` entry point: sharing with every option at its default. Installed
+    is on; a host that wants otherwise overrides this object with ``app.use(shares(...))``."""
+    return shares()
 
 
 __all__ = [
@@ -86,5 +86,5 @@ __all__ = [
     "erase_conversation",
     "erase_tenant",
     "extension",
-    "register",
+    "shares",
 ]

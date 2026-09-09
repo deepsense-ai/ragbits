@@ -2,59 +2,95 @@ import { useEffect, useRef, useState } from 'react'
 import type { ChatStore } from '@ragbits/agui'
 import { useChatSelector } from '@ragbits/agui-react'
 
+/** The host's route: `undefined` when it does not route, `null` for the root page, else an id. */
+type Request = string | null | undefined
+
+/** What was last reported to the host — the store matters too, see the observation effect. */
+type Observed = { store: ChatStore; id: string | null }
+
+/**
+ * The binding is always in exactly one phase:
+ *
+ * - `unbound` — mounted, no route examined yet. Only the first request sees this phase.
+ * - `following` — the store is the source of truth; every change of the opened conversation
+ *   is reported to the host. `request` is the last host route acted on, so an unchanged route
+ *   is a no-op.
+ * - `resolving` — the host asked for a conversation and `open()` is in flight. Reporting pauses
+ *   so the host never hears an intermediate id, and a resolution that was superseded, cancelled
+ *   or unmounted is recognised by its `ticket` and ignored when it settles.
+ */
+type Phase =
+    | { kind: 'unbound' }
+    | { kind: 'following'; request: Request; observed: Observed }
+    | { kind: 'resolving'; request: string; ticket: number; observed: Observed }
+
 /** Mounted behind the sign-in gate. Routing requests use the same authorized controller as history. */
 export function ConversationRouteBinding({
     store, openedId, requestedId, onChange, open, newConversation,
 }: {
     store: ChatStore
     openedId: string | null
-    requestedId?: string | null
+    requestedId?: Request
     onChange?: (id: string | null) => void
     open: (id: string) => Promise<boolean>
     newConversation: () => void
 }) {
     const threadId = useChatSelector(store, (state) => state.conversation.threadId)
     const id = threadId ?? openedId
-    const latest = useRef({ id, onChange })
-    latest.current = { id, onChange }
-    const previousRequest = useRef(requestedId)
-    const initial = useRef(true)
-    const observed = useRef({ store, id })
-    const pending = useRef(false)
+    const latest = useRef({ store, id, onChange })
+    latest.current = { store, id, onChange }
+    const phase = useRef<Phase>({ kind: 'unbound' })
+    const tickets = useRef(0)
     const [settled, setSettled] = useState(0)
 
+    // Host route -> store. One transition per request change.
     useEffect(() => {
-        const first = initial.current
-        initial.current = false
-        const changed = previousRequest.current !== requestedId
-        previousRequest.current = requestedId
-        // A root-page mount must not cancel a share link that is already being resolved.
-        if (requestedId === undefined || (!changed && requestedId === null)) {
-            if (first && latest.current.id !== null) latest.current.onChange?.(latest.current.id)
+        const { store, id, onChange } = latest.current
+        const before = phase.current
+        const observed = before.kind === 'unbound' ? { store, id } : before.observed
+        const follow = () => { phase.current = { kind: 'following', request: requestedId, observed } }
+
+        if (before.kind === 'unbound') {
+            // A root-page mount must not cancel a share link that is already being resolved, and a
+            // host that mounts onto an open conversation is told about it once.
+            if (requestedId === undefined || requestedId === null) {
+                follow()
+                if (id !== null) onChange?.(id)
+                return
+            }
+        } else if (requestedId === undefined || (requestedId === null && before.request === null)) {
+            follow()
             return
         }
         if (requestedId === null) {
+            follow()
             newConversation()
             return
         }
-        if (requestedId === latest.current.id) return
-        let cancelled = false
-        pending.current = true
+        if (requestedId === id) {
+            follow()
+            return
+        }
+
+        const ticket = ++tickets.current
+        const mine = (): boolean => phase.current.kind === 'resolving' && phase.current.ticket === ticket
+        phase.current = { kind: 'resolving', request: requestedId, ticket, observed }
         void open(requestedId).finally(() => {
-            if (!cancelled) {
-                pending.current = false
-                setSettled((value) => value + 1)
-            }
+            if (!mine()) return
+            follow()
+            setSettled((value) => value + 1)
         })
-        return () => { cancelled = true; pending.current = false }
+        return () => { if (mine()) follow() }
     }, [requestedId, open, newConversation])
 
+    // Store -> host. Paused while resolving; `settled` re-runs it once the resolution lands.
     useEffect(() => {
-        if (pending.current) return
-        const previous = observed.current
-        observed.current = { store, id }
+        const current = phase.current
+        if (current.kind !== 'following') return
         // Store replacement also matters: New chat can clear a failed URL while already empty.
-        if (previous.store !== store || previous.id !== id) latest.current.onChange?.(id)
+        if (current.observed.store === store && current.observed.id === id) return
+        phase.current = { ...current, observed: { store, id } }
+        latest.current.onChange?.(id)
     }, [store, id, settled])
 
     return null
