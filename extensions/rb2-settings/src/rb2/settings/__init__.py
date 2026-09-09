@@ -120,7 +120,7 @@ def extension() -> Extension:
             logger.warning(
                 "settings form declares field(s) this panel cannot render: %s — the panel lists "
                 "them as unrendered. Supported: boolean, string (with or without enum), number, "
-                "integer.",
+                "integer, and string lists.",
                 ", ".join(skipped),
             )
 

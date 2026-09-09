@@ -420,3 +420,43 @@ async def test_the_hook_publishes_even_when_the_store_read_fails(stub_store):
 def test_a_reference_that_does_not_resolve_to_a_supported_type_is_reported_not_dropped(form):
     assert supported_fields(form) == {}
     assert unsupported_fields(form) == ["style"]
+
+
+@pytest.mark.parametrize("value", ["tool", [1], [True], [["tool"]], ["x"] * 129, ["x" * 2048, "y"]])
+def test_string_list_settings_refuse_wrong_types_and_bound_total_size(value):
+    form = {"properties": {"disabled": {"type": "array", "items": {"type": "string"}}}}
+    with pytest.raises(SettingsValidationError):
+        coerce_values(form, {"disabled": value})
+    assert salvage_values(form, {"disabled": value}) == {}
+
+
+def test_string_list_settings_preserve_order_empty_values_and_item_enum():
+    form = {"properties": {"disabled": {"type": "array", "items": {"type": "string"}}}}
+    assert unsupported_fields(form) == []
+    for value in ([], ["tool-b", "tool-a", ""]):
+        assert coerce_values(form, {"disabled": value}) == {"disabled": value}
+    form["properties"]["disabled"]["items"]["enum"] = ["tool-a"]
+    with pytest.raises(SettingsValidationError):
+        coerce_values(form, {"disabled": ["tool-b"]})
+
+
+@pytest.mark.asyncio
+async def test_string_lists_round_trip_and_deliver_with_validated_override(client, db_conn, tenant):
+    form = {"properties": {"disabled": {"type": "array", "items": {"type": "string"}}}}
+    client.app.state.extensions["settings"].hooks.form = form
+    assert client.put("/api/settings", json={"values": {"disabled": ["a"]}}).status_code == 200
+    assert client.get("/api/settings").json() == {"values": {"disabled": ["a"]}}
+    ctx = _turn_ctx({"disabled": [False]})
+    ctx.principal.tenant_key = tenant
+    await _hooks(form).before_turn(ctx, db_conn)
+    assert ctx.extras["settings"]["values"] == {"disabled": ["a"]}
+    ctx.run_input.forwarded_props = {"settings": {"disabled": []}}
+    await _hooks(form).before_turn(ctx, db_conn)
+    assert ctx.extras["settings"]["values"] == {"disabled": []}
+
+
+def test_partial_updates_preserve_other_surfaces_and_reject_invalid_fields(client):
+    client.put("/api/settings", json={"values": {"style": "concise", "extended_reasoning": True}})
+    assert client.patch("/api/settings", json={"values": {"style": "detailed"}}).status_code == 200
+    assert client.patch("/api/settings", json={"values": {"style": False}}).status_code == 422
+    assert client.get("/api/settings").json() == {"values": {"style": "detailed", "extended_reasoning": True}}

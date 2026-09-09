@@ -27,6 +27,26 @@ function Field({
     const describedBy = field.description ? `${id}-hint` : undefined
 
     const control = () => {
+        if (field.type === 'array') {
+            const items = Array.isArray(value) ? value as string[] : []
+            return (
+                <div id={id} role="group" aria-label={field.label} aria-describedby={describedBy}>
+                    {items.map((item, index) => (
+                        <div key={index} className="flex gap-2 py-1">
+                            <textarea
+                                rows={1}
+                                aria-label={`${field.label} ${index + 1}`}
+                                value={item}
+                                onChange={(event) => onChange(items.map((entry, i) => i === index ? event.target.value : entry))}
+                                className="min-w-0 flex-1 rounded-md border border-line bg-surface px-2 py-1 text-sm"
+                            />
+                            <button type="button" aria-label={`Remove ${field.label} ${index + 1}`} onClick={() => onChange(items.filter((_, i) => i !== index))}>Remove</button>
+                        </div>
+                    ))}
+                    <button type="button" onClick={() => onChange([...items, ''])}>Add {field.label}</button>
+                </div>
+            )
+        }
         if (field.type === 'boolean') {
             return (
                 <input
@@ -231,7 +251,7 @@ export function SettingsModal({
                     // shape this panel cannot render, and they cannot fix what they cannot see.
                     <p className="mt-4 border-t border-line pt-3 text-xs text-ink-muted">
                         Not shown here: <code>{form.unsupported.join(', ')}</code> — this panel
-                        renders flat boolean, text, choice and number fields.
+                        renders flat boolean, text, choice, number and string-list fields.
                     </p>
                 )}
 

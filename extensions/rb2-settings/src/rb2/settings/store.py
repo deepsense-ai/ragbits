@@ -66,3 +66,11 @@ class SettingsStore:
             SETTINGS.module_id,
             replicate=Context(tenant_id),
         )
+
+    async def apatch(self, tenant_id: str, user_id: str, values: dict[str, Any]) -> None:
+        """Merge validated fields atomically so independent settings panels cannot erase each other."""
+
+        def merge(txn: WriteView) -> None:
+            save_values(txn, tenant_id, user_id, {**load_values(txn, tenant_id, user_id), **values})
+
+        await self.db.awrite(merge, SETTINGS.module_id, replicate=Context(tenant_id))

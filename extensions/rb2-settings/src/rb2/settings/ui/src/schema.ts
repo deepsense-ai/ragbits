@@ -7,7 +7,7 @@
  * dropped: a field that silently never renders is indistinguishable from a bug in the app's model.
  */
 
-export type SettingsFieldType = 'boolean' | 'string' | 'number' | 'integer'
+export type SettingsFieldType = 'boolean' | 'string' | 'number' | 'integer' | 'array'
 
 export interface SettingsField {
     name: string
@@ -22,7 +22,7 @@ export interface SettingsField {
 
 export interface SettingsForm {
     fields: SettingsField[]
-    /** Declared field names the server could not publish (nested objects, arrays, `$ref`). */
+    /** Declared field names the server could not publish (nested objects, non-string arrays, `$ref`). */
     unsupported: string[]
 }
 
@@ -44,10 +44,12 @@ export function parseSettingsConfig(featureConfig: unknown): SettingsForm | null
             type?: unknown
             title?: unknown
             description?: unknown
+            items?: { type?: unknown }
             enum?: unknown
             default?: unknown
         }
-        if (typeof spec.type !== 'string' || !TYPES.has(spec.type)) continue
+        if (typeof spec.type !== 'string') continue
+        if (!TYPES.has(spec.type) && !(spec.type === 'array' && spec.items?.type === 'string')) continue
         const options =
             spec.type === 'string' && Array.isArray(spec.enum)
                 ? spec.enum.filter((o): o is string => typeof o === 'string')
@@ -83,6 +85,7 @@ export function parseSettingsConfig(featureConfig: unknown): SettingsForm | null
 export function initialValue(field: SettingsField, saved: Record<string, unknown>): unknown {
     if (Object.hasOwn(saved, field.name)) return saved[field.name]
     if (field.default !== undefined) return field.default
+    if (field.type === 'array') return []
     if (field.type === 'boolean') return false
     if (field.type === 'string') return field.options ? field.options[0] : ''
     return 0

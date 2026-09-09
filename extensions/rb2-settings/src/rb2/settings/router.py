@@ -95,3 +95,20 @@ async def api_put_settings(
 
     await SettingsStore(request.app.state.db).asave(principal.tenant_key, user_id, values)
     return {"values": values}
+
+
+@router.patch("/api/settings")
+async def api_patch_settings(
+    body: SettingsRequest, request: Request, principal: Principal = Depends(get_principal)
+) -> dict:
+    """Atomically update supplied fields, preserving settings owned by other UI surfaces."""
+    user_id = _identified(principal)
+    form = _declared_form(request)
+    if form is None:
+        raise HTTPException(status_code=404, detail="this server declares no settings form")
+    try:
+        values = coerce_values(form, body.values)
+    except SettingsValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    await SettingsStore(request.app.state.db).apatch(principal.tenant_key, user_id, values)
+    return {"values": values}
