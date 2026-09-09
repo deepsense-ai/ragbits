@@ -57,6 +57,7 @@ import {
     type OpenedConversation,
 } from './plugins'
 import type { UserAttachment } from '@ragbits/agui'
+import { ConversationRouteBinding } from './components/ConversationRouteBinding'
 import { Composer } from './components/Composer'
 import { EmptyState } from './components/EmptyState'
 import { Header } from './components/Header'
@@ -124,6 +125,13 @@ export interface ChatWidgetProps {
      * launcher.
      */
     shareToken?: string
+    /** Host route request: an ID opens authorized history; null selects a new conversation.
+     *  Changes navigate once. Omit to leave navigation entirely to the widget. Initial null
+     *  preserves an incoming share link. The host owns path parsing and browser history. */
+    conversationId?: string | null
+    /** Reports successful selection, a new chat, or the first server-assigned thread ID.
+     *  Failed loads retain the existing conversation and do not rewrite the host route. */
+    onConversationChange?: (id: string | null) => void
     /** Renders an ✕ in the header — for dismissible hosts like the popup. */
     onClose?: () => void
     className?: string
@@ -226,6 +234,8 @@ function ChatWidgetSession({
     theme: forcedTheme,
     themeSwitcher,
     shareToken,
+    conversationId,
+    onConversationChange,
     onClose,
     className = '',
     onAuthError,
@@ -350,7 +360,7 @@ function ChatWidgetSession({
             params.delete('share')
             const qs = params.toString()
             window.history.replaceState(
-                {},
+                window.history.state,
                 '',
                 `${window.location.pathname}${qs ? `?${qs}` : ''}${window.location.hash}`
             )
@@ -418,6 +428,8 @@ function ChatWidgetSession({
             onNewConversation={controller.newConversation}
             onResetSession={controller.resetSession}
             onOpenConversation={controller.open}
+            conversationId={conversationId}
+            onConversationChange={onConversationChange}
             onReloadConversation={controller.reload}
             showHistory={showHistory}
             onToggleHistory={toggleHistory}
@@ -465,6 +477,8 @@ function Chat({
     onNewConversation,
     onResetSession,
     onOpenConversation,
+    conversationId,
+    onConversationChange,
     onReloadConversation,
     showHistory,
     onToggleHistory,
@@ -501,6 +515,8 @@ function Chat({
     showHeader: boolean
     onClose?: () => void
     className: string
+    conversationId?: string | null
+    onConversationChange?: (id: string | null) => void
     onNewConversation: () => void
     onResetSession: () => void
     // Promise-returning so the embedded HistoryPanel can close only after the load succeeds.
@@ -701,6 +717,14 @@ function Chat({
 
     const content = (
         <>
+            <ConversationRouteBinding
+                store={store}
+                openedId={openedConversation?.id ?? null}
+                requestedId={conversationId}
+                onChange={onConversationChange}
+                open={onOpenConversation}
+                newConversation={onNewConversation}
+            />
             {/* One bar, not two columns: conversations fill it and plugin sections (the
                 connections panel) pin to its foot, so a single toggle governs the whole thing.
                 Visibility is CSS, not a `hidden` utility — `.agui-rail` sets `display` from
