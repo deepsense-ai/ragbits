@@ -137,3 +137,37 @@ def test_a_rating_reaches_both_ragbits_feedback_and_the_v1_interface(db_conn, te
         assert view.get(FEEDBACK, (tenant, thread, message_id))["rating"] == "down"
     # ...and the v1 interface heard about it
     assert Rated.received == [(message_id, "dislike", {"category": None, "comment": "wrong"})]
+
+
+def test_rejected_upload_never_reaches_chat_or_changes_continuation(db_conn, tenant, monkeypatch):
+    calls = []
+
+    class Validated(Counter):
+        def __init__(self):
+            self.upload_handler = self.validate
+
+        async def validate(self, upload):
+            raise ValueError("private validator details")
+
+        async def chat(self, message, history, context):
+            calls.append(message)
+            async for response in super().chat(message, history, context):
+                yield response
+
+    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
+    monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
+    app = build_fastapi_app(adapters={"desk": RagbitsChatAdapter(interface=Validated(), sdk="desk")}, db=db_conn)
+    with TestClient(app) as client:
+        assert _reply(client.post("/agui", json=_payload("validated", "first", "one"))) == "turn 1, history 0"
+        payload = _payload("validated", "bad upload", "two")
+        payload["messages"][0]["content"] = [
+            {"type": "text", "text": "bad upload"},
+            {"type": "document", "source": {"type": "data", "value": "aGVsbG8=", "mimeType": "text/plain"}},
+        ]
+        response = client.post("/agui", json=payload)
+        assert response.status_code == 200
+        assert '"RUN_ERROR"' in response.text
+        assert "private validator details" not in response.text
+        assert _reply(response) == ""
+        assert calls == ["first"]
+        assert _reply(client.post("/agui", json=_payload("validated", "next", "three"))) == "turn 2, history 2"

@@ -1174,24 +1174,35 @@ def test_a_late_chunk_with_a_bogus_total_frees_the_buffer_it_refuses():
     assert sink.items == []
 
 
-async def test_a_raising_upload_handler_does_not_kill_the_turn(caplog):
-    """v1's own endpoint fails the *upload* request; here the upload already succeeded and the user
-    is mid-question, so a handler that raises is logged and the question is still answered."""
+@pytest.mark.parametrize("mode", ["async", "sync", "async-call"])
+async def test_a_raising_upload_handler_stops_before_chat(mode, caplog):
+    seen = []
+    chats = []
+
+    def reject(file):
+        seen.append(file)
+        raise RuntimeError("private validation service credential")
+
+    async def reject_async(file):
+        reject(file)
+
+    class Handler:
+        async def __call__(self, file):
+            reject(file)
 
     class Failing(ChatInterface):
         def __init__(self) -> None:
-            self.upload_handler = self.handler
-
-        async def handler(self, file) -> None:
-            raise RuntimeError("index write failed")
+            self.upload_handler = {"sync": reject, "async": reject_async, "async-call": Handler()}[mode]
 
         async def chat(self, message: str, history, context: ChatContext) -> AsyncGenerator:
-            yield self.create_text_response("answered anyway")
+            chats.append(message)
+            yield self.create_text_response("must not run")
 
     ctx = TurnContext(tenant_id="t", conversation_id="c1", run_input=_upload_run_input())
-    with caplog.at_level("WARNING"):
-        events = await _collect(Failing, ctx)
-
-    assert next(e for e in events if e.type == EventType.TEXT_MESSAGE_CONTENT).delta == "answered anyway"
-    assert next(e for e in events if e.type == EventType.RUN_FINISHED).outcome is None
-    assert "upload_handler" in caplog.text and "notes.txt" in caplog.text
+    with caplog.at_level("WARNING"), pytest.raises(ValueError, match="attachment could not be accepted") as caught:
+        await _collect(Failing, ctx)
+    assert "credential" not in str(caught.value)
+    assert chats == []
+    assert len(seen) == 1
+    assert ctx.memory is None
+    assert "upload_handler refused" in caplog.text

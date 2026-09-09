@@ -513,9 +513,8 @@ class RagbitsChatAdapter:
 
         v1 receives uploads on a separate multipart endpoint, so the handler expects a FastAPI
         ``UploadFile``; ragbits carries them inline on the run, so one is synthesized per attachment.
-        A handler that raises is logged and the turn continues — v1's own endpoint fails the
-        *upload* request, but here the upload already succeeded and the user is mid-question, so
-        killing the turn would lose the question too.
+        Handler acceptance is required before the interface sees the file (ADR 0097). An upload
+        handler may validate content or permissions, so failure must stop the turn.
 
         **Cancellation reaches this loop, not into a synchronous handler.** A cancelled turn raises
         out of the ``await`` below, so no *further* file is handed over — but ``asyncio.to_thread``
@@ -534,17 +533,15 @@ class RagbitsChatAdapter:
                 else:
                     outcome = await asyncio.to_thread(handler, upload)
                     if inspect.isawaitable(outcome):
-                        # An object with an async ``__call__``, or an async partial: neither answers
-                        # to iscoroutinefunction, so to_thread only *built* the coroutine. Awaiting
-                        # it here is what actually runs the handler — without this it is dropped
-                        # unawaited and the upload is silently never indexed.
                         await outcome
-            except Exception:
+            except Exception as exc:
                 logger.exception(
-                    "ragbits upload_handler failed for %r (conversation=%s) — continuing the turn",
+                    "ragbits upload_handler refused %r (conversation=%s)",
                     upload.filename,
                     ctx.conversation_id,
                 )
+                # Do not expose arbitrary handler exception text (credentials, service details).
+                raise ValueError("An attachment could not be accepted. Remove it or try again.") from exc
 
     async def _stream(self, ctx: TurnContext) -> AsyncIterator[BaseEvent]:
         run_input = ctx.run_input
