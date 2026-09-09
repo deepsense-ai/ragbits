@@ -59,3 +59,7 @@ class Principal:
     #: ``groups`` rather than merged into it.
     roles: list[str] = field(default_factory=list)
     anonymous: bool = False
+
+    #: Validated application session, supplied only by the identity provider (ADR 0084).
+    #: Distinct from the agent SDK session on TurnContext. Never put in public metadata.
+    application_session_id: str | None = field(default=None, repr=False, compare=False)

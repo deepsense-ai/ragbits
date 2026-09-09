@@ -769,6 +769,7 @@ def _chat_context(ctx: TurnContext, scratch: dict, approvals: list[dict]) -> Cha
     fields: dict[str, Any] = {
         "conversation_id": ctx.conversation_id,
         "message_id": new_id(),
+        "session_id": ctx.principal.application_session_id if ctx.principal else None,
         "state": dict(scratch.get("state") or {}),
         "user": _user_of(ctx),
         "tool_confirmations": approvals or None,
