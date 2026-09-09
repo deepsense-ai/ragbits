@@ -27,6 +27,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Callable
+from datetime import datetime
 from enum import Enum
 from typing import TYPE_CHECKING
 
@@ -150,8 +151,12 @@ class AguiStore(HistoryStore):
         events: list[dict],
         *,
         pre_redacted: bool = False,
+        created_at: datetime | None = None,
     ) -> int:
         """Append one turn's AG-UI events (wire-format dicts) in stream order.
+
+        ``created_at`` preserves a known source timestamp during historical import;
+        omitted timestamps use the serving clock.
 
         Call under ``store.turn(...)`` — the last-key+1 seq allocation relies on the write
         transaction. Also records a ``mention`` blob-ref entry for every ref that appears in the
@@ -168,12 +173,14 @@ class AguiStore(HistoryStore):
         prefix and invalidate the provider cache for every turn after it. The log is read by people;
         memory is read by the model. Only the first can afford to change.
         """
+        if created_at is not None and (created_at.tzinfo is None or created_at.utcoffset() is None):
+            raise ValueError("Historical event timestamps must include a timezone")
         if not pre_redacted:
             events = redacted_events(events, conversation_id)
         with self._write(tenant_id, conversation_id) as txn:
             last = txn.last(AGUI_EVENTS, tenant_id, conversation_id)
             seq = (last[0][2] + 1) if last is not None else 0
-            now = now_utc()
+            now = created_at if created_at is not None else now_utc()
             mentioned: set[str] = set()
             for offset, event in enumerate(events):
                 txn.put(

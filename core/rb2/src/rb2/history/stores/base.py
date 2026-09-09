@@ -23,8 +23,9 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import datetime
 
-from rb2.db import Context, Database, WriteView
+from rb2.db import Context, Database, ReadView, WriteView
 
 from ..tables import (
     CONVERSATIONS,
@@ -94,15 +95,17 @@ class HistoryStore:
                 yield txn
 
     @contextmanager
-    def _view(self) -> Iterator[WriteView]:
+    def _view(self) -> Iterator[ReadView]:
         """Read access: the ambient write view (sees the turn's own writes) or a read snapshot."""
         if self._txn is not None:
             yield self._txn
         else:
-            with self.db.read() as view:  # type: ignore[assignment]
+            with self.db.read() as view:
                 yield view
 
-    def _touch_row(self, txn: WriteView, tenant_id: str, conversation_id: str, **updates) -> dict | None:
+    def _touch_row(
+        self, txn: WriteView, tenant_id: str, conversation_id: str, *, activity_at: datetime | None = None, **updates
+    ) -> dict | None:
         """THE single maintainer of ``conversations_by_updated``: apply ``updates`` to the
         conversation row, bump ``updated_at``, and move the index entry. Every mutation that
         bumps activity goes through here so the index cannot drift. Returns the new row."""
@@ -110,7 +113,7 @@ class HistoryStore:
         if row is None:
             return None
         old_us = to_us(row["updated_at"])
-        now = now_utc()
+        now = activity_at if activity_at is not None else now_utc()
         row.update(updates)
         row["updated_at"] = now
         txn.delete(CONVERSATIONS_BY_UPDATED, (tenant_id, old_us, conversation_id))
@@ -166,6 +169,49 @@ class HistoryStore:
             self._ensure_conversation_in(
                 txn, tenant_id, conversation_id, title=title, user_id=user_id, agent_id=agent_id, metadata=metadata
             )
+
+    @contextmanager
+    def import_conversation(
+        self,
+        txn: WriteView,
+        tenant_id: str,
+        conversation_id: str,
+        *,
+        created_at: datetime,
+        updated_at: datetime,
+        user_id: str,
+        title: str | None = None,
+        agent_id: str | None = None,
+        metadata: dict | None = None,
+    ) -> Iterator[WriteView]:
+        """Populate a new historical conversation in a caller-owned transaction.
+
+        Store methods share this view; no nested transaction is opened. On success,
+        restore the supplied activity time and its index after all history writes.
+        Existing rows (including gravestones) are refused. The caller must hold
+        conversation admission and abort the transaction on any exception. Never
+        await in this context. Redaction and source validation belong before it.
+        """
+        if self._txn is not None:
+            raise RuntimeError("import_conversation() cannot nest")
+        for timestamp in (created_at, updated_at):
+            if timestamp.tzinfo is None or timestamp.utcoffset() is None:
+                raise ValueError("Historical timestamps must include a timezone")
+        if updated_at < created_at:
+            raise ValueError("Historical activity cannot precede creation")
+        if not user_id:
+            raise ValueError("Historical conversations require an explicit owner")
+        if txn.get(CONVERSATIONS, (tenant_id, conversation_id)) is not None:
+            raise ValueError("Historical import cannot overwrite an existing conversation")
+        self._txn = txn
+        try:
+            self._ensure_conversation_in(
+                txn, tenant_id, conversation_id, user_id=user_id, title=title, agent_id=agent_id, metadata=metadata
+            )
+            yield txn
+            self._touch_row(txn, tenant_id, conversation_id, activity_at=updated_at, created_at=created_at)
+        finally:
+            self._txn = None
 
     def set_status(self, tenant_id: str, conversation_id: str, status: str) -> None:
         """Update the conversation lifecycle status (active | completed | error | abandoned).
@@ -430,7 +476,7 @@ def list_conversations(db: Database, tenant_id: str) -> list[dict]:
     """All conversations for a tenant, oldest first (across every SDK)."""
     with db.read() as view:
         rows = view.prefix(CONVERSATIONS, tenant_id)
-    out = [
+    out: list[dict] = [
         {
             "conversation_id": key[1],
             "sdk": row.get("sdk"),
