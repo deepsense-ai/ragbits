@@ -20,6 +20,7 @@ mod console_id_token;
 mod console_oidc;
 mod conversation;
 mod daemon;
+mod deployment;
 mod home;
 mod identity;
 mod project_config;
@@ -52,6 +53,8 @@ async fn main() -> Result<()> {
         .init();
 
     let cli = Cli::parse();
+    // Pin the deployment before commands or spawned processes change working directories.
+    std::env::set_var(brand::ENV_HOME, config::home_dir()?);
     // Rust ignores SIGPIPE, so a printing command panics on the first write past a closed pipe
     // instead of ending quietly: `ragbits list | head` exits 101, and any `| grep -q` under
     // `set -o pipefail` reports a match as a failed command. The default handler fixes both.

@@ -51,7 +51,8 @@
       "uds": {
         "type": "boolean",
         "title": "Unix socket transport",
-        "description": "Listen on the default per-project socket path instead of a TCP port. Same host only, so it rules out more than one instance."
+        "default": true,
+        "description": "Default: listen on the isolated per-project socket path instead of a TCP port. Set false to opt into TCP. Same host only, so it rules out more than one instance."
       }
     }
   }

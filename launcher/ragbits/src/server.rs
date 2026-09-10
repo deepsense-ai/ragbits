@@ -70,6 +70,7 @@ pub struct AppState {
 pub async fn up(mut config: Config) -> Result<()> {
     // Validate the declarations first, so a bad hand-edit or a bad `values.yaml` fails with a
     // message about the file it came from.
+    crate::config::validate_project_names(config.projects.keys())?;
     crate::config::validate_revisions(&config)?;
     crate::config::validate_env(&config)?;
 
@@ -96,6 +97,7 @@ pub async fn up(mut config: Config) -> Result<()> {
     // the registry does not know yet are registered here — which is both the chart's declarative
     // path and the migration for a deployment whose projects have only ever lived in the file.
     let registry = Arc::new(Registry::open()?);
+    crate::config::validate_project_names(config.projects.keys().chain(registry.list()?.keys()))?;
     let import = registry.import_declared(&config.projects)?;
     if !import.registered.is_empty() {
         info!(projects = ?import.registered, "registered from the declaration in config.toml");
@@ -336,8 +338,22 @@ pub async fn up(mut config: Config) -> Result<()> {
         .route("/admin", get(|| async { axum::response::Redirect::permanent("/") }))
         .merge(crate::admin_ui::routes());
 
+    let deployment_id = crate::deployment::id()?;
+    let reported_id = deployment_id.clone();
     let router = Router::new()
         .route("/health", get(|| async { "ok\n" }))
+        .route(
+            "/ragbits/deployment",
+            get(move || {
+                let id = reported_id.clone();
+                async move {
+                    axum::Json(serde_json::json!({
+                        "id": id,
+                        "pid": std::process::id(),
+                    }))
+                }
+            }),
+        )
         // Open on purpose: the device-code parameters a CLI needs *before* it can authenticate
         // (ADR 0029). Nothing secret — a public client id and an issuer — and the edge has
         // to exempt this path from browser login for `ragbits login` to work at all.
@@ -378,6 +394,7 @@ pub async fn up(mut config: Config) -> Result<()> {
         .route("/{agent}", any(proxy::proxy_to_agent))
         .route("/{agent}/", any(proxy::proxy_to_agent))
         .route("/{agent}/{*rest}", any(proxy::proxy_to_agent))
+        .layer(middleware::from_fn_with_state(deployment_id, crate::deployment::guard))
         .with_state(state.clone());
 
     info!(

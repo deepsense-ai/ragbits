@@ -11,12 +11,50 @@ Three layers:
 
 | Layer | Where | What it is |
 | --- | --- | --- |
-| **Launcher** | `launcher/ragbits` | A Rust CLI that registers agent projects, supervises their server processes, reverse-proxies them at `/{agent}/…` (SSE-safe, cancellation-propagating), and serves an admin dashboard. |
+| **Launcher** | `launcher/ragbits` | A Rust CLI that registers one project per deployment, supervises its server processes, reverse-proxies them at `/{agent}/…` (SSE-safe, cancellation-propagating), and serves an admin dashboard. |
 | **Serving core + extensions** | `core/rb2`, `extensions/`, `identity/`, `analytics/` | `rb2.create_app()`: agent registration behind the adapter seam, conversation history in an embedded redb database file (via the `rb2-db` wheel), and installable features (sign-in, feedback, bug reports, connections, OpenTelemetry, annotations) as `rb2.extensions` distributions — each shipping its server half *and* its frontend plugin as one package. |
 | **Frontend** | `channels/web/` | npm workspace: `@ragbits/agui` (protocol core + pure fold), `@ragbits/agui-react` (timeline components), `@ragbits/chat` (the embeddable `ChatWidget`/`ChatPopup`), and the stock chat app composed from the installed extensions at build time (`ragbits-ui build`). |
 
 ("ragbits" is the working codename; brand strings centralize in `rb2/_brand.py` and
 `launcher/ragbits/src/brand.rs`.)
+
+## Deployment isolation
+
+One Rust launcher deployment owns **one project** (which can contain multiple agent definitions).
+Additional projects run in separate deployments. The optional [ragbits-hub](extensions/ragbits-hub/README.md)
+CLI registers server addresses and manages those deployments centrally; it is not required to run them.
+
+The default launcher home is `.ragbits/` in the nearest project directory, discovered from an existing
+`.ragbits/`, `pyproject.toml`, `Cargo.toml`, or Git root. Commands from subdirectories use the same home.
+Without a project marker, the current directory is used. `RAGBITS_HOME` explicitly overrides this
+location. Config, registry, logs, credentials, signing keys, and daemon PID files all stay under
+that deployment home. The old user-wide ragbits directory is no longer read implicitly.
+
+```sh
+cd /path/to/support-project
+ragbits add --name support --set path=.
+ragbits up
+```
+
+On a shared host, give each deployment a different `[server] port` in its `.ragbits/config.toml`
+(the default is 8000). Local commands verify deployment identity before sending credentials or
+mutations; an occupied port belonging to another deployment is refused. Local project processes
+use a project-specific Unix socket by default. Explicit TCP transport (`--set uds=false`) needs
+its own port; only children owned by this launcher are routed or treated as healthy. Use TCP for
+revision replicas, which require separate ports. Very long project paths may need a shorter,
+explicit `RAGBITS_HOME` to fit the Unix socket path limit.
+
+For containers, mount a separate `RAGBITS_HOME` volume per project. For Kubernetes, use a separate
+namespace and execution-provider deployment per project; do not point independent launchers at
+one provider's workload namespace. Explicit external aggregate databases, blob directories, and
+other storage also need separate locations per deployment.
+
+**Migration:** existing config files or registries containing multiple projects are refused before
+startup imports or launches them. Set up one home/deployment per project and register it there;
+existing state is not moved or deleted automatically. A single-project legacy home remains usable
+by explicitly setting `RAGBITS_HOME` to its old location. Stop the old launcher with its existing
+binary before upgrading: new local clients require deployment identity support. Manually started
+agent processes are no longer adopted simply because their ports answer.
 
 ## Quick start
 

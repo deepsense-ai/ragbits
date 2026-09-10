@@ -3,8 +3,8 @@
 //! A registry row is a **project** — the directory the launcher runs as a whole — not an *agent*,
 //! which is a definition inside one (`launcher/CONTEXT.md`).
 //!
-//! Global by design — the launcher's job is "all my projects on this machine", and a registered
-//! project lives in an arbitrary directory. `RAGBITS_HOME` overrides both roots (repo-local dev).
+//! Each deployment owns one project. Configuration and runtime state default to the project
+//! directory; `RAGBITS_HOME` explicitly selects a different deployment home.
 
 use std::fs;
 use std::net::{IpAddr, Ipv4Addr};
@@ -583,6 +583,7 @@ pub struct ProjectSpec {
 /// name, no environment variable the launcher owns, and nothing registered under that name yet.
 pub fn validate_spec(registry: &Config, spec: &ProjectSpec) -> Result<()> {
     validate_name(&spec.name)?;
+    validate_project_names(registry.projects.keys().chain(std::iter::once(&spec.name)))?;
     crate::provider::contract::reject_reserved_env(&spec.env)?;
     crate::provider::contract::reject_addressing_env(&spec.env)?;
     if registry.projects.contains_key(&spec.name) {
@@ -729,14 +730,42 @@ pub fn restrict_to_owner(path: &Path) -> std::io::Result<()> {
     }
 }
 
-/// The launcher's home: `$RAGBITS_HOME`, or the XDG config dir.
+/// Resolve a project-local deployment home, including invocations from a subdirectory.
 pub fn home_dir() -> Result<PathBuf> {
-    if let Ok(home) = std::env::var(brand::ENV_HOME) {
-        return Ok(PathBuf::from(home));
+    let cwd = std::env::current_dir()?;
+    if let Some(home) = std::env::var_os(brand::ENV_HOME) {
+        if home.is_empty() {
+            bail!("RAGBITS_HOME must not be empty");
+        }
+        let path = cwd.join(home);
+        return Ok(path.canonicalize().unwrap_or(path));
     }
-    let dirs = directories::ProjectDirs::from("", "", brand::BRAND)
-        .context("cannot resolve a config directory (no HOME?)")?;
-    Ok(dirs.config_dir().to_path_buf())
+    Ok(project_home(&cwd))
+}
+
+fn project_home(cwd: &Path) -> PathBuf {
+    for dir in cwd.ancestors() {
+        if dir.join(".ragbits").is_dir()
+            || dir.join("pyproject.toml").is_file()
+            || dir.join("Cargo.toml").is_file()
+            || dir.join(".git").exists()
+        {
+            return dir.join(".ragbits");
+        }
+    }
+    cwd.join(".ragbits")
+}
+
+/// Validate the complete set, including declarations and persisted registrations, before writes.
+pub fn validate_project_names<'a>(names: impl IntoIterator<Item = &'a String>) -> Result<()> {
+    let names: std::collections::BTreeSet<_> = names.into_iter().collect();
+    if names.len() > 1 {
+        bail!(
+            "a deployment serves only one project; use separate RAGBITS_HOME directories and \
+               server ports, and ragbits-hub to manage their servers centrally (found: {names:?})"
+        );
+    }
+    Ok(())
 }
 
 pub fn config_path() -> Result<PathBuf> {
@@ -832,6 +861,7 @@ pub fn load() -> Result<Config> {
     if let ProviderConfig::Remote(remote) = &config.provider {
         remote.validate()?;
     }
+    validate_project_names(config.projects.keys())?;
     validate_revisions(&config)?;
     validate_env(&config)?;
     validate_ports(&config)?;
@@ -935,6 +965,7 @@ pub fn ensure_revision_ports(config: &mut Config) -> Result<bool> {
 }
 
 pub fn save(config: &Config) -> Result<()> {
+    validate_project_names(config.projects.keys())?;
     let path = config_path()?;
     if let Some(parent) = path.parent() {
         create_private_dir(parent)?;
@@ -1019,6 +1050,39 @@ pub fn sniff_framework(path: &Path) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn project_homes_are_separate_and_stable_from_subdirectories() {
+        let tmp = tempfile::tempdir().unwrap();
+        for name in ["one", "two"] {
+            let project = tmp.path().join(name);
+            std::fs::create_dir_all(project.join("src/nested")).unwrap();
+            std::fs::write(project.join("pyproject.toml"), "").unwrap();
+            assert_eq!(super::project_home(&project), project.join(".ragbits"));
+            assert_eq!(super::project_home(&project.join("src/nested")), project.join(".ragbits"));
+        }
+        assert_ne!(
+            super::project_home(&tmp.path().join("one")),
+            super::project_home(&tmp.path().join("two"))
+        );
+    }
+
+    #[test]
+    fn declaration_and_registry_must_identify_the_same_project() {
+        let one = "one".to_string();
+        let two = "two".to_string();
+        assert!(super::validate_project_names([&one, &one]).is_ok());
+        assert!(super::validate_project_names([&one, &two]).is_err());
+        assert!(super::validate_project_names(std::iter::empty()).is_ok());
+        let mut config = super::Config::default();
+        config.projects.insert(one.clone(), record_on_port(8101, None));
+        let spec: super::ProjectSpec =
+            serde_json::from_value(serde_json::json!({"name": two})).unwrap();
+        assert!(super::validate_spec(&config, &spec)
+            .unwrap_err()
+            .to_string()
+            .contains("only one project"));
+    }
+
     use super::*;
 
     /// Two projects reserving one port is the collision nothing else catches: the second server

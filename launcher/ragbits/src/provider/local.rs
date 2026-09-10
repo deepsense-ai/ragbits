@@ -49,10 +49,14 @@ pub struct Registration {
     pub port: Option<u16>,
     #[serde(default)]
     pub socket: Option<std::path::PathBuf>,
-    #[serde(default)]
+    #[serde(default = "default_uds")]
     pub uds: bool,
     #[serde(default)]
     pub env_file: Option<String>,
+}
+
+fn default_uds() -> bool {
+    true
 }
 
 pub struct LocalProvider {
@@ -225,6 +229,15 @@ impl LocalProvider {
         let run_path = revision.and_then(|r| r.path.as_ref()).unwrap_or(&record.path);
         let command = revision.and_then(|r| r.command.as_ref()).unwrap_or(&record.command);
         let env_file = revision.and_then(|r| r.env_file.as_ref()).or(record.env_file.as_ref());
+        if let crate::upstream::Upstream::Tcp(port) = instance.upstream {
+            let _reservation =
+                std::net::TcpListener::bind(("127.0.0.1", port)).with_context(|| {
+                    format!(
+                        "instance {} port {port} is occupied; refusing to use another process",
+                        instance.id
+                    )
+                })?;
+        }
         let port = match instance.upstream {
             crate::upstream::Upstream::Tcp(port) => port,
             // A socket instance keeps its registered port reserved, and this provider never
@@ -344,6 +357,14 @@ impl LocalProvider {
         Ok(())
     }
 
+    /// Proxy tests supply HTTP listeners in-process; track a real child for their lifecycle.
+    #[cfg(test)]
+    pub async fn attach_test_process(&self, id: &str) {
+        let child =
+            Command::new("sleep").arg("60").process_group(0).kill_on_drop(true).spawn().unwrap();
+        self.children.lock().await.insert(id.to_owned(), child);
+    }
+
     /// Stop every instance of an agent. Returns whether anything was actually running.
     pub async fn stop(&self, name: &str, record: &ProjectRecord) -> Result<bool> {
         let mut stopped = false;
@@ -416,22 +437,21 @@ impl LocalProvider {
         crate::routing::instances(name, record)
     }
 
-    /// Live state, aggregated over the project's instances: any instance answering `/health` makes
-    /// the project routable (Healthy); else a live child means Starting; else Stopped.
+    /// A foreign listener must never make an unowned project healthy.
     pub async fn state(&self, name: &str, record: &ProjectRecord) -> ProjectState {
         let mut running = false;
         for instance in crate::routing::instances(name, record) {
-            match probe_health(&self.client, &instance.upstream, Self::TIMEOUTS.health).await {
-                // A healthy /health without our child counts too — someone else may run the agent
-                // on its registered port (e.g. `uv run server.py` by hand); the proxy works either
-                // way.
-                true => return ProjectState::Healthy,
-                false => running |= self.is_running(&instance.id).await,
+            if self.is_running(&instance.id).await {
+                running = true;
+                if self.instance_healthy(&instance).await {
+                    return ProjectState::Healthy;
+                }
             }
         }
-        match running {
-            true => ProjectState::Starting, // alive but not (yet) answering
-            false => ProjectState::Stopped,
+        if running {
+            ProjectState::Starting
+        } else {
+            ProjectState::Stopped
         }
     }
 
@@ -440,7 +460,7 @@ impl LocalProvider {
         let started = tokio::time::Instant::now();
         for instance in crate::routing::instances(name, record) {
             loop {
-                if probe_health(&self.client, &instance.upstream, Self::TIMEOUTS.health).await {
+                if self.instance_healthy(&instance).await {
                     info!(instance = %instance.id, upstream = %instance.upstream, "agent healthy");
                     break;
                 }
@@ -474,7 +494,7 @@ impl LocalProvider {
         record: &ProjectRecord,
     ) -> Option<crate::routing::Instance> {
         for instance in crate::routing::instances(name, record) {
-            if probe_health(&self.client, &instance.upstream, Self::TIMEOUTS.health).await {
+            if self.instance_healthy(&instance).await {
                 return Some(instance);
             }
         }
@@ -482,19 +502,22 @@ impl LocalProvider {
     }
 
     pub async fn instance_healthy(&self, instance: &crate::routing::Instance) -> bool {
-        probe_health(&self.client, &instance.upstream, Self::TIMEOUTS.health).await
+        self.is_running(&instance.id).await
+            && probe_health(&self.client, &instance.upstream, Self::TIMEOUTS.health).await
     }
 }
 
 /// Make the agent's socket path bindable: the parent dir exists, and a stale socket file (left
 /// by an unclean exit — uvicorn only unlinks it on graceful shutdown) is removed. A *connectable*
-/// socket is left alone: some server is live there, which mirrors how a taken TCP port behaves —
-/// the spawn fails to bind and the agent's log says why.
+/// socket is refused before spawning: the launcher must not adopt another process.
 async fn prepare_socket(path: &std::path::Path) -> Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    if path.exists() && tokio::net::UnixStream::connect(path).await.is_err() {
+    if path.exists() && tokio::net::UnixStream::connect(path).await.is_ok() {
+        bail!("socket {} is occupied by another process", path.display());
+    }
+    if path.exists() {
         fs::remove_file(path)
             .with_context(|| format!("removing stale socket {}", path.display()))?;
     }
@@ -561,6 +584,16 @@ fn read_env_file(path: &std::path::Path) -> Result<Vec<(String, String)>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn registrations_default_to_isolated_sockets_and_allow_explicit_tcp() {
+        let default: super::Registration =
+            serde_json::from_value(serde_json::json!({"path": "."})).unwrap();
+        assert!(default.uds);
+        let tcp: super::Registration =
+            serde_json::from_value(serde_json::json!({"path": ".", "uds": false})).unwrap();
+        assert!(!tcp.uds);
+    }
+
     use super::*;
     use crate::config::{Config, ProjectSpec};
 

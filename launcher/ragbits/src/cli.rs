@@ -9,9 +9,8 @@ use anyhow::{bail, Context, Result};
 use clap::{Args, Parser, Subcommand};
 
 use crate::config::{self, agent_log_path};
-use crate::provider::Timeouts;
 use crate::remote::{self, Remote, RemoteClient};
-use crate::{agent_image, brand, proxy, upstream};
+use crate::{agent_image, brand, proxy};
 
 #[derive(Parser)]
 #[command(name = brand::BRAND, version, about = "Register, supervise, and proxy AG-UI agent servers")]
@@ -305,6 +304,9 @@ async fn admin_call(
 ) -> Result<Option<(hyper::StatusCode, Vec<u8>)>> {
     use http_body_util::BodyExt;
 
+    if crate::deployment::probe(cfg.server.port).await?.is_none() {
+        return Ok(None);
+    }
     let uri: hyper::Uri = format!("http://127.0.0.1:{}{path}", cfg.server.port).parse()?;
     let builder =
         local_session_header(hyper::Request::builder().method(method).uri(uri), cfg.server.port)?;
@@ -339,6 +341,7 @@ fn local_session_header(
     builder: hyper::http::request::Builder,
     port: u16,
 ) -> Result<hyper::http::request::Builder> {
+    let builder = builder.header(crate::deployment::HEADER, crate::deployment::id()?);
     match remote::local_session(port)? {
         Some(stored) => Ok(builder.header(
             hyper::header::COOKIE,
@@ -481,6 +484,7 @@ pub async fn submit(args: SubmitArgs) -> Result<()> {
     let client = proxy::http_client();
     let uri: hyper::Uri =
         format!("http://127.0.0.1:{}/ragbits/api/agents", cfg.server.port).parse()?;
+    crate::deployment::require(cfg.server.port).await?;
     let request = local_session_header(
         hyper::Request::builder().method(hyper::Method::POST).uri(uri),
         cfg.server.port,
@@ -640,7 +644,15 @@ pub async fn list(remote: &RemoteArg) -> Result<()> {
         println!("no projects registered — `{} add --name <n> --path <dir>`", brand::BRAND);
         return Ok(());
     }
-    let client = proxy::http_client();
+    // Only the deployment can attest to process ownership. An unrelated listener on a
+    // stored port must not make a stopped project appear healthy in the CLI either.
+    let live = match admin_call(&cfg, hyper::Method::GET, "/ragbits/api/agents", None).await? {
+        Some((status, body)) if status.is_success() => {
+            serde_json::from_slice::<serde_json::Value>(&body)?
+        }
+        Some((status, _)) => bail!("the launcher answered {status} while reading project status"),
+        None => serde_json::Value::Null,
+    };
     println!("{:<20} {:<15} {:<6} {:<9} {:<40} path", "NAME", "FRAMEWORK", "PORT", "STATE", "URL");
     for (name, record) in &known.projects {
         if !known.registered.contains(name) {
@@ -661,16 +673,13 @@ pub async fn list(remote: &RemoteArg) -> Result<()> {
             );
             continue;
         }
-        // Direct health probe — accurate whether or not the launcher server is running. The
-        // loopback budget is hard-coded because the CLI holds no provider to ask, and dialling a
-        // project from here only works for one anyway (#259).
-        let state =
-            if upstream::probe_health(&client, &record.upstream(), Timeouts::LOOPBACK.health).await
-            {
-                "healthy"
-            } else {
-                "down"
-            };
+        let state = live["agents"]
+            .as_array()
+            .and_then(|agents| {
+                agents.iter().find(|agent| agent["name"].as_str() == Some(name.as_str()))
+            })
+            .and_then(|agent| agent["state"].as_str())
+            .unwrap_or("unknown");
         println!(
             "{:<20} {:<15} {:<6} {:<9} {:<40} {}",
             name,
@@ -733,6 +742,7 @@ pub async fn server_action(name: &str, action: &str, remote: &RemoteArg) -> Resu
     let client = proxy::http_client();
     let uri: hyper::Uri =
         format!("http://127.0.0.1:{}/ragbits/api/agents/{name}/{action}", cfg.server.port).parse()?;
+    crate::deployment::require(cfg.server.port).await?;
     let request = local_session_header(
         hyper::Request::builder().method(hyper::Method::POST).uri(uri),
         cfg.server.port,
@@ -867,11 +877,13 @@ pub async fn login_local(subject: Option<String>) -> Result<()> {
         _ => inquire::Password::new("Password").without_confirmation().prompt()?,
     };
 
+    crate::deployment::require(port).await?;
     let uri: hyper::Uri = format!("http://127.0.0.1:{port}/ragbits/api/login").parse()?;
     let body = serde_json::json!({ "subject": subject, "password": password });
     let request = hyper::Request::builder()
         .method(hyper::Method::POST)
         .uri(uri)
+        .header(crate::deployment::HEADER, crate::deployment::id()?)
         .header(hyper::header::CONTENT_TYPE, "application/json")
         .body(axum::body::Body::from(serde_json::to_vec(&body)?))?;
     let response = proxy::http_client().request(request).await.with_context(|| {
@@ -959,10 +971,12 @@ pub async fn logout_local() -> Result<()> {
 /// `POST /ragbits/api/logout` as the browser would send it: the session in the console's cookie.
 /// Deliberately outside the admin gate, so a must-change or expired session still signs out.
 async fn end_local_session(port: u16, session: &str) -> Result<()> {
+    crate::deployment::require(port).await?;
     let uri: hyper::Uri = format!("http://127.0.0.1:{port}/ragbits/api/logout").parse()?;
     let request = hyper::Request::builder()
         .method(hyper::Method::POST)
         .uri(uri)
+        .header(crate::deployment::HEADER, crate::deployment::id()?)
         .header(
             hyper::header::COOKIE,
             format!("{}={session}", crate::admin_accounts::SESSION_COOKIE),

@@ -195,6 +195,15 @@ impl Provider {
         }
     }
 
+    /// Local ports are usable only while this deployment owns the child process.
+    /// Remote providers own their workload discovery and lifecycle instead.
+    pub async fn owns_instance(&self, instance: &Instance) -> bool {
+        match self {
+            Self::Local(local) => local.is_running(&instance.id).await,
+            Self::Remote(_) => true,
+        }
+    }
+
     pub async fn state(&self, name: &str, record: &ProjectRecord) -> ProjectState {
         match self {
             Self::Local(local) => local.state(name, record).await,

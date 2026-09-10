@@ -15,8 +15,7 @@ use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
 
-use crate::provider::Timeouts;
-use crate::{brand, config, upstream};
+use crate::{brand, config};
 
 /// How long `down` lets a SIGTERM'd daemon finish stopping its agents before SIGKILL. Generous on
 /// purpose: the daemon's own shutdown gives each agent group a 5s grace, serially.
@@ -46,14 +45,7 @@ fn alive(pid: i32) -> bool {
 /// verified fact by the time this returns, not a hope.
 pub async fn up_detached(cfg: config::Config) -> Result<()> {
     let port = cfg.server.port;
-    let client = crate::proxy::http_client();
-    if upstream::probe_health(
-        &client,
-        &crate::upstream::Upstream::Tcp(port),
-        Timeouts::LOOPBACK.health,
-    )
-    .await
-    {
+    if crate::deployment::probe(port).await?.is_some() {
         bail!("a {} server already answers on port {port} — nothing to do", brand::BRAND);
     }
     if let Some(pid) = read_pid() {
@@ -68,7 +60,7 @@ pub async fn up_detached(cfg: config::Config) -> Result<()> {
     }
     let log = fs::OpenOptions::new().create(true).append(true).open(&log_path)?;
     let exe = std::env::current_exe().context("resolving the launcher binary path")?;
-    let child = std::process::Command::new(exe)
+    let mut child = std::process::Command::new(exe)
         .arg("up")
         .stdin(Stdio::null())
         .stdout(Stdio::from(log.try_clone()?))
@@ -81,13 +73,9 @@ pub async fn up_detached(cfg: config::Config) -> Result<()> {
 
     let started = tokio::time::Instant::now();
     loop {
-        if upstream::probe_health(
-            &client,
-            &crate::upstream::Upstream::Tcp(port),
-            Timeouts::LOOPBACK.health,
-        )
-        .await
-        {
+        // During startup the bound listener queues requests while instances warm up.
+        // A probe timeout is not startup failure; keep waiting within the overall deadline.
+        if matches!(crate::deployment::probe(port).await, Ok(Some(found)) if found == pid) {
             println!(
                 "{} daemon running (pid {pid}) — http://127.0.0.1:{port}, log at {}",
                 brand::BRAND_DISPLAY,
@@ -100,7 +88,7 @@ pub async fn up_detached(cfg: config::Config) -> Result<()> {
             );
             return Ok(());
         }
-        if !alive(pid as i32) {
+        if child.try_wait()?.is_some() {
             let _ = fs::remove_file(pid_path()?);
             bail!("daemon exited during startup — see {}", log_path.display());
         }
@@ -123,6 +111,10 @@ pub async fn down() -> Result<()> {
     if !alive(pid) {
         let _ = fs::remove_file(pid_path()?);
         bail!("daemon (pid {pid}) is not running — removed the stale pid file");
+    }
+    let cfg = config::load()?;
+    if crate::deployment::probe(cfg.server.port).await? != Some(pid as u32) {
+        bail!("pid file does not identify this deployment; refusing to signal pid {pid}");
     }
     unsafe {
         libc::kill(pid, libc::SIGTERM);

@@ -10,8 +10,10 @@ of `launcher/`; also speaks for the replication modules under `core/rb2/src/rb2/
 ### The launcher
 
 **Launcher**:
-The resident Rust process that registers agents, runs them through one execution provider,
-fronts every request under one address, authenticates operators and hosts the aggregate.
+The resident Rust process for one project. It supervises that project through one execution
+provider, fronts its requests, authenticates operators and hosts its aggregate. Configuration and
+state are project-local by default. The optional `extensions/ragbits-hub` executable registers
+independent server addresses and centrally manages them through authenticated remote APIs.
 _Avoid_: server, orchestrator, control plane, daemon (bare)
 
 **Agent**:

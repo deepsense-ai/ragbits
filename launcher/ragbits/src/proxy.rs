@@ -130,7 +130,13 @@ pub async fn proxy_to_agent(
     // before the request body is touched — bodies stream un-buffered, so there is no safe retry
     // once the upstream request has begun.
     let (cohort_key, minted) = cohort(request.headers());
-    let known = state.instances.get(&state.provider, &agent, &record).await;
+    let discovered = state.instances.get(&state.provider, &agent, &record).await;
+    let mut known = Vec::new();
+    for instance in discovered {
+        if state.provider.owns_instance(&instance).await {
+            known.push(instance);
+        }
+    }
     let candidates = crate::routing::candidates(&agent, &record, known, &cohort_key);
     // Set-Cookie only when the choice actually depends on the key — a single-instance agent
     // gets no launcher cookie, keeping its traffic byte-identical to today's.
@@ -281,7 +287,7 @@ mod tests {
         (port, task)
     }
 
-    fn state_with(config: Config) -> AppState {
+    async fn state_with(config: Config) -> AppState {
         let client = http_client();
         // A registry of its own, in a directory that dies with the test: these tests never register
         // anything, but AppState carries the durable store — and the launcher's signing key with it.
@@ -293,24 +299,28 @@ mod tests {
         );
         let identity =
             Arc::new(crate::identity::LauncherIdentity::load_or_create(&registry).unwrap());
+        let local = crate::provider::local::LocalProvider::new(
+            client.clone(),
+            8000,
+            identity.clone(),
+            None,
+            crate::project_config::ProjectHandoff::new(
+                "http://127.0.0.1:8000".into(),
+                identity.clone(),
+            ),
+            None,
+        );
+        for (name, record) in &config.projects {
+            for instance in crate::routing::instances(name, record) {
+                local.attach_test_process(&instance.id).await;
+            }
+        }
         AppState {
             registry,
             config: Arc::new(tokio::sync::RwLock::new(config)),
             server_port: 8000,
             public_url: None,
-            provider: Arc::new(crate::provider::Provider::local(
-                crate::provider::local::LocalProvider::new(
-                    client.clone(),
-                    8000,
-                    identity.clone(),
-                    None,
-                    crate::project_config::ProjectHandoff::new(
-                        "http://127.0.0.1:8000".into(),
-                        identity.clone(),
-                    ),
-                    None,
-                ),
-            )),
+            provider: Arc::new(crate::provider::Provider::local(local)),
             // Left empty on purpose: these tests exercise the miss path, where the view asks the
             // provider and records the answer — the same path a just-registered project takes.
             instances: crate::provider::InstanceView::default(),
@@ -383,7 +393,7 @@ mod tests {
                 }],
             },
         );
-        let state = state_with(config);
+        let state = state_with(config).await;
 
         // First contact: routed somewhere, stamped, and given a cohort cookie.
         let response = proxied(&state, None).await;
@@ -496,11 +506,22 @@ mod tests {
                 revisions: Vec::new(),
             },
         );
-        let state = state_with(config);
+        let state = state_with(config).await;
 
         let response = proxied(&state, None).await;
         assert_eq!(response.status(), StatusCode::OK);
         assert!(response.headers().get(SET_COOKIE).is_none());
         assert_eq!(body_text(response).await, "solo");
+
+        // The listener still answers, but after stopping our child it is no longer ours.
+        // A cached routing view must not keep forwarding requests to that port.
+        let record = state.config.read().await.projects["travel"].clone();
+        state.provider.stop("travel", &record).await.unwrap();
+        assert_eq!(
+            state.provider.state("travel", &record).await,
+            crate::provider::ProjectState::Stopped
+        );
+        assert!(state.provider.healthy_upstream("travel", &record).await.is_none());
+        assert_eq!(proxied(&state, None).await.status(), StatusCode::NOT_FOUND);
     }
 }

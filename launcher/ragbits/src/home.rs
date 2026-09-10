@@ -10,7 +10,6 @@ use std::path::PathBuf;
 use anyhow::{bail, Result};
 use inquire::{Confirm, Select};
 
-use crate::provider::Timeouts;
 use crate::{brand, cli, config, daemon, scaffold, server, wizard};
 
 enum Action {
@@ -53,13 +52,7 @@ pub async fn run() -> Result<()> {
     let cfg = config::load()?;
     let cwd = std::env::current_dir()?;
     let cwd = cwd.canonicalize().unwrap_or(cwd);
-    let client = crate::proxy::http_client();
-    let server_running = crate::upstream::probe_health(
-        &client,
-        &crate::upstream::Upstream::Tcp(cfg.server.port),
-        Timeouts::LOOPBACK.health,
-    )
-    .await;
+    let server_running = crate::deployment::probe(cfg.server.port).await?.is_some();
 
     // Every configured remote is probed now, in parallel with the work below, so the menu never
     // waits on the slowest of them longer than the probe timeout (ADR 0029).

@@ -35,6 +35,7 @@ pub async fn create_new() -> Result<()> {
     // registry it left behind) knows, hand its name or port out again, and the next boot would
     // refuse the clash with nothing but a warning in its log.
     let known = crate::cli::known(&cfg).await?.projects;
+    config::validate_project_names(known.keys().chain(std::iter::once(&name)))?;
     if known.contains_key(&name) {
         bail!("agent {name:?} is already registered");
     }
@@ -104,7 +105,7 @@ pub async fn create_new() -> Result<()> {
             framework: framework.to_string(),
             command: vec!["uv".into(), "run".into(), "server.py".into()],
             port,
-            socket: None,
+            socket: Some(config::agent_socket_path(&name)?),
             autostart: true,
             env_file: Some(".env".into()),
             env: Default::default(),
@@ -209,6 +210,7 @@ pub async fn create_scripted(name: &str, framework: &str, dir: Option<PathBuf>) 
     // Same rule as `create_new`: duplicates and ports are judged against everything known — the
     // registry and unconsumed declarations — not the declarations file alone.
     let known = crate::cli::known(&cfg).await?.projects;
+    config::validate_project_names(known.keys().chain(std::iter::once(&name.to_string())))?;
     if known.contains_key(name) {
         bail!("agent {name:?} is already registered");
     }
@@ -243,7 +245,7 @@ pub async fn create_scripted(name: &str, framework: &str, dir: Option<PathBuf>) 
             framework: framework.to_string(),
             command: vec!["uv".into(), "run".into(), "server.py".into()],
             port,
-            socket: None,
+            socket: Some(config::agent_socket_path(&name)?),
             autostart: true,
             env_file: Some(".env".into()),
             env: Default::default(),
