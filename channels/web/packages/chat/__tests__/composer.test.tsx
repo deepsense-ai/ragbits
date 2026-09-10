@@ -7,11 +7,10 @@ import { Composer } from '../src/components/Composer'
  * target that only exists where the server accepts uploads.
  */
 describe('Composer', () => {
-    it('sends via the round icon key and keeps its accessible name', () => {
+    it('sends via the icon key and keeps its accessible name', () => {
         const onSend = vi.fn()
         render(<Composer streaming={false} onSend={onSend} onStop={() => {}} />)
         const send = screen.getByRole('button', { name: 'Send' })
-        expect(send).toHaveAttribute('data-round')
         expect(send).toHaveAttribute('data-icon-only')
         expect(send).toBeDisabled()
 

@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react'
 import type { ConversationStatus } from '@ragbits/agui'
 import { Icon } from '@ragbits/agui-react'
 
@@ -5,20 +6,21 @@ const STATUS: Record<
     ConversationStatus | 'streaming',
     { label: string; dot: string }
 > = {
-    idle: { label: 'ready', dot: 'bg-ink-faint' },
-    running: { label: 'streaming', dot: 'animate-tick bg-accent' },
-    streaming: { label: 'streaming', dot: 'animate-tick bg-accent' },
+    idle: { label: 'Ready', dot: 'bg-success' },
+    running: { label: 'Streaming', dot: 'animate-tick bg-accent' },
+    streaming: { label: 'Streaming', dot: 'animate-tick bg-accent' },
     'awaiting-confirmation': {
-        label: 'waiting for you',
+        label: 'Waiting for you',
         dot: 'bg-cat-tool',
     },
-    error: { label: 'error', dot: 'bg-alert' },
+    error: { label: 'Error', dot: 'bg-alert' },
 }
 
 export function Header({
     title = 'ragbits',
     subtitle = '/ ag-ui console',
     compact = false,
+    brandInRail = false,
     threadId,
     status,
     streaming,
@@ -30,15 +32,19 @@ export function Header({
     onClose,
     onSignOut,
     actionsSlotRef,
+    menuSlotRef,
 }: {
     title?: string
     subtitle?: string
     /** Tight paddings and no thread id — for embedded panels and popups. */
     compact?: boolean
+    /** The sidebar rail is showing the brand, so the header names the conversation instead. */
+    brandInRail?: boolean
     threadId: string | null
     status: ConversationStatus
     streaming: boolean
-    onNewConversation: () => void
+    /** Withheld while the rail is open — its "New conversation" button is the one control then. */
+    onNewConversation?: () => void
     historyOpen?: boolean
     onToggleHistory?: () => void
     theme?: string
@@ -48,46 +54,52 @@ export function Header({
     /** Renders a "Sign out" button — only passed when the full variant is auth-gated. */
     onSignOut?: () => void
     /** Target for plugin-contributed header actions (ChatPluginUiContext.slots.headerActions):
-     *  active plugins portal their buttons here, between the core toggles and "New chat". */
+     *  active plugins portal their buttons here, inline between the status and the core toggles. */
     actionsSlotRef?: (el: HTMLElement | null) => void
+    /** Target for the overflow menu (ChatPluginUiContext.slots.menu). When given, a "More"
+     *  button opens a popover the workspace plugins land in — the stand-in for the sidebar rail
+     *  where the rail does not fit. Withheld (undefined) while the rail is up. */
+    menuSlotRef?: (el: HTMLElement | null) => void
 }) {
     const state = STATUS[streaming ? 'streaming' : status]
     return (
-        <header className="z-10 shrink-0 border-b border-line bg-paper/90 backdrop-blur">
+        <header className="agui-header z-10 shrink-0 border-b border-line bg-paper/90 backdrop-blur">
             <div
                 className={
                     compact
                         ? 'flex w-full items-center gap-3 px-4 py-2.5'
-                        : 'mx-auto flex w-full max-w-3xl items-center gap-3 px-4 py-3 sm:px-6'
+                        : 'flex w-full items-center gap-3 px-4 py-3 sm:px-5'
                 }
             >
-                <p className="truncate text-sm font-semibold tracking-tight">
-                    {title}
-                    {subtitle && (
-                        <span className="ml-1.5 hidden font-mono text-xs font-normal text-ink-faint sm:inline">
-                            {subtitle}
-                        </span>
-                    )}
-                </p>
+                {brandInRail ? (
+                    <p className="truncate text-sm text-ink-muted">
+                        {threadId ? 'Conversation' : 'New conversation'}
+                    </p>
+                ) : (
+                    <p className="truncate text-sm font-semibold tracking-tight">
+                        {title}
+                        {subtitle && (
+                            <span className="ml-1.5 hidden text-xs font-normal text-ink-faint sm:inline">
+                                {subtitle}
+                            </span>
+                        )}
+                    </p>
+                )}
                 {/* Two clusters: the read-only state of the conversation, then the controls.
-                    Icon buttons sit on a tight gap so they read as one toolbar rather than a
-                    row of separate widgets; the mr-1 keeps them off the status text. */}
+                    Plugin header actions (export, usage, report) sit inline between them, so
+                    the row reads as one toolbar. */}
                 <div className="ml-auto flex shrink-0 items-center gap-1">
-                    {!compact && threadId && (
-                        <code
-                            className="mr-1 hidden max-w-40 truncate font-mono text-[11px] text-ink-faint sm:block"
-                            title={`thread ${threadId}`}
-                        >
-                            {threadId}
-                        </code>
-                    )}
-                    <span className="mr-1 flex items-center gap-1.5 text-xs text-ink-muted">
+                    <span className="agui-status mr-1 flex items-center gap-1.5 text-xs text-ink-muted">
                         <span
                             aria-hidden
                             className={`size-1.5 rounded-full ${state.dot}`}
                         />
                         {state.label}
                     </span>
+                    <div
+                        ref={actionsSlotRef}
+                        className="agui-header-actions flex items-center gap-1"
+                    />
                     {/* No responsive hiding here any more: the widget decides whether this does
                         anything at a given width and simply withholds the callback, so the
                         breakpoint has one definition (ChatWidget's RAIL_MIN_WIDTH). */}
@@ -97,7 +109,7 @@ export function Header({
                             onClick={onToggleHistory}
                             aria-pressed={historyOpen}
                             aria-label="Toggle sidebar"
-                            title="Sidebar — conversations and connections"
+                            title="Sidebar — conversations and workspace"
                             className="agui-button"
                             data-variant="light"
                             data-icon-only
@@ -121,24 +133,20 @@ export function Header({
                             <Icon name="contrast" />
                         </button>
                     )}
-                    {/* Plugin header actions land here (portals) — the bug-report button,
-                        whatever else the enabled extensions bring. Connections is NOT one of
-                        them any more: it lives in the sidebar rail, under the toggle above. */}
-                    <details className="relative">
-                        <summary className="agui-button cursor-pointer" aria-label="Chat tools">Tools</summary>
-                        <div ref={actionsSlotRef} className="absolute right-0 z-30 mt-2 flex max-h-[70dvh] w-64 flex-col items-stretch gap-1 overflow-y-auto rounded-lg border border-line bg-paper p-2 shadow-lg" />
-                    </details>
-                    <button
-                        type="button"
-                        onClick={onNewConversation}
-                        aria-label="New chat"
-                        title="New chat"
-                        className="agui-button"
-                        data-variant="bordered"
-                        data-icon-only
-                    >
-                        <Icon name="compose" />
-                    </button>
+                    {menuSlotRef && <OverflowMenu slotRef={menuSlotRef} />}
+                    {onNewConversation && (
+                        <button
+                            type="button"
+                            onClick={onNewConversation}
+                            aria-label="New chat"
+                            title="New chat"
+                            className="agui-button"
+                            data-variant="bordered"
+                            data-icon-only
+                        >
+                            <Icon name="compose" />
+                        </button>
+                    )}
                     {onSignOut && (
                         <button
                             type="button"
@@ -168,5 +176,49 @@ export function Header({
                 </div>
             </div>
         </header>
+    )
+}
+
+/**
+ * The workspace overflow menu. A native `<details>` so it needs no state of its own, plus the
+ * two behaviours a disclosure lacks and a menu needs: a click outside or Escape closes it. The
+ * slot inside stays mounted while the menu is shut, so plugins keep their portals (and their
+ * fetches) across open/close — only visibility changes.
+ */
+function OverflowMenu({ slotRef }: { slotRef: (el: HTMLElement | null) => void }) {
+    const ref = useRef<HTMLDetailsElement>(null)
+    useEffect(() => {
+        const close = (event: MouseEvent | KeyboardEvent) => {
+            const el = ref.current
+            if (!el?.open) return
+            if (event instanceof KeyboardEvent) {
+                if (event.key === 'Escape') el.open = false
+                return
+            }
+            if (!el.contains(event.target as Node)) el.open = false
+        }
+        document.addEventListener('pointerdown', close)
+        document.addEventListener('keydown', close)
+        return () => {
+            document.removeEventListener('pointerdown', close)
+            document.removeEventListener('keydown', close)
+        }
+    }, [])
+    return (
+        <details ref={ref} className="agui-menu relative">
+            <summary
+                className="agui-button cursor-pointer list-none"
+                data-variant="light"
+                data-icon-only
+                aria-label="Workspace menu"
+                title="Workspace"
+            >
+                <Icon name="more" />
+            </summary>
+            <div
+                ref={slotRef}
+                className="agui-menu-panel absolute right-0 z-30 mt-2 flex max-h-[70dvh] w-64 flex-col items-stretch gap-0.5 overflow-y-auto rounded-agui-lg border border-line bg-paper p-1.5 shadow-lg"
+            />
+        </details>
     )
 }

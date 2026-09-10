@@ -129,7 +129,12 @@ function Field({
     )
 }
 
-export function SettingsModal({
+/**
+ * The form alone — fields, the note about unrenderable ones, the error line and the Cancel/Save
+ * row — for hosts that supply their own shell (a side drawer, a settings page). `SettingsModal`
+ * is this inside the extension's own overlay.
+ */
+export function SettingsForm({
     form,
     saved,
     onSave,
@@ -144,6 +149,7 @@ export function SettingsModal({
     form: SettingsForm
     saved: Record<string, unknown>
     onSave: (values: Record<string, unknown>) => Promise<void>
+    /** Cancel, and what a successful save ends with. */
     onClose: () => void
 }) {
     const [values, setValues] = useState<Record<string, unknown>>(() =>
@@ -152,6 +158,86 @@ export function SettingsModal({
     const [saving, setSaving] = useState(false)
     const [error, setError] = useState<string | null>(null)
 
+    const save = async () => {
+        if (saving || disabled) return
+        setSaving(true)
+        setError(null)
+        try {
+            // A number field left blank is omitted rather than sent as "": the server validates
+            // types, and "" is not a number. Omitting is what "leave this unset" means.
+            const payload = Object.fromEntries(
+                Object.entries(values).filter(([, value]) => value !== '')
+            )
+            await onSave(payload)
+            onClose()
+        } catch (cause) {
+            setError(
+                cause instanceof Error && cause.message
+                    ? cause.message
+                    : "Couldn't save those settings. Try again in a moment."
+            )
+            setSaving(false)
+        }
+    }
+
+    return (
+        <div className="agui-settings-form">
+            <div className="space-y-4">
+                {form.fields.map((field) => (
+                    <div key={field.name}>{renderField?.(field, values[field.name], (next) => setValues(current => ({ ...current, [field.name]: next }))) ?? <Field
+                        key={field.name}
+                        field={field}
+                        value={values[field.name]}
+                        onChange={(next) =>
+                            setValues((current) => ({ ...current, [field.name]: next }))
+                        }
+                    />}</div>
+                ))}
+            </div>
+
+            {form.unsupported.length > 0 && (
+                // Shown, not swallowed: the app author is the only one who can fix a field
+                // shape this panel cannot render, and they cannot fix what they cannot see.
+                <p className="mt-4 border-t border-line pt-3 text-xs text-ink-muted">
+                    Not shown here: <code>{form.unsupported.join(', ')}</code> — this panel
+                    renders flat boolean, text, choice, number and string-list fields.
+                </p>
+            )}
+
+            {error && <p role="alert" className="mt-3 text-xs text-alert">{error}</p>}
+
+            <div className="agui-settings-actions mt-5 flex flex-wrap justify-end gap-2">
+                {actions}
+                <button
+                    type="button"
+                    onClick={onClose}
+                    className="agui-button"
+                    data-variant="bordered"
+                    data-size="sm"
+                >
+                    {form.fields.length === 0 ? 'Close' : 'Cancel'}
+                </button>
+                {/* With nothing renderable the dialog exists only to explain why. Offering
+                    Save would PUT an empty object over whatever the user has stored. */}
+                {form.fields.length > 0 && (
+                    <button
+                        type="button"
+                        onClick={save}
+                        disabled={saving || disabled}
+                        className="agui-button"
+                        data-variant="solid"
+                        data-size="sm"
+                    >
+                        {saving ? 'Saving…' : 'Save'}
+                    </button>
+                )}
+            </div>
+        </div>
+    )
+}
+
+export function SettingsModal(props: Parameters<typeof SettingsForm>[0]) {
+    const { onClose } = props
     const dialogRef = useRef<HTMLDivElement>(null)
     const titleId = useId()
 
@@ -185,28 +271,6 @@ export function SettingsModal({
         return () => document.removeEventListener('keydown', onKeyDown, true)
     }, [onClose])
 
-    const save = async () => {
-        if (saving || disabled) return
-        setSaving(true)
-        setError(null)
-        try {
-            // A number field left blank is omitted rather than sent as "": the server validates
-            // types, and "" is not a number. Omitting is what "leave this unset" means.
-            const payload = Object.fromEntries(
-                Object.entries(values).filter(([, value]) => value !== '')
-            )
-            await onSave(payload)
-            onClose()
-        } catch (cause) {
-            setError(
-                cause instanceof Error && cause.message
-                    ? cause.message
-                    : "Couldn't save those settings. Try again in a moment."
-            )
-            setSaving(false)
-        }
-    }
-
     return (
         <div
             className="absolute inset-0 z-20 flex items-center justify-center bg-ink/30 p-4"
@@ -235,56 +299,11 @@ export function SettingsModal({
                     </button>
                 </div>
 
-                <p className="mt-1 text-xs text-ink-muted">
+                <p className="mt-1 mb-4 text-xs text-ink-muted">
                     These apply to every conversation.
                 </p>
 
-                <div className="mt-4 space-y-4">
-                    {form.fields.map((field) => (
-                        <div key={field.name}>{renderField?.(field, values[field.name], (next) => setValues(current => ({ ...current, [field.name]: next }))) ?? <Field
-                            key={field.name}
-                            field={field}
-                            value={values[field.name]}
-                            onChange={(next) =>
-                                setValues((current) => ({ ...current, [field.name]: next }))
-                            }
-                        />}</div>
-                    ))}
-                </div>
-
-                {form.unsupported.length > 0 && (
-                    // Shown, not swallowed: the app author is the only one who can fix a field
-                    // shape this panel cannot render, and they cannot fix what they cannot see.
-                    <p className="mt-4 border-t border-line pt-3 text-xs text-ink-muted">
-                        Not shown here: <code>{form.unsupported.join(', ')}</code> — this panel
-                        renders flat boolean, text, choice, number and string-list fields.
-                    </p>
-                )}
-
-                {error && <p role="alert" className="mt-3 text-xs text-alert">{error}</p>}
-
-                <div className="mt-5 flex flex-wrap justify-end gap-2">
-                    {actions}
-                    <button
-                        type="button"
-                        onClick={onClose}
-                        className="rounded-md border border-line px-3 py-1 text-xs"
-                    >
-                        {form.fields.length === 0 ? 'Close' : 'Cancel'}
-                    </button>
-                    {/* With nothing renderable the dialog exists only to explain why. Offering
-                        Save would PUT an empty object over whatever the user has stored. */}
-                    {form.fields.length > 0 && (
-                        <button
-                            type="button"
-                            onClick={save}
-                            disabled={saving || disabled}
-                            className="rounded-md bg-ink px-3 py-1 text-xs text-paper disabled:opacity-60"
-                        >
-                            {saving ? 'Saving…' : 'Save'}
-                        </button>
-                    )}
-                </div>
+                <SettingsForm {...props} />
             </div>
         </div>
     )

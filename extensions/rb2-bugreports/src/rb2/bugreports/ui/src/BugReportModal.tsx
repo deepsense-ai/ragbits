@@ -31,15 +31,7 @@ export interface BugReportDraft {
 const FOCUSABLE =
     'button:not(:disabled), [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
 
-export function BugReportModal({
-    draft,
-    kinds,
-    onSubmit,
-    onClose,
-    consentLabel = "Include this conversation",
-    maxLength = 10000,
-    defaultIncludeConversation = true,
-}: {
+export interface BugReportFormProps {
     consentLabel?: string
     maxLength?: number
     defaultIncludeConversation?: boolean
@@ -51,7 +43,22 @@ export function BugReportModal({
         includeConversation: boolean
     }) => Promise<void>
     onClose: () => void
-}) {
+}
+
+/**
+ * The report form alone — kind toggle, description, consent, Cancel/Send — for hosts with their
+ * own shell (a side drawer). Acknowledges a sent report in place, then closes itself after a
+ * beat. `BugReportModal` is this inside the extension's own overlay.
+ */
+export function BugReportForm({
+    draft,
+    kinds,
+    onSubmit,
+    onClose,
+    consentLabel = "Include this conversation",
+    maxLength = 10000,
+    defaultIncludeConversation = true,
+}: BugReportFormProps) {
     // The server owns the vocabulary, but bug/feedback are fixed and few — fall back so the toggle
     // always renders, even against an older server that sends no kinds.
     const options = kinds.length ? kinds : ['bug', 'feedback']
@@ -62,9 +69,7 @@ export function BugReportModal({
     const [sent, setSent] = useState(false)
     const [error, setError] = useState<string | null>(null)
 
-    const dialogRef = useRef<HTMLDivElement>(null)
     const textRef = useRef<HTMLTextAreaElement>(null)
-    const titleId = useId()
 
     // Acknowledge the report before closing. Someone who took the trouble to write one deserves to
     // know it landed — a modal that just vanishes reads exactly like a modal that lost it.
@@ -75,8 +80,129 @@ export function BugReportModal({
     }, [sent, onClose])
 
     useEffect(() => {
-        const opener = document.activeElement as HTMLElement | null
         textRef.current?.focus()
+    }, [])
+
+    const submit = async () => {
+        const text = description.trim()
+        if (!text || text.length > maxLength || submitting) return
+        setSubmitting(true)
+        setError(null)
+        try {
+            await onSubmit({
+                kind,
+                description: text,
+                includeConversation,
+            })
+            setSent(true)
+        } catch {
+            // Keep the modal open with the text intact — a report that silently vanished is worse
+            // than one that says it failed, and retyping it is the last thing an annoyed user wants.
+            setError("Couldn't send that. Try again in a moment.")
+            setSubmitting(false)
+        }
+    }
+
+    if (sent)
+        return (
+            <p role="status" className="text-sm text-ink-muted">
+                Report sent. Thanks — the team can see it now.
+            </p>
+        )
+
+    return (
+        <div className="agui-bugreport-form">
+            <div className="flex flex-wrap gap-1.5">
+                {options.map((option) => (
+                    <button
+                        key={option}
+                        type="button"
+                        aria-pressed={kind === option}
+                        onClick={() => setKind(option)}
+                        className={`rounded-full border px-2.5 py-0.5 text-xs ${
+                            kind === option
+                                ? 'border-accent bg-accent/10 text-accent'
+                                : 'border-line text-ink-muted hover:border-ink-faint hover:text-ink'
+                        }`}
+                    >
+                        {label(option)}
+                    </button>
+                ))}
+            </div>
+
+            <textarea
+                aria-label="Description"
+                ref={textRef}
+                rows={5}
+                maxLength={maxLength}
+                value={description}
+                onChange={(event) =>
+                    setDescription(event.target.value)
+                }
+                placeholder={
+                    kind === 'feedback'
+                        ? 'What would you like to see?'
+                        : 'What happened? What did you expect instead?'
+                }
+                className="mt-3 w-full resize-y rounded-md border border-line bg-surface px-3 py-2 text-sm text-ink placeholder:text-ink-faint focus-visible:outline-2 focus-visible:outline-offset-[-1px] focus-visible:outline-accent"
+            />
+
+            {draft.conversationId && (
+                <label className="mt-3 flex items-start gap-2 text-xs text-ink-muted">
+                    <input
+                        type="checkbox"
+                        checked={includeConversation}
+                        onChange={(event) =>
+                            setIncludeConversation(
+                                event.target.checked
+                            )
+                        }
+                        className="mt-0.5"
+                    />
+                    <span>
+                        {consentLabel}
+                    </span>
+                </label>
+            )}
+
+            {error && (
+                <p role="alert" className="mt-3 text-xs text-alert">
+                    {error}
+                </p>
+            )}
+
+            <div className="mt-4 flex justify-end gap-2">
+                <button
+                    type="button"
+                    onClick={onClose}
+                    className="agui-button"
+                    data-variant="bordered"
+                    data-size="sm"
+                >
+                    Cancel
+                </button>
+                <button
+                    type="button"
+                    onClick={submit}
+                    disabled={!description.trim() || submitting}
+                    className="agui-button"
+                    data-variant="solid"
+                    data-size="sm"
+                >
+                    {submitting ? 'Sending…' : 'Send report'}
+                </button>
+            </div>
+        </div>
+    )
+}
+
+export function BugReportModal(props: BugReportFormProps) {
+    const { onClose } = props
+    const dialogRef = useRef<HTMLDivElement>(null)
+    const titleId = useId()
+
+    useEffect(() => {
+        const opener = document.activeElement as HTMLElement | null
         return () => opener?.focus?.()
     }, [])
 
@@ -107,26 +233,6 @@ export function BugReportModal({
         return () => document.removeEventListener('keydown', onKeyDown, true)
     }, [onClose])
 
-    const submit = async () => {
-        const text = description.trim()
-        if (!text || text.length > maxLength || submitting) return
-        setSubmitting(true)
-        setError(null)
-        try {
-            await onSubmit({
-                kind,
-                description: text,
-                includeConversation,
-            })
-            setSent(true)
-        } catch {
-            // Keep the modal open with the text intact — a report that silently vanished is worse
-            // than one that says it failed, and retyping it is the last thing an annoyed user wants.
-            setError("Couldn't send that. Try again in a moment.")
-            setSubmitting(false)
-        }
-    }
-
     return (
         <div
             className="absolute inset-0 z-20 flex items-center justify-center bg-ink/30 p-4"
@@ -141,9 +247,9 @@ export function BugReportModal({
                 aria-labelledby={titleId}
                 className="w-full max-w-lg rounded-lg border border-line bg-paper p-5 shadow-lg"
             >
-                <div className="flex items-start justify-between gap-3">
+                <div className="mb-4 flex items-start justify-between gap-3">
                     <h2 id={titleId} className="text-sm font-semibold">
-                        {sent ? 'Report sent' : 'Report a bug or share feedback'}
+                        Report a bug or share feedback
                     </h2>
                     <button
                         type="button"
@@ -157,95 +263,7 @@ export function BugReportModal({
                         <Icon name="x" />
                     </button>
                 </div>
-
-                {sent ? (
-                    <p role="status" className="mt-3 text-sm text-ink-muted">
-                        Thanks — the team can see it now.
-                    </p>
-                ) : (
-                    <>
-                        <div className="mt-4 flex flex-wrap gap-1.5">
-                            {options.map((option) => (
-                                <button
-                                    key={option}
-                                    type="button"
-                                    aria-pressed={kind === option}
-                                    onClick={() => setKind(option)}
-                                    className={`rounded-full border px-2.5 py-0.5 text-xs ${
-                                        kind === option
-                                            ? 'border-accent bg-accent/10 text-accent'
-                                            : 'border-line text-ink-muted hover:border-ink-faint hover:text-ink'
-                                    }`}
-                                >
-                                    {label(option)}
-                                </button>
-                            ))}
-                        </div>
-
-                        <textarea
-                            aria-label="Description"
-                            ref={textRef}
-                            rows={5}
-                            maxLength={maxLength}
-                            value={description}
-                            onChange={(event) =>
-                                setDescription(event.target.value)
-                            }
-                            placeholder={
-                                kind === 'feedback'
-                                    ? 'What would you like to see?'
-                                    : 'What happened? What did you expect instead?'
-                            }
-                            className="mt-3 w-full resize-y rounded-md border border-line bg-surface px-3 py-2 text-sm text-ink placeholder:text-ink-faint focus-visible:outline-2 focus-visible:outline-offset-[-1px] focus-visible:outline-accent"
-                        />
-
-                        {draft.conversationId && (
-                            <label className="mt-3 flex items-start gap-2 text-xs text-ink-muted">
-                                <input
-                                    type="checkbox"
-                                    checked={includeConversation}
-                                    onChange={(event) =>
-                                        setIncludeConversation(
-                                            event.target.checked
-                                        )
-                                    }
-                                    className="mt-0.5"
-                                />
-                                <span>
-                                    {consentLabel}
-                                </span>
-                            </label>
-                        )}
-
-                        {error && (
-                            <p role="alert" className="mt-3 text-xs text-alert">
-                                {error}
-                            </p>
-                        )}
-
-                        <div className="mt-4 flex justify-end gap-2">
-                            <button
-                                type="button"
-                                onClick={onClose}
-                                className="agui-button"
-                                data-variant="bordered"
-                                data-size="sm"
-                            >
-                                Cancel
-                            </button>
-                            <button
-                                type="button"
-                                onClick={submit}
-                                disabled={!description.trim() || submitting}
-                                className="agui-button"
-                                data-variant="solid"
-                                data-size="sm"
-                            >
-                                {submitting ? 'Sending…' : 'Send report'}
-                            </button>
-                        </div>
-                    </>
-                )}
+                <BugReportForm {...props} />
             </div>
         </div>
     )

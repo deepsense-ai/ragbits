@@ -154,6 +154,8 @@ export interface ChatWidgetProps {
     /** Show protocol details in the footer; product hosts can turn these off. */
     showProtocol?: boolean
     uploadLimits?: UploadLimits | null
+    /** Product mark for the sidebar rail's brand block (a square image URL). */
+    logoUrl?: string
     getForwardedProps?: () => Record<string, unknown>
 }
 
@@ -246,6 +248,7 @@ function ChatWidgetSession({
     getForwardedProps,
     uploadLimits,
     showProtocol = true,
+    logoUrl,
 }: ChatWidgetProps) {
     // The history API lives on the same origin as the run endpoint.
     const baseUrl = apiUrl ?? url.replace(/\/agui\/?$/, '')
@@ -419,6 +422,7 @@ function ChatWidgetSession({
             historyClient={historyClient}
             showProtocol={showProtocol}
             uploadLimits={uploadLimits}
+            logoUrl={logoUrl}
             uiConfig={uiConfig}
             activePlugins={activePlugins}
             pluginRenderers={pluginRenderers}
@@ -471,6 +475,7 @@ function Chat({
     uiConfig,
     uploadLimits,
     showProtocol,
+    logoUrl,
     activePlugins,
     pluginRenderers,
     url,
@@ -508,6 +513,7 @@ function Chat({
     historyClient: HistoryClient
     showProtocol: boolean
     uploadLimits?: UploadLimits | null
+    logoUrl?: string
     uiConfig: UiConfig
     /** The plugins in force (server-enabled + host); their `Ui` components are mounted below. */
     activePlugins: ChatPlugin[]
@@ -572,6 +578,9 @@ function Chat({
     // mounts the plugin sections inside it, and a mounted connections panel fetches
     // `/api/connections` — an authenticated round-trip for a column a phone will never show.
     const wideEnoughForRail = useMediaQuery(RAIL_MIN_WIDTH)
+    // The rail is mounted (not merely visible) under exactly these conditions; the header's
+    // brand, compose button and overflow menu all key off the same fact.
+    const railOpen = showHistory && !compact && wideEnoughForRail
 
     // Watched here rather than inside the banner: the compact variant swaps the whole timeline out
     // for the history panel, and a divergence must not be forgotten just because the user glanced
@@ -594,6 +603,7 @@ function Chat({
     // once it mounts — a portal into a null target renders nothing.
     const [headerSlot, setHeaderSlot] = useState<HTMLElement | null>(null)
     const [sidebarSlot, setSidebarSlot] = useState<HTMLElement | null>(null)
+    const [menuSlot, setMenuSlot] = useState<HTMLElement | null>(null)
     const [composerSlot, setComposerSlot] = useState<HTMLElement | null>(null)
 
     // The context every active plugin's Ui gets (minus its per-plugin featureConfig, which
@@ -608,7 +618,12 @@ function Chat({
             readOnly,
             sharedWithMe,
             openedConversation,
-            slots: { headerActions: headerSlot, sidebar: sidebarSlot, composerAbove: composerSlot },
+            slots: {
+                headerActions: headerSlot,
+                sidebar: sidebarSlot,
+                menu: menuSlot,
+                composerAbove: composerSlot,
+            },
             setFeedback: onFeedbackContribution,
             onAuthError: onAuthErrorSignal,
         }),
@@ -623,6 +638,7 @@ function Chat({
             openedConversation,
             headerSlot,
             sidebarSlot,
+            menuSlot,
             composerSlot,
             onFeedbackContribution,
             onAuthErrorSignal,
@@ -726,6 +742,58 @@ function Chat({
         if (id === threadId) onNewConversation()
     }
 
+    // The composer and everything that rides with it: the plugin slot above it, the read-only
+    // and shared-with-you notices, the follow-up chips. One JSX value, placed in one of two
+    // spots — inside the empty state for a fresh chat, in the footer once a turn exists.
+    const composerBlock = (
+        <div className="space-y-2.5">
+            <div ref={setComposerSlot} data-chat-slot="composer-above" />
+            {readOnly ? (
+                // Shared for viewing only: no composer at all. Sending would target
+                // someone else's conversation and be refused server-side.
+                <p
+                    role="note"
+                    className="rounded-md border border-line bg-surface px-3 py-2 text-center text-xs text-ink-muted"
+                >
+                    Shared with you · read-only
+                </p>
+            ) : (
+                <>
+                    {sharedWithMe && (
+                        // Replying in someone else's conversation is not the usual case,
+                        // and the composer alone looks identical to your own thread —
+                        // say so, so nobody types into a shared transcript unaware.
+                        <p
+                            role="note"
+                            className="text-center text-xs text-ink-faint"
+                        >
+                            Shared with you · your replies are visible to everyone with
+                            access
+                        </p>
+                    )}
+                    {!streaming && followups.length > 0 && (
+                        <FollowupChips
+                            suggestions={followups}
+                            onPick={sendMessage}
+                        />
+                    )}
+                    <Composer
+                        streaming={streaming}
+                        onSend={sendMessage}
+                        onStop={() => store.stop()}
+                        allowUploads={uiConfig.supportsUpload && uploadLimits !== null}
+                        uploadLimits={uploadLimits ?? undefined}
+                        draft={refusedDraft}
+                        restoreNonce={restoreNonce}
+                        onDraftRestored={() =>
+                            store.markRefusedDraftTaken()
+                        }
+                    />
+                </>
+            )}
+        </div>
+    )
+
     const content = (
         <>
             <ConversationRouteBinding
@@ -740,8 +808,27 @@ function Chat({
                 connections panel) pin to its foot, so a single toggle governs the whole thing.
                 Visibility is CSS, not a `hidden` utility — `.agui-rail` sets `display` from
                 unlayered CSS, which outranks Tailwind's layered utilities. */}
-            {showHistory && !compact && wideEnoughForRail && (
+            {railOpen && (
                 <aside className="agui-rail" aria-label="Sidebar">
+                    {/* The brand lives here while the rail is up (the header names the
+                        conversation instead), with the one primary action under it. */}
+                    <div className="agui-rail-brand">
+                        {logoUrl && <img src={logoUrl} alt="" className="agui-rail-logo" />}
+                        <div className="agui-rail-brand-text">
+                            <span className="agui-rail-title">{title}</span>
+                            {subtitle && <span className="agui-rail-subtitle">{subtitle}</span>}
+                        </div>
+                    </div>
+                    <button
+                        type="button"
+                        onClick={onNewConversation}
+                        aria-label="New chat"
+                        className="agui-button agui-rail-new"
+                        data-variant="solid"
+                    >
+                        <Icon name="plus" />
+                        New conversation
+                    </button>
                     <div className="agui-rail-main">
                         <ConversationSidebar
                             client={historyClient}
@@ -754,9 +841,13 @@ function Chat({
                             onShare={onShare}
                         />
                     </div>
-                    {/* Plugins portal a bare section in. Stays collapsed (`:empty`) until one
-                        does, so an app with no sidebar plugins shows no stray divider. */}
-                    <div ref={setSidebarSlot} className="agui-rail-foot" />
+                    {/* Plugins portal bare entries into the slot. The whole foot stays collapsed
+                        (`:has(:empty)`) until one does, so an app with no sidebar plugins shows
+                        no stray "Workspace" heading. */}
+                    <div className="agui-rail-foot">
+                        <p className="agui-eyebrow agui-rail-foot-title">Workspace</p>
+                        <div ref={setSidebarSlot} className="agui-rail-slot" />
+                    </div>
                 </aside>
             )}
 
@@ -766,15 +857,23 @@ function Chat({
                         title={title}
                         subtitle={subtitle}
                         compact={compact}
+                        brandInRail={railOpen}
                         threadId={threadId}
                         status={status}
                         streaming={streaming}
-                        onNewConversation={() => {
-                            onNewConversation()
-                            // The compact panel replaces the conversation area — starting a new
-                            // chat from the header must land you in it, not leave the list up.
-                            if (compact && showHistory) onToggleHistory?.()
-                        }}
+                        // The rail carries "New conversation" while it is up; the header's
+                        // compose button is for every other layout.
+                        onNewConversation={
+                            railOpen
+                                ? undefined
+                                : () => {
+                                      onNewConversation()
+                                      // The compact panel replaces the conversation area — starting
+                                      // a new chat from the header must land you in it, not leave
+                                      // the list up.
+                                      if (compact && showHistory) onToggleHistory?.()
+                                  }
+                        }
                         historyOpen={showHistory}
                         // Offered only where it does something: the compact variant swaps the
                         // whole timeline for its history panel at any width, the full variant
@@ -787,6 +886,7 @@ function Chat({
                         onClose={onClose}
                         onSignOut={authGate ? handleSignOut : undefined}
                         actionsSlotRef={setHeaderSlot}
+                        menuSlotRef={railOpen ? undefined : setMenuSlot}
                     />
                 )}
 
@@ -820,7 +920,12 @@ function Chat({
                                     starters={uiConfig.conversationStarters}
                                     compact={compact}
                                     onPick={sendMessage}
-                                />
+                                >
+                                    {/* A fresh chat puts the composer between the greeting and
+                                        the starters — the page is the prompt. Once the first turn
+                                        lands it moves to the footer for good. */}
+                                    {composerBlock}
+                                </EmptyState>
                             ) : (
                                 <AguiProvider
                                     renderers={pluginRenderers}
@@ -882,50 +987,7 @@ function Chat({
                             onDismiss={dismissNotice}
                             suppressed={authExpired}
                         />
-                        <div ref={setComposerSlot} data-chat-slot="composer-above" />
-                        {readOnly ? (
-                            // Shared for viewing only: no composer at all. Sending would target
-                            // someone else's conversation and be refused server-side.
-                            <p
-                                role="note"
-                                className="rounded-md border border-line bg-surface px-3 py-2 text-center text-xs text-ink-muted"
-                            >
-                                Shared with you · read-only
-                            </p>
-                        ) : (
-                            <>
-                                {sharedWithMe && (
-                                    // Replying in someone else's conversation is not the usual case,
-                                    // and the composer alone looks identical to your own thread —
-                                    // say so, so nobody types into a shared transcript unaware.
-                                    <p
-                                        role="note"
-                                        className="text-center text-xs text-ink-faint"
-                                    >
-                                        Shared with you · your replies are visible to everyone with
-                                        access
-                                    </p>
-                                )}
-                                {!streaming && followups.length > 0 && (
-                                    <FollowupChips
-                                        suggestions={followups}
-                                        onPick={sendMessage}
-                                    />
-                                )}
-                                <Composer
-                                    streaming={streaming}
-                                    onSend={sendMessage}
-                                    onStop={() => store.stop()}
-                                    allowUploads={uiConfig.supportsUpload && uploadLimits !== null}
-                                    uploadLimits={uploadLimits ?? undefined}
-                                    draft={refusedDraft}
-                                    restoreNonce={restoreNonce}
-                                    onDraftRestored={() =>
-                                        store.markRefusedDraftTaken()
-                                    }
-                                />
-                            </>
-                        )}
+                        {items.length > 0 && composerBlock}
                         <div className="flex items-center justify-between">
                             <UsageLine usage={usage} />
                             {!compact && showProtocol && (

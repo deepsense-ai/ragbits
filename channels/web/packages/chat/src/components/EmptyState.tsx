@@ -1,4 +1,6 @@
+import type { ReactNode } from 'react'
 import { SCENARIOS } from '@ragbits/agui/fixtures'
+import { Icon } from '@ragbits/agui-react'
 
 /** Scenarios the demo server can actually be triggered into by a message —
  *  the fallback starters when the server config names none. */
@@ -16,12 +18,15 @@ export function EmptyState({
     starters,
     compact = false,
     onPick,
+    children,
 }: {
     welcome?: { title: string | null; message: string | null }
     starters?: string[]
     /** Smaller type for embedded panels and popups. */
     compact?: boolean
     onPick: (text: string) => void
+    /** The composer, when the host wants it between the greeting and the starters. */
+    children?: ReactNode
 }) {
     const title = welcome?.title ?? FALLBACK_TITLE
     const message = welcome?.message ?? FALLBACK_MESSAGE
@@ -29,35 +34,49 @@ export function EmptyState({
         ? starters
         : TRIGGERABLE.map((scenario) => scenario.prompt)
 
-    // Centred rather than flush-left: with nothing else on screen, a left-aligned block reads as
-    // the top of a document. The starters stay centred with it so the whole thing is one target.
+    // Vertically centred in the column, flush-left inside it: with the composer sitting in the
+    // middle of the block the whole thing reads as one prompt — greeting, box, ways to start —
+    // rather than a document heading over an empty page.
     return (
-        <div className="flex flex-1 flex-col items-center justify-center py-6 text-center">
-            <h1
-                className={`max-w-md font-serif leading-snug font-semibold text-balance ${
-                    compact ? 'text-[22px]' : 'text-[30px]'
+        <div
+            className={`agui-empty flex flex-1 flex-col justify-center ${
+                compact ? 'gap-4 py-4' : 'gap-7 py-6'
+            }`}
+        >
+            <div className={compact ? 'space-y-1.5' : 'space-y-2'}>
+                <h1
+                    className={`font-serif font-medium tracking-tight text-balance ${
+                        compact ? 'text-[24px] leading-tight' : 'text-[40px] leading-[46px]'
+                    }`}
+                >
+                    {title}
+                </h1>
+                <p
+                    className={`max-w-xl text-ink-muted text-pretty ${
+                        compact ? 'text-sm leading-6' : 'text-[17px] leading-7'
+                    }`}
+                >
+                    {message}
+                </p>
+            </div>
+            {children}
+            {/* Starters are cards, not chips: a fresh page has the room, and a card carries a
+                whole sentence at reading size. Follow-up suggestions stay chips (FollowupChips)
+                because they sit in the footer's one line. */}
+            <div
+                className={`agui-starters grid gap-3 ${
+                    compact ? 'grid-cols-1' : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
                 }`}
             >
-                {title}
-            </h1>
-            <p
-                className={`mt-3 max-w-md text-ink-muted ${
-                    compact ? 'text-sm leading-6' : 'leading-7'
-                }`}
-            >
-                {message}
-            </p>
-            {/* The same chips the follow-up suggestions use — one shape for "a prompt you can
-                click", whether it opens the conversation or continues it. */}
-            <div className="agui-chips mt-6 max-w-lg justify-center">
                 {prompts.map((prompt) => (
                     <button
                         key={prompt}
                         type="button"
                         onClick={() => onPick(prompt)}
-                        className="agui-chip"
+                        className="agui-starter"
                     >
-                        {prompt}
+                        <span className="agui-starter-text">{prompt}</span>
+                        <Icon name="chevron-right" />
                     </button>
                 ))}
             </div>

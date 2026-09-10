@@ -219,7 +219,7 @@ export function Composer({
             )}
             {error && <p role="alert" className="text-xs text-alert">{error}</p>}
             <form
-                className={`flex items-end gap-1.5 rounded-agui-lg border p-1.5 transition-colors ${
+                className={`agui-composer flex flex-col gap-1 rounded-agui-lg border px-2.5 pt-2 pb-1.5 transition-colors ${
                     dragging
                         ? 'border-accent bg-accent-soft'
                         : 'border-line bg-surface-sunken focus-within:border-accent/60'
@@ -232,39 +232,13 @@ export function Composer({
                 onDragLeave={onDragLeave}
                 onDrop={onDrop}
             >
-                {allowUploads && (
-                    <>
-                        <input
-                            ref={fileInputRef}
-                            type="file"
-                            multiple
-                            accept={uploadLimits.allowedMimeTypes.join(",")}
-                            disabled={reading || streaming}
-                            className="hidden"
-                            onChange={(event) => void addFiles(event.target.files)}
-                        />
-                        <button
-                            type="button"
-                            disabled={reading || streaming}
-                            aria-label="Attach files"
-                            title="Attach files"
-                            onClick={() => fileInputRef.current?.click()}
-                            className="agui-button"
-                            data-variant="light"
-                            data-icon-only
-                            data-round
-                        >
-                            <Icon name="paperclip" />
-                        </button>
-                    </>
-                )}
                 <textarea
                     ref={textareaRef}
                     value={text}
                     rows={1}
                     placeholder={placeholder}
                     aria-label="Message the agent"
-                    className="max-h-40 min-h-8 flex-1 resize-none bg-transparent px-2 py-1.5 text-[15px] leading-6 outline-none placeholder:text-ink-faint"
+                    className="max-h-40 min-h-12 w-full resize-none bg-transparent px-1 py-1 text-[15px] leading-6 outline-none placeholder:text-ink-faint"
                     onChange={(event) => {
                         setText(event.target.value)
                         const el = event.target
@@ -278,6 +252,34 @@ export function Composer({
                         }
                     }}
                 />
+                <div className="agui-composer-bar flex items-center gap-1.5">
+                    {allowUploads && (
+                        <>
+                            <input
+                                ref={fileInputRef}
+                                type="file"
+                                multiple
+                                accept={uploadLimits.allowedMimeTypes.join(",")}
+                                disabled={reading || streaming}
+                                className="hidden"
+                                onChange={(event) => void addFiles(event.target.files)}
+                            />
+                            <button
+                                type="button"
+                                disabled={reading || streaming}
+                                aria-label="Attach files"
+                                title="Attach files"
+                                onClick={() => fileInputRef.current?.click()}
+                                className="agui-button agui-composer-attach"
+                                data-variant="bordered"
+                                data-size="sm"
+                            >
+                                <Icon name="paperclip" />
+                                Attach
+                            </button>
+                        </>
+                    )}
+                    <span className="flex-1" />
                 {/* One key in one place: send while idle, stop while streaming. The accessible
                     name carries the verb the glyph implies, so nothing is lost by dropping the
                     visible label. */}
@@ -291,7 +293,6 @@ export function Composer({
                         data-variant="bordered"
                         data-tone="danger"
                         data-icon-only
-                        data-round
                     >
                         <Icon name="stop" />
                     </button>
@@ -304,11 +305,11 @@ export function Composer({
                         className="agui-button"
                         data-variant="solid"
                         data-icon-only
-                        data-round
                     >
                         <Icon name="arrow-up" />
                     </button>
                 )}
+                </div>
             </form>
         </div>
     )

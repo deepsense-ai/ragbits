@@ -74,6 +74,12 @@ export interface ChatPluginUiContext {
     slots: {
         headerActions: HTMLElement | null
         sidebar: HTMLElement | null
+        /**
+         * The header's overflow menu — mounted only while the sidebar rail is NOT (narrow
+         * viewports, the embedded variant, or the rail toggled shut), so a plugin that places a
+         * workspace entry renders it into `sidebar ?? menu` and is reachable at every width.
+         */
+        menu: HTMLElement | null
         /** Notices above the composer/read-only notice in both widget variants. */
         composerAbove: HTMLElement | null
     }

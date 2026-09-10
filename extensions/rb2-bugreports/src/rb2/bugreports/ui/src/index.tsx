@@ -97,4 +97,4 @@ function BugReportsUi({ ctx }: { ctx: ChatPluginUiContext }) {
 const plugin: ChatPlugin = { name: 'bugreports', Ui: BugReportsUi }
 export default plugin
 
-export { BugReportModal } from "./BugReportModal"
+export { BugReportForm, BugReportModal } from "./BugReportModal"
