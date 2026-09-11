@@ -59,6 +59,52 @@ MAX_ATTACHMENT_COUNT = 10
 MAX_URL_SOURCE_CHARS = 2048
 
 
+@dataclass(frozen=True)
+class _UploadLimits:
+    """The per-message caps on attachments: what the request gate enforces and what
+    ``/api/config.ui.upload_limits`` publishes for the composer to pre-validate against.
+
+    Private on purpose: an application never builds one — it names its caps as arguments to
+    ``RagbitsApp.set_uploads(...)`` — and the browser never sees one, only the ``to_payload()`` dict.
+    This is the carrier between those two and the gate, nothing more. Core's caps above are the
+    defaults; an application narrows them so the browser refuses what the server would refuse,
+    before the upload starts. ``allowed_mime_types`` ``None`` accepts any declared type; a tuple refuses a part
+    whose declared type is missing or not listed — the application's content validation (an upload
+    handler) still judges the bytes, this only stops the obviously wrong file at the door.
+    """
+
+    max_bytes: int = MAX_ATTACHMENT_BYTES
+    max_count: int = MAX_ATTACHMENT_COUNT
+    max_total_bytes: int = MAX_TOTAL_ATTACHMENT_BYTES
+    allowed_mime_types: tuple[str, ...] | None = None
+
+    def __post_init__(self) -> None:
+        for name in ("max_bytes", "max_count", "max_total_bytes"):
+            value = getattr(self, name)
+            if not isinstance(value, int) or isinstance(value, bool) or value < 1:
+                raise ValueError(f"upload limit {name} must be a positive integer, got {value!r}")
+        if self.max_total_bytes < self.max_bytes:
+            raise ValueError(
+                f"upload limit max_total_bytes ({self.max_total_bytes}) is below max_bytes ({self.max_bytes}): "
+                "a single file at the per-file cap could never be sent"
+            )
+        if self.allowed_mime_types is not None:
+            if isinstance(self.allowed_mime_types, str):
+                raise ValueError("upload limit allowed_mime_types must be a sequence of types, not one string")
+            types = tuple(str(mime) for mime in self.allowed_mime_types)
+            if not types:
+                raise ValueError("upload limit allowed_mime_types must list at least one type, or be None for any")
+            object.__setattr__(self, "allowed_mime_types", types)
+
+    def to_payload(self) -> dict[str, Any]:
+        return {
+            "max_bytes": self.max_bytes,
+            "max_count": self.max_count,
+            "max_total_bytes": self.max_total_bytes,
+            "allowed_mime_types": list(self.allowed_mime_types) if self.allowed_mime_types is not None else None,
+        }
+
+
 @dataclass
 class Artifact:
     """A file an agent produced during a turn."""
@@ -174,6 +220,26 @@ def attachment_parts(run_input: RunAgentInput) -> list[Any]:
     return [part for part in content if getattr(part, "type", None) in MULTIMODAL_PART_TYPES]
 
 
+def replayed_attachment_parts(run_input: RunAgentInput) -> list[Any]:
+    """The multimodal parts on the **newest user message** of a replay, in order — a resume's input.
+
+    A resume run carries no new trailing user message (ADR 0005): the client replays the whole
+    conversation and the trailing entry is the assistant's interrupt summary, so
+    :func:`attachment_parts` finds nothing. The file the approved rerun answers about sits on the
+    newest user message instead — and that message came out of client-replayed history the request
+    gate never judged, so the gate judges it here, with the same limits, before anything streams.
+    Empty when that message carries plain text: an older attachment is not this turn's input.
+    """
+    for message in reversed(run_input.messages or []):
+        if getattr(message, "role", None) != "user":
+            continue
+        content = getattr(message, "content", None)
+        if not isinstance(content, list):
+            return []
+        return [part for part in content if getattr(part, "type", None) in MULTIMODAL_PART_TYPES]
+    return []
+
+
 def _estimated_bytes(value: str) -> int:
     """Decoded size of a base64 ``data`` source, estimated from its length (no full decode)."""
     if value.startswith("data:") and ";base64," in value:
@@ -181,33 +247,63 @@ def _estimated_bytes(value: str) -> int:
     return (len(value) * 3) // 4
 
 
+def _decodes(value: str) -> bool:
+    """Whether a ``data`` source's payload is base64 (raw, or behind a ``data:...;base64,`` prefix)."""
+    if value.startswith("data:") and ";base64," in value:
+        value = value.split(";base64,", 1)[1]
+    try:
+        base64.b64decode(value, validate=True)
+    except (binascii.Error, ValueError):
+        return False
+    return True
+
+
 def _is_inline_url_source(value: str) -> bool:
     """A ``url`` source that is really inline content: a ``data:`` URI, or too long to be a URL."""
     return value.lstrip().lower().startswith("data:") or len(value) > MAX_URL_SOURCE_CHARS
 
 
-def reject_attachments(parts: list[Any]) -> tuple[str, str] | None:
+def reject_attachments(parts: list[Any], limits: _UploadLimits | None = None) -> tuple[str, str] | None:
     """Why this message's attachments must be refused, as ``(message, code)`` — ``None`` accepts.
 
-    The server-side backstop, checked before anything is streamed, stored, or run: per-part ``data``
-    sources against ``MAX_ATTACHMENT_BYTES`` (estimated from the base64 length, nothing is decoded
-    just to be rejected), ``url`` sources against :func:`_is_inline_url_source` (an upload must ride
-    a ``data`` source, where the size caps apply), and the message as a whole against
-    ``MAX_ATTACHMENT_COUNT`` / ``MAX_TOTAL_ATTACHMENT_BYTES``.
+    The server-side backstop, checked before anything is streamed, stored, or run, against
+    ``limits`` (core's caps when the application set none): every part's declared type against
+    ``allowed_mime_types``, per-part ``data`` sources against ``max_bytes`` (estimated from the
+    base64 length, so an oversized part is refused without decoding it) and then for being base64
+    at all, ``url`` sources against :func:`_is_inline_url_source` (an upload must ride a ``data``
+    source, where the size caps apply), and the message as a whole against ``max_count`` /
+    ``max_total_bytes``.
+
+    Decodability is proven here, not left to dehydration: a part that cannot be decoded has no
+    bytes to store, and skipping it there left the adapters forwarding its raw text to the model as
+    though it were a file. The decode is one pass over an already size-capped payload, and it
+    happens before any blob of a sibling part is written.
     """
-    if len(parts) > MAX_ATTACHMENT_COUNT:
-        return (f"a message may carry at most {MAX_ATTACHMENT_COUNT} attachments", "too_many_attachments")
+    limits = limits or _UploadLimits()
+    if len(parts) > limits.max_count:
+        return (f"a message may carry at most {limits.max_count} attachments", "too_many_attachments")
     total = 0
     for index, part in enumerate(parts):
         source = getattr(part, "source", None)
         source_type = getattr(source, "type", None)
+        mime = getattr(source, "mime_type", None)
+        if limits.allowed_mime_types is not None and mime not in limits.allowed_mime_types:
+            return (
+                f"attachment {_attachment_name(part, index)!r} has type {mime or 'unknown'!r}, which is not accepted",
+                "attachment_type_not_allowed",
+            )
         if source_type == "data":
             size = _estimated_bytes(source.value)
-            if size > MAX_ATTACHMENT_BYTES:
-                limit_mb = MAX_ATTACHMENT_BYTES // (1024 * 1024)
+            if size > limits.max_bytes:
+                limit_mb = limits.max_bytes / (1024 * 1024)
                 return (
-                    f"attachment {_attachment_name(part, index)!r} exceeds the {limit_mb} MB upload limit",
+                    f"attachment {_attachment_name(part, index)!r} exceeds the {limit_mb:g} MB upload limit",
                     "attachment_too_large",
+                )
+            if not _decodes(source.value):
+                return (
+                    f"attachment {_attachment_name(part, index)!r} is not valid base64 (upload the file again)",
+                    "attachment_invalid",
                 )
             total += size
         elif source_type == "url" and _is_inline_url_source(source.value):
@@ -216,9 +312,9 @@ def reject_attachments(parts: list[Any]) -> tuple[str, str] | None:
                 "not inline data (upload file bytes as a data source)",
                 "attachment_invalid",
             )
-    if total > MAX_TOTAL_ATTACHMENT_BYTES:
-        limit_mb = MAX_TOTAL_ATTACHMENT_BYTES // (1024 * 1024)
-        return (f"attachments exceed the {limit_mb} MB combined upload limit", "attachments_too_large")
+    if total > limits.max_total_bytes:
+        limit_mb = limits.max_total_bytes / (1024 * 1024)
+        return (f"attachments exceed the {limit_mb:g} MB combined upload limit", "attachments_too_large")
     return None
 
 

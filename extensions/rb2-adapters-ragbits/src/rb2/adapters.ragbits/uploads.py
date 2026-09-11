@@ -13,6 +13,13 @@ attachments cannot ride the turn's input the way they do on Claude and OpenAI. T
 the agent's *history* instead, as a user message of their own, immediately before the turn's text
 input — two consecutive user messages reading "here are the files", then "here's my question".
 Providers accept that ordering, and it keeps the text on the path v1 actually supports.
+
+**The other delivery.** An interface mounted with ``attachments_in_context=True`` reads its files
+off ``ChatContext.attachments`` — the list v1's own browser put there, ``{"filename", "mime_type",
+"base64"}`` per file (:func:`context_attachments`, ADR 0101) — and gets no synthesized history
+message before the turn: it renders a document as a document itself. After the turn the accepted
+files are retained in memory as provider-native parts (:func:`context_attachments_message`), so a
+later turn still sees them, exactly once.
 """
 
 from __future__ import annotations
@@ -22,7 +29,7 @@ from pathlib import PurePosixPath
 from typing import Any
 
 from ag_ui.core import RunAgentInput
-from rb2.core.artifacts import MULTIMODAL_PART_TYPES, attachment_parts, reject_attachments
+from rb2.core.artifacts import attachment_parts, reject_attachments, replayed_attachment_parts
 
 logger = logging.getLogger("serve")
 
@@ -114,25 +121,23 @@ def _resumed_attachment_parts(run_input: RunAgentInput) -> list[Any]:
     ``reject_attachments`` on the request path, which must judge only the turn's *new* input. Teaching
     it to look back would re-examine — and re-reject — replayed history on every single turn.
     """
-    for message in reversed(run_input.messages or []):
-        if getattr(message, "role", None) != "user":
-            continue
-        content = getattr(message, "content", None)
-        if not isinstance(content, list):
-            return []  # the newest user message carries plain text: nothing was attached
-        parts = [part for part in content if getattr(part, "type", None) in MULTIMODAL_PART_TYPES]
-        # The request path's server-side backstop (`reject_attachments`) judged the trailing
-        # message of a *fresh* turn; a resume run's attachments come out of client-replayed
-        # history, which that gate never saw. Re-judge them here, before anything is inlined
-        # into the model request or the persisted memory journal — a fabricated resume carrying
-        # a 500 MB part must not become the one path around every upload cap. Refused parts are
-        # dropped with a log line (repair-or-drop, like the rest of this module): the turn is
-        # already streaming, so there is no 4xx left to send.
-        if parts and (refusal := reject_attachments(parts)) is not None:
-            logger.warning("dropping resumed attachments: %s (%s)", *refusal)
-            return []
-        return parts
-    return []
+    parts = replayed_attachment_parts(run_input)
+    # The request gate judges this same message, with the application's limits, before the run
+    # starts (`runtime.run_turn`). This is the backstop for a host that reached the adapter another
+    # way, with core's caps: refused parts are dropped with a log line (repair-or-drop, like the
+    # rest of this module) — the turn is already streaming, so there is no 4xx left to send.
+    if parts and (refusal := reject_attachments(parts)) is not None:
+        logger.warning("dropping resumed attachments: %s (%s)", *refusal)
+        return []
+    return parts
+
+
+def _bare_base64(value: str) -> str:
+    """A data source's payload as bare base64 — what v1's browser sent — with any ``data:`` URI
+    wrapper removed."""
+    if value.startswith("data:") and ";base64," in value:
+        return value.split(";base64,", 1)[1]
+    return value
 
 
 def content_parts(run_input: RunAgentInput, *, resuming: bool = False) -> list[dict[str, Any]]:
@@ -161,12 +166,19 @@ def attachments_message(run_input: RunAgentInput, *, resuming: bool = False) -> 
     return {"role": "user", "content": parts} if parts else None
 
 
-def upload_files(run_input: RunAgentInput) -> list[Any]:
+def upload_files(run_input: RunAgentInput, *, resuming: bool = False) -> list[Any]:
     """The turn's uploads as FastAPI ``UploadFile``s — what a v1 ``upload_handler`` expects.
 
     v1 receives uploads on their own multipart endpoint; ragbits carries them inline on the run, so
     one is synthesized per attachment. A ``url``-sourced part has no bytes to hand over and is
-    skipped: the handler's whole purpose is to read content it can index.
+    skipped: the handler's whole purpose is to read content it can index. ``resuming`` selects the
+    backward walk a confirmation resume needs (:func:`_resumed_attachment_parts`): the rerun answers
+    about that file, so the handler has to see it too.
+
+    A data source that is not base64 **refuses the turn**. The request gate
+    (``rb2.core.artifacts.reject_attachments``) already refuses one before the run; this is the
+    adapter's backstop for input that reached it another way, because skipping the file here while
+    :func:`content_parts` still forwarded its raw text to the model was exactly the hole.
 
     Imported lazily — this is the only part of the module that needs FastAPI, and the agent-level
     path (which does not) imports the rest.
@@ -179,19 +191,16 @@ def upload_files(run_input: RunAgentInput) -> list[Any]:
     from starlette.datastructures import Headers
 
     files: list[Any] = []
-    for index, part in enumerate(attachment_parts(run_input)):
+    source_parts = _resumed_attachment_parts(run_input) if resuming else attachment_parts(run_input)
+    for index, part in enumerate(source_parts):
         source = part.source
         if source.type != "data":
             logger.debug("skipping url-sourced %r attachment: upload_handler needs bytes", part.type)
             continue
-        value = source.value
-        if value.startswith("data:") and ";base64," in value:
-            value = value.split(";base64,", 1)[1]
         try:
-            data = base64.b64decode(value, validate=True)
-        except (binascii.Error, ValueError):
-            logger.warning("skipping %r attachment: content is not valid base64", part.type)
-            continue
+            data = base64.b64decode(_bare_base64(source.value), validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise ValueError("An attachment could not be decoded; re-attach the file and try again.") from exc
         mime = source.mime_type or "application/octet-stream"
         files.append(
             UploadFile(
@@ -205,43 +214,45 @@ def upload_files(run_input: RunAgentInput) -> list[Any]:
 
 
 def context_attachments(run_input: RunAgentInput, *, resuming: bool = False) -> list[dict[str, str]]:
-    """Inline attachments for interfaces that consume structured files on ChatContext.
+    """The turn's uploads in the shape v1's browser put on ``ChatContext.attachments`` (ADR 0101).
 
-    Refuse URL inputs: these interfaces require validated bytes and must not fetch client URLs.
-    The same selection is used on sends and confirmation resumes.
+    One ``{"filename", "mime_type", "base64"}`` entry per part, in order, for an interface mounted
+    with ``attachments_in_context=True``. ``resuming`` selects the newest replayed user message
+    instead of the tail — the same walk :func:`_resumed_attachment_parts` takes — because on a
+    confirmation resume the trailing message is v1's assistant summary.
+
+    Everything here **refuses the turn** rather than dropping: such an interface wants validated
+    bytes for every file it is told about. The request gate's verdict is re-applied as a backstop
+    (the gate itself judges a resume's replayed message with the application's limits), a ``url``
+    source has no bytes to hand over and v1 never took a link in place of a file, and a part type
+    v1 cannot express (audio, video) has no v1 shape to fall back to.
     """
-    parts = attachment_parts(run_input)
-    if resuming:
-        for message in reversed(run_input.messages or []):
-            if getattr(message, "role", None) == "user":
-                content = getattr(message, "content", None)
-                parts = (
-                    [part for part in content if getattr(part, "type", None) in MULTIMODAL_PART_TYPES]
-                    if isinstance(content, list)
-                    else []
-                )
-                break
-    if refusal := reject_attachments(parts):
+    parts = replayed_attachment_parts(run_input) if resuming else attachment_parts(run_input)
+    if (refusal := reject_attachments(parts)) is not None:
         raise ValueError(refusal[0])
-    result: list[dict[str, str]] = []
+    entries: list[dict[str, str]] = []
     for index, part in enumerate(parts):
-        if part.type not in _SUPPORTED or part.source.type != "data":
+        if part.type not in _SUPPORTED:
             raise ValueError("This attachment type is not supported. Upload an image or document file.")
-        value = part.source.value
-        if value.startswith("data:") and ";base64," in value:
-            value = value.split(";base64,", 1)[1]
-        result.append(
+        if part.source.type != "data":
+            raise ValueError("A linked file is not supported here. Upload the file itself.")
+        entries.append(
             {
                 "filename": _safe_filename(part, index),
                 "mime_type": part.source.mime_type or "application/octet-stream",
-                "base64": value,
+                "base64": _bare_base64(part.source.value),
             }
         )
-    return result
+    return entries
 
 
 def context_attachments_message(attachments: list[dict[str, str]]) -> dict[str, Any] | None:
-    """Retain accepted context files for later turns using provider-native file content."""
+    """The accepted context files as one v1 user message, for the memory journal (ADR 0101).
+
+    Written after the turn, not fed to it: the interface already had the files on the context.
+    Images ride ``image_url``, everything else ``file`` — the provider-native shapes — so a later
+    turn's model sees the file the way a document should be seen, once.
+    """
     parts = []
     for attachment in attachments:
         mime = attachment["mime_type"]

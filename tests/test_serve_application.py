@@ -32,7 +32,38 @@ def test_setters_shape_the_config_payload():
 def test_set_uploads_flags_the_config_payload():
     app = rb2.create_app()
     assert app.ui.to_payload()["supports_upload"] is False
+    assert "upload_limits" not in app.ui.to_payload()  # nothing to pre-validate against when off
     assert app.set_uploads(True).ui.to_payload()["supports_upload"] is True
+
+
+def test_uploads_publish_cores_limits_unless_the_application_narrows_them():
+    """`ui.upload_limits` is the composer's one source of truth (ADR 0102): core's caps when the
+    application set none, the application's when it did — the same object the request gate holds."""
+    from rb2.core.artifacts import MAX_ATTACHMENT_BYTES, MAX_ATTACHMENT_COUNT, MAX_TOTAL_ATTACHMENT_BYTES
+
+    app = rb2.create_app().set_uploads(True)
+    assert app.ui.to_payload()["upload_limits"] == {
+        "max_bytes": MAX_ATTACHMENT_BYTES,
+        "max_count": MAX_ATTACHMENT_COUNT,
+        "max_total_bytes": MAX_TOTAL_ATTACHMENT_BYTES,
+        "allowed_mime_types": None,
+    }
+
+    app.set_uploads(True, max_bytes=10 * 1024 * 1024, max_count=5, allowed_mime_types=["image/png", "application/pdf"])
+    assert app.ui.to_payload()["upload_limits"] == {
+        "max_bytes": 10 * 1024 * 1024,
+        "max_count": 5,
+        "max_total_bytes": MAX_TOTAL_ATTACHMENT_BYTES,
+        "allowed_mime_types": ["image/png", "application/pdf"],
+    }
+    # a bare re-enable — what an adapter does when it finds an upload handler — keeps them
+    assert app.set_uploads(True).ui.to_payload()["upload_limits"]["max_count"] == 5
+    # and the request gate is built from the very same values
+    runtime_limits = app.fastapi(adapters={}, extensions={}).state.lifecycle.runtime.upload_limits
+    assert runtime_limits.to_payload() == app.ui.to_payload()["upload_limits"]
+
+    with pytest.raises(ValueError, match="below max_bytes"):
+        app.set_uploads(True, max_bytes=50 * 1024 * 1024)
 
 
 def test_create_app_kwargs_match_setters():

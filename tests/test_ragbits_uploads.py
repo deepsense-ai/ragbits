@@ -15,7 +15,7 @@ import pytest
 from ag_ui.core import RunAgentInput
 from rb2.adapters.ragbits import RagbitsAgentAdapter
 from rb2.adapters.ragbits.uploads import attachments_message, content_parts, context_attachments, upload_files
-from rb2.adapters.ragbits.uploads import attachments_message, content_parts, upload_files
+from rb2.core.adapter import TurnContext
 
 from .test_serve_ragbits_adapter import _handle, _StubAgent, _usage
 
@@ -116,14 +116,70 @@ def test_url_sourced_attachments_have_no_bytes_to_hand_a_handler():
     )
 
 
-def test_undecodable_content_is_skipped_not_raised(caplog):
-    with caplog.at_level("WARNING", logger="serve"):
-        files = upload_files(
-            _run_input([{"type": "image", "source": {"type": "data", "value": "!!!", "mimeType": "image/png"}}])
-        )
+def test_undecodable_content_refuses_the_turn():
+    """The request gate (``reject_attachments``) already refuses a data source that is not base64;
+    this is the adapter's own backstop for input that reached it another way. Skipping the file
+    while the history translation still forwarded its raw text was the hole."""
+    with pytest.raises(ValueError, match="could not be decoded"):
+        upload_files(_run_input([{"type": "document", "source": _data("text/plain") | {"value": "%%not-base64%%"}}]))
 
-    assert files == []
-    assert "not valid base64" in caplog.text
+
+def test_upload_files_walk_back_on_a_resume():
+    """The handler must see a resumed file too — it is the same input the rerun answers about."""
+    assert upload_files(_resume_replay()) == []  # the tail is the assistant's summary
+    (upload,) = upload_files(_resume_replay(), resuming=True)
+    assert upload.content_type == "application/pdf"
+
+
+def test_a_resumed_undecodable_attachment_is_refused_like_any_other(caplog):
+    """An undecodable data source is now one of the things the gate refuses. On a resume the history
+    delivery's verdict is repair-or-drop (the turn is already streaming); the context delivery, which
+    owes the interface validated bytes for every file, refuses the turn instead."""
+    run_input = _resume_replay()
+    run_input.messages[0].content[0].source.value = "%%not-base64%%"
+
+    with caplog.at_level("WARNING"):
+        assert upload_files(run_input, resuming=True) == []
+        assert content_parts(run_input, resuming=True) == []
+    assert "dropping resumed attachments" in caplog.text
+    with pytest.raises(ValueError, match="not valid base64"):
+        context_attachments(run_input, resuming=True)
+
+
+# --- delivery on the context (ADR 0101) — the shape, url and resume cases are in
+# test_ragbits_context_uploads.py; these are the edges around them.
+
+
+def test_a_data_uri_source_is_reduced_to_bare_base64_on_the_context():
+    """v1's browser sent bare base64; a ``data:`` URI riding a data source is unwrapped so the
+    app's decoder sees what it always saw."""
+    source = {"type": "data", "value": f"data:image/png;base64,{B64}", "mimeType": "image/png"}
+
+    (entry,) = context_attachments(_run_input([{"type": "image", "source": source}]))
+
+    assert entry["base64"] == B64
+
+
+def test_no_attachments_means_an_empty_context_list():
+    assert context_attachments(_run_input("plain text")) == []
+    assert context_attachments(_run_input([{"type": "text", "text": "only text"}])) == []
+
+
+def test_an_unsupported_part_refuses_the_turn_on_the_context():
+    """Off the context an audio part is dropped with a warning (there is no v1 shape for it); on the
+    context the interface expects validated bytes for every file it is told about, so it refuses."""
+    with pytest.raises(ValueError, match="not supported"):
+        context_attachments(_run_input([{"type": "audio", "source": _data("audio/wav")}]))
+
+
+def test_the_context_and_the_history_walk_back_the_same_way_on_a_resume():
+    run_input = _resume_replay()
+
+    assert context_attachments(run_input) == []  # the tail is the assistant's summary
+    (entry,) = context_attachments(run_input, resuming=True)
+    (part,) = content_parts(run_input, resuming=True)
+    assert entry["mime_type"] == "application/pdf"
+    assert part["image_url"]["url"] == f"data:application/pdf;base64,{entry['base64']}"
 
 
 # --- the adapter --------------------------------------------------------------------------------

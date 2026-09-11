@@ -66,7 +66,13 @@ from .adapter import (
     memory_outcome_of,
     memory_policy_of,
 )
-from .artifacts import attachment_parts, dehydrate_attachments, reject_attachments
+from .artifacts import (
+    _UploadLimits,
+    attachment_parts,
+    dehydrate_attachments,
+    reject_attachments,
+    replayed_attachment_parts,
+)
 from .capability import Capability, merge_capabilities, reset_turn_capabilities, set_turn_capabilities
 from .config import default_agent
 from .context import reset_turn_context, set_turn_context
@@ -74,6 +80,7 @@ from .epilogue import ANNOTATIONS_EXTRA_KEY, DEFAULT_EPILOGUE_BUDGET_S, Epilogue
 from .events import (
     assistant_text_from_events,
     event_to_wire,
+    is_resume,
     last_user_message,
     new_id,
     user_message_event,
@@ -347,6 +354,7 @@ class AgentRuntime:
         user_names: UserNames | None = None,
         access: AccessPolicy | None = None,
         erase_usage: str = "tombstone",
+        upload_limits: _UploadLimits | None = None,
     ) -> None:
         if erase_usage not in ERASE_USAGE_MODES:
             raise ValueError(f"erase_usage must be one of {ERASE_USAGE_MODES}, got {erase_usage!r}")
@@ -376,6 +384,10 @@ class AgentRuntime:
         # an application whose policy transforms the title sets it; one that redacts events
         # only keeps the early title and the sidebar entry it gives a run killed mid-stream.
         self.defer_title = defer_title
+        # The attachment caps the request gate enforces — the application's when it set them
+        # (`RagbitsApp.set_uploads`), core's otherwise; the same values the web channel publishes as
+        # `ui.upload_limits`, so the composer refuses what this gate would refuse.
+        self.upload_limits: _UploadLimits = upload_limits or _UploadLimits()
         self._user_names: UserNames = user_names or _no_user_names
         # The one access decision (ADR 0017, ADR 0059), resolved once at construction: which
         # extension answers "may this caller reach a conversation they do not own". Resolved from
@@ -673,7 +685,7 @@ class AgentRuntime:
                 # Reject abusive uploads before running the agent — oversized parts, inline data
                 # smuggled through a url source, too many/too large in aggregate. The client cap is
                 # advisory; this is the server-side backstop. Nothing is streamed, persisted, or run.
-                rejection = reject_attachments(parts)
+                rejection = reject_attachments(parts, self.upload_limits)
                 if rejection is not None:
                     message, code = rejection
                     await queue.put(RunErrorEvent(message=message, code=code))
@@ -690,6 +702,16 @@ class AgentRuntime:
                 buffered.append(
                     event_to_wire(user_message_event(*user, attachments=attachments or None, author=author))
                 )
+            elif is_resume(payload):
+                # A resume's file sits on the replayed user message, not the tail, and that message
+                # is client-supplied history this gate never judged: a fabricated resume must not be
+                # the one path around the application's limits. Judged, not stored — nothing new to
+                # dehydrate or log. The adapters walk to the same message for the file they hand on.
+                rejection = reject_attachments(replayed_attachment_parts(payload), self.upload_limits)
+                if rejection is not None:
+                    message, code = rejection
+                    await queue.put(RunErrorEvent(message=message, code=code))
+                    return
 
             if row is None:
                 # First contact: register the conversation before a single token streams, so a client

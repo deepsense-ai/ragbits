@@ -9,16 +9,19 @@ from __future__ import annotations
 import asyncio
 import base64
 
+import pytest
 from ag_ui.core import RunAgentInput
 from rb2.core import artifacts
 from rb2.core.adapter import TurnContext
 from rb2.core.artifacts import (
     ArtifactSink,
+    _UploadLimits,
     attachment_parts,
     dehydrate_attachments,
     drain_artifacts,
     emit_artifact,
     reject_attachments,
+    replayed_attachment_parts,
     reset_artifact_sink,
     set_artifact_sink,
 )
@@ -101,7 +104,7 @@ def _user(content) -> dict:
     return {"id": "m", "role": "user", "content": content}
 
 
-def test_reject_attachments_flags_data_sources_over_the_per_part_limit(monkeypatch):
+def test_reject_attachments_flags_data_sources_over_the_per_part_limit():
     big = base64.b64encode(b"x" * 5000).decode()
     parts = attachment_parts(
         _run_input(
@@ -119,16 +122,117 @@ def test_reject_attachments_flags_data_sources_over_the_per_part_limit(monkeypat
             ]
         )
     )
-    monkeypatch.setattr(artifacts, "MAX_ATTACHMENT_BYTES", 1000)
-    rejection = reject_attachments(parts)
+    rejection = reject_attachments(parts, _UploadLimits(max_bytes=1000))
     assert rejection is not None
     message, code = rejection
     assert code == "attachment_too_large"
     assert "big.txt" in message
 
-    monkeypatch.setattr(artifacts, "MAX_ATTACHMENT_BYTES", 1_000_000)
-    assert reject_attachments(parts) is None
+    assert reject_attachments(parts, _UploadLimits(max_bytes=1_000_000)) is None
+    assert reject_attachments(parts) is None  # core's default cap is far above 5 KB
     assert reject_attachments([]) is None
+
+
+def _parts(*specs: tuple[str, str]) -> list:
+    """Attachment parts from ``(type, mimeType)`` pairs, each carrying five bytes of data."""
+    payload = base64.b64encode(b"BYTES").decode()
+    return attachment_parts(
+        _run_input(
+            [
+                _user(
+                    [
+                        {"type": kind, "source": {"type": "data", "value": payload, "mimeType": mime}}
+                        for kind, mime in specs
+                    ]
+                )
+            ]
+        )
+    )
+
+
+def test_reject_attachments_applies_the_applications_limits():
+    """The application narrows core's caps (ADR 0102): a count it set, a type list it set — the same
+    values the composer reads, so what the browser refuses and what the gate refuses agree."""
+    limits = _UploadLimits(max_count=1, allowed_mime_types=("image/png", "application/pdf"))
+
+    assert reject_attachments(_parts(("image", "image/png")), limits) is None
+
+    rejection = reject_attachments(_parts(("image", "image/png"), ("image", "image/png")), limits)
+    assert rejection is not None and rejection[1] == "too_many_attachments"
+    assert "at most 1 " in rejection[0]
+
+    rejection = reject_attachments(_parts(("document", "text/plain")), limits)
+    assert rejection is not None and rejection[1] == "attachment_type_not_allowed"
+    assert "text/plain" in rejection[0]
+
+    # the list applies to a url source's declared type as well
+    linked = attachment_parts(
+        _run_input(
+            [_user([{"type": "image", "source": {"type": "url", "value": "https://x/a.gif", "mimeType": "image/gif"}}])]
+        )
+    )
+    rejection = reject_attachments(linked, limits)
+    assert rejection is not None and rejection[1] == "attachment_type_not_allowed"
+
+
+def test_reject_attachments_applies_the_applications_total_cap():
+    # Each test part carries five bytes, which the gate estimates from its 8-character base64 as 6
+    # (padding counts — the estimate errs high, never low).
+    limits = _UploadLimits(max_bytes=5, max_total_bytes=6)
+
+    rejection = reject_attachments(_parts(("image", "image/png")), limits)
+    assert rejection is not None and rejection[1] == "attachment_too_large"
+
+    limits = _UploadLimits(max_bytes=6, max_total_bytes=6)
+    assert reject_attachments(_parts(("image", "image/png")), limits) is None
+    rejection = reject_attachments(_parts(("image", "image/png"), ("image", "image/png")), limits)
+    assert rejection is not None and rejection[1] == "attachments_too_large"
+
+
+def test_upload_limits_default_to_cores_caps_and_validate():
+    limits = _UploadLimits()
+    assert (limits.max_bytes, limits.max_count, limits.max_total_bytes, limits.allowed_mime_types) == (
+        artifacts.MAX_ATTACHMENT_BYTES,
+        artifacts.MAX_ATTACHMENT_COUNT,
+        artifacts.MAX_TOTAL_ATTACHMENT_BYTES,
+        None,
+    )
+    assert _UploadLimits(allowed_mime_types=["image/png"]).allowed_mime_types == ("image/png",)
+    assert _UploadLimits(max_bytes=2, max_total_bytes=2).to_payload() == {
+        "max_bytes": 2,
+        "max_count": artifacts.MAX_ATTACHMENT_COUNT,
+        "max_total_bytes": 2,
+        "allowed_mime_types": None,
+    }
+    with pytest.raises(ValueError, match="positive integer"):
+        _UploadLimits(max_bytes=0)
+    with pytest.raises(ValueError, match="positive integer"):
+        _UploadLimits(max_count=True)
+    with pytest.raises(ValueError, match="below max_bytes"):
+        _UploadLimits(max_bytes=10, max_total_bytes=5)
+    with pytest.raises(ValueError, match="at least one type"):
+        _UploadLimits(allowed_mime_types=())
+    with pytest.raises(ValueError, match="not one string"):
+        _UploadLimits(allowed_mime_types="image/png")
+
+
+def test_replayed_attachment_parts_read_the_newest_user_message():
+    """A resume's tail is the assistant's summary; the file the rerun answers about sits on the
+    newest user message, and an older one is not this turn's input."""
+    png = {"type": "image", "source": {"type": "data", "value": "QllURVM=", "mimeType": "image/png"}}
+    replay = [
+        _user([{"type": "text", "text": "send it"}, png]),
+        {"id": "a", "role": "assistant", "content": "Approve?"},
+    ]
+
+    assert attachment_parts(_run_input(replay)) == []
+    assert [p.type for p in replayed_attachment_parts(_run_input(replay))] == ["image"]
+    # plain text on the newest user message: nothing was attached, whatever came before
+    stale = [_user([png]), {"id": "u2", "role": "user", "content": "and now?"}, replay[1]]
+    assert replayed_attachment_parts(_run_input(stale)) == []
+    # on a fresh turn both walks agree
+    fresh = [_user([{"type": "text", "text": "look"}, png])]
+    assert replayed_attachment_parts(_run_input(fresh)) == attachment_parts(_run_input(fresh))
 
 
 def test_reject_attachments_refuses_inline_shaped_url_sources():
@@ -149,19 +253,16 @@ def test_reject_attachments_refuses_inline_shaped_url_sources():
     assert reject_attachments(_url_parts("https://x/y.png")) is None
 
 
-def test_reject_attachments_caps_count_and_aggregate_size(monkeypatch):
+def test_reject_attachments_caps_count_and_aggregate_size():
     b64 = base64.b64encode(b"x" * 600).decode()
     source = {"type": "data", "value": b64, "mimeType": "text/plain"}
     parts = attachment_parts(_run_input([_user([{"type": "document", "source": source} for _ in range(3)])]))
 
-    monkeypatch.setattr(artifacts, "MAX_ATTACHMENT_COUNT", 2)
-    rejection = reject_attachments(parts)
+    rejection = reject_attachments(parts, _UploadLimits(max_count=2))
     assert rejection is not None and rejection[1] == "too_many_attachments"
 
     # Each part is under the per-part cap, but together they exceed the message budget.
-    monkeypatch.setattr(artifacts, "MAX_ATTACHMENT_COUNT", 10)
-    monkeypatch.setattr(artifacts, "MAX_TOTAL_ATTACHMENT_BYTES", 1500)
-    rejection = reject_attachments(parts)
+    rejection = reject_attachments(parts, _UploadLimits(max_count=10, max_bytes=1000, max_total_bytes=1500))
     assert rejection is not None and rejection[1] == "attachments_too_large"
 
 

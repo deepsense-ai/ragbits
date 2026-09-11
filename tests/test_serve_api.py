@@ -14,6 +14,7 @@ import json
 import time
 
 import pytest
+import rb2
 from ag_ui.core import (
     RunErrorEvent,
     RunFinishedEvent,
@@ -1397,6 +1398,102 @@ def test_agui_rejects_inline_data_smuggled_through_a_url_source(client, db_conn,
     assert [e["type"] for e in events] == ["RUN_ERROR"]
     assert events[0]["code"] == "attachment_invalid"
     assert _run_and_load_events(db_conn, tenant, "conv-smuggle-inline") == []
+
+
+def test_agui_rejects_an_undecodable_attachment_before_the_run(client, db_conn, tenant):
+    """A data source that is not base64 has no bytes to store — dehydration used to drop it from the
+    log while the adapter still forwarded the raw text to the model. Refused at the gate instead,
+    before any blob is written or anything streamed."""
+    payload = _run_payload("conv-undecodable", "look")
+    payload["messages"][-1]["content"] = [
+        {"type": "text", "text": "look"},
+        {"type": "document", "source": {"type": "data", "value": "this is not base64!!", "mimeType": "text/plain"}},
+    ]
+    response = client.post("/agui", json=payload)
+    events = _sse_events(response.text)
+    assert [e["type"] for e in events] == ["RUN_ERROR"]
+    assert events[0]["code"] == "attachment_invalid"
+    assert "attachment-1" in events[0]["message"]
+    assert _run_and_load_events(db_conn, tenant, "conv-undecodable") == []
+
+
+def test_agui_enforces_the_applications_upload_limits_and_publishes_them(db_conn, tenant, monkeypatch):
+    """What `/api/config` tells the composer and what the gate refuses are one object (ADR 0102)."""
+    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
+    monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
+    application = rb2.create_app().set_uploads(True, max_count=1, allowed_mime_types=["image/png"])
+    app = application.fastapi(adapters={"stub": StubAdapter()}, db=db_conn)
+    with TestClient(app) as client:
+        published = client.get("/api/config").json()["ui"]["upload_limits"]
+        assert published["max_count"] == 1
+        assert published["allowed_mime_types"] == ["image/png"]
+
+        payload = _upload_payload("conv-limits-type", "look", b"PNG")
+        payload["messages"][-1]["content"][1]["source"]["mimeType"] = "text/plain"
+        events = _sse_events(client.post("/agui", json=payload).text)
+        assert [e["type"] for e in events] == ["RUN_ERROR"]
+        assert events[0]["code"] == "attachment_type_not_allowed"
+
+        payload = _upload_payload("conv-limits-count", "look", b"PNG")
+        payload["messages"][-1]["content"].append(dict(payload["messages"][-1]["content"][1]))
+        events = _sse_events(client.post("/agui", json=payload).text)
+        assert [e["type"] for e in events] == ["RUN_ERROR"]
+        assert events[0]["code"] == "too_many_attachments"
+
+        # within the limits the turn runs as before
+        events = _sse_events(client.post("/agui", json=_upload_payload("conv-limits-ok", "look", b"PNG")).text)
+        assert events[-1]["type"] == "RUN_FINISHED"
+    assert _run_and_load_events(db_conn, tenant, "conv-limits-type") == []
+    assert _run_and_load_events(db_conn, tenant, "conv-limits-count") == []
+
+
+def _resume_payload(thread_id: str, parts: list[dict], run_id: str = "run-2") -> dict:
+    """A run shaped like a confirmation resume: the user's message with its files, the assistant's
+    interrupt summary trailing it, and one resolved ``resume`` entry."""
+    payload = _run_payload(thread_id, "send it", run_id=run_id)
+    payload["messages"] = [
+        {"id": "u1", "role": "user", "content": [{"type": "text", "text": "send it"}, *parts]},
+        {"id": "a1", "role": "assistant", "content": "I need your approval first."},
+    ]
+    payload["resume"] = [{"interruptId": "c-1", "status": "resolved", "payload": {"approved": True}}]
+    return payload
+
+
+def test_agui_judges_a_resumes_replayed_attachments_with_the_applications_limits(db_conn, tenant, monkeypatch):
+    """A resume carries no new trailing message, so the gate used to skip it — and the replayed
+    history is client-supplied, so a fabricated resume was the one path around the application's
+    limits (ADR 0102). Same limits, same refusal, before anything streams."""
+    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
+    monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
+    application = rb2.create_app().set_uploads(True, max_count=1, allowed_mime_types=["image/png"])
+    app = application.fastapi(adapters={"stub": StubAdapter()}, db=db_conn)
+    png = {
+        "type": "image",
+        "source": {"type": "data", "value": base64.b64encode(b"PNG").decode(), "mimeType": "image/png"},
+    }
+    txt = {"type": "document", "source": {"type": "data", "value": "aGVsbG8=", "mimeType": "text/plain"}}
+    with TestClient(app) as client:
+        events = _sse_events(client.post("/agui", json=_resume_payload("conv-resume-type", [txt])).text)
+        assert [e["type"] for e in events] == ["RUN_ERROR"]
+        assert events[0]["code"] == "attachment_type_not_allowed"
+
+        events = _sse_events(client.post("/agui", json=_resume_payload("conv-resume-count", [png, png])).text)
+        assert [e["type"] for e in events] == ["RUN_ERROR"]
+        assert events[0]["code"] == "too_many_attachments"
+
+        # a genuine resume within the limits still runs
+        events = _sse_events(client.post("/agui", json=_resume_payload("conv-resume-ok", [png])).text)
+        assert events[-1]["type"] == "RUN_FINISHED"
+    assert _run_and_load_events(db_conn, tenant, "conv-resume-type") == []
+    assert _run_and_load_events(db_conn, tenant, "conv-resume-count") == []
+
+    # ...and the application's per-file cap, below core's, holds on a resume as well
+    small = rb2.create_app().set_uploads(True, max_bytes=2, max_total_bytes=2)
+    with TestClient(small.fastapi(adapters={"stub": StubAdapter()}, db=db_conn)) as client:
+        events = _sse_events(client.post("/agui", json=_resume_payload("conv-resume-size", [png])).text)
+        assert [e["type"] for e in events] == ["RUN_ERROR"]
+        assert events[0]["code"] == "attachment_too_large"
+    assert _run_and_load_events(db_conn, tenant, "conv-resume-size") == []
 
 
 class BlockingCloseAdapter:

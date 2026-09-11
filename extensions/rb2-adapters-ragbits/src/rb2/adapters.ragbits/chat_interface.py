@@ -500,9 +500,13 @@ class RagbitsChatAdapter:
     history_persistence: Any = None
     # Private input to an application-owned transactional compatibility exporter.
     capture_legacy_record: bool = False
-    # Opt-in for interfaces that validate structured files and build provider-native content.
+    # How this turn's uploads reach the interface (ADR 0101). Off: appended to the v1 history as one
+    # ``image_url``-shaped user message — the only shape a bare v1 app can read. On: put on
+    # ``ChatContext.attachments`` in the shape v1's own browser used, for an interface whose ``chat``
+    # reads them there and renders a document as a document itself; the accepted files are then
+    # retained in memory as provider-native parts so later turns still see them. Named at mount
+    # through ``serve_chat_interface(..., attachments_in_context=True)``.
     attachments_in_context: bool = False
-    max_context_attachments: int | None = None
     # setup() is awaited once, lazily. The lock matters: two conversations can open concurrently,
     # and a bare flag around an await would let both run it (v1's own server calls it exactly once).
     _setup_done: bool = field(default=False, init=False, repr=False)
@@ -511,13 +515,16 @@ class RagbitsChatAdapter:
     def stream(self, ctx: TurnContext) -> AsyncIterator[BaseEvent]:
         return self._stream(ctx)
 
-    async def _handle_uploads(self, run_input: Any, ctx: TurnContext) -> None:
+    async def _handle_uploads(self, run_input: Any, ctx: TurnContext, *, resuming: bool) -> None:
         """Feed this turn's uploads to the interface's ``upload_handler``, one file at a time.
 
         v1 receives uploads on a separate multipart endpoint, so the handler expects a FastAPI
         ``UploadFile``; ragbits carries them inline on the run, so one is synthesized per attachment.
-        Handler acceptance is required before the interface sees the file (ADR 0097). An upload
-        handler may validate content or permissions, so failure must stop the turn.
+        Handler acceptance is required before the interface sees the file (ADR 0097) — on a
+        confirmation resume as well, where the file sits on the replayed user message rather than
+        the tail. An upload handler may validate content or permissions, so failure must stop the
+        turn. The files are synthesized even without a handler: that decode is what refuses a data
+        source that is not base64 before either delivery could forward it (``uploads.upload_files``).
 
         **Cancellation reaches this loop, not into a synchronous handler.** A cancelled turn raises
         out of the ``await`` below, so no *further* file is handed over — but ``asyncio.to_thread``
@@ -526,10 +533,11 @@ class RagbitsChatAdapter:
         handler is cancelled properly, and one that is not gets named at boot by
         :func:`_warn_if_upload_handler_cannot_be_cancelled`.
         """
+        uploads = upload_files(run_input, resuming=resuming)
         handler = self.interface.upload_handler
         if handler is None:
             return
-        for upload in upload_files(run_input):
+        for upload in uploads:
             try:
                 if inspect.iscoroutinefunction(handler):
                     await handler(upload)
@@ -565,28 +573,32 @@ class RagbitsChatAdapter:
         approvals = confirmations_from_resume(run_input)
         message = user[1] if user else (unanswered_user_text(run_input) if approvals else "")
 
-        # v1's upload contract is a separate endpoint calling upload_handler (the app indexes the
-        # file, then the user asks about it); ragbits carries uploads inline on the run, so the
-        # handler is invoked here instead. The parts also join the history, so an interface that
-        # passes `history` to a vision model still sees them.
-        await self._handle_uploads(run_input, ctx)
         # `resuming` matters: on a confirmation resume the trailing message is v1's assistant
         # summary, and the upload survives only on the replayed last *user* message — same walk
         # the agent adapters do, and the reason ``uploads._resumed_attachment_parts`` exists.
         # Without it the approved rerun executes with no attachment in history and the file is
         # permanently absent from the interface's memory.
-        uploads = None if self.attachments_in_context else attachments_message(run_input, resuming=bool(approvals))
+        resuming = bool(approvals)
+        attachments: list[dict[str, str]] | None = None
+        if self.attachments_in_context:
+            # Translated first: a linked or unsupported file refuses the turn here, before the
+            # upload handler could act on a sibling file. How many files a message may carry is the
+            # request gate's to refuse, before anything streams, against the application's
+            # upload limits (ADR 0102) — not re-counted here.
+            attachments = context_attachments(run_input, resuming=resuming)
+            uploads = None
+        else:
+            uploads = attachments_message(run_input, resuming=resuming)
         history = [*prior, uploads] if uploads else prior
+        # v1's upload contract is a separate endpoint calling upload_handler (the app indexes the
+        # file, then the user asks about it); ragbits carries uploads inline on the run, so the
+        # handler is invoked here instead, whichever way the files are then delivered (ADR 0097).
+        await self._handle_uploads(run_input, ctx, resuming=resuming)
 
         scratch = ctx.extras.setdefault(EXTENSION_ID, {})
         chat_context = _chat_context(ctx, scratch, approvals)
-        if self.attachments_in_context:
-            chat_context.attachments = context_attachments(run_input, resuming=bool(approvals))
-            if (
-                self.max_context_attachments is not None
-                and len(chat_context.attachments) > self.max_context_attachments
-            ):
-                raise ValueError(f"Attach at most {self.max_context_attachments} files per message.")
+        if attachments is not None:
+            chat_context.attachments = attachments
 
         mapper = ChatResponseMapper(chat_context.message_id or new_id())
         native_context = (
@@ -886,11 +898,16 @@ def serve_chat_interface(
     interface: type[ChatInterface] | ChatInterface,
     *,
     name: str = "chat",
+    attachments_in_context: bool = False,
 ) -> Any:
     """Register a v1 ``ChatInterface`` on a ragbits app and mirror its declarative UI config.
 
     Accepts the class (instantiated here, as v1's own server does) or a ready instance. Returns the
     adapter so a caller can hold on to the interface.
+
+    ``attachments_in_context`` says how uploads reach the interface (ADR 0101): appended to the
+    history as an ``image_url``-shaped user message (the default, readable by any v1 app), or put on
+    ``ChatContext.attachments`` in v1's browser shape for an app whose ``chat`` reads them there.
 
     What carries over: ``ui_customization``'s welcome message, starter questions and header title;
     ``feedback_config`` and ``save_feedback``, bridged onto the ``rb2-feedback`` extension; and
@@ -898,7 +915,7 @@ def serve_chat_interface(
     (see ``state._StateHooks.after_commit``).
     """
     instance = interface() if isinstance(interface, type) else interface
-    adapter = RagbitsChatAdapter(interface=instance, sdk=name)
+    adapter = RagbitsChatAdapter(interface=instance, sdk=name, attachments_in_context=attachments_in_context)
 
     # v1's own `with_chat_metadata` wrapper calls save_interaction in a `finally` — before anything
     # is committed, and even for a turn ragbits then refuses to store. Taking the strategy off the

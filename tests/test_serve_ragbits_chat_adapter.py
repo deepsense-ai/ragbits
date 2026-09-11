@@ -693,6 +693,175 @@ async def test_an_upload_handler_turns_the_composers_attach_button_on():
     assert app.ui.uploads is True
 
 
+class ContextReader(ChatInterface):
+    """A v1 app that reads its uploads off ``context.attachments`` — the list v1's own browser put
+    there — and renders them itself (ADR 0101)."""
+
+    def __init__(self) -> None:
+        self.upload_handler = self.upload
+        self.uploads_seen: list = []
+        self.history_seen: list | None = None
+        self.context_seen: ChatContext | None = None
+
+    async def upload(self, file) -> None:
+        self.uploads_seen.append(file.filename)
+
+    async def chat(self, message: str, history, context: ChatContext) -> AsyncGenerator:
+        self.history_seen = list(history)
+        self.context_seen = context
+        yield self.create_text_response("read it")
+
+
+_NOTES_TXT = {"filename": "notes.txt", "mime_type": "text/plain", "base64": "aGVsbG8="}
+
+
+async def test_context_delivery_hands_the_uploads_to_the_interface_off_the_context():
+    """The turn is fed no synthesized history message: the app reads the file where v1 put it and
+    decides itself how the model sees it. Afterwards the file is retained in memory as a provider-
+    native ``file`` part, before the turn's text, so a later turn still sees it once."""
+    prior = [{"role": "user", "content": "earlier"}, {"role": "assistant", "content": "yes"}]
+    interface = ContextReader()
+    ctx = TurnContext(
+        tenant_id="t", conversation_id="c1", run_input=_upload_run_input(), memory=json.dumps(prior).encode()
+    )
+
+    events = [e async for e in RagbitsChatAdapter(interface=interface, attachments_in_context=True).stream(ctx)]
+
+    assert events[-1].type == EventType.RUN_FINISHED
+    assert interface.context_seen.attachments == [_NOTES_TXT]
+    assert interface.history_seen == prior
+    assert interface.uploads_seen == ["notes.txt"]  # ADR 0097's handler gate is unchanged
+    assert json.loads(memory_full(ctx)) == [
+        *prior,
+        {"role": "user", "content": [{"type": "file", "file": {"file_data": "data:text/plain;base64,aGVsbG8="}}]},
+        {"role": "user", "content": "what is in this?"},
+        {"role": "assistant", "content": "read it"},
+    ]
+
+
+async def test_history_delivery_stays_the_default():
+    interface = ContextReader()
+    ctx = TurnContext(tenant_id="t", conversation_id="c1", run_input=_upload_run_input())
+
+    async for _ in RagbitsChatAdapter(interface=interface).stream(ctx):
+        pass
+
+    assert interface.history_seen[-1]["content"][0]["type"] == "image_url"
+    assert getattr(interface.context_seen, "attachments", None) is None
+
+
+async def test_context_delivery_refuses_a_linked_attachment_before_chat():
+    """A ``url`` source has no bytes for the handler and v1 never took a link for a file — so it is
+    refused, not forwarded around the app's validation."""
+    interface = ContextReader()
+    run_input = RunAgentInput.model_validate(
+        {
+            "threadId": "t1",
+            "runId": "r1",
+            "state": None,
+            "messages": [
+                {
+                    "id": "u1",
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": "and this one?"},
+                        {
+                            "type": "image",
+                            "source": {"type": "url", "value": "https://example.test/a.png", "mimeType": "image/png"},
+                        },
+                    ],
+                }
+            ],
+            "tools": [],
+            "context": [],
+            "forwardedProps": {},
+        }
+    )
+    ctx = TurnContext(tenant_id="t", conversation_id="c1", run_input=run_input)
+
+    with pytest.raises(ValueError, match="Upload the file itself"):
+        async for _ in RagbitsChatAdapter(interface=interface, attachments_in_context=True).stream(ctx):
+            pass
+
+    assert interface.context_seen is None
+    assert ctx.memory is None
+
+
+@pytest.mark.parametrize("in_context", [False, True])
+@pytest.mark.parametrize("with_handler", [True, False])
+async def test_an_undecodable_attachment_refuses_the_turn_before_chat(in_context, with_handler):
+    """The adapter's backstop behind the request gate: a data source that is not base64 stops the
+    turn under either delivery, whether or not the interface declared an upload handler — the raw
+    text must never be forwarded to the model as if it were a file."""
+    interface = ContextReader()
+    if not with_handler:
+        interface.upload_handler = None
+    run_input = _upload_run_input()
+    run_input.messages[0].content[1].source.value = "%%not-base64%%"
+    ctx = TurnContext(tenant_id="t", conversation_id="c1", run_input=run_input)
+
+    # Off the context the adapter's own decode refuses; on it the gate's verdict, re-applied by
+    # `context_attachments` before the handler runs, names the same fault first.
+    with pytest.raises(ValueError, match="could not be decoded|not valid base64"):
+        async for _ in RagbitsChatAdapter(interface=interface, attachments_in_context=in_context).stream(ctx):
+            pass
+
+    assert interface.context_seen is None
+    assert interface.uploads_seen == []
+    assert ctx.memory is None
+
+
+async def test_context_delivery_refuses_a_mixed_message_before_any_handler_side_effect():
+    """One good file and one link in the same message: the link refuses the turn before the
+    upload handler is offered the good file, so a refused turn leaves no handler side effect."""
+    interface = ContextReader()
+    run_input = RunAgentInput.model_validate(
+        {
+            "threadId": "t1",
+            "runId": "r1",
+            "state": None,
+            "messages": [
+                {
+                    "id": "u1",
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": "these two"},
+                        {
+                            "type": "document",
+                            "source": {"type": "data", "value": "aGVsbG8=", "mimeType": "text/plain"},
+                            "metadata": {"name": "notes.txt"},
+                        },
+                        {
+                            "type": "image",
+                            "source": {"type": "url", "value": "https://example.test/a.png", "mimeType": "image/png"},
+                        },
+                    ],
+                }
+            ],
+            "tools": [],
+            "context": [],
+            "forwardedProps": {},
+        }
+    )
+    ctx = TurnContext(tenant_id="t", conversation_id="c1", run_input=run_input)
+
+    with pytest.raises(ValueError, match="Upload the file itself"):
+        async for _ in RagbitsChatAdapter(interface=interface, attachments_in_context=True).stream(ctx):
+            pass
+
+    assert interface.uploads_seen == []
+    assert interface.context_seen is None
+
+
+async def test_serve_chat_interface_names_the_delivery_at_mount():
+    import rb2
+
+    adapter = serve_chat_interface(rb2.create_app(), ContextReader, name="reader", attachments_in_context=True)
+
+    assert adapter.attachments_in_context is True
+    assert serve_chat_interface(rb2.create_app(), Attaching, name="attaching").attachments_in_context is False
+
+
 class SyncUploader(ChatInterface):
     """A handler v1 accepts (`Callable[[UploadFile], Any]`) but cannot be cancelled here."""
 

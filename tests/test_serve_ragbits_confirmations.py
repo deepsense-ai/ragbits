@@ -352,6 +352,53 @@ async def test_a_chat_confirmation_resume_keeps_the_uploaded_file():
     assert stored[0] == {"role": "user", "content": [expected_part]}
 
 
+@pytest.mark.parametrize("in_context", [False, True])
+async def test_a_confirmation_resume_offers_the_replayed_file_to_the_upload_handler(in_context):
+    """The gate of ADR 0097 is on every file the rerun answers about, not only on fresh tails: a
+    resume's file comes out of the replayed user message, and the handler sees it there too."""
+    import base64
+
+    payload = base64.b64encode(b"BYTES").decode()
+
+    class Validating(Guarded):
+        def __init__(self) -> None:
+            super().__init__()
+            self.upload_handler = self.validate
+            self.validated: list[str] = []
+
+        async def validate(self, upload) -> None:
+            self.validated.append(upload.content_type)
+
+    run_input = RunAgentInput.model_validate(
+        {
+            "threadId": "t1",
+            "runId": "r1",
+            "state": None,
+            "messages": [
+                {
+                    "id": "u1",
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": "book it"},
+                        {"type": "image", "source": {"type": "data", "value": payload, "mimeType": "image/png"}},
+                    ],
+                },
+                {"id": "a1", "role": "assistant", "content": "I need your approval first."},
+            ],
+            "tools": [],
+            "context": [],
+            "forwardedProps": {},
+            "resume": [{"interruptId": "c-1", "status": "resolved", "payload": {"approved": True}}],
+        }
+    )
+    interface = Validating()
+
+    events = await _collect(RagbitsChatAdapter(interface=interface, attachments_in_context=in_context), _ctx(run_input))
+
+    assert next(e for e in events if e.type == EventType.TEXT_MESSAGE_CONTENT).delta == "sent"
+    assert interface.validated == ["image/png"]
+
+
 async def test_a_non_dict_resume_payload_reads_as_a_decline_not_a_crash():
     """`"yes"` where `{"approved": true}` belongs used to raise `AttributeError` mid-turn, after
     RUN_STARTED had already streamed. The user answered *something*, so it reads as a decline —

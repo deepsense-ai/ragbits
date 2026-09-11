@@ -30,6 +30,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from rb2.core.artifacts import _UploadLimits
 from rb2.core.epilogue import DEFAULT_EPILOGUE_BUDGET_S, EpilogueProducer
 from rb2.core.extension import Extension, RestPlacement
 from rb2.core.registration import AgentFunction, AgentRegistration, build_adapters_for, register_agent, rosters_for
@@ -55,14 +56,19 @@ class UIConfig:
     themes: list[str] = field(default_factory=lambda: ["deepsense", "deepsense-dark", "default"])
     default_theme: str = "deepsense"
     uploads: bool = False
+    # The application's attachment caps (ADR 0102); ``None`` publishes core's defaults.
+    upload_limits: _UploadLimits | None = None
 
     def to_payload(self) -> dict[str, Any]:
-        return {
+        payload = {
             "welcome": {"title": self.welcome_title, "message": self.welcome_message},
             "conversation_starters": list(self.conversation_starters),
             "themes": {"available": list(self.themes), "default": self.default_theme},
             "supports_upload": self.uploads,
         }
+        if self.uploads:
+            payload["upload_limits"] = (self.upload_limits or _UploadLimits()).to_payload()
+        return payload
 
 
 class RagbitsApp:
@@ -149,14 +155,41 @@ class RagbitsApp:
             raise ValueError(f"default theme {self.ui.default_theme!r} is not in {self.ui.themes!r}")
         return self
 
-    def set_uploads(self, enabled: bool = True) -> RagbitsApp:
-        """Whether the composer offers a file picker for uploading artifacts to the agent.
+    def set_uploads(
+        self,
+        enabled: bool = True,
+        *,
+        max_bytes: int | None = None,
+        max_count: int | None = None,
+        max_total_bytes: int | None = None,
+        allowed_mime_types: Sequence[str] | None = None,
+    ) -> RagbitsApp:
+        """Whether the composer offers a file picker for uploading artifacts to the agent, and
+        under which limits.
 
         Off by default. When on, ``GET /api/config`` reports ``supports_upload: true`` and the
         frontend shows the attach button; uploaded files ride the trailing user message as native
         AG-UI multimodal content (ADR 0011, ADR 0005).
+
+        The keyword arguments are the application's attachment caps (ADR 0102): the request gate
+        refuses what exceeds them and ``ui.upload_limits`` publishes them so the composer refuses
+        the same thing first. Each one falls back to core's default; passing none of them leaves
+        limits set earlier untouched, so an adapter that merely turns uploads on
+        (``serve_chat_interface``) never resets what the application configured.
         """
         self.ui.uploads = enabled
+        given = {
+            name: value
+            for name, value in (
+                ("max_bytes", max_bytes),
+                ("max_count", max_count),
+                ("max_total_bytes", max_total_bytes),
+                ("allowed_mime_types", tuple(allowed_mime_types) if allowed_mime_types is not None else None),
+            )
+            if value is not None
+        }
+        if given:
+            self.ui.upload_limits = _UploadLimits(**given)
         return self
 
     def set_frontend(self, dist: str | Path) -> RagbitsApp:

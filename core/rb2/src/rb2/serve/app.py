@@ -287,6 +287,7 @@ def build_fastapi_app(
         memory_cipher=memory_cipher,
         persistence_policy=persistence_policy,
         defer_title=defer_title,
+        upload_limits=_application.ui.upload_limits if _application is not None else None,
     )
 
     lifecycle = ApplicationLifecycle(runtime, config, db=db, db_factory=db_factory)

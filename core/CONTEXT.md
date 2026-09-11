@@ -215,6 +215,12 @@ A file the agent produces *for* the user, riding the `ragbits.artifact` custom e
 as a blob.
 _Avoid_: output file, `ragbits.artifact` (the wire name is `ragbits.artifact`)
 
+**Upload limits**:
+The per-message caps on attachments — bytes per file, files, bytes in total, accepted declared
+types — that the application sets, the request gate enforces and `ui.upload_limits` publishes;
+core's caps when the application sets none.
+_Avoid_: composer cap (the browser's copy is advisory), size limit (bare)
+
 ### Lifecycle
 
 **Retention**:
