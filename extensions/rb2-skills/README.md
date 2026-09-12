@@ -1,39 +1,39 @@
 # rb2-skills
 
-**SKILL.md-style skills** for a served agent — a serve extension ([ADR 0075](../../docs/adr/0075-a-skill-is-a-file-on-disk-the-model-opens-by-name.md)).
+**Skills** for a served agent — a serve extension
+([ADR 0075](../../docs/adr/0075-a-skill-is-a-file-on-disk-the-model-opens-by-name.md),
+[ADR 0104](../../docs/adr/0104-a-personal-skill-is-an-imported-bundle-revision.md),
+[ADR 0105](../../docs/adr/0105-a-skill-runs-with-the-agents-tools-only.md)).
 
-A skill is a named procedure the agent can follow, written as a file next to the app that serves it:
+A skill is a **bundle** in the Claude Code `SKILL.md` format — frontmatter, a body, and the files
+beside it — in one of two namespaces:
 
 ```text
-skills/
+skills/                      # shipped: on disk next to the app, loaded at boot
   refund_policy/
     SKILL.md
-  trip_briefing/
-    SKILL.md
+    references/policy.md
+                             # personal: imported by a user, stored per (tenant, user, name)
 ```
 
 ```markdown
 ---
 description: How to handle a refund request — the checks, the wording, and when to escalate.
+argument-hint: "[order id]"
 ---
 
 ## When the user asks for a refund
 
-1. ...
+1. Confirm order $0 ...
 ```
 
-The **directory name is the skill's identity**. A `name:` in the frontmatter is optional and must
-agree with it.
+## What the model sees, what the user sees
 
-## What the model sees
-
-Only the menu — every skill's name and description — rides the system prompt. A body is returned by
-the `skills__read_skill` tool, on the turns where the model decided the skill applies. Context costs
-a line per skill instead of a procedure per skill, and the tool call in the transcript says which
-skill drove an answer.
-
-The description is therefore the field that matters: it is the only text the model sees before it
-chooses. Write it as *when this applies*, not *what it contains*.
+The **menu** — every model-invocable skill's name and description — rides the system prompt; a body
+is returned by `skills__read_skill(name, arguments)` and a bundled file by
+`skills__read_skill_file(name, path)`. The **user** picks a skill from the slash control above the
+composer and sends `/name args`; the server renders it, arguments substituted, as a turn block
+ahead of the message. `user-invocable` and `disable-model-invocation` decide who may do which.
 
 ## Turning it on
 
@@ -41,25 +41,23 @@ chooses. Write it as *when this applies*, not *what it contains*.
 from pathlib import Path
 from rb2.skills import skills
 
-app.use(skills(Path(__file__).parent / "skills"))
+app.use(skills(Path(__file__).parent / "skills"))          # shipped skills; personal always on
+app.use(skills(Path(...) / "skills", files=my_file_storage))  # where personal bundles' bytes go
 ```
 
-or point a deployment at a directory with `RAGBITS_SKILLS_DIR`. Installed with neither, the extension
-contributes no tool and no prompt text.
+or `RAGBITS_SKILLS_DIR` for the shipped directory and `RAGBITS_SKILLS_FILES_DIR` for a directory-backed
+file storage (default: the database).
+
+## Runtime: the agent's tools only
+
+A bundle's shell commands, hooks, scripts and shell grants are kept, reported — in
+`GET /api/skills`, in the panel, and at the top of what the model reads — and never run. See the
+feature page for the full list of what is not applied.
 
 ## Where the rest is
 
-- [Skills](../../docs/features/extensions/skills.md) — the feature page: writing a description the
-  model picks, and the one line an agent function needs to splice the menu into its own prompt.
-- [ADR 0075](../../docs/adr/0075-a-skill-is-a-file-on-disk-the-model-opens-by-name.md) — why the
-  menu is in the prompt and the bodies are not, and what would justify retrieval instead.
-
-## Limits, stated as limits
-
-- Skills are **loaded and validated at boot** — a malformed file fails the server start naming every
-  problem at once (and is logged as an error on the bare `build_fastapi_app` path, which runs no
-  extension `configure`), and editing a skill needs a restart.
-- A body is capped at 64 KiB: it is read whole into the model's context. A description is capped
-  at 1024 characters and collapsed to one line: it is in every turn's prompt.
-- One set per server process; every agent whose roster includes `skills` sees the same skills.
-- No bundled skill assets, no UI, no user-authored skills, and nothing published to `/api/config`.
+- [Skills](../../docs/features/extensions/skills.md) — the feature page: the format, invocation
+  modes, the API, converting saved questions.
+- [File storage](../../docs/features/files-and-multimodal/file-storage.md) — where bundle bytes go.
+- `python -m rb2.skills.saved_questions --help` — the saved-question converter
+  ([ADR 0106](../../docs/adr/0106-a-saved-question-becomes-a-user-only-skill.md)).

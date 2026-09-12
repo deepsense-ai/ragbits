@@ -1,0 +1,173 @@
+"""Customizable scopes and permissions for the ragbits serving layer — a serve extension.
+
+A *scope* is a named permission an application's routes and tools gate on. Who holds one is
+decided three ways, combined by one rule (ADR 0103): the roles on the principal map to scopes, a
+user may be granted a scope directly, and a user may be denied one directly — and a deny wins.
+Installing this distribution contributes the ``permissions/*`` tables, the ``/api/permissions``
+routes, a ``before_turn`` hook that publishes the caller's scopes to the turn, the
+``features.permissions`` announcement, and the admin panel the web channel compiles in.
+
+An application declares its catalog and its defaults once, before ``app.fastapi()``::
+
+    import rb2.permissions
+
+    rb2.permissions.register(
+        app,
+        scopes=[("reports:read", "Read the reporting dashboards"), ("tools:hubspot", "Use HubSpot tools")],
+        roles={"manager": ["reports:read"]},
+    )
+
+and gates with the evaluation API::
+
+    from rb2.permissions import require_scope, permitted_tools, scopes_of
+
+    @router.get("/api/reports", dependencies=[Depends(require_scope("reports:read"))])
+    async def reports(): ...
+
+    class Tools:
+        async def for_turn(self, ctx, db):
+            return Capability(tools=permitted_tools(scopes_of(ctx), specs, {"hubspot__*": "tools:hubspot"}))
+
+**Bootstrap.** ``permissions:admin`` is always in the catalog and is what the admin routes require.
+By default it is held by the ``admin`` role — ``rb2-auth``'s administrator role, assigned from
+the launcher console — so the first administrator is whoever the operator made one, never a magic
+first sign-in. Under the no-auth escape hatch the anonymous dev principal holds every scope.
+
+Without ``register()`` the extension still runs: the catalog is the admin scope alone, and the
+panel offers custom scopes an administrator adds by hand.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Iterable, Mapping
+from pathlib import Path
+from typing import Any
+
+from rb2.core.extension import Extension
+from rb2.core.hooks import TurnHooks
+from rb2.web.surface import WebSurface
+from rb2.db import Database
+
+from .evaluate import (
+    REGISTRY_ATTR,
+    PermissionEvaluator,
+    ScopedCapability,
+    declarations_of,
+    has_scope,
+    permissions_of,
+    permitted_tools,
+    require_scope,
+    scopes_of,
+)
+from .store import (
+    ADMIN_ROLE,
+    ADMIN_SCOPE,
+    EXTENSION_ID,
+    SCHEMA,
+    Declarations,
+    LockoutError,
+    PermissionsError,
+    PermissionStore,
+    Scope,
+    combine,
+    erase_tenant,
+)
+
+logger = logging.getLogger("serve")
+
+
+def register(
+    app: Any,
+    *,
+    scopes: Iterable[tuple[str, str] | Scope | str] = (),
+    roles: Mapping[str, Iterable[str]] | None = None,
+    role_names: Iterable[str] = (),
+) -> None:
+    """Declare this app's scope catalog and default role mappings.
+
+    ``scopes`` are ``(id, description)`` pairs (or :class:`Scope` objects, or bare ids); ``roles``
+    maps a role name to the scopes it confers by default — a stored mapping an administrator saves
+    later replaces the default for that role. ``role_names`` lists further roles the panel should
+    offer even before anything maps them (``rb2.auth.declared_roles()`` is the natural source).
+
+    Call before ``app.fastapi()``: the extension reads it in its ``configure`` hook. Registration-time
+    and order-independent, like ``rb2.settings.register``. Raises :class:`PermissionsError` at the
+    call for a malformed id or a mapping naming an undeclared scope.
+    """
+    setattr(app, REGISTRY_ATTR, Declarations.build(scopes, roles, role_names))
+
+
+class _PermissionHooks(TurnHooks):
+    """Publishes the caller's scopes before the turn, for capability providers and agent code.
+
+    ``declared`` starts as the bare defaults and is replaced by :func:`_configure` when the app
+    registered a catalog. **This method must not raise**: the hook loop swallows per-hook
+    exceptions, and a missing slot is what :func:`scopes_of` reports as ``None`` — the fail-closed
+    answer every consumer is told to treat as "no scopes".
+    """
+
+    def __init__(self) -> None:
+        self.declared: Declarations = Declarations.build()
+
+    async def before_turn(self, ctx: Any, db: Database) -> None:
+        principal = ctx.principal
+        if principal is None:
+            return
+        try:
+            scopes = await PermissionEvaluator(db, self.declared).scopes_for(principal)
+        except Exception:
+            logger.exception("could not read the caller's scopes — this turn sees none")
+            return
+        ctx.extras[EXTENSION_ID] = {"scopes": sorted(scopes), "roles": sorted(principal.roles)}
+
+
+def extension() -> Extension:
+    from .router import router
+
+    hooks = _PermissionHooks()
+
+    def _configure(app: Any) -> None:
+        declared = getattr(app, REGISTRY_ATTR, None)
+        if isinstance(declared, Declarations):
+            hooks.declared = declared
+
+    def _config() -> dict:
+        # Static and public (the endpoint is unauthenticated): the feature is on and this is the
+        # scope the panel asks about. The catalog itself is not published — it would tell an
+        # anonymous visitor how this deployment's access is carved up (the reasoning of ADR 0074).
+        return {"enabled": True, "admin_scope": ADMIN_SCOPE}
+
+    return Extension(
+        id=EXTENSION_ID,
+        schema=SCHEMA,
+        on_tenant_erase=erase_tenant,
+        routers=[router],
+        hooks=hooks,
+        surfaces={"web": WebSurface(ui_dir=Path(__file__).parent / "ui")},
+        config=_config,
+        configure=_configure,
+    )
+
+
+__all__ = [
+    "ADMIN_ROLE",
+    "ADMIN_SCOPE",
+    "EXTENSION_ID",
+    "Declarations",
+    "LockoutError",
+    "PermissionEvaluator",
+    "PermissionStore",
+    "PermissionsError",
+    "Scope",
+    "ScopedCapability",
+    "combine",
+    "declarations_of",
+    "extension",
+    "has_scope",
+    "permissions_of",
+    "permitted_tools",
+    "register",
+    "require_scope",
+    "scopes_of",
+]

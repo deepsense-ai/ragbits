@@ -215,6 +215,12 @@ A file the agent produces *for* the user, riding the `ragbits.artifact` custom e
 as a blob.
 _Avoid_: output file, `ragbits.artifact` (the wire name is `ragbits.artifact`)
 
+**File storage**:
+The owner-addressed byte seam (`rb2.core.files.FileStorage`): `put(tenant, owner, key, bytes)`
+answers a `FileRef`, `get`/`delete`/`list` take it back. Beside the blob store, not behind it — a
+file an extension owns is stored by whose and which, never by hash.
+_Avoid_: blob store (that is the content-addressed one), bucket (an implementation), file system
+
 **Upload limits**:
 The per-message caps on attachments — bytes per file, files, bytes in total, accepted declared
 types — that the application sets, the request gate enforces and `ui.upload_limits` publishes;
@@ -252,6 +258,12 @@ _Avoid_: tombstone (the aggregate's counterpart, Serving & Ops), marker row
 took the replay and under what reason — what tells a reader of an empty conversation apart from a
 reader of a swept one (ADR 0061). Retention's own; an eviction and an erasure write none.
 _Avoid_: purge flag, tombstone, deleted_at
+
+**Mount**:
+An ASGI sub-application or static site the application serves under a path next to its agents —
+an MCP server, a documentation site — declared on the app and placed, kept reachable and kept
+alive by the framework (ADR 0103). A mount is a namespace, never a route.
+_Avoid_: sub-app (bare), static route, custom endpoint (that is a router's route)
 
 **Hourly cap**:
 How many times one caller may do something in an hour before the route answers `429` — one

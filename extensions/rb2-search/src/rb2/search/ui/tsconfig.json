@@ -1,0 +1,44 @@
+{
+    "compilerOptions": {
+        "target": "ES2022",
+        "lib": [
+            "ES2022",
+            "DOM",
+            "DOM.Iterable"
+        ],
+        "module": "ESNext",
+        "moduleResolution": "bundler",
+        "jsx": "react-jsx",
+        "strict": true,
+        "isolatedModules": true,
+        "skipLibCheck": true,
+        "noEmit": true,
+        "baseUrl": ".",
+        "paths": {
+            "@ragbits/agui": [
+                "../../../../../channels/web/packages/agui/src/index.ts"
+            ],
+            "@ragbits/agui/fixtures": [
+                "../../../../../channels/web/packages/agui/src/fixtures/index.ts"
+            ],
+            "@ragbits/agui-react": [
+                "../../../../../channels/web/packages/agui-react/src/index.ts"
+            ],
+            "@ragbits/chat": [
+                "../../../../../channels/web/packages/chat/src/index.ts"
+            ],
+            "react": [
+                "../../../../../channels/web/node_modules/@types/react"
+            ],
+            "react/jsx-runtime": [
+                "../../../../../channels/web/node_modules/@types/react/jsx-runtime"
+            ],
+            "react-dom": [
+                "../../../../../channels/web/node_modules/@types/react-dom"
+            ]
+        }
+    },
+    "include": [
+        "src"
+    ]
+}

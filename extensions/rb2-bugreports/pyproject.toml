@@ -8,6 +8,7 @@ dependencies = [
     "rb2",
     "fastapi>=0.115",
     "rb2-db",
+    "httpx>=0.27",
 ]
 
 [project.entry-points."rb2.extensions"]

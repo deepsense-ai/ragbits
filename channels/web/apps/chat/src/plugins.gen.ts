@@ -8,8 +8,14 @@ import { registerChatPlugin } from '@ragbits/chat'
 import bugreports from '../../../../../extensions/rb2-bugreports/src/rb2/bugreports/ui/src/index'
 import connections from '../../../../../extensions/rb2-connections/src/rb2/connections/ui/src/index'
 import feedback from '../../../../../extensions/rb2-feedback/src/rb2/feedback/ui/src/index'
+import files from '../../../../../extensions/rb2-files/src/rb2/files/ui/src/index'
+import memory from '../../../../../extensions/rb2-memory/src/rb2/memory/ui/src/index'
+import permissions from '../../../../../extensions/rb2-permissions/src/rb2/permissions/ui/src/index'
+import search from '../../../../../extensions/rb2-search/src/rb2/search/ui/src/index'
 import settings from '../../../../../extensions/rb2-settings/src/rb2/settings/ui/src/index'
+import shares from '../../../../../extensions/rb2-shares/src/rb2/shares/ui/src/index'
+import skills from '../../../../../extensions/rb2-skills/src/rb2/skills/ui/src/index'
 
-for (const plugin of [bugreports, connections, feedback, settings]) {
+for (const plugin of [bugreports, connections, feedback, files, memory, permissions, search, settings, shares, skills]) {
     registerChatPlugin(plugin)
 }

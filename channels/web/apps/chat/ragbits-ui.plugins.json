@@ -14,8 +14,32 @@
             "path": "../../../../extensions/rb2-feedback/src/rb2.feedback/ui"
         },
         {
+            "id": "memory",
+            "path": "../../../../extensions/rb2-memory/src/rb2.memory/ui"
+        },
+        {
+            "id": "permissions",
+            "path": "../../../../extensions/rb2-permissions/src/rb2.permissions/ui"
+        },
+        {
+            "id": "search",
+            "path": "../../../../extensions/rb2-search/src/rb2.search/ui"
+        },
+        {
+            "id": "files",
+            "path": "../../../../extensions/rb2-files/src/rb2.files/ui"
+        },
+        {
             "id": "settings",
             "path": "../../../../extensions/rb2-settings/src/rb2.settings/ui"
+        },
+        {
+            "id": "shares",
+            "path": "../../../../extensions/rb2-shares/src/rb2.shares/ui"
+        },
+        {
+            "id": "skills",
+            "path": "../../../../extensions/rb2-skills/src/rb2.skills/ui"
         }
     ]
 }

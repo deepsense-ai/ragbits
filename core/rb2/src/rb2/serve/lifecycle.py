@@ -44,6 +44,7 @@ from rb2.history.local_first import install as install_aggregate_reader
 from .adapters import build_adapters, resolve_adapters
 from .configuration import ApplicationConfig
 from .identity import user_directory
+from .mounts import Mount
 
 logger = logging.getLogger("serve")
 
@@ -207,11 +208,13 @@ class ApplicationLifecycle:
         *,
         db: Database | None = None,
         db_factory: Callable[[], Database] | None = None,
+        mounts: Sequence[Mount] = (),
     ) -> None:
         if db is not None and db_factory is not None:
             raise ValueError("Pass either db or db_factory, not both")
         self.runtime = runtime
         self.config = config
+        self.mounts = tuple(mounts)
         self._injected_db = db
         self._db_factory = db_factory or open_database
         self._running = False
@@ -284,6 +287,12 @@ class ApplicationLifecycle:
                         for extension in self.config.extensions.values():
                             if extension.lifespan is not None:
                                 await extensions.enter_async_context(extension.lifespan(app))
+                        # The application's mounts (ADR 0103), after the extensions they may
+                        # depend on and in declaration order; the same stack unwinds them in
+                        # reverse, before any extension and while the database is still open.
+                        for mount in self.mounts:
+                            if mount.lifespan is not None:
+                                await extensions.enter_async_context(mount.lifespan(mount.app))
                         async with _channel_tasks(self.runtime, self.config.extensions):
                             yield
                     finally:

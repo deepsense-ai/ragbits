@@ -68,6 +68,7 @@ from .identity import (
 )
 from .launcher import INSTANCE_ENV
 from .lifecycle import ApplicationLifecycle
+from .mounts import Mount, attach_mounts
 
 if TYPE_CHECKING:
     from .application import RagbitsApp
@@ -99,10 +100,12 @@ def _iter_api_routes(routes: Sequence[Any], prefix: str = "") -> Iterator[tuple[
 
     Deliberately limited to HTTP routes: WebSocket routes and sub-application mounts are invisible
     here, so the collision guard does not cover them. Today that is exact — ragbits registers no
-    WebSocket routes, and the only mount (the web channel's SPA catch-all) is registered by the
-    channel *after* the extra routers, where nothing can shadow or be shadowed by it. If a mount
-    ever moves ahead of ``_attach_extra_routers`` (or a WebSocket route appears), extend this walk
-    before relying on the guard for it.
+    WebSocket routes, and every mount comes after the routes: the web channel's SPA catch-all is
+    registered by the channel *after* the extra routers, and the application's own mounts
+    (``rb2.serve.mounts``) are inserted ahead of that catch-all, last of all, with their own
+    shadowing check against the complete route set. If a mount ever moves ahead of
+    ``_attach_extra_routers`` (or a WebSocket route appears), extend this walk before relying on
+    the guard for it.
     """
     for route in routes:
         if isinstance(route, APIRoute):
@@ -222,6 +225,7 @@ def build_fastapi_app(
     db_factory: Callable[[], Database] | None = None,
     persistence_policy: PersistencePolicy | None = None,
     defer_title: bool = False,
+    mounts: Sequence[Mount] | None = None,
     _application: RagbitsApp | None = None,
 ) -> FastAPI:
     """FastAPI factory. ``adapters``/``db`` are injectable for tests (``db``
@@ -244,7 +248,12 @@ def build_fastapi_app(
     without one gets every installed extension in id order. ``persistence_policy`` prepares
     buffered turn content before the write (ADR 0083); ``defer_title`` moves the first-turn
     title from first contact into the final turn transaction — set it alongside a policy
-    that transforms titles, since a policy alone does not change when the title lands."""
+    that transforms titles, since a policy alone does not change when the title lands.
+
+    ``mounts`` is the application's ASGI
+    sub-applications and static sites (``RagbitsApp.mount`` / ``mount_static``, ADR 0103), registered
+    after every route and ahead of the SPA catch-all, their lifespans entered inside this server in
+    declaration order."""
 
     # The bare factory retains the old process-global entry point as a compatibility shim.
     # RagbitsApp always supplies its own adapters, including an explicitly empty registry.
@@ -290,7 +299,7 @@ def build_fastapi_app(
         upload_limits=_application.ui.upload_limits if _application is not None else None,
     )
 
-    lifecycle = ApplicationLifecycle(runtime, config, db=db, db_factory=db_factory)
+    lifecycle = ApplicationLifecycle(runtime, config, db=db, db_factory=db_factory, mounts=mounts or ())
     app = FastAPI(title="Unified AG-UI server", lifespan=lifecycle.lifespan)
     app.state.configuration = config
     app.state.lifecycle = lifecycle
@@ -440,6 +449,10 @@ def build_fastapi_app(
     # The channels (ADR 0034), last of all: the web channel's SPA catch-all must come after
     # every API route, the application's own included.
     _mount_channels(app, runtime, resolved_extensions)
+
+    # The application's mounts (ADR 0103), placed by the framework: after every HTTP route the
+    # server has — so the shadowing check sees all of them — and ahead of the SPA catch-all.
+    attach_mounts(app, mounts or ())
 
     return app
 

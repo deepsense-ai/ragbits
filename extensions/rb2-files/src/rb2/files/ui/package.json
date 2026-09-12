@@ -1,0 +1,46 @@
+{
+    "name": "@ragbits-ext/files",
+    "version": "0.1.0",
+    "type": "module",
+    "description": "Frontend plugin of the rb2-files serve extension: compiled into the host app by `ragbits-ui build`, or imported from its built dist by a host that composes the widget itself.",
+    "license": "UNLICENSED",
+    "repository": {
+        "type": "git",
+        "url": "git+ssh://git@github.com/deepsense-ai/ragbits.git",
+        "directory": "extensions/rb2-files/src/rb2/files/ui"
+    },
+    "publishConfig": {
+        "access": "restricted"
+    },
+    "main": "./dist/index.js",
+    "module": "./dist/index.js",
+    "types": "./dist/index.d.ts",
+    "exports": {
+        ".": {
+            "types": "./dist/index.d.ts",
+            "import": "./dist/index.js",
+            "default": "./dist/index.js"
+        }
+    },
+    "files": [
+        "dist"
+    ],
+    "sideEffects": false,
+    "scripts": {
+        "build": "node ../../../../../channels/web/scripts/build-lib.mjs"
+    },
+    "peerDependencies": {
+        "@ragbits/agui": "*",
+        "@ragbits/agui-react": "*",
+        "@ragbits/chat": "*",
+        "react": "^18.0.0 || ^19.0.0",
+        "react-dom": "^18.0.0 || ^19.0.0"
+    },
+    "devDependencies": {
+        "@types/react": "^19.1.0",
+        "@types/react-dom": "^19.1.0",
+        "typescript": "^5.8.0",
+        "vite": "^6.3.5",
+        "vite-plugin-dts": "^5.1.0"
+    }
+}

@@ -11,14 +11,32 @@ import { HistoryClient } from '@ragbits/agui'
 import type { ChatPlugin, ChatPluginUiContext } from '@ragbits/chat'
 import { BugReportModal, type BugReportDraft } from './BugReportModal'
 
-/** `features.bugreports` — the server owns the report-kind vocabulary (it validates it). */
-function parseConfig(featureConfig: unknown): { enabled: boolean; kinds: string[] } {
-    const raw = (featureConfig ?? {}) as { enabled?: unknown; kinds?: unknown }
+/** `features.bugreports` — the server owns the report-kind vocabulary (it validates it), the
+ *  description cap, and the consent line's wording and default (the application's terms). */
+export interface BugReportsConfig {
+    enabled: boolean
+    kinds: string[]
+    maxChars: number | undefined
+    consentLabel: string | undefined
+    defaultIncludeConversation: boolean
+}
+
+export function parseConfig(featureConfig: unknown): BugReportsConfig {
+    const raw = (featureConfig ?? {}) as {
+        enabled?: unknown
+        kinds?: unknown
+        max_chars?: unknown
+        consent_label?: unknown
+        default_include_conversation?: unknown
+    }
     return {
         enabled: raw.enabled === true,
         kinds: Array.isArray(raw.kinds)
             ? raw.kinds.filter((kind): kind is string => typeof kind === 'string')
             : [],
+        maxChars: typeof raw.max_chars === 'number' && raw.max_chars > 0 ? raw.max_chars : undefined,
+        consentLabel: typeof raw.consent_label === 'string' && raw.consent_label.trim() ? raw.consent_label : undefined,
+        defaultIncludeConversation: raw.default_include_conversation !== false,
     }
 }
 
@@ -44,7 +62,7 @@ function BugReportsUi({ ctx }: { ctx: ChatPluginUiContext }) {
             includeConversation: boolean
         }) => {
             if (!draft) return
-            await client.reportBug({
+            const filed = (await client.reportBug({
                 ...report,
                 // Straight from the draft, with no `?? threadId` fallback: a null conversation here
                 // means the user deliberately filed a report about the app itself, not that we failed
@@ -58,7 +76,9 @@ function BugReportsUi({ ctx }: { ctx: ChatPluginUiContext }) {
                     user_agent: navigator.userAgent,
                     viewport: `${window.innerWidth}x${window.innerHeight}`,
                 },
-            })
+            })) as { id: number; external_ref?: string | null }
+            // A delivery may have opened a tracker issue; the modal links it in its acknowledgement.
+            return { externalRef: filed.external_ref ?? null }
         },
         [client, draft]
     )
@@ -86,6 +106,9 @@ function BugReportsUi({ ctx }: { ctx: ChatPluginUiContext }) {
                 <BugReportModal
                     draft={draft}
                     kinds={config.kinds}
+                    maxLength={config.maxChars}
+                    consentLabel={config.consentLabel}
+                    defaultIncludeConversation={config.defaultIncludeConversation}
                     onSubmit={submit}
                     onClose={() => setDraft(null)}
                 />
@@ -97,4 +120,10 @@ function BugReportsUi({ ctx }: { ctx: ChatPluginUiContext }) {
 const plugin: ChatPlugin = { name: 'bugreports', Ui: BugReportsUi }
 export default plugin
 
-export { BugReportForm, BugReportModal } from "./BugReportModal"
+export {
+    BugReportForm,
+    BugReportModal,
+    type BugReportDraft,
+    type BugReportFormProps,
+    type BugReportOutcome,
+} from './BugReportModal'

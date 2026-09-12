@@ -81,6 +81,16 @@ class ApplicationConfig:
         else:
             resolved = resolve_extensions()
         if application is not None:
+            # A declaration names a feature the main file means to run (ADR 0104); one with no
+            # installed, enabled extension behind it would be silently inert, which is the exact
+            # failure explicit declaration exists to prevent.
+            undeclared = sorted(set(application.declarations()) - set(resolved))
+            if undeclared:
+                listed = ", ".join(undeclared)
+                raise ValueError(
+                    f"the application declares feature(s) no enabled extension serves: {listed}. "
+                    "Install the extension's distribution, or drop the disable() / RAGBITS_DISABLE_EXTENSIONS entry."
+                )
             for extension in resolved.values():
                 if extension.configure is not None:
                     extension.configure(application)

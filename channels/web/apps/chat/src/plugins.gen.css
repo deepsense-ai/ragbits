@@ -4,4 +4,10 @@
 @source '../../../../../extensions/rb2-bugreports/src/ragbits/bugreports/ui/src';
 @source '../../../../../extensions/rb2-connections/src/ragbits/connections/ui/src';
 @source '../../../../../extensions/rb2-feedback/src/ragbits/feedback/ui/src';
+@source '../../../../../extensions/rb2-files/src/ragbits/files/ui/src';
+@source '../../../../../extensions/rb2-memory/src/ragbits/memory/ui/src';
+@source '../../../../../extensions/rb2-permissions/src/ragbits/permissions/ui/src';
+@source '../../../../../extensions/rb2-search/src/ragbits/search/ui/src';
 @source '../../../../../extensions/rb2-settings/src/ragbits/settings/ui/src';
+@source '../../../../../extensions/rb2-shares/src/ragbits/shares/ui/src';
+@source '../../../../../extensions/rb2-skills/src/ragbits/skills/ui/src';

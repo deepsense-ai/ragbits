@@ -44,6 +44,23 @@ built-in block, feature UI beside the conversation. Enabled per deployment by th
 unconditionally by the host page.
 _Avoid_: plugin (`plugins.ts` is the file name), event plugin, frontend plugin, UI extension
 
+**Extension shell**:
+What `@ragbits/chat` hands a web surface beyond the plugin context, so every feature's UI is
+written the same way: the authed fetch, the feature-availability rule, workspace entries and the
+surfaces (ADR 0105). A primitive every feature needs lives here, not in one feature's package.
+_Avoid_: UI kit, component library, helpers (bare)
+
+**Shell surface**:
+What a web surface opens over the conversation through the shell — a *panel* (a feature's primary
+view, wide), a *drawer* (a form, narrow, over a panel) or a *modal* (centred) — one of each kind
+at a time across every plugin, arbitrated by the widget's surface registry.
+_Avoid_: overlay (bare), dialog (the ARIA role), side sheet, popover
+
+**Workspace entry**:
+A feature's row in the workspace list — the sidebar rail's foot while the rail is mounted, the
+header's overflow menu otherwise — the way into a panel, or a link out to a mounted site.
+_Avoid_: sidebar item, menu item, nav link
+
 **Library build**:
 The `dist/` a web-channel package or a web surface ships for a host outside `ragbits-ui build`: ESM
 plus declarations behind the package's `exports`, produced by one script from the package's own

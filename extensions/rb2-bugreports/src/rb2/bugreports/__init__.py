@@ -19,8 +19,10 @@ from __future__ import annotations
 
 import logging
 import os
+from collections.abc import Sequence
+from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Literal, get_args
+from typing import Any, Literal, get_args
 from urllib.parse import urlsplit, urlunsplit
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -28,7 +30,11 @@ from rb2.core.extension import Extension
 from rb2.history.config import load_env
 from rb2.web.surface import WebSurface
 
+from .deliveries import GitHubIssue, IssueDraft, IssueDrafter, ReviewerShare, SlackMessage, TokenProvider
+from .delivery import BugReportDelivery, DeliveryResult, FiledReport, Transcript, TranscriptTurn
+from .options import BugReportOptions
 from .store import EXTENSION_ID, SCHEMA, BugReportStore, BugReportThrottled, erase_conversation
+from .transcript import DEFAULT_MAX_TURNS
 
 logger = logging.getLogger(__name__)
 
@@ -96,6 +102,11 @@ class BugReportRequest(BaseModel):
     kind: BugKind = "bug"
     description: str = Field(min_length=1, max_length=DESCRIPTION_MAX_CHARS)
     conversation_id: str | None = Field(default=None, max_length=_ID_MAX_CHARS)
+    #: The message the report is about, when it is about one. Stored as given and not checked
+    #: against the log — a rating takes the same stance (ADR 0016): a thumb can reach the server
+    #: before its turn commits, and the blast radius of an unknown id is one string on the
+    #: filer's own report. Meaningless without a conversation, and coerced away like consent.
+    message_id: str | None = Field(default=None, max_length=_ID_MAX_CHARS)
     include_conversation: bool = False
     diagnostics: Diagnostics | None = None
 
@@ -113,33 +124,102 @@ class BugReportRequest(BaseModel):
         422-ing) keeps a stale checkbox in the modal from failing an otherwise good report — the
         field is meaningless here, not contradictory."""
         if self.conversation_id is None:
-            return self.model_copy(update={"include_conversation": False})
+            return self.model_copy(update={"include_conversation": False, "message_id": None})
         return self
 
 
-def _config() -> dict:
-    return {"enabled": True, "kinds": list(get_args(BugKind))}
+def bugreports(
+    *,
+    deliveries: Sequence[BugReportDelivery] = (),
+    max_transcript_turns: int = DEFAULT_MAX_TURNS,
+    consent_label: str | None = None,
+    default_include_conversation: bool = True,
+) -> Extension:
+    """The bug-reports extension, configured — what a host hands to ``app.use()`` (ADR 0098)::
 
+        from rb2.bugreports import bugreports, deliveries as d
+        app.use(bugreports(deliveries=[
+            d.ReviewerShare(["qa@acme.com"]),
+            d.GitHubIssue("acme/app", token=github_token, conversation_url=my_url),
+            d.SlackMessage("#feedback", token=slack_token, conversation_url=my_url),
+        ]))
 
-def extension() -> Extension:
-    from .router import router
+    ``deliveries`` are the outlets a stored report is handed to, in this order, each best-effort
+    and none retried (:mod:`rb2.bugreports.delivery`). The store is not one of them and cannot
+    be removed: the row is the record, the deliveries are copies. ``max_transcript_turns`` bounds
+    what a delivery sees of a consented conversation. ``consent_label`` and
+    ``default_include_conversation`` shape the modal's consent line and are published under
+    ``features.bugreports`` — the application's wording, never a fork of the dialog.
+    """
+    for delivery in deliveries:
+        if not callable(delivery):
+            raise TypeError(f"a delivery must be an async callable (see rb2.bugreports.delivery), got {delivery!r}")
+    if not isinstance(max_transcript_turns, int) or isinstance(max_transcript_turns, bool) or max_transcript_turns < 1:
+        raise ValueError("max_transcript_turns must be a positive integer")
+    options = BugReportOptions(
+        deliveries=list(deliveries),
+        max_transcript_turns=max_transcript_turns,
+        consent_label=consent_label,
+        default_include_conversation=bool(default_include_conversation),
+    )
+    from .router import bugreports_router
+
+    def _config() -> dict:
+        payload: dict[str, Any] = {
+            "enabled": True,
+            "kinds": list(get_args(BugKind)),
+            "max_chars": DESCRIPTION_MAX_CHARS,
+            "default_include_conversation": options.default_include_conversation,
+        }
+        if options.consent_label is not None:
+            payload["consent_label"] = options.consent_label
+        return payload
+
+    @asynccontextmanager
+    async def _lifespan(fastapi_app: Any):
+        # A delivery that needs the database says so with a ``bind(db)`` (``ReviewerShare``): the
+        # app configured it in `main`, before any database existed, so the binding is ours to do.
+        for delivery in options.deliveries:
+            bind = getattr(delivery, "bind", None)
+            if callable(bind):
+                bind(fastapi_app.state.db)
+        yield
 
     return Extension(
         id=EXTENSION_ID,
         schema=SCHEMA,
         on_erase=erase_conversation,
-        routers=[router],
+        routers=[bugreports_router(options)],
         surfaces={"web": WebSurface(ui_dir=Path(__file__).parent / "ui")},
         config=_config,
+        lifespan=_lifespan,
     )
+
+
+def extension() -> Extension:
+    """The ``rb2.extensions`` entry point: bug reports with no delivery — the store alone, which
+    is what a deployment that never configured a tracker should get."""
+    return bugreports()
 
 
 __all__ = [
     "BugKind",
+    "BugReportDelivery",
     "BugReportRequest",
     "BugReportStore",
     "BugReportThrottled",
+    "DeliveryResult",
     "Diagnostics",
+    "FiledReport",
+    "GitHubIssue",
+    "IssueDraft",
+    "IssueDrafter",
+    "ReviewerShare",
+    "SlackMessage",
+    "TokenProvider",
+    "Transcript",
+    "TranscriptTurn",
     "bug_reports_per_hour",
+    "bugreports",
     "extension",
 ]

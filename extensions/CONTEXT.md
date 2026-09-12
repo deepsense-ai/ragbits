@@ -88,6 +88,13 @@ _Avoid_: plugin dependency, requirement
 replaces one wholesale — a fork, a test double. Two paths, one meaning each.
 _Avoid_: install (that is pip), enable (installed is on)
 
+**Declaration**:
+What the application's main file says about a declared-only feature — `app.declare(id, …)`, or the
+`register` a feature package wraps it in — read back by the extension's `configure` through
+`app.declaration(id)`. Without one the feature is *inert*: installed, its tables kept, its routes
+and UI absent, `features[id].enabled` false (ADR 0104).
+_Avoid_: feature flag, enablement, opt-in (the mechanism's word is installed-is-on)
+
 ### connections
 
 **Connection**:
@@ -126,12 +133,83 @@ _Avoid_: feedback (bare, the extension), score, review
 An outlet notified after a rating is stored, best-effort; never the store.
 _Avoid_: feedback store, handler, webhook
 
+### shares
+
+**User suggester**:
+The application's answer to "who could I mean" while an owner types into the share dialog —
+an async callable behind `GET /api/users/suggest`, handed the caller's principal; the identity
+seam's directory resolves exact addresses and never searches.
+_Avoid_: directory search, autocomplete (that is the picker), user lookup
+
+**Share notifier**:
+An outlet told after a grant lands or an invite is parked, off the request path and
+best-effort; never the store, never asked before the grant exists.
+_Avoid_: notification service, webhook, share hook
+
+**Leave**:
+A recipient dropping the grant addressed to them; the owner is not asked and the org link stays.
+_Avoid_: dismiss, hide, unshare (that is the owner's revoke)
+
 ### bugreports
 
 **Bug report**:
 A user-filed report or idea about the agent, kept as an operational record with its own
 lifecycle: it survives the conversation's erasure, scrubbed of everything that links back.
 _Avoid_: issue, ticket, feedback
+
+### permissions
+
+**Scope**:
+A named permission an application's routes and tools gate on — an id and a description in the
+catalog; ragbits ascribes it no meaning. Not the connections' *scope key*, and not an OAuth scope.
+_Avoid_: permission (bare, for the id), privilege, capability (that is a turn's tools), right
+
+**Scope catalog**:
+Every scope a tenant may hold: the ones the application declared in code (`register`), which
+the panel lists but cannot delete, plus the custom ones an administrator added.
+_Avoid_: registry, permission list, vocabulary (bare)
+
+**Role mapping**:
+What one role confers — a stored list of scopes that *replaces* the declared default for that
+role; clearing it restores the default. Keys on `Principal.roles`, never `groups`.
+_Avoid_: role hierarchy, inheritance, role permissions
+
+**Grant / deny**:
+One user's direct assignment: a scope they hold whatever their roles say, or one they never hold
+whatever their roles say. A deny wins.
+_Avoid_: override, exception, blacklist / whitelist
+
+**Effective scopes**:
+What a principal holds now — roles' scopes ∪ grants − denies, within the catalog — evaluated
+against the store on every request and every turn, never cached.
+_Avoid_: permissions (bare), entitlements, resolved roles
+**Delivery**:
+An application-configured outlet a stored report is handed to — a tracker issue, a chat
+message, the reviewers' share — run in order after the row, best-effort, never retried.
+_Avoid_: integration (bare), sink (that is feedback's), pipeline, queue
+
+**Consented transcript**:
+The text-only tail of an owned conversation a delivery sees only when the filer ticked
+"include this conversation"; `None` otherwise, and nothing is read.
+_Avoid_: excerpt (bare), conversation dump, attachment
+
+### files
+
+**Generated file**:
+A file the agent produced for one user — owned by the turn's principal, tied to its
+conversation, versioned by parent — kept as a record in `files/*` with its bytes behind the
+file-storage seam. Not an artifact, which is transcript-linked and unowned.
+_Avoid_: artifact (for an owned file), document (bare), output, attachment
+
+**Page preview**:
+The PNG images of a generated file's pages, stored once at registration — handed over by the
+tool or produced by the application's renderer — and served immutably.
+_Avoid_: thumbnail, snapshot, render (the verb is the renderer's)
+
+**Tombstone**:
+A stored object's ref left behind when its record was removed inside a transaction, for the
+cleanup pass to hand to the storage's async delete.
+_Avoid_: orphan, pending delete, garbage
 
 ### settings
 
@@ -148,19 +226,86 @@ _Avoid_: schema (bare), config form
 ### skills
 
 **Skill**:
-A named procedure an agent can follow, written as a `SKILL.md` in the deployment's skills
-directory: a description the model chooses on, and a body it reads only after choosing.
+A named procedure an agent can follow, written as a bundle — a `SKILL.md` in the Claude Code
+format plus the files beside it — that a description chooses on and a body the reader follows only
+after choosing.
 _Avoid_: prompt template, saved prompt, command, playbook
 
+**Skill bundle**:
+The unit a skill is stored and moved as: one `SKILL.md` and every file beside it (`references/`,
+`templates/`, `scripts/`), kept byte for byte through import and export.
+_Avoid_: skill folder, package, archive (that is the zip it travels in)
+
+**Shipped skill**:
+A skill in the deployment's own directory, loaded and validated at boot, reviewed like code.
+_Avoid_: built-in, system skill, global skill
+
+**Personal skill**:
+A skill one user imported, stored per `(tenant, user, name)`, private to its owner.
+_Avoid_: user skill, custom skill, saved question
+
+**Revision**:
+One immutable saved state of a personal skill — its files under one id in file storage and the
+row that names it; a save makes a new one, a turn reads exactly one.
+_Avoid_: version (that is the format's), draft, edit
+
+**Invocation mode**:
+Who may invoke a skill — `both`, `user`, `agent` or `neither` — folded from the format's
+`user-invocable` and `disable-model-invocation`.
+_Avoid_: visibility, permission, enabled
+
+**Slash pick**:
+The user's way into a user-invocable skill: `/name args` sent as the message, expanded by the
+server into a turn block ahead of it.
+_Avoid_: slash command, command palette, macro
+
+**Unavailable behaviour**:
+One thing a bundle asks for that this deployment does not do — a shell command, a hook, a script,
+a model override — kept as data, listed once, reported in the listing, the panel and the tool result.
+_Avoid_: unsupported feature, error, stripped
+
 **Skill set**:
-Every skill one directory defines, loaded and validated when the server boots; the unit the
-extension holds and builds each turn's capability from.
+Every shipped skill one directory defines, loaded and validated when the server boots.
 _Avoid_: catalog (that is connections'), registry, library
 
+**Skill catalog**:
+One turn's snapshot of the shipped set and the caller's personal skills, resolved by name —
+personal first for a bare name, `personal/x` or `shipped/x` to be explicit.
+_Avoid_: registry, index, skill list (bare)
+
 **Skill menu**:
-The name-and-description list of every loaded skill, handed to the model as one system context
-block — the bodies are not in it, and are read one at a time through `skills__read_skill`.
+The name-and-description list of every model-invocable skill in the catalog, handed to the model
+as one system context block — the bodies are not in it, and are read through `skills__read_skill`.
 _Avoid_: skill list (bare), index, prompt (bare)
+
+### memory
+
+**Memory**:
+One durable fact about a user, kept per `(tenant, user)` with its text encrypted, injected into
+every one of their turns and outliving any conversation.
+_Avoid_: agent memory (that is the journal), note (bare — a note is one type of memory), context
+
+**Memory policy**:
+The application-owned pipeline from a committed turn to a stored memory — extract, validate,
+deduplicate, persist, select, render — each step overridable, the limits attributes.
+_Avoid_: extractor (bare — one step of it), memory agent, writer
+
+**Memory cipher**:
+The seam a memory's text passes through on the way to and from the database; configuring one is
+what turns the feature on, and enabling without one refuses to boot.
+_Avoid_: encryption key (bare), codec (that is ADR 0082's whole-record seam)
+
+**Memory switch**:
+The user's own on/off, and a per-conversation opt-out beneath it; off stops injection and
+extraction together and deletes nothing.
+_Avoid_: preference, toggle, disable (bare)
+
+### search
+
+**Conversation search**:
+A literal, markdown-blind match over the visible prose of the caller's own listing — owned and
+shared conversations alike — answered as one hit per conversation, nothing indexed.
+_Avoid_: full-text index, history search, semantic search
 
 ### otel
 

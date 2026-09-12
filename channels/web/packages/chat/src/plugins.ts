@@ -21,6 +21,7 @@ import type {
 } from '@ragbits/agui'
 import type { MessageFeedback } from '@ragbits/agui'
 import type { AguiRenderers, FeedbackApi } from '@ragbits/agui-react'
+import type { ShellSurfaces } from './extension/surfaces'
 
 /** What a plugin threads into the core timeline's per-message feedback seam (thumbs).
  *  The api object stays identity-stable per conversation; the maps travel separately so rating
@@ -88,6 +89,17 @@ export interface ChatPluginUiContext {
     setFeedback: (contribution: FeedbackContribution | undefined) => void
     /** Route a rejected credential (HTTP 401) into the widget's auth-expiry flow. */
     onAuthError: () => void
+    /**
+     * The widget's arbitration of overlay surfaces (`ShellSurface`): one panel, one drawer, one
+     * modal at a time across every plugin. Pass it to `<ShellSurface shell={ctx.shell} …>`.
+     */
+    shell: ShellSurfaces
+    /**
+     * Open a conversation from history through the widget's own controller — the authorized
+     * path, with the replay folded and the access flags published (a search result, a share's
+     * target). Resolves false when it could not be opened.
+     */
+    openConversation: (conversationId: string) => Promise<boolean>
 }
 
 export interface ChatPlugin {

@@ -257,6 +257,20 @@ class ConversationShareStore:
             self._delete_grant(txn, tenant_id, conversation_id, grantee_user_id)
             return True
 
+    def leave_share(self, tenant_id: str, conversation_id: str, grantee_user_id: str) -> bool:
+        """The recipient's side of a revoke: drop the grant *addressed to me*. Returns ``True`` if
+        one was removed. Scoped by the grantee, never the owner — a person may always walk away
+        from a conversation someone shared with them, and nobody else may walk away for them.
+        Hard delete, like :meth:`delete_share`: the row is the recipient's reach, and there is no
+        hidden-but-live state to resurrect. A live org link is untouched — that is the owner's
+        standing door, not this person's grant — so a recipient who also holds the URL keeps
+        link-derived access exactly as anyone in the tenant does."""
+        with self.db.write_sync(SHARES_MODULE.module_id, replicate=Context(tenant_id, conversation_id)) as txn:
+            if txn.get(CONVERSATION_SHARES, (tenant_id, conversation_id, grantee_user_id)) is None:
+                return False
+            self._delete_grant(txn, tenant_id, conversation_id, grantee_user_id)
+            return True
+
     def _live_link(self, view: ReadView, tenant_id: str, conversation_id: str) -> tuple[str, dict] | None:
         """The conversation's live org link as ``(token, link_row)``, or ``None``."""
         if not self.org_links:

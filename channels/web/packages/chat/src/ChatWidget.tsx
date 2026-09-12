@@ -56,6 +56,7 @@ import {
     type FeedbackContribution,
     type OpenedConversation,
 } from './plugins'
+import { ShellSurfaces } from './extension/surfaces'
 import type { UserAttachment } from '@ragbits/agui'
 import { ConversationRouteBinding } from './components/ConversationRouteBinding'
 import { Composer, type UploadLimits } from './components/Composer'
@@ -605,6 +606,9 @@ function Chat({
     const [sidebarSlot, setSidebarSlot] = useState<HTMLElement | null>(null)
     const [menuSlot, setMenuSlot] = useState<HTMLElement | null>(null)
     const [composerSlot, setComposerSlot] = useState<HTMLElement | null>(null)
+    // One surface registry per mounted widget: plugins' panels, drawers and modals arbitrate
+    // through it, so two features never stack two panels (see extension/surfaces.tsx).
+    const shell = useMemo(() => new ShellSurfaces(), [])
 
     // The context every active plugin's Ui gets (minus its per-plugin featureConfig, which
     // PluginUiHost slices off uiConfig.features).
@@ -626,6 +630,8 @@ function Chat({
             },
             setFeedback: onFeedbackContribution,
             onAuthError: onAuthErrorSignal,
+            shell,
+            openConversation: onOpenConversation,
         }),
         [
             apiUrl,
@@ -642,6 +648,8 @@ function Chat({
             composerSlot,
             onFeedbackContribution,
             onAuthErrorSignal,
+            shell,
+            onOpenConversation,
         ]
     )
 
@@ -661,6 +669,9 @@ function Chat({
         onResetSession()
     }, [onResetSession, onFeedbackContribution])
     const handleSignOut = useCallback(async () => {
+        shell.closeAll()
+        setSharing(null)
+        onFeedbackContribution(undefined)
         const signOutUrl = await signOut(apiUrl)
         handleSessionChange()
         setAuthNonce((n) => n + 1)
@@ -672,7 +683,7 @@ function Chat({
             window.location.assign(signOutUrl)
             return
         }
-    }, [apiUrl, handleSessionChange])
+    }, [apiUrl, handleSessionChange, shell])
 
     // The widget scrolls its own container so it can live inside any box.
     const scrollRef = useRef<HTMLDivElement>(null)

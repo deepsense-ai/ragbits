@@ -104,6 +104,46 @@ describe('BugReportModal', () => {
         expect(onClose).not.toHaveBeenCalled()
     })
 
+    it('prints the application’s consent wording and honours its default', () => {
+        render(
+            <BugReportModal
+                draft={draftFor('c1')}
+                kinds={KINDS}
+                consentLabel="I confirm nothing here is confidential."
+                defaultIncludeConversation={false}
+                onSubmit={vi.fn()}
+                onClose={vi.fn()}
+            />
+        )
+        const consent = screen.getByRole('checkbox', { name: 'I confirm nothing here is confidential.' })
+        expect(consent).not.toBeChecked()
+    })
+
+    it('links the tracker issue a delivery opened, and keeps the link on screen', async () => {
+        vi.useFakeTimers()
+        try {
+            const onClose = vi.fn()
+            open(draftFor('c1'), vi.fn().mockResolvedValue({ externalRef: 'https://github.com/acme/app/issues/12' }), onClose)
+            fireEvent.change(describeIt(), { target: { value: 'broken' } })
+            fireEvent.click(screen.getByRole('button', { name: 'Send report' }))
+            await vi.waitFor(() => expect(screen.getByRole('status')).toBeInTheDocument())
+            const link = screen.getByRole('link', { name: /View the issue/ })
+            expect(link).toHaveAttribute('href', 'https://github.com/acme/app/issues/12')
+            await vi.advanceTimersByTimeAsync(3000)
+            expect(onClose).not.toHaveBeenCalled()
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it('never follows a tracker link that is not http(s)', async () => {
+        open(draftFor(null), vi.fn().mockResolvedValue({ externalRef: 'javascript:alert(1)' }))
+        fireEvent.change(describeIt(), { target: { value: 'broken' } })
+        fireEvent.click(screen.getByRole('button', { name: 'Send report' }))
+        expect(await screen.findByRole('status')).toBeInTheDocument()
+        expect(screen.queryByRole('link')).toBeNull()
+    })
+
     it('closes on Escape', () => {
         const { onClose } = open()
         fireEvent.keyDown(document, { key: 'Escape' })

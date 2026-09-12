@@ -11,3 +11,4 @@ export {
     type FeedbackContribution,
     type OpenedConversation,
 } from './plugins'
+export * from './extension'

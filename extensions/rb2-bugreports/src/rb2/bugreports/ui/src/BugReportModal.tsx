@@ -20,6 +20,12 @@ const KIND_LABELS: Record<string, string> = {
 
 const label = (kind: string) => KIND_LABELS[kind] ?? kind
 
+/** A tracker link is server-supplied but rendered as a navigation: only http(s) may be followed. */
+function safeExternalRef(ref: string | null | undefined): string | null {
+    if (typeof ref !== 'string' || !/^https?:\/\//i.test(ref.trim())) return null
+    return ref.trim()
+}
+
 export interface BugReportDraft {
     /** The conversation open when the modal was launched; null → a report about the app itself. */
     conversationId: string | null
@@ -31,6 +37,11 @@ export interface BugReportDraft {
 const FOCUSABLE =
     'button:not(:disabled), [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
 
+/** What a submission may answer with: the tracker's copy, when a delivery opened one. */
+export interface BugReportOutcome {
+    externalRef?: string | null
+}
+
 export interface BugReportFormProps {
     consentLabel?: string
     maxLength?: number
@@ -41,7 +52,7 @@ export interface BugReportFormProps {
         kind: string
         description: string
         includeConversation: boolean
-    }) => Promise<void>
+    }) => Promise<BugReportOutcome | void>
     onClose: () => void
 }
 
@@ -67,17 +78,20 @@ export function BugReportForm({
     const [includeConversation, setIncludeConversation] = useState(defaultIncludeConversation && draft.conversationId !== null)
     const [submitting, setSubmitting] = useState(false)
     const [sent, setSent] = useState(false)
+    const [externalRef, setExternalRef] = useState<string | null>(null)
     const [error, setError] = useState<string | null>(null)
 
     const textRef = useRef<HTMLTextAreaElement>(null)
 
     // Acknowledge the report before closing. Someone who took the trouble to write one deserves to
-    // know it landed — a modal that just vanishes reads exactly like a modal that lost it.
+    // know it landed — a modal that just vanishes reads exactly like a modal that lost it. When a
+    // delivery opened a tracker issue, the acknowledgement links it and stays until dismissed:
+    // a link that disappears after two seconds is a link nobody clicked.
     useEffect(() => {
-        if (!sent) return
+        if (!sent || externalRef) return
         const timer = setTimeout(onClose, 2200)
         return () => clearTimeout(timer)
-    }, [sent, onClose])
+    }, [sent, externalRef, onClose])
 
     useEffect(() => {
         textRef.current?.focus()
@@ -89,11 +103,12 @@ export function BugReportForm({
         setSubmitting(true)
         setError(null)
         try {
-            await onSubmit({
+            const outcome = await onSubmit({
                 kind,
                 description: text,
                 includeConversation,
             })
+            setExternalRef(safeExternalRef(outcome?.externalRef))
             setSent(true)
         } catch {
             // Keep the modal open with the text intact — a report that silently vanished is worse
@@ -105,9 +120,16 @@ export function BugReportForm({
 
     if (sent)
         return (
-            <p role="status" className="text-sm text-ink-muted">
-                Report sent. Thanks — the team can see it now.
-            </p>
+            <div role="status" className="text-sm text-ink-muted">
+                <p>Report sent. Thanks — the team can see it now.</p>
+                {externalRef && (
+                    <p className="mt-2">
+                        <a href={externalRef} target="_blank" rel="noreferrer" className="text-accent underline">
+                            View the issue that was opened
+                        </a>
+                    </p>
+                )}
+            </div>
         )
 
     return (

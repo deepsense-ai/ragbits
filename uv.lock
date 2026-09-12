@@ -25,8 +25,12 @@ members = [
     "rb2-connections",
     "rb2-db",
     "rb2-feedback",
+    "rb2-memory",
+    "rb2-files",
     "rb2-otel",
+    "rb2-permissions",
     "rb2-provider-kubernetes",
+    "rb2-search",
     "rb2-settings",
     "rb2-shares",
     "rb2-skills",
@@ -3437,8 +3441,12 @@ dependencies = [
     { name = "rb2-connections" },
     { name = "rb2-db" },
     { name = "rb2-feedback" },
+    { name = "rb2-memory" },
+    { name = "rb2-files" },
     { name = "rb2-otel" },
+    { name = "rb2-permissions" },
     { name = "rb2-provider-kubernetes" },
+    { name = "rb2-search" },
     { name = "rb2-settings" },
     { name = "rb2-shares" },
     { name = "rb2-skills" },
@@ -3475,8 +3483,12 @@ requires-dist = [
     { name = "rb2-connections", editable = "extensions/rb2-connections" },
     { name = "rb2-db", editable = "core/rb2-db" },
     { name = "rb2-feedback", editable = "extensions/rb2-feedback" },
+    { name = "rb2-memory", editable = "extensions/rb2-memory" },
+    { name = "rb2-files", editable = "extensions/rb2-files" },
     { name = "rb2-otel", editable = "extensions/rb2-otel" },
+    { name = "rb2-permissions", editable = "extensions/rb2-permissions" },
     { name = "rb2-provider-kubernetes", editable = "launcher/provider-kubernetes" },
+    { name = "rb2-search", editable = "extensions/rb2-search" },
     { name = "rb2-settings", editable = "extensions/rb2-settings" },
     { name = "rb2-shares", editable = "extensions/rb2-shares" },
     { name = "rb2-skills", editable = "extensions/rb2-skills" },
@@ -4032,6 +4044,7 @@ version = "0.1.0"
 source = { editable = "extensions/rb2-bugreports" }
 dependencies = [
     { name = "fastapi" },
+    { name = "httpx" },
     { name = "rb2" },
     { name = "rb2-db" },
 ]
@@ -4039,6 +4052,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "fastapi", specifier = ">=0.115" },
+    { name = "httpx", specifier = ">=0.27" },
     { name = "rb2", editable = "core/rb2" },
     { name = "rb2-db", editable = "core/rb2-db" },
 ]
@@ -4102,6 +4116,42 @@ requires-dist = [
 ]
 
 [[package]]
+name = "rb2-memory"
+version = "0.1.0"
+source = { editable = "extensions/rb2-memory" }
+dependencies = [
+    { name = "cryptography" },
+    { name = "fastapi" },
+    { name = "rb2" },
+    { name = "rb2-db" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "cryptography", specifier = ">=42" },
+    { name = "fastapi", specifier = ">=0.115" },
+    { name = "rb2", editable = "core/rb2" },
+    { name = "rb2-db", editable = "core/rb2-db" },
+]
+
+[[package]]
+name = "rb2-files"
+version = "0.1.0"
+source = { editable = "extensions/rb2-files" }
+dependencies = [
+    { name = "fastapi" },
+    { name = "rb2" },
+    { name = "rb2-db" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "fastapi", specifier = ">=0.115" },
+    { name = "rb2", editable = "core/rb2" },
+    { name = "rb2-db", editable = "core/rb2-db" },
+]
+
+[[package]]
 name = "rb2-otel"
 version = "0.1.0"
 source = { editable = "extensions/rb2-otel" }
@@ -4116,6 +4166,23 @@ requires-dist = [
     { name = "opentelemetry-exporter-otlp-proto-http", specifier = ">=1.27" },
     { name = "opentelemetry-sdk", specifier = ">=1.27" },
     { name = "rb2", editable = "core/rb2" },
+]
+
+[[package]]
+name = "rb2-permissions"
+version = "0.1.0"
+source = { editable = "extensions/rb2-permissions" }
+dependencies = [
+    { name = "fastapi" },
+    { name = "rb2" },
+    { name = "rb2-db" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "fastapi", specifier = ">=0.115" },
+    { name = "rb2", editable = "core/rb2" },
+    { name = "rb2-db", editable = "core/rb2-db" },
 ]
 
 [[package]]
@@ -4135,6 +4202,23 @@ requires-dist = [
     { name = "jsonschema", specifier = ">=4.23" },
     { name = "kubernetes", specifier = ">=31" },
     { name = "uvicorn", specifier = ">=0.30" },
+]
+
+[[package]]
+name = "rb2-search"
+version = "0.1.0"
+source = { editable = "extensions/rb2-search" }
+dependencies = [
+    { name = "fastapi" },
+    { name = "rb2" },
+    { name = "rb2-db" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "fastapi", specifier = ">=0.115" },
+    { name = "rb2", editable = "core/rb2" },
+    { name = "rb2-db", editable = "core/rb2-db" },
 ]
 
 [[package]]

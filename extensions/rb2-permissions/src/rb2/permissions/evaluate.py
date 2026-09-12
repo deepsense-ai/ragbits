@@ -1,0 +1,187 @@
+"""The evaluation API: how a route, a turn or another extension asks whether a principal holds a
+scope.
+
+Three entry points, one rule (:func:`rb2.permissions.store.combine`):
+
+- :meth:`PermissionEvaluator.has_scope` / :meth:`PermissionEvaluator.scopes_for` — the async
+  question over the app's database, for anything holding a principal.
+- :func:`require_scope` — the FastAPI dependency: resolves the caller through the identity seam,
+  then refuses with 403 unless they hold the scope. A route gates itself with one ``Depends``.
+- :func:`permitted_tools` / :class:`ScopedCapability` — the per-turn filter: a capability provider
+  hands over its tool specs and a ``{tool name: scope}`` map and gets back the specs this turn's
+  principal may use. Reads the scopes the turn hook published on ``ctx.extras["permissions"]``
+  (:func:`scopes_of`), so it costs no extra read per provider.
+
+Nothing here is cached. A scope is evaluated against the store on every request and every turn, so
+a change an administrator saves is in force from the very next request — no session to invalidate,
+no TTL to wait out. That is the revocation semantics, and it is what the reference application
+lacked (its roles were cached per user for five minutes).
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping
+from typing import TYPE_CHECKING, Any
+
+from rb2.core.capability import Capability, CapabilityProvider
+from rb2.core.principal import Principal
+from rb2.core.tools import ToolSpec
+from rb2.ext.identity import scopes_of as core_scopes_of
+
+from .store import EXTENSION_ID, Declarations, PermissionStore
+
+if TYPE_CHECKING:
+    from fastapi import Request
+
+logger = logging.getLogger("serve")
+
+#: Attribute the declarations are parked on by ``register()``. Not a module global: two apps in one
+#: process (tests, an embedding host) must not see each other's catalogs.
+REGISTRY_ATTR = "_ragbits_permissions_registration"
+
+
+class PermissionEvaluator:
+    """The async question, bound to one database and one set of declarations."""
+
+    def __init__(self, db: Database, declared: Declarations) -> None:
+        self.store = PermissionStore(db, declared)
+
+    @property
+    def declared(self) -> Declarations:
+        return self.store.declared
+
+    async def scopes_for(self, principal: Principal) -> frozenset[str]:
+        """Every scope ``principal`` holds right now."""
+        return await self.store.aeffective_scopes(principal)
+
+    async def has_scope(self, principal: Principal, scope: str) -> bool:
+        return scope in await self.scopes_for(principal)
+
+
+def declarations_of(app: Any) -> Declarations:
+    """The declarations in force for a built app, read off the extension the app resolved at build
+    time — the same object whose ``configure`` hook read the application's ``register()`` call.
+    Empty declarations (the admin scope alone) for an app that never registered any."""
+    extension = getattr(app.state, "extensions", {}).get(EXTENSION_ID)
+    hooks = getattr(extension, "hooks", None)
+    declared = getattr(hooks, "declared", None)
+    return declared if isinstance(declared, Declarations) else Declarations.build()
+
+
+def permissions_of(app: Any) -> PermissionEvaluator:
+    """The evaluator for a built FastAPI app — what a route or another extension's route asks."""
+    return PermissionEvaluator(app.state.db, declarations_of(app))
+
+
+async def has_scope(request: Request, principal: Principal, scope: str) -> bool:
+    """Module-level convenience over :func:`permissions_of` for code that holds a request."""
+    return await permissions_of(request.app).has_scope(principal, scope)
+
+
+def require_scope(scope: str) -> Callable[..., Awaitable[Principal]]:
+    """A FastAPI dependency that yields the caller's :class:`Principal` if they hold ``scope`` and
+    refuses otherwise: 401 when nobody is signed in (the identity seam's answer), 403 when someone
+    is and lacks the scope. The refusal names the scope — the caller is authenticated, and "ask an
+    administrator for X" is what they need to hear."""
+    from fastapi import Depends, HTTPException
+    from fastapi import Request as _Request
+    from rb2.serve.identity import get_principal
+
+    async def dependency(request, principal=Depends(get_principal)):  # type: ignore[no-untyped-def]
+        if not await permissions_of(request.app).has_scope(principal, scope):
+            raise HTTPException(status_code=403, detail=f"scope {scope!r} required")
+        return principal
+
+    # Real annotations, set by hand: this module's `from __future__ import annotations` would leave
+    # FastAPI a string it cannot resolve for `Request` (imported under TYPE_CHECKING only), and an
+    # unresolved parameter is read as a request body — every caller would 422.
+    dependency.__annotations__ = {"request": _Request, "principal": Principal, "return": Principal}
+    dependency.__name__ = f"require_scope[{scope}]"
+    return dependency
+
+
+# --- the per-turn half ------------------------------------------------------------------------------
+
+
+def scopes_of(ctx: Any) -> frozenset[str] | None:
+    """The scopes the turn hook published for this turn, or ``None`` when it did not run — the
+    extension is not in this agent's roster, or the read failed. ``None`` and "no scopes" are kept
+    apart on purpose: a caller that wants to fail closed treats both as empty, one that wants to
+    fall back to its own read can tell the difference."""
+    slot = getattr(ctx, "extras", {}).get(EXTENSION_ID)
+    scopes = slot.get("scopes") if isinstance(slot, dict) else None
+    if not isinstance(scopes, list):
+        return None
+    return frozenset(s for s in scopes if isinstance(s, str))
+
+
+def permitted_tools(
+    scopes: Collection[str] | None,
+    tools: Iterable[ToolSpec],
+    requirements: Mapping[str, str],
+    *,
+    default_scope: str | None = None,
+) -> list[ToolSpec]:
+    """The subset of ``tools`` a principal holding ``scopes`` may be offered.
+
+    ``requirements`` maps a tool name to the scope it needs; a key ending in ``*`` is a prefix and
+    covers every tool under it (``"hubspot__*"``), the way the reference application gated a whole
+    MCP namespace at once. An exact entry beats a prefix. A tool no entry covers is offered freely
+    unless ``default_scope`` names what it needs instead — the reference application's MCP policy
+    denied unknown tools, and this is how to reproduce that.
+
+    ``scopes=None`` (the hook did not run) is treated as no scopes: a gated tool is withheld rather
+    than leaked because a roster skipped the extension.
+    """
+    held = frozenset(scopes or ())
+    prefixes = sorted(((k[:-1], v) for k, v in requirements.items() if k.endswith("*")), key=lambda p: -len(p[0]))
+    kept: list[ToolSpec] = []
+    for spec in tools:
+        needed = requirements.get(spec.name)
+        if needed is None:
+            needed = next((scope for prefix, scope in prefixes if spec.name.startswith(prefix)), default_scope)
+        if needed is None or needed in held:
+            kept.append(spec)
+    return kept
+
+
+class ScopedCapability:
+    """A :class:`CapabilityProvider` wrapped so that its tools face :func:`permitted_tools` before
+    the model sees them. Context blocks pass through untouched — a scope gates what the model may
+    *do*, and a provider that wants to gate what it *says* filters its own blocks.
+
+    Reads the turn's scopes from the slot the extension's hook filled. If the slot is missing —
+    the extension is not in this agent's roster — every gated tool is withheld and a warning names
+    the roster, once per provider: a filter that silently let everything through when its input
+    was absent would be worse than no filter.
+    """
+
+    def __init__(
+        self,
+        inner: CapabilityProvider,
+        requirements: Mapping[str, str],
+        *,
+        default_scope: str | None = None,
+    ) -> None:
+        self._inner = inner
+        self._requirements = dict(requirements)
+        self._default_scope = default_scope
+        self._warned = False
+
+    async def for_turn(self, ctx: Any, db: Database) -> Capability:
+        capability = await self._inner.for_turn(ctx, db)
+        scopes = scopes_of(ctx)
+        if scopes is None and not self._warned:
+            self._warned = True
+            logger.warning(
+                "ScopedCapability over %s found no scopes on the turn (agent %r) — is the %r extension in "
+                "this agent's roster? Every gated tool is withheld until it is.",
+                type(self._inner).__name__,
+                getattr(ctx, "agent_name", None),
+                EXTENSION_ID,
+            )
+        return Capability(
+            tools=permitted_tools(scopes, capability.tools, self._requirements, default_scope=self._default_scope),
+            context=capability.context,
+        )

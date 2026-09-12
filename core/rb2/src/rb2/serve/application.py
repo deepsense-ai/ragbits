@@ -25,7 +25,9 @@ extensions that ship UI; see ``rb2.core.extension``. The UI itself is the web ch
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import copy
+import re
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -34,6 +36,8 @@ from rb2.core.artifacts import _UploadLimits
 from rb2.core.epilogue import DEFAULT_EPILOGUE_BUDGET_S, EpilogueProducer
 from rb2.core.extension import Extension, RestPlacement
 from rb2.core.registration import AgentFunction, AgentRegistration, build_adapters_for, register_agent, rosters_for
+
+from .mounts import LifespanFactory, Mount, MountRegistry, StaticSite
 
 
 @dataclass
@@ -71,6 +75,9 @@ class UIConfig:
         return payload
 
 
+_EXTENSION_ID = re.compile(r"[a-z][a-z0-9_]*")
+
+
 class RagbitsApp:
     """Agents + UI config + the server that exposes both. Build with :func:`create_app`."""
 
@@ -84,6 +91,8 @@ class RagbitsApp:
         self._extension_overrides: dict[str, Extension] = {}
         self._disabled_extensions: set[str] = set()
         self._routers: list[tuple[Any, str]] = []
+        self._mounts = MountRegistry()
+        self._declarations: dict[str, dict[str, Any]] = {}
 
     # --- the application's own HTTP surface --------------------------------------------------
 
@@ -109,6 +118,49 @@ class RagbitsApp:
 
     def routers(self) -> list[tuple[Any, str]]:
         return list(self._routers)
+
+    # --- the application's mounts (ADR 0103) -----------------------------------------------
+
+    def mount(
+        self, path: str, app: Any, *, name: str | None = None, lifespan: LifespanFactory | bool = True
+    ) -> RagbitsApp:
+        """Serve a whole ASGI application under ``path`` — an MCP server, a voice bot, anything
+        that is an application of its own rather than a set of routes (``use_router`` is for those).
+
+        The framework owns the placement and the lifetime (``rb2.serve.mounts``): the mount is
+        registered after every HTTP route and ahead of the SPA catch-all, the most specific path
+        first, so ``app.mount("/mcp", root)`` and ``app.mount("/mcp/agents", agents)`` are both
+        reachable whatever order they were declared in; ``GET /mcp`` redirects to ``/mcp/``; and
+        the mounted application's own lifespan — a Starlette app's ``router.lifespan_context`` —
+        is entered inside ragbits's, once the database, runtime and extensions are up, and left in
+        reverse declaration order on shutdown. ``lifespan=False`` mounts without entering one;
+        a callable ``lifespan(app)`` returning an async context manager replaces the derived one.
+
+        The path must be one no route is served under — ``/api/…`` is refused at build, naming
+        the route — and ``/`` is the frontend's. Declared conditionally in the main file
+        (``if settings.mcp.enabled: app.mount(...)``) a mount simply is not there; nothing is
+        discovered.
+        """
+        self._mounts.add(path, app, name=name, lifespan=lifespan)
+        return self
+
+    def mount_static(
+        self, path: str, directory: str | Path, *, name: str | None = None, html: bool = True, required: bool = True
+    ) -> RagbitsApp:
+        """Serve a directory of built files under ``path`` — a documentation site next to the chat.
+
+        ``html=True`` serves ``index.html`` for a directory request, the way a built MkDocs or
+        Sphinx site expects. The directory is checked at boot (``fastapi()``), the same policy as
+        ``set_frontend``: a ``required`` site that is missing fails the boot naming the path; with
+        ``required=False`` a missing directory logs a warning and the path stays unclaimed, for a
+        site that exists in the image but not in every developer's checkout.
+        """
+        self._mounts.add_static(path, directory, name=name, html=html, required=required)
+        return self
+
+    def mounts(self) -> list[Mount | StaticSite]:
+        """What was declared, in declaration order — static sites still unresolved."""
+        return list(self._mounts.declared)
 
     # --- agents ----------------------------------------------------------------------------
 
@@ -271,6 +323,34 @@ class RagbitsApp:
         self._extension_overrides[extension.id] = extension
         return self
 
+    def declare(self, extension_id: str, **options: Any) -> RagbitsApp:
+        """Turn a declared-only feature on for this app, with its options (ADR 0104).
+
+        Installation alone does not enable an in-scope feature: skills, memory, search, shares,
+        reports, files and the permissions admin ship an entry point whose default is *inert*
+        (no routes, ``features[id].enabled`` false) and read their declaration in ``configure``
+        through :meth:`declaration`. A feature package wraps this in its own ``register`` —
+        ``rb2.settings.register(app, form=...)`` is the shape — so the main file names every
+        feature it runs, and a deployment cannot gain one by a dependency drifting in.
+
+        A declaration for an extension that is not installed, or that this app disabled, fails
+        the build naming it: a main file that declares a feature means to run it.
+        """
+        if not _EXTENSION_ID.fullmatch(extension_id):
+            raise ValueError(f"invalid extension id {extension_id!r}: expected [a-z][a-z0-9_]*")
+        self._declarations[extension_id] = copy.deepcopy(options)
+        return self
+
+    def declaration(self, extension_id: str) -> Mapping[str, Any] | None:
+        """What the main file declared for ``extension_id`` — read by the extension's
+        ``configure(app)`` at build; ``None`` when it declared nothing, which leaves the feature
+        inert."""
+        found = self._declarations.get(extension_id)
+        return copy.deepcopy(found) if found is not None else None
+
+    def declarations(self) -> dict[str, Mapping[str, Any]]:
+        return copy.deepcopy(self._declarations)
+
     def disable(self, extension_id: str) -> RagbitsApp:
         """Turn one installed extension off for this app (see also ``RAGBITS_DISABLE_EXTENSIONS``,
         a comma-separated env list — the launcher's knob for the same thing)."""
@@ -299,6 +379,8 @@ class RagbitsApp:
         overrides.setdefault("rosters", rosters_for(self._registry))
         if self._routers:
             overrides.setdefault("extra_routers", list(self._routers))
+        if self._mounts.declared:
+            overrides.setdefault("mounts", self._mounts.resolve())
         if self._epilogue:
             overrides.setdefault("epilogue", self._epilogue)
             overrides.setdefault("classify_inline", self._epilogue_classify_inline)

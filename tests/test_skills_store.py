@@ -1,0 +1,125 @@
+"""The store's revision discipline (decision 7): a save is atomic, a turn reads one revision.
+
+Files first, row second, old files last — so a reader that opened the row before a save sees the
+old revision's files whole, and one that opened it after sees the new revision's whole.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from rb2.core.files import DatabaseFileStorage, FileRef, LocalDirectoryFileStorage
+from rb2.skills import SkillService, SkillStore, parse_bundle
+from rb2.skills.bundle import SKILL_FILE
+from rb2.skills.catalog import SkillCatalog
+from rb2.skills.loader import load_skills
+from rb2.skills.service import MAX_PERSONAL_SKILLS, LimitReached
+from rb2.skills.store import revision_prefix
+
+
+def bundle(name: str, body: str, **files: bytes):
+    return parse_bundle(name, {SKILL_FILE: f"---\ndescription: d\n---\n\n{body}\n".encode(), **files})
+
+
+@pytest.fixture(params=["database", "directory"])
+def files(request, db, tmp_path: Path):
+    return DatabaseFileStorage(db) if request.param == "database" else LocalDirectoryFileStorage(tmp_path / "f")
+
+
+async def test_a_save_writes_one_new_revision_and_sweeps_the_old_ones_files(db, files, tenant: str) -> None:
+    store = SkillStore(db, files)
+    first = await store.asave(tenant, "alice", bundle("s", "one", **{"references/a.md": b"A"}))
+    second = await store.asave(tenant, "alice", bundle("s", "two", **{"references/b.md": b"B"}))
+
+    assert first.revision != second.revision and second.revision_number == 2
+    assert second.created_at == first.created_at and second.updated_at >= first.updated_at
+    keys = sorted(ref.key for ref in await files.list(tenant, "alice"))
+    assert keys == [revision_prefix("s", second.revision) + p for p in ("SKILL.md", "references/b.md")]
+    assert (await store.aget(tenant, "alice", "s")).body == "two"
+
+
+async def test_a_snapshot_taken_before_a_save_keeps_reading_its_own_revision(db, files, tenant: str) -> None:
+    """The catalog a turn built is a snapshot: its record names a revision, and every read within
+    the turn goes to that revision's files — the replacement lands for the *next* turn."""
+    service = SkillService(db, files)
+    await service.save_bundle(tenant, "alice", bundle("s", "one", **{"references/a.md": b"A"}))
+    records = await service.list(tenant, "alice")
+    catalog = SkillCatalog.build(load_skills(None), records, read_personal_file=service.read_file)
+    old = catalog.resolve("s")
+
+    # The old revision is swept once the row moves, so a snapshot's *file* reads answer None after
+    # a replacement — but never the new revision's bytes under the old revision's listing.
+    await service.save_bundle(tenant, "alice", bundle("s", "two", **{"references/a.md": b"A2"}))
+    assert old.body == "one" and [f.path for f in old.files] == ["references/a.md"]
+    assert await old.read_file("references/a.md") in (None, b"A")
+
+    fresh = SkillCatalog.build(
+        load_skills(None), await service.list(tenant, "alice"), read_personal_file=service.read_file
+    ).resolve("s")
+    assert fresh.body == "two" and await fresh.read_file("references/a.md") == b"A2"
+
+
+async def test_a_failed_file_write_leaves_the_previous_revision_in_place(db, tmp_path: Path, tenant: str) -> None:
+    class Flaky(LocalDirectoryFileStorage):
+        fail = False
+
+        async def put(self, tenant_id, owner_id, key, data, *, content_type):
+            if self.fail and key.endswith("references/b.md"):
+                raise OSError("disk full")
+            return await super().put(tenant_id, owner_id, key, data, content_type=content_type)
+
+    storage = Flaky(tmp_path / "f")
+    store = SkillStore(db, storage)
+    first = await store.asave(tenant, "alice", bundle("s", "one", **{"references/a.md": b"A"}))
+    storage.fail = True
+    with pytest.raises(OSError):
+        await store.asave(tenant, "alice", bundle("s", "two", **{"references/b.md": b"B"}))
+
+    current = await store.aget(tenant, "alice", "s")
+    assert current.revision == first.revision and current.body == "one"
+    assert sorted(ref.key for ref in await storage.list(tenant, "alice")) == [
+        revision_prefix("s", first.revision) + "SKILL.md",
+        revision_prefix("s", first.revision) + "references/a.md",
+    ]  # the half-written new revision was swept
+
+
+async def test_delete_removes_the_row_and_the_files_and_reports_absence(db, files, tenant: str) -> None:
+    store = SkillStore(db, files)
+    record = await store.asave(tenant, "alice", bundle("s", "one", **{"references/a.md": b"A"}))
+    assert await store.adelete(tenant, "alice", "s") is True
+    assert await store.aget(tenant, "alice", "s") is None
+    assert await files.list(tenant, "alice", revision_prefix("s", record.revision)) == []
+    assert await store.adelete(tenant, "alice", "s") is False
+
+
+async def test_records_are_scoped_by_tenant_and_user(db, files, tenant: str, tenant2: str) -> None:
+    store = SkillStore(db, files)
+    await store.asave(tenant, "alice", bundle("s", "alice's"))
+    await store.asave(tenant, "bob", bundle("s", "bob's"))
+    await store.asave(tenant2, "alice", bundle("s", "other tenant"))
+    assert (await store.aget(tenant, "alice", "s")).body == "alice's"
+    assert (await store.aget(tenant, "bob", "s")).body == "bob's"
+    assert [r.body for r in await store.alist(tenant2, "alice")] == ["other tenant"]
+    assert await store.aget(tenant, "carol", "s") is None
+
+
+async def test_export_reads_the_verbatim_bytes_and_says_so_when_storage_lost_them(db, files, tenant: str) -> None:
+    store = SkillStore(db, files)
+    raw = b"---\ndescription: d\n---\n\n\r\nbody with crlf\r\n"
+    record = await store.asave(tenant, "alice", parse_bundle("s", {SKILL_FILE: raw, "t/x.bin": bytes(range(256))}))
+    assert await store.aexport(record) == {SKILL_FILE: raw, "t/x.bin": bytes(range(256))}
+    await files.delete(FileRef(tenant, "alice", revision_prefix("s", record.revision) + "t/x.bin", "x", 0))
+    with pytest.raises(Exception, match="missing from file storage"):
+        await store.aexport(record)
+
+
+async def test_the_per_user_limit_counts_names_not_revisions(db, files, tenant: str, monkeypatch) -> None:
+    monkeypatch.setattr("rb2.skills.service.MAX_PERSONAL_SKILLS", 2)
+    service = SkillService(db, files)
+    await service.save_bundle(tenant, "alice", bundle("a", "1"))
+    await service.save_bundle(tenant, "alice", bundle("b", "1"))
+    await service.save_bundle(tenant, "alice", bundle("a", "2"))  # a replacement is not a third skill
+    with pytest.raises(LimitReached):
+        await service.save_bundle(tenant, "alice", bundle("c", "1"))
+    assert MAX_PERSONAL_SKILLS >= 2

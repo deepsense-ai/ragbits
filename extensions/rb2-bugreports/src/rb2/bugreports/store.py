@@ -122,6 +122,7 @@ class BugReportStore:
         diagnostics: dict | None,
         hourly_limit: int,
         allow_null_owner: bool,
+        message_id: str | None = None,
     ) -> int | None:
         if conversation_id is not None:
             row = txn.get(CONVERSATIONS, (tenant_id, conversation_id))
@@ -152,7 +153,9 @@ class BugReportStore:
             {
                 "kind": kind,
                 "conversation_id": conversation_id,
-                "message_id": None,
+                # Only ever set alongside a conversation: a message with no conversation is a
+                # client bug, and the request model already coerced it away.
+                "message_id": message_id if conversation_id is not None else None,
                 "user_id": user_id,
                 "category": None,
                 "description": description,
@@ -181,6 +184,7 @@ class BugReportStore:
         diagnostics: dict | None = None,
         hourly_limit: int = 0,
         allow_null_owner: bool = False,
+        message_id: str | None = None,
     ) -> int | None:
         """File a header report (a bug or a feature idea); returns its id, or ``None`` when a
         named conversation isn't ``user_id``'s. This is the report handler: it validates
@@ -209,6 +213,7 @@ class BugReportStore:
                 diagnostics=diagnostics,
                 hourly_limit=hourly_limit,
                 allow_null_owner=allow_null_owner,
+                message_id=message_id,
             )
 
     async def ainsert_bug_report(
@@ -223,6 +228,7 @@ class BugReportStore:
         diagnostics: dict | None = None,
         hourly_limit: int = 0,
         allow_null_owner: bool = False,
+        message_id: str | None = None,
     ) -> int | None:
         return await self.db.awrite(
             lambda txn: self._insert_in(
@@ -236,7 +242,35 @@ class BugReportStore:
                 diagnostics=diagnostics,
                 hourly_limit=hourly_limit,
                 allow_null_owner=allow_null_owner,
+                message_id=message_id,
             ),
             BUGREPORTS_MODULE.module_id,
             replicate=Context(tenant_id, conversation_id),
+        )
+
+    def get_report(self, tenant_id: str, report_id: int) -> dict | None:
+        with self.db.read() as view:
+            return view.get(REPORTS, (tenant_id, report_id))
+
+    async def aget_report(self, tenant_id: str, report_id: int) -> dict | None:
+        return await self.db.aread(lambda view: view.get(REPORTS, (tenant_id, report_id)))
+
+    @staticmethod
+    def _set_external_ref_in(txn: WriteView, tenant_id: str, report_id: int, external_ref: str) -> bool:
+        row = txn.get(REPORTS, (tenant_id, report_id))
+        if row is None:
+            return False
+        row["external_ref"] = external_ref
+        row["updated_at"] = now_utc()
+        txn.put(REPORTS, (tenant_id, report_id), row)
+        return True
+
+    async def aset_external_ref(self, tenant_id: str, report_id: int, external_ref: str) -> bool:
+        """Record the tracker's handle for a filed report — what a delivery produced, written
+        after the fact so the row exists (and the filing succeeded) whether or not any delivery
+        did. Returns ``False`` for an unknown report."""
+        return await self.db.awrite(
+            lambda txn: self._set_external_ref_in(txn, tenant_id, report_id, external_ref),
+            BUGREPORTS_MODULE.module_id,
+            replicate=Context(tenant_id),
         )

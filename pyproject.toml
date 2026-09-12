@@ -22,6 +22,10 @@ dependencies = [
     "rb2-settings",
     "rb2-skills",
     "rb2-bugreports",
+    "rb2-permissions",
+    "rb2-memory",
+    "rb2-search",
+    "rb2-files",
     "rb2-analytics",
     "rb2-provider-kubernetes",
 ]
@@ -43,6 +47,10 @@ members = [
     "analytics/*",
     "launcher/provider-kubernetes",
 ]
+# ragbits-hub is a Rust crate that happens to live under extensions/; it is not a Python member.
+# `extensions/ragbits-hub` is a Rust crate (a launcher registry), not a Python distribution; the
+# glob above would otherwise refuse the workspace for want of a pyproject.
+exclude = ["extensions/ragbits-hub"]
 
 [tool.uv.sources]
 rb2 = { workspace = true }
@@ -60,6 +68,10 @@ rb2-shares = { workspace = true }
 rb2-settings = { workspace = true }
 rb2-skills = { workspace = true }
 rb2-bugreports = { workspace = true }
+rb2-permissions = { workspace = true }
+rb2-memory = { workspace = true }
+rb2-search = { workspace = true }
+rb2-files = { workspace = true }
 rb2-analytics = { workspace = true }
 rb2-provider-kubernetes = { workspace = true }
 
@@ -114,8 +126,12 @@ root_packages = [
     "rb2.bugreports",
     "rb2.connections",
     "rb2.feedback",
+    "rb2.memory",
+    "rb2.files",
     "rb2.otel",
+    "rb2.permissions",
     "rb2.provider_kubernetes",
+    "rb2.search",
     "rb2.settings",
     "rb2.shares",
     "rb2.skills",
@@ -156,8 +172,12 @@ forbidden_modules = [
     "rb2.bugreports",
     "rb2.connections",
     "rb2.feedback",
+    "rb2.memory",
+    "rb2.files",
     "rb2.otel",
+    "rb2.permissions",
     "rb2.provider_kubernetes",
+    "rb2.search",
     "rb2.settings",
     "rb2.shares",
     "rb2.skills",
@@ -187,8 +207,12 @@ forbidden_modules = [
     "rb2.bugreports",
     "rb2.connections",
     "rb2.feedback",
+    "rb2.memory",
+    "rb2.files",
     "rb2.otel",
+    "rb2.permissions",
     "rb2.provider_kubernetes",
+    "rb2.search",
     "rb2.settings",
     "rb2.skills",
 ]

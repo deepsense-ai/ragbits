@@ -1,0 +1,25 @@
+[project]
+name = "rb2-files"
+version = "0.1.0"
+description = "Generated files — documents an agent produces for a user, stored behind the file-storage seam, downloaded and previewed by their owner — a serve extension"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "rb2",
+    "fastapi>=0.115",
+    "rb2-db",
+]
+
+[project.entry-points."rb2.extensions"]
+files = "rb2.files:extension"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/rb2.files"]
+
+[tool.uv.sources]
+rb2 = { workspace = true }
+rb2-db = { workspace = true }

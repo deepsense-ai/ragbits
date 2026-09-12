@@ -1,0 +1,25 @@
+"""What ``bugreports(...)`` was handed: the deliveries and the wording the dialog shows."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from .delivery import BugReportDelivery
+from .transcript import DEFAULT_MAX_TURNS
+
+
+@dataclass
+class BugReportOptions:
+    """The extension's configuration, held by the extension object (ADR 0098), never by the app.
+
+    ``deliveries`` run in order after the row is stored. ``max_transcript_turns`` bounds the
+    consented excerpt a delivery sees. ``consent_label`` is what the modal prints next to the
+    "include this conversation" checkbox — published, so an application can state its own terms
+    ("I confirm this conversation contains no confidential information…") without forking the UI.
+    ``default_include_conversation`` is the checkbox's starting state.
+    """
+
+    deliveries: list[BugReportDelivery] = field(default_factory=list)
+    max_transcript_turns: int = DEFAULT_MAX_TURNS
+    consent_label: str | None = None
+    default_include_conversation: bool = True

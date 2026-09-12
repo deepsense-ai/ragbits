@@ -18,35 +18,53 @@ identity contributor serves it.
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 
 from rb2.core.extension import Extension
 from rb2.serve.identity import user_directory
+from rb2.web.surface import WebSurface
 
 from .access import SharesAccess, SharesHooks
+from .adapters import ShareEvent, ShareNotifier, SuggestedUser, UserSuggester
 from .options import SharingOptions
 from .router import shares_router
 from .store import EXTENSION_ID, SCHEMA, ConversationShareStore, erase_conversation, erase_tenant
 
 
-def shares(*, org_links: bool = True) -> Extension:
+def shares(
+    *,
+    org_links: bool = True,
+    suggest_users: UserSuggester | None = None,
+    notify: ShareNotifier | None = None,
+) -> Extension:
     """The sharing extension, configured — what a host hands to ``app.use()`` (ADR 0098)::
 
         from rb2.shares import shares
-        app.use(shares(org_links=False))
+        app.use(shares(org_links=False, suggest_users=directory.search, notify=slack.share_dm))
 
     Everything sharing contributes, in one place: the ``shares/*`` tables, the sweep that takes
     them out with an erased conversation, the management routes, the "Shared with you" enrichment,
     and the one access policy core asks about a conversation the caller does not own.
 
-    ``org_links`` is the one option: whether a conversation can carry a standing grant to every
-    principal in its tenant. Off, individual invitations remain available. The same options
-    object gates the routes, the access policy and the list enrichment, and is published as
+    ``org_links`` is whether a conversation can carry a standing grant to every principal in its
+    tenant. Off, individual invitations remain available. The same options object gates the
+    routes, the access policy and the list enrichment, and is published as
     ``features.shares.org_links`` — the option lives in the extension object, never on the app.
+
+    ``suggest_users`` and ``notify`` are the two application seams (:mod:`rb2.shares.adapters`):
+    the address-book search behind ``GET /api/users/suggest`` (published as
+    ``features.shares.user_suggest``), and the outlet told after a grant lands or an invite is
+    parked. Both default to nothing — sharing works without them, the dialog just offers a plain
+    email field and nobody outside the app is told.
     """
     if not isinstance(org_links, bool):
         raise TypeError("org_links must be a boolean")
-    options = SharingOptions(org_links=org_links)
+    if suggest_users is not None and not callable(suggest_users):
+        raise TypeError("suggest_users must be an async callable (see rb2.shares.adapters.UserSuggester)")
+    if notify is not None and not callable(notify):
+        raise TypeError("notify must be an async callable (see rb2.shares.adapters.ShareNotifier)")
+    options = SharingOptions(org_links=org_links, suggest_users=suggest_users, notify=notify)
     hooks = SharesHooks(options)
 
     @asynccontextmanager
@@ -66,7 +84,8 @@ def shares(*, org_links: bool = True) -> Extension:
         # Called here, not at module scope: the caps live in the router's closure (ADR 0049 /
         # ADR 0058), so each app build — each `extension()` call — gets its own counters.
         routers=[shares_router(options)],
-        config=lambda: {"org_links": options.org_links},
+        config=lambda: {"org_links": options.org_links, "user_suggest": options.user_suggest},
+        surfaces={"web": WebSurface(ui_dir=Path(__file__).parent / "ui")},
         hooks=hooks,
         access=lambda: SharesAccess(options),
         lifespan=_lifespan,
@@ -74,8 +93,7 @@ def shares(*, org_links: bool = True) -> Extension:
 
 
 def extension() -> Extension:
-    """The ``rb2.extensions`` entry point: sharing with every option at its default. Installed
-    is on; a host that wants otherwise overrides this object with ``app.use(shares(...))``."""
+    """The ``rb2.extensions`` entry point with default sharing options."""
     return shares()
 
 
@@ -83,6 +101,10 @@ __all__ = [
     "EXTENSION_ID",
     "SCHEMA",
     "ConversationShareStore",
+    "ShareEvent",
+    "ShareNotifier",
+    "SuggestedUser",
+    "UserSuggester",
     "erase_conversation",
     "erase_tenant",
     "extension",

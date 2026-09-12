@@ -1,0 +1,271 @@
+/**
+ * Shell surfaces: the one overlay shell for everything an extension opens over the conversation.
+ *
+ * Three kinds, one component:
+ *
+ * - `panel` — a wide sheet from the right, full height, the conversation still visible beside it:
+ *   a feature's primary view (skills, memory, files, the permissions admin).
+ * - `drawer` — a narrow sheet from the right: a form opened from a panel or a header action
+ *   (file a report, edit one skill), so a panel underneath still shows.
+ * - `modal` — a centred dialog for a short confirmation or a single form.
+ *
+ * The widget holds one `ShellSurfaces` registry per mount and hands it to every plugin as
+ * `ctx.shell`. A surface *claims* its kind when it opens; the surface that held it is asked to
+ * close. So two features can never show two panels side by side, whichever order the user
+ * clicked in, and no plugin has to know another exists. The plugin still owns the open/closed
+ * state — `open` and `onClose` are its props — the registry only arbitrates.
+ *
+ * The component renders where `Ui` mounts: inside the widget root, which is positioned, so the
+ * overlay is scoped to the widget and never the host page. Esc closes, focus is trapped while
+ * open and returned to the opener on close.
+ */
+import {
+    useCallback,
+    useEffect,
+    useId,
+    useRef,
+    useSyncExternalStore,
+    type ReactNode,
+} from 'react'
+import { Icon } from '@ragbits/agui-react'
+
+export type SurfaceKind = 'panel' | 'drawer' | 'modal'
+
+interface Claim {
+    id: string
+    close: () => void
+}
+
+/** One widget's arbitration of open surfaces: at most one of each kind. */
+export class ShellSurfaces {
+    private readonly held = new Map<SurfaceKind, Claim>()
+    /** Claims in the order they were made — the last one is the topmost surface. */
+    private readonly stack: Claim[] = []
+    private readonly listeners = new Set<() => void>()
+
+    /**
+     * Claim `kind` for `id`. A different holder is closed first (its `close` runs). Returns the
+     * release; releasing a claim someone else took over is a no-op.
+     */
+    claim(kind: SurfaceKind, id: string, close: () => void): () => void {
+        const current = this.held.get(kind)
+        if (current && current.id !== id) current.close()
+        const claim: Claim = { id, close }
+        this.held.set(kind, claim)
+        this.stack.push(claim)
+        this.notify()
+        return () => {
+            const at = this.stack.indexOf(claim)
+            if (at >= 0) this.stack.splice(at, 1)
+            if (this.held.get(kind) === claim) {
+                this.held.delete(kind)
+                this.notify()
+            }
+        }
+    }
+
+    /** The id holding `kind`, or null. */
+    current(kind: SurfaceKind): string | null {
+        return this.held.get(kind)?.id ?? null
+    }
+
+    /** The most recently opened surface still open — the one that owns the keyboard. */
+    top(): string | null {
+        return this.stack[this.stack.length - 1]?.id ?? null
+    }
+
+    /** Ask every open surface to close — a session reset, a conversation switch the host decides on. */
+    closeAll(): void {
+        for (const claim of Array.from(this.held.values())) claim.close()
+    }
+
+    subscribe = (listener: () => void): (() => void) => {
+        this.listeners.add(listener)
+        return () => this.listeners.delete(listener)
+    }
+
+    private notify(): void {
+        for (const listener of this.listeners) listener()
+    }
+}
+
+/** Which surface id holds `kind` right now — re-renders as claims change. */
+export function useOpenSurface(shell: ShellSurfaces, kind: SurfaceKind): string | null {
+    const read = useCallback(() => shell.current(kind), [shell, kind])
+    return useSyncExternalStore(shell.subscribe, read, read)
+}
+
+const FOCUSABLE =
+    'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])'
+
+const LAYER: Record<SurfaceKind, string> = {
+    panel: 'z-10',
+    drawer: 'z-20',
+    modal: 'z-30',
+}
+
+export interface ShellSurfaceProps {
+    /** The widget's registry, `ctx.shell`. */
+    shell: ShellSurfaces
+    kind: SurfaceKind
+    /** Unique per feature and surface: `skills.panel`, `reports.form`. */
+    id: string
+    open: boolean
+    onClose: () => void
+    title: ReactNode
+    subtitle?: ReactNode
+    footer?: ReactNode
+    /** Clicking the backdrop or pressing Esc closes; off for a form mid-submit. */
+    dismissable?: boolean
+    testId?: string
+    children: ReactNode
+}
+
+export function ShellSurface({
+    shell,
+    kind,
+    id,
+    open,
+    onClose,
+    title,
+    subtitle,
+    footer,
+    dismissable = true,
+    testId,
+    children,
+}: ShellSurfaceProps) {
+    // The claim follows `open`: opening evicts whoever held this kind, closing releases it.
+    // `onClose` is read through a ref so a re-render with a new callback never re-claims.
+    const closeRef = useRef(onClose)
+    closeRef.current = onClose
+    useEffect(() => {
+        if (!open) return
+        return shell.claim(kind, id, () => closeRef.current())
+    }, [shell, kind, id, open])
+
+    if (!open) return null
+    return (
+        <Overlay
+            shell={shell}
+            id={id}
+            kind={kind}
+            onClose={onClose}
+            dismissable={dismissable}
+            title={title}
+            subtitle={subtitle}
+            footer={footer}
+            testId={testId}
+        >
+            {children}
+        </Overlay>
+    )
+}
+
+function Overlay({
+    shell,
+    id,
+    kind,
+    onClose,
+    dismissable,
+    title,
+    subtitle,
+    footer,
+    testId,
+    children,
+}: Omit<ShellSurfaceProps, 'open' | 'dismissable'> & { dismissable: boolean }) {
+    const dialogRef = useRef<HTMLDivElement>(null)
+    const bodyRef = useRef<HTMLDivElement>(null)
+    const titleId = useId()
+
+    // Focus moves in on open — to the content's first control, not the Close button in the
+    // header — and back to the opener on close. A sheet a keyboard user cannot reach, or cannot
+    // leave, is a sheet they cannot finish.
+    useEffect(() => {
+        const opener = document.activeElement as HTMLElement | null
+        const first = bodyRef.current?.querySelector<HTMLElement>(FOCUSABLE)
+        ;(first ?? dialogRef.current)?.focus()
+        return () => opener?.focus?.()
+    }, [])
+
+    useEffect(() => {
+        const onKeyDown = (event: KeyboardEvent) => {
+            // Every open surface listens on the document; only the topmost one owns the keys —
+            // Esc closes a drawer over a panel, not both.
+            if (shell.top() !== id) return
+            if (event.key === 'Escape') {
+                if (!dismissable) return
+                event.stopPropagation()
+                onClose()
+                return
+            }
+            if (event.key !== 'Tab' || !dialogRef.current) return
+            const focusable = Array.from(dialogRef.current.querySelectorAll<HTMLElement>(FOCUSABLE))
+            if (focusable.length === 0) return
+            const first = focusable[0]
+            const last = focusable[focusable.length - 1]
+            if (event.shiftKey && document.activeElement === first) {
+                event.preventDefault()
+                last.focus()
+            } else if (!event.shiftKey && document.activeElement === last) {
+                event.preventDefault()
+                first.focus()
+            }
+        }
+        // Capture phase, so the composer beneath never sees the key.
+        document.addEventListener('keydown', onKeyDown, true)
+        return () => document.removeEventListener('keydown', onKeyDown, true)
+    }, [shell, id, onClose, dismissable])
+
+    const centred = kind === 'modal'
+    return (
+        <div
+            className={`absolute inset-0 ${LAYER[kind]} flex bg-ink/30 ${
+                centred ? 'items-center justify-center p-4' : 'justify-end'
+            }`}
+            onClick={(event) => {
+                if (dismissable && event.target === event.currentTarget) onClose()
+            }}
+            data-surface={kind}
+        >
+            <div
+                ref={dialogRef}
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby={titleId}
+                tabIndex={-1}
+                data-testid={testId}
+                className={
+                    centred
+                        ? 'flex max-h-full w-full max-w-lg flex-col rounded-lg border border-line bg-paper shadow-lg'
+                        : `flex h-full w-full flex-col border-l border-line bg-paper shadow-2xl ${
+                              kind === 'panel' ? 'max-w-3xl' : 'max-w-xl'
+                          }`
+                }
+            >
+                <div className="flex items-start justify-between gap-3 border-b border-line px-5 py-4">
+                    <div className="flex min-w-0 flex-col gap-0.5">
+                        <h2 id={titleId} className="text-base font-semibold tracking-tight">
+                            {title}
+                        </h2>
+                        {subtitle && <p className="text-sm text-ink-muted">{subtitle}</p>}
+                    </div>
+                    <button
+                        type="button"
+                        onClick={onClose}
+                        aria-label="Close"
+                        className="agui-button"
+                        data-variant="light"
+                        data-size="sm"
+                        data-icon-only
+                    >
+                        <Icon name="x" />
+                    </button>
+                </div>
+                <div ref={bodyRef} className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+                    {children}
+                </div>
+                {footer && <div className="border-t border-line px-5 py-3">{footer}</div>}
+            </div>
+        </div>
+    )
+}

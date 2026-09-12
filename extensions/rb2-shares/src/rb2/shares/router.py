@@ -41,8 +41,12 @@ from rb2.core.store import AguiStore, Permission, owned_by, parse_permission
 from rb2.serve.identity import Principal, UserDirectory, get_principal, user_directory
 from rb2.serve.limits import FixedWindowLimit, enforce_cap, principal_key
 
+from .adapters import ShareEvent, notify_share, suggest_users
 from .options import SharingOptions
 from .store import ConversationShareStore
+
+#: The most suggestions one query returns — an autocomplete, not a directory export.
+SUGGEST_LIMIT = 10
 
 # A deliberately liberal sanity check — a local part, an ``@``, and a dotted domain, none containing
 # whitespace or ``@``. Not RFC-5322 (that needs a real validator and a dependency); just enough to
@@ -142,7 +146,7 @@ class ShareLinkRequest(BaseModel):
     permission: PermissionName
 
 
-async def _require_owner(db, tenant_id: str, conversation_id: str, principal: Principal) -> None:
+async def _require_owner(db, tenant_id: str, conversation_id: str, principal: Principal) -> dict:
     """404 unless ``principal`` owns a live conversation of that id — the gate on the owner-only
     management reads (listing grantees/links). The mint/grant/revoke store methods enforce
     ownership themselves via their owner checks; this is for the read that otherwise can't tell
@@ -150,6 +154,7 @@ async def _require_owner(db, tenant_id: str, conversation_id: str, principal: Pr
     row = await AguiStore(db).aget_conversation(tenant_id, conversation_id)
     if row is None or not owned_by(row["user_id"], principal.user_id, allow_null_owner=False):
         raise HTTPException(status_code=404, detail="unknown conversation")
+    return row
 
 
 def shares_router(options: SharingOptions | None = None) -> APIRouter:
@@ -216,9 +221,26 @@ def shares_router(options: SharingOptions | None = None) -> APIRouter:
         # Ownership gates the whole route, ahead of any branch: the self-invite short-circuit below
         # must not hand a non-owner a fake "granted" for a conversation that reads as 404 to them
         # everywhere else. The store-level owner guards stay as defense-in-depth.
-        await _require_owner(db, tenant_id, conversation_id, principal)
+        row = await _require_owner(db, tenant_id, conversation_id, principal)
         shares = ConversationShareStore(db)
         grantee = await directory.get_user_by_email(email)
+
+        async def _event(status: str, recipient_user_id: str | None) -> ShareEvent:
+            # The principal carries no display name; the directory does. One lookup, only on the
+            # path that notifies, so a deployment with no notifier pays nothing for it.
+            owner = (await directory.get_users_by_ids([principal.user_id])).get(principal.user_id)
+            return ShareEvent(
+                tenant_id=tenant_id,
+                conversation_id=conversation_id,
+                conversation_title=row.get("title"),
+                owner_user_id=principal.user_id,
+                owner_email=principal.email or (owner.email if owner else None),
+                owner_name=owner.name if owner else None,
+                recipient_email=email.lower(),
+                recipient_user_id=recipient_user_id,
+                permission=permission.value,
+                status=status,  # type: ignore[arg-type]
+            )
 
         # A known user in a *different* tenant can never read this conversation (their reads are
         # tenant-scoped), so refuse plainly rather than grant something that would never resolve.
@@ -234,6 +256,10 @@ def shares_router(options: SharingOptions | None = None) -> APIRouter:
             )
             if not granted:
                 raise HTTPException(status_code=404, detail="unknown conversation")
+            # Told after the grant is stored, never before: the notifier is an outlet, and a
+            # message announcing access that then failed to land would be worse than silence.
+            if options.notify is not None:
+                notify_share(request.app, options.notify, await _event("granted", grantee.user_id))
             return {
                 "status": "granted",
                 "grantee_user_id": grantee.user_id,
@@ -246,6 +272,8 @@ def shares_router(options: SharingOptions | None = None) -> APIRouter:
         )
         if not parked:
             raise HTTPException(status_code=404, detail="unknown conversation")
+        if options.notify is not None:
+            notify_share(request.app, options.notify, await _event("pending", None))
         return {
             "status": "pending",
             "email": email.lower(),
@@ -412,6 +440,43 @@ def shares_router(options: SharingOptions | None = None) -> APIRouter:
             principal.user_id,
         )
         return Response(status_code=204)
+
+    @router.delete("/api/conversations/shared", status_code=204)
+    async def leave_shared_conversation(
+        conversation_id: Annotated[str, Query(min_length=1)],
+        request: Request,
+        principal: Principal = Depends(get_principal),
+    ) -> Response:
+        """Walk away from a conversation somebody shared with me: drop the grant addressed to the
+        caller. The recipient's side of revoking — the owner is not asked and not told. Idempotent
+        (204 whether or not a grant existed): a 404 here would tell a non-grantee whether a grant
+        exists, the same oracle the owner-side deletes refuse to be. The org link is untouched."""
+        await asyncio.to_thread(
+            ConversationShareStore(request.app.state.db).leave_share,
+            principal.tenant_key,
+            conversation_id,
+            principal.user_id,
+        )
+        return Response(status_code=204)
+
+    # --- naming people (the share dialog's autocomplete) ---------------------------------------------
+
+    @router.get("/api/users/suggest")
+    async def suggest_share_recipients(
+        request: Request,
+        q: Annotated[str, Query(max_length=320)] = "",
+        principal: Principal = Depends(get_principal),
+    ) -> dict:
+        """People the caller may mean, for a partial name or address — answered by the
+        application's suggester (``shares(suggest_users=...)``), or an empty list when none is
+        configured, which is what ``features.shares.user_suggest: false`` already told the dialog.
+        Never a directory export: at most ``SUGGEST_LIMIT`` rows, and the caller themselves is
+        left out (there is nothing to share with yourself)."""
+        query = q.strip()
+        found = await suggest_users(options.suggest_users, principal, query, limit=SUGGEST_LIMIT + 1)
+        mine = (principal.email or "").lower()
+        users = [u for u in found if (u.get("email") or "").lower() != mine and u.get("user_id") != principal.user_id]
+        return {"users": users[:SUGGEST_LIMIT]}
 
     # --- opening a shared link (any authenticated same-tenant principal) -----------------------------
 

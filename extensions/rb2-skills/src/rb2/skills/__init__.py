@@ -1,123 +1,211 @@
-"""SKILL.md-style skills for a served agent — a serve extension (ADR 0075).
+"""Skills for a served agent — a serve extension (ADR 0075, ADR 0104).
 
-A skill is a directory holding one ``SKILL.md``: a ``description`` the model chooses on, and a body
-it reads only after choosing. The app points the extension at the directory its skills live in::
+A skill is a **bundle**: a directory holding one ``SKILL.md`` — YAML frontmatter in the Claude
+Code format, then the procedure as markdown — and whatever sits beside it. Two namespaces hold
+them:
 
-    from pathlib import Path
-    from rb2.skills import skills
+- **shipped** — the deployment's own, on disk next to the app, loaded and validated at boot::
 
-    app.use(skills(Path(__file__).parent / "skills"))
+      from pathlib import Path
+      from rb2.skills import skills
 
-or a deployment sets ``RAGBITS_SKILLS_DIR`` and the installed extension finds them by itself.
-Installed with neither, it loads nothing and hands the model nothing — no tool, no prompt text.
+      app.use(skills(Path(__file__).parent / "skills"))
 
-Every skill is parsed **when the extension is constructed**, and anything malformed fails the
-server start naming every problem at once (:meth:`SkillsExtension._configure`). The cost is that
-editing a skill needs a restart; the alternative — re-reading the directory per turn — would put a
-filesystem walk on every turn of every conversation and let a turn believe something no boot check
-ever saw.
+  or a deployment sets ``RAGBITS_SKILLS_DIR``.
+- **personal** — a user's own, imported through ``/api/skills/import`` (a zip or a directory's
+  files), stored per ``(tenant, user)`` with its bytes in the app's file storage, private to
+  the user who imported it.
 
-The extension declares exactly one part, ``capability`` (ADR 0038): no schema, no routes, no
-surface, and nothing published to the unauthenticated ``/api/config``. Uninstalling it removes the
-tool and the prompt text and leaves nothing behind.
+Each skill says who may invoke it (``user-invocable`` / ``disable-model-invocation``): the model
+reaches its menu through ``skills__read_skill``, the user through ``/name args`` in the composer.
+The runtime is **tools only** this phase (decision 6): a bundle's hooks, shell commands and
+scripts are kept and reported, never run.
+
+The extension declares: a schema (``skills/personal_skills``), the ``/api/skills`` router, the
+per-turn ``capability`` (ADR 0038), a web surface, a static feature config, and ``configure``,
+which fails the boot on a malformed shipped skill naming every problem at once.
 """
 
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from rb2.core.extension import Extension
+from rb2.core.files import DatabaseFileStorage, FileStorage, LocalDirectoryFileStorage
+from rb2.web.surface import WebSurface
+from rb2.ext.files import DatabaseFileStorage, FileStorage, LocalDirectoryFileStorage
 
-from .capability import BLOCK_KIND, SkillMenu, SkillsCapability
-from .config import skills_dir
-from .loader import MAX_BODY_BYTES, MAX_DESCRIPTION_CHARS, Skill, SkillError, SkillSet, load_skills
+from .bundle import (
+    FORMAT_VERSION,
+    KNOWN_FIELDS,
+    MAX_BODY_BYTES,
+    MAX_BUNDLE_BYTES,
+    MAX_BUNDLE_FILES,
+    MAX_LISTING_CHARS,
+    InvocationMode,
+    SkillBundle,
+    SkillError,
+    SkillManifest,
+    UnavailableBehaviour,
+    invocation_mode,
+    parse_bundle,
+    read_zip,
+    write_zip,
+)
+from .capability import BLOCK_KIND, INVOKED_BLOCK_KIND, InvokedSkill, SkillMenu, SkillsCapability
+from .catalog import ResolvedSkill, SkillCatalog
+from .config import skills_dir, skills_files_dir
+from .loader import MAX_DESCRIPTION_CHARS, Skill, SkillSet, load_skills
+from .service import MAX_PERSONAL_SKILLS, LimitReached, SkillService
+from .store import EXTENSION_ID, SCHEMA, SkillRecord, SkillStore, on_tenant_erase
 
 logger = logging.getLogger("serve")
 
-#: The extension's durable identifier (ADR 0020), spelled once: it is the entry-point name, the
-#: ``Extension.id``, and the qualifier core builds ``skills__read_skill`` out of.
-EXTENSION_ID = "skills"
-
-# What an app author or a block consumer reaches for. The tool class, the renderer, the parser and
-# the env accessor stay importable from their own modules, but are not promised here: a public
-# surface is a promise, and nothing outside this package needs those four to keep one.
 __all__ = [
     "BLOCK_KIND",
     "EXTENSION_ID",
+    "FORMAT_VERSION",
+    "INVOKED_BLOCK_KIND",
+    "KNOWN_FIELDS",
     "MAX_BODY_BYTES",
+    "MAX_BUNDLE_BYTES",
+    "MAX_BUNDLE_FILES",
     "MAX_DESCRIPTION_CHARS",
+    "MAX_LISTING_CHARS",
+    "MAX_PERSONAL_SKILLS",
+    "InvocationMode",
+    "InvokedSkill",
+    "LimitReached",
+    "ResolvedSkill",
     "Skill",
+    "SkillBundle",
+    "SkillCatalog",
     "SkillError",
+    "SkillManifest",
     "SkillMenu",
+    "SkillRecord",
+    "SkillService",
     "SkillSet",
+    "SkillStore",
     "SkillsCapability",
     "SkillsExtension",
+    "UnavailableBehaviour",
     "extension",
+    "invocation_mode",
     "load_skills",
+    "parse_bundle",
+    "read_zip",
     "skills",
+    "write_zip",
 ]
+
+FilesFactory = Callable[[Database], FileStorage]
+
+
+def _default_files(db: Database) -> FileStorage:
+    """The file storage personal bundles use: a directory when ``RAGBITS_SKILLS_FILES_DIR`` names
+    one, else the database's own ``core/files`` table."""
+    directory = skills_files_dir()
+    return LocalDirectoryFileStorage(directory) if directory is not None else DatabaseFileStorage(db)
 
 
 @dataclass
 class SkillsExtension(Extension):
-    """The skills extension, carrying the set it loaded.
+    """The skills extension, carrying the shipped set it loaded and the file-storage seam.
 
-    The set is reachable rather than buried in the capability provider because two callers need it:
-    :meth:`_configure`, which turns its errors into a boot failure, and anything introspecting a
-    built app (a test, an operator asking what this server actually loaded).
+    The set is reachable rather than buried in the capability provider because two callers need
+    it: :meth:`_configure`, which turns its errors into a boot failure, and the router, which
+    lists it beside the caller's personal skills.
     """
 
     skill_set: SkillSet = field(default_factory=SkillSet)
+    files_for: FilesFactory = _default_files
+
+    def service_for(self, db: Database) -> SkillService:
+        """The one validation-and-update service (decision 4), over this app's database and files."""
+        return SkillService(db, self.files_for(db))
 
     def _configure(self, app: Any) -> None:
         """Boot-time validation, run by ``RagbitsApp.fastapi()`` before a single request is served.
 
-        A malformed skill fails the start, listing **every** problem at once — one restart shows the
-        whole list, the same discipline a broken connection tool class gets. A directory that was
-        configured and holds nothing is a warning, not an error: the app asked for skills and has
-        none, which is worth saying out loud but is not a reason to refuse to serve.
+        A malformed shipped skill fails the start, listing **every** problem at once. A directory
+        that was configured and holds nothing is a warning, not an error.
         """
         if self.skill_set.errors:
             raise ValueError("invalid skills:\n  - " + "\n  - ".join(self.skill_set.errors))
         if self.skill_set:
             logger.info(
-                "[skills] loaded %d skill(s) from %s: %s",
+                "[skills] loaded %d shipped skill(s) from %s: %s",
                 len(self.skill_set.skills),
                 self.skill_set.root,
                 ", ".join(self.skill_set.names),
             )
+            for skill in self.skill_set.skills:
+                for item in skill.bundle.unavailable:
+                    if item.executes:
+                        logger.warning("[skills] %s: %s", skill.name, item.detail)
         elif self.skill_set.root is not None:
             logger.warning("[skills] no skills found in %s — the agent is offered none", self.skill_set.root)
 
 
-def skills(directory: str | Path | None = None) -> SkillsExtension:
+def _feature_config() -> dict:
+    """Static and public (``/api/config`` is unauthenticated): that personal skills exist, the
+    format, the limits. Never a skill name — the list is behind ``/api/skills``."""
+    return {
+        "personal": True,
+        "format": FORMAT_VERSION,
+        "limits": {
+            "max_personal_skills": MAX_PERSONAL_SKILLS,
+            "max_bundle_bytes": MAX_BUNDLE_BYTES,
+            "max_bundle_files": MAX_BUNDLE_FILES,
+        },
+    }
+
+
+def skills(directory: str | Path | None = None, *, files: FileStorage | FilesFactory | None = None) -> SkillsExtension:
     """The app's declaration: ``app.use(skills(Path(__file__).parent / "skills"))``.
 
-    ``directory`` omitted falls back to ``RAGBITS_SKILLS_DIR``, so the same call serves an app that
-    ships its skills and a deployment that mounts them. Loading happens here, eagerly, so the
-    errors exist by the time ``configure`` runs.
+    ``directory`` omitted falls back to ``RAGBITS_SKILLS_DIR``; ``files`` is the storage personal
+    bundles' bytes go to — a :class:`FileStorage`, a ``db -> FileStorage`` factory, or ``None``
+    for the default (``RAGBITS_SKILLS_FILES_DIR``, else the database).
     """
+    from .router import router
+
     root = Path(directory) if directory is not None else skills_dir()
     loaded = load_skills(root)
-    # Logged here as well as raised in `configure`, because the two run on different paths: core
-    # calls `configure` only for an app built through `RagbitsApp.fastapi()` (ADR 0020), so a bare
-    # `build_fastapi_app` — `rb2.serve.run()`, the plain module server — would otherwise drop a
-    # malformed skill in silence. There the log line is the only signal there is.
+    # Logged as well as raised in `configure`: core calls `configure` only for an app built through
+    # `RagbitsApp.fastapi()`, so a bare `build_fastapi_app` would otherwise drop a malformed skill in silence.
     for error in loaded.errors:
         logger.error("[skills] %s", error)
-    ext = SkillsExtension(id=EXTENSION_ID, skill_set=loaded)
-    ext.capability = SkillsCapability(loaded, qualifier=EXTENSION_ID)
+    if files is None:
+        files_for: FilesFactory = _default_files
+    elif callable(files) and not isinstance(files, FileStorage):
+        files_for = files  # type: ignore[assignment]
+    else:
+        storage = files
+
+        def files_for(db: Database) -> FileStorage:
+            return storage  # type: ignore[return-value]
+
+    ext = SkillsExtension(
+        id=EXTENSION_ID,
+        schema=SCHEMA,
+        routers=[router],
+        surfaces={"web": WebSurface(ui_dir=Path(__file__).parent / "ui")},
+        config=_feature_config,
+        on_tenant_erase=on_tenant_erase,
+        skill_set=loaded,
+        files_for=files_for,
+    )
+    ext.capability = SkillsCapability(loaded, qualifier=EXTENSION_ID, files_for=ext.files_for)
     ext.configure = ext._configure
     return ext
 
 
 def extension() -> SkillsExtension:
-    """The zero-config entry point: whatever ``RAGBITS_SKILLS_DIR`` names, or nothing at all.
-
-    ``app.use(skills(...))`` overrides this by id, which is how an app that ships its own skills
-    beats the environment.
-    """
+    """The zero-config entry point: whatever the environment names, personal skills always."""
     return skills()

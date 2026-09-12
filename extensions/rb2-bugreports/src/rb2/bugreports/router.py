@@ -1,48 +1,100 @@
-"""The ``POST /api/bug-reports`` route, moved verbatim from the core server when bug reports
-became an extension."""
+"""The ``POST /api/bug-reports`` route: store the report, then hand it to the configured
+deliveries in order — each best-effort, none retried (see :mod:`rb2.bugreports.delivery`)."""
 
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from rb2.serve.identity import Principal, get_principal
 
+# Module level, not inside the factory: FastAPI resolves the route's string annotations against
+# this module's globals, and a name imported inside the closure is invisible to it — the body would
+# silently become a required *query* parameter. The package imports this module lazily, from
+# inside ``bugreports()``, so there is no cycle.
 from . import BugReportRequest, bug_reports_per_hour
+from .delivery import FiledReport, deliver_report, first_external_ref
+from .options import BugReportOptions
 from .store import BugReportStore, BugReportThrottled
+from .transcript import load_transcript
 
-router = APIRouter()
 
+def bugreports_router(options: BugReportOptions) -> APIRouter:
+    """One router per extension object, so the deliveries the app configured are the ones this
+    route runs — like ``shares_router``, the closure is the configuration."""
+    router = APIRouter(tags=["bugreports"])
 
-@router.post("/api/bug-reports", status_code=201)
-async def api_bug_report(
-    body: BugReportRequest, request: Request, principal: Principal = Depends(get_principal)
-) -> dict:
-    """File a bug report. ``conversation_id`` is optional — a user must be able to complain about
-    the app itself, with no conversation in play. When given, it must be a conversation the caller
-    owns — ``include_conversation`` grants a reviewer consent to read it later, so an unchecked id
-    would let a user attach a stranger's transcript.
+    @router.post("/api/bug-reports", status_code=201)
+    async def api_bug_report(
+        body: BugReportRequest, request: Request, principal: Principal = Depends(get_principal)
+    ) -> dict:
+        """File a bug report. ``conversation_id`` is optional — a user must be able to complain about
+        the app itself, with no conversation in play. When given, it must be a conversation the caller
+        owns — ``include_conversation`` grants a reviewer consent to read it later, so an unchecked id
+        would let a user attach a stranger's transcript.
 
-    Append-only and user-triggered, so it is rate-limited per user (429): nothing else stops an
-    authenticated client from filling the table. The count and the insert are one transaction in
-    the store — a check here followed by a write there would let a concurrent flood straight
-    through the guard."""
-    try:
-        report_id = await BugReportStore(request.app.state.db).ainsert_bug_report(
-            principal.tenant_key,
-            user_id=principal.user_id,
-            kind=body.kind,
-            description=body.description,
-            conversation_id=body.conversation_id,
-            include_conversation=body.include_conversation,
-            diagnostics=body.diagnostics.model_dump(exclude_none=True) if body.diagnostics else None,
-            hourly_limit=bug_reports_per_hour(),
-            allow_null_owner=principal.anonymous,
-        )
-    except BugReportThrottled:
-        raise HTTPException(
-            status_code=429,
-            detail="too many bug reports filed recently; try again later",
-            headers={"Retry-After": "3600"},
-        ) from None
-    if report_id is None:
-        raise HTTPException(status_code=404, detail="unknown conversation")
-    return {"id": report_id, "status": "new"}
+        Append-only and user-triggered, so it is rate-limited per user (429): nothing else stops an
+        authenticated client from filling the table. The count and the insert are one transaction in
+        the store — a check here followed by a write there would let a concurrent flood straight
+        through the guard.
+
+        The row is the outcome. What follows it — the deliveries — runs after the commit and cannot
+        undo it: a tracker that is down loses its copy and the report stays filed, answered 201, with
+        whatever ``external_ref`` the deliveries that did succeed produced.
+        """
+        db = request.app.state.db
+        store = BugReportStore(db)
+        try:
+            report_id = await store.ainsert_bug_report(
+                principal.tenant_key,
+                user_id=principal.user_id,
+                kind=body.kind,
+                description=body.description,
+                conversation_id=body.conversation_id,
+                include_conversation=body.include_conversation,
+                diagnostics=body.diagnostics.model_dump(exclude_none=True) if body.diagnostics else None,
+                hourly_limit=bug_reports_per_hour(),
+                allow_null_owner=principal.anonymous,
+                message_id=body.message_id,
+            )
+        except BugReportThrottled:
+            raise HTTPException(
+                status_code=429,
+                detail="too many bug reports filed recently; try again later",
+                headers={"Retry-After": "3600"},
+            ) from None
+        if report_id is None:
+            raise HTTPException(status_code=404, detail="unknown conversation")
+
+        external_ref: str | None = None
+        if options.deliveries:
+            row = await store.aget_report(principal.tenant_key, report_id)
+            report = FiledReport(
+                tenant_id=principal.tenant_key,
+                report_id=report_id,
+                kind=body.kind,
+                description=body.description,
+                conversation_id=body.conversation_id,
+                message_id=body.message_id if body.conversation_id is not None else None,
+                include_conversation=body.include_conversation,
+                diagnostics=body.diagnostics.model_dump(exclude_none=True) if body.diagnostics else None,
+                filer=principal,
+                created_at=row["created_at"] if row is not None else None,  # type: ignore[arg-type]
+            )
+            # The transcript exists for a delivery only under consent — the same flag the row
+            # records. Without it nothing is even read.
+            transcript = None
+            if body.include_conversation and body.conversation_id is not None:
+                transcript = await load_transcript(
+                    db,
+                    principal.tenant_key,
+                    body.conversation_id,
+                    principal.user_id,
+                    max_turns=options.max_transcript_turns,
+                    allow_null_owner=principal.anonymous,
+                )
+            results = await deliver_report(options.deliveries, report, transcript)
+            external_ref = first_external_ref(results)
+            if external_ref is not None:
+                await store.aset_external_ref(principal.tenant_key, report_id, external_ref)
+        return {"id": report_id, "status": "new", "external_ref": external_ref}
+
+    return router

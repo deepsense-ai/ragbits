@@ -99,6 +99,13 @@ CLAUDE_SESSIONS_BY_CONV = CORE.table(
     "claude_sessions_by_conv", key=("tenant", "conversation_id", "session_id"), replicate=False
 )
 
+# -> {content_type, size, data: bytes, created_at}
+# Owner-scoped file bytes behind ``rb2.core.files.DatabaseFileStorage`` — the database-backed
+# ``FileStorage`` (ADR 0103). Distinct from BLOBS on purpose: a blob is content-addressed and
+# entitled through a conversation; a file is *named* by its owner and reachable through whichever
+# feature keyed it (a skill bundle, a generated report). Maintained ONLY by DatabaseFileStorage.
+FILES = CORE.table("files", key=("tenant", "owner_id", "key"))
+
 # -> {kind: "entry"|"checkpoint", sdk, sdk_version, payload: bytes, created_at}
 MEMORY_JOURNAL = CORE.table("memory_journal", key=("tenant", "conversation_id", KeyColumn("seq", "int")))
 
@@ -124,6 +131,7 @@ _ALL = [
     CLAUDE_SESSIONS,
     CLAUDE_SESSIONS_BY_UUID,
     CLAUDE_SESSIONS_BY_CONV,
+    FILES,
     MEMORY_JOURNAL,
     REPLICATION_OUTBOX,
 ]
