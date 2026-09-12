@@ -18,6 +18,7 @@ from ag_ui.core import (
     TextMessageEndEvent,
     TextMessageStartEvent,
 )
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from rb2.core.adapter import AppCut, MemoryStamp
 from rb2.core.extension import discover_extensions
@@ -102,6 +103,26 @@ def _report_row(db_conn, tenant: str, report_id: int) -> dict | None:
 
 
 # --- the seam itself ---------------------------------------------------------------------------------
+
+
+def test_admission_policy_rejects_before_filing_or_delivery(db_conn, tenant, anon_env):
+    class Refuse:
+        max_description_chars = 2000
+
+        async def validate(self, db, principal, report):
+            assert db is db_conn
+            assert principal.user_id == "alice"
+            raise HTTPException(status_code=403, detail="consent requires a verified account")
+
+    delivery = Recorder()
+    app = _app(db_conn, {"stub": StubAdapter()}, deliveries=[delivery], policy=Refuse())
+    with TestClient(app) as client:
+        assert client.get("/api/config").json()["features"]["bugreports"]["max_chars"] == 2000
+        response = client.post("/api/bug-reports", json={"description": "it broke"})
+    assert response.status_code == 403
+    assert delivery.calls == []
+    with db_conn.read() as view:
+        assert list(view.prefix(REPORTS, tenant)) == []
 
 
 def test_deliveries_run_in_order_after_the_row_and_a_failure_costs_only_its_own_copy(db_conn, tenant, anon_env):

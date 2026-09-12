@@ -32,7 +32,7 @@ from rb2.web.surface import WebSurface
 
 from .deliveries import GitHubIssue, IssueDraft, IssueDrafter, ReviewerShare, SlackMessage, TokenProvider
 from .delivery import BugReportDelivery, DeliveryResult, FiledReport, Transcript, TranscriptTurn
-from .options import BugReportOptions
+from .options import BugReportOptions, ReportPolicy
 from .store import EXTENSION_ID, SCHEMA, BugReportStore, BugReportThrottled, erase_conversation
 from .transcript import DEFAULT_MAX_TURNS
 
@@ -134,6 +134,7 @@ def bugreports(
     max_transcript_turns: int = DEFAULT_MAX_TURNS,
     consent_label: str | None = None,
     default_include_conversation: bool = True,
+    policy: ReportPolicy | None = None,
 ) -> Extension:
     """The bug-reports extension, configured — what a host hands to ``app.use()`` (ADR 0098)::
 
@@ -150,17 +151,25 @@ def bugreports(
     what a delivery sees of a consented conversation. ``consent_label`` and
     ``default_include_conversation`` shape the modal's consent line and are published under
     ``features.bugreports`` — the application's wording, never a fork of the dialog.
+    ``policy.validate(db, principal, report)`` can reject a submission before any row,
+    transcript read or delivery, for an application's additional admission rules.
+    A policy may expose ``max_description_chars`` to publish its smaller limit to the UI;
+    the policy's validator enforces that limit.
     """
     for delivery in deliveries:
         if not callable(delivery):
             raise TypeError(f"a delivery must be an async callable (see rb2.bugreports.delivery), got {delivery!r}")
     if not isinstance(max_transcript_turns, int) or isinstance(max_transcript_turns, bool) or max_transcript_turns < 1:
         raise ValueError("max_transcript_turns must be a positive integer")
+    max_chars = getattr(policy, "max_description_chars", DESCRIPTION_MAX_CHARS)
+    if not isinstance(max_chars, int) or isinstance(max_chars, bool) or not 1 <= max_chars <= DESCRIPTION_MAX_CHARS:
+        raise ValueError("policy max_description_chars must fit the request schema's limit")
     options = BugReportOptions(
         deliveries=list(deliveries),
         max_transcript_turns=max_transcript_turns,
         consent_label=consent_label,
         default_include_conversation=bool(default_include_conversation),
+        policy=policy,
     )
     from .router import bugreports_router
 
@@ -168,7 +177,7 @@ def bugreports(
         payload: dict[str, Any] = {
             "enabled": True,
             "kinds": list(get_args(BugKind)),
-            "max_chars": DESCRIPTION_MAX_CHARS,
+            "max_chars": max_chars,
             "default_include_conversation": options.default_include_conversation,
         }
         if options.consent_label is not None:
@@ -203,6 +212,7 @@ def extension() -> Extension:
 
 
 __all__ = [
+    "ReportPolicy",
     "BugKind",
     "BugReportDelivery",
     "BugReportRequest",

@@ -41,6 +41,8 @@ def bugreports_router(options: BugReportOptions) -> APIRouter:
         whatever ``external_ref`` the deliveries that did succeed produced.
         """
         db = request.app.state.db
+        if options.policy is not None:
+            await options.policy.validate(db, principal, body)
         store = BugReportStore(db)
         try:
             report_id = await store.ainsert_bug_report(

@@ -3,9 +3,22 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Protocol
 
 from .delivery import BugReportDelivery
 from .transcript import DEFAULT_MAX_TURNS
+
+if TYPE_CHECKING:
+    from rb2.core.principal import Principal
+    from rb2.ext import Principal
+
+    from . import BugReportRequest
+
+
+class ReportPolicy(Protocol):
+    """Application admission checks, before a report is stored or delivered."""
+
+    async def validate(self, db: Database, principal: Principal, report: BugReportRequest) -> None: ...
 
 
 @dataclass
@@ -23,3 +36,4 @@ class BugReportOptions:
     max_transcript_turns: int = DEFAULT_MAX_TURNS
     consent_label: str | None = None
     default_include_conversation: bool = True
+    policy: ReportPolicy | None = None
