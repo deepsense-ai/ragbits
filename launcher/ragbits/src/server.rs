@@ -117,6 +117,12 @@ pub async fn up(mut config: Config) -> Result<()> {
     }
 
     config.projects = registry.list()?;
+    if let Ok(root) = std::env::var("RAGBITS_ROOT_PROJECT") {
+        anyhow::ensure!(
+            config.projects.contains_key(&root),
+            "root project {root:?} is not registered"
+        );
+    }
     // Re-validated against the registry, not just the declaration: a record written by an earlier
     // launcher has not been through the checks above, and `validate_ports` is newer than the first
     // registries this code will meet.
@@ -334,7 +340,13 @@ pub async fn up(mut config: Config) -> Result<()> {
     let console_router = Router::new()
         // The launcher's own home page lives at the root; agents are one path segment deep, so
         // the routes never collide. `/admin` stays as an alias for muscle memory.
-        .route("/", get(crate::admin_ui::home))
+        .route("/", if std::env::var_os("RAGBITS_ROOT_PROJECT").is_some() {
+            any(|state: axum::extract::State<AppState>, request: axum::extract::Request| async move {
+                proxy::proxy_to_agent(state, axum::extract::Path(Vec::new()), request).await
+            })
+        } else {
+            get(crate::admin_ui::home)
+        })
         .route("/admin", get(|| async { axum::response::Redirect::permanent("/") }))
         .merge(crate::admin_ui::routes());
 

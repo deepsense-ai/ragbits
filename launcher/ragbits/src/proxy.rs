@@ -108,9 +108,14 @@ pub async fn proxy_to_agent(
     Path(params): Path<Vec<(String, String)>>,
     request: Request,
 ) -> Response {
+    let root_agent = std::env::var("RAGBITS_ROOT_PROJECT").ok();
     let agent =
         params.iter().find(|(k, _)| k == "agent").map(|(_, v)| v.clone()).unwrap_or_default();
     let rest = params.iter().find(|(k, _)| k == "rest").map(|(_, v)| v.clone()).unwrap_or_default();
+    let (agent, rest) = match &root_agent {
+        Some(root) => (root.clone(), request.uri().path().trim_start_matches('/').to_owned()),
+        None => (agent, rest),
+    };
 
     // Clone the record out of the read lock: the proxied request (an SSE stream, a blob
     // download) can live for minutes, and must not hold the registry locked for its duration.
@@ -120,7 +125,7 @@ pub async fn proxy_to_agent(
 
     // The chat UI is built with relative asset URLs, so the agent's root must carry its
     // trailing slash — `/travel` would resolve `./assets/...` against `/`, not `/travel/`.
-    if rest.is_empty() && !request.uri().path().ends_with('/') {
+    if root_agent.is_none() && rest.is_empty() && !request.uri().path().ends_with('/') {
         let query = request.uri().query().map(|q| format!("?{q}")).unwrap_or_default();
         return axum::response::Redirect::permanent(&format!("/{agent}/{query}")).into_response();
     }
@@ -156,7 +161,8 @@ pub async fn proxy_to_agent(
     strip_hop_by_hop(&mut parts.headers);
     strip_console_session(&mut parts.headers);
     parts.headers.remove(hyper::header::HOST); // hyper sets the upstream host itself
-    if let Ok(prefix) = HeaderValue::from_str(&format!("/{agent}")) {
+    let prefix = if root_agent.is_some() { String::new() } else { format!("/{agent}") };
+    if let Ok(prefix) = HeaderValue::from_str(&prefix) {
         parts.headers.insert("x-forwarded-prefix", prefix);
     }
 

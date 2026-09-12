@@ -600,6 +600,12 @@ pub fn chat_url_at(
     server_port: u16,
     public_url: Option<&str>,
 ) -> String {
+    if std::env::var("RAGBITS_ROOT_PROJECT").as_deref() == Ok(name) {
+        return match public_url {
+            Some(origin) => format!("{}/", origin.trim_end_matches('/')),
+            None => format!("http://127.0.0.1:{server_port}/"),
+        };
+    }
     match &record.domain {
         // A registered domain is a real, externally-reachable origin, so it defaults to https.
         // Plain http was never serviceable there: a browser will not return a `Secure` session
