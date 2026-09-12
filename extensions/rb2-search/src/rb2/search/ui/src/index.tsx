@@ -10,7 +10,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { HistoryClient } from '@ragbits/agui'
+import { HistoryApiError, HistoryClient } from '@ragbits/agui'
 import { Icon } from '@ragbits/agui-react'
 import type { ChatPlugin, ChatPluginUiContext } from '@ragbits/chat'
 import { createSearch, parseSearchConfig } from './api'
@@ -58,13 +58,15 @@ function SearchUi({ ctx }: { ctx: ChatPluginUiContext }) {
                     rows.map((row) => ({ conversationId: row.conversationId, title: row.title, updatedAt: row.updatedAt }))
                 )
             })
-            .catch(() => {
-                if (!cancelled) setListFailed(true)
+            .catch((error: unknown) => {
+                if (cancelled) return
+                if (error instanceof HistoryApiError && error.status === 401) ctx.onAuthError()
+                setListFailed(true)
             })
         return () => {
             cancelled = true
         }
-    }, [open, history])
+    }, [open, history, ctx.onAuthError])
 
     if (!config) return null
     const slot = ctx.slots.sidebar ?? ctx.slots.menu
