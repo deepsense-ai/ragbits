@@ -870,6 +870,12 @@ class AgentRuntime:
                 title = user[1] if user else None
                 if self.persistence_policy is not None:
                     try:
+                        extension_keys = getattr(self.persistence_policy, "extension_state_keys", None)
+                        policy_state = (
+                            ctx.extras
+                            if extension_keys is None
+                            else {key: ctx.extras[key] for key in extension_keys if key in ctx.extras}
+                        )
                         record = await self.persistence_policy.prepare(
                             copy.deepcopy(
                                 TurnRecord(
@@ -879,10 +885,15 @@ class AgentRuntime:
                                     ctx.llm_calls,
                                     title,
                                     ctx.user_text,
-                                    extension_state=ctx.extras,
+                                    extension_state=policy_state,
                                 )
                             )
                         )
+                        if extension_keys is not None:
+                            record.extension_state = {
+                                **{key: value for key, value in ctx.extras.items() if key not in extension_keys},
+                                **record.extension_state,
+                            }
                     except Exception:
                         raise PersistencePolicyError("turn content preparation failed") from None
                     title = apply_record(record, ctx, events_to_persist, usage)

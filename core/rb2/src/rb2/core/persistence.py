@@ -48,6 +48,11 @@ class PersistencePolicy(Protocol):
     Applies to buffered turn content, not arbitrary extension writes, independent
     uploads, or SDK-managed sessions. Such writers need their own policy. Encryption
     is a separate Database value codec and covers all stored values.
+
+    A policy may declare ``extension_state_keys`` as a tuple of extension IDs whose
+    content it prepares. Only those entries are detached and passed to the policy;
+    other turn scratch values (including live services) retain their identity. When
+    omitted, all extension state is detached, preserving the original contract.
     """
 
     async def prepare(self, record: TurnRecord) -> TurnRecord: ...

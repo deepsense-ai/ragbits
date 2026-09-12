@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import threading
 
 import pytest
 from ag_ui.core import RunAgentInput, RunFinishedEvent, RunStartedEvent, TextMessageContentEvent, UserMessage
@@ -25,8 +26,13 @@ def db_conn(storage_db):
 class ReplyAdapter:
     sdk = "stub"
 
+    def __init__(self, live=None):
+        self.live = live
+
     async def stream(self, ctx):
         ctx.extras["probe"] = {"text": "private state"}
+        if self.live is not None:
+            ctx.extras["live"] = self.live
         yield RunStartedEvent(thread_id=ctx.conversation_id, run_id=ctx.run_input.run_id)
         yield TextMessageContentEvent(message_id="reply", delta="private prose")
         ctx.memory_outcome = AppCut(full=b'"private memory"', stamp=MemoryStamp(sdk="stub", version="1"))
@@ -65,18 +71,23 @@ class RedactingPolicy:
 
 
 class StateHooks(TurnHooks):
+    def __init__(self, live=None):
+        self.live = live
+
     def in_commit(self, ctx, txn, turn_index):
+        if self.live is not None:
+            assert ctx.extras["live"] is self.live
         txn.put("probe/state", (ctx.tenant_id,), ctx.extras["probe"])
 
 
-async def begin(db, policy, *, defer_title=True):
+async def begin(db, policy, *, defer_title=True, live=None):
     install(db)
     runtime = AgentRuntime(
         db,
-        adapters={"stub": ReplyAdapter()},
+        adapters={"stub": ReplyAdapter(live)},
         persistence_policy=policy,
         defer_title=defer_title,
-        extensions={"probe": Extension(id="probe", hooks=StateHooks())},
+        extensions={"probe": Extension(id="probe", hooks=StateHooks(live))},
     )
     handle = await runtime.run_turn(
         Principal(user_id="alice", tenant_key="tenant"),
@@ -130,6 +141,18 @@ async def test_policy_failure_refuses_turn_without_plaintext_fallback(db_conn):
         assert not view.prefix(AGUI_EVENTS)
         assert not view.prefix(MEMORY_JOURNAL)
         assert "private" not in json.dumps(view.prefix(REPLICATION_OUTBOX), default=str)
+
+
+async def test_scoped_policy_preserves_live_services_and_redacts_selected_state(db_conn):
+    policy = RedactingPolicy(db_conn)
+    policy.extension_state_keys = ("probe",)
+    _, consumer = await begin(db_conn, policy, live=threading.Lock())
+    policy.release.set()
+    events = await asyncio.wait_for(consumer, 5)
+    assert not any(getattr(event, "type", None) == "RUN_ERROR" for event in events)
+    with db_conn.read() as view:
+        assert view.get("probe/state", ("tenant",)) == {"text": "masked state"}
+        assert "private" not in json.dumps(view.prefix(AGUI_EVENTS), default=str)
 
 
 async def test_cancel_during_preparation_waits_for_safe_commit(db_conn):
