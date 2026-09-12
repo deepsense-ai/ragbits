@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from rb2.core.files import DatabaseFileStorage
 from rb2.db import Database, apply_schemas
 from rb2.skills import SkillService
@@ -48,7 +50,7 @@ def test_names_are_stable_readable_and_unique_per_question() -> None:
 def test_the_query_is_the_body_verbatim_and_the_skill_is_user_only() -> None:
     question = SavedQuestion.from_row(ROWS[0])
     text = bundle_files_for(question)["SKILL.md"].decode()
-    assert text.endswith("---\n\n" + question.query)  # not a character changed, `$1` included
+    assert text.endswith("---\n" + question.query)
     assert "user-invocable: true" in text and "disable-model-invocation: true" in text
     assert f"source: {SOURCE_KIND}" in text and "saved_question_id: 3f9a1c2b-7d1e-4c0a-9b7a-000000000001" in text
     assert validate_conversion(question) == skill_name_for(question)
@@ -71,8 +73,21 @@ async def test_conversion_is_idempotent_preserves_owner_and_never_touches_the_so
     assert [r.mode for r in alice] == ["user", "user"]
     assert all(r.source["kind"] == SOURCE_KIND for r in alice)
     quarterly = await service.get(tenant, "alice@example.com", skill_name_for(SavedQuestion.from_row(ROWS[0])))
-    assert quarterly.body == ROWS[0]["query"].strip() and quarterly.revision_number == 2
+    assert quarterly.body == ROWS[0]["query"] and quarterly.revision_number == 2
     assert [r.name for r in await service.list(tenant, "bob@example.com")][0].startswith("zaz")
+
+
+@pytest.mark.parametrize("query", ["no final newline", "  indented\t", "\r\n  text\r\n\r\n", "query\n", "$1 ${ARGUMENTS} `literal`"])
+async def test_saved_question_body_survives_storage_exactly(db, tenant: str, query: str) -> None:
+    service = SkillService(db, DatabaseFileStorage(db))
+    question = SavedQuestion(id="exact", user_email="owner@example.com", title="Exact", query=query)
+    report = await convert_saved_questions(service, tenant, [question])
+    assert not report.failed
+    stored = await service.get(tenant, question.user_email, skill_name_for(question))
+    assert stored is not None
+    assert stored.body == query
+    assert stored.mode == "user"
+    assert await service.get(tenant, "someone-else@example.com", stored.name) is None
 
 
 async def test_a_bad_row_is_reported_and_the_rest_still_convert(db, tenant: str) -> None:

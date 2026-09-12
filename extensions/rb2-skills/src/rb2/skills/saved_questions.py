@@ -106,8 +106,7 @@ def bundle_files_for(question: SavedQuestion, *, imported_at: str | None = None)
         },
     }
     header = yaml.safe_dump(frontmatter, sort_keys=False, allow_unicode=True, width=10_000).rstrip("\n")
-    body = question.query if question.query.endswith("\n") else question.query + "\n"
-    return {SKILL_FILE: f"---\n{header}\n---\n\n{body}".encode()}
+    return {SKILL_FILE: f"---\n{header}\n---\n{question.query}".encode()}
 
 
 @dataclass
@@ -129,7 +128,7 @@ def validate_conversion(question: SavedQuestion) -> str:
     files = bundle_files_for(question)
     name = skill_name_for(question)
     bundle = parse_bundle(name, files, source=f"saved question {question.id}")
-    if bundle.body != question.query.strip("\r\n \t"):
+    if bundle.body != question.query:
         raise SkillError(f"saved question {question.id}: the query did not survive conversion verbatim")
     if bundle.mode != "user":
         raise SkillError(f"saved question {question.id}: converted skill is not user-only")
