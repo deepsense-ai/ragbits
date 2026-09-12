@@ -46,10 +46,11 @@ class SkillService:
         files: Mapping[str, bytes],
         *,
         source: Mapping[str, Any] | None = None,
+        replace_existing: bool = True,
     ) -> SkillRecord:
         """Validate ``files`` as the bundle ``name`` and store it as the user's next revision of it."""
         bundle = parse_bundle(validate_name(name), files, source=f"import of {name}")
-        return await self.save_bundle(tenant_id, user_id, bundle, source=source)
+        return await self.save_bundle(tenant_id, user_id, bundle, source=source, replace_existing=replace_existing)
 
     async def import_zip(
         self,
@@ -68,7 +69,13 @@ class SkillService:
         return await self.import_files(tenant_id, user_id, chosen, files, source=source)
 
     async def save_bundle(
-        self, tenant_id: str, user_id: str, bundle: SkillBundle, *, source: Mapping[str, Any] | None = None
+        self,
+        tenant_id: str,
+        user_id: str,
+        bundle: SkillBundle,
+        *,
+        source: Mapping[str, Any] | None = None,
+        replace_existing: bool = True,
     ) -> SkillRecord:
         existing = await self.store.aget(tenant_id, user_id, bundle.name)
         if existing is None:
@@ -77,7 +84,7 @@ class SkillService:
                 raise LimitReached(
                     f"you already keep {MAX_PERSONAL_SKILLS} skills; delete one before importing another"
                 )
-        return await self.store.asave(tenant_id, user_id, bundle, source=source)
+        return await self.store.asave(tenant_id, user_id, bundle, source=source, replace_existing=replace_existing)
 
     async def export_files(self, tenant_id: str, user_id: str, name: str) -> dict[str, bytes] | None:
         record = await self.store.aget(tenant_id, user_id, name)

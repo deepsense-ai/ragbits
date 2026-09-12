@@ -41,13 +41,18 @@ def render_invocation(
     file_tool: str,
 ) -> str:
     """The text one invocation hands the model."""
-    rendered = render_body(
-        skill.body,
-        arguments,
-        named=skill.manifest.arguments,
-        session_id=session_id,
-        skill_dir=skill.skill_dir,
-    )
+    # Saved questions are literal requests, not skill-format templates. Dollar
+    # placeholders, backslashes and shell-looking examples belong to the query.
+    if skill.manifest.metadata.get("source") == "hostapp-saved-question":
+        body = skill.body
+    else:
+        body = render_body(
+            skill.body,
+            arguments,
+            named=skill.manifest.arguments,
+            session_id=session_id,
+            skill_dir=skill.skill_dir,
+        ).text
     lines = [f"# Skill `{skill.name}` ({skill.namespace})"]
     if skill.unavailable:
         lines.append("")
@@ -64,7 +69,7 @@ def render_invocation(
             f"and the path: {listed}"
         )
     lines.append("")
-    lines.append(rendered.text)
+    lines.append(body)
     return "\n".join(lines)
 
 

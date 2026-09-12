@@ -8,8 +8,8 @@ never chooses it on its own (decision 7: "imported saved questions remain user-o
 
 Repeatable and validated, by construction: every conversion goes through
 :class:`~rb2.skills.service.SkillService`, so a bundle is parsed by the same code an upload is,
-and importing the same export twice replaces each skill with an identical revision rather than a
-second copy. The source is never touched — this module *reads* a JSON export and writes skills;
+and importing the same export twice leaves existing skills untouched, including user edits.
+The source is never touched — this module *reads* a JSON export and writes skills;
 deleting the source table is nobody's job here.
 
 The export is a JSON list of rows in the shape of ``ragbits_saved_questions`` after decryption
@@ -39,6 +39,7 @@ import yaml
 
 from .bundle import SKILL_FILE, SkillError, parse_bundle
 from .service import SkillService
+from .store import SkillAlreadyExists
 
 #: The importer's mark on a converted skill, so a re-run recognises its own work and a listing can
 #: say where a skill came from.
@@ -115,11 +116,15 @@ class ConversionReport:
 
     created: list[str] = field(default_factory=list)
     replaced: list[str] = field(default_factory=list)
+    skipped: list[str] = field(default_factory=list)
     failed: list[tuple[str, str]] = field(default_factory=list)
 
     @property
     def summary(self) -> str:
-        return f"{len(self.created)} created, {len(self.replaced)} replaced, {len(self.failed)} failed"
+        return (
+            f"{len(self.created)} created, {len(self.replaced)} replaced, "
+            f"{len(self.skipped)} skipped, {len(self.failed)} failed"
+        )
 
 
 def validate_conversion(question: SavedQuestion) -> str:
@@ -155,7 +160,12 @@ async def convert_saved_questions(
             question = raw if isinstance(raw, SavedQuestion) else SavedQuestion.from_row(raw)
             name = validate_conversion(question)
             owner = owner_for(question.user_email)
+            if not owner:
+                raise SkillError("saved question owner could not be resolved")
             existing = await service.get(tenant_id, owner, name)
+            if existing is not None:
+                report.skipped.append(f"{owner}/{name}")
+                continue
             if not dry_run:
                 await service.import_files(
                     tenant_id,
@@ -163,8 +173,11 @@ async def convert_saved_questions(
                     name,
                     bundle_files_for(question, imported_at=imported_at),
                     source={"kind": SOURCE_KIND, "saved_question_id": question.id, "user_email": question.user_email},
+                    replace_existing=False,
                 )
-            (report.replaced if existing is not None else report.created).append(f"{owner}/{name}")
+            report.created.append(f"{owner}/{name}")
+        except SkillAlreadyExists:
+            report.skipped.append(f"{owner}/{name}")
         except (SkillError, ValueError) as exc:
             identity = (
                 raw.id
@@ -229,6 +242,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  create  {name}")
     for name in report.replaced:
         print(f"  replace {name}")
+    for name in report.skipped:
+        print(f"  skip    {name}")
     for identity, reason in report.failed:
         print(f"  FAILED  {identity}: {reason}", file=sys.stderr)
     return 1 if report.failed else 0

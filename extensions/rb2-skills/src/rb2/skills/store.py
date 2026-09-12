@@ -44,6 +44,11 @@ from .bundle import (
 
 logger = logging.getLogger("serve")
 
+
+class SkillAlreadyExists(SkillError):
+    """A create-only import found a skill stored under the same owner and name."""
+
+
 #: The extension id — durable, spelled once (ADR 0020): the entry point, ``Extension.id``, the
 #: storage module handle and the tool qualifier all read it from here.
 EXTENSION_ID = "skills"
@@ -147,9 +152,12 @@ def _put_record(
     bundle: SkillBundle,
     revision: str,
     source: Mapping[str, Any],
+    replace_existing: bool = True,
 ) -> tuple[SkillRecord, str | None]:
     """Replace the row for this name with ``revision``; returns the record and the revision it replaced."""
     previous = txn.get(PERSONAL_SKILLS, (tenant_id, user_id, bundle.name))
+    if previous is not None and not replace_existing:
+        raise SkillAlreadyExists(f"skill {bundle.name!r} already exists")
     now = now_utc()
     row = {
         "revision": revision,
@@ -182,7 +190,13 @@ class SkillStore:
         return await self.db.aread(lambda view: load_records(view, tenant_id, user_id))
 
     async def asave(
-        self, tenant_id: str, user_id: str, bundle: SkillBundle, *, source: Mapping[str, Any] | None = None
+        self,
+        tenant_id: str,
+        user_id: str,
+        bundle: SkillBundle,
+        *,
+        source: Mapping[str, Any] | None = None,
+        replace_existing: bool = True,
     ) -> SkillRecord:
         """Store ``bundle`` as this user's skill of that name, as one new revision (module docstring).
 
@@ -197,7 +211,7 @@ class SkillStore:
             for path, data in bundle.files.items():
                 await self.files.put(tenant_id, user_id, prefix + path, data, content_type=content_type_for(path))
             record, replaced = await self.db.awrite(
-                lambda txn: _put_record(txn, tenant_id, user_id, bundle, revision, source or {}),
+                lambda txn: _put_record(txn, tenant_id, user_id, bundle, revision, source or {}, replace_existing),
                 PERSONAL_SKILLS.module_id,
                 replicate=Context(tenant_id),
             )

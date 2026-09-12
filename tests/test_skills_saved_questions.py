@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 
 import pytest
-
 from rb2.core.files import DatabaseFileStorage
 from rb2.db import Database, apply_schemas
 from rb2.skills import SkillService
+from rb2.skills.catalog import SkillCatalog
+from rb2.skills.invocation import render_user_invocation
+from rb2.skills.loader import SkillSet
 from rb2.skills.saved_questions import (
     SOURCE_KIND,
     SavedQuestion,
@@ -66,18 +69,28 @@ async def test_conversion_is_idempotent_preserves_owner_and_never_touches_the_so
     assert first.created[0].startswith("alice@example.com/quarterly-numbers-")
 
     again = await convert_saved_questions(service, tenant, rows)
-    assert (again.created, len(again.replaced), again.failed) == ([], 3, [])
+    assert (again.created, len(again.skipped), again.failed) == ([], 3, [])
     assert json.dumps(rows) == snapshot
 
     alice = await service.list(tenant, "alice@example.com")
     assert [r.mode for r in alice] == ["user", "user"]
     assert all(r.source["kind"] == SOURCE_KIND for r in alice)
     quarterly = await service.get(tenant, "alice@example.com", skill_name_for(SavedQuestion.from_row(ROWS[0])))
-    assert quarterly.body == ROWS[0]["query"] and quarterly.revision_number == 2
+    assert quarterly.body == ROWS[0]["query"] and quarterly.revision_number == 1
     assert [r.name for r in await service.list(tenant, "bob@example.com")][0].startswith("zaz")
 
 
-@pytest.mark.parametrize("query", ["no final newline", "  indented\t", "\r\n  text\r\n\r\n", "query\n", "$1 ${ARGUMENTS} `literal`"])
+@pytest.mark.parametrize(
+    "query",
+    [
+        "no final newline",
+        "  indented\t",
+        "\r\n  text\r\n\r\n",
+        "query\n",
+        "$0 $ARGUMENTS ${CLAUDE_SESSION_ID} !`echo literal`",
+        r"\$0 ${ARGUMENTS} `literal`",
+    ],
+)
 async def test_saved_question_body_survives_storage_exactly(db, tenant: str, query: str) -> None:
     service = SkillService(db, DatabaseFileStorage(db))
     question = SavedQuestion(id="exact", user_email="owner@example.com", title="Exact", query=query)
@@ -87,6 +100,10 @@ async def test_saved_question_body_survives_storage_exactly(db, tenant: str, que
     assert stored is not None
     assert stored.body == query
     assert stored.mode == "user"
+    resolved = SkillCatalog.build(SkillSet(), [stored]).resolve(stored.name)
+    assert resolved is not None
+    rendered = render_user_invocation(resolved, "replacement", session_id="session", file_tool="read")
+    assert rendered.endswith("\n\n" + query)
     assert await service.get(tenant, "someone-else@example.com", stored.name) is None
 
 
@@ -126,7 +143,7 @@ def test_the_cli_converts_an_export_into_a_stopped_servers_database(tmp_path: Pa
     assert main([str(export), "--db", str(db_path), "--tenant", "acme"]) == 0
     assert "3 created, 0 replaced" in capsys.readouterr().out
     assert main([str(export), "--db", str(db_path), "--tenant", "acme"]) == 0
-    assert "0 created, 3 replaced" in capsys.readouterr().out
+    assert "0 created, 0 replaced, 3 skipped" in capsys.readouterr().out
 
     db = Database.open(db_path)
     try:
@@ -140,3 +157,42 @@ def test_the_cli_converts_an_export_into_a_stopped_servers_database(tmp_path: Pa
         assert [r.mode for r in records] == ["user", "user"]
     finally:
         db.close()
+
+
+async def test_reimport_keeps_user_edits(db, tenant: str) -> None:
+    service = SkillService(db, DatabaseFileStorage(db))
+    question = SavedQuestion.from_row(ROWS[0])
+    await convert_saved_questions(service, tenant, [question])
+    files = bundle_files_for(question)
+    files["SKILL.md"] = files["SKILL.md"].replace(question.query.encode(), b"Edited by the owner")
+    edited = await service.import_files(tenant, question.user_email, skill_name_for(question), files)
+    report = await convert_saved_questions(service, tenant, [question])
+    assert len(report.skipped) == 1 and not report.failed
+    current = await service.get(tenant, question.user_email, edited.name)
+    assert current is not None and current.revision == edited.revision
+    assert current.body == "Edited by the owner"
+
+
+async def test_create_only_imports_cannot_replace_each_other(db, tenant: str) -> None:
+    from rb2.skills.store import SkillAlreadyExists
+
+    service = SkillService(db, DatabaseFileStorage(db))
+    question = SavedQuestion.from_row(ROWS[0])
+    results = await asyncio.gather(
+        *(
+            service.import_files(
+                tenant,
+                question.user_email,
+                skill_name_for(question),
+                bundle_files_for(question),
+                replace_existing=False,
+            )
+            for _ in range(2)
+        ),
+        return_exceptions=True,
+    )
+    assert sum(isinstance(result, SkillAlreadyExists) for result in results) == 1
+    stored = await service.get(tenant, question.user_email, skill_name_for(question))
+    assert stored is not None and stored.revision_number == 1
+    exported = await service.export_files(tenant, question.user_email, stored.name)
+    assert exported == bundle_files_for(question)
