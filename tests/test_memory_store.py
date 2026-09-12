@@ -7,6 +7,9 @@ erasure sweeps it.
 
 from __future__ import annotations
 
+from dataclasses import replace
+from datetime import UTC, datetime
+
 import pytest
 from cryptography.fernet import Fernet
 from rb2.core.store import AguiStore
@@ -43,6 +46,47 @@ async def test_an_entry_round_trips_and_is_ciphertext_on_disk(store, db_conn, te
         raw = view.get(ENTRIES, (tenant, "alice", entry.id))
     assert isinstance(raw["content"], bytes)
     assert b"bullet points" not in raw["content"]
+
+
+async def test_import_preserves_history_and_never_overwrites_live_edits(store, db_conn, tenant):
+    template = await _note(store, tenant, "alice", "template")
+    historical_time = datetime(2020, 1, 2, tzinfo=UTC)
+    entry = replace(
+        template,
+        id="historical-id",
+        content="  historical memory\n",
+        use_count=12,
+        reinforce_count=4,
+        last_reinforced_at=historical_time,
+        last_used_at=historical_time,
+        valid_from=historical_time,
+        valid_until=datetime(2030, 1, 1, tzinfo=UTC),
+        created_at=historical_time,
+        updated_at=historical_time,
+        source_conversation_id="old-chat",
+    )
+    assert await db_conn.awrite(lambda txn: store.import_entry_in(txn, entry), "memory")
+    assert await store.aget(tenant, "alice", entry.id) == entry
+    assert await store.aget(tenant, "bob", entry.id) is None
+    with db_conn.read() as view:
+        assert b"historical memory" not in view.get(ENTRIES, (tenant, "alice", entry.id))["content"]
+
+    await store.aupdate(tenant, "alice", entry.id, content="edited by owner")
+    assert not await db_conn.awrite(lambda txn: store.import_entry_in(txn, entry), "memory")
+    assert (await store.aget(tenant, "alice", entry.id)).content == "edited by owner"
+
+
+async def test_import_rolls_back_with_callers_transaction(store, db_conn, tenant):
+    template = await _note(store, tenant, "alice", "template")
+    entry = replace(template, id="rollback-id")
+
+    def import_then_fail(txn):
+        store.import_entry_in(txn, entry)
+        raise ValueError("migration failed")
+
+    with pytest.raises(ValueError, match="migration failed"):
+        await db_conn.awrite(import_then_fail, "memory")
+    assert await store.aget(tenant, "alice", entry.id) is None
 
 
 async def test_a_row_is_unreadable_under_another_key_or_another_owner(store, db_conn, tenant):
