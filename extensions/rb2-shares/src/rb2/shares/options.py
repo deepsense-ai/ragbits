@@ -20,6 +20,7 @@ class SharingOptions:
     org_links: bool = True
     suggest_users: UserSuggester | None = None
     notify: ShareNotifier | None = None
+    recipient_domains: tuple[str, ...] | None = None
 
     @property
     def user_suggest(self) -> bool:

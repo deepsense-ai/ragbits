@@ -222,6 +222,8 @@ def shares_router(options: SharingOptions | None = None) -> APIRouter:
         # must not hand a non-owner a fake "granted" for a conversation that reads as 404 to them
         # everywhere else. The store-level owner guards stay as defense-in-depth.
         row = await _require_owner(db, tenant_id, conversation_id, principal)
+        if options.recipient_domains is not None and email.rsplit("@", 1)[-1].lower() not in options.recipient_domains:
+            raise HTTPException(status_code=422, detail="Recipient email domain is not allowed for this application")
         shares = ConversationShareStore(db)
         grantee = await directory.get_user_by_email(email)
 

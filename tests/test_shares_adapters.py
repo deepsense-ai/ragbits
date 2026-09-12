@@ -284,3 +284,26 @@ def test_leaving_drops_only_the_callers_grant(make_client, tenant, db_conn):
             == 204
         )
     assert [g["grantee_user_id"] for g in store.list_shares(tenant, "c5", "alice")] == ["carol"]
+
+
+def test_recipient_domain_policy_blocks_invites_and_notifications(make_client, tenant):
+    notifier = Notifier()
+    with make_client(recipient_domains=("acme.com",), notify=notifier) as client:
+        client.post("/agui", json=_run("restricted"), headers=_bearer("alice", tenant))
+        for email in ("bob@outside.com", "bob@sub.acme.com", "bob@acme.com.evil.test"):
+            response = client.post(
+                "/api/conversations/invites",
+                headers=_bearer("alice", tenant),
+                json={"conversation_id": "restricted", "email": email, "permission": "read"},
+            )
+            assert response.status_code == 422
+        _drain(client)
+        assert notifier.events == []
+        allowed = client.post(
+            "/api/conversations/invites",
+            headers=_bearer("alice", tenant),
+            json={"conversation_id": "restricted", "email": "bob@ACME.COM", "permission": "read"},
+        )
+        assert allowed.status_code == 200
+        _drain(client)
+        assert len(notifier.events) == 1

@@ -37,11 +37,15 @@ def shares(
     org_links: bool = True,
     suggest_users: UserSuggester | None = None,
     notify: ShareNotifier | None = None,
+    recipient_domains: tuple[str, ...] | None = None,
 ) -> Extension:
     """The sharing extension, configured — what a host hands to ``app.use()`` (ADR 0098)::
 
         from rb2.shares import shares
         app.use(shares(org_links=False, suggest_users=directory.search, notify=slack.share_dm))
+
+    ``recipient_domains`` optionally restricts individual invites to exact email domains.
+    ``None`` leaves domains unrestricted; an empty tuple disables individual invitations.
 
     Everything sharing contributes, in one place: the ``shares/*`` tables, the sweep that takes
     them out with an erased conversation, the management routes, the "Shared with you" enrichment,
@@ -64,7 +68,16 @@ def shares(
         raise TypeError("suggest_users must be an async callable (see rb2.shares.adapters.UserSuggester)")
     if notify is not None and not callable(notify):
         raise TypeError("notify must be an async callable (see rb2.shares.adapters.ShareNotifier)")
-    options = SharingOptions(org_links=org_links, suggest_users=suggest_users, notify=notify)
+    if recipient_domains is not None:
+        if isinstance(recipient_domains, str) or any(
+            not isinstance(domain, str) or not domain.strip() or "@" in domain or "/" in domain
+            for domain in recipient_domains
+        ):
+            raise ValueError("recipient_domains must contain domain names without @ or paths")
+        recipient_domains = tuple(domain.strip().lower() for domain in recipient_domains)
+    options = SharingOptions(
+        org_links=org_links, suggest_users=suggest_users, notify=notify, recipient_domains=recipient_domains
+    )
     hooks = SharesHooks(options)
 
     @asynccontextmanager

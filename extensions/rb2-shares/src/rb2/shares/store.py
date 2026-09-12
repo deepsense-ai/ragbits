@@ -21,7 +21,7 @@ it through ``share_links_by_conv`` rather than by a tenant prefix.
 from __future__ import annotations
 
 import secrets
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 # Share-specific, but still core's: `tests/test_history_config.py` pins it to
 # `rb2.core.config`, so moving the knob here is a separate change (ADR 0059 follow-up).
@@ -431,6 +431,43 @@ class ConversationShareStore:
             )
             txn.put(PENDING_SHARES_BY_EMAIL, (tenant_id, normalized, conversation_id), {})
             return True
+
+    def import_pending_share(
+        self,
+        txn: WriteView,
+        tenant_id: str,
+        conversation_id: str,
+        email: str,
+        granted_by: str,
+        *,
+        created_at: datetime,
+        permission: Permission = Permission.READ,
+    ) -> None:
+        """Import a standing email grant in the caller's conversation-import transaction.
+
+        Historical grants have no invitation expiry. A verified email is still
+        required to claim them. Refuse collisions instead of changing live access.
+        """
+        if not self._owns(txn, tenant_id, conversation_id, granted_by):
+            raise ValueError("Imported share requires the conversation owner")
+        normalized = email.strip().lower()
+        if not normalized or "@" not in normalized:
+            raise ValueError("Imported share requires a recipient email")
+        key = (tenant_id, conversation_id, normalized)
+        if txn.get(PENDING_SHARES, key) is not None:
+            raise ValueError("Imported share conflicts with an existing invitation")
+        writer = txn.scoped(SHARES_MODULE.module_id)
+        writer.put(
+            PENDING_SHARES,
+            key,
+            {
+                "permission": permission.value,
+                "granted_by": granted_by,
+                "expires_at": None,
+                "created_at": created_at,
+            },
+        )
+        writer.put(PENDING_SHARES_BY_EMAIL, (tenant_id, normalized, conversation_id), {})
 
     def list_pending_shares(self, tenant_id: str, conversation_id: str, owner_user_id: str) -> list[dict]:
         """The owner's outstanding email invites — addresses that have not signed in yet.
