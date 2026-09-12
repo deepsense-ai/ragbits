@@ -24,7 +24,8 @@ class TableFileStorage:
         self.db = db
 
     @staticmethod
-    def _put_in(txn: WriteView, tenant_id: str, owner_id: str, key: str, data: bytes, content_type: str) -> FileRef:
+    def put_in(txn: WriteView, tenant_id: str, owner_id: str, key: str, data: bytes, content_type: str) -> FileRef:
+        """Store bytes inside a caller's transaction, for atomic file imports."""
         txn.put(BYTES, (tenant_id, owner_id, key), {"content_type": content_type, "size": len(data), "data": data})
         return FileRef(tenant_id=tenant_id, owner_id=owner_id, key=key, content_type=content_type, size=len(data))
 
@@ -35,7 +36,7 @@ class TableFileStorage:
 
     async def put(self, tenant_id: str, owner_id: str, key: str, data: bytes, *, content_type: str) -> FileRef:
         return await self.db.awrite(
-            lambda txn: self._put_in(txn, tenant_id, owner_id, key, bytes(data), content_type),
+            lambda txn: self.put_in(txn, tenant_id, owner_id, key, bytes(data), content_type),
             FILES_MODULE.module_id,
             replicate=False,
         )

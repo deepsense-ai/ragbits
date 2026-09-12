@@ -50,6 +50,7 @@ GENERATED_EVENT = "files.generated"
 #: A server-minted id: 32 hex characters, so a path segment that is anything else 404s before
 #: the database is asked (the same guard ``/blobs/{id}`` applies to a sha).
 FILE_ID_RE = re.compile(r"[0-9a-f]{32}\Z")
+LEGACY_FILE_ID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z")
 
 _KEY_UNSAFE = re.compile(r"[^A-Za-z0-9._-]+")
 
@@ -179,7 +180,9 @@ class FilesService:
     async def owned(self, principal: Principal, file_id: str) -> GeneratedFile | None:
         """The file, if it is the caller's — ``None`` for a missing id *and* for someone else's,
         indistinguishably: confirming that a file exists would leak what other people generated."""
-        if not FILE_ID_RE.fullmatch(file_id):
+        if LEGACY_FILE_ID_RE.fullmatch(file_id):
+            file_id = file_id.replace("-", "")
+        elif not FILE_ID_RE.fullmatch(file_id):
             return None
         file = await self.store.aget(principal.tenant_key, file_id)
         if file is None or not owned_by(file.owner_user_id, principal.user_id, allow_null_owner=principal.anonymous):
@@ -202,7 +205,7 @@ class FilesService:
         file = await self.owned(principal, file_id)
         if file is None or page < 1 or page > file.page_count:
             return None
-        ref = await self.store.apage_ref(principal.tenant_key, file_id, page)
+        ref = await self.store.apage_ref(principal.tenant_key, file.file_id, page)
         return await self.storage.get(ref) if ref is not None else None
 
     async def list_conversation(self, principal: Principal, conversation_id: str) -> list[GeneratedFile]:

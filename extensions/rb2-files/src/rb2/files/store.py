@@ -217,8 +217,13 @@ class GeneratedFileStore:
         parent_id: str | None,
         version: int,
         metadata: dict[str, Any] | None,
+        created_at: datetime | None = None,
     ) -> GeneratedFile:
-        now = now_utc()
+        if txn.get(GENERATED, (tenant_id, file_id)) is not None:
+            raise ValueError("Generated file ID already exists")
+        now = created_at or now_utc()
+        if now.utcoffset() is None:
+            raise ValueError("Generated file creation time must include a timezone")
         row = {
             "owner_user_id": owner_user_id,
             "conversation_id": conversation_id,
