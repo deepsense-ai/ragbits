@@ -855,6 +855,7 @@ def _chat_context(ctx: TurnContext, scratch: dict, approvals: list[dict]) -> Cha
         "user": _user_of(ctx),
         "tool_confirmations": approvals or None,
         "user_settings": settings_for(ctx),
+        "permission_scopes": _scopes_of(ctx),
     }
     if timezone:
         try:
@@ -862,6 +863,27 @@ def _chat_context(ctx: TurnContext, scratch: dict, approvals: list[dict]) -> Cha
         except ValidationError:
             logger.warning("ignoring invalid timezone %r sent by the client", timezone)
     return ChatContext(**fields)
+
+
+#: The ``ctx.extras`` slot ``rb2-permissions``' turn hook fills; read by key so the adapter does
+#: not import an extension that may not be installed.
+PERMISSIONS_EXTRA_KEY = "permissions"
+
+
+def _scopes_of(ctx: TurnContext) -> list[str] | None:
+    """The scopes the permissions extension published for this turn, or ``None`` when it did not
+    run — the extension is not installed, not in this agent's roster, or its read failed.
+
+    Surfaced on the ``ChatContext`` as ``permission_scopes`` so a v1 app can narrow the tools it
+    offers with ``rb2.permissions.permitted_tools`` and have a console grant or deny take effect
+    on the next turn. ``None`` and ``[]`` are kept apart on purpose: an app that wants to keep its
+    own authorization as the fallback can tell "no extension" from "no scopes".
+    """
+    slot = ctx.extras.get(PERMISSIONS_EXTRA_KEY)
+    scopes = slot.get("scopes") if isinstance(slot, dict) else None
+    if not isinstance(scopes, list):
+        return None
+    return sorted(s for s in scopes if isinstance(s, str))
 
 
 def _user_of(ctx: TurnContext) -> User | None:
