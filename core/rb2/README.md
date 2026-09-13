@@ -257,6 +257,7 @@ Data ages in independent classes:
 |-------|--------|-------------------|
 | replay | `agui_events` (+ the PoC path's `messages`), clears `conversations.title` | conversation no longer replayable in the sidebar; the title goes too, since it is derived from the user's opening message |
 | memory | `memory_journal` + the mirrored `claude_sessions` + the session pointer on the conversation row | conversation no longer resumable, still viewable |
+| superseded journal rows | the `memory_journal` rows behind the K-th newest checkpoint | conversation stays resumable and loads byte-identical memory; what goes is rewind depth, permanently (ADR 0109) |
 | usage  | `turns`, `llm_calls` | **exempt from retention** (decided 2026-07-06): billing/audit data is kept; the `conversations` row also always stays, so the conversation-stats rollup keeps working over purged conversations |
 
 Apply a policy with the CLI — schedule it yourself (cron / k8s CronJob); the framework never runs
@@ -265,6 +266,10 @@ background sweeps in your process:
 ```bash
 uv run python -m rb2.history purge --replay-ttl-days 90 --memory-idle-days 30 --dry-run
 uv run python -m rb2.history purge --replay-ttl-days 90 --memory-idle-days 30   # for real
+
+# keep the conversations resumable, drop only the journal rows no read folds any more —
+# --journal-keep-checkpoints K (default 1) is how much rewind depth survives
+uv run python -m rb2.history purge --journal-idle-days 30 --journal-keep-checkpoints 3
 ```
 
 `--dry-run` first, always: it reports how many conversations each class would touch. Each
@@ -289,7 +294,9 @@ Decisions taken with this design (2026-07-06, task 0006) and the open ends:
   `memory_journal` as per-turn deltas (full-state checkpoints only on compaction or a rewritten
   history), so the old O(turns²) write amplification of whole-blob snapshots is gone by
   construction. Rows behind the newest checkpoint are deliberately kept — they are the
-  rewind/audit trail; a retention policy for pruning them is a planned follow-up.
+  rewind/audit trail — and go only when an operator asks, through `--journal-idle-days`
+  (ADR 0109); under an aggregate that is refused, because the local-first read would supplement
+  them straight back.
 - **Archive-before-purge (planned, not implemented):** an optional `archive_to=` destination that
   dumps a conversation (event log + metadata, one JSONL per conversation) to blob storage before
   deleting it from the database file — turning "delete" into "move to cold storage". Deferred until

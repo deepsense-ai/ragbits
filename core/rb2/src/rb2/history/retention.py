@@ -12,7 +12,12 @@ Data classes age independently (see the README's retention section for the decis
   sidebar's replay, nothing else.
 - **memory** — what the agent needs to continue: the conversation's ``memory_journal`` rows
   plus the mirrored ``claude_sessions`` transcript and the session pointer on the conversation
-  row. Deleting it makes the conversation non-resumable but still viewable.
+  row. Deleting it makes the conversation non-resumable but still viewable. This class has a
+  second, finer grain: ``journal_idle_days`` prunes the journal rows *behind* the K-th newest
+  checkpoint rather than taking the whole class, keeping the conversation resumable and paying
+  for it in rewind depth (ADR 0109). It must be the shorter of the two — the prune is a stage on
+  the way to the class delete, not an alternative to it, and a conversation old enough for both
+  simply loses the whole journal.
 - **usage** — ``turns``/``llm_calls`` are billing/audit data and are deliberately NOT covered
   by retention (decided 2026-07-06, task 0006). The ``conversations`` row also always stays,
   so ``conversation_stats`` keeps working over purged conversations.
@@ -70,6 +75,7 @@ from datetime import timedelta
 
 from rb2.db import Context, Database, ReadView, WriteView
 
+from .memory_journal import prune_superseded
 from .replication import enqueue_erase
 from .tables import (
     AGUI_EVENTS,
@@ -130,15 +136,48 @@ TenantEraser = Callable[[WriteView, str], dict[str, int]]
 class RetentionPolicy:
     """Consumer-set TTLs in days, measured from the conversation's last activity.
 
-    ``None`` disables the class — the default for both: nothing is ever deleted unless the
+    ``None`` disables the class — the default for all three: nothing is ever deleted unless the
     consumer asks for it.
+
+    ``journal_idle_days`` is the memory class's finer grain (ADR 0109): instead of deleting the
+    agent's memory it prunes the journal rows behind the ``journal_keep_checkpoints``-th newest
+    checkpoint — rows no head read folds, kept until now as the rewind/audit trail. The
+    conversation stays resumable; what it loses, permanently, is the ability to rewind past the
+    checkpoints that survive. K is the dial on that: 1 keeps only the live window, a larger K
+    keeps that many restart points at a bounded cost in disk. Set with ``memory_idle_days``, it
+    must be the *shorter* of the two — the grain applies while the conversation is still young
+    enough to keep its memory, and the class takes over after that.
     """
 
     replay_ttl_days: int | None = None
     memory_idle_days: int | None = None
+    journal_idle_days: int | None = None
+    journal_keep_checkpoints: int = 1
+
+    def __post_init__(self) -> None:
+        if self.journal_keep_checkpoints < 1:
+            raise ValueError(
+                f"journal_keep_checkpoints must be at least 1 (the checkpoint reads start at), "
+                f"got {self.journal_keep_checkpoints}"
+            )
+        # A longer idle time is an EARLIER cutoff, so a journal TTL at or above the memory one
+        # makes every prune candidate a memory candidate too — and the class delete always wins.
+        # The knob would be a policy the operator set, watched report, and never ran.
+        if (
+            self.journal_idle_days is not None
+            and self.memory_idle_days is not None
+            and self.journal_idle_days >= self.memory_idle_days
+        ):
+            raise ValueError(
+                f"journal_idle_days ({self.journal_idle_days}) must be shorter than memory_idle_days "
+                f"({self.memory_idle_days}): the prune is what happens to a conversation on its way "
+                "to losing the whole class, so at or above that age it would never run"
+            )
 
     def enabled(self) -> bool:
-        return self.replay_ttl_days is not None or self.memory_idle_days is not None
+        return (
+            self.replay_ttl_days is not None or self.memory_idle_days is not None or self.journal_idle_days is not None
+        )
 
 
 def _put_conversation(txn: WriteView, tenant_id: str, conversation_id: str, row: dict) -> None:
@@ -315,10 +354,15 @@ def purge_conversation_data(
     *,
     replay: bool = False,
     memory: bool = False,
+    prune_journal: int | None = None,
     idle_days: int | None = None,
     local_only: bool = False,
 ) -> dict[str, int]:
     """Delete the selected data classes of one conversation, atomically.
+
+    ``prune_journal`` is the memory class's finer grain (ADR 0109): keep that many newest
+    checkpoints of the memory journal and drop the rows behind them, instead of taking the whole
+    class. Ignored when ``memory`` is set — the journal is already gone in that transaction.
 
     ``local_only`` makes the purge an **eviction** — a purge on an instance whose aggregate keeps
     the record and its own retention (ADR 0033): it delegates to :func:`evict_conversation`,
@@ -340,12 +384,15 @@ def purge_conversation_data(
         "conversation_blobs": 0,
         "claude_sessions": 0,
         "memory_journal": 0,
+        "memory_journal_pruned": 0,
         "skipped_active": 0,
         "skipped_unacknowledged": 0,
     }
     if local_only:
         if memory:
             raise ValueError("agent memory cannot be evicted while an aggregate is configured (replay only)")
+        if prune_journal is not None:
+            raise ValueError("the memory journal cannot be pruned while an aggregate is configured (replay only)")
         if replay:
             counts.update(evict_conversation(db, tenant_id, conversation_id, idle_days=idle_days))
         return counts
@@ -358,6 +405,10 @@ def purge_conversation_data(
             txn, tenant_id, conversation_id, row, replay=replay, memory=memory, removal_reason=REMOVAL_RETENTION
         )
         counts.update(class_counts)
+        if prune_journal is not None and not memory:
+            counts["memory_journal_pruned"] = prune_superseded(
+                txn, tenant_id, conversation_id, keep_checkpoints=prune_journal
+            )
     return counts
 
 
@@ -577,6 +628,32 @@ def _candidates(db: Database, ttl_days: float, tenant_id: str | None) -> list[tu
         return [(key[0], key[1]) for key, row in rows if row["status"] != "deleted" and row["updated_at"] < cutoff]
 
 
+def _due_by_class(
+    db: Database, ttls: dict[str, int | None], tenant_id: str | None
+) -> dict[tuple[str, str], dict[str, int]]:
+    """The sweep's plan: per conversation, which classes are due for it and under which TTL.
+
+    One scan of one snapshot for every class, where a :func:`_candidates` call per class was a
+    full pass over the conversation table each — and three passes that can disagree, a
+    conversation touched mid-sweep landing in one class's list but not another's. A class whose
+    TTL is ``None`` is off; gravestones are excluded, having no content left to age out.
+    """
+    active = {name: days for name, days in ttls.items() if days is not None}
+    plan: dict[tuple[str, str], dict[str, int]] = {}
+    if not active:
+        return plan
+    cutoffs = {name: now_utc() - timedelta(days=days) for name, days in active.items()}
+    with db.read() as view:
+        rows = view.prefix(CONVERSATIONS, tenant_id) if tenant_id is not None else view.prefix(CONVERSATIONS)
+        for key, row in rows:
+            if row["status"] == "deleted":
+                continue
+            due = {name: active[name] for name, cutoff in cutoffs.items() if row["updated_at"] < cutoff}
+            if due:
+                plan[(key[0], key[1])] = due
+    return plan
+
+
 def purge(
     db: Database,
     policy: RetentionPolicy,
@@ -590,26 +667,50 @@ def purge(
     ``dry_run`` reports how many conversations each class would touch without deleting anything —
     always run it first when trying a new policy. ``local_only`` (pass it when an aggregate is
     configured) makes the purge eviction: the aggregate keeps the record, nothing is queued, only
-    acknowledged conversations go (``skipped_unacknowledged`` counts the rest), and a policy with
-    ``memory_idle_days`` is refused — memory is not evictable (see the module doc).
+    acknowledged conversations go (``skipped_unacknowledged`` counts the rest), and a policy that
+    touches agent memory at all — ``memory_idle_days`` or ``journal_idle_days`` — is refused. The
+    whole class is not evictable (see the module doc), and pruning the journal under an aggregate
+    would delete rows the local-first read simply fetches back from it (ADR 0027): a write that
+    buys nothing.
     """
     if local_only and policy.memory_idle_days is not None:
         raise ValueError("memory_idle_days cannot be applied as eviction: agent memory stays local")
+    if local_only and policy.journal_idle_days is not None:
+        raise ValueError(
+            "journal_idle_days cannot be applied as eviction: the aggregate still holds the rows "
+            "and the local-first read supplements them straight back"
+        )
     report = {
         "replay_conversations": 0,
         "memory_conversations": 0,
+        "journal_conversations": 0,
         "agui_events": 0,
         "messages": 0,
         "conversation_blobs": 0,
         "claude_sessions": 0,
         "memory_journal": 0,
+        "memory_journal_pruned": 0,
         "skipped_active": 0,
         "skipped_unacknowledged": 0,
     }
-    replay_due = _candidates(db, policy.replay_ttl_days, tenant_id) if policy.replay_ttl_days is not None else []
-    memory_due = _candidates(db, policy.memory_idle_days, tenant_id) if policy.memory_idle_days is not None else []
-    report["replay_conversations"] = len(replay_due)
-    report["memory_conversations"] = len(memory_due)
+    # One plan per conversation: which classes are due for it, and under which TTL each became
+    # due. A conversation can be due for more than one, and must then be purged in ONE
+    # transaction rather than once per class.
+    plan = _due_by_class(
+        db,
+        {
+            "replay": policy.replay_ttl_days,
+            "memory": policy.memory_idle_days,
+            "journal": policy.journal_idle_days,
+        },
+        tenant_id,
+    )
+    # Counted as what the sweep will actually do, not as what a TTL matched: a conversation due
+    # for the memory class loses the whole journal, so its prune never runs and reporting it as
+    # one would read as "pruned, nothing to remove" to the operator checking the policy works.
+    report["replay_conversations"] = sum(1 for due in plan.values() if "replay" in due)
+    report["memory_conversations"] = sum(1 for due in plan.values() if "memory" in due)
+    report["journal_conversations"] = sum(1 for due in plan.values() if "journal" in due and "memory" not in due)
     if dry_run:
         return report
 
@@ -617,17 +718,15 @@ def purge(
     # between the scan above and the transaction bumps updated_at to now, which fails any
     # positive TTL — the smallest applicable TTL is therefore an exact raced-back-to-active
     # detector.
-    memory_keys = set(memory_due)
-    for key in replay_due:
-        both = key in memory_keys
-        guard = min(policy.replay_ttl_days, policy.memory_idle_days) if both else policy.replay_ttl_days
-        counts = purge_conversation_data(db, *key, replay=True, memory=both, idle_days=guard, local_only=local_only)
-        memory_keys.discard(key)
-        for table, n in counts.items():
-            report[table] += n
-    for key in sorted(memory_keys):  # memory-only candidates (shorter replay TTL or none)
+    for key, due in sorted(plan.items()):
         counts = purge_conversation_data(
-            db, *key, memory=True, idle_days=policy.memory_idle_days, local_only=local_only
+            db,
+            *key,
+            replay="replay" in due,
+            memory="memory" in due,
+            prune_journal=policy.journal_keep_checkpoints if "journal" in due else None,
+            idle_days=min(due.values()),
+            local_only=local_only,
         )
         for table, n in counts.items():
             report[table] += n

@@ -59,6 +59,22 @@ def main(argv: list[str] | None = None) -> None:
         default=None,
         help="delete agent memory (journal + claude_sessions) after this inactivity",
     )
+    p_purge.add_argument(
+        "--journal-idle-days",
+        type=int,
+        default=None,
+        help=(
+            "prune the memory journal of conversations inactive this long: the rows behind the "
+            "newest checkpoints go, the conversation stays resumable, and rewind gets shorter"
+        ),
+    )
+    p_purge.add_argument(
+        "--journal-keep-checkpoints",
+        type=int,
+        default=None,
+        metavar="K",
+        help="how many newest checkpoints a prune keeps (default 1 = the live window only)",
+    )
     p_purge.add_argument("--tenant", default=None, help="limit to one tenant (default: all)")
     p_purge.add_argument("--dry-run", action="store_true", help="report what would be deleted, delete nothing")
     sub.add_parser("stats", help="Size on disk, row counts per table, and each module's format version and owner")
@@ -99,13 +115,44 @@ def main(argv: list[str] | None = None) -> None:
         parser.error("backfill: pass exactly one of --out BUNDLE.jsonl or --to-outbox")
 
     if args.command == "purge":
-        policy = RetentionPolicy(replay_ttl_days=args.replay_ttl_days, memory_idle_days=args.memory_idle_days)
+        if args.journal_keep_checkpoints is not None:
+            # Refused rather than ignored: a K on its own prunes nothing, and silently accepting
+            # it is how an operator ends up believing a retention policy is running.
+            if args.journal_idle_days is None:
+                parser.error("purge: --journal-keep-checkpoints only means something with --journal-idle-days")
+            if args.journal_keep_checkpoints < 1:
+                parser.error("purge: --journal-keep-checkpoints must be at least 1 (reads start at a checkpoint)")
+        if (
+            args.journal_idle_days is not None
+            and args.memory_idle_days is not None
+            and args.journal_idle_days >= args.memory_idle_days
+        ):
+            # Same refusal as above, same reason: a longer idle time is an earlier cutoff, so
+            # every conversation the prune would reach has already lost its whole journal.
+            parser.error(
+                f"purge: --journal-idle-days ({args.journal_idle_days}) must be shorter than "
+                f"--memory-idle-days ({args.memory_idle_days}) — the prune is what happens on the "
+                "way to losing the whole class, so at or above that age it would never run"
+            )
+        policy = RetentionPolicy(
+            replay_ttl_days=args.replay_ttl_days,
+            memory_idle_days=args.memory_idle_days,
+            journal_idle_days=args.journal_idle_days,
+            journal_keep_checkpoints=args.journal_keep_checkpoints or 1,
+        )
         if not policy.enabled():
-            parser.error("purge: set --replay-ttl-days and/or --memory-idle-days (retention is opt-in)")
+            parser.error(
+                "purge: set --replay-ttl-days, --memory-idle-days and/or --journal-idle-days (retention is opt-in)"
+            )
         if aggregate_target() is not None and policy.memory_idle_days is not None:
             parser.error(
                 "purge: with an aggregate configured a purge is eviction, and agent memory is not "
                 "evictable — drop --memory-idle-days (the aggregate keeps its own retention)"
+            )
+        if aggregate_target() is not None and policy.journal_idle_days is not None:
+            parser.error(
+                "purge: with an aggregate configured a purge is eviction, and pruning the journal "
+                "locally only makes the next read fetch those rows back — drop --journal-idle-days"
             )
 
     path = resolve_db_path()
@@ -130,8 +177,9 @@ def main(argv: list[str] | None = None) -> None:
         verb = "evict" if local_only else "purge"
         prefix = f"would {verb}" if args.dry_run else f"{verb}ed"
         print(
-            f"{prefix}: replay of {report['replay_conversations']} and memory of "
-            f"{report['memory_conversations']} conversation(s)"
+            f"{prefix}: replay of {report['replay_conversations']}, memory of "
+            f"{report['memory_conversations']} and journal of {report['journal_conversations']} "
+            "conversation(s)"
         )
         if not args.dry_run:
             deleted = {k: v for k, v in report.items() if not k.endswith("_conversations") and v}

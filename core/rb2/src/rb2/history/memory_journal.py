@@ -15,7 +15,9 @@ homogeneous). Materialisation never interprets beyond that: decrypt each payload
 JSON array, concatenate, re-encode. ``kind='checkpoint'`` rows carry the full history up to their
 seq; reads start at the newest checkpoint, but earlier rows are deliberately kept — they are the
 rewind/audit trail (``materialize(up_to_seq=...)`` reaches past a checkpoint), pruned only by
-retention/erasure.
+retention/erasure. ``prune_superseded`` below is retention's intra-conversation grain: it drops
+the rows behind the K-th newest checkpoint, which shortens that rewind trail permanently — the
+whole trade-off of the knob (ADR 0109).
 
 The cipher seam is the E2EE-readiness surface: payloads are opaque bytes, so at-rest encryption
 with per-conversation keys plugs in as a ``PayloadCipher`` without touching the schema or this
@@ -49,6 +51,64 @@ def journal_delta(prior: list, full: list) -> tuple[str, bytes]:
     if full[: len(prior)] == prior:
         return "entry", json.dumps(full[len(prior) :]).encode()
     return "checkpoint", json.dumps(full).encode()
+
+
+def _kth_newest_checkpoint(view: ReadView, tenant_id: str, conversation_id: str, k: int) -> int | None:
+    """The seq of the ``k``-th newest checkpoint row, or ``None`` when the journal holds fewer.
+
+    Read from the tail in a doubling window rather than by scanning the conversation whole,
+    because ``prefix`` decodes every row it returns — payloads included — and the journals this
+    exists for are the ones where that is hundreds of megabytes inside the exclusive writer. A
+    checkpoint-per-turn journal, the pathological case, answers from the first window. The window
+    is the wrong shape only for a journal that is one old checkpoint behind thousands of entries,
+    which is also the journal whose rows are small deltas and whose prune frees almost nothing.
+    """
+    window = max(k * 4, 16)
+    while True:
+        rows = view.prefix(MEMORY_JOURNAL, tenant_id, conversation_id, reverse=True, limit=window)
+        seen = 0
+        for key, row in rows:
+            if row["kind"] == "checkpoint":
+                seen += 1
+                if seen == k:
+                    return key[2]
+        if len(rows) < window:  # the whole journal fit in the window and holds fewer than k
+            return None
+        window *= 2
+
+
+def prune_superseded(txn: WriteView, tenant_id: str, conversation_id: str, *, keep_checkpoints: int = 1) -> int:
+    """Delete the rows behind the ``keep_checkpoints``-th newest checkpoint; returns the count.
+
+    Retention's intra-conversation grain (ADR 0109), the counterpart of
+    :meth:`MemoryJournalStore.delete_conversation`'s whole-journal wipe. ``keep_checkpoints=1``
+    keeps exactly the rows a head read folds; a larger K keeps that many restart points, so a
+    rewind can still reach the state before the last K-1 compactions. Nothing at or after the kept
+    checkpoint is touched — the head in particular, which is where ``_append`` allocates the next
+    seq from, so pruning never disturbs numbering.
+
+    A free function rather than a store method: finding a checkpoint reads ``kind``, which is
+    plaintext by design, so this needs neither the cipher nor the database — only the caller's
+    open transaction, which is also the rule that keeps it callable from inside ``purge``'s
+    per-conversation write (ADR 0014: never open a nested one).
+
+    Returns ``0`` when the journal holds fewer than K checkpoints — nothing is superseded yet.
+    """
+    if keep_checkpoints < 1:
+        raise ValueError(f"keep_checkpoints must be at least 1, got {keep_checkpoints}")
+    cut_seq = _kth_newest_checkpoint(txn, tenant_id, conversation_id, keep_checkpoints)
+    if cut_seq is None:
+        return 0
+    oldest = txn.prefix(MEMORY_JOURNAL, tenant_id, conversation_id, limit=1)
+    if not oldest:
+        return 0
+    # Delete by key over the seq range, never by reading the rows first: `delete` packs a key and
+    # touches no value, so pruning a journal of fat checkpoints never decodes the payloads it is
+    # throwing away. Per-key rather than `delete_prefix` because this is a range in the MIDDLE of
+    # the conversation's prefix, and only a per-key delete names each removed row on the
+    # replication envelope (ADR 0033). A seq the range does not cover is a no-op that returns
+    # False, so the count stays exact even if the run is not contiguous.
+    return sum(txn.delete(MEMORY_JOURNAL, (tenant_id, conversation_id, seq)) for seq in range(oldest[0][0][2], cut_seq))
 
 
 class PayloadCipher(Protocol):

@@ -112,6 +112,26 @@ def test_retention_policy_enabled_only_when_a_ttl_is_set():
     assert not RetentionPolicy().enabled()
     assert RetentionPolicy(replay_ttl_days=30).enabled()
     assert RetentionPolicy(memory_idle_days=0).enabled()
+    assert RetentionPolicy(journal_idle_days=0).enabled()
+    # K alone prunes nothing — it is the grain of a policy, not a policy.
+    assert not RetentionPolicy(journal_keep_checkpoints=5).enabled()
+
+
+def test_retention_policy_rejects_keeping_no_checkpoints():
+    """Zero would take the checkpoint the head read restarts from — that is not retention."""
+    with pytest.raises(ValueError, match="at least 1"):
+        RetentionPolicy(journal_idle_days=30, journal_keep_checkpoints=0)
+
+
+def test_retention_policy_rejects_a_journal_ttl_the_memory_class_would_pre_empt():
+    """A longer idle time is an earlier cutoff, so a journal TTL at or above the memory one is a
+    policy that can never run: every conversation it reaches has already lost the whole class."""
+    for journal_idle_days in (30, 45):
+        with pytest.raises(ValueError, match="must be shorter than memory_idle_days"):
+            RetentionPolicy(memory_idle_days=30, journal_idle_days=journal_idle_days)
+
+    RetentionPolicy(memory_idle_days=30, journal_idle_days=29)  # the shape that does run
+    RetentionPolicy(journal_idle_days=365)  # and the journal knob alone is unconstrained
 
 
 # --- unacknowledged -------------------------------------------------------------------------------
@@ -235,6 +255,16 @@ def test_local_only_purge_delegates_to_eviction(db, tenant, outbox_ids):
 def test_purge_refuses_a_memory_ttl_as_eviction(db, tenant):
     with pytest.raises(ValueError, match="memory_idle_days"):
         purge(db, RetentionPolicy(replay_ttl_days=30, memory_idle_days=30), tenant_id=tenant, local_only=True)
+
+
+def test_purge_refuses_journal_pruning_as_eviction(db, tenant):
+    """Pruning under an aggregate deletes rows the local-first read supplements straight back
+    (ADR 0027) — a write that buys nothing, so it is refused rather than quietly wasted."""
+    with pytest.raises(ValueError, match="journal_idle_days"):
+        purge(db, RetentionPolicy(replay_ttl_days=30, journal_idle_days=30), tenant_id=tenant, local_only=True)
+
+    with pytest.raises(ValueError, match="pruned while an aggregate"):
+        purge_conversation_data(db, tenant, "c1", prune_journal=1, local_only=True)
 
 
 def test_purge_local_only_reports_unacknowledged_conversations(db, tenant, outbox_ids):

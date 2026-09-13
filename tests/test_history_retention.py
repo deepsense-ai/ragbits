@@ -1,4 +1,4 @@
-"""Retention tests: consumer-set TTLs, class-scoped purges, billing untouched.
+"""Retention tests: consumer-set TTLs, class-scoped purges, journal pruning, billing untouched.
 
 Runs on the shared embedded-database ``db_conn`` fixture, synthetic rows only. Conversations are
 aged by backdating ``updated_at`` on the registry row (moving its ``conversations_by_updated``
@@ -7,11 +7,14 @@ index entry with it) — the policy is activity-based, never creation-based.
 
 from __future__ import annotations
 
+import json
 from datetime import timedelta
 
+import pytest
 from rb2.core.session_store import RedbSessionStore
 from rb2.core.store import AguiStore
-from rb2.history.memory_journal import MemoryJournalStore
+from rb2.history.memory_journal import MemoryJournalStore, prune_superseded
+from rb2.history.replication import install
 from rb2.history.retention import (
     REMOVAL_RETENTION,
     RetentionPolicy,
@@ -26,6 +29,7 @@ from rb2.history.tables import (
     CONVERSATIONS_BY_UPDATED,
     CORE,
     MEMORY_JOURNAL,
+    REPLICATION_OUTBOX,
     TURNS,
     now_utc,
     to_us,
@@ -223,3 +227,204 @@ def test_purge_is_tenant_scoped(db_conn, tenant, tenant2):
 
     assert _counts(db_conn, tenant, "old")["events"] == 0
     assert _counts(db_conn, tenant2, "old")["events"] == 2  # untouched
+
+
+# --- journal pruning (ADR 0109) ---------------------------------------------------------------
+
+
+def _seed_journal(db_conn, tenant: str, cid: str, pattern: str) -> list[dict]:
+    """Append rows shaped like ``pattern`` ('e' entry, 'c' checkpoint) on top of whatever the
+    conversation's journal already holds, and return the memory it now materializes to.
+
+    A checkpoint carries the whole state so far and an entry only its own item — the real write
+    shapes, so ``materialize`` over the result is the real read."""
+    journal = MemoryJournalStore(db_conn)
+    materialized = journal.materialize(tenant, cid)
+    state: list[dict] = json.loads(materialized[0]) if materialized else []
+    for i, kind in enumerate(pattern):
+        state.append({"turn": f"{cid}-{i}"})
+        if kind == "c":
+            journal.append_checkpoint(tenant, cid, json.dumps(state).encode())
+        else:
+            journal.append_entry(tenant, cid, json.dumps(state[-1:]).encode())
+    return state
+
+
+def _journal_kinds(db_conn, tenant: str, cid: str) -> list[tuple[int, str]]:
+    with db_conn.read() as view:
+        return [(key[2], row["kind"]) for key, row in view.prefix(MEMORY_JOURNAL, tenant, cid)]
+
+
+def test_prune_leaves_the_head_read_byte_identical(db_conn, tenant):
+    """The whole point: the rows behind the newest checkpoint are dead for materialization, so
+    dropping them must not move a single byte of what a resuming agent loads."""
+    cid = "prune-identical"
+    state = _seed_journal(db_conn, tenant, cid, "eeceee")
+    before = MemoryJournalStore(db_conn).materialize(tenant, cid)
+    assert json.loads(before[0]) == state
+
+    with db_conn.write_sync(CORE.module_id) as txn:
+        pruned = prune_superseded(txn, tenant, cid, keep_checkpoints=1)
+
+    assert pruned == 2  # the two entries before the checkpoint at seq 2
+    assert _journal_kinds(db_conn, tenant, cid) == [(2, "checkpoint"), (3, "entry"), (4, "entry"), (5, "entry")]
+    assert MemoryJournalStore(db_conn).materialize(tenant, cid) == before
+
+
+def test_prune_keeps_k_checkpoints_and_shortens_rewind_permanently(db_conn, tenant):
+    """K is the dial on rewind depth, and this is the trade-off stated as a test: a state that
+    ``up_to_seq`` could reproduce before the prune is gone after it, for good."""
+    cid = "prune-rewind"
+    _seed_journal(db_conn, tenant, cid, "ecececec")  # checkpoints at seq 1, 3, 5, 7
+    journal = MemoryJournalStore(db_conn)
+    rewound = journal.materialize(tenant, cid, up_to_seq=2)
+    assert rewound is not None and len(json.loads(rewound[0])) == 3
+
+    with db_conn.write_sync(CORE.module_id) as txn:
+        pruned = prune_superseded(txn, tenant, cid, keep_checkpoints=3)
+
+    assert pruned == 3  # seq 0, 1, 2 — everything before the third-newest checkpoint at seq 3
+    assert [seq for seq, _ in _journal_kinds(db_conn, tenant, cid)] == [3, 4, 5, 6, 7]
+    assert journal.materialize(tenant, cid, up_to_seq=2) is None  # the time machine is shorter now
+    assert len(json.loads(journal.materialize(tenant, cid)[0])) == 8  # the head read is untouched
+
+
+def test_prune_does_nothing_without_enough_checkpoints(db_conn, tenant):
+    """A journal of pure entries has no superseded rows — every one of them is folded by the head
+    read — and neither has one with fewer checkpoints than K."""
+    cid = "prune-entries-only"
+    _seed_journal(db_conn, tenant, cid, "eeee")
+    with db_conn.write_sync(CORE.module_id) as txn:
+        assert prune_superseded(txn, tenant, cid, keep_checkpoints=1) == 0
+
+    cid = "prune-too-few"
+    _seed_journal(db_conn, tenant, cid, "ecee")
+    with db_conn.write_sync(CORE.module_id) as txn:
+        assert prune_superseded(txn, tenant, cid, keep_checkpoints=2) == 0
+    assert len(_journal_kinds(db_conn, tenant, cid)) == 4
+
+    # A checkpoint that is already the first row has nothing behind it either.
+    cid = "prune-leading-checkpoint"
+    _seed_journal(db_conn, tenant, cid, "cee")
+    with db_conn.write_sync(CORE.module_id) as txn:
+        assert prune_superseded(txn, tenant, cid, keep_checkpoints=1) == 0
+
+
+def test_prune_rejects_a_keep_below_one(db_conn, tenant):
+    """Keeping zero checkpoints would delete the rows the head read folds — not a retention
+    policy, a corruption."""
+    cid = "prune-zero"
+    _seed_journal(db_conn, tenant, cid, "ece")
+    with db_conn.write_sync(CORE.module_id) as txn, pytest.raises(ValueError, match="at least 1"):
+        prune_superseded(txn, tenant, cid, keep_checkpoints=0)
+
+
+def test_prune_finds_the_checkpoint_beyond_the_first_reverse_window(db_conn, tenant):
+    """The tail is read in a doubling window, not scanned whole — a journal deeper than the first
+    window must still find its checkpoint, and must not lose a row to the paging."""
+    cid = "prune-deep"
+    _seed_journal(db_conn, tenant, cid, "c" + "e" * 80)  # checkpoint at 0, far from the tail
+    before = MemoryJournalStore(db_conn).materialize(tenant, cid)
+    with db_conn.write_sync(CORE.module_id) as txn:
+        assert prune_superseded(txn, tenant, cid, keep_checkpoints=1) == 0  # nothing behind seq 0
+
+    _seed_journal(db_conn, tenant, cid, "e" * 40 + "c" + "e" * 5)  # a second checkpoint at seq 121
+    with db_conn.write_sync(CORE.module_id) as txn:
+        assert prune_superseded(txn, tenant, cid, keep_checkpoints=1) == 121
+
+    assert [seq for seq, _ in _journal_kinds(db_conn, tenant, cid)] == list(range(121, 127))
+    assert json.loads(MemoryJournalStore(db_conn).materialize(tenant, cid)[0])[:81] == json.loads(before[0])
+
+
+def test_prune_leaves_seq_numbering_alone(db_conn, tenant):
+    """``_append`` allocates from the head, and a prune only ever deletes behind a checkpoint —
+    so the next turn continues the sequence rather than colliding with a pruned seq."""
+    cid = "prune-numbering"
+    state = _seed_journal(db_conn, tenant, cid, "eeceee")
+    with db_conn.write_sync(CORE.module_id) as txn:
+        prune_superseded(txn, tenant, cid, keep_checkpoints=1)
+
+    journal = MemoryJournalStore(db_conn)
+    state.append({"turn": "after-prune"})
+    assert journal.append_entry(tenant, cid, json.dumps(state[-1:]).encode()) == 6
+    assert journal.head_seq(tenant, cid) == 6
+    assert json.loads(journal.materialize(tenant, cid)[0]) == state
+
+
+def test_purge_prunes_the_journal_of_idle_conversations(db_conn, tenant):
+    """Through the policy: an idle conversation loses its superseded rows, a fresh one keeps
+    everything, and the conversation stays resumable either way."""
+    _seed_conversation(db_conn, tenant, "j-idle")
+    _seed_conversation(db_conn, tenant, "j-fresh")
+    idle_state = _seed_journal(db_conn, tenant, "j-idle", "eecee")
+    _seed_journal(db_conn, tenant, "j-fresh", "eecee")
+    _age(db_conn, tenant, "j-idle", days=40)
+
+    policy = RetentionPolicy(journal_idle_days=30)
+    report = purge(db_conn, policy, tenant_id=tenant)
+
+    assert report["journal_conversations"] == 1
+    assert report["memory_conversations"] == 0
+    assert report["memory_journal_pruned"] == 3  # the seeded row plus the two entries before it
+    assert report["memory_journal"] == 0  # the class itself was never due
+    journal = MemoryJournalStore(db_conn)
+    assert json.loads(journal.materialize(tenant, "j-idle")[0]) == idle_state  # still resumable
+    assert len(_journal_kinds(db_conn, tenant, "j-idle")) == 3
+    assert len(_journal_kinds(db_conn, tenant, "j-fresh")) == 6  # untouched
+    # A prune is not a replay purge: it leaves no removal marker and no clue on the row.
+    assert _row(db_conn, tenant, "j-idle").get("replay_removed_at") is None
+
+
+def test_purge_dry_run_prunes_nothing(db_conn, tenant):
+    _seed_conversation(db_conn, tenant, "j-dry")
+    _seed_journal(db_conn, tenant, "j-dry", "eecee")
+    _age(db_conn, tenant, "j-dry", days=40)
+
+    report = purge(db_conn, RetentionPolicy(journal_idle_days=30), tenant_id=tenant, dry_run=True)
+
+    assert report["journal_conversations"] == 1
+    assert report["memory_journal_pruned"] == 0
+    assert len(_journal_kinds(db_conn, tenant, "j-dry")) == 6
+
+
+def test_purge_takes_the_whole_journal_when_the_memory_class_is_due_too(db_conn, tenant):
+    """Both knobs on one conversation: the class wins, in one transaction, the prune does not also
+    count the rows the class delete already took — and the report does not claim a prune ran."""
+    _seed_conversation(db_conn, tenant, "j-both")
+    _seed_journal(db_conn, tenant, "j-both", "eecee")
+    _age(db_conn, tenant, "j-both", days=100)
+
+    report = purge(db_conn, RetentionPolicy(memory_idle_days=90, journal_idle_days=30), tenant_id=tenant)
+
+    assert report["memory_journal"] == 6
+    assert report["memory_journal_pruned"] == 0
+    assert _journal_kinds(db_conn, tenant, "j-both") == []
+    # The journal TTL matched it too, but the class delete pre-empted the prune: counting it as a
+    # pruned conversation would read as "the prune ran and found nothing".
+    assert report["memory_conversations"] == 1
+    assert report["journal_conversations"] == 0
+
+
+def test_prune_deletes_reach_the_replication_outbox(db_conn, tenant):
+    """A prune is an ordinary replicating write (ADR 0033) — every row it removes is named on the
+    envelope, or the aggregate keeps a copy this instance deliberately dropped."""
+    _seed_conversation(db_conn, tenant, "j-repl")
+    _seed_journal(db_conn, tenant, "j-repl", "eecee")
+    _age(db_conn, tenant, "j-repl", days=40)
+
+    previous = db_conn.outbox_writer
+    install(db_conn)
+    try:
+        purge(db_conn, RetentionPolicy(journal_idle_days=30), tenant_id=tenant)
+        with db_conn.read() as view:
+            envelopes = [(key[0], row) for key, row in view.prefix(REPLICATION_OUTBOX) if row["tenant"] == tenant]
+    finally:
+        db_conn.outbox_writer = previous
+        with db_conn.write_sync() as txn:
+            for outbox_id, _ in envelopes:
+                txn.delete(REPLICATION_OUTBOX, (outbox_id,))
+
+    deleted = [row for _, envelope in envelopes for row in envelope["rows"] if row["table"] == MEMORY_JOURNAL.full]
+    assert len(deleted) == 3
+    assert all(row["value"] is None for row in deleted)  # a delete, not a rewrite
+    assert [row["key"][2] for row in deleted] == [0, 1, 2]

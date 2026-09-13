@@ -132,7 +132,8 @@ _Avoid_: row, delta (bare), event (an event-log entry is a different thing)
 
 **Checkpoint**:
 A full rewrite of a conversation's memory at a seq, written by an adapter after compaction or by
-the runtime after a head race; reads restart from the newest one and earlier rows are kept.
+the runtime after a head race; reads restart from the newest one and earlier rows are kept as the
+conversation's rewind depth.
 _Avoid_: snapshot, save point
 
 **Compaction**:
@@ -233,6 +234,13 @@ _Avoid_: composer cap (the browser's copy is advisory), size limit (bare)
 Ageing conversation content out by an opt-in time-to-live from last activity; replay and memory
 age independently, and usage, billing and the conversation row survive.
 _Avoid_: expiry, purge, cleanup
+
+**Rewind depth**:
+How far back a conversation's memory can still be reproduced — the oldest checkpoint its journal
+kept, since `materialize(up_to_seq=…)` reaches no further. Retention's journal prune trades it for
+disk and shortens it permanently (ADR 0109).
+_Avoid_: time machine, history depth, journal retention (the knob is retention's, the depth is the
+conversation's)
 
 **Erasure**:
 The deliberate deletion of one conversation or one tenant scope — both histories, blobs,

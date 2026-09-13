@@ -104,3 +104,66 @@ def test_dump_of_a_misspelled_table_is_an_error_not_an_empty_result(db_path, cap
     with pytest.raises(SystemExit) as exc:
         main(["dump", "core/conversation", "--prefix", "acme"])
     assert "no table" in str(exc.value) and "stats" in str(exc.value)
+
+
+# --- purge: the argument surface refuses a policy that cannot run --------------------------------
+#
+# Every check below runs before the database is opened, so these drive `main()` without a file —
+# what an operator typing the command wrong actually hits.
+
+
+@pytest.fixture()
+def no_aggregate(monkeypatch):
+    """The plain single-instance deployment: a purge is a purge, not an eviction."""
+    monkeypatch.delenv("RAGBITS_AGGREGATE_URL", raising=False)
+    monkeypatch.delenv("RAGBITS_AGGREGATE_TOKEN", raising=False)
+
+
+def _purge_error(argv: list[str]) -> None:
+    """Drive `main()` the way an operator typed it and assert argparse refused it — the caller
+    reads capsys for the wording, which is the part worth pinning."""
+    with pytest.raises(SystemExit) as exc:
+        main(argv)
+    assert exc.value.code == 2  # argparse's usage error, not a traceback
+
+
+def test_purge_without_a_ttl_is_refused(db_path, no_aggregate, capsys):
+    """Retention is opt-in: a bare `purge` that deleted everything by default would be the worst
+    possible reading of the command."""
+    _purge_error(["purge"])
+    assert "--journal-idle-days" in capsys.readouterr().err
+
+
+def test_purge_refuses_a_keep_without_a_journal_ttl(db_path, no_aggregate, capsys):
+    """K is the grain of a policy, not a policy — accepted silently, the operator would believe a
+    prune is running."""
+    _purge_error(["purge", "--journal-keep-checkpoints", "3"])
+    assert "only means something with --journal-idle-days" in capsys.readouterr().err
+
+
+def test_purge_refuses_keeping_no_checkpoints(db_path, no_aggregate, capsys):
+    _purge_error(["purge", "--journal-idle-days", "30", "--journal-keep-checkpoints", "0"])
+    assert "at least 1" in capsys.readouterr().err
+
+
+def test_purge_refuses_a_journal_ttl_the_memory_class_would_pre_empt(db_path, no_aggregate, capsys):
+    """The same no-op the policy refuses, caught at the flag the operator actually typed."""
+    _purge_error(["purge", "--memory-idle-days", "30", "--journal-idle-days", "30"])
+    assert "must be shorter than --memory-idle-days" in capsys.readouterr().err
+
+
+def test_purge_refuses_pruning_under_an_aggregate(db_path, monkeypatch, capsys):
+    """With an aggregate the purge is eviction, and a locally pruned row comes straight back on
+    the next local-first read."""
+    monkeypatch.setenv("RAGBITS_AGGREGATE_URL", "https://aggregate.example")
+    monkeypatch.setenv("RAGBITS_AGGREGATE_TOKEN", "t0ken")
+    _purge_error(["purge", "--journal-idle-days", "30"])
+    assert "drop --journal-idle-days" in capsys.readouterr().err
+
+
+def test_purge_reports_each_class_it_would_touch(db_path, no_aggregate, capsys):
+    """The happy path, dry: the summary an operator reads before running it for real."""
+    _build(db_path)
+    main(["purge", "--replay-ttl-days", "30", "--journal-idle-days", "10", "--dry-run"])
+    out = capsys.readouterr().out
+    assert out.startswith("would purge: replay of 0, memory of 0 and journal of 0 conversation(s)")
