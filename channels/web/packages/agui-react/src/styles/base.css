@@ -1108,11 +1108,18 @@
     min-height: 0;
     border-right: 1px solid var(--agui-line);
 }
+/* One gutter (`--agui-rail-gutter`) for every block in the column — brand, button, list, foot —
+   so their left edges line up; rows then inset their own text by a shared `--agui-rail-inset`,
+   which the section headings share too. */
+.agui-rail {
+    --agui-rail-gutter: 0.75rem;
+    --agui-rail-inset: 0.5rem;
+}
 .agui-rail-main {
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
-    padding: 1rem;
+    padding: 0.5rem var(--agui-rail-gutter) 1rem;
 }
 /* Capped so a long connection list can never squeeze the conversations above it to nothing. */
 .agui-rail-foot {
@@ -1120,19 +1127,43 @@
     max-height: 45%;
     overflow-y: auto;
     border-top: 1px solid var(--agui-line);
-    padding: 0.875rem 1rem;
+    padding: 0.75rem var(--agui-rail-gutter);
 }
 /* No plugin filled the slot — collapse rather than leaving a heading over empty space. */
 .agui-rail-foot:has(.agui-rail-slot:empty) {
     display: none;
 }
 .agui-rail-foot-title {
-    margin: 0 0 0.375rem 0.625rem;
+    margin: 0 0 0.375rem var(--agui-rail-inset);
 }
 .agui-rail-slot {
     display: flex;
     flex-direction: column;
     gap: 0.125rem;
+}
+/* A plugin that portals a plain `.agui-button` into the workspace list (rather than an
+   `.agui-workspace-item`) gets the row's layout anyway, so the list never mixes a centred
+   pill with left-aligned rows. `w-full justify-start` at the call site could not do this: the
+   button's own unlayered rules outrank Tailwind's utilities. Variant colours still apply. */
+.agui-rail-slot > .agui-button,
+.agui-menu-panel > .agui-button {
+    display: flex;
+    width: 100%;
+    justify-content: flex-start;
+    gap: 0.625rem;
+    height: 2.125rem;
+    padding: 0 var(--agui-rail-inset, 0.5rem);
+    font-size: 14px;
+    font-weight: 400;
+    text-align: left;
+}
+.agui-rail-slot > .agui-button .agui-icon,
+.agui-menu-panel > .agui-button .agui-icon {
+    font-size: 16px;
+}
+/* The overflow menu is the rail foot's stand-in, so its rows keep the same inset. */
+.agui-menu-panel {
+    --agui-rail-inset: 0.5rem;
 }
 
 /* The brand block at the head of the rail: product mark, name, byline. */
@@ -1140,7 +1171,7 @@
     display: flex;
     align-items: center;
     gap: 0.625rem;
-    padding: 1rem 1.125rem 0.75rem;
+    padding: 0.875rem var(--agui-rail-gutter) 0.625rem;
 }
 .agui-rail-logo {
     width: 28px;
@@ -1167,9 +1198,31 @@
 }
 /* The one primary action of the rail, full width under the brand. */
 .agui-rail-new {
-    margin: 0 0.75rem 0.5rem;
+    margin: 0 var(--agui-rail-gutter) 0.5rem;
     justify-content: center;
     width: auto;
+}
+
+/* The header's centre slot: one compact control (the search trigger) at the header's midpoint,
+   capped so it never crowds the title or the action cluster. Collapses to nothing while empty. */
+.agui-header-center {
+    display: flex;
+    /* Grows like the title and action regions beside it (all three from zero), so at a narrow
+       width the title keeps its third of the row instead of being squeezed out; the cap keeps
+       the control compact once there is room. */
+    flex: 1 1 0;
+    max-width: 28rem;
+    min-width: 0;
+    align-items: center;
+    justify-content: center;
+    padding: 0 0.75rem;
+}
+.agui-header-center:empty {
+    display: none;
+}
+.agui-header-center > * {
+    width: 100%;
+    max-width: 28rem;
 }
 
 /* Workspace entries — what a plugin renders into the rail foot or the header's overflow
@@ -1182,7 +1235,7 @@
     align-items: center;
     gap: 0.625rem;
     height: 2.125rem;
-    padding: 0 0.625rem;
+    padding: 0 var(--agui-rail-inset, 0.5rem);
     border: none;
     border-radius: var(--agui-radius);
     background: none;
@@ -1269,6 +1322,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 0.5rem;
+    padding: 0 var(--agui-rail-inset, 0);
 }
 .agui-sidebar-new {
     border: 1px solid var(--agui-line);
@@ -1419,6 +1473,7 @@
     align-items: center;
     gap: 0.375rem;
     margin: 0.75rem 0 0.25rem;
+    padding: 0 var(--agui-rail-inset, 0);
 }
 /* How many shares are addressed to this person and still unopened (ADR 0017). Sits on the
    section header so the count is visible without scanning the rows. */
@@ -1454,6 +1509,7 @@
 .agui-sidebar-empty,
 .agui-sidebar-error {
     margin: 0;
+    padding: 0 var(--agui-rail-inset, 0);
     font-size: 12px;
     color: var(--agui-ink-faint);
 }

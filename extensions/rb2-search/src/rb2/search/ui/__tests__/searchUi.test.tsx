@@ -1,0 +1,74 @@
+/**
+ * Where the search plugin's way in lives: the header's centre slot while the widget mounts it,
+ * the workspace list (rail foot / overflow menu) otherwise — never both at once — and Ctrl/Cmd+K
+ * opening the palette either way.
+ */
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { ChatPluginUiContext } from '@ragbits/chat'
+import plugin from '../src/index'
+
+afterEach(cleanup)
+
+beforeEach(() => {
+    vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => new Response(JSON.stringify({ conversations: [] }), { status: 200 }))
+    )
+})
+afterEach(() => vi.unstubAllGlobals())
+
+function ctxWith(slots: Partial<ChatPluginUiContext['slots']>): ChatPluginUiContext {
+    return {
+        apiUrl: 'http://api.test',
+        variant: 'full',
+        store: {} as ChatPluginUiContext['store'],
+        uiConfig: {} as ChatPluginUiContext['uiConfig'],
+        featureConfig: { enabled: true, conversation_limit: 50 },
+        readOnly: false,
+        sharedWithMe: false,
+        openedConversation: null,
+        slots: { headerActions: null, headerCenter: null, sidebar: null, menu: null, composerAbove: null, ...slots },
+        setFeedback: () => {},
+        onAuthError: () => {},
+        shell: {} as ChatPluginUiContext['shell'],
+        openConversation: async () => true,
+    }
+}
+
+const Ui = plugin.Ui!
+
+describe('search plugin placement', () => {
+    it('renders the trigger in the header centre and no workspace entry', () => {
+        const headerCenter = document.createElement('div')
+        const sidebar = document.createElement('div')
+        document.body.append(headerCenter, sidebar)
+        render(<Ui ctx={ctxWith({ headerCenter, sidebar })} />)
+        expect(headerCenter).toContainElement(screen.getByTestId('search-trigger'))
+        expect(sidebar).toBeEmptyDOMElement()
+        fireEvent.click(screen.getByTestId('search-trigger'))
+        expect(screen.getByTestId('conversation-search')).toBeInTheDocument()
+    })
+
+    it('falls back to a workspace entry in the rail, then the menu, without a centre slot', () => {
+        const menu = document.createElement('div')
+        document.body.append(menu)
+        render(<Ui ctx={ctxWith({ menu })} />)
+        expect(menu).toContainElement(screen.getByTestId('search-workspace-entry'))
+        expect(screen.getByTestId('search-workspace-entry')).toHaveClass('agui-workspace-item')
+        expect(screen.queryByTestId('search-trigger')).toBeNull()
+    })
+
+    it('opens the palette on Ctrl+K whichever way in is mounted', () => {
+        render(<Ui ctx={ctxWith({})} />)
+        fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
+        expect(screen.getByTestId('conversation-search')).toBeInTheDocument()
+    })
+
+    it('renders nothing while the feature is off', () => {
+        const headerCenter = document.createElement('div')
+        document.body.append(headerCenter)
+        render(<Ui ctx={{ ...ctxWith({ headerCenter }), featureConfig: undefined }} />)
+        expect(headerCenter).toBeEmptyDOMElement()
+    })
+})

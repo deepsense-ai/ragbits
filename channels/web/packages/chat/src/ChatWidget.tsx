@@ -167,6 +167,11 @@ const SIDEBAR_PREF_KEY = 'agui.sidebar'
  *  narrow viewport does no work for a panel it will never show. */
 const RAIL_MIN_WIDTH = '(min-width: 1024px)'
 
+/** Where the header has room for a centred control between the title and the action cluster
+ *  (the search plugin's trigger). Below it the `headerCenter` slot is not mounted, so a plugin
+ *  falls back to its workspace entry — the rail foot or the overflow menu. */
+const HEADER_CENTER_MIN_WIDTH = '(min-width: 640px)'
+
 /** `localStorage` throws (`SecurityError`) inside a sandboxed iframe without `allow-same-origin`;
  *  a preference read/write must degrade to "no preference" rather than crash the widget on mount. */
 const safeStorage = {
@@ -582,6 +587,10 @@ function Chat({
     // The rail is mounted (not merely visible) under exactly these conditions; the header's
     // brand, compose button and overflow menu all key off the same fact.
     const railOpen = showHistory && !compact && wideEnoughForRail
+    // The header's centre slot exists only where the full header has room for it: never in the
+    // compact (embedded) header, and not on a phone-width full app.
+    const wideEnoughForHeaderCenter = useMediaQuery(HEADER_CENTER_MIN_WIDTH)
+    const headerCenterMounted = showHeader && !compact && wideEnoughForHeaderCenter
 
     // Watched here rather than inside the banner: the compact variant swaps the whole timeline out
     // for the history panel, and a divergence must not be forgotten just because the user glanced
@@ -603,6 +612,7 @@ function Chat({
     // Slot targets for plugin shell UI. State (not refs), so plugins re-render with the element
     // once it mounts — a portal into a null target renders nothing.
     const [headerSlot, setHeaderSlot] = useState<HTMLElement | null>(null)
+    const [headerCenterSlot, setHeaderCenterSlot] = useState<HTMLElement | null>(null)
     const [sidebarSlot, setSidebarSlot] = useState<HTMLElement | null>(null)
     const [menuSlot, setMenuSlot] = useState<HTMLElement | null>(null)
     const [composerSlot, setComposerSlot] = useState<HTMLElement | null>(null)
@@ -624,6 +634,7 @@ function Chat({
             openedConversation,
             slots: {
                 headerActions: headerSlot,
+                headerCenter: headerCenterSlot,
                 sidebar: sidebarSlot,
                 menu: menuSlot,
                 composerAbove: composerSlot,
@@ -643,6 +654,7 @@ function Chat({
             sharedWithMe,
             openedConversation,
             headerSlot,
+            headerCenterSlot,
             sidebarSlot,
             menuSlot,
             composerSlot,
@@ -897,6 +909,7 @@ function Chat({
                         onClose={onClose}
                         onSignOut={authGate ? handleSignOut : undefined}
                         actionsSlotRef={setHeaderSlot}
+                        centerSlotRef={headerCenterMounted ? setHeaderCenterSlot : undefined}
                         menuSlotRef={railOpen ? undefined : setMenuSlot}
                     />
                 )}
@@ -1055,10 +1068,10 @@ function Chat({
                 content
             )}
             {shareNotice && (
-                <div className="absolute inset-x-0 top-0 z-30 flex justify-center p-3">
+                <div className="pointer-events-none absolute inset-x-0 top-0 z-30 flex justify-center p-3">
                     <div
                         role="alert"
-                        className="flex items-center gap-3 rounded-md border border-line bg-paper px-3 py-2 text-xs text-ink shadow-lg"
+                        className="pointer-events-auto flex items-center gap-3 rounded-md border border-line bg-paper px-3 py-2 text-xs text-ink shadow-lg"
                     >
                         <span>{shareNotice}</span>
                         <button
@@ -1075,10 +1088,10 @@ function Chat({
             {authExpired && (
                 // Persistent (not dismissible): the token is rejected, so the widget can't recover on
                 // its own — the host must re-mint + re-mount (see ChatWidgetProps.onAuthError).
-                <div className="absolute inset-x-0 top-0 z-40 flex justify-center p-3">
+                <div className="pointer-events-none absolute inset-x-0 top-0 z-40 flex justify-center p-3">
                     <div
                         role="alert"
-                        className="rounded-md border border-line bg-paper px-3 py-2 text-xs text-ink shadow-lg"
+                        className="pointer-events-auto rounded-md border border-line bg-paper px-3 py-2 text-xs text-ink shadow-lg"
                     >
                         Your session has expired. Refresh the page to continue.
                     </div>

@@ -167,6 +167,51 @@ describe('sidebar rail', () => {
         )
         expect(screen.queryByText('a plugin section')).not.toBeInTheDocument()
     })
+    describe('header centre slot', () => {
+        /** Stands in for the search plugin: a trigger in the header's centre, a workspace entry
+         *  where the widget mounts no centre slot. */
+        const centrePlugin: ChatPlugin = {
+            name: 'centre-probe',
+            Ui: ({ ctx }) =>
+                ctx.slots.headerCenter
+                    ? createPortal(<button type="button">centre trigger</button>, ctx.slots.headerCenter)
+                    : ctx.slots.sidebar ?? ctx.slots.menu
+                      ? createPortal(<p>workspace fallback</p>, (ctx.slots.sidebar ?? ctx.slots.menu)!)
+                      : null,
+        }
+
+        it('sits between the title and the action cluster of the full header', async () => {
+            const { container } = render(
+                <ChatWidget url={AGUI_URL} token="embed-token" variant="full" plugins={[centrePlugin]} />
+            )
+            const trigger = await screen.findByText('centre trigger')
+            const slot = container.querySelector('[data-chat-slot="header-center"]')
+            expect(slot).toContainElement(trigger)
+            const header = container.querySelector('header')!
+            const order = Array.from(header.querySelectorAll('.agui-header-title, .agui-header-center, .agui-header-actions-cluster')).map((el) => el.className.split(' ')[0])
+            expect(order).toEqual(['agui-header-title', 'agui-header-center', 'agui-header-actions-cluster'])
+            expect(screen.queryByText('workspace fallback')).not.toBeInTheDocument()
+        })
+
+        it('is not mounted on a narrow viewport — the plugin falls back to the menu', async () => {
+            stubViewport(false)
+            const { container } = render(
+                <ChatWidget url={AGUI_URL} token="embed-token" variant="full" plugins={[centrePlugin]} />
+            )
+            await screen.findByText('workspace fallback')
+            expect(container.querySelector('[data-chat-slot="header-center"]')).toBeNull()
+            expect(screen.queryByText('centre trigger')).not.toBeInTheDocument()
+        })
+
+        it('is never mounted in the compact embedded header', async () => {
+            const { container } = render(
+                <ChatWidget url={AGUI_URL} token="embed-token" variant="embedded" plugins={[centrePlugin]} />
+            )
+            await screen.findByText('workspace fallback')
+            expect(container.querySelector('[data-chat-slot="header-center"]')).toBeNull()
+        })
+    })
+
     it.each(['full', 'embedded'] as const)('mounts application notices above the %s composer', async (variant) => {
         const notice: ChatPlugin = {
             name: 'notice',

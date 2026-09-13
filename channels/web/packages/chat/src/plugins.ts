@@ -74,6 +74,16 @@ export interface ChatPluginUiContext {
      */
     slots: {
         headerActions: HTMLElement | null
+        /**
+         * The centre of the widget header, between the brand/title and the action cluster —
+         * for ONE compact, top-of-screen control such as the search plugin's trigger. Mounted
+         * only in the full variant's header at ≥640px (never in the compact embedded header),
+         * so a plugin renders into it when non-null and otherwise falls back to a workspace
+         * entry (`sidebar ?? menu`) to stay reachable at every width. Keep what you render
+         * short and single-line: the slot is capped at 28rem and centred, and the header's
+         * own actions sit right of it.
+         */
+        headerCenter: HTMLElement | null
         sidebar: HTMLElement | null
         /**
          * The header's overflow menu — mounted only while the sidebar rail is NOT (narrow
