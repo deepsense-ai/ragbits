@@ -158,6 +158,20 @@ def test_mounts_land_after_every_route_and_ahead_of_the_spa_catch_all(tmp_path: 
         assert "spa" in client.get("/").text
 
 
+def test_a_nested_client_route_gets_a_base_that_points_back_at_the_shell(tmp_path: Path, db_conn):
+    """The build's asset URLs are relative, so a deep link (``/conversation/{id}``) must carry a
+    ``<base>`` back to the mount — one ``../`` per nested segment — or its script never loads.
+    The root and a one-segment route need none; a real missing asset stays a 404."""
+    app = rb2.create_app().set_frontend(_spa(tmp_path))
+    server = app.fastapi(db=db_conn, extensions={"web": web_extension()})
+    with TestClient(server) as client:
+        assert "<base" not in client.get("/").text
+        assert "<base" not in client.get("/settings").text
+        assert '<base href="../">' in client.get("/conversation/abc").text
+        assert '<base href="../../">' in client.get("/teams/demo/members").text
+        assert client.get("/conversation/assets/missing.js").status_code == 404
+
+
 def test_a_bare_mount_path_redirects_to_its_root_even_behind_the_spa(tmp_path: Path, db_conn):
     app = rb2.create_app().set_frontend(_spa(tmp_path)).mount("/mcp", _sub_app("root"))
     server = app.fastapi(db=db_conn, extensions={"web": web_extension()})

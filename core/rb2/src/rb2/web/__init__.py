@@ -42,7 +42,7 @@ from typing import Any
 from ag_ui.core import RunAgentInput, RunErrorEvent
 from ag_ui.encoder import EventEncoder
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response
-from fastapi.responses import StreamingResponse
+from fastapi.responses import HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -95,11 +95,28 @@ class _SPAStaticFiles(StaticFiles):
         except StarletteHTTPException as exc:
             # StaticFiles signals a missing file by *raising* (not returning) a 404.
             if exc.status_code == 404 and self._is_spa_route(path):
-                return await super().get_response("index.html", scope)
+                return await self._shell(path)
             raise
         if response.status_code == 404 and self._is_spa_route(path):
-            return await super().get_response("index.html", scope)
+            return await self._shell(path)
         return response
+
+    async def _shell(self, path: str) -> Response:
+        """``index.html`` for a client-side route — with a ``<base>`` when the route is nested.
+
+        The build's asset URLs are relative (``./assets/…``) so one bundle serves at ``/`` and
+        behind the launcher's ``/{project}/`` prefix alike; a deep link such as
+        ``/conversation/{id}`` would resolve them against ``/conversation/`` and load nothing.
+        ``<base href="../">`` (one step per nested segment) points the document back at the
+        directory the shell is mounted in, whatever prefix sits in front of it — the SPA then reads
+        its own base from ``document.baseURI``.
+        """
+        depth = path.rstrip("/").count("/") + (1 if path.endswith("/") else 0)
+        html = (Path(self.directory) / "index.html").read_text(encoding="utf-8")  # type: ignore[arg-type]
+        if depth:
+            tag = f'<base href="{"../" * depth}">'
+            html = html.replace("<head>", f"<head>{tag}", 1) if "<head>" in html else tag + html
+        return HTMLResponse(html)
 
 
 def resolve_frontend_dir(frontend_dir: str | Path | None) -> Path | None:

@@ -8,7 +8,9 @@ import { endpointAtBase, runtimeBasePath } from './basePath'
 //
 // Derived from the page's own directory, not hard-coded to the origin root, so the same build
 // works at `/` and behind the launcher's path prefix (`/{agent}/` → `/{agent}/agui`).
-const PREFIX = runtimeBasePath(window.location.pathname)
+// `document.baseURI`, not `location.pathname`: on a deep link (`/conversation/{id}`) the server
+// serves the shell with a `<base>` pointing back at the mount, and that is the directory to use.
+const PREFIX = runtimeBasePath(new URL(document.baseURI).pathname)
 const AGUI_URL: string =
     import.meta.env.VITE_AGUI_URL ?? endpointAtBase(PREFIX, '/agui')
 // The history API lives on the same origin as the run endpoint.
