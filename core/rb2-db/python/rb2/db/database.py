@@ -429,8 +429,12 @@ class Database:
             raise
 
     @contextmanager
-    def claim_scope(self, claim: ConversationClaim) -> Iterator[None]:
-        """Fence writes from this context and its child tasks/worker threads."""
+    def claim_scope(self, claim: ConversationClaim | None) -> Iterator[None]:
+        """Fence writes from this context and its child tasks/worker threads.
+
+        ``None`` starts independent post-commit work without inheriting a run's claim.
+        Such writers must enforce their own conversation/erasure checks.
+        """
         token = self._claim.set(claim)
         try:
             yield

@@ -371,7 +371,10 @@ class _AnnotationHooks(TurnHooks):
             )
         # Off the request path as a fire-and-forget task (the response finishes without waiting
         # on classifier latency), tracked so shutdown can grace-then-cancel it.
-        task = asyncio.create_task(self._run_annotation(ctx, turn_index))
+        # This job outlives the turn's admission claim. Its own transaction checks the
+        # conversation gravestone; inheriting the released claim would reject every write.
+        with state.db.claim_scope(None):
+            task = asyncio.create_task(self._run_annotation(ctx, turn_index))
         state.background_tasks.add(task)
         task.add_done_callback(state.background_tasks.discard)
 

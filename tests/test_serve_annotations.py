@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import json
 import pathlib
+import threading
 import time
 
 import httpx
@@ -22,6 +23,7 @@ from ag_ui.core import (
 )
 from fastapi.testclient import TestClient
 from rb2.annotations import Annotator, TurnText, single_label
+from rb2.annotations.serve import annotations as annotations_extension
 from rb2.annotations.serve import extension as discovered_extension
 from rb2.core.adapter import AppCut, MemoryStamp
 from rb2.web import extension as web_extension
@@ -103,6 +105,34 @@ def _turn_statuses(db_conn, tenant, cid) -> list[str]:
 def _topic(text: TurnText) -> str | None:
     # keyed off the user side only — the stub's canned reply always mentions "salary"
     return "compensation" if "salary" in (text.user_text or "") else "other"
+
+
+@pytest.mark.parametrize("erased", [False, True])
+def test_background_labels_after_claim_release_respect_erasure(db_conn, tenant, monkeypatch, erased):
+    started, release = threading.Event(), threading.Event()
+
+    def classify(_text):
+        started.set()
+        if not release.wait(5):
+            raise TimeoutError("test did not release classifier")
+        return "compensation"
+
+    annotators = {"topic": Annotator(labels=("compensation",), classify=classify)}
+    with _client(db_conn, tenant, monkeypatch, annotators) as client:
+        try:
+            response = client.post("/agui", json=_run_payload("late-labels", "salary"))
+            assert response.status_code == 200
+            assert started.wait(5)
+            if erased:
+                erase_conversation(db_conn, tenant, "late-labels")
+        finally:
+            release.set()
+
+    stored = _annotations(db_conn, tenant, "late-labels")
+    if erased:
+        assert not stored
+    else:
+        assert stored["topic"]["main"] == "compensation"
 
 
 def test_labels_land_in_metadata_with_version_and_turn(db_conn, tenant, monkeypatch):
