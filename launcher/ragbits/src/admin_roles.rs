@@ -233,6 +233,12 @@ pub struct RoleRow {
     /// like any other, held back only by the rule that somebody must still be able to govern.
     #[serde(default)]
     pub built_in: bool,
+    /// Whether an operator has ever saved this row. Set by [`update_role`] and never cleared: it
+    /// is what tells an in-place upgrade which seeded rows are still the launcher's to extend
+    /// (see [`extend_untouched_built_in_roles`]). Rows written before the field existed read
+    /// `false`, so the timestamps stand in for them.
+    #[serde(default)]
+    pub edited: bool,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -475,6 +481,46 @@ pub fn seed_roles_if_empty(registry: &Registry) -> Result<bool> {
     Ok(seeded)
 }
 
+/// Extend the seeded roles an operator has never edited with any permission a newer launcher
+/// added to the same built-in tier.
+///
+/// Seeding is empty-table-only, so a launcher upgraded in place would otherwise leave every
+/// administrator without, say, `project_scopes.manage` until somebody ticked it on the Roles
+/// page — a page the upgrade note has to tell them about. A row still at its seeded shape
+/// (`built_in`, never `edited`, timestamps untouched) is the launcher's to keep current; a row an
+/// operator has saved is theirs and is left exactly as they saved it. The timestamps are not moved, so a
+/// later upgrade recognises the row again. Returns the ids that gained grants.
+pub fn extend_untouched_built_in_roles(registry: &Registry) -> Result<Vec<String>> {
+    let now = crate::admin_accounts::now_rfc3339();
+    let txn = registry.database().begin_write()?;
+    let extended = {
+        let mut table = open_roles(&txn)?;
+        let mut extended = Vec::new();
+        for current in built_in_roles(&now) {
+            let Some(mut stored) = role_from(&table, &current.id)? else { continue };
+            if !stored.built_in || stored.edited || stored.updated_at != stored.created_at {
+                continue;
+            }
+            let missing: Vec<Grant> = current
+                .grants
+                .into_iter()
+                .filter(|grant| {
+                    !stored.grants.iter().any(|held| held.permission == grant.permission)
+                })
+                .collect();
+            if missing.is_empty() {
+                continue;
+            }
+            stored.grants.extend(missing);
+            table.insert(stored.id.as_str(), serde_json::to_string(&stored)?.as_str())?;
+            extended.push(stored.id);
+        }
+        extended
+    };
+    txn.commit()?;
+    Ok(extended)
+}
+
 /// The three seeded roles. Separate from the seeding write so a test can assert the tiers.
 pub fn built_in_roles(now: &str) -> Vec<RoleRow> {
     use admin_permissions as p;
@@ -516,6 +562,7 @@ pub fn built_in_roles(now: &str) -> Vec<RoleRow> {
             description: "Read the console: overview, analytics, project users, logs.".into(),
             grants: viewer,
             built_in: true,
+            edited: false,
             created_at: now.to_owned(),
             updated_at: now.to_owned(),
         },
@@ -525,6 +572,7 @@ pub fn built_in_roles(now: &str) -> Vec<RoleRow> {
             description: "Also operate: start and stop projects, manage project users.".into(),
             grants: manager,
             built_in: true,
+            edited: false,
             created_at: now.to_owned(),
             updated_at: now.to_owned(),
         },
@@ -536,6 +584,7 @@ pub fn built_in_roles(now: &str) -> Vec<RoleRow> {
                 .into(),
             grants: admin,
             built_in: true,
+            edited: false,
             created_at: now.to_owned(),
             updated_at: now.to_owned(),
         },
@@ -596,6 +645,7 @@ pub fn update_role(registry: &Registry, id: &str, update: RoleUpdate) -> Result<
                     role.grants = grants;
                 }
                 role.updated_at = now.clone();
+                role.edited = true;
                 roles.insert(id, serde_json::to_string(&role)?.as_str())?;
                 // Asked *after* the write, against the tables this transaction would commit, so
                 // the answer is about the launcher as it would be — not as it is.
@@ -680,6 +730,7 @@ mod tests {
             description: String::new(),
             grants,
             built_in: false,
+            edited: false,
             created_at: "2026-09-04T00:00:00Z".into(),
             updated_at: "2026-09-04T00:00:00Z".into(),
         }
@@ -974,6 +1025,38 @@ mod tests {
         assert!(get_role(&registry, "viewer").unwrap().unwrap().grants.is_empty());
     }
 
+    /// A launcher upgraded in place: the seeded rows predate a permission the catalogue gained.
+    /// Untouched rows pick it up; a row an operator edited keeps exactly what they saved.
+    #[test]
+    fn an_upgrade_extends_only_the_seeded_roles_nobody_edited() {
+        let (_dir, registry) = store();
+        seed_roles_if_empty(&registry).unwrap();
+        // Age the viewer row to the shape an older launcher seeded: same timestamps, fewer grants.
+        let mut viewer = get_role(&registry, "viewer").unwrap().unwrap();
+        viewer.grants.retain(|g| g.permission != p::PROJECT_SCOPES_READ);
+        {
+            let txn = registry.database().begin_write().unwrap();
+            {
+                let mut table = open_roles(&txn).unwrap();
+                table.insert("viewer", serde_json::to_string(&viewer).unwrap().as_str()).unwrap();
+            }
+            txn.commit().unwrap();
+        }
+        // The manager row was edited by an operator, and happens to lack the same permission.
+        let mut manager_grants = get_role(&registry, "manager").unwrap().unwrap().grants;
+        manager_grants.retain(|g| g.permission != p::PROJECT_SCOPES_MANAGE);
+        let update = RoleUpdate { grants: Some(manager_grants.clone()), ..Default::default() };
+        assert!(matches!(update_role(&registry, "manager", update).unwrap(), RoleOutcome::Done(_)));
+
+        assert_eq!(extend_untouched_built_in_roles(&registry).unwrap(), vec!["viewer".to_string()]);
+        let viewer = get_role(&registry, "viewer").unwrap().unwrap();
+        assert!(viewer.grants.iter().any(|g| g.permission == p::PROJECT_SCOPES_READ));
+        assert_eq!(viewer.created_at, viewer.updated_at, "the row still counts as untouched");
+        assert_eq!(get_role(&registry, "manager").unwrap().unwrap().grants, manager_grants);
+        // Idempotent: a second boot finds nothing to add.
+        assert!(extend_untouched_built_in_roles(&registry).unwrap().is_empty());
+    }
+
     /// The reads have to survive a registry that has never held this table — the property that
     /// makes it additive, and the reason `SCHEMA_VERSION` does not move.
     #[test]
@@ -994,6 +1077,7 @@ mod tests {
             description: String::new(),
             grants: vec![grant(p::LOGS_READ, Some(&["travel"]))],
             built_in: false,
+            edited: false,
             created_at: now.clone(),
             updated_at: now,
         };

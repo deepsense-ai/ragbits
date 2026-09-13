@@ -1330,6 +1330,7 @@ mod gate {
                 projects: Some(projects.iter().map(|p| (*p).to_string()).collect()),
             }],
             built_in: false,
+            edited: false,
             created_at: now.clone(),
             updated_at: now,
         };

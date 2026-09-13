@@ -3078,6 +3078,7 @@ pub async fn create_role(State(state): State<AppState>, Json(body): Json<RoleBod
         id,
         grants,
         built_in: false,
+        edited: false,
         created_at: now.clone(),
         updated_at: now,
     };
@@ -3981,7 +3982,7 @@ fn business_segment(value: &str) -> String {
 }
 
 pub async fn workflow_list(State(state): State<AppState>, Path(name): Path<String>) -> Response {
-    let path = format!("/api/console/workflows");
+    let path = "/api/console/workflows".to_string();
     relay_to_project(
         &state,
         RelayTarget { project: &name, instance: None },
@@ -3999,7 +4000,7 @@ pub async fn workflow_timeseries(
     Path(name): Path<String>,
     RawQuery(query): RawQuery,
 ) -> Response {
-    let mut path = format!("/api/console/workflows/timeseries");
+    let mut path = "/api/console/workflows/timeseries".to_string();
     if let Some(query) = query {
         path.push('?');
         path.push_str(&query);
@@ -4274,7 +4275,7 @@ pub async fn business_analytics_facts(
     Path(name): Path<String>,
     RawQuery(query): RawQuery,
 ) -> Response {
-    let mut path = format!("/api/console/business-analytics/facts");
+    let mut path = "/api/console/business-analytics/facts".to_string();
     if let Some(query) = query {
         path.push('?');
         path.push_str(&query);
@@ -4296,7 +4297,7 @@ pub async fn business_analytics_layouts(
     Path(name): Path<String>,
     Extension(principal): Extension<AdminPrincipal>,
 ) -> Response {
-    let mut path = format!("/api/console/business-analytics/layouts");
+    let mut path = "/api/console/business-analytics/layouts".to_string();
     path.push_str(&format!("?operator={}", business_segment(&principal.subject)));
     relay_to_project(
         &state,

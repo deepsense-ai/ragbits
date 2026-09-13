@@ -159,6 +159,15 @@ pub async fn up(mut config: Config) -> Result<()> {
     // account seed entirely — with no roles to assign anyone. Seeding is empty-table-only, so a
     // launcher whose operator has since deleted or rewritten the three does not get them back.
     crate::admin_roles::seed_roles_if_empty(&registry)?;
+    // An in-place upgrade adds permissions to the catalogue that the seeded rows predate; the
+    // rows nobody has edited are kept current so the new console pages need no manual grant.
+    let extended = crate::admin_roles::extend_untouched_built_in_roles(&registry)?;
+    if !extended.is_empty() {
+        info!(
+            "extended the seeded roles {} with the permissions this launcher added",
+            extended.join(", ")
+        );
+    }
     if config.server.admin_auth.is_none() {
         if crate::admin_accounts::seed_if_empty(&registry)? {
             warn!(
