@@ -46,6 +46,9 @@ import type { GridItemHTMLElement, GridStackWidget } from 'gridstack'
 import '@finos/perspective-viewer/dist/css/themes.css'
 import 'gridstack/dist/gridstack.min.css'
 import './analytics.css'
+import { analyticsApi } from '../businessAnalytics/api/analytics'
+import { TABLE_NAMES as BUSINESS_TABLES, type AnalyticsPayload as BusinessPayload } from '../businessAnalytics/dashboardState'
+import { DEFAULT_PANELS as businessPanels } from '../businessAnalytics/panels'
 import { analyticsPath } from '../launcherAnalytics'
 import {
     assertCurrentAnalyticsPayload,
@@ -114,6 +117,12 @@ interface FactsPayload {
     turns: Record<string, unknown>[]
     annotations: Record<string, unknown>[]
     subagents: Record<string, unknown>[]
+    business_turns: Record<string, unknown>[]
+    business_llm_calls: Record<string, unknown>[]
+    business_tools: Record<string, unknown>[]
+    business_annotations: Record<string, unknown>[]
+    business?: BusinessPayload
+    businessError?: string
 }
 
 /** A project the launcher knows about that announced an analytics panel. */
@@ -143,6 +152,10 @@ const TIME_COLUMNS = ['created_at', 'last_activity_at', 'at', 'conv_created_at']
 type PerspectiveType = 'string' | 'integer' | 'float' | 'datetime'
 
 const EMPTY_SCHEMAS: Record<TableName, Record<string, PerspectiveType>> = {
+    business_turns: { at: 'datetime' },
+    business_llm_calls: { at: 'datetime' },
+    business_tools: { at: 'datetime' },
+    business_annotations: { at: 'datetime' },
     conversations: {
         tenant_id: 'string',
         conversation_id: 'string',
@@ -314,7 +327,7 @@ function disableLayoutActions(): void {
  */
 function syncLayoutControls(project: string | null): void {
     const ready = live.ready && project !== null
-    for (const button of toolbar.addPanel) button.disabled = !ready
+    for (const button of toolbar.addPanel) button.disabled = !ready || (button.dataset.panelTable?.startsWith('business_') === true && !live.payload?.business)
     toolbar.savePersonal.disabled = !ready
     toolbar.saveMain.disabled = !ready
     const forgettable = resettable(live.held, project !== null && storage.get(layoutKey(project)) !== null)
@@ -492,9 +505,9 @@ function withRealDates(rows: Record<string, unknown>[]): Record<string, unknown>
 
 function tableInput(payload: FactsPayload, name: TableName): Parameters<psp.Client['table']>[0] {
     const rows = payload[name]
-    if (rows.length > 0) return withRealDates(rows)
+    if (rows.length > 0 && !name.startsWith('business_')) return withRealDates(rows)
 
-    const schema = { ...EMPTY_SCHEMAS[name] }
+    const schema = { ...(name.startsWith('business_') ? payload.business?.schemas[name.slice(9) as typeof BUSINESS_TABLES[number]] : undefined) ?? EMPTY_SCHEMAS[name] }
     if (name === 'conversations') {
         for (const column of payload.label_columns) schema[column] = 'string'
     }
@@ -679,7 +692,7 @@ function columnSelect(
  * first — they are what someone came here to slice by — then everything else alphabetically.
  */
 function columnsOf(rows: Record<string, unknown>[], labelColumns: string[]): string[] {
-    const all = Object.keys(rows[0] ?? {})
+    const all = [...new Set(rows.flatMap((row) => Object.keys(row)))]
     const labels = labelColumns.filter((column) => all.includes(column))
     const rest = all.filter((column) => !labels.includes(column)).sort()
     return [...labels, ...rest]
@@ -711,6 +724,8 @@ const live: {
     payload: FactsPayload | null
     grid: GridStack | null
     ready: boolean
+    dirty: boolean
+    revision: number
     project: string | null
     /** The usable layouts the launcher holds, as of the last load — what resolution picks from. */
     layouts: StoredLayouts
@@ -724,6 +739,8 @@ const live: {
     payload: null,
     grid: null,
     ready: false,
+    dirty: false,
+    revision: 0,
     project: null,
     layouts: { personal: null, main: null },
     held: { personal: false, main: false },
@@ -739,7 +756,15 @@ const live: {
  * re-renders: the reload button, switching agent, and reset. Removing the element from the DOM is what
  * the reader sees; the heap is freed whenever the promise gets round to it.
  */
+function markDirty(): void {
+    if (!live.ready) return
+    live.dirty = true
+    live.revision += 1
+    setLayoutStatus('unsaved changes')
+}
+
 function clear(): void {
+    live.dirty = false
     live.ready = false
     for (const viewer of live.viewers) {
         void viewer.delete().catch(() => undefined)
@@ -758,6 +783,7 @@ function clear(): void {
 }
 
 function removeLivePanel(panel: LivePanel): void {
+    markDirty()
     void panel.viewer.delete().catch(() => undefined)
     live.grid?.removeWidget(panel.item)
     live.viewers = live.viewers.filter((viewer) => viewer !== panel.viewer)
@@ -805,15 +831,19 @@ function createLivePanel(
     const viewer = document.createElement('perspective-viewer') as ViewerElement
     // A row that names one conversation is a way into it. A listener rather than a custom cell
     // renderer: the datagrid already reports what was clicked, and #274 may take this viewer away.
+    viewer.addEventListener('perspective-config-update', () => {
+        if (viewer.dataset.hydrated) markDirty()
+    })
     viewer.addEventListener('perspective-click', (event) => {
         const row = (event as CustomEvent<{ row?: Record<string, unknown> }>).detail?.row
         const target =
-            row && live.project
+            row && live.project && !panel.table.startsWith('business_')
                 ? openableConversation(live.project, row, live.payload?.scope.source)
                 : null
         if (target) openConversation?.(target)
     })
     const columns = columnsOf(payload[panel.table], payload.label_columns)
+    if (!columns.length) columns.push(...Object.keys(EMPTY_SCHEMAS[panel.table]))
     const asOne = (value: unknown) => (Array.isArray(value) ? (value[0] as string | undefined) : undefined)
     const offered = (current: string | undefined) =>
         current && !columns.includes(current) ? [current, ...columns] : columns
@@ -849,6 +879,7 @@ function createLivePanel(
             editing = false
             const next = input.value.trim()
             if (save && next) {
+                markDirty()
                 result.title = next
                 title.textContent = next
                 rename.setAttribute('aria-label', `rename ${next}`)
@@ -888,7 +919,7 @@ async function hydrateLivePanel(panel: LivePanel, tables: TableSet, attempt?: Lo
         return
     }
     if (attempt && !loads.isCurrent(attempt)) return
-    void panel.viewer.restore(panel.config).catch((cause: unknown) => {
+    void panel.viewer.restore(panel.config).then(() => { panel.viewer.dataset.hydrated = 'true' }).catch((cause: unknown) => {
         if (panel.config === panel.fallbackConfig) {
             fail(cause)
             return
@@ -905,14 +936,14 @@ async function hydrateLivePanel(panel: LivePanel, tables: TableSet, attempt?: Lo
  * handling does the shifting), and the panel is scrolled into view for the same reason. It also goes
  * to the front of `live.panels`, so the order a `save` records is the order on screen.
  */
-function addCustomPanel(table: TableName): void {
+function addCustomPanel(table: TableName, generated?: { title: string; config: Record<string, unknown> }): void {
     if (live.payload === null || live.tableSet === null || live.grid === null) return
     const number = live.panels.filter((panel) => panel.table === table && panel.id.startsWith('custom-')).length + 1
-    const config = { plugin: 'Datagrid', settings: true }
+    const config = generated?.config ?? { plugin: 'Datagrid', settings: true }
     const panel = createLivePanel(
         {
             id: `custom-${crypto.randomUUID()}`,
-            title: `${table} panel ${number}`,
+            title: generated?.title ?? `${table} panel ${number}`,
             table,
             config,
             x: 0,
@@ -922,6 +953,7 @@ function addCustomPanel(table: TableName): void {
         config,
         config
     )
+    markDirty()
     live.panels = [panel, ...live.panels.filter((candidate) => candidate !== panel)]
     panel.item.scrollIntoView({ behavior: 'smooth', block: 'start' })
     void hydrateLivePanel(panel, live.tableSet)
@@ -938,6 +970,8 @@ async function load(source: Source): Promise<void> {
 }
 
 async function loadCurrent(source: Source, attempt: LoadAttempt): Promise<void> {
+    live.ready = false
+    document.dispatchEvent(new CustomEvent('ragbits-analytics-project', { detail: source.name }))
     setStatus('loading…')
     // The dashboard these act on is about to be torn down and rebuilt; `syncLayoutControls` turns
     // back on whatever is warranted at the end, once there is a payload, a grid and a project.
@@ -950,40 +984,34 @@ async function loadCurrent(source: Source, attempt: LoadAttempt): Promise<void> 
     const body: unknown = await response.json()
     assertCurrentAnalyticsPayload(body)
     const payload = body as FactsPayload
+    for (const table of BUSINESS_TABLES) payload[`business_${table}`] = []
+    try {
+        payload.business = await analyticsApi(source.name).fetchFacts(attempt.signal)
+        for (const table of BUSINESS_TABLES) payload[`business_${table}`] = payload.business[table]
+    } catch (cause) {
+        payload.businessError = cause instanceof Error ? cause.message : String(cause)
+    }
     if (!loads.isCurrent(attempt)) return
 
     // Replace rather than update: each response is a fresh snapshot of a full scan, not a delta, so
     // keeping the old rows would double every count.
-    const conversations = await worker.table(tableInput(payload, 'conversations'))
-    if (!loads.isCurrent(attempt)) {
-        void conversations.delete().catch(() => undefined)
-        return
+    const tables = {} as TableSet
+    try {
+        for (const name of Object.keys(EMPTY_SCHEMAS) as TableName[]) {
+            tables[name] = await worker.table(tableInput(payload, name))
+            if (name.startsWith('business_') && payload[name].length) await tables[name].update(withRealDates(payload[name]))
+            if (!loads.isCurrent(attempt)) {
+                for (const table of Object.values(tables)) void table.delete().catch(() => undefined)
+                return
+            }
+        }
+    } catch (cause) {
+        for (const table of Object.values(tables)) void table.delete().catch(() => undefined)
+        throw cause
     }
-    const turns = await worker.table(tableInput(payload, 'turns'))
-    if (!loads.isCurrent(attempt)) {
-        void conversations.delete().catch(() => undefined)
-        void turns.delete().catch(() => undefined)
-        return
-    }
-    const annotations = await worker.table(tableInput(payload, 'annotations'))
-    if (!loads.isCurrent(attempt)) {
-        void conversations.delete().catch(() => undefined)
-        void turns.delete().catch(() => undefined)
-        void annotations.delete().catch(() => undefined)
-        return
-    }
-    const subagents = await worker.table(tableInput(payload, 'subagents'))
-    if (!loads.isCurrent(attempt)) {
-        void conversations.delete().catch(() => undefined)
-        void turns.delete().catch(() => undefined)
-        void annotations.delete().catch(() => undefined)
-        void subagents.delete().catch(() => undefined)
-        return
-    }
-    const tables: TableSet = { conversations, turns, annotations, subagents }
 
     clear()
-    live.tables = [tables.conversations, tables.turns, tables.annotations, tables.subagents]
+    live.tables = Object.values(tables)
     live.tableSet = tables
     live.payload = payload
     live.grid = GridStack.init(
@@ -997,6 +1025,7 @@ async function loadCurrent(source: Source, attempt: LoadAttempt): Promise<void> 
         },
         grid
     )
+    live.grid!.on('change', markDirty)
     live.grid!.on('resizestop', () => window.dispatchEvent(new Event('resize')))
 
     // Reading the store is best-effort: refusing to draw the dashboard because a *preference* could
@@ -1018,6 +1047,9 @@ async function loadCurrent(source: Source, attempt: LoadAttempt): Promise<void> 
     const { layout: saved, source: layoutSource } = resolveLayout(live.layouts, savedLayout(source.name))
     live.project = source.name
     const defaults = panels(payload)
+    if (payload.business) defaults.push(...businessPanels(payload.business).map(panel => ({
+        ...panel, id: `business-${panel.id}`, table: `business_${panel.table}` as TableName,
+    })))
     const defaultsById = new Map(defaults.map((panel) => [panel.id, panel]))
     const selectedPanels: Panel[] =
         saved?.version === 2
@@ -1046,13 +1078,14 @@ async function loadCurrent(source: Source, attempt: LoadAttempt): Promise<void> 
         `${totals.total_tokens.toLocaleString()} tokens · ` +
         `${stats.annotated_conversations} annotated · ` +
         `${stats.annotation_facts} labels` +
-        (stats.inexact_time_facts > 0 ? ` · ${stats.inexact_time_facts} undated` : '')
+        (stats.inexact_time_facts > 0 ? ` · ${stats.inexact_time_facts} undated` : '') +
+        (payload.business ? ` · historical/channel rows: ${payload.business.stats.returned_total}${payload.business.stats.truncated ? ' (TRUNCATED)' : ''}` : ' · historical/channel data unavailable')
     // A capped scan that stays quiet reads as the whole population.
     setStatus(
         stats.truncated
             ? `${summary} — TRUNCATED: ${stats.stop_reason ?? `row limit ${payload.scope.limit}`}`
             : summary,
-        stats.truncated
+        stats.truncated || !!payload.business?.stats.truncated
     )
     // Which layout is on screen is its own standing fact, not a clause on the scan summary: it
     // answers "why do my panels differ from the shipped ones", and it must survive the next load
@@ -1094,6 +1127,10 @@ async function main(): Promise<void> {
     )
     const selected = () => sources.find((source) => source.name === toolbar.project.value) ?? sources[0]
     const reload = () => {
+        if (live.dirty && !confirm('Discard unsaved layout changes?')) {
+            if (live.project) toolbar.project.value = live.project
+            return
+        }
         load(selected()).catch((cause: unknown) => {
             setStatus(`analytics unavailable — ${cause instanceof Error ? cause.message : String(cause)}`, true)
         })
@@ -1187,6 +1224,7 @@ async function main(): Promise<void> {
             // that *was* on screen while the grid is empty, so saving would store no panels at all
             // over that project's layout.
             if (project === null || !live.ready) return
+            const revision = live.revision
             const layout = await currentLayout()
             try {
                 await writeStoredLayout(project, scope, layout)
@@ -1217,6 +1255,8 @@ async function main(): Promise<void> {
                 // A personal layout still outranks it, so the badge only changes when there is none.
                 if (live.layouts.personal === null) setLayoutStatus(BADGE_LABELS.main)
             }
+            if (live.revision === revision) live.dirty = false
+            else setLayoutStatus("unsaved changes")
             syncLayoutControls(project)
         })()
     }
@@ -1225,6 +1265,8 @@ async function main(): Promise<void> {
         void (async () => {
             const project = live.project
             if (project === null || !live.ready) return
+            if (!confirm(scope === 'personal' ? 'Reset your saved layout?' : 'Reset the shared project layout for everyone?')) return
+            live.dirty = false
             // Only ask the launcher to forget what it is actually holding. When the browser copy is
             // all that is left — including when the store could not be read at all, so `held` is
             // false for both scopes — "reset mine" is a purely local operation, and a request that
@@ -1289,6 +1331,74 @@ export function mountAnalytics(root: HTMLElement, options: AnalyticsOptions = {}
         layoutStatus: root.querySelector<HTMLSpanElement>('#layout-status')!,
         status: root.querySelector<HTMLSpanElement>('#status')!,
     }
+    root.querySelector<HTMLButtonElement>('#import-business')!.addEventListener('click', () => {
+        const project = live.project
+        const tableSet = live.tableSet
+        if (!project || !live.ready || !live.payload?.business) return
+        void analyticsApi(project).fetchLayouts().then(layouts => {
+            if (live.tableSet !== tableSet) return
+            const layout = layouts.personal ?? layouts.main
+            if (!layout) { setStatus('No saved Sensei layout exists for this project.'); return }
+            for (const panel of [...layout.panels].reverse()) {
+                if (!BUSINESS_TABLES.includes(panel.table as typeof BUSINESS_TABLES[number])) continue
+                addCustomPanel(`business_${panel.table}` as TableName, panel)
+            }
+            setLayoutStatus('unsaved imported panels')
+            setStatus('Imported your Sensei panels. Save as mine to keep them in this layout.')
+        }).catch(cause => setStatus(`Could not import layout: ${cause instanceof Error ? cause.message : String(cause)}`, true))
+    })
+    const beforeUnload = (event: BeforeUnloadEvent) => {
+        if (live.dirty) { event.preventDefault(); event.returnValue = '' }
+    }
+    window.addEventListener('beforeunload', beforeUnload)
+    const queryForm = root.querySelector<HTMLFormElement>('#analytics-query')!
+    const question = root.querySelector<HTMLInputElement>('#analytics-question')!
+    const queryStatus = root.querySelector<HTMLSpanElement>('#query-status')!
+    const submit = queryForm.querySelector<HTMLButtonElement>('button')!
+    let queryController: AbortController | null = null
+    queryForm.addEventListener('submit', event => {
+        event.preventDefault()
+        if (!live.ready || !live.tableSet || !live.project) {
+            queryStatus.textContent = 'Load a project before asking a question.'
+            return
+        }
+        queryController?.abort()
+        const controller = new AbortController()
+        queryController = controller
+        const project = live.project
+        const tableSet = live.tableSet
+        submit.disabled = true
+        queryStatus.textContent = 'Defining your query…'
+        void (async () => {
+            try {
+                const schemas: Record<string, unknown> = {}
+                for (const [name, table] of Object.entries(tableSet)) {
+                    if (name.startsWith('business_') && !live.payload?.business) continue
+                    schemas[name] = await table.schema()
+                }
+                const response = await fetch(`/ragbits/api/agents/${encodeURIComponent(project)}/analytics/query`, {
+                    method: 'POST', signal: controller.signal,
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ question: question.value.trim(), schemas }),
+                })
+                if (!response.ok) {
+                    const body = await response.json().catch(() => null)
+                    throw new Error(body?.detail ?? `Query request failed (HTTP ${response.status})`)
+                }
+                const plan = await response.json()
+                if (controller.signal.aborted || live.tableSet !== tableSet) return
+                if (!(plan.table in schemas) || typeof plan.title !== 'string' || !plan.config || typeof plan.config !== 'object') {
+                    throw new Error('The agent returned an invalid panel')
+                }
+                addCustomPanel(plan.table as TableName, plan)
+                queryStatus.textContent = `${plan.explanation} Save your layout to keep this panel.`
+            } catch (cause) {
+                if (!controller.signal.aborted && live.tableSet === tableSet) queryStatus.textContent = cause instanceof Error ? cause.message : String(cause)
+            } finally {
+                if (!controller.signal.aborted) submit.disabled = false
+            }
+        })()
+    })
     grid = root.querySelector<HTMLDivElement>('#grid')!
     // No dashboard to add to, save or forget until the first load says otherwise.
     disableLayoutActions()
@@ -1297,6 +1407,8 @@ export function mountAnalytics(root: HTMLElement, options: AnalyticsOptions = {}
     })
     return () => {
         mountGeneration += 1
+        queryController?.abort()
+        window.removeEventListener('beforeunload', beforeUnload)
         loads.begin()
         // Every other listener sits on a node React is about to discard; these are on `document`
         // and would outlive the page, acting on a toolbar that no longer exists.

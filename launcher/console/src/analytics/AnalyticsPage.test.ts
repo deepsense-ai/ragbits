@@ -27,19 +27,18 @@ describe('AnalyticsPage accessibility', () => {
         expect(screen.getByRole('button', { name: 'Reload data' })).toBeInTheDocument()
     })
 
-    it('adds a panel in one click, with no grain to choose first', () => {
+    it('offers every analytics table, including tool and model calls', () => {
         render(createElement(AnalyticsPage))
-
-        const add = screen.getByRole('button', { name: '+ add panel' })
-        expect(add).toHaveAttribute('data-panel-table', 'conversations')
+        expect(screen.getByRole('button', { name: 'Conversation turns' })).toHaveAttribute('data-panel-table', 'turns')
+        expect(screen.getByRole('button', { name: 'Historical and channel tool calls' })).toHaveAttribute('data-panel-table', 'business_tools')
+        expect(screen.getByRole('button', { name: 'Historical and channel model calls' })).toHaveAttribute('data-panel-table', 'business_llm_calls')
+        expect(screen.getByRole('textbox', { name: 'Ask analytics' })).toBeRequired()
     })
 
-    it('keeps only the layout actions behind a disclosure', () => {
+    it('keeps layout actions in their own disclosure', () => {
         render(createElement(AnalyticsPage))
 
-        // The `<details>` is the page's only `group`; its `<summary>` is the `layout` button, which
-        // the name filter here leaves out.
-        const disclosure = screen.getByRole('group')
+        const disclosure = screen.getAllByRole('group')[1]
         const actions = within(disclosure).getAllByRole('button', { name: /^(save|reset)/ })
         expect(actions.map((action) => action.textContent)).toEqual([
             'save as mine',
@@ -57,7 +56,7 @@ describe('AnalyticsPage accessibility', () => {
         // there. `aria-expanded` is what the disclosure does owe, and `dashboard.ts` maintains it.
         expect(screen.queryAllByRole('menu')).toHaveLength(0)
         expect(screen.queryAllByRole('menuitem')).toHaveLength(0)
-        expect(screen.getByRole('group').querySelector('summary')).toHaveAttribute('aria-expanded', 'false')
+        expect(screen.getAllByRole('group')[1].querySelector('summary')).toHaveAttribute('aria-expanded', 'false')
     })
 
     it('releases the dashboard resources when navigation unmounts the page', () => {

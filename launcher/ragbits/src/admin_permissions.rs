@@ -42,6 +42,7 @@ pub const PROJECTS_REGISTER: &str = "projects.register";
 pub const PROJECTS_DELETE: &str = "projects.delete";
 pub const LOGS_READ: &str = "logs.read";
 pub const CONVERSATIONS_READ: &str = "conversations.read";
+pub const ANALYTICS_QUERY: &str = "analytics.query";
 pub const ANALYTICS_READ: &str = "analytics.read";
 pub const ANALYTICS_LAYOUTS_WRITE: &str = "analytics.layouts.write";
 pub const ANNOTATIONS_READ: &str = "annotations.read";
@@ -128,6 +129,13 @@ pub const CATALOGUE: &[PermissionInfo] = &[
         label: "Read conversation history",
         help: "Read conversation transcripts, attachments, reports and per-turn Analytics facts \
                for the permitted projects, including retained records of deleted projects.",
+        scopable: true,
+    },
+    PermissionInfo {
+        id: ANALYTICS_QUERY,
+        group: "Analytics",
+        label: "Ask the analytics agent",
+        help: "Generate analytics queries using the project's model budget.",
         scopable: true,
     },
     PermissionInfo {

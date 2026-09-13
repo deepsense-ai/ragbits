@@ -1,4 +1,4 @@
-export type SavedTableName = 'conversations' | 'turns' | 'annotations' | 'subagents'
+export type SavedTableName = 'conversations' | 'turns' | 'annotations' | 'subagents' | 'business_turns' | 'business_llm_calls' | 'business_tools' | 'business_annotations'
 
 export interface SavedPanelLayout {
     id: string
@@ -22,7 +22,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
     return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
-const TABLES = new Set<SavedTableName>(['conversations', 'turns', 'annotations', 'subagents'])
+const TABLES = new Set<SavedTableName>(['conversations', 'turns', 'annotations', 'subagents', 'business_turns', 'business_llm_calls', 'business_tools', 'business_annotations'])
 
 function optionalCoordinate(value: unknown, minimum: number): boolean {
     return value === undefined || (Number.isInteger(value) && (value as number) >= minimum)

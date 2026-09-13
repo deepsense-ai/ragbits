@@ -340,3 +340,29 @@ main.analyticsPage {
         animation-iteration-count: 1 !important;
     }
 }
+
+.analyticsPage .analytics-query {
+    display: flex;
+    align-items: center;
+    gap: .75rem;
+    padding: .75rem;
+    border-bottom: 1px solid #8884;
+    flex-wrap: wrap;
+}
+.analyticsPage .analytics-query input {
+    flex: 1 1 20rem;
+    min-width: 0;
+    padding: .55rem;
+    border: 1px solid #8885;
+    border-radius: .4rem;
+    color: inherit;
+    background: transparent;
+}
+.analyticsPage #query-status { flex-basis: 100%; font-size: .85rem; }
+
+.analyticsPage .history-browser { padding: .5rem .75rem; border-bottom: 1px solid #8884; }
+.analyticsPage .history-browser label { margin-left: 1rem; }
+.analyticsPage .history-browser p { font-size: .8rem; }
+.analyticsPage .history-records { max-height: 40vh; overflow: auto; }
+.analyticsPage .history-records details { padding: .3rem; border-top: 1px solid #8884; }
+.analyticsPage .history-records pre { white-space: pre-wrap; overflow-wrap: anywhere; }

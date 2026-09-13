@@ -573,6 +573,14 @@ pub(crate) fn admin_routes(state: &AppState) -> Router<AppState> {
             get(admin::agent_analytics_facts).layer(need(perm::CONVERSATIONS_READ)),
         )
         .route(
+            "/ragbits/api/agents/{name}/analytics/tables/{table}",
+            get(admin::agent_analytics_table).layer(need(perm::CONVERSATIONS_READ)),
+        )
+        .route(
+            "/ragbits/api/agents/{name}/analytics/query",
+            post(admin::agent_analytics_query).layer(need(perm::ANALYTICS_QUERY)),
+        )
+        .route(
             "/ragbits/api/agents/{name}/analytics/pulse",
             get(admin::agent_analytics_pulse).layer(need(perm::ANALYTICS_READ)),
         )

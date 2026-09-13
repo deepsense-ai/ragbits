@@ -4222,3 +4222,112 @@ pub async fn business_analytics_delete(
     )
     .await
 }
+
+/// Generate a schema-grounded query using the project's model, under a separate budget permission.
+pub async fn agent_analytics_query(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    Json(body): Json<serde_json::Value>,
+) -> Response {
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::POST,
+        "/api/analytics/query",
+        Some(body),
+        Scope::AnalyticsQuery,
+        PREVIEW_TIMEOUT,
+    )
+    .await
+}
+
+#[derive(serde::Deserialize)]
+pub struct AnalyticsTableQuery {
+    after: Option<String>,
+    limit: Option<usize>,
+}
+
+/// Cursor browse of primary history records. Derived indexes are not independent datasets.
+pub async fn agent_analytics_table(
+    State(state): State<AppState>,
+    Path((name, table)): Path<(String, String)>,
+    Query(query): Query<AnalyticsTableQuery>,
+) -> Response {
+    const TABLES: &[&str] = &[
+        "conversations",
+        "turns",
+        "llm_calls",
+        "agui_events",
+        "messages",
+        "tool_calls",
+        "blobs",
+        "conversation_blobs",
+        "claude_sessions",
+        "memory_journal",
+    ];
+    if !TABLES.contains(&table.as_str()) {
+        return (StatusCode::NOT_FOUND, "unknown history table\n").into_response();
+    }
+    let limit = query.limit.unwrap_or(100);
+    if !(1..=200).contains(&limit) || query.after.as_ref().is_some_and(|s| s.len() > 4096) {
+        return (StatusCode::UNPROCESSABLE_ENTITY, "invalid page parameters\n").into_response();
+    }
+    let after: Option<Vec<serde_json::Value>> = match query.after.as_deref() {
+        None => None,
+        Some(raw) => match serde_json::from_str::<Vec<serde_json::Value>>(raw) {
+            Ok(key)
+                if !key.is_empty()
+                    && key.len() <= 8
+                    && key.iter().all(|v| v.is_string() || v.is_i64()) =>
+            {
+                Some(key)
+            }
+            _ => return (StatusCode::UNPROCESSABLE_ENTITY, "invalid cursor\n").into_response(),
+        },
+    };
+    if !state.config.read().await.projects.contains_key(&name) {
+        return (StatusCode::NOT_FOUND, "unknown project\n").into_response();
+    }
+    if let Some(store) = state.aggregate.clone() {
+        let project = name.clone();
+        let requested = table.clone();
+        let outcome = tokio::task::spawn_blocking(move || {
+            if !crate::analytics::knows_project(store.as_ref(), &project) { return Ok(None); }
+            let physical = if requested == "tool_calls" { "agui_events" } else { &requested };
+            let mut page = store.read_range(&project, "core", physical, &[], after.as_deref(), limit)?;
+            if requested == "tool_calls" {
+                page.rows.retain(|row| row.value["event_type"] == "TOOL_CALL_START");
+            }
+            Ok::<_, anyhow::Error>(Some(serde_json::json!({"source": "aggregate", "table": requested, "rows": page.rows, "next": page.next})))
+        }).await;
+        match outcome {
+            Ok(Ok(Some(body))) => return Json(body).into_response(),
+            Ok(Ok(None)) => {}
+            _ => {
+                return (StatusCode::SERVICE_UNAVAILABLE, "history table unavailable\n")
+                    .into_response()
+            }
+        }
+    }
+    let path = {
+        let mut relay_url = reqwest::Url::parse("http://localhost/").expect("literal URL");
+        {
+            let mut params = relay_url.query_pairs_mut();
+            params.append_pair("limit", &limit.to_string());
+            if let Some(after) = query.after {
+                params.append_pair("after", &after);
+            }
+        }
+        format!("/api/analytics/tables/{table}?{}", relay_url.query().unwrap_or_default())
+    };
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::GET,
+        &path,
+        None,
+        Scope::Analytics,
+        SCAN_TIMEOUT,
+    )
+    .await
+}

@@ -1004,6 +1004,8 @@ mod gate {
             ("PUT", "/ragbits/api/agents/visible/workflows/job/config", StatusCode::FORBIDDEN),
             ("PUT", "/ragbits/api/agents/visible/workflows/job/enabled", StatusCode::FORBIDDEN),
             ("POST", "/ragbits/api/agents/visible/workflows/job/run", StatusCode::FORBIDDEN),
+            ("GET", "/ragbits/api/agents/visible/analytics/tables/turns", StatusCode::FORBIDDEN),
+            ("POST", "/ragbits/api/agents/visible/analytics/query", StatusCode::FORBIDDEN),
             ("GET", "/ragbits/api/agents/visible/business-analytics/facts", StatusCode::FORBIDDEN),
             ("GET", "/ragbits/api/agents/visible/business-analytics/layouts", StatusCode::FORBIDDEN),
             (

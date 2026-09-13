@@ -3,13 +3,12 @@
  * to run. React owns nothing below `#grid` — GridStack and Perspective build the panels straight
  * into the DOM — so this component renders once and never re-renders; state lives in the module.
  *
- * The toolbar is deliberately compact — one row, no wrapping: the four layout actions sit behind a
- * `<details>` disclosure so the destructive ones take a deliberate click, adding a panel is a single
- * button with no grain to choose first, and reload is an icon. `dashboard.ts` closes the disclosure
- * on an outside click or Escape, and keeps its `aria-expanded` in step.
+ * Table selection and layout actions use disclosures; the history browser and query form
+ * extend the same dashboard. `dashboard.ts` manages disclosure keyboard behavior and status.
  */
 import { useEffect, useRef } from 'react'
 import type { ConversationTarget } from '../conversation/conversationState'
+import { HistoryBrowser } from './HistoryBrowser'
 import { mountAnalytics } from './dashboard'
 
 export function AnalyticsPage({
@@ -42,14 +41,19 @@ export function AnalyticsPage({
                     <span>project</span>
                     <select id="project" className="analytics-select"></select>
                 </label>
-                {/* One button, one grain: a plain conversations aggregate, which is what an operator
-                    reaches for when a question outgrows the panels on screen. The other fact tables
-                    are not offered here — they still back the shipped panels and anything a saved
-                    layout holds, but choosing between four grains is a decision the toolbar should
-                    not be asking before it knows the question. */}
-                <button type="button" className="analytics-button" data-panel-table="conversations">
-                    + add panel
-                </button>
+                <details className="analytics-menu">
+                    <summary className="analytics-button" aria-expanded="false">Browse tables</summary>
+                    <div className="analytics-menu-popover">
+                        {[
+                            ['conversations', 'Conversations'], ['turns', 'Conversation turns'],
+                            ['annotations', 'Annotations'], ['subagents', 'Subagent activity'],
+                            ['business_turns', 'Historical and channel turns'],
+                            ['business_llm_calls', 'Historical and channel model calls'],
+                            ['business_tools', 'Historical and channel tool calls'],
+                            ['business_annotations', 'Historical and channel annotations'],
+                        ].map(([table, label]) => <button key={table} type="button" data-panel-table={table}>{label}</button>)}
+                    </div>
+                </details>
                 {/* Exploring is throwaway by default; these are how a layout becomes the one you get
                     next time. Two scopes: yours alone, or the project's starting point for every
                     operator without one of their own. The launcher stores both — see
@@ -67,6 +71,7 @@ export function AnalyticsPage({
                         layout
                     </summary>
                     <div className="analytics-menu-popover">
+                        <button id="import-business" type="button">import saved Sensei panels</button>
                         <button
                             id="save-personal"
                             type="button"
@@ -117,6 +122,13 @@ export function AnalyticsPage({
                     loading…
                 </span>
             </header>
+            <HistoryBrowser />
+            <form id="analytics-query" className="analytics-query">
+                <label htmlFor="analytics-question">Ask analytics</label>
+                <input id="analytics-question" required maxLength={4000} placeholder="Show total tokens by agent, highest first" />
+                <button type="submit" className="analytics-button">Generate panel</button>
+                <span id="query-status" aria-live="polite" />
+            </form>
             <div id="grid-scroll" role="region" aria-label="Analytics panels" tabIndex={0}>
                 <div id="grid" className="grid-stack"></div>
             </div>

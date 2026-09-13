@@ -7,8 +7,12 @@ requires-python = ">=3.10"
 dependencies = [
     "rb2",
     "fastapi>=0.115",
+    "pydantic>=2",
     "rb2-db",
 ]
+
+[project.optional-dependencies]
+agent = ["pydantic-ai-slim[openai]>=2.1.0,<3"]
 
 [project.entry-points."rb2.extensions"]
 analytics = "rb2.analytics:extension"

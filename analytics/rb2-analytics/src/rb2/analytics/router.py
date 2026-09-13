@@ -32,10 +32,13 @@ from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from rb2.serve.launcher import launcher_only
 
 from .access import require_launcher_read
+from .browser import browser_router
 from .conversations import label_column
 from .pulse import pulse_payload
+from .query import QueryRequest, generate_query
 from .scan import ScanResult, scan
 
 logger = logging.getLogger("serve")
@@ -141,6 +144,7 @@ async def _run_scan(request: Request, scope: AgentScope, limit: int) -> ScanResu
 
 def build_router(scope: AgentScope) -> APIRouter:
     router = APIRouter()
+    router.include_router(browser_router())
 
     @router.get("/api/analytics/facts", dependencies=[Depends(require_launcher_read)])
     async def api_analytics_facts(
@@ -160,5 +164,9 @@ def build_router(scope: AgentScope) -> APIRouter:
         """
         result = await _run_scan(request, scope, DEFAULT_LIMIT)
         return pulse_payload(result, now=datetime.now(timezone.utc))
+
+    @router.post("/api/analytics/query", dependencies=[Depends(launcher_only("analytics-query"))])
+    async def api_analytics_query(body: QueryRequest) -> dict:
+        return await generate_query(body)
 
     return router
