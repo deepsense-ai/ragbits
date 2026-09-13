@@ -49,6 +49,8 @@ pub const ANNOTATIONS_READ: &str = "annotations.read";
 pub const ANNOTATIONS_MANAGE: &str = "annotations.manage";
 pub const PROJECT_USERS_READ: &str = "project_users.read";
 pub const PROJECT_USERS_MANAGE: &str = "project_users.manage";
+pub const PROJECT_SCOPES_READ: &str = "project_scopes.read";
+pub const PROJECT_SCOPES_MANAGE: &str = "project_scopes.manage";
 pub const CONSOLE_USERS_READ: &str = "console.users.read";
 pub const CONSOLE_USERS_MANAGE: &str = "console.users.manage";
 pub const CONSOLE_ROLES_MANAGE: &str = "console.roles.manage";
@@ -183,6 +185,25 @@ pub const CATALOGUE: &[PermissionInfo] = &[
         group: "Project users",
         label: "Manage project users",
         help: "Add a project's users, change their roles, disable them, reset their passwords.",
+        scopable: true,
+    },
+    // A project's *scopes* — the application-declared permissions its own routes and tools gate
+    // on (ADR 0103) — sit with project users rather than with console roles: they describe what a
+    // project's users hold, and never what a console user may do here (ADR 0107).
+    PermissionInfo {
+        id: PROJECT_SCOPES_READ,
+        group: "Project users",
+        label: "Read project scopes",
+        help: "See a project's scope catalog, what each project role confers, and which users \
+               hold a scope directly.",
+        scopable: true,
+    },
+    PermissionInfo {
+        id: PROJECT_SCOPES_MANAGE,
+        group: "Project users",
+        label: "Manage project scopes",
+        help: "Change what a project role confers and grant or deny scopes to a project's users. \
+               The catalog itself is the application's code and cannot be edited here.",
         scopable: true,
     },
     PermissionInfo {

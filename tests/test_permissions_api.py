@@ -244,3 +244,115 @@ def test_the_anonymous_dev_principal_holds_every_scope(db_conn, tenant, monkeypa
         # `reports:read` was never registered on this app, so it is not in the catalog and not held.
         assert me["scopes"] == [ADMIN_SCOPE]
         assert client.get("/api/reports").status_code == 403
+
+
+# --- the launcher console's face (ADR 0107) ------------------------------------------------------------
+
+CONSOLE = "/api/console/permissions"
+
+
+@pytest.fixture
+def console(db_conn, tenant, monkeypatch, launcher):
+    """The same app, reached the way the launcher console reaches it: with a signed launcher token
+    and no principal at all. The application declares its tenants, the way the reference
+    application declares the one key its identity provider signs everyone in under."""
+    monkeypatch.setenv("RAGBITS_TENANT_ID", "unused-default")
+    monkeypatch.delenv("RAGBITS_AUTH_DISABLED", raising=False)
+    extensions = discover_extensions()
+    extensions = {k: v for k, v in extensions.items() if k in ("permissions", "web")}
+    extensions["stub_identity"] = Extension(
+        id="stub_identity", identity=lambda: IdentityContribution(providers=(_HeaderProvider(tenant),))
+    )
+    app_stub = type("AppStub", (), {})()
+    rb2.permissions.register(
+        app_stub,
+        scopes=[("reports:read", "Read reports")],
+        roles={"manager": ["reports:read"]},
+        tenants=[tenant, "other-tenant"],
+    )
+    extensions["permissions"].configure(app_stub)
+    app = build_fastapi_app(adapters={}, db=db_conn, extensions=extensions)
+    with TestClient(app) as test_client:
+        yield test_client, launcher
+
+
+def test_the_console_routes_admit_only_a_launcher_token_with_the_right_scope(console):
+    client, launcher = console
+    read = launcher.headers("permissions-read")
+    manage = launcher.headers("permissions-manage")
+    # No token, a session (the chat side's identity) or the wrong scope: all refused alike.
+    for headers in ({}, ADMIN, launcher.headers("admin"), manage):
+        assert client.get(f"{CONSOLE}/scopes", headers=headers).status_code == 401, headers
+    assert client.get(f"{CONSOLE}/scopes", headers=read).status_code == 200
+    # A read token cannot write, whichever route it aims at.
+    for method, path, body in [
+        ("PUT", f"{CONSOLE}/roles", {"role": "manager", "scopes": []}),
+        ("DELETE", f"{CONSOLE}/roles?role=manager", None),
+        ("PUT", f"{CONSOLE}/users", {"user_id": "bob", "grants": ["reports:read"]}),
+    ]:
+        assert client.request(method, path, json=body, headers=read).status_code == 401, (method, path)
+
+
+def test_the_console_names_the_declared_tenants_and_administers_the_default(console, tenant):
+    client, launcher = console
+    read = launcher.headers("permissions-read")
+    assert client.get(f"{CONSOLE}/tenants", headers=read).json() == {
+        "tenants": [tenant, "other-tenant"],
+        "default": tenant,
+    }
+    listed = client.get(f"{CONSOLE}/scopes", headers=read).json()["scopes"]
+    assert [s["id"] for s in listed] == [ADMIN_SCOPE, "reports:read"]
+    assert all(s["declared"] for s in listed)
+    # A tenant nobody declared is refused rather than written to.
+    assert client.get(f"{CONSOLE}/scopes?tenant=nobody", headers=read).status_code == 422
+
+
+def test_a_console_write_applies_to_the_chat_side_on_the_next_request(console, tenant):
+    client, launcher = console
+    manage = launcher.headers("permissions-manage")
+    read = launcher.headers("permissions-read")
+
+    # A mapping saved from the console is what the signed-in manager holds afterwards …
+    saved = client.put(f"{CONSOLE}/roles", json={"role": "manager", "scopes": []}, headers=manage)
+    assert saved.status_code == 200 and saved.json()["stored"] is True
+    assert client.get("/api/permissions/me", headers=MANAGER).json()["scopes"] == []
+    # … and clearing it restores the declared default.
+    assert client.delete(f"{CONSOLE}/roles?role=manager", headers=manage).status_code == 204
+    assert client.get("/api/permissions/me", headers=MANAGER).json()["scopes"] == ["reports:read"]
+
+    # A direct assignment saved from the console reaches the user the same way; a deny wins.
+    body = {"user_id": "meg", "grants": [], "denies": ["reports:read"]}
+    assert client.put(f"{CONSOLE}/users", json=body, headers=manage).status_code == 200
+    assert client.get("/api/permissions/me", headers=MANAGER).json()["scopes"] == []
+    listed = client.get(f"{CONSOLE}/users", headers=read).json()["users"]
+    assert listed == [{"user_id": "meg", "grants": [], "denies": ["reports:read"]}]
+
+    # The other declared tenant is untouched.
+    other = client.get(f"{CONSOLE}/users?tenant=other-tenant", headers=read).json()["users"]
+    assert other == []
+
+
+def test_a_console_write_is_not_guarded_by_the_chat_sides_lockout(console):
+    """The lock-out guard protects the *caller's own* admin scope. A launcher operator holds no
+    project principal, so from the console the `admin` role can be stripped of `permissions:admin`
+    — the launcher is where it can be put back, which is what makes this the safer surface."""
+    client, launcher = console
+    manage = launcher.headers("permissions-manage")
+    stripped = client.put(f"{CONSOLE}/roles", json={"role": "admin", "scopes": []}, headers=manage)
+    assert stripped.status_code == 200
+    assert client.get("/api/permissions/me", headers=ADMIN).json()["admin"] is False
+    # An unknown scope is still refused with the store's reason.
+    refused = client.put(f"{CONSOLE}/roles", json={"role": "admin", "scopes": ["nope:x"]}, headers=manage)
+    assert refused.status_code == 422 and "unknown scope" in refused.json()["detail"]
+
+
+def test_declared_tenants_are_validated_at_registration():
+    from rb2.permissions import PermissionsError
+
+    with pytest.raises(PermissionsError):
+        rb2.permissions.register(type("AppStub", (), {})(), tenants=[" "])
+    stub = type("AppStub", (), {})()
+    rb2.permissions.register(stub, tenants=["acme", "acme", "zeta"])
+    from rb2.permissions.evaluate import REGISTRY_ATTR
+
+    assert getattr(stub, REGISTRY_ATTR).console_tenants() == ("acme", "zeta")

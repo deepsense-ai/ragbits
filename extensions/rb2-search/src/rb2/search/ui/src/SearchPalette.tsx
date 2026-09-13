@@ -159,7 +159,7 @@ export function SearchPalette({
     const hasQuery = query.trim().length > 0
     return (
         <div
-            className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 p-4 pt-[10vh]"
+            className="fixed inset-0 z-50 flex items-start justify-center bg-ink/30 p-4 pt-[10vh]"
             onClick={(event) => {
                 if (event.target === event.currentTarget) onClose()
             }}
@@ -194,7 +194,7 @@ export function SearchPalette({
                         </p>
                     )}
                     {failed && (
-                        <p role="alert" className="px-3 py-2 text-xs text-danger">
+                        <p role="alert" className="px-3 py-2 text-xs text-alert">
                             Message search failed. Change the query to retry.
                         </p>
                     )}

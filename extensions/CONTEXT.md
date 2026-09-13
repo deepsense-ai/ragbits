@@ -166,7 +166,8 @@ _Avoid_: permission (bare, for the id), privilege, capability (that is a turn's 
 
 **Scope catalog**:
 Every scope a tenant may hold: the ones the application declared in code (`register`), which
-the panel lists but cannot delete, plus the custom ones an administrator added.
+the console lists read-only, plus the custom ones an administrator added through the routes.
+Administered from the launcher console's per-project page, never from the chat surface.
 _Avoid_: registry, permission list, vocabulary (bare)
 
 **Role mapping**:

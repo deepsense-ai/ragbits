@@ -1,10 +1,16 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ChatStore } from '@ragbits/agui'
+import { ShellSurfaces, type ChatPluginUiContext } from '@ragbits/chat'
 import { bundleFromPicked, parseSkillsConfig, suggestName, type SkillSummary } from '../src/api'
+import plugin from '../src/index'
 import { invocationText, SkillPicker } from '../src/SkillPicker'
-import { SkillsPanel } from '../src/SkillsModal'
+import { SkillsPanel } from '../src/SkillsPanel'
 
-afterEach(cleanup)
+afterEach(() => {
+    cleanup()
+    vi.unstubAllGlobals()
+})
 
 const skill = (over: Partial<SkillSummary>): SkillSummary => ({
     namespace: 'personal',
@@ -108,5 +114,79 @@ describe('SkillsPanel', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Delete refund' }))
         fireEvent.click(screen.getByRole('button', { name: 'Confirm delete refund' }))
         await waitFor(() => expect(onDelete).toHaveBeenCalledWith(expect.objectContaining({ name: 'refund' })))
+    })
+})
+
+describe('skills plugin', () => {
+    const listing = (skills: SkillSummary[]) => ({
+        format: 'claude-code-skills-2026-09',
+        limits: { max_personal_skills: 10, max_bundle_bytes: 1, max_bundle_files: 1 },
+        skills,
+    })
+    const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })
+
+    /** A plugin context the way the widget hands it: the rail mounted, one shell registry. */
+    const context = (over: Partial<ChatPluginUiContext> = {}): { ctx: ChatPluginUiContext; rail: HTMLElement } => {
+        const rail = document.createElement('div')
+        rail.dataset.testid = 'rail'
+        document.body.appendChild(rail)
+        const ctx: ChatPluginUiContext = {
+            apiUrl: 'http://api.test',
+            variant: 'full',
+            store: new ChatStore({ url: 'http://api.test/agui' }),
+            uiConfig: {} as ChatPluginUiContext['uiConfig'],
+            featureConfig: { personal: true, format: 'claude-code-skills-2026-09', limits: { max_personal_skills: 10 } },
+            readOnly: false,
+            sharedWithMe: false,
+            slots: { headerActions: null, sidebar: rail, menu: null, composerAbove: null },
+            setFeedback: () => {},
+            onAuthError: vi.fn(),
+            shell: new ShellSurfaces(),
+            openConversation: vi.fn(async () => false),
+            ...over,
+        }
+        return { ctx, rail }
+    }
+
+    it('adds a Skills entry to the workspace list that opens the panel surface', async () => {
+        vi.stubGlobal('fetch', vi.fn(async () => json(listing([skill({}), skill({ namespace: 'shipped', name: 'house', menu_name: 'house' })]))))
+        const { ctx, rail } = context()
+        const Ui = plugin.Ui!
+        render(<Ui ctx={ctx} />)
+        const entry = await screen.findByTestId('skills-workspace-item')
+        expect(rail.contains(entry)).toBe(true)
+        expect(entry).toHaveTextContent('Skills')
+        // Only the user's own count is the badge — shipped skills are not theirs to manage.
+        await waitFor(() => expect(entry).toHaveTextContent('1'))
+        expect(screen.queryByRole('dialog')).toBeNull()
+        expect(ctx.slots.headerActions).toBeNull()
+
+        fireEvent.click(entry)
+        const panel = await screen.findByTestId('skills-panel')
+        expect(panel).toHaveAttribute('role', 'dialog')
+        expect(panel.parentElement).toHaveAttribute('data-surface', 'panel')
+        expect(ctx.shell.current('panel')).toBe('skills.panel')
+        expect(screen.getByRole('heading', { name: 'Skills' })).toBeInTheDocument()
+        expect(screen.getByRole('button', { name: 'Export refund' })).toBeInTheDocument()
+
+        fireEvent.keyDown(document, { key: 'Escape' })
+        await waitFor(() => expect(screen.queryByTestId('skills-panel')).toBeNull())
+        expect(ctx.shell.current('panel')).toBeNull()
+    })
+
+    it('yields the panel kind to another feature and renders nothing without personal skills', async () => {
+        vi.stubGlobal('fetch', vi.fn(async () => json(listing([]))))
+        const { ctx } = context()
+        const Ui = plugin.Ui!
+        render(<Ui ctx={ctx} />)
+        fireEvent.click(await screen.findByTestId('skills-workspace-item'))
+        await screen.findByTestId('skills-panel')
+        ctx.shell.claim('panel', 'memory.panel', () => {})
+        await waitFor(() => expect(screen.queryByTestId('skills-panel')).toBeNull())
+
+        const off = context({ featureConfig: { personal: false } })
+        const { container } = render(<Ui ctx={off.ctx} />)
+        expect(container).toBeEmptyDOMElement()
+        expect(off.rail).toBeEmptyDOMElement()
     })
 })

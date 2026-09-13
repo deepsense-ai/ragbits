@@ -4129,6 +4129,146 @@ pub async fn workflow_runs(
     .await
 }
 
+/// A project's permissions administration, relayed (ADR 0107).
+///
+/// The console reads a project's scope catalog, its role-to-scope mappings and its per-user
+/// grants and denies, and edits the last two, through `rb2-permissions`' launcher-only
+/// `/api/console/permissions/*` routes. The query string travels whole: `tenant` names which of
+/// the project's declared tenants the call administers, `role` and `user_id` name the record —
+/// identifiers in the query, never a path segment (ADR 0054), which is also why no segment guard
+/// is needed here. The catalog has no write route on purpose: a scope is declared in the
+/// application's code, and the console shows it read-only.
+const PERMISSIONS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
+fn permissions_path(resource: &str, query: Option<String>) -> String {
+    let mut path = format!("/api/console/permissions/{resource}");
+    if let Some(query) = query {
+        path.push('?');
+        path.push_str(&query);
+    }
+    path
+}
+
+pub async fn project_permission_tenants(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+) -> Response {
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::GET,
+        &permissions_path("tenants", None),
+        None,
+        Scope::PermissionsRead,
+        PERMISSIONS_TIMEOUT,
+    )
+    .await
+}
+
+pub async fn project_scopes(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    RawQuery(query): RawQuery,
+) -> Response {
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::GET,
+        &permissions_path("scopes", query),
+        None,
+        Scope::PermissionsRead,
+        PERMISSIONS_TIMEOUT,
+    )
+    .await
+}
+
+pub async fn project_role_mappings(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    RawQuery(query): RawQuery,
+) -> Response {
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::GET,
+        &permissions_path("roles", query),
+        None,
+        Scope::PermissionsRead,
+        PERMISSIONS_TIMEOUT,
+    )
+    .await
+}
+
+pub async fn project_set_role_mapping(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    RawQuery(query): RawQuery,
+    Json(body): Json<serde_json::Value>,
+) -> Response {
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::PUT,
+        &permissions_path("roles", query),
+        Some(body),
+        Scope::PermissionsManage,
+        PERMISSIONS_TIMEOUT,
+    )
+    .await
+}
+
+pub async fn project_clear_role_mapping(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    RawQuery(query): RawQuery,
+) -> Response {
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::DELETE,
+        &permissions_path("roles", query),
+        None,
+        Scope::PermissionsManage,
+        PERMISSIONS_TIMEOUT,
+    )
+    .await
+}
+
+pub async fn project_user_assignments(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    RawQuery(query): RawQuery,
+) -> Response {
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::GET,
+        &permissions_path("users", query),
+        None,
+        Scope::PermissionsRead,
+        PERMISSIONS_TIMEOUT,
+    )
+    .await
+}
+
+pub async fn project_set_user_assignment(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    RawQuery(query): RawQuery,
+    Json(body): Json<serde_json::Value>,
+) -> Response {
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::PUT,
+        &permissions_path("users", query),
+        Some(body),
+        Scope::PermissionsManage,
+        PERMISSIONS_TIMEOUT,
+    )
+    .await
+}
+
 pub async fn business_analytics_facts(
     State(state): State<AppState>,
     Path(name): Path<String>,

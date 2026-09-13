@@ -118,7 +118,7 @@ function SettingsUi({ ctx }: { ctx: ChatPluginUiContext }) {
                     aria-modal="true"
                     aria-busy="true"
                     aria-label="Settings"
-                    className="fixed inset-0 z-50 flex items-center justify-center bg-black/40"
+                    className="fixed inset-0 z-50 flex items-center justify-center bg-ink/30"
                     onClick={() => setOpen(false)}
                 >
                     <p className="rounded-lg border border-line bg-paper px-6 py-5 text-sm text-ink-muted">

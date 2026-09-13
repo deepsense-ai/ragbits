@@ -18,7 +18,7 @@ extensions that ship UI; see ``rb2.core.extension``. The UI itself is the web ch
 
     app.set_welcome(title="Where to next?", message="Ask about flights and fares.")
     app.set_conversation_starters(["Find me a flight to Tokyo", "Plan a weekend in Rome"])
-    app.set_themes(["deepsense", "deepsense-dark", "default"], default="ragbits")
+    app.set_themes(["deepsense", "deepsense-dark", "deepsense-system", "default"], default="ragbits")
 
     app.run()
 """
@@ -57,7 +57,7 @@ class UIConfig:
     welcome_title: str | None = None
     welcome_message: str | None = None
     conversation_starters: list[str] = field(default_factory=list)
-    themes: list[str] = field(default_factory=lambda: ["deepsense", "deepsense-dark", "default"])
+    themes: list[str] = field(default_factory=lambda: ["deepsense", "deepsense-dark", "deepsense-system", "default"])
     default_theme: str = "deepsense"
     uploads: bool = False
     # The application's attachment caps (ADR 0102); ``None`` publishes core's defaults.

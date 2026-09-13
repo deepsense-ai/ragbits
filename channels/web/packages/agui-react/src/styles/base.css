@@ -58,6 +58,54 @@
     /* The largest step, for panels and the composer — the three-step scale themes
        tune together (a theme that wants sharp corners drops all three). */
     --agui-radius-lg: 8px;
+
+    /* The fill behind a user turn in a theme that draws it as a bubble (both shipped themes
+       do). Public, so a host retints it — and a host that retints it must do so in BOTH halves:
+       a light-only override outlives the `.dark` switch and leaves white ink on a pale fill. */
+    --agui-user-bubble: var(--agui-surface-sunken);
+}
+
+/*
+ * The dark half of the base palette.
+ *
+ * Every theme's dark half is selected by a `dark` class on the widget root or an ancestor
+ * (`.dark[data-agui-theme=…]`). This block is what that class means *without* a theme: it is
+ * the dark half of the `default` theme, and — more importantly — it is what content rendered
+ * outside the widget root gets. A host that portals a dialog to `<body>` and mirrors the
+ * widget's `dark` class onto `<html>` (the documented contract) used to get these tokens
+ * from `:root`, i.e. the light palette, and painted a white sheet over a dark chat. Now the
+ * class alone flips the neutrals; mirroring `data-agui-theme` as well restores the theme's
+ * own hues on top.
+ *
+ * `color-scheme` follows, so native scrollbars, form controls and the caret read as dark too.
+ */
+.dark {
+    color-scheme: dark;
+
+    --agui-bg: #15171c;
+    --agui-surface: #1c1f26;
+    --agui-surface-sunken: #262a33;
+    --agui-ink: #eef0f4;
+    --agui-ink-muted: #a4aab8;
+    --agui-ink-faint: #7a8294;
+    --agui-line: #2e323c;
+
+    --agui-accent: #7d9bff;
+    --agui-accent-contrast: #15171c;
+    --agui-accent-soft: rgba(125, 155, 255, 0.16);
+    --agui-alert: #f0736a;
+    --agui-alert-bg: rgba(240, 115, 106, 0.12);
+    --agui-success: #4ade80;
+    --agui-warning: #fb923c;
+
+    --agui-cat-lifecycle: #94a3b8;
+    --agui-cat-text: #7d9bff;
+    --agui-cat-reasoning: #a78bfa;
+    --agui-cat-tool: #fbbf24;
+    --agui-cat-state: #2dd4bf;
+    --agui-cat-custom: #f472b6;
+
+    --agui-user-bubble: var(--agui-surface-sunken);
 }
 
 @keyframes agui-caret {

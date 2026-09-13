@@ -23,8 +23,11 @@
 
     --agui-accent: #006fee; /* primary */
     --agui-accent-contrast: #ffffff;
+    --agui-accent-soft: rgba(0, 111, 238, 0.1);
     --agui-alert: #f31260; /* danger */
     --agui-alert-bg: #fee7ef; /* danger-50 */
+    --agui-success: #17c964;
+    --agui-warning: #f5a524;
 
     --agui-cat-lifecycle: #71717a; /* default-500 */
     --agui-cat-text: #006fee; /* primary */
@@ -39,13 +42,16 @@
     --agui-radius: 12px; /* HeroUI rounded-medium */
     --agui-radius-sm: 8px; /* HeroUI rounded-small */
 
+    --agui-user-bubble: #f4f4f5; /* default-100 */
     /* theme-private tokens used by the overrides below */
-    --agui-rb-bubble: #f4f4f5; /* default-100 */
+    --agui-rb-bubble: #f4f4f5; /* default-100 — chips share the bubble tone */
     --agui-rb-warning-bg: rgba(254, 252, 232, 0.5); /* warning-50/50 */
 }
 
-.dark[data-agui-theme='ragbits'],
-.dark [data-agui-theme='ragbits'] {
+/* Doubled attribute for (0,3,0): see the note in ragbits.css — a host's light-only override
+   must not outrank the dark half. */
+.dark[data-agui-theme='ragbits'][data-agui-theme],
+.dark [data-agui-theme='ragbits'][data-agui-theme] {
     /* HeroUI dark: pure-black background, inverted zinc scale */
     --agui-bg: #000000;
     --agui-surface: #18181b; /* content1 */
@@ -60,12 +66,16 @@
        brightness in both, and white on #006FEE is 4.7:1 — so the pairing still holds. A theme that
        moved the accent lighter here would have to move this too. */
     --agui-accent-contrast: #ffffff;
+    --agui-accent-soft: rgba(0, 111, 238, 0.2);
     --agui-alert: #f31260;
     --agui-alert-bg: rgba(49, 4, 19, 0.6); /* danger-900-ish */
+    --agui-success: #17c964;
+    --agui-warning: #f5a524;
 
     --agui-cat-reasoning: #9353d3; /* dark secondary */
 
-    --agui-rb-bubble: #27272a; /* dark default-100 */
+    --agui-user-bubble: #27272a; /* dark default-100 */
+    --agui-rb-bubble: #27272a;
     --agui-rb-warning-bg: rgba(49, 33, 7, 0.5);
 }
 
@@ -80,7 +90,8 @@
     width: fit-content;
     max-width: 75%;
     border-radius: var(--agui-radius);
-    background: var(--agui-rb-bubble);
+    background: var(--agui-user-bubble);
+    color: var(--agui-ink);
     padding: 0.75rem 1rem;
     font-family: var(--agui-font-sans);
     font-size: 1rem;

@@ -347,3 +347,24 @@
 .dimBump{margin:var(--gap-2) 0 0;padding:10px 14px;border-radius:9px;background:#fdf2dd;color:#8a6412;font-size:12px;line-height:1.5}
 .dimFormActions{justify-content:flex-end;border-top:1px solid var(--line-soft);padding-top:var(--gap-2)}
 .accessScreen .accessActions{display:flex;flex-wrap:wrap;align-items:center;gap:var(--gap-1);margin-top:var(--gap-2)}
+/* --- a project's scopes and permissions (ADR 0107) ------------------------------------------- */
+.scopeScreen header{align-items:flex-end}
+.scopeScreen header p:not(.eyebrow){max-width:72ch}
+.scopeTenant{display:grid;gap:5px;font:500 10px 'DM Mono';letter-spacing:1.3px;color:var(--ink-dim);text-transform:uppercase}
+.scopeTenant select{min-width:180px}
+.scopeList{list-style:none;margin:0;padding:0}
+.scopeRow{display:flex;align-items:flex-start;gap:var(--gap-2);padding:12px 0;border-top:1px solid var(--line-soft)}
+.scopeRow:first-child{border-top:0;padding-top:0}
+.scopeRow>div{min-width:0;flex:1;display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px}
+.scopeRow>div>p{flex-basis:100%;margin:0;font-size:12px;color:var(--ink-dim);overflow-wrap:anywhere}
+.scopeRow code,.scopePicker code{font:12px 'DM Mono';background:#eef2ea;border-radius:5px;padding:1px 6px}
+.scopeRow b{font-size:13px;font-weight:600}
+.scopeRowActions{display:flex;gap:var(--gap-1);flex:none}
+.scopeForm{display:grid;margin-top:var(--gap-3);padding-top:var(--gap-3);border-top:1px solid var(--line-soft)}
+.scopeForm .accessField{max-width:480px}
+.scopeLookup{display:flex;gap:var(--gap-1)}
+.scopeLookup input{flex:1}
+.scopePickers{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:var(--gap-2)}
+.scopePicker .permRow>.checkRow>small{overflow-wrap:anywhere}
+.scopeEmpty{clear:both;margin:0;padding:12px 14px;font-size:12px;color:var(--ink-dim)}
+.scopeScreen .panel>.error{margin:0 0 var(--gap-2)}

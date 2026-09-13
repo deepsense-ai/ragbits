@@ -11,7 +11,7 @@ def test_create_app_defaults():
     payload = app.ui.to_payload()
     assert payload["welcome"] == {"title": None, "message": None}
     assert payload["conversation_starters"] == []
-    assert payload["themes"] == {"available": ["deepsense", "deepsense-dark", "default"], "default": "ragbits"}
+    assert payload["themes"] == {"available": ["deepsense", "deepsense-dark", "deepsense-system", "default"], "default": "ragbits"}
 
 
 def test_setters_shape_the_config_payload():

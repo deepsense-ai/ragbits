@@ -57,6 +57,12 @@ pub enum Scope {
     WorkflowsRun,
     BusinessAnalyticsRead,
     BusinessAnalyticsWrite,
+    /// A project's scope catalog, role mappings and user assignments as the console reads them
+    /// (`rb2-permissions`' `/api/console/permissions/*`, ADR 0107) — and the writes to the two
+    /// that are editable there. Two scopes, because reading who holds what and changing it are
+    /// two console permissions.
+    PermissionsRead,
+    PermissionsManage,
     /// The launcher's own aggregate API, called *by* an instance (`crate::aggregate`). Its
     /// audience is the launcher rather than an instance.
     Aggregate,
@@ -82,6 +88,8 @@ impl Scope {
             Self::WorkflowsRun => "workflows-run",
             Self::BusinessAnalyticsRead => "business-analytics-read",
             Self::BusinessAnalyticsWrite => "business-analytics-write",
+            Self::PermissionsRead => "permissions-read",
+            Self::PermissionsManage => "permissions-manage",
             Self::Aggregate => "aggregate",
             Self::Project => "project",
             Self::Annotations => "annotations",

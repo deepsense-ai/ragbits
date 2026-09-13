@@ -57,6 +57,8 @@ SCOPE_DESCRIPTION_MAX_CHARS = 500
 #: identity provider minted, bounded only so a row key cannot be abused.
 ROLE_MAX_CHARS = 64
 USER_ID_MAX_CHARS = 200
+#: A tenant key is an identity provider's answer — a hosted domain, a fixed name — and never a path.
+TENANT_MAX_CHARS = 200
 
 # -> {description, created_at}   (custom scopes only — declared ones live in code)
 SCOPES = PERMISSIONS_MODULE.table("scopes", key=("tenant_id", "scope_id"))
@@ -89,23 +91,33 @@ class Scope:
 
 @dataclass(frozen=True)
 class Declarations:
-    """What the application handed ``register()``: its scopes, its default role mappings and the
-    role names it wants the panel to offer. :data:`ADMIN_SCOPE` and the :data:`ADMIN_ROLE` default
-    are always present, whatever the application declared."""
+    """What the application handed ``register()``: its scopes, its default role mappings, the
+    role names it wants the console to offer, and the tenants the console administers.
+    :data:`ADMIN_SCOPE` and the :data:`ADMIN_ROLE` default are always present, whatever the
+    application declared.
+
+    ``tenants`` is what the launcher console's page picks from (ADR 0107): a launcher call carries
+    no principal and so no tenant, and the tenant a user signs in under is the identity provider's
+    rule, which this extension cannot read. The first one is the default the console opens on.
+    An application that declares none administers :func:`rb2.config.default_tenant` — the
+    tenant the no-auth escape hatch and ``RAGBITS_TENANT_ID`` name."""
 
     scopes: Mapping[str, Scope] = field(default_factory=dict)
     role_scopes: Mapping[str, frozenset[str]] = field(default_factory=dict)
     role_names: tuple[str, ...] = ()
+    tenants: tuple[str, ...] = ()
 
     @staticmethod
     def build(
         scopes: Iterable[tuple[str, str] | Scope | str] = (),
         roles: Mapping[str, Iterable[str]] | None = None,
         role_names: Iterable[str] = (),
+        tenants: Iterable[str] = (),
     ) -> Declarations:
         """Validate and normalise what ``register()`` was given. Raises :class:`PermissionsError`
-        on a malformed id, a duplicate, or a role mapping naming an undeclared scope — at
-        registration, where the application author is, rather than at the first request."""
+        on a malformed id, a duplicate, a role mapping naming an undeclared scope or a blank
+        tenant — at registration, where the application author is, rather than at the first
+        request."""
         declared: dict[str, Scope] = {ADMIN_SCOPE: Scope(ADMIN_SCOPE, "Administer scopes and permissions", True)}
         for entry in scopes:
             if isinstance(entry, Scope):
@@ -136,7 +148,24 @@ class Declarations:
             validate_role(name)
             if name not in names:
                 names.append(name)
-        return Declarations(scopes=declared, role_scopes=mappings, role_names=tuple(names))
+
+        known_tenants: list[str] = []
+        for tenant in tenants:
+            validate_tenant(tenant)
+            if tenant not in known_tenants:
+                known_tenants.append(tenant)
+        return Declarations(
+            scopes=declared, role_scopes=mappings, role_names=tuple(names), tenants=tuple(known_tenants)
+        )
+
+    def console_tenants(self) -> tuple[str, ...]:
+        """The tenants the launcher console may administer, the default first — the declared
+        ones, or the deployment's default tenant when the application declared none."""
+        if self.tenants:
+            return self.tenants
+        from rb2.config import default_tenant
+
+        return (default_tenant(),)
 
 
 def validate_scope_id(scope_id: Any) -> str:
@@ -157,6 +186,12 @@ def validate_role(role: Any) -> str:
     if not isinstance(role, str) or not role.strip() or role != role.strip() or len(role) > ROLE_MAX_CHARS:
         raise PermissionsError(f"role {role!r} must be a non-blank name of at most {ROLE_MAX_CHARS} characters")
     return role
+
+
+def validate_tenant(tenant: Any) -> str:
+    if not isinstance(tenant, str) or not tenant.strip() or tenant != tenant.strip() or len(tenant) > TENANT_MAX_CHARS:
+        raise PermissionsError(f"tenant {tenant!r} must be a non-blank id of at most {TENANT_MAX_CHARS} characters")
+    return tenant
 
 
 def validate_user_id(user_id: Any) -> str:

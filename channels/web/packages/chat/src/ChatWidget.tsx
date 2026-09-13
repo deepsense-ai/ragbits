@@ -57,6 +57,7 @@ import {
     type OpenedConversation,
 } from './plugins'
 import { ShellSurfaces } from './extension/surfaces'
+import { PREFERS_DARK, resolveTheme } from './theme'
 import type { UserAttachment } from '@ragbits/agui'
 import { ConversationRouteBinding } from './components/ConversationRouteBinding'
 import { Composer, type UploadLimits } from './components/Composer'
@@ -203,7 +204,7 @@ const NO_PLUGINS: ChatPlugin[] = []
 /** Themability: tokens + theme stylesheets, switched via attributes on the
  *  widget root. The server's `/api/config` decides which themes the
  *  switcher offers. */
-const FALLBACK_THEMES = ['deepsense', 'deepsense-dark', 'default']
+const FALLBACK_THEMES = ['deepsense', 'deepsense-dark', 'deepsense-system', 'default']
 
 /** Mounts one active plugin's shell UI with its own slice of the context (its feature config).
  *  A component (not a map body) so the `Ui` subtree gets a stable identity per plugin name. */
@@ -753,9 +754,11 @@ function Chat({
     }
 
     // Theming is scoped to this subtree: `data-agui-theme` picks the token
-    // set, a `dark` class picks its dark half — same contract as <html>.
-    const themeBase = theme.replace(/-dark$/, '')
-    const dark = theme.endsWith('-dark')
+    // set, a `dark` class picks its dark half — same contract as <html>. A `-system` theme
+    // takes the half from the OS and follows it live; a host that mirrors this root's
+    // `dark` class onto <html> for its portals sees the same flips (see theme.ts).
+    const prefersDark = useMediaQuery(PREFERS_DARK)
+    const { base: themeBase, dark } = resolveTheme(theme, prefersDark)
 
     const column = compact ? 'w-full px-4' : 'mx-auto w-full max-w-3xl px-4 sm:px-6'
 
@@ -1049,7 +1052,7 @@ function Chat({
 
     return (
         <div
-            data-agui-theme={themeBase === 'default' ? undefined : themeBase}
+            data-agui-theme={themeBase ?? undefined}
             className={`relative flex overflow-hidden bg-paper font-sans text-[15px] text-ink antialiased ${
                 variant === 'full' ? 'h-dvh' : 'h-full'
             } ${dark ? 'dark' : ''} ${className}`}

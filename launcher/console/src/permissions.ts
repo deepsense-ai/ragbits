@@ -30,6 +30,11 @@ export const CONSOLE_USERS_MANAGE = 'console.users.manage'
 export const CONSOLE_ROLES_MANAGE = 'console.roles.manage'
 export const ANNOTATIONS_READ = 'annotations.read'
 export const ANNOTATIONS_MANAGE = 'annotations.manage'
+// A project's *scopes* (rb2-permissions, ADR 0103) as the console administers them (ADR 0107).
+// These gate the console page; what the page edits are the project's own permissions, which are
+// a different plane from anything in this file.
+export const PROJECT_SCOPES_READ = 'project_scopes.read'
+export const PROJECT_SCOPES_MANAGE = 'project_scopes.manage'
 
 /** One permission and how far it reaches. `projects` absent means every project, and launcher-wide. */
 export interface Grant {

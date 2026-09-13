@@ -545,6 +545,31 @@ pub(crate) fn admin_routes(state: &AppState) -> Router<AppState> {
             "/ragbits/api/agents/{name}/workflows/{id}/runs",
             axum::routing::get(admin::workflow_runs.layer(need(perm::WORKFLOWS_READ))),
         )
+        // A project's scopes, relayed to `rb2-permissions` (ADR 0107): the catalog is read-only
+        // here, the mappings and assignments are edited under the manage permission.
+        .route(
+            "/ragbits/api/agents/{name}/permissions/tenants",
+            axum::routing::get(
+                admin::project_permission_tenants.layer(need(perm::PROJECT_SCOPES_READ)),
+            ),
+        )
+        .route(
+            "/ragbits/api/agents/{name}/permissions/scopes",
+            axum::routing::get(admin::project_scopes.layer(need(perm::PROJECT_SCOPES_READ))),
+        )
+        .route(
+            "/ragbits/api/agents/{name}/permissions/roles",
+            axum::routing::get(admin::project_role_mappings.layer(need(perm::PROJECT_SCOPES_READ)))
+                .put(admin::project_set_role_mapping.layer(need(perm::PROJECT_SCOPES_MANAGE)))
+                .delete(admin::project_clear_role_mapping.layer(need(perm::PROJECT_SCOPES_MANAGE))),
+        )
+        .route(
+            "/ragbits/api/agents/{name}/permissions/users",
+            axum::routing::get(
+                admin::project_user_assignments.layer(need(perm::PROJECT_SCOPES_READ)),
+            )
+            .put(admin::project_set_user_assignment.layer(need(perm::PROJECT_SCOPES_MANAGE))),
+        )
         .route(
             "/ragbits/api/agents/{name}/business-analytics/facts",
             axum::routing::get(

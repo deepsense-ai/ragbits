@@ -487,12 +487,14 @@ pub fn built_in_roles(now: &str) -> Vec<RoleRow> {
         p::CONVERSATIONS_READ,
         p::ANALYTICS_READ,
         p::PROJECT_USERS_READ,
+        p::PROJECT_SCOPES_READ,
         p::ANNOTATIONS_READ,
     ]);
     let mut manager = viewer.clone();
     manager.extend(unscoped(&[
         p::PROJECTS_OPERATE,
         p::PROJECT_USERS_MANAGE,
+        p::PROJECT_SCOPES_MANAGE,
         p::ANALYTICS_LAYOUTS_WRITE,
         p::ANNOTATIONS_MANAGE,
     ]));

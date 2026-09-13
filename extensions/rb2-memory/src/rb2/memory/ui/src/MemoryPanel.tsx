@@ -304,7 +304,7 @@ export function MemoryPanel({
 
     return (
         <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-ink/30 p-4"
             onClick={(event) => {
                 if (event.target === event.currentTarget) onClose()
             }}
@@ -343,7 +343,7 @@ export function MemoryPanel({
                     </label>
 
                     {error && (
-                        <p role="alert" className="text-sm text-danger">
+                        <p role="alert" className="text-sm text-alert">
                             {error}
                         </p>
                     )}

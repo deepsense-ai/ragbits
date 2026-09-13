@@ -1,15 +1,17 @@
 /**
- * SkillsModal — the header "skills" button's dialog: every skill this user can see, what parts
- * of each will not run here (decision 6), and — for their own — import, export and delete.
+ * SkillsPanel — the body of the "Skills" workspace panel: every skill this user can see, what
+ * parts of each will not run here (decision 6), and — for their own — import, export and delete.
  *
  * Import takes a zip or a directory pick; there is no editor (decision 4). Nothing here executes
  * anything: the badges say what the server will *not* do with a bundle, which is the point.
+ *
+ * The surface around it — the right-hand sheet, Esc, focus — is the shell's `ShellSurface`,
+ * mounted by the plugin in `index.tsx`; this component is the content alone, so a host with its
+ * own shell can place it anywhere.
  */
-import { useEffect, useId, useRef, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import { Icon } from '@ragbits/agui-react'
 import { bundleFromPicked, fileToBase64, suggestName, type SkillSummary, type SkillsListing } from './api'
-
-const FOCUSABLE = 'button:not(:disabled), [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
 
 export interface SkillsPanelProps {
     listing: SkillsListing | null
@@ -197,58 +199,6 @@ export function SkillsPanel({ listing, error, busy, onImportZip, onImportFiles, 
                     </ul>
                 </section>
             )}
-        </div>
-    )
-}
-
-export function SkillsModal({ onClose, ...props }: SkillsPanelProps & { onClose: () => void }) {
-    const dialogRef = useRef<HTMLDivElement>(null)
-    const titleId = useId()
-
-    useEffect(() => {
-        const opener = document.activeElement as HTMLElement | null
-        const dialog = dialogRef.current
-        dialog?.querySelector<HTMLElement>(FOCUSABLE)?.focus()
-        const onKey = (event: KeyboardEvent) => {
-            if (event.key === 'Escape') onClose()
-            if (event.key !== 'Tab' || !dialog) return
-            const focusable = Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE))
-            if (focusable.length === 0) return
-            const first = focusable[0]
-            const last = focusable[focusable.length - 1]
-            if (event.shiftKey && document.activeElement === first) {
-                event.preventDefault()
-                last.focus()
-            } else if (!event.shiftKey && document.activeElement === last) {
-                event.preventDefault()
-                first.focus()
-            }
-        }
-        document.addEventListener('keydown', onKey)
-        return () => {
-            document.removeEventListener('keydown', onKey)
-            opener?.focus?.()
-        }
-    }, [onClose])
-
-    return (
-        <div
-            className="absolute inset-0 z-20 flex items-center justify-center bg-ink/30 p-4"
-            onClick={(event) => {
-                if (event.target === event.currentTarget) onClose()
-            }}
-        >
-            <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby={titleId} className="max-h-full w-full max-w-2xl overflow-y-auto rounded-lg border border-line bg-paper p-5 shadow-lg">
-                <div className="mb-4 flex items-start justify-between gap-3">
-                    <h2 id={titleId} className="text-sm font-semibold">
-                        Skills
-                    </h2>
-                    <button type="button" onClick={onClose} aria-label="Close" className="agui-button" data-variant="light" data-size="sm" data-icon-only>
-                        <Icon name="x" />
-                    </button>
-                </div>
-                <SkillsPanel {...props} />
-            </div>
         </div>
     )
 }

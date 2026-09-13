@@ -12,7 +12,7 @@ Application code needs one import:
 
     app.set_welcome(title="Hi!", message="Ask me anything.")
     app.set_conversation_starters(["What can you do?"])
-    app.set_themes(["deepsense", "deepsense-dark", "default"])
+    app.set_themes(["deepsense", "deepsense-dark", "deepsense-system", "default"])
 
     app.run()
 

@@ -20,11 +20,13 @@
     --color-ink-muted: var(--agui-ink-muted);
     --color-ink-faint: var(--agui-ink-faint);
     --color-line: var(--agui-line);
+    --color-user-bubble: var(--agui-user-bubble);
 
     --color-accent: var(--agui-accent);
     --color-accent-contrast: var(--agui-accent-contrast);
     --color-accent-soft: var(--agui-accent-soft);
     --color-alert: var(--agui-alert);
+    --color-alert-soft: var(--agui-alert-bg);
     --color-success: var(--agui-success);
     --color-warning: var(--agui-warning);
 

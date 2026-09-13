@@ -1,5 +1,5 @@
 /**
- * The skills extension's frontend plugin: the header "skills" button with its panel, and the
+ * The skills extension's frontend plugin: the "Skills" workspace entry with its panel, and the
  * composer's slash pick.
  *
  * Lives with the extension that owns the `/api/skills` routes; `ragbits-ui build` compiles it into
@@ -10,10 +10,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useChatSelector } from '@ragbits/agui-react'
-import type { ChatPlugin, ChatPluginUiContext } from '@ragbits/chat'
+import { ShellSurface, WorkspaceItem, WorkspacePortal, type ChatPlugin, type ChatPluginUiContext } from '@ragbits/chat'
 import { parseSkillsConfig, SkillsClient, type SkillSummary, type SkillsListing } from './api'
 import { SkillPicker } from './SkillPicker'
-import { SkillsModal } from './SkillsModal'
+import { SkillsPanel } from './SkillsPanel'
 
 function SkillsUi({ ctx }: { ctx: ChatPluginUiContext }) {
     const config = useMemo(() => parseSkillsConfig(ctx.featureConfig), [ctx.featureConfig])
@@ -76,21 +76,19 @@ function SkillsUi({ ctx }: { ctx: ChatPluginUiContext }) {
     )
 
     if (!config) return null
+    const personalCount = listing?.skills.filter((skill) => skill.namespace === 'personal').length
     return (
         <>
-            {ctx.slots.headerActions &&
-                createPortal(
-                    <button
-                        type="button"
-                        onClick={() => setOpen(true)}
-                        title="Skills"
-                        aria-label="Skills"
-                        className="rounded-md border border-line bg-surface px-2.5 py-1 font-mono text-[11px] text-ink-muted hover:border-accent hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-                    >
-                        skills
-                    </button>,
-                    ctx.slots.headerActions
-                )}
+            {/* The rail while it is up, the header's overflow menu otherwise — reachable at every width. */}
+            <WorkspacePortal ctx={ctx}>
+                <WorkspaceItem
+                    icon="bookmark"
+                    label="Skills"
+                    badge={personalCount || undefined}
+                    testId="skills-workspace-item"
+                    onPress={() => setOpen(true)}
+                />
+            </WorkspacePortal>
             {ctx.slots.composerAbove &&
                 !ctx.readOnly &&
                 listing &&
@@ -98,18 +96,27 @@ function SkillsUi({ ctx }: { ctx: ChatPluginUiContext }) {
                     <SkillPicker skills={listing.skills} disabled={streaming} onSend={(text) => ctx.store.sendMessage(text)} />,
                     ctx.slots.composerAbove
                 )}
-            {open && (
-                <SkillsModal
+            <ShellSurface
+                shell={ctx.shell}
+                kind="panel"
+                id="skills.panel"
+                open={open}
+                onClose={() => setOpen(false)}
+                title="Skills"
+                subtitle="Bundles the agent can follow: shipped with it, or imported by you."
+                dismissable={!busy}
+                testId="skills-panel"
+            >
+                <SkillsPanel
                     listing={listing}
                     error={error}
                     busy={busy}
-                    onClose={() => setOpen(false)}
                     onImportZip={(zip, name) => guarded(async () => void (await client.importZip(zip, name)))}
                     onImportFiles={(name, entries) => guarded(async () => void (await client.importFiles(name, entries)))}
                     onExport={exportSkill}
                     onDelete={(skill) => guarded(() => client.remove(skill.name))}
                 />
-            )}
+            </ShellSurface>
         </>
     )
 }
@@ -118,6 +125,7 @@ const plugin: ChatPlugin = { name: 'skills', Ui: SkillsUi }
 export default plugin
 
 export { SkillPicker, invocationText } from './SkillPicker'
-export { SkillsModal, SkillsPanel } from './SkillsModal'
+export { SkillsPanel } from './SkillsPanel'
+export type { SkillsPanelProps } from './SkillsPanel'
 export { bundleFromPicked, parseSkillsConfig, SkillsClient, suggestName } from './api'
 export type { SkillSummary, SkillsListing, UnavailableBehaviour } from './api'

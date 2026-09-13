@@ -1033,6 +1033,50 @@ mod gate {
         }
     }
 
+    /// A project's scopes are read and edited under two permissions of their own, narrowed to the
+    /// project in the path: a reader reaches the listing of the project they were scoped to (404,
+    /// since the test registry holds no such project — the gate passed), nothing of another, and
+    /// no write anywhere.
+    #[tokio::test]
+    async fn production_project_scope_routes_enforce_read_manage_and_project() {
+        let state = state();
+        settled_account(&state, "root@corp", "admin");
+        scoped_role(
+            &state,
+            "scope-reader",
+            crate::admin_permissions::PROJECT_SCOPES_READ,
+            &["visible"],
+        );
+        let session = settled_account(&state, "reader@corp", "scope-reader");
+        for (method, path, expected) in [
+            ("GET", "/ragbits/api/agents/visible/permissions/tenants", StatusCode::NOT_FOUND),
+            ("GET", "/ragbits/api/agents/visible/permissions/scopes", StatusCode::NOT_FOUND),
+            ("GET", "/ragbits/api/agents/visible/permissions/roles", StatusCode::NOT_FOUND),
+            ("GET", "/ragbits/api/agents/visible/permissions/users?user_id=a", StatusCode::NOT_FOUND),
+            ("GET", "/ragbits/api/agents/secret/permissions/scopes", StatusCode::FORBIDDEN),
+            ("PUT", "/ragbits/api/agents/visible/permissions/roles", StatusCode::FORBIDDEN),
+            ("DELETE", "/ragbits/api/agents/visible/permissions/roles?role=x", StatusCode::FORBIDDEN),
+            ("PUT", "/ragbits/api/agents/visible/permissions/users", StatusCode::FORBIDDEN),
+        ] {
+            let mut request = Request::builder()
+                .method(method)
+                .uri(path)
+                .header("cookie", format!("{}={session}", admin_accounts::SESSION_COOKIE))
+                .header("content-type", "application/json")
+                .body(Body::from("{}"))
+                .unwrap();
+            request
+                .extensions_mut()
+                .insert(ConnectInfo(std::net::SocketAddr::from(([203, 0, 113, 9], 4444))));
+            let response = crate::server::admin_routes(&state)
+                .with_state(state.clone())
+                .oneshot(request)
+                .await
+                .unwrap();
+            assert_eq!(response.status(), expected, "{method} {path}");
+        }
+    }
+
     #[tokio::test]
     async fn production_transcript_routes_and_collections_enforce_project_scope() {
         use crate::aggregate::{AggregateStore, KeyColumn, KeyKind, TableSchema};

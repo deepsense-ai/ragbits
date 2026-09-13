@@ -4,8 +4,9 @@ A *scope* is a named permission an application's routes and tools gate on. Who h
 decided three ways, combined by one rule (ADR 0103): the roles on the principal map to scopes, a
 user may be granted a scope directly, and a user may be denied one directly — and a deny wins.
 Installing this distribution contributes the ``permissions/*`` tables, the ``/api/permissions``
-routes, a ``before_turn`` hook that publishes the caller's scopes to the turn, the
-``features.permissions`` announcement, and the admin panel the web channel compiles in.
+routes, the launcher-only ``/api/console/permissions`` routes the launcher console administers
+the catalog through (ADR 0107), a ``before_turn`` hook that publishes the caller's scopes to the
+turn, and the ``features.permissions`` announcement scope-aware chat plugins read.
 
 An application declares its catalog and its defaults once, before ``app.fastapi()``::
 
@@ -15,6 +16,7 @@ An application declares its catalog and its defaults once, before ``app.fastapi(
         app,
         scopes=[("reports:read", "Read the reporting dashboards"), ("tools:hubspot", "Use HubSpot tools")],
         roles={"manager": ["reports:read"]},
+        tenants=["acme"],
     )
 
 and gates with the evaluation API::
@@ -28,13 +30,16 @@ and gates with the evaluation API::
         async def for_turn(self, ctx, db):
             return Capability(tools=permitted_tools(scopes_of(ctx), specs, {"hubspot__*": "tools:hubspot"}))
 
-**Bootstrap.** ``permissions:admin`` is always in the catalog and is what the admin routes require.
-By default it is held by the ``admin`` role — ``rb2-auth``'s administrator role, assigned from
-the launcher console — so the first administrator is whoever the operator made one, never a magic
-first sign-in. Under the no-auth escape hatch the anonymous dev principal holds every scope.
+**Bootstrap.** ``permissions:admin`` is always in the catalog and is what the ``/api/permissions``
+administration routes require. By default it is held by the ``admin`` role — ``rb2-auth``'s
+administrator role, assigned from the launcher console — so the first administrator is whoever
+the operator made one, never a magic first sign-in. Under the no-auth escape hatch the anonymous
+dev principal holds every scope. The launcher console reaches the same catalog through its own
+signed relay and needs no project principal at all: an operator holding the launcher's
+``project_scopes.manage`` permission edits mappings and assignments from there.
 
 Without ``register()`` the extension still runs: the catalog is the admin scope alone, and the
-panel offers custom scopes an administrator adds by hand.
+routes accept custom scopes an administrator adds by hand.
 """
 
 from __future__ import annotations
@@ -83,19 +88,23 @@ def register(
     scopes: Iterable[tuple[str, str] | Scope | str] = (),
     roles: Mapping[str, Iterable[str]] | None = None,
     role_names: Iterable[str] = (),
+    tenants: Iterable[str] = (),
 ) -> None:
-    """Declare this app's scope catalog and default role mappings.
+    """Declare this app's scope catalog, default role mappings and console tenants.
 
     ``scopes`` are ``(id, description)`` pairs (or :class:`Scope` objects, or bare ids); ``roles``
     maps a role name to the scopes it confers by default — a stored mapping an administrator saves
-    later replaces the default for that role. ``role_names`` lists further roles the panel should
+    later replaces the default for that role. ``role_names`` lists further roles the console should
     offer even before anything maps them (``rb2.auth.declared_roles()`` is the natural source).
+    ``tenants`` names the tenants the launcher console administers, the default first — the same
+    keys the application's identity provider signs users in under. Left empty, the console
+    administers the deployment's default tenant (``RAGBITS_TENANT_ID``).
 
     Call before ``app.fastapi()``: the extension reads it in its ``configure`` hook. Registration-time
     and order-independent, like ``rb2.settings.register``. Raises :class:`PermissionsError` at the
     call for a malformed id or a mapping naming an undeclared scope.
     """
-    setattr(app, REGISTRY_ATTR, Declarations.build(scopes, roles, role_names))
+    setattr(app, REGISTRY_ATTR, Declarations.build(scopes, roles, role_names, tenants))
 
 
 class _PermissionHooks(TurnHooks):
@@ -123,7 +132,7 @@ class _PermissionHooks(TurnHooks):
 
 
 def extension() -> Extension:
-    from .router import router
+    from .router import console_router, router
 
     hooks = _PermissionHooks()
 
@@ -134,15 +143,16 @@ def extension() -> Extension:
 
     def _config() -> dict:
         # Static and public (the endpoint is unauthenticated): the feature is on and this is the
-        # scope the panel asks about. The catalog itself is not published — it would tell an
-        # anonymous visitor how this deployment's access is carved up (the reasoning of ADR 0074).
+        # scope a scope-aware plugin asks `/me` about. The catalog itself is not published — it
+        # would tell an anonymous visitor how this deployment's access is carved up (the reasoning
+        # of ADR 0074).
         return {"enabled": True, "admin_scope": ADMIN_SCOPE}
 
     return Extension(
         id=EXTENSION_ID,
         schema=SCHEMA,
         on_tenant_erase=erase_tenant,
-        routers=[router],
+        routers=[router, console_router],
         hooks=hooks,
         surfaces={"web": WebSurface(ui_dir=Path(__file__).parent / "ui")},
         config=_config,

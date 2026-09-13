@@ -2,7 +2,7 @@
     "name": "@ragbits-ext/permissions",
     "version": "0.1.0",
     "type": "module",
-    "description": "Frontend plugin of the rb2-permissions serve extension: compiled into the host app by `ragbits-ui build`, or imported from its built dist by a host that composes the widget itself.",
+    "description": "Frontend plugin of the rb2-permissions serve extension: the feature-config parse and the /api/permissions client for scope-aware plugins. Renders no UI — administration lives in the launcher console (ADR 0107).",
     "license": "UNLICENSED",
     "repository": {
         "type": "git",
