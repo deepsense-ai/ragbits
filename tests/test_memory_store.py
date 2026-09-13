@@ -8,7 +8,7 @@ erasure sweeps it.
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 
 import pytest
 from cryptography.fernet import Fernet
@@ -50,7 +50,7 @@ async def test_an_entry_round_trips_and_is_ciphertext_on_disk(store, db_conn, te
 
 async def test_import_preserves_history_and_never_overwrites_live_edits(store, db_conn, tenant):
     template = await _note(store, tenant, "alice", "template")
-    historical_time = datetime(2020, 1, 2, tzinfo=UTC)
+    historical_time = datetime(2020, 1, 2, tzinfo=timezone.utc)
     entry = replace(
         template,
         id="historical-id",
@@ -60,7 +60,7 @@ async def test_import_preserves_history_and_never_overwrites_live_edits(store, d
         last_reinforced_at=historical_time,
         last_used_at=historical_time,
         valid_from=historical_time,
-        valid_until=datetime(2030, 1, 1, tzinfo=UTC),
+        valid_until=datetime(2030, 1, 1, tzinfo=timezone.utc),
         created_at=historical_time,
         updated_at=historical_time,
         source_conversation_id="old-chat",

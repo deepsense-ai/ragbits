@@ -41,7 +41,7 @@ ahead of the message. `user-invocable` and `disable-model-invocation` decide who
 from pathlib import Path
 from rb2.skills import skills
 
-app.use(skills(Path(__file__).parent / "skills"))          # shipped skills; personal always on
+app.use(skills(Path(__file__).parent / "skills"))  # shipped skills; personal always on
 app.use(skills(Path(...) / "skills", files=my_file_storage))  # where personal bundles' bytes go
 ```
 
