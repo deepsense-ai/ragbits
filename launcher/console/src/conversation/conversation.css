@@ -7,13 +7,33 @@
  * a timeline on its own page should look like part of this console rather than a pasted-in widget.
  */
 
+/* The way back to the listing: a text link, not a boxed control, sitting above the header. */
+.back {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border: 0;
+    background: none;
+    color: var(--accent);
+    padding: 0;
+    margin-bottom: 26px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.back:hover {
+    color: var(--accent-hover);
+    text-decoration: underline;
+}
+
 .conversationFacts {
     display: flex;
     flex-wrap: wrap;
     gap: 14px 26px;
     padding-bottom: 20px;
     margin-bottom: 6px;
-    border-bottom: 1px solid #edf0eb;
+    border-bottom: 1px solid var(--line-soft);
 }
 
 .conversationField {
@@ -23,14 +43,16 @@
 }
 
 .conversationField small {
-    font: 500 10px 'DM Mono';
+    font: 500 10px var(--font-mono);
     letter-spacing: 1.3px;
-    color: #78837c;
+    text-transform: uppercase;
+    color: var(--ink-faint);
 }
 
 .conversationField b {
-    font-size: 12px;
+    font-size: 12.5px;
     font-weight: 600;
+    color: var(--ink);
     overflow-wrap: anywhere;
 }
 
@@ -39,19 +61,19 @@
 }
 
 :root {
-    --agui-bg: #ffffff;
-    --agui-accent: #557144;
+    --agui-bg: var(--surface);
+    --agui-accent: var(--accent);
 }
 
 /* A purge that took only the earlier turns: said once, above what survived, rather than in place
    of it. Not `.empty` — that centres a whole panel, and this sits over a transcript. */
 .conversationBanner {
-    background: #fdf6ec;
-    border: 1px solid #f0dfc0;
+    background: var(--warn-bg);
+    border: 1px solid var(--warn-line);
     border-radius: 10px;
     padding: 13px 16px;
     margin-bottom: 18px;
-    color: #7a5c25;
+    color: var(--warn);
 }
 
 .conversationBanner b {
@@ -66,11 +88,8 @@
     line-height: 1.55;
 }
 
+/* The project picker in the listing's head (shown only once the record names more than one
+   project). The shell already puts a `select` on the control scale; this only bounds its width. */
 .conversationField select {
-    font: inherit;
-    padding: 8px 10px;
-    border-radius: 8px;
-    border: 1px solid #d8ded5;
-    background: #f8faf7;
-    color: #405a45;
+    min-width: 180px;
 }

@@ -1,37 +1,58 @@
-import { WorkflowsPage } from './workflows/WorkflowsPage'
 import { useEffect, useMemo, useState, type MouseEvent } from 'react'
 import { createRoot } from 'react-dom/client'
+import './shell.css'
 import './style.css'
 import { AnalyticsPage } from './analytics/AnalyticsPage'
-import { AccessPage, AccessPanel } from './access/AccessPage'
+import { AccessPage } from './access/AccessPage'
 import { AnnotationsPage } from './annotations/AnnotationsPage'
 import { ConversationPage } from './conversation/ConversationPage'
 import { ReportsPage } from './reports/ReportsPage'
 import { ConversationsPage } from './conversation/ConversationsPage'
 import { type ConversationTarget, conversationHref, conversationTarget, openableConversation } from './conversation/conversationState'
-import { CardMenu } from './console/CardMenu'
-import { useDialogFocus } from './console/useDialogFocus'
 import { compactNumber, formatSpend, timeAgo } from './console/format'
 import { Sparkline } from './console/Sparkline'
 import { usePulses, type PulseState } from './console/pulse'
+import { I, type IconName } from './console/Icons'
 import type { Permissions } from './permissions'
 import { SignInGate } from './console/SignInGate'
 import { UsersPage } from './users/UsersPage'
 import { RolesPage } from './roles/RolesPage'
 import { ScopesPage } from './scopes/ScopesPage'
+import { WorkflowsPage } from './workflows/WorkflowsPage'
 import { type ConsoleRole, type SessionInfo, allows } from './users/usersState'
 import * as perm from './permissions'
 
 const BASE = '/ragbits/admin'
-type Route = 'workflows' | 'business-analytics' | 'users' | 'roles' | 'overview' | 'plugins' | 'analytics' | 'reports' | 'conversations' | 'project' | 'access' | 'annotations' | 'scopes' | 'conversation'
-const routeFromPath = (): Route => location.pathname.startsWith(`${BASE}/workflows`) ? 'workflows' : location.pathname.startsWith(`${BASE}/business-analytics`) ? 'analytics' : location.pathname.startsWith(`${BASE}/users`) || location.pathname.startsWith(`${BASE}/admins`) ? 'users' : location.pathname.startsWith(`${BASE}/roles`) ? 'roles' : location.pathname.startsWith(`${BASE}/analytics`) ? 'analytics' : location.pathname.startsWith(`${BASE}/conversations`) ? 'conversations' : location.pathname.startsWith(`${BASE}/conversation`) ? 'conversation' : location.pathname.startsWith(`${BASE}/reports`) ? 'reports' : location.pathname.startsWith(`${BASE}/plugins`) ? 'plugins' : location.pathname.endsWith('/access') && location.pathname.startsWith(`${BASE}/projects/`) ? 'access' : location.pathname.endsWith('/annotations') && location.pathname.startsWith(`${BASE}/projects/`) ? 'annotations' : location.pathname.endsWith('/scopes') && location.pathname.startsWith(`${BASE}/projects/`) ? 'scopes' : location.pathname.startsWith(`${BASE}/projects/`) ? 'project' : 'overview'
-/** The project a `/projects/{name}[/access|/annotations|/scopes]` path names — read from the segment
- *  rather than the last one, which is `access`, `annotations` or `scopes` on those routes. */
-const projectFromPath = (): string => { const segments=location.pathname.slice(BASE.length).split('/').filter(Boolean); return segments[0]==='projects'&&segments[1] ? decodeURIComponent(segments[1]) : '' }
+
+/**
+ * The console is one project's console. Every route below is read against the current project —
+ * the one the launcher was started for (`root_project`), or the only one registered, or the one
+ * picked in the sidebar when several are. `/projects/{name}/...` paths still resolve, so an old
+ * bookmark lands on the same page with that project selected; new links carry no project segment.
+ */
+export type Route = 'overview' | 'analytics' | 'conversations' | 'conversation' | 'reports' | 'workflows' | 'access' | 'annotations' | 'scopes' | 'plugins' | 'users' | 'roles'
+const ROUTE_PATHS: Record<Route, string> = { overview: '/', analytics: '/analytics', conversations: '/conversations', conversation: '/conversation', reports: '/reports', workflows: '/workflows', access: '/access', annotations: '/annotations', scopes: '/scopes', plugins: '/plugins', users: '/users', roles: '/roles' }
+const LEGACY: Record<string, Route> = { 'business-analytics': 'analytics', admins: 'users' }
+
+/** The route and, for a legacy `/projects/{name}` path, the project it names. */
+export const parsePath = (pathname: string): { route: Route; project: string } => {
+    const segments = pathname.slice(BASE.length).split('/').filter(Boolean).map(decodeURIComponent)
+    if (segments[0] === 'projects') {
+        const project = segments[1] ?? ''
+        const tail = segments[2] ?? ''
+        const route: Route = tail === 'access' || tail === 'annotations' || tail === 'scopes' ? tail : 'overview'
+        return { route, project }
+    }
+    const head = segments[0] ?? ''
+    const route = (Object.keys(ROUTE_PATHS) as Route[]).find((r) => ROUTE_PATHS[r] === `/${head}`) ?? LEGACY[head] ?? 'overview'
+    return { route, project: '' }
+}
+const routeFromPath = (): Route => parsePath(location.pathname).route
+const projectFromPath = (): string => parsePath(location.pathname).project
 
 type Activity = { updated_at?: number; last_line?: string } | null
 type Agent = { name:string; provider:string; framework:string; path:string; state:string; port:number; socket?:string; autostart:boolean; owner:string|null; chat_url:string; chat_label:string; activity:Activity; ragbits_version:string|null }
-type Overview = { stats:{agents:number;running:number;uptime_secs:number}; settings:{version:string;server_port:number} }
+type Overview = { stats:{agents:number;running:number;uptime_secs:number}; settings:{version:string;server_port:number}; root_project?:string|null }
 type Me = { subject:string; display_name:string; role:ConsoleRole; permissions?:Permissions }
 type Plugin = { id:string; projects:string[]; ui_enabled:boolean }
 type Instance = { id:string; revision:string; replica:number; healthy:boolean; ragbits_version:string|null }
@@ -50,97 +71,202 @@ const BaseChip = ({base}:{base:Base}) => base.kind==='stale' ? <span className="
 /** A refusal that keeps its status, so a 401 — the session expired under us — re-renders the gate instead of a mystery toast. */
 class HttpError extends Error { constructor(readonly status:number, message:string){ super(message) } }
 async function json<T>(url:string, init?:RequestInit):Promise<T> { const response=await fetch(url, init); if(!response.ok) throw new HttpError(response.status, (await response.text()).trim() || `${response.status}`); return response.json() }
-const projectPath = (name:string) => `${BASE}/projects/${encodeURIComponent(name)}`
 /** What the transcript's back button says, by the page it returns to. */
-const BACK_LABEL: Record<Route,string> = {workflows:'Workflows', 'business-analytics':'Business analytics', users:'Users', roles:'Roles', overview:'All projects', plugins:'Plugins', analytics:'Analytics', reports:'Reports', conversations:'Conversations', project:'Project', access:'User access', annotations:'Annotations', scopes:'Scopes & permissions', conversation:'Back'}
+const BACK_LABEL: Record<Route,string> = {overview:'Overview', analytics:'Analytics', conversations:'Conversations', conversation:'Back', reports:'Reports', workflows:'Workflows', access:'User access', annotations:'Annotation dimensions', scopes:'Scopes & permissions', plugins:'Plugins', users:'Users', roles:'Roles'}
 const displayTime = (seconds?:number) => seconds ? new Date(seconds * 1000).toLocaleString([], { dateStyle:'medium', timeStyle:'short' }) : 'No launcher activity recorded'
-
-/** The card's usage strip: a real last-hour series from the project's analytics pulse, or an honest reason there is none. */
-function UsageSpark({pulse}:{pulse?:PulseState}) {
-  if(pulse?.kind==='ok') { const turns=pulse.pulse.window_totals.turns; const label=`${turns} turn${turns===1?'':'s'} in the last hour${pulse.pulse.exact?'':' (approximate)'}`; return <div className="sparkline live" title={label}><Sparkline values={pulse.pulse.buckets.map(b=>b.turns)} width={84} height={30} label={label}/></div> }
-  return <div className="sparkline" aria-label="Usage telemetry unavailable"><span>{pulse?.kind==='loading'?'loading…':pulse?.kind==='no-analytics'?'no analytics':'no telemetry'}</span></div>
-}
-
-/**
- * The card's "who answered, and when" line — a link into that conversation where one can be opened.
- *
- * The pulse has always carried the id of the conversation it is describing and thrown it away. It
- * becomes a link only when the launcher answered from its own copy: a relayed pulse proves the
- * project is up, not that anything was replicated here, and a link would lead to a refusal.
- */
-function RecentLine({agent, recent, source, openConversation}:{agent:string; recent:{agent:string; at:string; tenant_id?:string; conversation_id:string}; source:string|undefined; openConversation:(e:MouseEvent|undefined,target:ConversationTarget)=>void}) {
-  const said=`${recent.agent} answered ${timeAgo(recent.at,new Date())}`
-  const target=openableConversation(agent, recent, source)
-  if(!target) return <>{said}</>
-  return <a className="recentLink" href={conversationHref(target)} onClick={e=>{e.stopPropagation();openConversation(e,target)}}>{said} <b>→</b></a>
-}
 
 /** A local project has a process on this host: a port or a socket. A remote one has no local transport — the provider it runs on is the honest label. */
 const placement = (a:Agent) => a.provider==='local' ? (a.socket ? 'Unix socket' : `Port ${a.port}`) : a.provider
-const describeAgent = (a:Agent) => [a.framework || (a.provider!=='local' ? `runs on ${a.provider}` : ''), a.owner].filter(Boolean).join(' · ')
 /** The path route is same-origin, so a relative href survives any public URL the launcher was told; an own domain needs the absolute one. */
 const chatHref = (a:Pick<Agent,'chat_label'|'chat_url'>) => a.chat_label.startsWith('/') ? a.chat_label : a.chat_url
-function Projects({agents, overview, pulses, onRefresh, openProject, onManageAccess, openConversation}:{agents:Agent[]; overview:Overview|null; pulses:Record<string,PulseState>; onRefresh:()=>void; openProject:(name:string)=>void; onManageAccess:(name:string)=>void; openConversation:(e:MouseEvent|undefined,target:ConversationTarget)=>void}) {
-  // Which card's menu is open — held here so only one ever is.
-  const [menuFor,setMenuFor]=useState('')
-  return <main><header><div><p className="eyebrow">AGENT CONSOLE / OVERVIEW</p><h1>Projects</h1><p>One calm view of every project, its health, and the work happening inside it.</p></div><div className="health"><i/> {overview?.stats.running??0} of {overview?.stats.agents??0} running</div></header>
-    <section className="metrics"><article><small>PROJECTS</small><b>{overview?.stats.agents??'—'}</b><span>registered with the launcher</span></article><article><small>RUNNING NOW</small><b>{overview?.stats.running??'—'}</b><span>reporting a healthy process</span></article><article><small>UPTIME</small><b>{overview ? `${Math.floor(overview.stats.uptime_secs/3600)}h` : '—'}</b><span>since Agent Console started</span></article></section>
-    <section className="panel"><div className="panelHead"><div><h2>All projects</h2><p>Click a project for deployment details, access, logs, and actions.</p></div><button onClick={onRefresh}>Refresh</button></div>
-      {!agents.length ? <div className="empty"><b>No projects registered</b><code>ragbits new</code></div> : <div className="cards">{agents.map(a => { const pulse=pulses[a.name]; const recent=pulse?.kind==='ok'?pulse.pulse.recent[0]:undefined; return <article className="project" key={a.name} role="button" tabIndex={0} onClick={()=>openProject(a.name)} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openProject(a.name)}}}><CardMenu project={a.name} open={menuFor===a.name} onToggle={()=>setMenuFor(menuFor===a.name?'':a.name)} onManageAccess={()=>{setMenuFor('');onManageAccess(a.name)}} onOpenProject={()=>{setMenuFor('');openProject(a.name)}}/><div className="projectTop"><div className="avatar">{a.name.slice(0,2).toUpperCase()}</div><div><h3>{a.name}</h3><p>{describeAgent(a)}</p></div><span className={`state ${a.state}`}>{a.state}</span></div><div className="cardStats"><span><b>{a.autostart?'Auto-start':'Manual start'}</b><small>deployment</small></span><span><b>{placement(a)}</b><small>{a.provider==='local'?'transport':'provider'}</small></span>{a.state==='healthy'&&<span><b><BaseChip base={baseOf(a.ragbits_version, overview?.settings.version)}/></b><small>base</small></span>}{pulse?.kind==='ok'&&<><span><b>{compactNumber(pulse.pulse.totals.conversations)}</b><small>conversations</small></span><span><b>{formatSpend(pulse.pulse.totals.cost_usd,pulse.pulse.totals.turns)}</b><small>spend</small></span></>}</div><div className="activity"><div><small>RECENT ACTIVITY</small><p>{recent?<RecentLine agent={a.name} recent={recent} source={pulse?.kind==='ok'?pulse.pulse.source:undefined} openConversation={openConversation}/>:(a.activity?.last_line || 'No launcher log activity available')}</p><em>{recent?`${pulse?.kind==='ok'?pulse.pulse.window_totals.turns:0} turns in the last hour`:displayTime(a.activity?.updated_at)}</em></div><UsageSpark pulse={pulse}/></div><div className="cardLinks">{a.state==='healthy'&&<a className="cardLink chat" href={chatHref(a)} target="_blank" rel="noreferrer" onClick={e=>e.stopPropagation()} title={a.chat_url}>Open chat <span>{a.chat_label}</span> <b>↗</b></a>}<span className="cardLink">View project details <b>→</b></span></div></article>})}</div>}
-    </section>
-  </main>
+const initials = (name:string) => name.replace(/[^a-z0-9]/gi,'').slice(0,2).toUpperCase() || '··'
+
+/**
+ * Which project the console is about. The launcher names one when it was started for it (`/` is
+ * that project's chat); otherwise the only project registered is it; otherwise the operator's
+ * pick, remembered per browser, and failing all of that the first one the launcher lists.
+ */
+const PICK_KEY = 'ragbits-console-project'
+export function currentProject(agents: {name:string}[], root: string|null|undefined, picked: string): string {
+    const names = agents.map((a) => a.name)
+    if (root && names.includes(root)) return root
+    if (names.length === 1) return names[0]
+    if (picked && names.includes(picked)) return picked
+    return names[0] ?? ''
 }
 
-function Plugins({plugins}:{plugins:Plugin[]}) { return <main><header><div><p className="eyebrow">AGENT CONSOLE / EXTENSIONS</p><h1>Plugins</h1><p>See the system extensions announced by your running projects.</p></div></header><section className="panel pluginIntro"><div className="pluginMark">✦</div><div><h2>Installed and available</h2><p>Inventory is sourced from live project configuration. A plugin appears here when a project announces it.</p></div></section><section className="panel"><div className="panelHead"><div><h2>System plugins</h2><p>{plugins.length ? `${plugins.length} plugin${plugins.length===1?'':'s'} available across your projects.` : 'No running project has announced a plugin yet.'}</p></div></div>{plugins.length ? <div className="pluginList">{plugins.map(plugin=><div className="pluginRow" key={plugin.id}><div className="pluginIcon">{plugin.id.slice(0,1).toUpperCase()}</div><div><h3>{plugin.id}</h3><p>{plugin.projects.join(', ')}</p></div><span className={plugin.ui_enabled?'enabled':''}>{plugin.ui_enabled?'UI enabled':'server extension'}</span></div>)}</div> : <div className="empty">Start a project with installed extensions to see them here.</div>}</section><section className="marketplace"><div><p className="eyebrow">COMING NEXT</p><h2>Marketplace</h2><p>Curated plugins, compatibility details, and one-click installation will arrive here in a future release.</p></div><span>Coming soon</span></section></main> }
+/** The last hour as a small chart, or the honest reason there is none. */
+function LastHour({pulse}:{pulse?:PulseState}) {
+    if (pulse?.kind !== 'ok') return <p className="usageNote">{pulse?.kind==='loading' ? 'Loading usage…' : pulse?.kind==='no-analytics' ? <>This project has no analytics plugin — install <code>rb2-analytics</code> and restart it to see usage here.</> : 'Usage is unknown while the project is stopped or not answering.'}</p>
+    const turns = pulse.pulse.window_totals.turns
+    const failed = pulse.pulse.window_totals.failed_turns
+    return <div className="hourChart">
+        <Sparkline values={pulse.pulse.buckets.map(b=>b.turns)} width={760} height={120} label={`${turns} turn${turns===1?'':'s'} in the last hour${pulse.pulse.exact?'':' (approximate)'}`}/>
+        <div className="axis"><span>60 min ago</span><span>{failed ? `${failed} failed` : ''}</span><span>now</span></div>
+    </div>
+}
 
-function ProjectDetail({project, pulse, overview, onBack, loadDetail, action, manage, busy, operate, canAnnotate, openAnnotations, canScopes, openScopes}:{project:Agent;pulse?:PulseState;overview:Overview|null;onBack:()=>void;loadDetail:(name:string)=>Promise<Detail>;action:(name:string,verb:'start'|'stop')=>void;manage:(name:string)=>void;busy:string;operate:boolean;canAnnotate:boolean;openAnnotations:(name:string)=>void;canScopes:boolean;openScopes:(name:string)=>void}) { const [detail,setDetail]=useState<Detail|null>(null); useEffect(()=>{loadDetail(project.name).then(setDetail).catch(()=>{})},[project.name,loadDetail]); const live=detail?.live as any; return <main><button className="back" onClick={onBack}>← All projects</button><header><div><p className="eyebrow">PROJECT / {project.name.toUpperCase()}</p><h1>{project.name}</h1><p>Deployment context and operational controls for this selected project.</p></div><span className={`state large ${project.state}`}>{project.state}</span></header><section className="detailGrid"><section className="panel"><div className="panelHead"><div><h2>Project overview</h2><p className="mono">{project.path}</p></div></div><div className="detailRows"><div><small>FRAMEWORK</small><b>{project.framework||'—'}</b></div><div><small>OWNER</small><b>{project.owner??'—'}</b></div><div><small>{project.provider==='local'?'TRANSPORT':'PROVIDER'}</small><b>{placement(project)}</b></div><div><small>START POLICY</small><b>{project.autostart?'Automatic':'Manual'}</b></div><div><small>LIVE CONFIG</small><b>{live?'Available':'Unavailable'}</b></div><div><small>RAGBITS BASE</small><b>{project.state==='healthy'?<BaseChip base={baseOf(project.ragbits_version, overview?.settings.version)}/>:'—'}</b></div></div></section><section className="panel actionsPanel"><h2>Actions</h2><a className="primary" href={chatHref(project)} target="_blank">Open project chat ↗</a><button onClick={()=>manage(project.name)}>Manage user access</button>{canAnnotate&&<button onClick={()=>openAnnotations(project.name)}>Annotation dimensions</button>}{canScopes&&<button onClick={()=>openScopes(project.name)}>Scopes &amp; permissions</button>}{operate&&<button disabled={!!busy} onClick={()=>action(project.name,project.state==='healthy'?'stop':'start')}>{busy ? 'Working…' : project.state==='healthy'?'Stop project':'Start project'}</button>}</section></section>{pulse?.kind==='ok'?<section className="panel"><div className="panelHead"><div><h2>Usage</h2><p>Project totals and the last hour, reported by this project’s analytics plugin.</p></div></div><div className="usageRow"><div className="detailRows"><div><small>CONVERSATIONS</small><b>{compactNumber(pulse.pulse.totals.conversations)}</b></div><div><small>TURNS</small><b>{compactNumber(pulse.pulse.totals.turns)}</b></div><div><small>TOKENS</small><b>{compactNumber(pulse.pulse.totals.total_tokens)}</b></div><div><small>SPEND</small><b>{formatSpend(pulse.pulse.totals.cost_usd,pulse.pulse.totals.turns)}</b></div></div><div className="usageSpark"><small>LAST HOUR · {pulse.pulse.window_totals.turns} TURNS{pulse.pulse.window_totals.failed_turns?` · ${pulse.pulse.window_totals.failed_turns} FAILED`:''}{pulse.pulse.exact?'':' · APPROX.'}</small><Sparkline values={pulse.pulse.buckets.map(b=>b.turns)} width={340} height={56} label="turns in the last hour"/>{pulse.pulse.recent.length>0&&<em>{pulse.pulse.recent.map(r=>`${r.agent} · ${timeAgo(r.at,new Date())}`).join('   ')}</em>}</div></div></section>:pulse?.kind==='no-analytics'?<section className="panel"><div className="panelHead"><div><h2>Usage</h2><p>This project has no analytics plugin — install <code>rb2-analytics</code> and restart it to see real usage here and on its card.</p></div></div></section>:null}<section className="panel"><div className="panelHead"><div><h2>Recent activity</h2><p>Launcher-owned activity only; project analytics remain in Analytics.</p></div></div><div className="logPreview">{project.activity?.last_line || 'No recent launcher log activity is available.'}<small>{displayTime(project.activity?.updated_at)}</small></div></section></main> }
+/**
+ * The project's home: its standing, its numbers, its last hour, and the way into everything that
+ * configures it. Deployment facts come from the launcher's own record; usage from the project's
+ * analytics pulse, which the launcher relays and is honest about when there is none.
+ */
+function ProjectHome({project, pulse, overview, loadDetail, action, busy, operate, links, navigate, openConversation}:{project:Agent;pulse?:PulseState;overview:Overview|null;loadDetail:(name:string)=>Promise<Detail>;action:(name:string,verb:'start'|'stop')=>void;busy:string;operate:boolean;links:{route:Route;label:string;note:string}[];navigate:(e:MouseEvent|undefined,to:Route)=>void;openConversation:(e:MouseEvent|undefined,target:ConversationTarget)=>void;}) {
+    const [detail,setDetail]=useState<Detail|null>(null)
+    useEffect(()=>{setDetail(null);loadDetail(project.name).then(setDetail).catch(()=>{})},[project.name,loadDetail])
+    const totals = pulse?.kind==='ok' ? pulse.pulse.totals : null
+    const recent = pulse?.kind==='ok' ? pulse.pulse.recent[0] : undefined
+    const recentTarget = recent ? openableConversation(project.name, recent, pulse?.kind==='ok'?pulse.pulse.source:undefined) : null
+    const subtitle = [project.framework || (project.provider!=='local' ? `runs on ${project.provider}` : ''), placement(project), project.state==='healthy' && project.ragbits_version ? `ragbits ${project.ragbits_version}` : '', project.autostart ? 'auto-start' : 'manual start'].filter(Boolean).join(' · ')
+    return <main>
+        <header>
+            <div><p className="eyebrow">Project</p><h1>{project.name}</h1><p>{subtitle}</p></div>
+            <div className="headActions">
+                <span className={`state large ${project.state}`}>{project.state}</span>
+                {project.state==='healthy' && <a className="btn primary" href={chatHref(project)} target="_blank" rel="noreferrer" title={project.chat_url}>Open chat <I name="external" size={14}/></a>}
+                {operate && <button className="btn" disabled={!!busy} onClick={()=>action(project.name,project.state==='healthy'?'stop':'start')}>{busy ? 'Working…' : project.state==='healthy' ? 'Stop project' : 'Start project'}</button>}
+            </div>
+        </header>
+        <section className="metrics">
+            <article><small>Conversations</small><b>{totals ? compactNumber(totals.conversations) : '—'}</b><span>{totals ? 'all time, from analytics' : 'no analytics data'}</span></article>
+            <article><small>Turns</small><b>{totals ? compactNumber(totals.turns) : '—'}</b><span>{pulse?.kind==='ok' ? `${pulse.pulse.window_totals.turns} in the last hour` : 'no analytics data'}</span></article>
+            <article><small>Tokens</small><b>{totals ? compactNumber(totals.total_tokens) : '—'}</b><span>prompt and completion</span></article>
+            <article><small>Spend</small><b>{totals ? formatSpend(totals.cost_usd, totals.turns) : '—'}</b><span>{totals && totals.cost_usd ? 'priced model calls' : 'no priced calls yet'}</span></article>
+        </section>
+        <div className="homeGrid">
+            <div>
+                <section className="panel">
+                    <div className="panelHead"><div><h2>Last hour</h2><p>Turns per five minutes, reported by the project’s analytics plugin.</p></div>{pulse?.kind==='ok' && <span className="pill">{pulse.pulse.window_totals.turns} turns · {pulse.pulse.window_totals.failed_turns} failed{pulse.pulse.exact?'':' · approx.'}</span>}</div>
+                    <LastHour pulse={pulse}/>
+                </section>
+                <section className="panel">
+                    <div className="panelHead"><div><h2>Recent activity</h2><p>Launcher-owned log lines only; the project’s own numbers live in Analytics.</p></div></div>
+                    <div className="logPreview">{project.activity?.last_line || 'No recent launcher log activity is available.'}<small>{displayTime(project.activity?.updated_at)}{recent && <> · {recentTarget ? <a className="recentLink" href={conversationHref(recentTarget)} onClick={e=>openConversation(e,recentTarget)}>{recent.agent} answered {timeAgo(recent.at,new Date())}</a> : `${recent.agent} answered ${timeAgo(recent.at,new Date())}`}</>}</small></div>
+                </section>
+            </div>
+            <div>
+                <section className="panel">
+                    <div className="panelHead"><div><h2>Deployment</h2></div></div>
+                    <dl className="facts">
+                        <div><dt>Path</dt><dd className="mono">{project.path}</dd></div>
+                        <div><dt>Framework</dt><dd>{project.framework||'—'}</dd></div>
+                        <div><dt>Owner</dt><dd>{project.owner??'—'}</dd></div>
+                        <div><dt>{project.provider==='local'?'Transport':'Provider'}</dt><dd>{placement(project)}</dd></div>
+                        <div><dt>Start policy</dt><dd>{project.autostart?'Automatic':'Manual'}</dd></div>
+                        <div><dt>Ragbits base</dt><dd>{project.state==='healthy'?<BaseChip base={baseOf(project.ragbits_version, overview?.settings.version)}/>:'—'}</dd></div>
+                        <div><dt>Live config</dt><dd>{detail?.live?'Available':'Unavailable'}</dd></div>
+                        {detail?.instances?.length ? <div><dt>Instances</dt><dd>{detail.instances.filter(i=>i.healthy).length} of {detail.instances.length} healthy</dd></div> : null}
+                    </dl>
+                </section>
+                <section className="panel">
+                    <div className="panelHead"><div><h2>Configure</h2></div></div>
+                    <div className="linkRows">{links.map(link => <a key={link.route} className="linkRow" href={`${BASE}${ROUTE_PATHS[link.route]}`} onClick={e=>navigate(e,link.route)}><div><b>{link.label}</b><span>{link.note}</span></div><I name="arrow" size={14}/></a>)}</div>
+                </section>
+            </div>
+        </div>
+    </main>
+}
+
+function Plugins({plugins, project}:{plugins:Plugin[]; project:string}) {
+    const own = plugins.filter(p => !project || p.projects.includes(project))
+    return <main>
+        <header><div><p className="eyebrow">Project · Extensions</p><h1>Plugins</h1><p>The system extensions {project ? <b>{project}</b> : 'your running projects'} announced from its live configuration. A plugin appears here once the project is running and declares it.</p></div></header>
+        <section className="panel" style={{marginTop:26}}>
+            <div className="panelHead"><div><h2>Installed and available</h2><p>{own.length ? `${own.length} plugin${own.length===1?'':'s'} announced.` : 'No running project has announced a plugin yet.'}</p></div></div>
+            {own.length ? <div className="pluginList">{own.map(plugin=><div className="pluginRow" key={plugin.id}><div className="pluginIcon">{plugin.id.slice(0,1).toUpperCase()}</div><div><h3>{plugin.id}</h3>{(plugin.projects.length>1||plugin.projects[0]!==project)&&<p>{plugin.projects.join(', ')}</p>}</div><span className={`pill${plugin.ui_enabled?' enabled':''}`}>{plugin.ui_enabled?'UI enabled':'server extension'}</span></div>)}</div> : <div className="empty">Start the project with installed extensions to see them here.</div>}
+        </section>
+    </main>
+}
 
 function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(()=>void)|null; onAuthLost:()=>void}){
-  const [agents,setAgents]=useState<Agent[]>([]),[overview,setOverview]=useState<Overview|null>(null),[plugins,setPlugins]=useState<Plugin[]>([]),[me,setMe]=useState<Me|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(''),[userProject,setUserProject]=useState(''),[route,setRoute]=useState<Route>(routeFromPath),[selected,setSelected]=useState(projectFromPath)
-  const [conversation,setConversation]=useState<ConversationTarget|null>(()=>conversationTarget(location.search))
-  // Where opening a transcript came from, so leaving it goes back there rather than to a page the
-  // operator never chose. A deep link has no origin; the project page is the honest default.
-  const [cameFrom,setCameFrom]=useState<Route>('project')
-  // Analytics is mounted from its first visit to the end of the session, not for each visit:
-  // leaving it hides it rather than tearing it down, so the project picked and the filters typed
-  // are still there on return. Not before that first visit, though — mounting it boots Perspective
-  // and runs a full scan of a project's database, which an operator who only opened the overview
-  // never asked for. Hidden elements have no size, so returning asks the panels to measure again.
-  const [analyticsMounted,setAnalyticsMounted]=useState(route==='analytics')
-  useEffect(()=>{if(route!=='analytics')return;setAnalyticsMounted(true);window.dispatchEvent(new Event('resize'))},[route])
-  useEffect(()=>{const onPop=()=>{setRoute(routeFromPath());setSelected(projectFromPath());setConversation(conversationTarget(location.search))};addEventListener('popstate',onPop);return()=>removeEventListener('popstate',onPop)},[])
-  const navigate=(e:MouseEvent|undefined,to:Route,name?:string)=>{e?.preventDefault();const path=to==='workflows'?`${BASE}/workflows`:to==='business-analytics'?`${BASE}/business-analytics`:to==='users'?`${BASE}/users`:to==='roles'?`${BASE}/roles`:to==='analytics'?`${BASE}/analytics`:to==='reports'?`${BASE}/reports`:to==='conversations'?`${BASE}/conversations`:to==='plugins'?`${BASE}/plugins`:to==='access'&&name?`${projectPath(name)}/access`:to==='annotations'&&name?`${projectPath(name)}/annotations`:to==='scopes'&&name?`${projectPath(name)}/scopes`:to==='project'&&name?projectPath(name):`${BASE}/`;history.pushState(null,'',path);setRoute(to);if(name)setSelected(name)}
-  // A transcript is addressed by all three of (project, tenant, id): the launcher's record is
-  // cross-tenant, so the id alone names nothing.
-  const openConversation=(e:MouseEvent|undefined,target:ConversationTarget)=>{e?.preventDefault();if(!allows(me?.permissions??session?.permissions,perm.CONVERSATIONS_READ,target.agent)){setError('Conversation access is required to read conversations.');return}setCameFrom(route==='conversation'?cameFrom:route);history.pushState(null,'',conversationHref(target));setConversation(target);setSelected(target.agent);setRoute('conversation')}
-  const load=async()=>{try{const [a,o,m,p]=await Promise.all([json<{agents:Agent[]}>('/ragbits/api/agents'),json<Overview>('/ragbits/api/overview'),json<Me>('/ragbits/api/me'),json<{plugins:Plugin[]}>('/ragbits/api/plugins')]);setAgents(a.agents);setOverview(o);setMe(m);setPlugins(p.plugins);setError('')}catch(e){if(e instanceof HttpError&&(e.status===401||e.status===409||e.status===403)){onAuthLost();return}setError(String(e))}}
-  useEffect(()=>{load();const timer=setInterval(load,5000);return()=>clearInterval(timer)},[])
-  // Real usage per project, on its own slow cadence — a pulse costs the project a scan.
-  const pulses=usePulses(agents)
-  const loadDetail=useMemo(()=>async(name:string)=>json<Detail>(`/ragbits/api/agents/${encodeURIComponent(name)}`),[])
-  const action=async(name:string,verb:'start'|'stop')=>{setBusy(name+verb);try{await json(`/ragbits/api/agents/${encodeURIComponent(name)}/${verb}`,{method:'POST'});await load()}catch(e){setError(String(e))}finally{setBusy('')}}
-  // A revisioned project keeps a user directory per instance, so the drawer always names the instance it
-  // reads and edits: the first healthy one by default, any other by the picker.
-    const manage=(name:string)=>setUserProject(name)
-  // `aria-modal` promises focus is inside the drawer; this is what keeps that promise.
-  const drawer=useDialogFocus(!!userProject)
-  useEffect(()=>{if(!userProject)return;const onKey=(e:KeyboardEvent)=>{if(e.key==='Escape')setUserProject('')};addEventListener('keydown',onKey);return()=>removeEventListener('keydown',onKey)},[userProject])
-  const selectedProject=agents.find(a=>a.name===selected)
-  // What this person's role lets the chrome offer. The server enforces regardless — this only
-  // avoids offering a button whose answer would be 403.
-  // /me repolls every 5s while the gate's session is fetched once — the fresh one wins, so a
-  // demotion moves the chrome on the next poll instead of after a manual reload.
-  // Off the resolved permission set, not the role id: with configurable roles two people on one
-  // role hold different things the moment either carries an override, so a role name decides
-  // nothing here. /me repolls every 5s while the gate's session is fetched once — the fresh one
-  // wins, so a permission change moves the chrome on the next poll rather than after a reload.
-  const held=me?.permissions??session?.permissions
-  // Per project, which is what makes a scoped grant visible rather than merely enforced: Start and
-  // Stop are offered on the projects this person may operate and nowhere else.
-  const canOperate=(name:string)=>allows(held,perm.PROJECTS_OPERATE,name)
-  const seeUsers=allows(held,perm.CONSOLE_USERS_READ), seeRoles=allows(held,perm.CONSOLE_ROLES_MANAGE)
-  const seeWorkflows=perm.allowsAnywhere(held,perm.WORKFLOWS_READ)
-  const seeConversations=perm.allowsAnywhere(held,perm.CONVERSATIONS_READ)
-  return <div className="shell"><aside><a className="brand" href={`${BASE}/`} onClick={e=>navigate(e,'overview')}><span>✦</span><strong>Agent Console</strong></a><nav><p>WORKSPACE</p><a className={route==='overview'||route==='project'||route==='access'||route==='annotations'||route==='scopes'?'active':''} href={`${BASE}/`} onClick={e=>navigate(e,'overview')}>⌂ <span>Overview</span></a><a className={route==='plugins'?'active':''} href={`${BASE}/plugins`} onClick={e=>navigate(e,'plugins')}>✣ <span>Plugins</span></a><a aria-label="Analytics" className={route==='analytics'?'active':''} href={`${BASE}/analytics`} onClick={e=>navigate(e,'analytics')}>◒ <span>Analytics</span></a>{seeWorkflows&&<a aria-label="Workflows" className={route==='workflows'?'active':''} href={`${BASE}/workflows`} onClick={e=>navigate(e,'workflows')}>⚙ <span>Workflows</span></a>}{seeConversations&&<a className={route==='conversations'||route==='conversation'?'active':''} href={`${BASE}/conversations`} onClick={e=>navigate(e,'conversations')}>☰ <span>Conversations</span></a>}{seeConversations&&<a className={route==='reports'?'active':''} href={`${BASE}/reports`} onClick={e=>navigate(e,'reports')}>⚑ <span>Reports</span></a>}{seeUsers&&<a className={route==='users'?'active':''} href={`${BASE}/users`} onClick={e=>navigate(e,'users')}>⛨ <span>Users</span></a>}{seeRoles&&<a className={route==='roles'?'active':''} href={`${BASE}/roles`} onClick={e=>navigate(e,'roles')}>◈ <span>Roles</span></a>}</nav><div className="projectNav"><p>PROJECTS</p>{agents.slice(0,5).map(a=><a className={selected===a.name?'selected':''} key={a.name} href={projectPath(a.name)} onClick={e=>navigate(e,'project',a.name)}><i className={a.state==='healthy'?'online':''}/>{a.name}</a>)}{agents.length>5&&<small>+ {agents.length-5} more in overview</small>}</div><div className="identity"><b>{me?.display_name??'Administrator'}</b><small>{me?.subject??'Local administrator'}</small>{signOut&&<button className="signOut" onClick={signOut}>Sign out</button>}</div></aside>{error&&<div className="error toast">{error}</div>}{route!=='analytics'&&(route==='workflows'?<WorkflowsPage projects={agents.map(a=>a.name)} permissions={held}/>:['reports','conversations','conversation'].includes(route)&&!seeConversations?<main><p className="error">Conversation access is required to read conversations and reports.</p></main>:route==='users'&&seeUsers?<UsersPage projects={agents.map(a=>a.name)} self={session?.subject} providers={session?.providers??[]}/>:route==='roles'&&seeRoles?<RolesPage projects={agents.map(a=>a.name)} mayEdit={seeRoles}/>:route==='reports'?<ReportsPage openConversation={openConversation}/>:route==='conversations'?<ConversationsPage openConversation={openConversation}/>:route==='conversation'&&conversation?<ConversationPage target={conversation} backLabel={BACK_LABEL[cameFrom]} onBack={()=>navigate(undefined,cameFrom,conversation.agent)}/>:route==='plugins'?<Plugins plugins={plugins}/>:route==='annotations'&&selected?(perm.allows(held,perm.ANNOTATIONS_READ,selected)?<AnnotationsPage project={selected} held={held} onBack={()=>navigate(undefined,'project',selected)}/>:<main><p className="error">Annotation access is required to configure a project's dimensions.</p></main>):route==='scopes'&&selected?(perm.allows(held,perm.PROJECT_SCOPES_READ,selected)?<ScopesPage project={selected} held={held} onBack={()=>navigate(undefined,'project',selected)}/>:<main><p className="error">Project scope access is required to read a project's scopes and permissions.</p></main>):route==='access'&&selected?<AccessPage project={selected} onBack={()=>navigate(undefined,'project',selected)}/>:route==='project'&&selectedProject?<ProjectDetail project={selectedProject} pulse={pulses[selectedProject.name]} overview={overview} onBack={()=>navigate(undefined,'overview')} loadDetail={loadDetail} action={action} manage={manage} busy={busy} operate={canOperate(selectedProject.name)} canAnnotate={perm.allows(held,perm.ANNOTATIONS_READ,selectedProject.name)} openAnnotations={name=>navigate(undefined,'annotations',name)} canScopes={perm.allows(held,perm.PROJECT_SCOPES_READ,selectedProject.name)} openScopes={name=>navigate(undefined,'scopes',name)}/>:<Projects agents={agents} overview={overview} pulses={pulses} onRefresh={load} openProject={name=>navigate(undefined,'project',name)} onManageAccess={manage} openConversation={openConversation}/>)}{analyticsMounted&&<div style={route==='analytics'?undefined:{display:'none'}}><AnalyticsPage openConversation={target=>openConversation(undefined,target)}/></div>} {userProject&&<div className="backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)setUserProject('')}}><section className="drawer" role="dialog" aria-modal="true" tabIndex={-1} ref={drawer as React.RefObject<HTMLElement>} aria-label={`User access for ${userProject}`}><div className="drawerHead"><div><p className="eyebrow">{userProject}</p><h2>User access</h2></div><div className="drawerActions"><a href={`${projectPath(userProject)}/access`} onClick={e=>{navigate(e,'access',userProject);setUserProject('')}}>Open as page ↗</a><button onClick={()=>setUserProject('')}>Close</button></div></div><AccessPanel project={userProject} compact/></section></div>}</div>
+    const [agents,setAgents]=useState<Agent[]>([]),[overview,setOverview]=useState<Overview|null>(null),[plugins,setPlugins]=useState<Plugin[]>([]),[me,setMe]=useState<Me|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(''),[route,setRoute]=useState<Route>(routeFromPath)
+    // The operator's pick among several projects: a legacy path names one, else the remembered one.
+    const [picked,setPicked]=useState(()=>projectFromPath() || (()=>{ try { return localStorage.getItem(PICK_KEY) ?? '' } catch { return '' } })())
+    const [conversation,setConversation]=useState<ConversationTarget|null>(()=>conversationTarget(location.search))
+    // Where opening a transcript came from, so leaving it goes back there rather than to a page the
+    // operator never chose. A deep link has no origin; the overview is the honest default.
+    const [cameFrom,setCameFrom]=useState<Route>('overview')
+    // Analytics is mounted from its first visit to the end of the session, not for each visit:
+    // leaving it hides it rather than tearing it down, so the filters typed are still there on
+    // return. Not before that first visit, though — mounting it boots Perspective and runs a full
+    // scan of a project's database, which an operator who only opened the overview never asked
+    // for. Hidden elements have no size, so returning asks the panels to measure again.
+    const [analyticsMounted,setAnalyticsMounted]=useState(route==='analytics')
+    useEffect(()=>{if(route!=='analytics')return;setAnalyticsMounted(true);window.dispatchEvent(new Event('resize'))},[route])
+    useEffect(()=>{const onPop=()=>{const parsed=parsePath(location.pathname);setRoute(parsed.route);if(parsed.project)setPicked(parsed.project);setConversation(conversationTarget(location.search))};addEventListener('popstate',onPop);return()=>removeEventListener('popstate',onPop)},[])
+    const navigate=(e:MouseEvent|undefined,to:Route)=>{e?.preventDefault();history.pushState(null,'',`${BASE}${ROUTE_PATHS[to]}`);setRoute(to);scrollTo(0,0)}
+    // A transcript is addressed by all three of (project, tenant, id): the launcher's record is
+    // cross-tenant, so the id alone names nothing.
+    const openConversation=(e:MouseEvent|undefined,target:ConversationTarget)=>{e?.preventDefault();if(!allows(me?.permissions??session?.permissions,perm.CONVERSATIONS_READ,target.agent)){setError('Conversation access is required to read conversations.');return}setCameFrom(route==='conversation'?cameFrom:route);history.pushState(null,'',conversationHref(target));setConversation(target);setRoute('conversation')}
+    const load=async()=>{try{const [a,o,m,p]=await Promise.all([json<{agents:Agent[]}>('/ragbits/api/agents'),json<Overview>('/ragbits/api/overview'),json<Me>('/ragbits/api/me'),json<{plugins:Plugin[]}>('/ragbits/api/plugins')]);setAgents(a.agents);setOverview(o);setMe(m);setPlugins(p.plugins);setError('')}catch(e){if(e instanceof HttpError&&(e.status===401||e.status===409||e.status===403)){onAuthLost();return}setError(String(e))}}
+    useEffect(()=>{load();const timer=setInterval(load,5000);return()=>clearInterval(timer)},[])
+    // Real usage per project, on its own slow cadence — a pulse costs the project a scan.
+    const pulses=usePulses(agents)
+    const loadDetail=useMemo(()=>async(name:string)=>json<Detail>(`/ragbits/api/agents/${encodeURIComponent(name)}`),[])
+    const action=async(name:string,verb:'start'|'stop')=>{setBusy(name+verb);try{await json(`/ragbits/api/agents/${encodeURIComponent(name)}/${verb}`,{method:'POST'});await load()}catch(e){setError(String(e))}finally{setBusy('')}}
+    const project=currentProject(agents, overview?.root_project, picked)
+    useEffect(()=>{document.title=project?`${project} · Ragbits console`:'Ragbits console'},[project])
+    const pick=(name:string)=>{setPicked(name);try{localStorage.setItem(PICK_KEY,name)}catch{/* a browser without storage forgets the pick on reload, which is only inconvenient */}}
+    const selectedProject=agents.find(a=>a.name===project)
+    // What this person's permissions let the chrome offer. The server enforces regardless — this
+    // only avoids offering a page whose answer would be 403. Off the resolved permission set, not
+    // the role id: with configurable roles two people on one role hold different things the moment
+    // either carries an override. /me repolls every 5s while the gate's session is fetched once —
+    // the fresh one wins, so a permission change moves the chrome on the next poll.
+    const held=me?.permissions??session?.permissions
+    const canOperate=allows(held,perm.PROJECTS_OPERATE,project)
+    const seeUsers=allows(held,perm.CONSOLE_USERS_READ), seeRoles=allows(held,perm.CONSOLE_ROLES_MANAGE)
+    const seeWorkflows=perm.allowsAnywhere(held,perm.WORKFLOWS_READ)
+    const seeConversations=perm.allowsAnywhere(held,perm.CONVERSATIONS_READ)
+    const seeAnnotations=perm.allows(held,perm.ANNOTATIONS_READ,project), seeScopes=perm.allows(held,perm.PROJECT_SCOPES_READ,project)
+    type Item = {route:Route;label:string;icon:IconName;note:string;show:boolean}
+    const groups: {cap:string; items:Item[]}[] = [
+        {cap:'Project', items:[
+            {route:'overview',label:'Overview',icon:'home',note:'',show:true},
+            {route:'analytics',label:'Analytics',icon:'chart',note:'',show:true},
+            {route:'conversations',label:'Conversations',icon:'chat',note:'',show:seeConversations},
+            {route:'reports',label:'Reports',icon:'flag',note:'',show:seeConversations},
+            {route:'workflows',label:'Workflows',icon:'flow',note:'',show:seeWorkflows},
+        ]},
+        {cap:'Configuration', items:[
+            {route:'access',label:'User access',icon:'users',note:'Who has signed in, what they used, and who may keep using it',show:true},
+            {route:'annotations',label:'Annotation dimensions',icon:'tag',note:'Closed label sets a small model picks from on every turn',show:seeAnnotations},
+            {route:'scopes',label:'Scopes & permissions',icon:'shield',note:'What each project role reaches, and per-person exceptions',show:seeScopes},
+            {route:'plugins',label:'Plugins',icon:'plug',note:`${plugins.filter(p=>!project||p.projects.includes(project)).length} extensions announced by this project`,show:true},
+        ]},
+        {cap:'Console', items:[
+            {route:'users',label:'Users',icon:'key',note:'',show:seeUsers},
+            {route:'roles',label:'Roles',icon:'role',note:'',show:seeRoles},
+        ]},
+    ]
+    const active = (r:Route) => route===r || (r==='conversations' && route==='conversation')
+    const page = () => {
+        if (route==='workflows') return <WorkflowsPage projects={agents.map(a=>a.name)} project={project} permissions={held}/>
+        if (['reports','conversations','conversation'].includes(route) && !seeConversations) return <main><p className="error">Conversation access is required to read conversations and reports.</p></main>
+        if (route==='users') return seeUsers ? <UsersPage projects={agents.map(a=>a.name)} self={session?.subject} providers={session?.providers??[]}/> : <main><p className="error">Console user access is required to read users.</p></main>
+        if (route==='roles') return seeRoles ? <RolesPage projects={agents.map(a=>a.name)} mayEdit={seeRoles}/> : <main><p className="error">Console role access is required to read roles.</p></main>
+        if (route==='reports') return <ReportsPage openConversation={openConversation}/>
+        if (route==='conversations') return <ConversationsPage preferred={project} openConversation={openConversation}/>
+        if (route==='conversation' && conversation) return <ConversationPage target={conversation} backLabel={BACK_LABEL[cameFrom]} onBack={()=>navigate(undefined,cameFrom)}/>
+        if (route==='plugins') return <Plugins plugins={plugins} project={project}/>
+        if (!project) return <main><div className="empty"><b>No projects registered</b><code>ragbits new</code></div></main>
+        if (route==='annotations') return seeAnnotations ? <AnnotationsPage project={project} held={held}/> : <main><p className="error">Annotation access is required to configure a project's dimensions.</p></main>
+        if (route==='scopes') return seeScopes ? <ScopesPage project={project} held={held}/> : <main><p className="error">Project scope access is required to read a project's scopes and permissions.</p></main>
+        if (route==='access') return <AccessPage project={project}/>
+        if (!selectedProject) return null
+        return <ProjectHome project={selectedProject} pulse={pulses[project]} overview={overview} loadDetail={loadDetail} action={action} busy={busy} operate={canOperate} links={groups[1].items.filter(i=>i.show).map(i=>({route:i.route,label:i.label,note:i.note}))} navigate={navigate} openConversation={openConversation}/>
+    }
+    return <div className="shell">
+        <aside>
+            <a className="brand" href={`${BASE}/`} onClick={e=>navigate(e,'overview')}><span className="brandMark">{initials(project||'ragbits')}</span><div><b>{project||'Console'}</b><small>Ragbits console</small></div></a>
+            {agents.length>1 && <label className="projectSwitch"><p>Project</p><select aria-label="Project" value={project} onChange={e=>pick(e.target.value)}>{agents.map(a=><option key={a.name} value={a.name}>{a.name}</option>)}</select></label>}
+            {selectedProject && <div className="projectCard"><i className={`dot ${selectedProject.state}`}/><div><b>{selectedProject.state}</b><small>{[selectedProject.framework, placement(selectedProject)].filter(Boolean).join(' · ')}</small></div>{selectedProject.state==='healthy' && <a className="chatLink" href={chatHref(selectedProject)} target="_blank" rel="noreferrer" title={selectedProject.chat_url}>Chat <I name="external" size={13}/></a>}</div>}
+            {groups.map(group => { const items=group.items.filter(i=>i.show); return items.length ? <nav key={group.cap} aria-label={group.cap}><p>{group.cap}</p>{items.map(item => <a key={item.route} className={active(item.route)?'active':''} href={`${BASE}${ROUTE_PATHS[item.route]}`} onClick={e=>navigate(e,item.route)}><I name={item.icon}/><span>{item.label}</span></a>)}</nav> : null })}
+            <div className="identity"><span className="avatar">{initials(me?.display_name??'Administrator')}</span><div><b>{me?.display_name??'Administrator'}</b><small>{me?.subject??'Local administrator'}</small></div>{signOut&&<button className="signOut" onClick={signOut}>Sign out</button>}</div>
+        </aside>
+        {error&&<div className="error toast">{error}</div>}
+        {route!=='analytics' && page()}
+        {analyticsMounted&&<div style={route==='analytics'?undefined:{display:'none'}}><AnalyticsPage project={project} openConversation={target=>openConversation(undefined,target)}/></div>}
+    </div>
 }
 createRoot(document.getElementById('root')!).render(<SignInGate>{(session,signOut,recheck)=><App session={session} signOut={signOut} onAuthLost={recheck}/>}</SignInGate>)

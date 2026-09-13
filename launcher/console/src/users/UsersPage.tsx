@@ -155,7 +155,7 @@ export function UsersPage({ projects, self, providers }: { projects: string[]; s
     return (
         <main className="accessScreen">
             <header><div>
-                <p className="eyebrow">AGENT CONSOLE / USERS</p>
+                <p className="eyebrow">Console · Users</p>
                 <h1>Users</h1>
                 <p>Who can open this console, and what their role lets them touch. Project access is separate — an address here can also be granted into projects below, but the two are never one account.</p>
             </div></header>

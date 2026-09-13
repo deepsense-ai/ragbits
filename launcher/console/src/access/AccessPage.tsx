@@ -803,15 +803,12 @@ export function AccessPanel({ project, compact = false }: { project: string; com
  * The linkable page shell. Deep links and the browser's back button work here; the drawer opened from
  * the project list is the quicker path, and both render the same panel.
  */
-export function AccessPage({ project, onBack }: { project: string; onBack: () => void }) {
+export function AccessPage({ project }: { project: string }) {
     return (
         <main>
-            <button className="back" onClick={onBack}>
-                ← {project}
-            </button>
             <header>
                 <div>
-                    <p className="eyebrow">PROJECT / {project.toUpperCase()}</p>
+                    <p className="eyebrow">Project · {project}</p>
                     <h1>User access</h1>
                     <p>Everyone this project knows, what they have used, and who may keep using it.</p>
                 </div>

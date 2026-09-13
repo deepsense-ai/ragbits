@@ -103,9 +103,7 @@ export function ConversationPage({
             </button>
             <header>
                 <div>
-                    <p className="eyebrow">
-                        {agent.toUpperCase()} / CONVERSATION
-                    </p>
+                    <p className="eyebrow">Project · Conversation</p>
                     <h1>{payload?.title || conversationId}</h1>
                     <p>
                         Read from this launcher’s replicated copy, so it opens whether or not the
@@ -116,13 +114,13 @@ export function ConversationPage({
 
             <section className="panel">
                 <div className="conversationFacts">
-                    <Field label="CONVERSATION" value={conversationId} />
-                    <Field label="TENANT" value={tenantId} />
-                    <Field label="OWNER" value={payload?.user_id ?? null} />
+                    <Field label="Conversation" value={conversationId} />
+                    <Field label="Tenant" value={tenantId} />
+                    <Field label="Owner" value={payload?.user_id ?? null} />
                     <Field label="SDK" value={payload?.sdk ?? null} />
-                    <Field label="STARTED" value={when(payload?.created_at ?? null)} />
-                    <Field label="LAST ACTIVITY" value={when(payload?.updated_at ?? null)} />
-                    <Field label="TURNS" value={payload ? String(payload.turns.length) : null} />
+                    <Field label="Started" value={when(payload?.created_at ?? null)} />
+                    <Field label="Last activity" value={when(payload?.updated_at ?? null)} />
+                    <Field label="Turns" value={payload ? String(payload.turns.length) : null} />
                 </div>
 
                 {load.kind === 'loading' && <div className="empty">loading…</div>}

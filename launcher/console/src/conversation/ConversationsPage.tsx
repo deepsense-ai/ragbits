@@ -68,8 +68,11 @@ function useRead<T>(url: string | null): Load<T> {
 }
 
 export function ConversationsPage({
+    preferred,
     openConversation,
 }: {
+    /** The console's current project — where the listing starts unless one was already looked at. */
+    preferred?: string
     openConversation: (e: React.MouseEvent | undefined, target: ConversationTarget) => void
 }) {
     const projects = useRead<{ projects: ProjectRow[] }>(projectsEndpoint())
@@ -85,7 +88,7 @@ export function ConversationsPage({
     // Settle on a project as soon as the record names one, preferring the last one looked at.
     useEffect(() => {
         if (!known.length) return
-        const chosen = initialProject(known, project || remembered)
+        const chosen = initialProject(known, project || remembered || preferred || '')
         if (chosen !== project) setProject(chosen)
         remembered = chosen
     }, [known, project])
@@ -107,9 +110,9 @@ export function ConversationsPage({
         <main>
             <header>
                 <div>
-                    <p className="eyebrow">AGENT CONSOLE / CONVERSATIONS</p>
+                    <p className="eyebrow">Project · Conversations</p>
                     <h1>Conversations</h1>
-                    <p>Every conversation your agents have had. Opens even when a project is stopped.</p>
+                    <p>Every conversation this project has had. Opens even when the project is stopped.</p>
                 </div>
             </header>
 
@@ -119,9 +122,12 @@ export function ConversationsPage({
                         <h2>{project || 'Conversations'}</h2>
                         <p>Newest first. Click one to read it.</p>
                     </div>
-                    <label className="conversationField">
-                        <small>PROJECT</small>
+                    {/* The console is one project's; the picker only earns its place once the
+                        record names more than one (a removed project still counts). */}
+                    {known.length > 1 && <label className="conversationField">
+                        <small>Project</small>
                         <select
+                            aria-label="Project"
                             value={project}
                             onChange={(e) => {
                                 remembered = e.target.value
@@ -135,7 +141,7 @@ export function ConversationsPage({
                                 </option>
                             ))}
                         </select>
-                    </label>
+                    </label>}
                 </div>
                 <div className="filterBar">
                     <input
@@ -165,7 +171,7 @@ export function ConversationsPage({
                 {projects.kind === 'ok' && !known.length ? (
                     <div className="empty">
                         <b>No conversations yet</b>
-                        <p>Once someone talks to one of your agents, it will show up here.</p>
+                        <p>Once someone talks to this project, it will show up here.</p>
                     </div>
                 ) : listing.kind === 'loading' ? (
                     <div className="empty">loading…</div>

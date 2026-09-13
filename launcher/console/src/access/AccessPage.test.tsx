@@ -131,7 +131,7 @@ const chip = (scope: HTMLElement, state: string) => within(scope).getByText(stat
 
 describe('AccessPage', () => {
     it('joins usage onto the directory and shows unknown usage as unknown, not zero', async () => {
-        render(<AccessPage project="classify" onBack={() => {}} />)
+        render(<AccessPage project="classify" />)
 
         const ada = await row('Ada Lovelace')
         expect(within(ada).getByText('$1.25')).toBeInTheDocument()
@@ -146,7 +146,7 @@ describe('AccessPage', () => {
     })
 
     it('will not offer to edit a user the directory never recorded', async () => {
-        render(<AccessPage project="classify" onBack={() => {}} />)
+        render(<AccessPage project="classify" />)
 
         const guest = await row('guest')
         expect(chip(guest, 'unmanaged')).toBeInTheDocument()
@@ -165,7 +165,7 @@ describe('AccessPage', () => {
                 patch: () => new Response(JSON.stringify({ detail: 'Unknown user' }), { status: 404 }),
             })
         )
-        render(<AccessPage project="classify" onBack={() => {}} />)
+        render(<AccessPage project="classify" />)
 
         const ada = await row('Ada Lovelace')
         const access = within(ada).getByRole('switch', { name: /allow access/ })
@@ -187,7 +187,7 @@ describe('AccessPage', () => {
                 patch: () => new Response('unknown user\n', { status: 404 }),
             })
         )
-        render(<AccessPage project="classify" onBack={() => {}} />)
+        render(<AccessPage project="classify" />)
 
         const ada = await row('Ada Lovelace')
         fireEvent.click(within(ada).getByRole('switch', { name: /allow access/ }))
@@ -205,7 +205,7 @@ describe('AccessPage', () => {
                 patch: () => ok(confirmed),
             })
         )
-        render(<AccessPage project="classify" onBack={() => {}} />)
+        render(<AccessPage project="classify" />)
 
         const ada = await row('Ada Lovelace')
         fireEvent.click(within(ada).getByRole('switch', { name: /allow access/ }))
@@ -229,7 +229,7 @@ describe('AccessPage', () => {
                     ),
             })
         )
-        render(<AccessPage project="classify" onBack={() => {}} />)
+        render(<AccessPage project="classify" />)
 
         // Both the panel's explanation and the metric tile's subtitle say so.
         expect(await screen.findByText(/aggregate holds no record of it/i)).toBeInTheDocument()
@@ -241,7 +241,7 @@ describe('AccessPage', () => {
     it('keeps a confirmed change and clears the error', async () => {
         const confirmed = { user_id: 'ada', roles: [], disabled: true, in_directory: true }
         vi.stubGlobal('fetch', serve({ list: () => ok(listing()), patch: () => ok(confirmed) }))
-        render(<AccessPage project="classify" onBack={() => {}} />)
+        render(<AccessPage project="classify" />)
 
         const ada = await row('Ada Lovelace')
         fireEvent.click(within(ada).getByRole('switch', { name: /allow access/ }))
@@ -262,7 +262,7 @@ describe('AccessPage', () => {
                     ),
             })
         )
-        render(<AccessPage project="classify" onBack={() => {}} />)
+        render(<AccessPage project="classify" />)
 
         expect(await screen.findByText(/aggregate holds no record of it/i)).toBeInTheDocument()
     })
@@ -275,7 +275,7 @@ describe('AccessPage', () => {
                     ok(listing({ directory: { available: true, truncated: true, instance: 'travel' } })),
             })
         )
-        render(<AccessPage project="classify" onBack={() => {}} />)
+        render(<AccessPage project="classify" />)
 
         expect(await screen.findByRole('status')).toHaveTextContent(/capped/i)
     })
@@ -285,7 +285,7 @@ describe('AccessPage', () => {
             'fetch',
             serve({ list: () => ok(listing({ directory: { available: false, truncated: false, instance: 'travel' } })) })
         )
-        render(<AccessPage project="classify" onBack={() => {}} />)
+        render(<AccessPage project="classify" />)
 
         // Analytics answered, auth is simply not installed — a usable tab, not a gateway error.
         expect(await screen.findByRole('status')).toHaveTextContent(/no user directory/i)
@@ -294,14 +294,14 @@ describe('AccessPage', () => {
 
     it('explains an unreachable project instead of showing an empty user list', async () => {
         vi.stubGlobal('fetch', serve({ list: () => new Response('project is not running\n', { status: 503 }) }))
-        render(<AccessPage project="classify" onBack={() => {}} />)
+        render(<AccessPage project="classify" />)
 
         expect(await screen.findByText('Access is unavailable')).toBeInTheDocument()
         expect(screen.getByRole('alert')).toHaveTextContent(/project is not running/)
     })
 
     it('filters by the search box', async () => {
-        render(<AccessPage project="classify" onBack={() => {}} />)
+        render(<AccessPage project="classify" />)
         await screen.findByText('Ada Lovelace')
 
         fireEvent.change(screen.getByRole('searchbox', { name: 'Search users' }), { target: { value: 'quiet' } })
@@ -313,7 +313,7 @@ describe('AccessPage', () => {
     it('opens a per-user panel without asking the server for anything more', async () => {
         const fetchMock = serve({ list: () => ok(listing()) })
         vi.stubGlobal('fetch', fetchMock)
-        render(<AccessPage project="classify" onBack={() => {}} />)
+        render(<AccessPage project="classify" />)
 
         // `^` because the roles summary also expands this row, and its label ends with the name.
         fireEvent.click(await screen.findByRole('button', { expanded: false, name: /^Ada Lovelace/ }))
@@ -327,7 +327,7 @@ describe('AccessPage', () => {
         // five pills wide in a table cell, which crowded the name out of its own column.
         const fetchMock = serve({ list: () => ok(listing()) })
         vi.stubGlobal('fetch', fetchMock)
-        render(<AccessPage project="classify" onBack={() => {}} />)
+        render(<AccessPage project="classify" />)
 
         const ada = await row('Ada Lovelace')
         expect(within(ada).queryByRole('switch', { name: /admin role/ })).toBeNull()
@@ -341,7 +341,7 @@ describe('AccessPage', () => {
         // The one being granted access for the first time is exactly the one analytics has never
         // seen, and the panel used to return early on missing usage — hiding the control from them.
         vi.stubGlobal('fetch', serve({ list: () => ok(listing()) }))
-        render(<AccessPage project="classify" onBack={() => {}} />)
+        render(<AccessPage project="classify" />)
 
         const quiet = await row('Quiet Newcomer')
         fireEvent.click(within(quiet).getByRole('button', { name: 'Roles for Quiet Newcomer' }))
@@ -365,7 +365,7 @@ describe('adding a user', () => {
     }
 
     const openForm = async () => {
-        render(<AccessPage project="classify" onBack={() => {}} />)
+        render(<AccessPage project="classify" />)
         fireEvent.click(await screen.findByRole('button', { name: 'Add user' }))
         return screen.getByRole('form', { name: 'Add a user' })
     }
@@ -407,7 +407,7 @@ describe('adding a user', () => {
                     ok(listing({ directory: { available: true, truncated: false, instance: 'travel', providers: [] } })),
             })
         )
-        render(<AccessPage project="classify" onBack={() => {}} />)
+        render(<AccessPage project="classify" />)
         await screen.findByRole('checkbox', { name: 'Select Ada Lovelace' })
         expect(screen.queryByRole('button', { name: 'Add user' })).not.toBeInTheDocument()
     })
@@ -523,7 +523,7 @@ describe('adding a local password account', () => {
 
     const openWith = async (post?: (body: unknown) => Response) => {
         vi.stubGlobal('fetch', serve({ list: () => ok(bothProviders()), post }))
-        render(<AccessPage project="classify" onBack={() => {}} />)
+        render(<AccessPage project="classify" />)
         fireEvent.click(await screen.findByRole('button', { name: 'Add user' }))
         return screen.getByRole('form', { name: 'Add a user' })
     }
@@ -619,7 +619,7 @@ describe('adding a local password account', () => {
 
     it('falls back to the held-until-first-sign-in half when the project stores no passwords', async () => {
         vi.stubGlobal('fetch', serve({ list: () => ok(listing()) }))
-        render(<AccessPage project="classify" onBack={() => {}} />)
+        render(<AccessPage project="classify" />)
         fireEvent.click(await screen.findByRole('button', { name: 'Add user' }))
         const form = screen.getByRole('form', { name: 'Add a user' })
         expect(within(form).queryByLabelText('Signs in with')).not.toBeInTheDocument()

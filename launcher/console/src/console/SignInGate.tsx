@@ -46,6 +46,17 @@ async function admittedWithoutSession(): Promise<boolean> {
     }
 }
 
+/** The gate's identity line: the console's mark over its name. The mark is decorative — the
+ *  eyebrow already says whose console this is — so it is hidden from assistive tech. */
+function GateBrand() {
+    return (
+        <div className="gateBrand">
+            <span className="gateMark" aria-hidden="true">R</span>
+            <p className="eyebrow">Ragbits console</p>
+        </div>
+    )
+}
+
 export function SignInGate({ children }: { children: (session: SessionInfo | null, signOut: (() => void) | null, recheck: () => void) => ReactNode }) {
     const [state, setState] = useState<GateState>({ kind: 'loading' })
     const check = useCallback(async () => {
@@ -80,10 +91,10 @@ export function SignInGate({ children }: { children: (session: SessionInfo | nul
         return (
             <div className="gate">
                 <section className="gatePanel">
-                    <p className="eyebrow">AGENT CONSOLE</p>
+                    <GateBrand />
                     <h1>The launcher is not answering</h1>
                     <p className="gateNote">The console could not read the sign-in state — the launcher may be starting, restarting, or unreachable from here.</p>
-                    <button className="gatePrimary" onClick={check}>Retry</button>
+                    <button className="btn primary gatePrimary" onClick={check}>Retry</button>
                 </section>
             </div>
         )
@@ -97,7 +108,7 @@ export function SignInGate({ children }: { children: (session: SessionInfo | nul
     return (
         <div className="gate">
             <section className="gatePanel">
-                <p className="eyebrow">AGENT CONSOLE</p>
+                <GateBrand />
                 <h1>No way in from here</h1>
                 <p className="gateNote">
                     {state.session.edge_configured
@@ -160,34 +171,34 @@ function SignIn({ session, error, onSignedIn }: { session: SessionInfo; error?: 
     return (
         <div className="gate">
             <form className="gatePanel" onSubmit={submit}>
-                <p className="eyebrow">AGENT CONSOLE</p>
+                <GateBrand />
                 <h1>Sign in</h1>
                 {refusal && <p className="gateError" role="alert">{refusal}</p>}
                 {providers.length > 0 && <div className="gateProviders">
                     {providers.map((provider) => provider.configured ? (
                         // A plain navigation, not fetch: the launcher answers with a 302 to the
                         // issuer and the browser has to follow it.
-                        <a key={provider.name} className="gateProvider" href={`/ragbits/api/login/${encodeURIComponent(provider.name)}`} onClick={() => setBounced('')}>
+                        <a key={provider.name} className="btn gateProvider" href={`/ragbits/api/login/${encodeURIComponent(provider.name)}`} onClick={() => setBounced('')}>
                             Continue with {provider.display_name}
                         </a>
                     ) : (
                         // Declared in config.toml but unfinished. Shown, not hidden: an operator
                         // who wrote it there should see why it does nothing.
-                        <span key={provider.name} className="gateProvider disabled" title={`This launcher's config.toml declares ${provider.name} but sets no ${provider.missing}.`} aria-disabled="true">
+                        <span key={provider.name} className="btn gateProvider disabled" title={`This launcher's config.toml declares ${provider.name} but sets no ${provider.missing}.`} aria-disabled="true">
                             {provider.display_name} — needs {provider.missing}
                         </span>
                     ))}
                 </div>}
                 {providers.length > 0 && session.password_login && <p className="gateOr"><span>or</span></p>}
                 {!session.password_login ? null : <>
-                <label><span>SUBJECT</span>
+                <label><span>Subject</span>
                     <input autoFocus autoComplete="username" value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="you@company.com" />
                 </label>
-                <label><span>PASSWORD</span>
+                <label><span>Password</span>
                     <input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
                 </label>
                 {failure && <p className="gateError" role="alert">{failure}</p>}
-                <button className="gatePrimary" disabled={busy || !subject || !password}>{busy ? 'Signing in…' : 'Sign in'}</button>
+                <button className="btn primary gatePrimary" disabled={busy || !subject || !password}>{busy ? 'Signing in…' : 'Sign in'}</button>
                 </>}
             </form>
         </div>
@@ -238,33 +249,33 @@ function ChangePasswordForm({ subject, onDone, onSignOut }: { subject: string; o
         return (
             <div className="gate">
                 <section className="gatePanel">
-                    <p className="eyebrow">AGENT CONSOLE</p>
+                    <GateBrand />
                     <h1>Password changed — sign in again</h1>
                     <p className="gateNote">The new password for <b>{subject}</b> is saved. The launcher could not carry your session across the change, so sign in with it now.</p>
-                    <button className="gatePrimary" onClick={onDone}>Go to sign-in</button>
+                    <button className="btn primary gatePrimary" onClick={onDone}>Go to sign-in</button>
                 </section>
             </div>
         )
     return (
         <div className="gate">
             <form className="gatePanel" onSubmit={submit}>
-                <p className="eyebrow">AGENT CONSOLE</p>
+                <GateBrand />
                 <h1>Choose your password</h1>
                 <p className="gateNote">The password for <b>{subject}</b> was set for you. Pick your own before anything else — the launcher holds every other door shut until you do.</p>
-                <label><span>CURRENT PASSWORD</span>
+                <label><span>Current password</span>
                     <input type="password" autoFocus autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} />
                 </label>
-                <label><span>NEW PASSWORD</span>
+                <label><span>New password</span>
                     <input type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} aria-invalid={tooShort} />
                     {tooShort && <em className="gateError">At least {MIN_PASSWORD_LENGTH} characters.</em>}
                 </label>
-                <label><span>REPEAT IT</span>
+                <label><span>Repeat it</span>
                     <input type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} aria-invalid={mismatch} />
                     {mismatch && <em className="gateError">The two do not match.</em>}
                 </label>
                 {failure && <p className="gateError" role="alert">{failure}</p>}
-                <button className="gatePrimary" disabled={busy || !current || !next || next !== confirm || tooShort}>{busy ? 'Saving…' : 'Set password'}</button>
-                <button type="button" className="gateQuiet" onClick={onSignOut}>Sign out</button>
+                <button className="btn primary gatePrimary" disabled={busy || !current || !next || next !== confirm || tooShort}>{busy ? 'Saving…' : 'Set password'}</button>
+                <button type="button" className="btn quiet gateQuiet" onClick={onSignOut}>Sign out</button>
             </form>
         </div>
     )

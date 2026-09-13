@@ -61,7 +61,7 @@ import {
  * this only remembers which of them to open so a reload does not silently move you
  * back onto someone else's shared layout.
  */
-const SOURCE_KEY = 'hostapp.analytics.layoutSource'
+const SOURCE_KEY = 'rb2.analytics.layoutSource'
 
 const sourcePreference = {
   read(project: string): LayoutSource | null {

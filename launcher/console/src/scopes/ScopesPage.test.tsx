@@ -75,7 +75,7 @@ afterEach(() => {
     vi.unstubAllGlobals()
 })
 
-const page = (held: Permissions) => render(<ScopesPage project="travel" held={held} onBack={() => {}} />)
+const page = (held: Permissions) => render(<ScopesPage project="travel" held={held} />)
 
 describe('ScopesPage', () => {
     it('shows the catalog read-only and reaches the project only through the relay', async () => {

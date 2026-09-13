@@ -70,13 +70,16 @@ import {
 import { type ConversationTarget, openableConversation } from '../conversation/conversationState'
 
 
-/** What the page hands the dashboard: for now, where a clicked conversation should open. */
+/** What the page hands the dashboard: where a clicked conversation should open, and which project the console is about. */
 export interface AnalyticsOptions {
     openConversation?: (target: ConversationTarget) => void
+    /** Read at load time, so the console's current project wins over the first source listed. */
+    preferredProject?: () => string | undefined
 }
 
 /** Set by `mountAnalytics`; `null` when the host wired no reader, which keeps every row inert. */
 let openConversation: ((target: ConversationTarget) => void) | null = null
+let preferredProject: (() => string | undefined) | null = null
 
 /** Only what this file calls on a viewer element. */
 interface ViewerElement extends HTMLElement {
@@ -1125,6 +1128,11 @@ async function main(): Promise<void> {
             return option
         })
     )
+    // The console is one project's console: start on it, and with a single source there is
+    // nothing to pick — the field would only restate the sidebar.
+    const wanted = preferredProject?.()
+    if (wanted && sources.some((source) => source.name === wanted)) toolbar.project.value = wanted
+    toolbar.project.closest<HTMLElement>('.analytics-field')?.toggleAttribute('hidden', sources.length === 1)
     const selected = () => sources.find((source) => source.name === toolbar.project.value) ?? sources[0]
     const reload = () => {
         if (live.dirty && !confirm('Discard unsaved layout changes?')) {
@@ -1318,6 +1326,7 @@ async function main(): Promise<void> {
  */
 export function mountAnalytics(root: HTMLElement, options: AnalyticsOptions = {}): () => void {
     openConversation = options.openConversation ?? null
+    preferredProject = options.preferredProject ?? null
     mountGeneration += 1
     toolbar = {
         project: root.querySelector<HTMLSelectElement>('#project')!,
@@ -1338,13 +1347,13 @@ export function mountAnalytics(root: HTMLElement, options: AnalyticsOptions = {}
         void analyticsApi(project).fetchLayouts().then(layouts => {
             if (live.tableSet !== tableSet) return
             const layout = layouts.personal ?? layouts.main
-            if (!layout) { setStatus('No saved Sensei layout exists for this project.'); return }
+            if (!layout) { setStatus('No saved business layout exists for this project.'); return }
             for (const panel of [...layout.panels].reverse()) {
                 if (!BUSINESS_TABLES.includes(panel.table as typeof BUSINESS_TABLES[number])) continue
                 addCustomPanel(`business_${panel.table}` as TableName, panel)
             }
             setLayoutStatus('unsaved imported panels')
-            setStatus('Imported your Sensei panels. Save as mine to keep them in this layout.')
+            setStatus('Imported your business panels. Save as mine to keep them in this layout.')
         }).catch(cause => setStatus(`Could not import layout: ${cause instanceof Error ? cause.message : String(cause)}`, true))
     })
     const beforeUnload = (event: BeforeUnloadEvent) => {

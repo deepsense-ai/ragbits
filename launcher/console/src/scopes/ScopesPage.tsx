@@ -328,10 +328,9 @@ function UserAssignments({ project, tenant, catalog, mayEdit }: {
     )
 }
 
-export function ScopesPage({ project, held, onBack }: {
+export function ScopesPage({ project, held }: {
     project: string
     held: Permissions | undefined
-    onBack: () => void
 }) {
     const mayEdit = allows(held, PROJECT_SCOPES_MANAGE, project)
     const [tenants, setTenants] = useState<TenantsPayload | null>(null)
@@ -367,9 +366,8 @@ export function ScopesPage({ project, held, onBack }: {
 
     return (
         <main className="accessScreen scopeScreen">
-            <button className="back" onClick={onBack}>← {project}</button>
             <header><div>
-                <p className="eyebrow">PROJECT / {project.toUpperCase()}</p>
+                <p className="eyebrow">Project · {project}</p>
                 <h1>Scopes &amp; permissions</h1>
                 <p>What this project&apos;s users may reach: the scopes its application declares, what each of its roles confers, and the exceptions made for one person. {mayEdit ? '' : 'You can read these, not change them.'}</p>
             </div>{several && tenant && (

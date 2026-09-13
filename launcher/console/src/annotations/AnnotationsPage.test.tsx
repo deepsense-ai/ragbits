@@ -83,7 +83,7 @@ function serve(options: { conflictOnce?: AnnotationsDocument; detailStatus?: num
 }
 
 async function open(held = permissions(ANNOTATIONS_READ, ANNOTATIONS_MANAGE)) {
-    render(<AnnotationsPage project="shop" held={held} onBack={() => {}} />)
+    render(<AnnotationsPage project="shop" held={held} />)
     await waitFor(() => expect(screen.queryByText('Loading…')).toBeNull())
 }
 

@@ -1,31 +1,54 @@
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=DM+Mono:wght@400;500&display=swap');
-:root{font-family:'DM Sans',sans-serif;color:#17211b;background:#f4f6f2;font-synthesis:none;--ctl-h:34px;--ctl-pad:0 12px;--ctl-radius:9px;--gap-1:8px;--gap-2:14px;--gap-3:22px;--line:#d8ded5;--line-soft:#e6ece0;--ink:#33413a;--ink-dim:#78837c;--ink-faint:#8a968d;--wash:#f7faf4;--accent:#8fc45c;--accent-line:#7fae4e;--accent-wash:#eef5e6}*{box-sizing:border-box}body{margin:0}button,a{font:inherit}.shell{min-height:100vh;display:grid;grid-template-columns:250px 1fr}aside{background:#13231b;color:#dfe9e2;padding:27px 18px;display:flex;flex-direction:column;position:sticky;top:0;height:100vh}.brand{display:flex;align-items:center;gap:11px;font-size:18px;color:#f5faf6;text-decoration:none;padding:0 8px}.brand span{display:grid;place-items:center;width:34px;height:34px;border-radius:11px;background:#c8f06d;color:#17211b;font-weight:800}.brand strong{font-weight:600}nav{display:grid;gap:3px;margin-top:57px}nav p,.projectNav p{font:500 10px 'DM Mono';letter-spacing:1.8px;color:#72887b;margin:0 10px 10px}nav a,.projectNav a{display:flex;align-items:center;gap:12px;padding:11px 12px;color:#a7b7ad;text-decoration:none;border-radius:8px;font-size:14px}nav a:hover,nav .active,.projectNav a:hover,.projectNav .selected{color:#fff;background:#ffffff10}nav a:first-of-type{margin-top:2px}.projectNav{margin-top:38px;display:grid;gap:2px}.projectNav a{font-size:13px;padding:8px 12px}.projectNav i{width:7px;height:7px;border-radius:50%;background:#687970}.projectNav i.online{background:#9fd75e;box-shadow:0 0 0 3px #9fd75e22}.projectNav small{color:#809187;margin:10px 12px;font-size:11px}.identity{margin-top:auto;display:grid;border-top:1px solid #ffffff18;padding:18px 8px 0}.identity small{color:#8fa298;margin-top:3px;overflow:hidden;text-overflow:ellipsis}main{padding:50px clamp(26px,5vw,76px);max-width:1500px;width:100%}header{display:flex;justify-content:space-between;align-items:flex-start;gap:20px}h1{font-size:42px;margin:4px 0 7px;letter-spacing:-1.5px}header p,.panelHead p{color:#6b776f;margin:0;line-height:1.5}.eyebrow{font:500 11px 'DM Mono';letter-spacing:1.8px;color:#648148!important}.health{background:#fff;padding:10px 15px;border:1px solid #dfe5dc;border-radius:99px;white-space:nowrap}.health i{display:inline-block;width:8px;height:8px;background:#5da82e;border-radius:50%;margin-right:6px}.metrics{display:grid;grid-template-columns:repeat(3,minmax(140px,1fr));gap:16px;margin:40px 0 25px}.metrics article{background:#fff;border:1px solid #dfe5dc;border-radius:14px;padding:20px 22px}.metrics small,.detailRows small,.activity small{font:500 10px 'DM Mono';color:#78837c;letter-spacing:1.3px}.metrics b{display:block;font-size:32px;margin:9px 0 3px}.metrics span{color:#819087;font-size:12px}.panel{background:#fff;border:1px solid #dfe5dc;border-radius:15px;padding:25px;margin-bottom:18px}.panelHead{display:flex;align-items:center;justify-content:space-between;margin-bottom:22px}.panel h2,.drawer h2,.marketplace h2{margin:0 0 5px;font-size:20px}:where(.panel) button,:where(.drawer) button{border:1px solid #d8ded5;background:#f8faf7;color:#405a45;border-radius:8px;padding:8px 12px;cursor:pointer}.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:15px}.project{position:relative;--card-row:43px;--card-inset:20px;display:block;text-align:left;width:100%;border:1px solid #e0e5de;border-radius:12px;padding:19px;background:#fff;color:inherit;cursor:pointer;transition:.18s box-shadow,.18s transform}.project:hover{box-shadow:0 10px 28px #18322012;transform:translateY(-2px)}.projectTop{display:flex;align-items:center;gap:12px}.projectTop>div{min-width:0}.project h3,.projectTop p{overflow-wrap:anywhere}.avatar{width:var(--card-row,43px);height:var(--card-row,43px);display:grid;place-items:center;background:#e8f1dc;color:#47602d;border-radius:10px;font-weight:700}.project h3,.pluginRow h3{margin:0;font-size:16px}.projectTop p,.pluginRow p{margin:3px 0 0;color:#7b857e;font:12px 'DM Mono'}.state{margin-left:auto;margin-right:30px;border-radius:99px;padding:5px 9px;font-size:11px;background:#eef0ed;color:#66736a}.state.healthy{background:#e6f5db;color:#39751d}.state.starting{background:#fff3cd;color:#856b0f}.state.large{font-size:13px;margin-top:7px}.cardStats{display:flex;flex-wrap:wrap;gap:13px 22px;border-top:1px solid #edf0eb;margin-top:18px;padding-top:15px}.cardStats span{display:grid;gap:4px;min-width:0}.cardStats b{font-size:12px;font-weight:600;overflow-wrap:anywhere}.cardStats small{font-size:10px;color:#89948d}.activity{display:flex;justify-content:space-between;align-items:end;gap:12px;margin-top:17px;padding-top:14px;border-top:1px solid #edf0eb}.activity p{max-width:210px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px;margin:6px 0 3px;color:#506057}.activity em{font-style:normal;font-size:10px;color:#9aa49d}.sparkline{width:84px;height:30px;display:flex;align-items:end;justify-content:space-between;gap:3px;color:#9aa49d;font-size:10px}.sparkline span{align-self:center;white-space:nowrap}.sparkline.live{justify-content:center}.spark{display:block}.sparkLine{stroke:#7fae4e;stroke-width:1.5;stroke-linejoin:round;stroke-linecap:round}.sparkArea{fill:#c8f06d4d}.usageRow{display:grid;grid-template-columns:1fr 360px;gap:26px;align-items:center}.usageSpark{display:grid;gap:9px;justify-items:start}.usageSpark small{font:500 10px 'DM Mono';color:#78837c;letter-spacing:1.3px}.usageSpark em{font-style:normal;font-size:11px;color:#9aa49d;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}.cardLinks{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:18px}.cardLink{display:block;color:#557144;font-size:12px;font-weight:600;text-decoration:none}.cardLink b{font-size:16px;margin-left:4px}.cardLink.chat{margin-right:auto;color:#314b38}.cardLink.chat span{font:11px 'DM Mono';color:#7b857e;margin-left:5px}.cardLink.chat:hover{text-decoration:underline}.project:focus-visible{outline:2px solid #7fae4e;outline-offset:2px}.empty{padding:38px;text-align:center;color:#78837c}.empty code{display:block;margin:12px}.error{background:#fff0ed;color:#a63b2b;border:1px solid #f0c8c0;padding:12px 16px;border-radius:8px}.toast{position:fixed;right:22px;top:18px;z-index:20;max-width:400px}.pluginIntro{display:flex;gap:16px;align-items:center;background:#eff6e7;border-color:#d8e8c8}.pluginIntro h2{margin-bottom:3px}.pluginMark{display:grid;place-items:center;background:#c8f06d;color:#3f5b2d;border-radius:12px;width:43px;height:43px;font-size:22px}.pluginList{display:grid}.pluginRow{display:flex;align-items:center;gap:13px;padding:15px 0;border-bottom:1px solid #edf0eb}.pluginRow:last-child{border:0}.pluginIcon{display:grid;place-items:center;width:36px;height:36px;border-radius:9px;background:#edf2e9;color:#557144;font-weight:700}.pluginRow>span{margin-left:auto;background:#f0f2ef;color:#6d7b72;border-radius:99px;padding:5px 9px;font-size:11px}.pluginRow>span.enabled{background:#e6f5db;color:#39751d}.marketplace{border:1px dashed #b9c8b9;border-radius:15px;padding:25px;display:flex;justify-content:space-between;align-items:center;color:#557144;background:#fbfcfa}.marketplace p:not(.eyebrow){color:#728078;margin:0;max-width:610px;line-height:1.5}.marketplace>span{border:1px solid #ccd9ca;border-radius:99px;padding:7px 11px;font-size:11px;white-space:nowrap}.back{border:0;background:none;color:#557144;padding:0;margin-bottom:30px;cursor:pointer}.detailGrid{display:grid;grid-template-columns:1fr 300px;gap:18px;margin:30px 0 18px}.mono{font:12px 'DM Mono'}.detailRows{display:grid;grid-template-columns:repeat(4,1fr);gap:18px}.detailRows div{display:grid;gap:7px}.detailRows b{font-size:14px}.actionsPanel{display:grid;align-content:start;gap:10px}.actionsPanel h2{margin-bottom:7px}.actionsPanel button,.actionsPanel a{border:1px solid #d8ded5;background:#f8faf7;color:#405a45;border-radius:8px;padding:9px 11px;cursor:pointer;text-decoration:none;text-align:center;font-size:13px}.actionsPanel .primary{background:#314b38;border-color:#314b38;color:#fff}.logPreview{background:#f7f9f6;border-radius:9px;padding:15px;font:12px 'DM Mono';color:#506057;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.logPreview small{display:block;color:#929d95;margin-top:8px;font:11px 'DM Sans'}.backdrop{position:fixed;inset:0;background:#13231b66;display:flex;justify-content:flex-end;z-index:10}.drawer{width:min(680px,95vw);height:100%;overflow:auto;background:#fff;padding:30px;box-shadow:-12px 0 40px #14251b22}.drawerHead{display:flex;justify-content:space-between;align-items:flex-start;padding-bottom:22px;border-bottom:1px solid #e3e8e0}.user{display:grid;grid-template-columns:1fr auto auto auto;gap:16px;align-items:center;padding:17px 0;border-bottom:1px solid #edf0eb}.user>div{display:grid}.user small{color:#7c8780;margin-top:3px}.user label{font-size:12px;white-space:nowrap}@media(max-width:900px){.detailGrid{grid-template-columns:1fr}.detailRows{grid-template-columns:repeat(2,1fr)}.usageRow{grid-template-columns:1fr}}@media(max-width:760px){.shell{display:block}aside{height:auto;position:static;padding:18px 16px;display:block}.brand{display:inline-flex}.identity{display:none}nav{display:flex;margin-top:20px;gap:4px}nav p,.projectNav{display:none}nav a{padding:9px 10px}nav a span{display:none}main{padding:30px 16px}h1{font-size:34px}.metrics{grid-template-columns:1fr 1fr;margin-top:28px}.metrics article:last-child{grid-column:1/-1}.cards{grid-template-columns:1fr}.user{grid-template-columns:1fr 1fr}.user>div{grid-column:1/-1}.marketplace{display:block}.marketplace>span{display:inline-block;margin-top:18px}}
+/* --- Page styles ---------------------------------------------------------------------------------
+   Everything the shell (shell.css: tokens, controls, panels, pills) does not already say. Three
+   tones the shell uses literally are named here so no page sheet repeats the hex: the danger wash
+   and line behind a disabled row or a delete confirmation, and the warn line around a notice
+   (reports.css and conversation.css use them too). */
+:root{--bad-wash:#fff8f8;--bad-line:#f3c6c6;--warn-line:#f0dfc0}
 
-.instancePicker{display:grid;gap:6px;margin:20px 0 4px}.instancePicker span{font:500 10px 'DM Mono';letter-spacing:1.3px;color:#78837c}.instancePicker select{font:inherit;padding:8px 10px;border-radius:8px;border:1px solid #d8ded5;background:#f8faf7;color:#405a45}.instancePicker small{color:#7c8780;font-size:12px;line-height:1.5}
-.base{display:inline-block;border-radius:99px;padding:2px 8px;font:11px 'DM Mono';background:#eef0ed;color:#66736a;white-space:nowrap}.base.stale{background:#fff3cd;color:#856b0f}.base.unknown{color:#9aa49d}.project:has(.menuPop){z-index:6}.cardMenu{position:absolute;top:var(--card-inset);right:12.5px;height:var(--card-row);display:grid;place-items:center;z-index:5}.kebab{display:flex;align-items:center;justify-content:center;gap:2px;border:1px solid transparent;background:none;color:#8a958d;border-radius:8px;width:28px;height:28px;cursor:pointer;padding:0}.kebab i{width:3px;height:3px;flex:0 0 auto;border-radius:50%;background:currentColor}.kebab:hover,.kebab[aria-expanded=true]{background:#eef1ec;color:#3f5b2d;border-color:#dfe5dc}.menuPop{position:absolute;top:calc(100% + 6px);right:0;min-width:196px;background:#fff;border:1px solid #dfe5dc;border-radius:11px;box-shadow:0 12px 30px #16311e1f;padding:6px;display:grid;gap:2px}.menuPop button{display:block;width:100%;text-align:left;border:0;background:none;padding:9px 11px;border-radius:8px;font-size:13px;color:#33413a;cursor:pointer}.menuPop button:hover{background:#f1f5ed;color:#2c4a1f}
-.visuallyHidden{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}.accessNotice{margin:26px 0 0}.accessSearch{border:1px solid #d8ded5;background:#fff;border-radius:8px;padding:9px 12px;font-size:13px;min-width:220px;color:inherit}.accessBulk{display:flex;align-items:center;gap:10px;background:#f3f7ee;border:1px solid #dfe8d3;border-radius:10px;padding:10px 14px;margin-bottom:16px}.accessBulk b{font-size:13px;margin-right:auto}.accessTable{width:100%;border-collapse:collapse;font-size:13px}.accessTable th{text-align:left;padding:0 12px 12px;border-bottom:1px solid #e3e8e0;vertical-align:bottom}.accessTable th button{border:0;background:none;padding:0;font:500 10px 'DM Mono';letter-spacing:1.3px;color:#78837c;cursor:pointer;text-transform:uppercase}.accessTable th:not(:has(button)){font:500 10px 'DM Mono';letter-spacing:1.3px;color:#78837c;text-transform:uppercase;font-weight:500}.accessTable td{padding:13px 12px;border-bottom:1px solid #edf0eb;vertical-align:middle}.accessTable tr.isDisabled td{background:#fdf6f4}.accessTable .numeric{text-align:right}.accessTable th.numeric button{width:100%;text-align:right}.accessPick{width:28px;padding-right:0!important}.accessName{display:grid;gap:3px;border:0;background:none;padding:0;text-align:left;cursor:pointer;color:inherit}.accessName b{font-size:13px}.accessName small{color:#7c8780;font-size:11px}.accessName:hover b{text-decoration:underline}.accessState{border-radius:99px;padding:4px 9px;font-size:11px;background:#eef0ed;color:#66736a}.accessState.active{background:#e6f5db;color:#39751d}.accessState.disabled{background:#fbe4de;color:#a2432e}.accessState.unmanaged{background:#eef0ed;color:#6d7b72}.accessState.pending{background:#fdf2dd;color:#8a6412}.accessWarn{display:block;font-style:normal;font-size:10px;color:#9a6b2f;margin-top:4px}.accessUnknown{color:#9aa49d;font-size:11px}.accessDetail td{background:#f8faf7}.accessDetailBody{display:grid;grid-template-columns:1fr auto;gap:26px;align-items:center;padding:6px 0}.accessDetailBody .detailRows{grid-template-columns:repeat(4,minmax(90px,1fr));gap:16px}.accessTable{display:block;overflow-x:auto}.accessTools{display:flex;gap:8px;align-items:center}.accessMetrics{margin:0 0 18px}.accessRoles{white-space:nowrap}.accessRoles .rolePill{margin-right:9px}.rolePill,.accessSwitch{vertical-align:middle}.rolePill{border:1px solid #d8ded5;background:#fff;color:#6d7b72;border-radius:99px;padding:4px 11px;font-size:11px;line-height:1.45;cursor:pointer;transition:.15s}.rolePill:hover:not(:disabled){border-color:#9fc47a;color:#3f5b2d}.rolePill[aria-checked=true],.rolePill[aria-pressed=true]{background:#e8f1dc;border-color:#c3dfa0;color:#3f5b2d;font-weight:600}.accessSwitch{position:relative;flex:0 0 auto;width:38px;height:21px;border-radius:99px;border:1px solid #d8ded5;background:#ecefea;cursor:pointer;padding:0;transition:.16s}.accessSwitch i{position:absolute;top:2px;left:2px;width:15px;height:15px;border-radius:50%;background:#fff;box-shadow:0 1px 3px #16311e33;transition:.16s}.accessSwitch[aria-checked=true]{background:#8fc45c;border-color:#7fae4e}.accessSwitch[aria-checked=true] i{left:19px}.rolePill:disabled,.accessSwitch:disabled{opacity:.45;cursor:not-allowed}.accessPanel.compact .accessMetrics{grid-template-columns:repeat(3,1fr);gap:10px}.accessPanel.compact .metrics article{padding:13px 14px}.accessPanel.compact .metrics b{font-size:22px;margin:5px 0 2px}.accessPanel.compact .metrics span{font-size:11px}.accessPanel.compact .panel{padding:18px;background:#fff}.accessPanel.compact .panelHead{flex-direction:column;align-items:stretch;gap:12px}.accessPanel.compact .accessTable thead{display:none}.accessPanel.compact .accessTable,.accessPanel.compact .accessTable tbody{display:block;width:100%}.accessPanel.compact .accessTable tr{display:grid;grid-template-columns:22px minmax(0,1fr) auto auto;align-items:center;gap:3px 10px;padding:11px 0;border-bottom:1px solid #edf0eb}.accessPanel.compact .accessTable td{border:0;padding:0}.accessPanel.compact .accessTable td.accessPick{grid-area:1/1/3/2}.accessPanel.compact .accessTable td:nth-child(2){grid-area:1/2/2/3}.accessPanel.compact .accessTable td:nth-child(3){grid-area:1/3/2/4;text-align:right}.accessPanel.compact .accessTable td.accessRoles{grid-area:1/4/2/5;display:flex;align-items:center;justify-content:flex-end;gap:10px}.accessPanel.compact .accessRoles .rolePill{margin-right:0}.accessPanel.compact .accessTable td:nth-child(5){grid-area:2/2/3/3;font-size:11px;color:#7c8780}.accessPanel.compact .accessTable td:nth-child(5)::before{content:'turns ';color:#9aa49d}.accessPanel.compact .accessTable td:nth-child(6){grid-area:2/3/3/4;font-size:11px;color:#7c8780;text-align:right}.accessPanel.compact .accessTable td:nth-child(7){grid-area:2/4/3/5;font-size:11px;color:#9aa49d;text-align:right}.accessPanel.compact .accessTable td:nth-child(4),.accessPanel.compact .accessTable td:nth-child(9){display:none}.accessPanel.compact .accessTable tr.accessDetail{display:block;padding:0}.accessPanel.compact .accessTable tr.accessDetail td{display:block;grid-area:auto}.accessPanel.compact .accessDetailBody{grid-template-columns:1fr;gap:14px}.accessPanel.compact .accessDetailBody .detailRows{grid-template-columns:repeat(2,1fr)}.accessPanel.compact .accessDetailBody svg{width:100%;height:44px}.accessPanel.compact .accessBulk{flex-wrap:wrap}
-.drawerActions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:flex-end}.drawerActions a,.drawerActions button{border:1px solid #d8ded5;background:#fff;color:#405a45;border-radius:8px;padding:7px 11px;cursor:pointer;text-decoration:none;font-size:13px;white-space:nowrap}.drawerActions a:hover,.drawerActions button:hover{border-color:#b9c8b9}.accessCreate{background:#f7faf4;border:1px solid #dfe8d3;border-radius:10px;padding:16px 18px;margin-bottom:18px;display:grid;gap:14px}.accessCreateNote{margin:0;font-size:12px;line-height:1.55;color:#66736a}.accessCreateNote b{color:#3f5b2d}.accessCreateFields{display:grid}.accessField{display:grid;gap:5px;align-content:start;min-width:0}
-.accessField>em{margin:0}.accessCreate label{display:grid;gap:5px;font-size:12px;color:#66736a}.accessCreate label>span{font:500 10px 'DM Mono';letter-spacing:1.3px;color:#78837c;text-transform:uppercase}.accessCreate input[type=email],.accessCreate input[type=text],.accessCreate input[type=password],.accessCreate select{border:1px solid #d8ded5;background:#fff;border-radius:8px;padding:9px 12px;font-size:13px;color:inherit;width:100%}.accessCreate input[aria-invalid=true]{border-color:#d8a294;background:#fffaf9}.accessFieldError{display:block;font-style:normal;font-size:11px;color:#a2432e}.accessCreateRoles{border:0;padding:0;margin:0}
+/* --- Project user access ---------------------------------------------------------------------- */
+.accessNotice{margin:26px 0 0}.accessSearch{min-height:var(--ctl-h);border:1px solid var(--line);background:var(--surface);border-radius:var(--ctl-radius);padding:var(--ctl-pad);font-size:13px;min-width:220px;color:inherit}.accessBulk{display:flex;align-items:center;gap:10px;background:var(--accent-wash);border:1px solid var(--accent-line);border-radius:10px;padding:10px 14px;margin-bottom:16px}.accessBulk b{font-size:13px;margin-right:auto}.accessTable{width:100%;border-collapse:collapse;font-size:13px}.accessTable th{text-align:left;padding:0 12px 12px;border-bottom:1px solid var(--line);vertical-align:bottom}.accessTable th button{border:0;background:none;padding:0;font:500 10px var(--font-mono);letter-spacing:1.3px;color:var(--ink-faint);cursor:pointer;text-transform:uppercase}.accessTable th:not(:has(button)){font:500 10px var(--font-mono);letter-spacing:1.3px;color:var(--ink-faint);text-transform:uppercase;font-weight:500}.accessTable td{padding:13px 12px;border-bottom:1px solid var(--line-soft);vertical-align:middle}.accessTable tr.isDisabled td{background:var(--bad-wash)}.accessTable .numeric{text-align:right}.accessTable th.numeric button{width:100%;text-align:right}.accessPick{width:28px;padding-right:0!important}.accessName{display:grid;gap:3px;border:0;background:none;padding:0;text-align:left;cursor:pointer;color:inherit}.accessName b{font-size:13px}.accessName small{color:var(--ink-faint);font-size:11px}.accessName:hover b{text-decoration:underline}.accessState{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:3px 9px;font-size:11.5px;font-weight:600;line-height:1.45;background:var(--line-soft);color:var(--ink-dim)}.accessState.active{background:var(--ok-bg);color:var(--ok)}.accessState.disabled{background:var(--bad-bg);color:var(--bad)}.accessState.unmanaged{background:var(--line-soft);color:var(--ink-dim)}.accessState.pending{background:var(--warn-bg);color:var(--warn)}.accessWarn{display:block;font-style:normal;font-size:10px;color:var(--warn);margin-top:4px}.accessUnknown{color:var(--ink-mute);font-size:11px}.accessDetail td{background:var(--wash)}.accessDetailBody{display:grid;grid-template-columns:1fr auto;gap:26px;align-items:center;padding:6px 0}.accessDetailBody .detailRows{grid-template-columns:repeat(4,minmax(90px,1fr));gap:16px}.accessTable{display:block;overflow-x:auto}.accessTools{display:flex;gap:8px;align-items:center}.accessMetrics{margin:0 0 18px}.accessRoles{white-space:nowrap}.accessRoles .rolePill{margin-right:9px}.rolePill,.accessSwitch{vertical-align:middle}.rolePill{border:1px solid var(--line);background:var(--surface);color:var(--ink-dim);border-radius:999px;padding:3px 10px;font-size:11.5px;font-weight:500;line-height:1.45;cursor:pointer;transition:.15s}.rolePill:hover:not(:disabled){border-color:var(--accent-line);color:var(--accent-hover)}.rolePill[aria-checked=true],.rolePill[aria-pressed=true]{background:var(--accent-soft);border-color:var(--accent-line);color:var(--accent-hover);font-weight:600}.accessSwitch{position:relative;flex:0 0 auto;width:38px;height:21px;border-radius:99px;border:1px solid var(--line);background:var(--line);cursor:pointer;padding:0;transition:.16s}.accessSwitch i{position:absolute;top:2px;left:2px;width:15px;height:15px;border-radius:50%;background:var(--surface);box-shadow:var(--shadow);transition:.16s}.accessSwitch[aria-checked=true]{background:var(--accent);border-color:var(--accent-hover)}.accessSwitch[aria-checked=true] i{left:19px}.rolePill:disabled,.accessSwitch:disabled{opacity:.45;cursor:not-allowed}.accessPanel.compact .accessMetrics{grid-template-columns:repeat(3,1fr);gap:10px}.accessPanel.compact .metrics article{padding:13px 14px}.accessPanel.compact .metrics b{font-size:22px;margin:5px 0 2px}.accessPanel.compact .metrics span{font-size:11px}.accessPanel.compact .panel{padding:18px;background:var(--surface)}.accessPanel.compact .panelHead{flex-direction:column;align-items:stretch;gap:12px}.accessPanel.compact .accessTable thead{display:none}.accessPanel.compact .accessTable,.accessPanel.compact .accessTable tbody{display:block;width:100%}.accessPanel.compact .accessTable tr{display:grid;grid-template-columns:22px minmax(0,1fr) auto auto;align-items:center;gap:3px 10px;padding:11px 0;border-bottom:1px solid var(--line-soft)}.accessPanel.compact .accessTable td{border:0;padding:0}.accessPanel.compact .accessTable td.accessPick{grid-area:1/1/3/2}.accessPanel.compact .accessTable td:nth-child(2){grid-area:1/2/2/3}.accessPanel.compact .accessTable td:nth-child(3){grid-area:1/3/2/4;text-align:right}.accessPanel.compact .accessTable td.accessRoles{grid-area:1/4/2/5;display:flex;align-items:center;justify-content:flex-end;gap:10px}.accessPanel.compact .accessRoles .rolePill{margin-right:0}.accessPanel.compact .accessTable td:nth-child(5){grid-area:2/2/3/3;font-size:11px;color:var(--ink-faint)}.accessPanel.compact .accessTable td:nth-child(5)::before{content:'turns ';color:var(--ink-mute)}.accessPanel.compact .accessTable td:nth-child(6){grid-area:2/3/3/4;font-size:11px;color:var(--ink-faint);text-align:right}.accessPanel.compact .accessTable td:nth-child(7){grid-area:2/4/3/5;font-size:11px;color:var(--ink-mute);text-align:right}.accessPanel.compact .accessTable td:nth-child(4),.accessPanel.compact .accessTable td:nth-child(9){display:none}.accessPanel.compact .accessTable tr.accessDetail{display:block;padding:0}.accessPanel.compact .accessTable tr.accessDetail td{display:block;grid-area:auto}.accessPanel.compact .accessDetailBody{grid-template-columns:1fr;gap:14px}.accessPanel.compact .accessDetailBody .detailRows{grid-template-columns:repeat(2,1fr)}.accessPanel.compact .accessDetailBody svg{width:100%;height:44px}.accessPanel.compact .accessBulk{flex-wrap:wrap}
+.accessCreate{background:var(--wash);border:1px solid var(--accent-line);border-radius:10px;padding:16px 18px;margin-bottom:18px;display:grid;gap:14px}.accessCreateNote{margin:0;font-size:12px;line-height:1.55;color:var(--ink-dim)}.accessCreateNote b{color:var(--accent-hover)}.accessCreateFields{display:grid}.accessField{display:grid;gap:5px;align-content:start;min-width:0}
+.accessField>em{margin:0}.accessCreate label{display:grid;gap:5px;font-size:12px;color:var(--ink-dim)}.accessCreate label>span{font:500 10px var(--font-mono);letter-spacing:1.3px;color:var(--ink-faint);text-transform:uppercase}.accessCreate input[type=email],.accessCreate input[type=text],.accessCreate input[type=password],.accessCreate select{min-height:var(--ctl-h);border:1px solid var(--line);background:var(--surface);border-radius:var(--ctl-radius);padding:var(--ctl-pad);font-size:13px;color:inherit;width:100%}.accessCreate input[aria-invalid=true]{border-color:var(--bad);background:var(--bad-wash)}.accessFieldError{display:block;font-style:normal;font-size:11px;color:var(--bad)}.accessCreateRoles{border:0;padding:0;margin:0}
 /* The legend is floated to make it behave as a block caption; whatever follows has to clear
    it or it wraps around the float and lands off to the right. */
-.accessCreateRoles>:not(legend){clear:both}.accessCreateRoles legend{float:left;width:100%;font:500 10px 'DM Mono';letter-spacing:1.3px;color:#78837c;text-transform:uppercase;margin-bottom:7px}.accessPanel.compact .accessCreateFields{grid-template-columns:1fr}.accessFieldHint{display:block;font-style:normal;font-size:11px;color:#9aa49d}.accessCreateToggle{display:flex;flex-direction:row;align-items:center;gap:7px;font-size:12px;color:#66736a}
-.gate{min-height:100vh;display:grid;place-items:center;background:#f4f6f2;padding:24px}.gatePanel{width:min(420px,94vw);background:#fff;border:1px solid #dfe5dc;border-radius:16px;padding:34px 32px;display:grid;gap:16px}.gatePanel h1{font-size:30px;margin:0;letter-spacing:-1px}.gatePanel label{display:grid;gap:6px}.gatePanel label>span{font:500 10px 'DM Mono';letter-spacing:1.3px;color:#78837c}.gatePanel input{border:1px solid #d8ded5;background:#fff;border-radius:8px;padding:10px 12px;font-size:14px;color:inherit;width:100%}.gatePanel input[aria-invalid=true]{border-color:#d8a294;background:#fffaf9}.gateNote{margin:0;color:#6b776f;font-size:13px;line-height:1.55}.gateError{margin:0;font-style:normal;font-size:12px;color:#a2432e}.gatePrimary{border:1px solid #314b38;background:#314b38;color:#fff;border-radius:8px;padding:11px;font-size:14px;cursor:pointer}.gatePrimary:disabled{opacity:.5;cursor:not-allowed}.gateQuiet{border:0;background:none;color:#557144;cursor:pointer;font-size:12px;padding:4px}.signOut{margin-top:12px;border:1px solid #ffffff2c;background:none;color:#a7b7ad;border-radius:8px;padding:7px 10px;font-size:12px;cursor:pointer}.signOut:hover{color:#fff;border-color:#ffffff55}
-.gateProviders{display:grid;gap:8px}.gateProvider{display:block;text-align:center;border:1px solid #d8ded5;background:#fff;color:#33413a;border-radius:8px;padding:11px;font-size:14px;text-decoration:none}.gateProvider:hover{border-color:#9fc47a;color:#3f5b2d}.gateOr{display:flex;align-items:center;gap:12px;margin:0;color:#9aa49d;font-size:12px}.gateOr::before,.gateOr::after{content:'';flex:1;height:1px;background:#e3e8e0}
-.gateProvider.disabled{color:#9aa49d;background:#f7f9f6;border-style:dashed;cursor:not-allowed}
+.accessCreateRoles>:not(legend){clear:both}.accessCreateRoles legend{float:left;width:100%;font:500 10px var(--font-mono);letter-spacing:1.3px;color:var(--ink-faint);text-transform:uppercase;margin-bottom:7px}.accessPanel.compact .accessCreateFields{grid-template-columns:1fr}.accessFieldHint{display:block;font-style:normal;font-size:11px;color:var(--ink-mute)}.accessCreateToggle{display:flex;flex-direction:row;align-items:center;gap:7px;font-size:12px;color:var(--ink-dim)}
+/* --- The sign-in gate: one white card on the ground, the console's mark over its name. The
+   buttons are `.btn`s — the card sits outside `main`, so the shell's element rules do not reach
+   it and the classes have to be explicit. */
+.gate{min-height:100vh;display:grid;place-items:center;background:var(--ground);padding:24px}
+.gatePanel{width:min(420px,94vw);background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:34px 32px;display:grid;gap:16px;box-shadow:var(--shadow)}
+.gateBrand{display:grid;gap:14px;justify-items:start}
+.gateBrand .eyebrow{margin:0}
+.gateMark{display:grid;place-items:center;width:34px;height:34px;border-radius:10px;background:var(--accent);color:#fff;font-weight:700;font-size:14px;letter-spacing:.5px}
+.gatePanel h1{font-size:28px;margin:0;letter-spacing:-.6px;color:var(--ink)}
+.gatePanel label{display:grid;gap:6px}
+.gatePanel label>span{font:500 10px var(--font-mono);letter-spacing:1.3px;text-transform:uppercase;color:var(--ink-faint)}
+.gatePanel input{min-height:var(--ctl-h);border:1px solid var(--line);background:var(--surface);border-radius:var(--ctl-radius);padding:var(--ctl-pad);font-size:14px;color:var(--ink);width:100%}
+.gatePanel input:focus-visible{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.gatePanel input[aria-invalid=true]{border-color:var(--bad);background:var(--bad-wash)}
+.gatePanel :is(button,a):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.gateNote{margin:0;color:var(--ink-dim);font-size:13px;line-height:1.55}
+.gateError{margin:0;font-style:normal;font-size:12px;color:var(--bad)}
+.gatePrimary{width:100%;font-size:14px}
+.gateQuiet{justify-self:center;font-size:12px}
+.gateProviders{display:grid;gap:8px}
+.gateProvider{width:100%;font-size:14px}
+.gateProvider.disabled{color:var(--ink-mute);background:var(--wash);border-style:dashed;cursor:not-allowed}
+.gateOr{display:flex;align-items:center;gap:12px;margin:0;color:var(--ink-mute);font-size:12px}.gateOr::before,.gateOr::after{content:'';flex:1;height:1px;background:var(--line)}
 
 /* --- One control scale for the access screens ---------------------------------------------------
    Every button, input, select and picker on these screens was styled where it happened to be used:
    five paddings and three radii between them, so no two controls on a row shared a height. One
    base, three modifiers, and the one-offs below only ever change colour — never size. */
 .accessScreen :is(button:not(.accessSwitch), input:not([type=checkbox]):not([type=radio]), textarea, select, .pickerTrigger){min-height:var(--ctl-h);border-radius:var(--ctl-radius);font-size:13px;font-family:inherit}
-.accessScreen :is(input:not([type=checkbox]):not([type=radio]), textarea, select, .pickerTrigger){padding:var(--ctl-pad);border:1px solid var(--line);background:#fff;color:inherit}
-.accessScreen button{padding:var(--ctl-pad);border:1px solid var(--line);background:#f8faf7;color:#405a45;cursor:pointer;transition:.15s}
-.accessScreen button:hover:not(:disabled){border-color:#9fc47a;color:#3f5b2d;background:#fff}
+.accessScreen :is(input:not([type=checkbox]):not([type=radio]), textarea, select, .pickerTrigger){padding:var(--ctl-pad);border:1px solid var(--line);background:var(--surface);color:inherit}
+.accessScreen button{padding:var(--ctl-pad);border:1px solid var(--line);background:var(--surface);color:var(--body);font-weight:500;cursor:pointer;transition:.15s}
+.accessScreen button:hover:not(:disabled){border-color:var(--accent-line);color:var(--accent-hover);background:var(--surface)}
 .accessScreen button:disabled{opacity:.5;cursor:not-allowed}
-.accessScreen :is(input, select, .pickerTrigger):focus-visible{outline:none;border-color:var(--accent-line);box-shadow:0 0 0 3px #8fc45c33}
-.accessScreen .is-primary{border-color:var(--accent-line);background:var(--accent);color:#1f3a12;font-weight:500}
-.accessScreen .is-primary:hover:not(:disabled){background:#9ccd6b;color:#1f3a12}
-.accessScreen .is-danger{border-color:#e6c3b8;color:#a2432e;background:#fdf6f4}
+.accessScreen :is(input, select, .pickerTrigger):focus-visible{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.accessScreen .is-primary{border-color:var(--accent);background:var(--accent);color:#fff;font-weight:500}
+.accessScreen .is-primary:hover:not(:disabled){background:var(--accent-hover);border-color:var(--accent-hover);color:#fff}
+.accessScreen .is-danger{border-color:var(--bad-line);color:var(--bad);background:var(--bad-wash)}
 /* Controls that are deliberately not on the scale: a chip's inline verb, and a table's sort header.
    Both are text, not controls, and giving them a 34px box would put a button in every cell. */
 .accessScreen :is(.accessState, .accessTable th, .pickerList, .grantGrid) button{min-height:0;padding:0;border:0;background:none}
@@ -34,10 +57,10 @@
 .pickerTrigger{display:inline-flex;align-items:center;gap:var(--gap-1);justify-content:space-between;min-width:160px;text-align:left}
 .pickerTrigger i{font-style:normal;font-size:9px;color:var(--ink-faint);flex:none}
 .picker{display:inline-block;min-width:190px;vertical-align:middle}
-.picker>input{width:100%;border-color:var(--accent-line);box-shadow:0 0 0 3px #8fc45c26}
+.picker>input{width:100%;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
 /* Portalled to the body: an absolutely positioned list inside `.accessTable`'s overflow-x was
    clipped at the row's edge. Fixed, so it also has to be told where its control is. */
-.pickerList{position:fixed;z-index:60;margin:0;padding:5px;list-style:none;max-height:260px;overflow-y:auto;background:#fff;border:1px solid var(--line);border-radius:11px;box-shadow:0 16px 36px #13231b26}
+.pickerList{position:fixed;z-index:60;margin:0;padding:5px;list-style:none;max-height:260px;overflow-y:auto;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow-pop)}
 .pickerList li{margin:0}
 .pickerList li button{display:flex!important;flex-direction:column;align-items:flex-start;gap:2px;width:100%;text-align:left;padding:7px 10px!important;border-radius:7px;color:var(--ink);cursor:pointer}
 .pickerList li button.active,.pickerList li button[aria-selected=true]{background:var(--accent-wash)}
@@ -48,30 +71,30 @@
 /* The toolbar every access panel carries: search, the create toggle, refresh. */
 .accessTools{display:flex;align-items:center;gap:var(--gap-1);flex-wrap:wrap}
 .accessTools .accessSearch{min-width:210px;flex:1}
-@media (max-width:760px){.panelHead{flex-direction:column;align-items:stretch;gap:var(--gap-2)}.accessTools .accessSearch{min-width:0}}
+@media (max-width:760px){.panelHead{flex-direction:column;align-items:stretch;gap:var(--gap-2)}.accessTools .accessSearch{min-width:0}.conversationField select{width:100%}.gatePanel{padding:26px 20px}}
 
 
 /* Roles as cards. A role's permissions are an unbounded list of chips; in a table row they forced
    `.accessTable`'s horizontal scroll until the action buttons sat off the right edge. */
 .roleCards{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:var(--gap-2);align-items:stretch}
-.roleCard{background:#fff;border:1px solid #dfe5dc;border-radius:14px;padding:18px 20px;display:flex;flex-direction:column;gap:var(--gap-2)}
-.roleCard.isOpen{border-color:#9fc47a;box-shadow:0 0 0 3px #8fc45c1f}
+.roleCard{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:18px 20px;display:flex;flex-direction:column;gap:var(--gap-2)}
+.roleCard.isOpen{border-color:var(--accent-line);box-shadow:0 0 0 3px var(--accent-soft)}
 .roleCardTop{display:flex;align-items:center;gap:12px}
 .roleCardTop>div:nth-child(2){min-width:0;flex:1}
 .roleCard h3{margin:0;font-size:15px;overflow-wrap:anywhere}
-.roleCardTop p{margin:3px 0 0;color:#7b857e;font:12px 'DM Mono';overflow-wrap:anywhere}
+.roleCardTop p{margin:3px 0 0;color:var(--ink-faint);font:12px var(--font-mono);overflow-wrap:anywhere}
 .roleCardTags{display:flex;flex-wrap:wrap;gap:5px;justify-content:flex-end}
-.roleCardWhy{margin:0;font-size:12px;line-height:1.55;color:#66736a}
+.roleCardWhy{margin:0;font-size:12px;line-height:1.55;color:var(--ink-dim)}
 .roleCardGrants{display:flex;flex-wrap:wrap;gap:6px;align-content:flex-start}
 .roleCardGrants .accessState{max-width:100%;overflow-wrap:anywhere}
-.roleCardMore{align-self:flex-start;font-size:11px!important;min-height:0!important;padding:2px 0!important;border:0!important;background:none!important;color:#3f5b2d!important;text-decoration:underline}
-.roleCardFoot{display:flex;align-items:center;justify-content:space-between;gap:12px;border-top:1px solid #edf0eb;margin-top:auto;padding-top:var(--gap-2)}
-.roleCardHolders{font-size:12px;color:#7c8780}
+.roleCardMore{align-self:flex-start;font-size:11px!important;min-height:0!important;padding:2px 0!important;border:0!important;background:none!important;color:var(--accent-hover)!important;text-decoration:underline}
+.roleCardFoot{display:flex;align-items:center;justify-content:space-between;gap:12px;border-top:1px solid var(--line-soft);margin-top:auto;padding-top:var(--gap-2)}
+.roleCardHolders{font-size:12px;color:var(--ink-faint)}
 .roleCardHolders b{color:var(--ink);font-size:13px}
 .roleCardActions{display:flex;gap:var(--gap-1)}
 
 /* Deleting a role asks where its holders go, which `window.confirm` cannot. */
-.confirmDelete{display:flex;flex-wrap:wrap;align-items:center;gap:var(--gap-1);background:#fdf6f4;border:1px solid #f0d9d1;border-radius:10px;padding:var(--gap-2);font-size:13px}
+.confirmDelete{display:flex;flex-wrap:wrap;align-items:center;gap:var(--gap-1);background:var(--bad-wash);border:1px solid var(--bad-line);border-radius:10px;padding:var(--gap-2);font-size:13px}
 .confirmDelete b{width:100%}
 .confirmDelete em{margin:0;width:100%}
 .confirmDelete>button:last-of-type{margin-left:auto}
@@ -82,9 +105,9 @@
    `.checkRow` for any tick-box with a sentence under it — so a checkbox never floats on its own. */
 
 /* Tick-boxes are not on the 34px control scale (excluded above); they get one size and the accent. */
-.accessScreen input[type=checkbox]{width:15px;height:15px;margin:0;accent-color:var(--accent-line);flex:none;cursor:pointer}
+.accessScreen input[type=checkbox]{width:15px;height:15px;margin:0;accent-color:var(--accent);flex:none;cursor:pointer}
 .accessScreen .accessSwitch{min-height:0}
-.fieldCap{display:block;font:500 10px 'DM Mono';letter-spacing:1.3px;text-transform:uppercase;color:var(--ink-dim);margin-bottom:5px}
+.fieldCap{display:block;font:500 10px var(--font-mono);letter-spacing:1.3px;text-transform:uppercase;color:var(--ink-dim);margin-bottom:5px}
 .chips{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
 /* A tick-box with a title and a sentence: the box sits on the title's line, the sentence wraps under. */
 .checkRow{display:grid!important;grid-template-columns:auto 1fr;gap:1px 10px;align-items:start;cursor:pointer;font-size:13px;color:var(--ink)}
@@ -124,29 +147,29 @@
 /* `display:block`: the page-level `header` rule is a flex row, which put each sentence beside its heading. */
 .overridesBlock>header{display:block;margin-bottom:var(--gap-2)}
 .overridesBlock h3{margin:0 0 3px;font-size:14px;font-weight:600;color:var(--ink)}
-.overridesBlock h3 code{font:12px 'DM Mono';background:#eef0ed;border-radius:5px;padding:2px 6px;margin-left:4px}
+.overridesBlock h3 code{font:12px var(--font-mono);background:var(--line-soft);border-radius:5px;padding:2px 6px;margin-left:4px}
 .overridesBlock header p{margin:0;font-size:12px;line-height:1.55;color:var(--ink-dim);max-width:760px}
 /* The role's grants, one tile each, in as many columns as fit. */
 .grantGrid{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:var(--gap-1)}
-.grantGrid li{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;background:#fff;border:1px solid var(--line-soft);border-radius:10px;padding:10px 12px;min-width:0}
+.grantGrid li{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;background:var(--surface);border:1px solid var(--line-soft);border-radius:10px;padding:10px 12px;min-width:0}
 .grantGrid li>div{display:grid;gap:2px;min-width:0}
 .grantGrid b{font-size:13px;font-weight:500;color:var(--ink)}
 .grantGrid small{font-size:11px;line-height:1.45;color:var(--ink-faint)}
 .grantGrid .reach{color:var(--ink-dim)}
-.grantGrid li.isRevoked{background:#fdf6f4;border-color:#f0d9d1}
+.grantGrid li.isRevoked{background:var(--bad-wash);border-color:var(--bad-line)}
 .grantGrid li.isRevoked b{text-decoration:line-through;color:var(--ink-dim)}
-.grantGrid li button{font-size:12px;color:#3f5b2d;text-decoration:underline;cursor:pointer;flex:none;margin-top:1px}
-.grantGrid li.isRevoked button{color:#a2432e}
+.grantGrid li button{font-size:12px;color:var(--accent-hover);text-decoration:underline;cursor:pointer;flex:none;margin-top:1px}
+.grantGrid li.isRevoked button{color:var(--bad)}
 /* One exception per row: effect, what, where, until when, why, remove — always in that order. Flex
    with a basis per cell rather than a grid: the cells fold onto a second line where the panel is
    narrow instead of pushing the page wider. */
 .overrideRows{display:grid;gap:var(--gap-1);margin-bottom:var(--gap-2)}
-.overrideRow{display:flex;flex-wrap:wrap;gap:var(--gap-2);align-items:flex-start;background:#fff;border:1px solid var(--line-soft);border-radius:10px;padding:10px 12px;font-size:12px}
-.overrideRow>.accessState{flex:none;width:54px;text-align:center}
+.overrideRow{display:flex;flex-wrap:wrap;gap:var(--gap-2);align-items:flex-start;background:var(--surface);border:1px solid var(--line-soft);border-radius:10px;padding:10px 12px;font-size:12px}
+.overrideRow>.accessState{flex:none;width:54px;justify-content:center}
 .overrideCell{flex:1 1 140px}
 .overrideWhat{flex:2 1 200px}
 .overrideWhen{flex:0 1 220px}
-.overrideRow.isDeny{border-color:#f0d9d1}
+.overrideRow.isDeny{border-color:var(--bad-line)}
 .overrideRow .accessState{margin-top:2px}
 .overrideCell{display:grid;gap:3px;min-width:0}
 .overrideCell b{font-size:13px;font-weight:500;color:var(--ink)}
@@ -156,7 +179,7 @@
 .overrideCell input[type=datetime-local]{width:100%}
 .overrideRow>button{align-self:center;margin-left:auto}
 /* The add form: every control captioned, laid out as fields rather than as a row of widgets. */
-.overrideAdd{background:#fff;border:1px solid #c4d9a8;border-radius:10px;padding:var(--gap-2)}
+.overrideAdd{background:var(--surface);border:1px solid var(--accent-line);border-radius:10px;padding:var(--gap-2)}
 .overrideAddFields{display:flex;flex-wrap:wrap;gap:var(--gap-2);align-items:flex-start}
 .overrideAddFields>*{display:grid;gap:5px;min-width:0;flex:1 1 150px}
 .overrideAddFields>.overrideEffect{flex:0 0 110px}
@@ -177,7 +200,7 @@
    decides. */
 .formStep{display:flex;gap:12px;align-items:flex-start;margin:var(--gap-1) 0 0;border-top:1px solid var(--line-soft);padding-top:var(--gap-3)}
 .formStep:first-child{border-top:0;padding-top:0;margin-top:0}
-.formStepNo{flex:none;width:22px;height:22px;border-radius:50%;background:#e8f1dc;color:#47602d;font:600 11px 'DM Mono';display:grid;place-items:center;margin-top:1px}
+.formStepNo{flex:none;width:22px;height:22px;border-radius:50%;background:var(--accent-soft);color:var(--accent-hover);font:600 11px var(--font-mono);display:grid;place-items:center;margin-top:1px}
 .formStep h4{margin:0 0 2px;font-size:14px;font-weight:600;color:var(--ink)}
 .formStep p{margin:0;font-size:12px;line-height:1.55;color:var(--ink-dim);max-width:760px}
 .accessCreate{gap:var(--gap-2)}
@@ -186,15 +209,15 @@
 .accessCreateActions{display:flex;justify-content:flex-end;gap:var(--gap-1);border-top:1px solid var(--line-soft);padding-top:var(--gap-2)}
 /* What the chosen role means, shown beside the picker so the choice is made with its consequences in view. */
 .roleChoice{display:grid;grid-template-columns:minmax(220px,300px) 1fr;gap:var(--gap-2);align-items:start}
-.roleSummary{background:#fff;border:1px solid var(--line-soft);border-radius:10px;padding:10px 12px;display:grid;gap:6px;font-size:12px;color:var(--ink-dim);line-height:1.5}
+.roleSummary{background:var(--surface);border:1px solid var(--line-soft);border-radius:10px;padding:10px 12px;display:grid;gap:6px;font-size:12px;color:var(--ink-dim);line-height:1.5}
 .roleSummary b{font-size:13px;color:var(--ink)}
 .roleSummary .chips{margin-top:2px}
 .roleSummary .accessState.more{background:none;color:var(--ink-faint);padding-left:0}
 /* Project accounts: one row per project, the row's own details indented under the tick. */
 .grantList{display:grid;gap:var(--gap-1)}
 .grantPassword{max-width:340px}
-.grantRow{border:1px solid var(--line-soft);border-radius:10px;background:#fff;padding:10px 12px;display:grid;gap:var(--gap-1)}
-.grantRow.isOn{border-color:#c4d9a8;background:#fbfdf8}
+.grantRow{border:1px solid var(--line-soft);border-radius:10px;background:var(--surface);padding:10px 12px;display:grid;gap:var(--gap-1)}
+.grantRow.isOn{border-color:var(--accent-line);background:var(--wash)}
 .grantPick{display:flex!important;flex-direction:row;align-items:center;gap:10px;cursor:pointer;min-height:22px}
 .grantPick b{font-size:13px;color:var(--ink);font-weight:500}
 .grantDetail{display:grid;gap:var(--gap-1);padding-left:25px}
@@ -203,8 +226,8 @@
 .grantRoles legend{padding:0}
 .grantRoles .chips{gap:6px}
 /* A tick-box inside a pill, for a short list of names (a project's roles). */
-.checkChip{display:inline-flex!important;flex-direction:row;align-items:center;gap:6px;font-size:12px;color:#405a45;border:1px solid var(--line);background:#fff;border-radius:99px;padding:5px 11px 5px 8px;cursor:pointer}
-.checkChip:has(input:checked){background:#e8f1dc;border-color:#c3dfa0;color:#3f5b2d;font-weight:600}
+.checkChip{display:inline-flex!important;flex-direction:row;align-items:center;gap:6px;font-size:12px;color:var(--body);border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:5px 11px 5px 8px;cursor:pointer}
+.checkChip:has(input:checked){background:var(--accent-soft);border-color:var(--accent-line);color:var(--accent-hover);font-weight:600}
 
 /* The role builder: permissions in group cards, two across when the panel is wide enough, each row
    a tick-box with its label, its help, and — when ticked and scopable — a reach control. */
@@ -212,12 +235,12 @@
 .permHead{display:flex;align-items:baseline;justify-content:space-between;gap:var(--gap-2)}
 .permHead .permCount{font-size:12px;color:var(--ink-dim);white-space:nowrap}
 .permGroups{display:grid;grid-template-columns:repeat(auto-fill,minmax(400px,1fr));gap:var(--gap-2);align-items:start}
-.permGroup{border:1px solid var(--line-soft);border-radius:12px;background:#fff;padding:0;margin:0;min-width:0}
-.permGroup legend{float:left;width:100%;display:flex;justify-content:space-between;align-items:baseline;gap:var(--gap-1);font:500 10px 'DM Mono';letter-spacing:1.3px;color:var(--ink-dim);text-transform:uppercase;padding:11px 14px 9px;border-bottom:1px solid var(--line-soft)}
-.permGroup legend span{letter-spacing:0;font-family:'DM Sans';font-size:11px;text-transform:none}
+.permGroup{border:1px solid var(--line-soft);border-radius:var(--radius);background:var(--surface);padding:0;margin:0;min-width:0}
+.permGroup legend{float:left;width:100%;display:flex;justify-content:space-between;align-items:baseline;gap:var(--gap-1);font:500 10px var(--font-mono);letter-spacing:1.3px;color:var(--ink-dim);text-transform:uppercase;padding:11px 14px 9px;border-bottom:1px solid var(--line-soft)}
+.permGroup legend span{letter-spacing:0;font-family:'Outfit';font-size:11px;text-transform:none}
 .permRow{clear:both;padding:10px 14px;border-top:1px solid var(--line-soft)}
 .permRow:first-of-type{border-top:0}
-.permRow.isOn{background:#fbfdf8}
+.permRow.isOn{background:var(--wash)}
 .permRow>.checkRow>b .tag{margin-left:6px;font-size:10px;font-weight:500;color:var(--ink-faint);border:1px solid var(--line);border-radius:99px;padding:1px 7px;vertical-align:1px}
 /* Reach: an inline control, not a full-width select. */
 .permReach{display:flex;flex-wrap:wrap;align-items:center;gap:var(--gap-1);margin:8px 0 0 25px;font-size:12px;color:var(--ink-dim)}
@@ -232,32 +255,31 @@
 @media (max-width:1360px){
 .usersTable thead{display:none}
 .usersTable,.usersTable tbody{display:block;width:100%}
-.usersTable tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 16px;padding:14px 0;border-bottom:1px solid #edf0eb;align-items:start}
+.usersTable tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 16px;padding:14px 0;border-bottom:1px solid var(--line-soft);align-items:start}
 .usersTable td{display:block;border:0;padding:0;width:auto}
 .usersTable td.userStatus{grid-row:1;grid-column:2;justify-self:end}
 .usersTable td.userStatus>div{min-height:0}
 .usersTable td.userRole,.usersTable td.userActions{grid-column:1/-1}
 .usersTable td.userActions>div{justify-content:flex-start}
 .usersTable .resetInline{justify-content:flex-start}
-.usersTable tr.isDisabled{background:#fdf6f4;border-radius:10px;padding:14px 12px}
+.usersTable tr.isDisabled{background:var(--bad-wash);border-radius:10px;padding:14px 12px}
 .usersTable tr.accessDetail{display:block;padding:0}
 .usersTable tr.accessDetail td{display:block;padding:var(--gap-2) 0 var(--gap-1)}
 }
-.recentLink{color:#557144;text-decoration:none;font-weight:600}.recentLink:hover{text-decoration:underline}.recentLink b{font-size:14px;margin-left:2px}
 
 /* Project-local role chips and editor, distinct from console role summaries. */
-.accessTable tr.isDisabled .roleChip{background:#eef0ed;color:#8d968f}
+.accessTable tr.isDisabled .roleChip{background:var(--line-soft);color:var(--ink-faint)}
 .accessDetailPanes{display:grid;gap:18px;padding:4px 0 8px}
 .accessDetailRoles{display:grid;gap:9px}
-.accessDetailLegend{font:500 10px 'DM Mono';letter-spacing:1.3px;color:#78837c;margin:0}
+.accessDetailLegend{font:500 10px var(--font-mono);letter-spacing:1.3px;color:var(--ink-faint);margin:0}
 .roleGrid{display:flex;flex-wrap:wrap;gap:8px}
-.accessDetailNote{margin:0;font-size:12px;line-height:1.5;color:#7c8780;max-width:70ch}
+.accessDetailNote{margin:0;font-size:12px;line-height:1.5;color:var(--ink-faint);max-width:70ch}
 .accessRoles{display:flex;align-items:center;justify-content:flex-end;gap:10px}
 .projectRoleSummary{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:4px;max-width:190px;border:0;background:none;padding:0;cursor:pointer;color:inherit;text-align:right}
-.roleChip{background:#e8f1dc;color:#3f5b2d;border-radius:99px;padding:2px 8px;font-size:11px;line-height:1.5;white-space:nowrap}
-.roleNone{color:#9aa49d;font-size:11px}
-.projectRoleSummary:hover .roleChip{background:#dcebc9}
-.projectRoleSummary:hover .roleNone{color:#6d7b72;text-decoration:underline}
+.roleChip{background:var(--accent-soft);color:var(--accent-hover);border-radius:999px;padding:3px 9px;font-size:11.5px;font-weight:600;line-height:1.45;white-space:nowrap}
+.roleNone{color:var(--ink-mute);font-size:11px}
+.projectRoleSummary:hover .roleChip{background:var(--accent-line)}
+.projectRoleSummary:hover .roleNone{color:var(--ink-dim);text-decoration:underline}
 .accessPanel.compact .accessTable td.accessRoles{grid-area:1/4/2/5;display:flex;align-items:center;justify-content:flex-end;gap:10px}
 .accessPanel.compact .projectRoleSummary{max-width:120px}
 /* The console's only multi-line controls (a dimension's labels and its classifier prompt). They
@@ -269,55 +291,54 @@
    under it, tags on the right, a body, a footer of actions. A dimension declared in the agent's
    code is dashed and washed rather than opaque-and-greyed: it is real and running, just not
    editable here. `.is-off` is the switch's state made visible from across the grid. */
-.dimAdd{border:1px solid #314b38;background:#314b38;color:#fff;border-radius:9px;padding:9px 14px;cursor:pointer;font-size:13px;white-space:nowrap;margin-top:8px;flex:none}
-.dimAdd:hover{background:#243a2a}
+.dimAdd{margin-top:8px;flex:none}
 .dimScreen{margin-top:30px}
 .dimScreen .panelHead{align-items:flex-start}
 .dimScreen .panelHead>.accessState{flex:none;margin-top:4px}
 .dimScreen .panelHead p{max-width:72ch;font-size:13px}
-.dimScreen .panelHead code,.dimEmpty code{font:12px 'DM Mono';background:#eef2ea;border-radius:5px;padding:1px 5px}
+.dimScreen .panelHead code,.dimEmpty code{font:12px var(--font-mono);background:var(--line-soft);border-radius:5px;padding:1px 5px}
 .dimNote{margin:0;font-size:13px;line-height:1.55;color:var(--ink-dim);max-width:72ch}
 /* Where the "Add a dimension" button sits when there is room for one, so it is bounded like the
    button rather than stretching across the header it replaces. */
 .dimCap{flex:none;max-width:34ch;margin-top:8px}
 .dimGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:var(--gap-2);align-items:stretch}
-.dimCard{background:#fff;border:1px solid #dfe5dc;border-radius:14px;padding:18px 20px;display:flex;flex-direction:column;gap:var(--gap-2);min-width:0}
+.dimCard{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:18px 20px;display:flex;flex-direction:column;gap:var(--gap-2);min-width:0}
 .dimCard.is-declared{background:var(--wash);border-style:dashed}
-.dimCard.is-off{background:#fafbf9}
+.dimCard.is-off{background:var(--wash)}
 .dimCard.is-off h3,.dimCard.is-off .dimCardPrompt{color:var(--ink-dim)}
 .dimCardTop{display:flex;align-items:flex-start;gap:12px}
 .dimCardTop>div:first-child{min-width:0;flex:1}
 .dimCard h3{margin:0;font-size:15px;overflow-wrap:anywhere}
-.dimCardTop p{margin:3px 0 0;color:#7b857e;font:12px 'DM Mono';overflow-wrap:anywhere}
+.dimCardTop p{margin:3px 0 0;color:var(--ink-faint);font:12px var(--font-mono);overflow-wrap:anywhere}
 .dimCardTags{display:flex;flex-wrap:wrap;gap:5px;justify-content:flex-end;flex:none;max-width:45%}
-.dimCardPrompt{margin:0;font-size:12px;line-height:1.55;color:#66736a;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.dimCardPrompt{margin:0;font-size:12px;line-height:1.55;color:var(--ink-dim);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .dimCardMeta{display:flex;flex-wrap:wrap;gap:4px 0;font-size:11px;color:var(--ink-faint)}
 .dimCardMeta span+span::before{content:'·';margin:0 7px}
 /* The state a dimension is observed to be in. Three tones, not two: `running` is the only one that
    means it works, `idle` means nobody has asked it yet, and everything else means it is configured
    and classifying nothing — the state that used to be invisible outside a server log. */
-.dimCard .accessState.ok{background:#e6f5db;color:#39751d}
-.dimCard .accessState.warn{background:#fdf2dd;color:#8a6412}
-.dimCard .accessState.bad{background:#fbe4de;color:#a2432e}
+.dimCard .accessState.ok{background:var(--ok-bg);color:var(--ok)}
+.dimCard .accessState.warn{background:var(--warn-bg);color:var(--warn)}
+.dimCard .accessState.bad{background:var(--bad-bg);color:var(--bad)}
 .dimCardNote{margin:0;font-size:11px;line-height:1.5;color:var(--ink-faint)}
-.dimCardNote.is-bad{color:#a2432e}
+.dimCardNote.is-bad{color:var(--bad)}
 /* What the dimension has been labelling. Bars are shares of the classified conversations, so the
    eye compares them to each other rather than to a scale nobody stated. The zero rows only appear
    in the panel: on the card they would be noise, in the panel they are the point. */
-.dimStats{display:grid;gap:5px;border-top:1px solid #edf0eb;padding-top:var(--gap-2);margin-top:auto}
+.dimStats{display:grid;gap:5px;border-top:1px solid var(--line-soft);padding-top:var(--gap-2);margin-top:auto}
 .dimStatsHead{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
-.dimStatsHead small{font:500 10px 'DM Mono';color:#78837c;letter-spacing:1.1px}
-.dimStatsMore{min-height:0!important;padding:0!important;border:0!important;background:none!important;color:#3f5b2d!important;font-size:11px;text-decoration:underline;cursor:pointer;flex:none}
-.dimBar{display:grid;grid-template-columns:minmax(64px,88px) 1fr auto;gap:8px;align-items:center;font-size:11px;color:#66736a}
+.dimStatsHead small{font:500 10px var(--font-mono);color:var(--ink-faint);letter-spacing:1.1px}
+.dimStatsMore{min-height:0!important;padding:0!important;border:0!important;background:none!important;color:var(--accent-hover)!important;font-size:11px;text-decoration:underline;cursor:pointer;flex:none}
+.dimBar{display:grid;grid-template-columns:minmax(64px,88px) 1fr auto;gap:8px;align-items:center;font-size:11px;color:var(--ink-dim)}
 .dimBarLabel{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.dimBarTrack{position:relative;height:6px;border-radius:99px;background:#eef0ed;overflow:hidden}
-.dimBarTrack i{position:absolute;inset:0 auto 0 0;background:#9fc47a;border-radius:99px;min-width:2px}
-.dimBarCount{font:500 11px 'DM Mono';color:var(--ink)}
-.dimStatsPanel{display:grid;gap:9px;margin-top:var(--gap-1);padding-top:var(--gap-1);border-top:1px dashed #e3e8e0}
+.dimBarTrack{position:relative;height:6px;border-radius:99px;background:var(--line-soft);overflow:hidden}
+.dimBarTrack i{position:absolute;inset:0 auto 0 0;background:var(--accent);border-radius:99px;min-width:2px}
+.dimBarCount{font:500 11px var(--font-mono);color:var(--ink)}
+.dimStatsPanel{display:grid;gap:9px;margin-top:var(--gap-1);padding-top:var(--gap-1);border-top:1px dashed var(--line)}
 .dimStatsTable{width:100%;border-collapse:collapse;font-size:11px}
-.dimStatsTable th{text-align:left;font:500 10px 'DM Mono';color:#78837c;letter-spacing:1.1px;padding:0 8px 5px 0;font-weight:500}
+.dimStatsTable th{text-align:left;font:500 10px var(--font-mono);color:var(--ink-faint);letter-spacing:1.1px;text-transform:uppercase;padding:0 8px 5px 0;font-weight:500}
 .dimStatsTable th:not(:first-child),.dimStatsTable td:not(:first-child){text-align:right;padding-left:8px}
-.dimStatsTable td{padding:3px 8px 3px 0;border-top:1px solid #f1f4ef;color:var(--ink)}
+.dimStatsTable td{padding:3px 8px 3px 0;border-top:1px solid var(--line-soft);color:var(--ink)}
 .dimStatsTable tr.is-unused td{color:var(--ink-faint)}
 .dimStatsTable em{font-style:normal;font-size:10px;color:var(--ink-faint)}
 .dimStatsNote{margin:0;font-size:11px;line-height:1.5;color:var(--ink-faint)}
@@ -325,39 +346,39 @@
    around it because pressing it costs a model call — that should not look like typing in a box. */
 .dimTry{display:grid;gap:var(--gap-1);background:var(--wash);border:1px solid var(--line-soft);border-radius:10px;padding:14px 16px;margin-top:var(--gap-2)}
 .dimTry .accessActions{margin-top:0}
-.dimTryOut{margin:0;font-size:12px;line-height:1.55;color:#3f5b2d;background:#eef5e6;border-radius:8px;padding:9px 12px;overflow-wrap:anywhere}
-.dimTryOut.is-bad{color:#a2432e;background:#fdf6f4}
+.dimTryOut{margin:0;font-size:12px;line-height:1.55;color:var(--accent-hover);background:var(--accent-wash);border-radius:8px;padding:9px 12px;overflow-wrap:anywhere}
+.dimTryOut.is-bad{color:var(--bad);background:var(--bad-bg)}
 .dimTryOut b{font-weight:600}
 .dimCardHint{font-style:normal;font-size:11px;line-height:1.5;color:var(--ink-faint);margin-top:auto}
-.dimCardFoot{display:flex;align-items:center;gap:var(--gap-1);border-top:1px solid #edf0eb;margin-top:auto;padding-top:var(--gap-2)}
+.dimCardFoot{display:flex;align-items:center;gap:var(--gap-1);border-top:1px solid var(--line-soft);margin-top:auto;padding-top:var(--gap-2)}
 .dimCardFoot .accessSwitch{margin-right:auto}
-.dimEmpty{display:grid;justify-items:start;gap:var(--gap-2);padding:24px;border:1px dashed #b9c8b9;border-radius:12px;background:#fbfcfa;color:#557144;font-size:13px;line-height:1.55}
+.dimEmpty{display:grid;justify-items:start;gap:var(--gap-2);padding:24px;border:1px dashed var(--line-strong);border-radius:12px;background:var(--wash);color:var(--accent);font-size:13px;line-height:1.55}
 .dimEmpty b{font-size:14px;color:var(--ink)}
-.dimEmpty p{margin:0;max-width:64ch;color:#66736a}
+.dimEmpty p{margin:0;max-width:64ch;color:var(--ink-dim)}
 .dimEmpty .dimAdd{margin-top:0}
 .dimForm .panelHead h3{margin:0 0 4px;font-size:18px}
 .dimForm .panelHead p{font-size:13px}
-.dimForm label{display:grid;gap:5px;font-size:12px;color:#66736a}
-.dimForm label>span{font:500 10px 'DM Mono';letter-spacing:1.3px;color:#78837c;text-transform:uppercase}
-.dimForm input[aria-invalid=true],.dimForm textarea[aria-invalid=true]{border-color:#d8a294;background:#fffaf9}
+.dimForm label{display:grid;gap:5px;font-size:12px;color:var(--ink-dim)}
+.dimForm label>span{font:500 10px var(--font-mono);letter-spacing:1.3px;color:var(--ink-faint);text-transform:uppercase}
+.dimForm input[aria-invalid=true],.dimForm textarea[aria-invalid=true]{border-color:var(--bad);background:var(--bad-wash)}
 .dimForm .checkRow{margin-top:var(--gap-1)}
 .dimFields{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:var(--gap-2);align-items:start}
 .formStepBody{display:grid;gap:var(--gap-1);min-width:0;flex:1}
 .formStepBody>p{margin-bottom:6px}
-.dimBump{margin:var(--gap-2) 0 0;padding:10px 14px;border-radius:9px;background:#fdf2dd;color:#8a6412;font-size:12px;line-height:1.5}
+.dimBump{margin:var(--gap-2) 0 0;padding:10px 14px;border-radius:9px;background:var(--warn-bg);color:var(--warn);font-size:12px;line-height:1.5}
 .dimFormActions{justify-content:flex-end;border-top:1px solid var(--line-soft);padding-top:var(--gap-2)}
 .accessScreen .accessActions{display:flex;flex-wrap:wrap;align-items:center;gap:var(--gap-1);margin-top:var(--gap-2)}
 /* --- a project's scopes and permissions (ADR 0107) ------------------------------------------- */
 .scopeScreen header{align-items:flex-end}
 .scopeScreen header p:not(.eyebrow){max-width:72ch}
-.scopeTenant{display:grid;gap:5px;font:500 10px 'DM Mono';letter-spacing:1.3px;color:var(--ink-dim);text-transform:uppercase}
+.scopeTenant{display:grid;gap:5px;font:500 10px var(--font-mono);letter-spacing:1.3px;color:var(--ink-dim);text-transform:uppercase}
 .scopeTenant select{min-width:180px}
 .scopeList{list-style:none;margin:0;padding:0}
 .scopeRow{display:flex;align-items:flex-start;gap:var(--gap-2);padding:12px 0;border-top:1px solid var(--line-soft)}
 .scopeRow:first-child{border-top:0;padding-top:0}
 .scopeRow>div{min-width:0;flex:1;display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px}
 .scopeRow>div>p{flex-basis:100%;margin:0;font-size:12px;color:var(--ink-dim);overflow-wrap:anywhere}
-.scopeRow code,.scopePicker code{font:12px 'DM Mono';background:#eef2ea;border-radius:5px;padding:1px 6px}
+.scopeRow code,.scopePicker code{font:12px var(--font-mono);background:var(--line-soft);border-radius:5px;padding:1px 6px}
 .scopeRow b{font-size:13px;font-weight:600}
 .scopeRowActions{display:flex;gap:var(--gap-1);flex:none}
 .scopeForm{display:grid;margin-top:var(--gap-3);padding-top:var(--gap-3);border-top:1px solid var(--line-soft)}

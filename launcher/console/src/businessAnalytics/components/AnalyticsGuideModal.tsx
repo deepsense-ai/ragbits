@@ -50,7 +50,7 @@ export default function AnalyticsGuideModal({
       <button onClick={onClose}>Close</button>
       <h2>About this data</h2>
       <p>
-        Historical HostApp chat and ongoing Slack, scheduled-task and MCP
+        Historical chat and ongoing Slack, scheduled-task and MCP
         activity. New Ragbits chat conversations are measured on the console
         Analytics page.
       </p>

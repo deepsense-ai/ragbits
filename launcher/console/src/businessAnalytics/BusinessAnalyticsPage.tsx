@@ -22,7 +22,7 @@ export function BusinessAnalyticsPage({
         <div>
           <h1>Business analytics</h1>
           <p>
-            Historical HostApp chat plus ongoing Slack, scheduled-task and MCP
+            Historical chat plus ongoing Slack, scheduled-task and MCP
             activity. New chat usage is on Analytics.
           </p>
         </div>

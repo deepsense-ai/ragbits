@@ -10,7 +10,7 @@
  *
  * One component for all of them, so the gesture is the same wherever you meet it: a button showing
  * what is chosen, and — once open — a filter over a listbox. Closing on an outside pointerdown or
- * Escape matches `CardMenu`, which is the console's other popover.
+ * Escape closes it, as it does every popover in the console.
  *
  * The list is **portalled to the body and positioned fixed**, which looks like overkill until you
  * put one in a table: `.accessTable` is `display:block; overflow-x:auto`, and an absolutely

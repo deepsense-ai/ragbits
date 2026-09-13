@@ -101,10 +101,9 @@ const NEW = '+'
 /** Labels shown on a card before the rest collapse into a count. */
 const LABELS_SHOWN = 8
 
-export function AnnotationsPage({ project, held, onBack }: {
+export function AnnotationsPage({ project, held }: {
     project: string
     held: Permissions | undefined
-    onBack: () => void
 }) {
     const [doc, setDoc] = useState<AnnotationsDocument | null>(null)
     /** The dimensions the agent's own code declares, or null when the project is not running and
@@ -210,13 +209,12 @@ export function AnnotationsPage({ project, held, onBack }: {
      *  in the empty state before then — never both, so the empty state's call to action is not a
      *  duplicate of a button already in view. */
     const canAdd = mayManage && doc !== null && !editing && !atCapacity
-    const addButton = <button className="dimAdd" onClick={() => setEditing(NEW)}>Add a dimension</button>
+    const addButton = <button className="btn primary dimAdd" onClick={() => setEditing(NEW)}>Add a dimension</button>
 
     return <main>
-        <button className="back" onClick={onBack}>← {project}</button>
         <header>
             <div>
-                <p className="eyebrow">PROJECT / {project.toUpperCase()}</p>
+                <p className="eyebrow">Project · {project}</p>
                 <h1>Annotation dimensions</h1>
                 <p>
                     A dimension is a closed set of labels a small model picks from on every turn — labels,

@@ -225,6 +225,9 @@ pub async fn overview(
             "config_path": config_path,
         },
         "docs_url": brand::DOCS_URL,
+        // The project this launcher fronts at `/` when it was started for one (`RAGBITS_ROOT_PROJECT`):
+        // the console then presents itself as that project's console rather than as a fleet view.
+        "root_project": std::env::var("RAGBITS_ROOT_PROJECT").ok(),
     }))
 }
 

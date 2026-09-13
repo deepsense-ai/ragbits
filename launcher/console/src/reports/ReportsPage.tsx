@@ -91,10 +91,10 @@ export function ReportsPage({
     <main>
       <header>
         <div>
-          <p className="eyebrow">AGENT CONSOLE / REPORTS</p>
+          <p className="eyebrow">Project · Reports</p>
           <h1>Reports</h1>
           <p>
-            What people said about your agents: bug reports, feedback and
+            What people said about this project: bug reports, feedback and
             ratings.
           </p>
         </div>
@@ -262,21 +262,21 @@ function ReportLine({
             <p className="reportText">{report.description}</p>
             <div className="reportFacts">
               <span>
-                <small>FILER</small>
+                <small>Filer</small>
                 <b>{report.user_id ?? "unattributed"}</b>
               </span>
               <span>
-                <small>TENANT</small>
+                <small>Tenant</small>
                 <b>{report.tenant_id}</b>
               </span>
               {runId(report.diagnostics) && (
                 <span>
-                  <small>RUN</small>
+                  <small>Run</small>
                   <b className="mono">{runId(report.diagnostics)}</b>
                 </span>
               )}
               <span>
-                <small>CONVERSATION</small>
+                <small>Conversation</small>
                 <b>
                   {target ? (
                     <a

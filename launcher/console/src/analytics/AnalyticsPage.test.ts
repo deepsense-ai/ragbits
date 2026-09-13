@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { createElement } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AnalyticsPage } from './AnalyticsPage'
@@ -57,6 +57,24 @@ describe('AnalyticsPage accessibility', () => {
         expect(screen.queryAllByRole('menu')).toHaveLength(0)
         expect(screen.queryAllByRole('menuitem')).toHaveLength(0)
         expect(screen.getAllByRole('group')[1].querySelector('summary')).toHaveAttribute('aria-expanded', 'false')
+    })
+
+    it('keeps the import action product-neutral and in the layout disclosure', () => {
+        render(createElement(AnalyticsPage))
+
+        const disclosure = screen.getAllByRole('group')[1]
+        expect(within(disclosure).getByRole('button', { name: 'import saved business panels' })).toHaveAttribute('id', 'import-business')
+    })
+
+    it('unfolds the history browser from the query card and keeps it mounted while folded', () => {
+        render(createElement(AnalyticsPage))
+
+        const toggle = screen.getByRole('button', { name: 'Browse history records' })
+        expect(toggle).toHaveAttribute('aria-expanded', 'false')
+        expect(screen.queryByRole('region', { name: 'History table browser' })).not.toBeInTheDocument()
+        fireEvent.click(toggle)
+        expect(toggle).toHaveAttribute('aria-expanded', 'true')
+        expect(screen.getByRole('region', { name: 'History table browser' })).toBeVisible()
     })
 
     it('releases the dashboard resources when navigation unmounts the page', () => {

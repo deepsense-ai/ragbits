@@ -138,7 +138,7 @@ export function RolesPage({ projects, mayEdit }: { projects: string[]; mayEdit: 
     return (
         <main className="accessScreen">
             <header><div>
-                <p className="eyebrow">AGENT CONSOLE / ROLES</p>
+                <p className="eyebrow">Console · Roles</p>
                 <h1>Roles</h1>
                 <p>What a console role lets its holders touch. Build as many as you need — a role is a set of permissions, and any permission that names a project can be narrowed to the ones you choose.</p>
             </div></header>

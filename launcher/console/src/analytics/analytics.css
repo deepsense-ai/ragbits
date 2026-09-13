@@ -1,368 +1,120 @@
-/* The analytics page of the operator console: a fixed toolbar, and a scrolling GridStack dashboard
-   under it. Every selector is scoped under `.analyticsPage` because this bundles with the console's
-   own stylesheet, which also owns generic names — its `.panel` is the white content card, and these
-   rules must both miss that and out-rank it on the dashboard's own panels.
+/* --- The analytics page ------------------------------------------------------------------------
+   Tokens come from shell.css; this file only arranges them. The page is a full-height column: the
+   header and the query card stay put, the panel grid is what scrolls. Everything GridStack and
+   Perspective build lives under `#grid`, so the panel chrome is styled by class from here. */
+.analyticsPage{display:flex;flex-direction:column;gap:20px;height:100vh;overflow:hidden}
 
-   Each `<perspective-viewer>` sizes itself from its parent, so every panel needs a real height —
-   a viewer in an auto-height box renders nothing at all, which looks like a data problem. */
+/* --- Page header: title on the left, the controls on the right. */
+.analytics-head{display:flex;justify-content:space-between;align-items:flex-end;gap:20px;flex:none}
+.analytics-head>div:first-child{display:grid;gap:6px;min-width:0}
+.analytics-status{display:block;font-size:14px;line-height:1.5;color:var(--ink-dim);overflow-wrap:anywhere}
+.analytics-status.warn{color:var(--bad)}
+.analytics-actions{flex:none}
+.analytics-field{display:inline-flex;align-items:center;gap:8px;font-size:12.5px;color:var(--ink-dim)}
+.analytics-field[hidden]{display:none}
+.analytics-field .analytics-select{min-width:140px;font-weight:500}
+.analytics-layout-badge{font-weight:600}
 
-/* The console styles `main` as a padded, width-capped content column; this page is a full-height
-   flex column instead, so the grid — not the window — is what scrolls. */
-main.analyticsPage {
-    display: flex;
-    flex-direction: column;
-    height: 100vh;
-    max-width: none;
-    padding: 0;
-    min-width: 0;
+/* Disclosure triggers share the button scale; the reload keeps a square footprint. */
+.analytics-button{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:var(--ctl-h);padding:var(--ctl-pad);border:1px solid var(--line);border-radius:var(--ctl-radius);background:var(--surface);color:var(--body);font-size:13px;font-weight:500;cursor:pointer;white-space:nowrap;list-style:none;user-select:none;transition:.15s}
+.analytics-button::-webkit-details-marker{display:none}
+.analytics-button:hover{border-color:var(--accent-line);color:var(--accent-hover)}
+.analytics-button svg{flex:none;color:var(--ink-faint);transition:transform .15s}
+.analytics-menu[open]>.analytics-button{border-color:var(--accent-line);color:var(--accent-hover)}
+.analytics-menu[open]>.analytics-button svg{transform:rotate(180deg)}
+.analyticsPage .analytics-reload{width:var(--ctl-h);padding:0}
+.analytics-reload svg{color:var(--body)}
+.analytics-reload:hover svg{color:var(--accent-hover)}
+
+/* Popovers: a `<details>` whose content floats under its summary. */
+.analytics-menu{position:relative}
+.analytics-menu-popover{position:absolute;top:calc(100% + 6px);left:0;z-index:30;min-width:220px;display:grid;padding:6px;background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow-pop)}
+.analytics-menu:last-of-type .analytics-menu-popover{left:auto;right:0}
+.analyticsPage .analytics-menu-popover button{display:block;width:100%;min-height:0;padding:8px 10px;border:0;border-radius:6px;background:none;color:var(--body);font-size:13px;font-weight:500;text-align:left;white-space:nowrap;cursor:pointer}
+.analyticsPage .analytics-menu-popover button:hover:not(:disabled){background:var(--wash);color:var(--ink);border:0}
+.analyticsPage .analytics-menu-popover button:disabled{opacity:.5;cursor:not-allowed}
+
+/* --- The query card: one row, with the history browser's toggle at its far end. */
+.analytics-query{flex:none;display:flex;align-items:center;gap:10px;padding:12px 14px;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius)}
+.analytics-query>label{font-size:13px;font-weight:600;color:var(--ink);white-space:nowrap}
+.analyticsPage .analytics-query input{flex:1;min-width:160px}
+#query-status{font-size:12.5px;color:var(--ink-dim);overflow-wrap:anywhere}
+#query-status:empty{display:none}
+.analyticsPage .analytics-link{margin-left:auto;min-height:0;padding:4px 0;border:0;background:none;color:var(--ink-dim);font-size:12.5px;font-weight:500;white-space:nowrap;cursor:pointer}
+.analyticsPage .analytics-link:hover{color:var(--accent-hover);background:none;border:0}
+
+/* --- The history browser: its own card below the query, paged records as mono rows. */
+.history-browser{flex:none;display:grid;gap:12px;max-height:45vh;overflow:auto;padding:16px 18px;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius)}
+.history-browser[hidden]{display:none}
+.history-head{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+.history-head>label{display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:600;color:var(--ink);white-space:nowrap}
+.history-head select{font-weight:500}
+.history-meta{margin:0;font:12px var(--font-mono);color:var(--ink-faint)}
+.history-note{margin:0;font-size:12.5px;line-height:1.5;color:var(--ink-dim)}
+.history-error{margin:0;padding:10px 12px;border-radius:8px;background:var(--bad-bg);color:var(--bad);font-size:13px}
+.history-records{display:grid;border-top:1px solid var(--line-soft)}
+.history-records>details{border-bottom:1px solid var(--line-soft)}
+.history-records summary{padding:8px 4px;font:12px var(--font-mono);color:var(--body);cursor:pointer;overflow-wrap:anywhere}
+.history-records summary:hover{color:var(--accent-hover)}
+.history-records details[open]>summary{color:var(--ink)}
+.history-records pre{margin:0 0 10px;padding:12px 14px;border-radius:8px;background:var(--wash);font:11.5px/1.5 var(--font-mono);color:var(--body);overflow:auto}
+.history-paging{display:flex;gap:8px}
+
+/* --- The grid: the one thing on the page that scrolls. */
+#grid-scroll{flex:1;min-height:0;overflow:auto;margin:0 -4px;padding:0 4px 4px;border-radius:var(--radius)}
+#grid-scroll:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+/* --- Panels. GridStack positions the item; the card inside it is the panel. shell.css gives
+   `.panel` padding and a margin for the ordinary page layout, so both are undone here. */
+.analyticsPage .grid-stack-item-content.panel{display:flex;flex-direction:column;padding:0;margin:0;overflow:hidden;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius)}
+.analyticsPage .grid-stack-item.ui-draggable-dragging .panel{box-shadow:var(--shadow-pop)}
+.analyticsPage .grid-stack-placeholder>.placeholder-content{border:1px dashed var(--accent-line);border-radius:var(--radius);background:var(--accent-wash)}
+.panel-heading{display:flex;align-items:center;gap:10px;flex:none;padding:10px 14px;border-bottom:1px solid var(--line-soft);cursor:move}
+.panel-heading h2{flex:1;min-width:0;margin:0;font-size:13.5px;font-weight:600;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.analyticsPage .panel-heading :is(.panel-rename,.panel-remove){min-height:0;padding:2px 0;border:0;background:none;color:var(--ink-dim);font-size:11.5px;font-weight:500;cursor:pointer}
+.analyticsPage .panel-heading :is(.panel-rename,.panel-remove):hover{color:var(--accent-hover);background:none;border:0}
+.analyticsPage .panel-heading .panel-remove:hover{color:var(--bad)}
+.analyticsPage .panel-title-input{flex:1;min-width:0;min-height:26px;padding:0 8px;font-size:13.5px;font-weight:600;border-radius:6px}
+.panel-controls{display:flex;flex-wrap:wrap;gap:14px;flex:none;padding:8px 14px;border-bottom:1px solid var(--line-soft)}
+.panel-control{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;color:var(--ink-dim);white-space:nowrap}
+.analyticsPage .panel-control select{min-height:24px;height:24px;max-width:180px;padding:0 6px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--ink);font-size:11.5px;font-weight:500}
+.panel-error{margin:0;padding:10px 14px;font-size:12.5px;color:var(--bad);background:var(--bad-bg)}
+
+/* --- Perspective, in the brand. The theme sheet sets these on `perspective-viewer[theme]`; the
+   `main` qualifier outranks it, so the variables win regardless of import order. The gradients
+   follow the theme's own stop syntax, with the warm end for negatives and the blue for positives. */
+main.analyticsPage perspective-viewer{
+  flex:1;min-height:0;
+  font-family:'Outfit','Segoe UI',system-ui,sans-serif;color:var(--body);background-color:#ffffff;
+  --interface-monospace--font-family:var(--font-mono);
+  --root--background:#ffffff;--plugin--background:#ffffff;
+  --icon--color:#5b6785;--inactive--color:#9aa3b8;--inactive--border-color:#e3e8f2;--active--color:#1b54ff;
+  --error--color:#c53030;
+  --rt--border-color:#edf1f7;--rt-hover--border-color:#b9c9ff;--rt-pos-cell--color:#1b54ff;--rt-neg-cell--color:#c53030;
+  --d3fc-series:#1b54ff;--d3fc-series-1:#1b54ff;--d3fc-series-2:#eb6834;--d3fc-series-3:#1baf7a;--d3fc-series-4:#eda100;
+  --d3fc-series-5:#e87ba4;--d3fc-series-6:#4a3aa7;--d3fc-series-7:#12855a;--d3fc-series-8:#c53030;
+  --d3fc-gridline--color:#edf1f7;--d3fc-axis--lines:#e3e8f2;--d3fc-axis-ticks--color:#5b6785;
+  --d3fc-legend--text:#243051;--d3fc-legend--background:#ffffff;
+  --d3fc-tooltip--background:#ffffff;--d3fc-tooltip--background--color:#ffffff;--d3fc-tooltip--color:#0f1b3d;--d3fc-tooltip--border-color:#e3e8f2;--d3fc-tooltip--box-shadow:0 12px 32px #0f1b3d1f;
+  --d3fc-positive--gradient:linear-gradient(#f5f7fb 0%,#e8eeff 10%,#7f9dff 50%,#1b54ff 100%);
+  --d3fc-negative--gradient:linear-gradient(#c53030 0%,#eb6834 50%,#fbd9cc 90%,#f5f7fb 100%);
+  --d3fc-full--gradient:linear-gradient(#c53030 0%,#eb6834 22.5%,#fbd9cc 42.5%,#f5f7fb 50%,#e8eeff 57.5%,#7f9dff 67.5%,#1b54ff 100%);
 }
+main.analyticsPage perspective-viewer:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 
-.analyticsPage #toolbar {
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-    padding: 0.4rem 0.75rem;
-    border-bottom: 1px solid #8884;
-    font-size: 0.85rem;
-    flex-wrap: wrap;
-    flex: none;
+/* --- Narrow screens: taller targets, the popover anchored to the right, the status full width. */
+@media (max-width:760px){
+  .analyticsPage{height:auto;min-height:100vh;overflow:visible;gap:16px}
+  .analytics-head{flex-direction:column;align-items:stretch}
+  .analytics-actions{justify-content:flex-start}
+  .analytics-status{width:100%}
+  .analytics-button,.analyticsPage .analytics-reload{min-height:44px}
+  .analyticsPage .analytics-reload{width:44px}
+  .analytics-menu-popover{left:auto;right:0;min-width:240px}
+  .analyticsPage .analytics-menu-popover button{padding:12px 10px}
+  .analytics-query{flex-wrap:wrap}
+  .analyticsPage .analytics-query input{flex-basis:100%}
+  .analyticsPage .analytics-link{margin-left:0;min-height:44px}
+  .history-browser{max-height:none}
+  #grid-scroll{flex:none;overflow:visible;margin:0;padding:0}
 }
-
-.analyticsPage .analytics-field {
-    display: flex;
-    align-items: center;
-    gap: 0.4rem;
-    flex: none;
-}
-
-/* The caption is quiet on its own element, not on the label: fading the label would fade the
-   control inside it too. */
-.analyticsPage .analytics-field > span {
-    font-size: 0.75rem;
-    opacity: 0.7;
-}
-
-/* Compact, uniform toolbar controls, so the bar reads as one row of peers rather than a mix of
-   browser-default buttons at different sizes. */
-.analyticsPage .analytics-button {
-    flex: none;
-    padding: 0.3rem 0.6rem;
-    font: inherit;
-    font-size: 0.8rem;
-    font-weight: 500;
-    border: 1px solid #8884;
-    border-radius: 0.4rem;
-    background: #8881;
-    color: inherit;
-    cursor: pointer;
-}
-
-.analyticsPage .analytics-button:hover:not(:disabled) {
-    background: #8882;
-}
-
-.analyticsPage .analytics-button:disabled {
-    opacity: 0.5;
-    cursor: default;
-}
-
-/* The project picker wears the button's chrome so the bar reads as one set of controls. `appearance:
-   none` is what makes that possible — a platform-drawn select ignores most of it — so the arrow has
-   to be drawn back, as a background chevron with room reserved for it on the right. */
-.analyticsPage .analytics-select {
-    flex: none;
-    max-width: 12rem;
-    padding: 0.3rem 1.55rem 0.3rem 0.6rem;
-    font: inherit;
-    font-size: 0.8rem;
-    font-weight: 500;
-    border: 1px solid #8884;
-    border-radius: 0.4rem;
-    color: inherit;
-    cursor: pointer;
-    appearance: none;
-    background-color: #8881;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%2317211b' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-    background-repeat: no-repeat;
-    background-position: right 0.5rem center;
-    background-size: 0.6rem;
-    /* Truncate rather than widen: a long project name must not push the scan summary onto a second row. */
-    text-overflow: ellipsis;
-}
-
-.analyticsPage .analytics-select:hover {
-    background-color: #8882;
-}
-
-/* The popover is positioned against this, so the menu — not the toolbar — is the containing block. */
-.analyticsPage .analytics-menu {
-    position: relative;
-    flex: none;
-}
-
-/* The disclosure triangle would read as a second, competing affordance next to the button chrome. */
-.analyticsPage .analytics-menu summary {
-    list-style: none;
-    display: inline-block;
-}
-
-.analyticsPage .analytics-menu summary::-webkit-details-marker {
-    display: none;
-}
-
-.analyticsPage .analytics-menu-popover {
-    position: absolute;
-    z-index: 20;
-    top: calc(100% + 0.3rem);
-    left: 0;
-    min-width: 11rem;
-    padding: 0.3rem;
-    border: 1px solid #8884;
-    border-radius: 0.5rem;
-    /* Opaque: it overlays the panels, and Perspective's grid shows through anything else. */
-    background: #fff;
-    box-shadow: 0 0.5rem 1.5rem #0002;
-}
-
-.analyticsPage .analytics-menu-popover button {
-    display: block;
-    width: 100%;
-    padding: 0.4rem 0.5rem;
-    border: 0;
-    border-radius: 0.3rem;
-    background: transparent;
-    color: inherit;
-    font: inherit;
-    font-size: 0.8rem;
-    text-align: left;
-    cursor: pointer;
-}
-
-.analyticsPage .analytics-menu-popover button:hover:not(:disabled) {
-    background: #8881;
-}
-
-.analyticsPage .analytics-menu-popover button:disabled {
-    opacity: 0.45;
-    cursor: default;
-}
-
-/* Icon-only, so it is sized by its box rather than by the glyph's width. */
-.analyticsPage .analytics-reload {
-    width: 2rem;
-    padding-inline: 0;
-    text-align: center;
-}
-
-.analyticsPage #layout-status {
-    flex: none;
-    padding: 0.15rem 0.5rem;
-    border-radius: 999px;
-    background: #8881;
-    font-size: 0.75rem;
-    opacity: 0.8;
-}
-
-/* Takes the rest of the row: it is the longest string in the bar, and letting it flex is what keeps
-   the scan summary on one line instead of wrapping the controls. */
-.analyticsPage #status {
-    flex: 1 1 16rem;
-    min-width: 0;
-    opacity: 0.75;
-}
-
-/* Set when a scan was capped or an agent could not answer: the numbers on screen then describe less
-   than the whole population, and saying that quietly is the same as not saying it. */
-.analyticsPage #status.warn {
-    color: #dc2626;
-    opacity: 1;
-}
-
-.analyticsPage #grid-scroll {
-    flex: 1;
-    min-height: 0;
-    overflow-y: auto;
-    padding: 0.75rem;
-}
-
-.analyticsPage #grid {
-    min-height: 100%;
-}
-
-.analyticsPage .panel {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-    background: #fff;
-    border: 1px solid #8884;
-    border-radius: 0.5rem;
-    padding: 0;
-    overflow: hidden;
-    box-sizing: border-box;
-}
-
-.analyticsPage .panel-heading {
-    display: flex;
-    align-items: center;
-    border-bottom: 1px solid #8884;
-    background: #8881;
-    cursor: move;
-    flex: none;
-}
-
-.analyticsPage .panel-heading h2 {
-    margin: 0;
-    padding: 0.4rem 0.6rem;
-    font-size: 0.8rem;
-    font-weight: 600;
-    flex: 1;
-}
-
-.analyticsPage .panel-rename,
-.analyticsPage .panel-remove {
-    border: 0;
-    background: transparent;
-    padding: 0.25rem;
-    font-size: 0.7rem;
-    opacity: 0.65;
-    cursor: pointer;
-}
-
-.analyticsPage .panel-remove {
-    margin-right: 0.4rem;
-}
-
-.analyticsPage .panel-rename:hover,
-.analyticsPage .panel-remove:hover {
-    opacity: 1;
-}
-
-.analyticsPage .panel-title-input {
-    flex: 1;
-    min-width: 0;
-    margin: 0.25rem 0.4rem;
-    font: inherit;
-}
-
-.analyticsPage .panel perspective-viewer {
-    flex: 1;
-    min-height: 0;
-}
-
-/* A panel whose viewer failed or never resolved. Shown in place rather than swallowed: an empty
-   panel with no explanation reads as "no data", which is a different and wrong conclusion. */
-.analyticsPage .panel-error {
-    margin: 0;
-    padding: 0.6rem;
-    font-size: 0.8rem;
-    color: #dc2626;
-}
-
-/* Per-panel column pickers. Perspective's own Group By / Split By slots are drop targets — you drag a
-   column in, and clicking one only gives a type-to-filter input — so these offer the same two fields
-   as plain lists you can open and read. */
-.analyticsPage .panel-controls {
-    display: flex;
-    gap: 0.75rem;
-    align-items: center;
-    padding: 0.3rem 0.6rem;
-    border-bottom: 1px solid #8884;
-    font-size: 0.75rem;
-    flex: none;
-    flex-wrap: wrap;
-}
-
-.analyticsPage .panel-control {
-    display: flex;
-    align-items: center;
-    gap: 0.25rem;
-    opacity: 0.85;
-}
-
-.analyticsPage .panel-control select {
-    font-size: 0.75rem;
-    max-width: 11rem;
-}
-
-.analyticsPage :is(button, select, [tabindex]):focus-visible {
-    outline: 3px solid #91b94f;
-    outline-offset: 2px;
-}
-
-@media (max-width: 760px) {
-    main.analyticsPage {
-        height: calc(100dvh - 64px);
-        min-height: 32rem;
-    }
-
-    .analyticsPage #toolbar {
-        align-items: flex-end;
-        padding: 0.65rem;
-    }
-
-    .analyticsPage #toolbar .analytics-field {
-        align-items: flex-start;
-        flex-direction: column;
-    }
-
-    .analyticsPage #toolbar select,
-    .analyticsPage #toolbar button,
-    .analyticsPage #toolbar summary {
-        min-height: 2.75rem;
-    }
-
-    /* A touch target needs its label centred in the taller box, which a plain block button does not do. */
-    .analyticsPage #toolbar :is(.analytics-button, .analytics-menu-popover button) {
-        display: flex;
-        align-items: center;
-    }
-
-    /* Anchored to the trigger's right edge instead of its left: at this width the popover is wider
-       than the gap between a menu and the right edge of the screen, so opening leftwards is what
-       keeps it on screen. */
-    .analyticsPage .analytics-menu-popover {
-        left: auto;
-        right: 0;
-    }
-
-    .analyticsPage #status {
-        flex-basis: 100%;
-    }
-}
-
-@media (prefers-reduced-motion: reduce) {
-    .analyticsPage *,
-    .analyticsPage *::before,
-    .analyticsPage *::after {
-        scroll-behavior: auto !important;
-        transition-duration: 0.01ms !important;
-        animation-duration: 0.01ms !important;
-        animation-iteration-count: 1 !important;
-    }
-}
-
-.analyticsPage .analytics-query {
-    display: flex;
-    align-items: center;
-    gap: .75rem;
-    padding: .75rem;
-    border-bottom: 1px solid #8884;
-    flex-wrap: wrap;
-}
-.analyticsPage .analytics-query input {
-    flex: 1 1 20rem;
-    min-width: 0;
-    padding: .55rem;
-    border: 1px solid #8885;
-    border-radius: .4rem;
-    color: inherit;
-    background: transparent;
-}
-.analyticsPage #query-status { flex-basis: 100%; font-size: .85rem; }
-
-.analyticsPage .history-browser { padding: .5rem .75rem; border-bottom: 1px solid #8884; }
-.analyticsPage .history-browser label { margin-left: 1rem; }
-.analyticsPage .history-browser p { font-size: .8rem; }
-.analyticsPage .history-records { max-height: 40vh; overflow: auto; }
-.analyticsPage .history-records details { padding: .3rem; border-top: 1px solid #8884; }
-.analyticsPage .history-records pre { white-space: pre-wrap; overflow-wrap: anywhere; }

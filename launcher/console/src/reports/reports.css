@@ -1,5 +1,6 @@
 /* The reports table. Borrows the access table's shape — same console, same kind of listing — and
-   adds only what a report needs: a kind chip, an expandable body, and the diagnostics block. */
+   adds only what a report needs: a kind chip, an expandable body, and the diagnostics block. The
+   table, filter bar, range picker and pager are shared with the conversations listing. */
 
 /* The filters sit on their own row under the panel's heading rather than beside it. Squeezed into
    the heading they pushed the description into a two-line wrap and still ran out of width; a row of
@@ -11,12 +12,13 @@
   flex-wrap: wrap;
   padding: 0 0 16px;
   margin-bottom: 16px;
-  border-bottom: 1px solid #edf0eb;
+  border-bottom: 1px solid var(--line-soft);
 }
 
 .reportKinds {
   display: flex;
   gap: 6px;
+  flex-wrap: wrap;
 }
 
 .reportKinds button {
@@ -29,20 +31,24 @@
   margin-right: 6px;
 }
 
-.reportKinds button[aria-pressed="true"] {
-  background: #e8f1dc;
-  border-color: #c3dfa0;
-  color: #3f5b2d;
+/* Written with the hover rule's specificity too: the shell's panel-button hover would otherwise
+   wash a pressed chip back to white. */
+.reportKinds button[aria-pressed="true"],
+.reportKinds button[aria-pressed="true"]:hover:not(:disabled) {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  color: var(--accent-hover);
   font-weight: 600;
 }
 
 .reportNotice {
   margin: 0 0 12px;
   font-size: 12px;
-  color: #8a6412;
-  background: #fdf6ec;
-  border: 1px solid #f0dfc0;
-  border-radius: 8px;
+  line-height: 1.5;
+  color: var(--warn);
+  background: var(--warn-bg);
+  border: 1px solid var(--warn-line);
+  border-radius: var(--ctl-radius);
   padding: 9px 12px;
 }
 
@@ -57,65 +63,86 @@
 .reportTable th {
   text-align: left;
   padding: 0 12px 12px;
-  border-bottom: 1px solid #e3e8e0;
-  font: 500 10px "DM Mono";
+  border-bottom: 1px solid var(--line);
+  font: 500 10px var(--font-mono);
   letter-spacing: 1.3px;
-  color: #78837c;
+  color: var(--ink-faint);
   text-transform: uppercase;
+  white-space: nowrap;
 }
 
 .reportTable td {
   padding: 13px 12px;
-  border-bottom: 1px solid #edf0eb;
+  border-bottom: 1px solid var(--line-soft);
   vertical-align: top;
+  color: var(--body);
 }
 
+/* One pill per kind, on the shell's `.pill` scale; a report's kind is its tone, a conversation's
+   content state stays neutral. */
 .reportKind {
-  border-radius: 99px;
-  padding: 4px 9px;
-  font-size: 11px;
-  background: #eef0ed;
-  color: #66736a;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  padding: 3px 9px;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.45;
+  background: var(--line-soft);
+  color: var(--ink-dim);
+  white-space: nowrap;
 }
 
 .reportKind.bug {
-  background: #fbe4de;
-  color: #a2432e;
+  background: var(--bad-bg);
+  color: var(--bad);
 }
 
-.reportKind.feedback {
-  background: #e6f5db;
-  color: #39751d;
+.reportKind.feedback,
+.reportKind.thumbs-up {
+  background: var(--ok-bg);
+  color: var(--ok);
 }
 
-.reportSummary {
+.reportKind.thumbs-down {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+
+/* Text that opens something, in a cell: not a boxed control. Qualified by the table so it outranks
+   the shell's panel-button rule (and its hover) rather than fighting it with `!important`. */
+.reportTable .reportSummary,
+.reportTable .reportSummary:hover {
+  display: block;
+  min-height: 0;
   border: 0;
   background: none;
   padding: 0;
   text-align: left;
-  color: inherit;
+  color: var(--ink);
   font: inherit;
+  font-weight: 500;
   cursor: pointer;
-  display: block;
   max-width: 52ch;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.reportSummary:hover {
+.reportTable .reportSummary:hover {
+  color: var(--accent);
   text-decoration: underline;
 }
 
 .reportDetail td {
-  background: #f8faf7;
+  background: var(--wash);
 }
 
 .reportText {
   margin: 0 0 14px;
   white-space: pre-wrap;
   line-height: 1.55;
-  color: #33413a;
+  color: var(--body);
 }
 
 .reportFacts {
@@ -127,21 +154,32 @@
 .reportFacts span {
   display: grid;
   gap: 4px;
+  min-width: 0;
 }
 
 .reportFacts small {
-  font: 500 10px "DM Mono";
+  font: 500 10px var(--font-mono);
   letter-spacing: 1.3px;
-  color: #78837c;
+  text-transform: uppercase;
+  color: var(--ink-faint);
 }
 
 .reportFacts b {
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 600;
+  color: var(--ink);
+  overflow-wrap: anywhere;
 }
 
 .reportFacts a {
-  color: #557144;
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.reportFacts a:hover {
+  color: var(--accent-hover);
+  text-decoration: underline;
 }
 
 /* Collapsed: an operator scrolls past this far more often than they read it. */
@@ -150,9 +188,9 @@
 }
 
 .reportDiagnostics summary {
-  font: 500 10px "DM Mono";
+  font: 500 10px var(--font-mono);
   letter-spacing: 1.3px;
-  color: #78837c;
+  color: var(--ink-faint);
   text-transform: uppercase;
   cursor: pointer;
 }
@@ -160,10 +198,11 @@
 .reportDiagnostics pre {
   margin: 9px 0 0;
   padding: 12px;
-  background: #f2f5f0;
-  border-radius: 8px;
-  font: 11px "DM Mono";
-  color: #506057;
+  background: var(--wash);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--ctl-radius);
+  font: 11px/1.5 var(--font-mono);
+  color: var(--body);
   overflow-x: auto;
 }
 
@@ -171,10 +210,11 @@
   display: block;
   margin-top: 12px;
   font-size: 11px;
-  color: #78837c;
+  color: var(--ink-faint);
 }
 
-/* From/to dates with an optional time-of-day band. Wraps rather than pushing the table sideways. */
+/* From/to dates with an optional time-of-day band. Wraps rather than pushing the table sideways.
+   The inputs take the shell's control scale; only the type size is theirs. */
 .rangePicker {
   display: flex;
   align-items: center;
@@ -183,29 +223,27 @@
 }
 
 .rangePicker input {
-  border: 1px solid #d8ded5;
-  background: #fff;
-  border-radius: 8px;
-  padding: 7px 9px;
-  font: inherit;
   font-size: 12px;
-  color: inherit;
+  padding: 0 9px;
+  min-width: 0;
 }
 
 .rangeLabel {
-  font: 500 10px "DM Mono";
+  font: 500 10px var(--font-mono);
   letter-spacing: 1.3px;
-  color: #78837c;
+  color: var(--ink-faint);
   text-transform: uppercase;
 }
 
 .rangeDash {
-  color: #9aa49d;
+  color: var(--ink-mute);
 }
 
 /* A column header that reorders the table. A button, not a styled cell: it is an action, and the
-   keyboard has to reach it. */
-.sortHeader {
+   keyboard has to reach it. Qualified like `.reportSummary`, for the same reason. */
+.reportTable .sortHeader,
+.reportTable .sortHeader:hover {
+  min-height: 0;
   border: 0;
   background: none;
   padding: 0;
@@ -216,8 +254,8 @@
   cursor: pointer;
 }
 
-.sortHeader:hover {
-  color: #3f5b2d;
+.reportTable .sortHeader:hover {
+  color: var(--accent);
 }
 
 /* A panel heading's description should read as one calm line, not fill the width of the screen. */
@@ -230,12 +268,12 @@
 .pager {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   padding-top: 16px;
   margin-top: 4px;
-  border-top: 1px solid #edf0eb;
+  border-top: 1px solid var(--line-soft);
   font-size: 12px;
-  color: #78837c;
+  color: var(--ink-faint);
 }
 
 .pager span {

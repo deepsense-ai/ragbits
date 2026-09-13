@@ -34,6 +34,9 @@ export default defineConfig({
         // is older than what they emit.
         target: 'esnext',
     },
+    // The same baseline for `vite dev`: its dependency pre-bundle otherwise refuses Perspective's
+    // top-level `await` and the dev server never starts.
+    optimizeDeps: { esbuildOptions: { target: 'esnext' } },
     server: {
         proxy: {
             // The launcher's own API: which agents exist, their health, users, overview.

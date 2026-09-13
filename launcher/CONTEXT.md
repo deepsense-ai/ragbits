@@ -84,9 +84,11 @@ remote's edge decides who may act.
 _Avoid_: remote execution provider, remote server
 
 **Console**:
-The launcher's operator UI — agents, users, analytics, the conversations the record holds and what
-users reported about them — served by the launcher and gated by the administrator.
-_Avoid_: admin panel, dashboard (Analytics' word for a layout), admin UI
+The launcher's operator UI — one project's standing, analytics, conversations, reports and
+workflows, its configuration, and the launcher's own users and roles — served by the launcher and
+gated by the administrator. It is about one project at a time: the root project, else the only one,
+else the operator's pick (ADR 0108).
+_Avoid_: admin panel, dashboard (Analytics' word for a layout), admin UI, fleet view
 
 **Signed token**:
 The short-lived, scoped, Ed25519-signed token every call the launcher makes into an agent
