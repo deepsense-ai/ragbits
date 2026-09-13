@@ -8,6 +8,7 @@ events plus the three things a v1 app silently depends on: its response types re
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import logging
@@ -295,6 +296,48 @@ async def test_a_failed_turn_stores_no_memory():
     # nothing ran that produced a history: the adapter sets no outcome at all, and the canonical
     # reader (what the app itself uses) resolves that to NOTHING_RAN
     assert memory_outcome_of(ctx) == NoMemory(reason=NoMemoryReason.NOTHING_RAN)
+
+
+class Interrupted(ChatInterface):
+    """Streams a partial reply, then blocks until the consumer cancels the turn."""
+
+    async def chat(self, message: str, history, context: ChatContext) -> AsyncGenerator:
+        yield self.create_text_response("partial ")
+        await asyncio.Event().wait()
+
+
+async def test_a_cancelled_turn_keeps_the_users_message_but_not_the_reply():
+    """A stop or a reload mid-reply must not make the next turn deny a message the replay shows
+    (ADR 0013, amended). The interrupted reply is not stored: the exchange did not complete."""
+    prior = [{"role": "user", "content": "earlier"}, {"role": "assistant", "content": "sure"}]
+    ctx = _ctx(memory=json.dumps(prior).encode(), text="guide me")
+    adapter = RagbitsChatAdapter(interface=Interrupted())
+
+    async def consume() -> None:
+        async for _ in adapter.stream(ctx):
+            pass
+
+    task = asyncio.create_task(consume())
+    await asyncio.sleep(0.05)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert json.loads(memory_full(ctx)) == [*prior, {"role": "user", "content": "guide me"}]
+    assert [json.loads(entry) for entry in ctx.memory_outcome.entries] == [[{"role": "user", "content": "guide me"}]]
+
+
+async def test_a_turn_closed_at_a_yield_keeps_the_users_message_too():
+    """The runtime's ``aclose()`` reaches the adapter as GeneratorExit at a yield, not as
+    CancelledError at an await — both are the same stop."""
+    ctx = _ctx(text="guide me")
+    stream = RagbitsChatAdapter(interface=Interrupted()).stream(ctx)
+    async for event in stream:
+        if event.type == EventType.TEXT_MESSAGE_CONTENT:
+            break
+    await stream.aclose()
+
+    assert json.loads(memory_full(ctx)) == [{"role": "user", "content": "guide me"}]
 
 
 # --- mounting ------------------------------------------------------------------------------------

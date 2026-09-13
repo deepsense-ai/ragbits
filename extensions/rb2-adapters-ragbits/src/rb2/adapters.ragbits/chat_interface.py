@@ -650,6 +650,14 @@ class RagbitsChatAdapter:
                         frame["message_id"] = mapper.message_id
                         if mapper.error is not None:
                             break  # RUN_ERROR is terminal — see ChatResponseMapper._on_error
+            except (asyncio.CancelledError, GeneratorExit):
+                # The consumer stopped the turn mid-reply (a browser "stop", a reload, a closed tab
+                # — ADR 0013). The reply never completed, so it is not stored; the user's message
+                # *was* delivered and the replay shows it, so the next turn has to see it too —
+                # otherwise the model denies a message the user is looking at. Same rule as an
+                # empty reply in ``_finalize``.
+                _remember_interrupted(ctx, prior, history, message, chat_context)
+                raise
             except Exception as exc:
                 if not self.autocompact or not is_context_limit_error(exc):
                     raise
@@ -788,9 +796,40 @@ def _finalize(
         history.append({"role": "user", "content": message})
     if mapper.text:
         history.append({"role": "assistant", "content": mapper.text})
+    _store_history(ctx, stored, history)
+
+
+def _remember_interrupted(
+    ctx: TurnContext, stored: list[dict], base: list[dict], message: str, chat_context: ChatContext
+) -> None:
+    """Memory for a turn the consumer cancelled: the history it ran on plus the user's message.
+
+    Only the user side is appended. Storing the partial reply as an assistant message would tell the
+    next turn the exchange completed (the same reason a failed turn stores none), and an application
+    that pairs its own per-turn records with the assistant messages in memory — HostApp's tool-trace
+    replay aligns on exactly that count — would see one assistant message too many. A resume run's
+    interrupted question is left to the frontend's replayed messages, as ``confirmations`` explains.
+    """
+    if not message:
+        return
+    history = list(base)
+    # Set only under context delivery (``attachments_in_context``); the field is not on v1's model.
+    attachments = getattr(chat_context, "attachments", None)
+    if attachments:
+        retained = context_attachments_message(attachments)
+        if retained:
+            history.append(retained)
+    history.append({"role": "user", "content": message})
+    _store_history(ctx, stored, history)
+
+
+def _store_history(ctx: TurnContext, stored: list[dict], history: list[dict]) -> None:
+    """Record ``history`` as the turn's memory, cut as a journal delta against what was loaded.
+
+    The delta is cut against what was STORED, not against what the interface ran on: an uploads
+    message sits in the run's base but not in ``stored``, and cutting against the base would drop it.
+    """
     full = json.dumps(history).encode()
-    # The delta is cut against what was STORED, not against what the interface ran on: an uploads
-    # message sits in `base` but not in `stored`, and cutting against `base` would drop it.
     kind, payload = journal_delta(stored, history)
     if kind == "entry":
         ctx.memory_outcome = AdapterCut(full=full, entries=(payload,), stamp=_STAMP)

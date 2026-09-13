@@ -30,6 +30,7 @@ is set, so leaving it False would silently drop memory.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from collections.abc import AsyncIterator, Callable
@@ -346,6 +347,20 @@ class RagbitsAgentAdapter:
                         streamed_content = True
                         yield event
                     break
+                except (asyncio.CancelledError, GeneratorExit):
+                    # The consumer stopped the turn (ADR 0013). The reply is not stored, but the
+                    # user's message was delivered and replays, so the next turn must see it —
+                    # same as the ChatInterface path's ``_remember_interrupted``.
+                    _bill_partial_run(ctx, handle, mapper)
+                    if text and not approvals:
+                        interrupted = [*base, {"role": "user", "content": text}]
+                        kind, payload = journal_delta(prior, interrupted)
+                        full = json.dumps(interrupted).encode()
+                        if kind == "entry":
+                            ctx.memory_outcome = AdapterCut(full=full, entries=(payload,), stamp=_STAMP)
+                        else:
+                            ctx.memory_outcome = Rewritten(full=full, stamp=_STAMP)
+                    raise
                 except Exception as exc:
                     # Whatever happens next — re-raise, or compact and retry — the dead run's
                     # model spend is real and `llm_calls` is the one usage channel the serve

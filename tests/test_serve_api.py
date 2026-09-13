@@ -295,8 +295,9 @@ def test_resume_still_records_the_turn_and_advances_memory(client):
 def test_retry_after_cancelling_a_run_is_new_input(client):
     """Cancel-then-retry: the widget's stop() appends only a local RUN_CANCELLED entry (no
     message), so a retry re-posts with the user's message trailing and no `resume`. That is new
-    input by both halves of the rule — a cancelled turn deliberately does not advance memory
-    (ADR 0013), so the message must reach the agent again rather than be dropped as replay."""
+    input by both halves of the rule — a cancelled turn never stores its reply, and this stub
+    adapter leaves memory untouched on cancel (ADR 0013), so the message must reach the agent
+    again rather than be dropped as replay."""
     client.post("/agui", json=_run_payload("conv-cancel", "first"))
 
     retried = _run_payload("conv-cancel", "first", run_id="run-2")
@@ -800,7 +801,7 @@ async def test_client_disconnect_cancels_run_and_records_cancelled(db_conn, tena
         assert await _wait_for(lambda: _status() is not None and _status()["status"] == "cancelled")
 
     assert _status()["status"] == "cancelled"
-    # a cancelled turn does not advance conversation memory
+    # the stub adapter leaves no memory on cancel, and the runtime adds none of its own (ADR 0013)
     assert _journal_rows(db_conn, tenant, "conv-x") == []
 
     assert [r["status"] for r in _turn_rows(db_conn, tenant, "conv-x")] == ["cancelled"]

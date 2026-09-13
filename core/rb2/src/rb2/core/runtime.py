@@ -821,8 +821,10 @@ class AgentRuntime:
                         pass
 
             if cancelled:
-                # The adapter's post-stream finalize never ran, so usage/memory are only partial; a
-                # cancelled turn deliberately does not advance conversation memory (ADR 0013).
+                # The adapter's post-stream finalize never ran, so usage is only partial. Memory is
+                # whatever the adapter left on the way out: nothing, or — for adapters that record
+                # the delivered user message so the next turn can see it — that message alone; the
+                # interrupted reply itself never advances memory (ADR 0013).
                 usage = dict(ctx.usage)
                 usage["status"] = "cancelled"
             elif error:
