@@ -101,7 +101,7 @@ CLAUDE_SESSIONS_BY_CONV = CORE.table(
 
 # -> {content_type, size, data: bytes, created_at}
 # Owner-scoped file bytes behind ``rb2.core.files.DatabaseFileStorage`` — the database-backed
-# ``FileStorage`` (ADR 0103). Distinct from BLOBS on purpose: a blob is content-addressed and
+# ``FileStorage`` (ADR 0117). Distinct from BLOBS on purpose: a blob is content-addressed and
 # entitled through a conversation; a file is *named* by its owner and reachable through whichever
 # feature keyed it (a skill bundle, a generated report). Maintained ONLY by DatabaseFileStorage.
 FILES = CORE.table("files", key=("tenant", "owner_id", "key"))

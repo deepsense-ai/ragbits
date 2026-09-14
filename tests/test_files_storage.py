@@ -1,4 +1,4 @@
-"""The file-storage contract (ADR 0103), run against both backends.
+"""The file-storage contract (ADR 0117), run against both backends.
 
 Every test is written once against :class:`FileStorage` and parametrized over the database-backed
 and the directory-backed implementation — the point of a protocol is that a feature cannot tell

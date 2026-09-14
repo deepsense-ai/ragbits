@@ -270,7 +270,7 @@ _Avoid_: purge flag, tombstone, deleted_at
 **Mount**:
 An ASGI sub-application or static site the application serves under a path next to its agents —
 an MCP server, a documentation site — declared on the app and placed, kept reachable and kept
-alive by the framework (ADR 0103). A mount is a namespace, never a route.
+alive by the framework (ADR 0111). A mount is a namespace, never a route.
 _Avoid_: sub-app (bare), static route, custom endpoint (that is a router's route)
 
 **Hourly cap**:

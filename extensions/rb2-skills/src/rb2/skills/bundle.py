@@ -1,4 +1,4 @@
-"""The skill bundle: the Claude Code ``SKILL.md`` format, parsed but never rewritten (ADR 0104).
+"""The skill bundle: the Claude Code ``SKILL.md`` format, parsed but never rewritten (ADR 0118).
 
 A bundle is a directory — one ``SKILL.md`` plus whatever sits beside it (``references/``,
 ``templates/``, ``scripts/``, a stray ``examples.md``) — handed around here as a mapping of

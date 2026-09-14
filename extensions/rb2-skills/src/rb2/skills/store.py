@@ -1,6 +1,6 @@
 """Personal skills: one row per ``(tenant, user, name)``, the bundle's bytes in file storage.
 
-This extension owns ``skills/personal_skills`` (ADR 0104). The row is the **record** — what the
+This extension owns ``skills/personal_skills`` (ADR 0118). The row is the **record** — what the
 menu, the slash pick and the invocation read: the ``SKILL.md`` text, the derived description,
 mode and unavailable behaviours, a listing of the other files, and the revision they all belong
 to. The **bytes** — ``SKILL.md`` verbatim and every file beside it — live in the app's

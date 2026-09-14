@@ -5,7 +5,7 @@ The menu â€” every model-invocable skill's name and description, nothing else â€
 prompt as a :class:`~rb2.core.capability.ContextBlock`; a body reaches the model only when
 ``skills__read_skill`` is called, or when the user picked the skill (``/name args``), in which
 case it rides ahead of the user message as a ``turn`` block. That split is the design (ADR 0075,
-ADR 0104): the context cost is a line per skill, and the transcript says which skill drove an
+ADR 0118): the context cost is a line per skill, and the transcript says which skill drove an
 answer.
 
 Per turn, the provider snapshots the caller's personal skills once (one read) and builds the

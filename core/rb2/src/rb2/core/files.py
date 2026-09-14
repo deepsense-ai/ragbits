@@ -1,4 +1,4 @@
-"""The file-storage seam: owner-scoped bytes under a key, behind one protocol (ADR 0103).
+"""The file-storage seam: owner-scoped bytes under a key, behind one protocol (ADR 0117).
 
 The database (:class:`rb2.db.Database`) holds *structured* rows: a skill's manifest, a report's
 metadata, who owns what. The bytes those rows point at — a bundle's reference files, a generated

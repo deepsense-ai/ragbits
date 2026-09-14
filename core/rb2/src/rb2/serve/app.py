@@ -251,7 +251,7 @@ def build_fastapi_app(
     that transforms titles, since a policy alone does not change when the title lands.
 
     ``mounts`` is the application's ASGI
-    sub-applications and static sites (``RagbitsApp.mount`` / ``mount_static``, ADR 0103), registered
+    sub-applications and static sites (``RagbitsApp.mount`` / ``mount_static``, ADR 0111), registered
     after every route and ahead of the SPA catch-all, their lifespans entered inside this server in
     declaration order."""
 
@@ -450,7 +450,7 @@ def build_fastapi_app(
     # every API route, the application's own included.
     _mount_channels(app, runtime, resolved_extensions)
 
-    # The application's mounts (ADR 0103), placed by the framework: after every HTTP route the
+    # The application's mounts (ADR 0111), placed by the framework: after every HTTP route the
     # server has — so the shadowing check sees all of them — and ahead of the SPA catch-all.
     attach_mounts(app, mounts or ())
 

@@ -1,4 +1,4 @@
-"""Skills: what loads, what is refused at boot, and what the model is handed (ADR 0075, ADR 0104).
+"""Skills: what loads, what is refused at boot, and what the model is handed (ADR 0075, ADR 0118).
 
 A skill is a bundle: a directory holding one ``SKILL.md``. This file covers the **shipped**
 namespace end to end — loading from disk, the boot refusal, the per-turn capability — and the

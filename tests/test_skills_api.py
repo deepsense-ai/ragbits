@@ -1,4 +1,4 @@
-"""The ``/api/skills`` routes: the caller's own skills, and only those (ADR 0104, ADR 0054).
+"""The ``/api/skills`` routes: the caller's own skills, and only those (ADR 0118, ADR 0054).
 
 Identity comes from the principal; a name rides the query or the body; a missing skill and
 someone else's read the same. The import route is a trust boundary — a bundle is client-supplied

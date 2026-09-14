@@ -40,4 +40,4 @@ Bytes live behind `rb2.core.files.FileStorage` — the framework's file-storage 
 `storage=` the extension keeps them in its own table on the embedded database.
 
 See [Generated files](../../docs/features/files-and-multimodal/generated-files.md) and
-[ADR 0105](../../docs/adr/0105-generated-files-are-owned-and-ride-the-file-storage-seam.md).
+[ADR 0116](../../docs/adr/0116-generated-files-are-owned-and-ride-the-file-storage-seam.md).

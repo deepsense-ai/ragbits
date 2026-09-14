@@ -2,7 +2,7 @@
  * The slash pick: the composer's way into a user-invocable skill. A `/` button above the
  * composer opens the list; picking one shows its argument hint and a box for the arguments;
  * "Run" sends `/name args` as the user's message — the server expands it into the turn
- * (ADR 0104), so the transcript shows what the user chose and the model gets the skill.
+ * (ADR 0118), so the transcript shows what the user chose and the model gets the skill.
  */
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { SkillSummary } from './api'

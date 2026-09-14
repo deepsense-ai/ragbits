@@ -1,4 +1,4 @@
-"""Skills for a served agent — a serve extension (ADR 0075, ADR 0104).
+"""Skills for a served agent — a serve extension (ADR 0075, ADR 0118).
 
 A skill is a **bundle**: a directory holding one ``SKILL.md`` — YAML frontmatter in the Claude
 Code format, then the procedure as markdown — and whatever sits beside it. Two namespaces hold

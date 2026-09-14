@@ -119,7 +119,7 @@ class RagbitsApp:
     def routers(self) -> list[tuple[Any, str]]:
         return list(self._routers)
 
-    # --- the application's mounts (ADR 0103) -----------------------------------------------
+    # --- the application's mounts (ADR 0111) -----------------------------------------------
 
     def mount(
         self, path: str, app: Any, *, name: str | None = None, lifespan: LifespanFactory | bool = True

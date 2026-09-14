@@ -27,7 +27,7 @@ app.use(shares(org_links=True, suggest_users=directory.search, notify=slack.shar
 share dialog (`features.shares.user_suggest` says whether one is configured). `notify` is told
 after a grant lands or an invite is parked, off the request path, best-effort. Both default to
 nothing. A recipient may leave a shared conversation with `DELETE /api/conversations/shared`.
-See [ADR 0103](../../docs/adr/0103-sharing-names-people-and-tells-them-through-application-seams.md).
+See [ADR 0114](../../docs/adr/0114-sharing-names-people-and-tells-them-through-application-seams.md).
 
 The extension ships the share dialog as its web surface (`ui/`): `ShareDialog`, `ShareForm` and
 `RecipientPicker` are library exports for a host composing its own shell.

@@ -287,7 +287,7 @@ class ApplicationLifecycle:
                         for extension in self.config.extensions.values():
                             if extension.lifespan is not None:
                                 await extensions.enter_async_context(extension.lifespan(app))
-                        # The application's mounts (ADR 0103), after the extensions they may
+                        # The application's mounts (ADR 0111), after the extensions they may
                         # depend on and in declaration order; the same stack unwinds them in
                         # reverse, before any extension and while the database is still open.
                         for mount in self.mounts:

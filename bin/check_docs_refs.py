@@ -6,7 +6,8 @@ Replaces the retired `noboard upkeep check-refs`. Walks every tracked text file,
 - a relative markdown link (in a tracked ``.md`` file, outside code) resolves to no file or directory,
 - an ``ADR NNNN`` mention (in any tracked source or markdown file) names a number with no
   ``docs/adr/NNNN-*.md`` behind it,
-- an ``@nb/`` reference survives outside the migration's frozen working notes.
+- an ``@nb/`` reference survives outside the migration's frozen working notes,
+- two ``docs/adr/NNNN-*.md`` records share one number (a bare ``ADR NNNN`` would name either).
 
 Stdlib only; run as ``mise run docs:check`` or ``python3 bin/check_docs_refs.py``.
 """
@@ -37,8 +38,19 @@ def tracked_files() -> list[Path]:
     return [ROOT / p for p in out.decode().split("\0") if p]
 
 
-def adr_numbers() -> set[str]:
-    return {p.name[:4] for p in ADR_DIR.glob("[0-9][0-9][0-9][0-9]-*.md")}
+def adr_numbers(adr_dir: Path = ADR_DIR) -> set[str]:
+    return {p.name[:4] for p in adr_dir.glob("[0-9][0-9][0-9][0-9]-*.md")}
+
+
+def check_unique_adr_numbers(adr_dir: Path = ADR_DIR) -> list[str]:
+    by_number: dict[str, list[str]] = {}
+    for p in sorted(adr_dir.glob("[0-9][0-9][0-9][0-9]-*.md")):
+        by_number.setdefault(p.name[:4], []).append(p.name)
+    return [
+        f"docs/adr/: ADR {number} is taken by {len(names)} records: {', '.join(names)}"
+        for number, names in sorted(by_number.items())
+        if len(names) > 1
+    ]
 
 
 def is_historical(path: Path) -> bool:
@@ -81,7 +93,7 @@ def check_nb(path: Path, text: str) -> list[str]:
 
 def main() -> int:
     known = adr_numbers()
-    problems: list[str] = []
+    problems: list[str] = check_unique_adr_numbers()
     me = Path(__file__).resolve()
     for path in tracked_files():
         if path.suffix not in SOURCE_SUFFIXES or path == me or not path.is_file():

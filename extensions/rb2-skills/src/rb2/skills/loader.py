@@ -1,6 +1,6 @@
 """Shipped skills: bundles on disk, discovered and parsed at boot.
 
-The **shipped** namespace (ADR 0104) is the deployment's own: every directory under the skills
+The **shipped** namespace (ADR 0118) is the deployment's own: every directory under the skills
 root is one bundle — a ``SKILL.md`` and whatever sits beside it — reviewed like code because it
 is a behaviour change like code (ADR 0075). Everything here is pure: a directory in, a
 :class:`SkillSet` out. A malformed bundle never raises past :func:`load_skills` — it lands in

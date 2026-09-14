@@ -1,6 +1,6 @@
 """What one turn can see: the shipped set and the caller's personal set, resolved by name.
 
-Two namespaces (ADR 0104), one lookup. A name is spelled ``personal/<name>``, ``shipped/<name>``
+Two namespaces (ADR 0118), one lookup. A name is spelled ``personal/<name>``, ``shipped/<name>``
 or bare; a bare name resolves the personal namespace first, because a user who imported
 ``refund_policy`` means theirs, and a shipped skill of the same name is still reachable by its
 qualified spelling. The catalog is built once per turn from a snapshot of the user's rows, so
