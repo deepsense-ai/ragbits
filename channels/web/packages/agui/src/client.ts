@@ -5,6 +5,7 @@
 import type { AguiEvent } from './events'
 import type { RunAgentInput } from './input'
 import { SseParser } from './sse'
+import { apiErrorDetail, fetchApiResponse } from './transport'
 
 export interface RunAgentHandlers {
     onEvent: (event: AguiEvent) => void
@@ -46,7 +47,6 @@ export function runAgent(
         (s): s is AbortSignal => s !== undefined
     )
     const signal = signals.length > 1 ? AbortSignal.any(signals) : signals[0]
-    const fetchFn = options.fetchFn ?? fetch
 
     let closed = false
     const close = () => {
@@ -58,26 +58,20 @@ export function runAgent(
 
     void (async () => {
         try {
-            const response = await fetchFn(url, {
+            const response = await fetchApiResponse(url, {
                 method: 'POST',
-                credentials: 'include',
-                headers: {
-                    'content-type': 'application/json',
-                    accept: 'text/event-stream',
-                    ...options.headers,
-                },
+                headers: options.headers,
                 body: JSON.stringify(input),
                 signal,
+            }, {
+                fetchFn: options.fetchFn,
+                headers: { 'content-type': 'application/json', accept: 'text/event-stream' },
             })
             if (!response.ok) {
                 // Surface FastAPI's HTTPException(detail=…) — the server's actual reason (e.g. the
                 // "request body too large" 413 or a throttle's retry message) — rather than a bare
                 // status line. Defensive parse: a non-JSON error body falls back to the status text.
-                const body = (await response.json().catch(() => null)) as {
-                    detail?: unknown
-                } | null
-                const detail =
-                    typeof body?.detail === 'string' ? body.detail : null
+                const detail = await apiErrorDetail(response)
                 throw new RunAgentError(
                     detail ??
                         `AG-UI endpoint responded ${response.status} ${response.statusText}`,

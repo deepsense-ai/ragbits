@@ -2,11 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { HistoryApiError, HistoryClient } from '../src/history'
 
 function mockFetch(status: number, body?: unknown) {
-    const fn = vi.fn(async () => ({
-        ok: status >= 200 && status < 300,
-        status,
-        json: async () => body,
-    }))
+    const fn = vi.fn(async () => new Response(body === undefined ? null : JSON.stringify(body), { status }))
     vi.stubGlobal('fetch', fn)
     return fn
 }
@@ -59,7 +55,7 @@ describe('HistoryClient.rename', () => {
             {
                 method: 'PATCH',
                 credentials: 'include',
-                headers: { Authorization: 'Bearer t', 'Content-Type': 'application/json' },
+                headers: { Authorization: 'Bearer t', 'content-type': 'application/json' },
                 body: JSON.stringify({ conversation_id: 'conv/1', title: 'New name' }),
             }
         )
@@ -94,13 +90,7 @@ describe('HistoryClient.rename', () => {
     })
 
     it('falls back to a generic message when the error body is not valid JSON', async () => {
-        const fn = vi.fn(async () => ({
-            ok: false,
-            status: 500,
-            json: async () => {
-                throw new SyntaxError('Unexpected end of JSON input')
-            },
-        }))
+        const fn = vi.fn(async () => new Response('not JSON', { status: 500 }))
         vi.stubGlobal('fetch', fn)
         await expect(
             new HistoryClient({ baseUrl: 'http://x' }).rename('c1', 'name')
@@ -333,4 +323,19 @@ describe('HistoryClient sharing (ADR 0017)', () => {
         const shares = await new HistoryClient({ baseUrl: 'http://x' }).listShares('c1')
         expect(shares.link).toBeNull()
     })
+})
+
+it('keeps replay requests under the app prefix and refuses a cancelled load', async () => {
+    const fetchMock = mockFetch(200, { turns: [] })
+    const client = new HistoryClient({ baseUrl: 'https://example.test/app/', headers: { Authorization: 'Bearer test' } })
+    await client.load('conv/one')
+    expect(fetchMock).toHaveBeenCalledWith(
+        'https://example.test/app/api/conversations/replay?conversation_id=conv%2Fone',
+        expect.objectContaining({ credentials: 'include', headers: { Authorization: 'Bearer test' } }),
+    )
+    fetchMock.mockClear()
+    const controller = new AbortController()
+    controller.abort()
+    await expect(client.load('conv/two', controller.signal)).rejects.toMatchObject({ name: 'AbortError' })
+    expect(fetchMock).not.toHaveBeenCalled()
 })

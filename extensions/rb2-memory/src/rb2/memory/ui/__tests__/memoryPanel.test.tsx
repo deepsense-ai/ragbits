@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Memory, MemoryClient } from '../src/api'
-import { bindMemoryClient, parseMemoryConfig } from '../src/api'
+import { parseMemoryConfig } from '../src/api'
 import { MemoryPanel } from '../src/MemoryPanel'
 import { MemorySavedNotice } from '../src/MemorySavedNotice'
 
@@ -93,16 +93,14 @@ describe('MemoryPanel', () => {
 })
 
 describe('MemorySavedNotice', () => {
-    it('shows what landed and can undo it through the bound client', async () => {
+    it('shows what landed and can undo it through its supplied client', async () => {
         const client = fakeClient([])
-        bindMemoryClient(client)
-        render(<MemorySavedNotice item={{ kind: 'custom', key: 'k', name: 'memory.saved', data: { memory_id: 'm1', summary: 'Likes tea' } }} />)
+        render(<MemorySavedNotice client={client} item={{ kind: 'custom', key: 'k', name: 'memory.saved', data: { memory_id: 'm1', summary: 'Likes tea' } }} />)
 
         expect(screen.getByText('Likes tea')).toBeInTheDocument()
         fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
         await waitFor(() => expect(client.remove).toHaveBeenCalledWith('m1'))
         expect(await screen.findByText('Removed')).toBeInTheDocument()
-        bindMemoryClient(null)
     })
 })
 

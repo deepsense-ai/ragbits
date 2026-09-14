@@ -379,6 +379,7 @@ interface FakeResponse {
     status: number
     statusText: string
     json: () => Promise<unknown>
+    clone: () => Response
     body?: { getReader: () => { read: () => Promise<{ done: boolean; value?: Uint8Array }> } }
 }
 
@@ -388,6 +389,7 @@ function jsonResponse(body: unknown, status = 200): FakeResponse {
         status,
         statusText: 'test',
         json: async () => body,
+        clone: () => new Response(JSON.stringify(body), { status }),
     }
 }
 

@@ -4,7 +4,7 @@
  * registry arbitrating one panel / drawer / modal at a time across plugins.
  */
 import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ChatWidget } from '../src/ChatWidget'
 import { AuthedFetchError, apiBase, useAuthedFetch, useRequestScope } from '../src/extension/authedFetch'
@@ -275,6 +275,150 @@ describe('shell surfaces', () => {
         expect(onClose).not.toHaveBeenCalled()
         fireEvent.click(screen.getByRole('button', { name: 'Close' }))
         expect(onClose).toHaveBeenCalledTimes(1)
+    })
+
+    it('focus returns to each surface’s opener, but an evicted surface never pulls it out of its replacement', () => {
+        const shell = new ShellSurfaces()
+        render(
+            <div className="relative">
+                <Feature shell={shell} id="skills.panel" kind="panel" label="Skills" />
+                <Feature shell={shell} id="memory.panel" kind="panel" label="Memory" />
+                <Feature shell={shell} id="reports.form" kind="drawer" label="Report" />
+            </div>
+        )
+        const openSkills = screen.getByText('open Skills')
+        openSkills.focus()
+        fireEvent.click(openSkills)
+        expect(screen.getByLabelText('Skills field')).toHaveFocus()
+
+        // Memory evicts Skills; Skills unmounting must not send focus back to its own opener.
+        screen.getByText('open Memory').focus()
+        fireEvent.click(screen.getByText('open Memory'))
+        expect(screen.queryByRole('dialog', { name: 'Skills' })).toBeNull()
+        expect(screen.getByLabelText('Memory field')).toHaveFocus()
+
+        // A drawer opened from inside the panel gives focus back to the panel when it closes.
+        fireEvent.click(screen.getByText('open Report'))
+        expect(screen.getByLabelText('Report field')).toHaveFocus()
+        fireEvent.keyDown(screen.getByLabelText('Report field'), { key: 'Escape' })
+        expect(screen.getByLabelText('Memory field')).toHaveFocus()
+
+        fireEvent.keyDown(screen.getByLabelText('Memory field'), { key: 'Escape' })
+        expect(screen.queryByRole('dialog')).toBeNull()
+        expect(screen.getByText('open Memory')).toHaveFocus()
+    })
+
+    it('Tab cycles inside the topmost surface only', () => {
+        const shell = new ShellSurfaces()
+        render(
+            <div className="relative">
+                <Feature shell={shell} id="skills.panel" kind="panel" label="Skills" />
+                <Feature shell={shell} id="reports.form" kind="drawer" label="Report" />
+            </div>
+        )
+        fireEvent.click(screen.getByText('open Skills'))
+        fireEvent.click(screen.getByText('open Report'))
+        const drawer = screen.getByRole('dialog', { name: 'Report' })
+        const close = drawer.querySelector<HTMLElement>('button[aria-label="Close"]')!
+        const field = screen.getByLabelText('Report field')
+        expect(field).toHaveFocus()
+        // Last control → Tab wraps to the first (the drawer's Close), and Shift+Tab wraps back.
+        fireEvent.keyDown(field, { key: 'Tab' })
+        expect(close).toHaveFocus()
+        fireEvent.keyDown(close, { key: 'Tab', shiftKey: true })
+        expect(field).toHaveFocus()
+    })
+
+    it('content that focuses its own field keeps focus, and the opener is still the one restored', () => {
+        const shell = new ShellSurfaces()
+        function SelfFocusing() {
+            const ref = useRef<HTMLTextAreaElement>(null)
+            useEffect(() => ref.current?.focus(), [])
+            return (
+                <>
+                    <button type="button">first control</button>
+                    <textarea ref={ref} aria-label="Description" />
+                </>
+            )
+        }
+        function Host() {
+            const [open, setOpen] = useState(false)
+            return (
+                <>
+                    <button type="button" onClick={() => setOpen(true)}>
+                        report
+                    </button>
+                    <ShellSurface shell={shell} kind="drawer" id="reports.form" open={open} onClose={() => setOpen(false)} title="Report">
+                        <SelfFocusing />
+                    </ShellSurface>
+                </>
+            )
+        }
+        render(<Host />)
+        const opener = screen.getByText('report')
+        opener.focus()
+        fireEvent.click(opener)
+        expect(screen.getByLabelText('Description')).toHaveFocus()
+        fireEvent.keyDown(screen.getByLabelText('Description'), { key: 'Escape' })
+        expect(opener).toHaveFocus()
+    })
+
+    it('content that arrives after opening receives focus once it renders', () => {
+        const shell = new ShellSurfaces()
+        const { rerender } = render(
+            <ShellSurface shell={shell} kind="modal" id="settings.form" open onClose={() => {}} title="Settings" testId="s">
+                <p>Loading…</p>
+            </ShellSurface>
+        )
+        expect(screen.getByTestId('s')).toHaveFocus()
+        rerender(
+            <ShellSurface shell={shell} kind="modal" id="settings.form" open onClose={() => {}} title="Settings" testId="s">
+                <input aria-label="Tone" />
+            </ShellSurface>
+        )
+        expect(screen.getByLabelText('Tone')).toHaveFocus()
+        // Once placed, later renders leave focus where the user put it.
+        screen.getByRole('button', { name: 'Close' }).focus()
+        rerender(
+            <ShellSurface shell={shell} kind="modal" id="settings.form" open onClose={() => {}} title="Settings" testId="s">
+                <input aria-label="Tone" />
+                <input aria-label="Verbose" />
+            </ShellSurface>
+        )
+        expect(screen.getByRole('button', { name: 'Close' })).toHaveFocus()
+    })
+
+    it('two widgets keep independent registries: Esc inside one widget’s surface leaves the other open', () => {
+        const left = new ShellSurfaces()
+        const right = new ShellSurfaces()
+        render(
+            <>
+                <div className="relative" data-testid="left">
+                    <Feature shell={left} id="settings.form" kind="modal" label="Left settings" />
+                </div>
+                <div className="relative" data-testid="right">
+                    <Feature shell={right} id="settings.form" kind="modal" label="Right settings" />
+                </div>
+            </>
+        )
+        fireEvent.click(screen.getByText('open Left settings'))
+        fireEvent.click(screen.getByText('open Right settings'))
+        // The same id and kind in another widget is not a competing claim.
+        expect(screen.getByRole('dialog', { name: 'Left settings' })).toBeInTheDocument()
+        expect(screen.getByRole('dialog', { name: 'Right settings' })).toBeInTheDocument()
+        expect(left.current('modal')).toBe('settings.form')
+        expect(right.current('modal')).toBe('settings.form')
+
+        fireEvent.keyDown(screen.getByLabelText('Right settings field'), { key: 'Escape' })
+        expect(screen.queryByRole('dialog', { name: 'Right settings' })).toBeNull()
+        expect(screen.getByRole('dialog', { name: 'Left settings' })).toBeInTheDocument()
+
+        // Tab inside the left surface is trapped by the left widget alone.
+        const leftDialog = screen.getByRole('dialog', { name: 'Left settings' })
+        const leftField = screen.getByLabelText('Left settings field')
+        leftField.focus()
+        fireEvent.keyDown(leftField, { key: 'Tab' })
+        expect(leftDialog.querySelector('button[aria-label="Close"]')).toHaveFocus()
     })
 
     it('the widget hands every plugin the same registry and its authorized open', async () => {

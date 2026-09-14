@@ -68,12 +68,7 @@ describe('ChatStore batching', () => {
             })
             vi.stubGlobal(
                 'fetch',
-                vi.fn(async () => ({
-                    ok: false,
-                    status,
-                    statusText: 'x',
-                    json: async () => ({ detail: 'nope' }),
-                })) as unknown as typeof fetch
+                vi.fn(async () => new Response(JSON.stringify({ detail: 'nope' }), { status, statusText: 'x' }))
             )
             return { store, onAuthError }
         }

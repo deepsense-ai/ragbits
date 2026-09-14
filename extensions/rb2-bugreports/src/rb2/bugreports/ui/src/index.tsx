@@ -1,6 +1,6 @@
 /**
  * The bugreports extension's frontend plugin: the header "report" button and
- * its modal. Lives with the extension that owns the `/api/bug-reports` routes;
+ * its drawer. Lives with the extension that owns the `/api/bug-reports` routes;
  * `ragbits-ui build` compiles it into the app bundle, and the server enables it
  * by listing `bugreports` in `ui.plugins`.
  */
@@ -9,7 +9,7 @@ import { createPortal } from 'react-dom'
 import { Icon } from '@ragbits/agui-react'
 import { HistoryClient } from '@ragbits/agui'
 import type { ChatPlugin, ChatPluginUiContext } from '@ragbits/chat'
-import { BugReportModal, type BugReportDraft } from './BugReportModal'
+import { BugReportDrawer, type BugReportDraft } from './BugReportModal'
 
 /** `features.bugreports` — the server owns the report-kind vocabulary (it validates it), the
  *  description cap, and the consent line's wording and default (the application's terms). */
@@ -46,7 +46,7 @@ function BugReportsUi({ ctx }: { ctx: ChatPluginUiContext }) {
         () => new HistoryClient({ baseUrl: ctx.apiUrl, headers: ctx.authHeaders }),
         [ctx.apiUrl, ctx.authHeaders]
     )
-    // Non-null while the modal is open. The draft snapshots the conversation/run in view at open
+    // Non-null while the drawer is open. The draft snapshots the conversation/run in view at open
     // time — by the time the user finishes typing, the store may have moved on.
     const [draft, setDraft] = useState<BugReportDraft | null>(null)
 
@@ -77,11 +77,13 @@ function BugReportsUi({ ctx }: { ctx: ChatPluginUiContext }) {
                     viewport: `${window.innerWidth}x${window.innerHeight}`,
                 },
             })) as { id: number; external_ref?: string | null }
-            // A delivery may have opened a tracker issue; the modal links it in its acknowledgement.
+            // A delivery may have opened a tracker issue; the form links it in its acknowledgement.
             return { externalRef: filed.external_ref ?? null }
         },
         [client, draft]
     )
+
+    const close = useCallback(() => setDraft(null), [])
 
     if (!config.enabled) return null
     return (
@@ -102,17 +104,16 @@ function BugReportsUi({ ctx }: { ctx: ChatPluginUiContext }) {
                     </button>,
                     ctx.slots.headerActions
                 )}
-            {draft && (
-                <BugReportModal
-                    draft={draft}
-                    kinds={config.kinds}
-                    maxLength={config.maxChars}
-                    consentLabel={config.consentLabel}
-                    defaultIncludeConversation={config.defaultIncludeConversation}
-                    onSubmit={submit}
-                    onClose={() => setDraft(null)}
-                />
-            )}
+            <BugReportDrawer
+                shell={ctx.shell}
+                draft={draft}
+                kinds={config.kinds}
+                maxLength={config.maxChars}
+                consentLabel={config.consentLabel}
+                defaultIncludeConversation={config.defaultIncludeConversation}
+                onSubmit={submit}
+                onClose={close}
+            />
         </>
     )
 }
@@ -121,9 +122,12 @@ const plugin: ChatPlugin = { name: 'bugreports', Ui: BugReportsUi }
 export default plugin
 
 export {
+    BugReportDrawer,
     BugReportForm,
     BugReportModal,
     type BugReportDraft,
+    type BugReportDrawerProps,
     type BugReportFormProps,
+    type BugReportModalProps,
     type BugReportOutcome,
 } from './BugReportModal'

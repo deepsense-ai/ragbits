@@ -12,3 +12,4 @@ export {
     type OpenedConversation,
 } from './plugins'
 export * from './extension'
+export { useChatPluginContext } from './pluginContext'

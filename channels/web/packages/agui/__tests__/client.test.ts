@@ -43,14 +43,7 @@ describe('runAgent transport failures reach the handlers', () => {
             { onEvent: vi.fn(), onError, onClose: vi.fn() },
             {
                 fetchFn: async () =>
-                    ({
-                        ok: false,
-                        status: 401,
-                        statusText: 'Unauthorized',
-                        json: async () => {
-                            throw new Error('not JSON')
-                        },
-                    }) as unknown as Response,
+                    new Response('not JSON', { status: 401, statusText: 'Unauthorized' }),
             }
         )
         await vi.waitFor(() => expect(onError).toHaveBeenCalledOnce())
@@ -65,12 +58,7 @@ describe('runAgent transport failures reach the handlers', () => {
             { onEvent: vi.fn(), onError, onClose: vi.fn() },
             {
                 fetchFn: async () =>
-                    ({
-                        ok: false,
-                        status: 413,
-                        statusText: 'Request Entity Too Large',
-                        json: async () => ({ detail: 'request body too large' }),
-                    }) as unknown as Response,
+                    new Response(JSON.stringify({ detail: 'request body too large' }), { status: 413, statusText: 'Request Entity Too Large' }),
             }
         )
         await vi.waitFor(() => expect(onError).toHaveBeenCalledOnce())
@@ -86,12 +74,7 @@ describe('runAgent transport failures reach the handlers', () => {
             { onEvent: vi.fn(), onError, onClose: vi.fn() },
             {
                 fetchFn: async () =>
-                    ({
-                        ok: false,
-                        status: 401,
-                        statusText: 'Unauthorized',
-                        json: async () => ({ detail: 'token expired' }),
-                    }) as unknown as Response,
+                    new Response(JSON.stringify({ detail: 'token expired' }), { status: 401, statusText: 'Unauthorized' }),
             }
         )
         await vi.waitFor(() => expect(onError).toHaveBeenCalledOnce())
@@ -142,4 +125,23 @@ describe('a run that cannot reach the server is visible in the conversation (#37
         expect(store.getState().conversation.status).toBe('error')
         store.dispose()
     })
+})
+
+
+it('streams through the shared fetch policy with case-insensitive header overrides', async () => {
+    const fetchFn = vi.fn(async () => new Response('data: {"type":"RUN_FINISHED"}\n\n'))
+    const onEvent = vi.fn()
+    const onError = vi.fn()
+    const onClose = vi.fn()
+    runAgent('https://example.test/app/agui', INPUT, { onEvent, onError, onClose }, {
+        headers: { Authorization: 'Bearer test', Accept: 'text/event-stream' },
+        fetchFn,
+    })
+    await vi.waitFor(() => expect(onClose).toHaveBeenCalledOnce())
+    expect(fetchFn).toHaveBeenCalledWith('https://example.test/app/agui', expect.objectContaining({
+        credentials: 'include',
+        headers: { 'content-type': 'application/json', accept: 'text/event-stream', authorization: 'Bearer test' },
+    }))
+    expect(onEvent).toHaveBeenCalledWith({ type: 'RUN_FINISHED' })
+    expect(onError).not.toHaveBeenCalled()
 })

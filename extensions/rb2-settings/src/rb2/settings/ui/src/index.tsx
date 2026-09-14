@@ -1,5 +1,5 @@
 /**
- * The settings extension's frontend plugin: the header gear button and its dialog.
+ * The settings extension's frontend plugin: the header gear button and its modal.
  *
  * Lives with the extension that owns the `/api/settings` routes; `ragbits-ui build` compiles it into
  * the app bundle, and the server enables it by listing `settings` in `ui.plugins`.
@@ -38,8 +38,8 @@ function SettingsUi({ ctx }: { ctx: ChatPluginUiContext }) {
     const form = useMemo(() => parseSettingsConfig(ctx.featureConfig), [ctx.featureConfig])
     const [open, setOpen] = useState(false)
     const [saved, setSaved] = useState<Record<string, unknown>>({})
-    // `SettingsModal` seeds its form state in a `useState` initializer, which runs once when the
-    // dialog mounts. Opening the gear before this fetch resolved therefore snapshotted `{}` — the
+    // `SettingsForm` seeds its form state in a `useState` initializer, which runs once when the
+    // form mounts. Opening the gear before this fetch resolved therefore snapshotted `{}` — the
     // schema defaults — and the later `saved` update could never reach it, so pressing Save wrote
     // those defaults over whatever the user actually had stored. Mounting only once the read has
     // settled is what makes that initializer see real data.
@@ -96,6 +96,8 @@ function SettingsUi({ ctx }: { ctx: ChatPluginUiContext }) {
         [ctx]
     )
 
+    const close = useCallback(() => setOpen(false), [])
+
     if (!form) return null
     return (
         <>
@@ -112,28 +114,15 @@ function SettingsUi({ ctx }: { ctx: ChatPluginUiContext }) {
                     </button>,
                     ctx.slots.headerActions
                 )}
-            {open && !loaded && (
-                <div
-                    role="dialog"
-                    aria-modal="true"
-                    aria-busy="true"
-                    aria-label="Settings"
-                    className="fixed inset-0 z-50 flex items-center justify-center bg-ink/30"
-                    onClick={() => setOpen(false)}
-                >
-                    <p className="rounded-lg border border-line bg-paper px-6 py-5 text-sm text-ink-muted">
-                        Loading your settings…
-                    </p>
-                </div>
-            )}
-            {open && loaded && (
-                <SettingsModal
-                    form={form}
-                    saved={saved}
-                    onSave={save}
-                    onClose={() => setOpen(false)}
-                />
-            )}
+            <SettingsModal
+                shell={ctx.shell}
+                open={open}
+                loading={!loaded}
+                form={form}
+                saved={saved}
+                onSave={save}
+                onClose={close}
+            />
         </>
     )
 }
@@ -141,6 +130,6 @@ function SettingsUi({ ctx }: { ctx: ChatPluginUiContext }) {
 const plugin: ChatPlugin = { name: 'settings', Ui: SettingsUi }
 export default plugin
 
-export { SettingsForm, SettingsModal } from "./SettingsModal"
+export { SettingsForm, SettingsModal, type SettingsModalProps } from "./SettingsModal"
 export { parseSettingsConfig } from "./schema"
 export type { SettingsField } from "./schema"

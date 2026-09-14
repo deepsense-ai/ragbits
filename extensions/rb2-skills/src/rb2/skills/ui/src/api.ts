@@ -1,3 +1,5 @@
+import { createApiTransport, requireApiSuccess } from '@ragbits/agui'
+
 /**
  * The `/api/skills` client and the `features.skills` parser — the plugin's wiring, kept apart
  * from its rendering so both halves are testable without a fetch.
@@ -81,57 +83,31 @@ export interface UploadEntry {
 }
 
 export class SkillsClient {
-    constructor(
-        private readonly apiUrl: string,
-        private readonly headers: Record<string, string> | undefined,
-        private readonly onAuthError: () => void
-    ) {}
+    private readonly transport: ReturnType<typeof createApiTransport>
 
-    private url(path: string): string {
-        return `${this.apiUrl.replace(/\/$/, '')}${path}`
+    constructor(apiUrl: string, headers: Record<string, string> | undefined, onAuthError: () => void) {
+        this.transport = createApiTransport({ apiUrl, headers, onAuthError })
     }
 
-    private async check(response: Response): Promise<Response> {
-        if (response.status === 401) {
-            this.onAuthError()
-            throw new Error('Your session expired — sign in and try again.')
-        }
-        if (!response.ok) {
-            const detail = await response
-                .json()
-                .then((body: { detail?: unknown }) => (typeof body.detail === 'string' ? body.detail : null))
-                .catch(() => null)
-            throw new Error(detail ?? `Request failed (${response.status}).`)
-        }
-        return response
+    private request(path: string, init?: RequestInit): Promise<Response> {
+        return this.transport(path, init).then(requireApiSuccess)
     }
 
     async list(): Promise<SkillsListing> {
-        const response = await this.check(
-            await fetch(this.url('/api/skills'), { credentials: 'include', headers: this.headers })
-        )
-        return (await response.json()) as SkillsListing
+        return (await this.request('/api/skills')).json() as Promise<SkillsListing>
     }
 
     async get(name: string, namespace?: SkillSummary['namespace']): Promise<SkillDetail> {
         const query = new URLSearchParams({ name, ...(namespace ? { namespace } : {}) })
-        const response = await this.check(
-            await fetch(this.url(`/api/skills/skill?${query}`), { credentials: 'include', headers: this.headers })
-        )
-        return (await response.json()) as SkillDetail
+        return (await this.request(`/api/skills/skill?${query}`)).json() as Promise<SkillDetail>
     }
 
     /** The editor's save: `SKILL.md` for a new skill, or the next revision of one, files beside it kept. */
     async save(name: string, skillMd: string): Promise<SkillDetail> {
-        const response = await this.check(
-            await fetch(this.url('/api/skills/personal'), {
-                method: 'PUT',
-                credentials: 'include',
-                headers: { 'content-type': 'application/json', ...this.headers },
-                body: JSON.stringify({ name, skill_md: skillMd }),
-            })
-        )
-        return (await response.json()) as SkillDetail
+        return (await this.request('/api/skills/personal', {
+            method: 'PUT', headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ name, skill_md: skillMd }),
+        })).json() as Promise<SkillDetail>
     }
 
     async importZip(zipBase64: string, name?: string): Promise<SkillSummary> {
@@ -143,35 +119,17 @@ export class SkillsClient {
     }
 
     private async post(body: unknown): Promise<SkillSummary> {
-        const response = await this.check(
-            await fetch(this.url('/api/skills/import'), {
-                method: 'POST',
-                credentials: 'include',
-                headers: { 'content-type': 'application/json', ...this.headers },
-                body: JSON.stringify(body),
-            })
-        )
-        return (await response.json()) as SkillSummary
+        return (await this.request('/api/skills/import', {
+            method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+        })).json() as Promise<SkillSummary>
     }
 
     async exportZip(name: string): Promise<Blob> {
-        const response = await this.check(
-            await fetch(this.url(`/api/skills/export?name=${encodeURIComponent(name)}`), {
-                credentials: 'include',
-                headers: this.headers,
-            })
-        )
-        return response.blob()
+        return (await this.request(`/api/skills/export?name=${encodeURIComponent(name)}`)).blob()
     }
 
     async remove(name: string): Promise<void> {
-        await this.check(
-            await fetch(this.url(`/api/skills/personal?name=${encodeURIComponent(name)}`), {
-                method: 'DELETE',
-                credentials: 'include',
-                headers: this.headers,
-            })
-        )
+        await this.request(`/api/skills/personal?name=${encodeURIComponent(name)}`, { method: 'DELETE' })
     }
 }
 

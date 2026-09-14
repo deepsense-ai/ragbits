@@ -1,3 +1,5 @@
+import { createApiTransport, requireApiSuccess } from '@ragbits/agui'
+
 /**
  * The `/api/memory` client: every call the panel and the saved-marker make, over the widget's
  * conventions — cookies, bearer headers in embedded mode, a 401 routed into the auth-expiry flow.
@@ -51,31 +53,11 @@ export function createMemoryClient(
     headers: Record<string, string> | undefined,
     onAuthError: () => void
 ): MemoryClient {
-    const base = apiUrl.replace(/\/$/, '')
-    const request = async (path: string, init: RequestInit = {}): Promise<Response> => {
-        const response = await fetch(`${base}${path}`, {
-            credentials: 'include',
-            ...init,
-            headers: {
-                ...(init.body ? { 'content-type': 'application/json' } : {}),
-                ...headers,
-                ...(init.headers as Record<string, string> | undefined),
-            },
-        })
-        if (response.status === 401) {
-            onAuthError()
-            throw new Error('Your session expired — sign in and try again.')
-        }
-        if (!response.ok) {
-            // The server's reason is more useful than a status: "memory is full" beats "422".
-            const detail = await response
-                .json()
-                .then((body: { detail?: unknown }) => (typeof body.detail === 'string' ? body.detail : null))
-                .catch(() => null)
-            throw new Error(detail ?? `Request failed (${response.status}).`)
-        }
-        return response
-    }
+    const transport = createApiTransport({ apiUrl, headers, onAuthError })
+    const request = (path: string, init: RequestInit = {}): Promise<Response> => transport(path, {
+        ...init,
+        headers: init.body ? { 'content-type': 'application/json', ...init.headers } : init.headers,
+    }).then(requireApiSuccess)
     return {
         list: (signal) => request('/api/memory', { signal }).then((r) => r.json() as Promise<MemoryListing>),
         create: (content) =>
@@ -102,16 +84,4 @@ export function parseMemoryConfig(featureConfig: unknown): { enabled: boolean; m
         enabled: true,
         maxContentChars: typeof raw.max_content_chars === 'number' ? raw.max_content_chars : 280,
     }
-}
-
-// The saved-marker renderer is mounted by the timeline, not by the plugin's `Ui`, so it cannot
-// receive the client through props or context. The `Ui` binds it here while mounted.
-let bound: MemoryClient | null = null
-
-export function bindMemoryClient(client: MemoryClient | null): void {
-    bound = client
-}
-
-export function boundMemoryClient(): MemoryClient | null {
-    return bound
 }

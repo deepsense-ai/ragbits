@@ -1,5 +1,5 @@
 /**
- * BugReportModal — the header "Report" button's modal: file a bug, or share a feature idea, about
+ * BugReportDrawer — the header "Report" button's drawer: file a bug, or share a feature idea, about
  * anything you can't flag from a chat message (a broken page, a connection, an idea). Message-level
  * quality complaints live on the thumbs-down, not here.
  *
@@ -7,11 +7,12 @@
  * conversation and the report points at it; copying it into the report would duplicate the source
  * of truth and outlive any later purge of the original.
  *
- * Focus is trapped while open and returned to whatever opened it on close — a modal you can tab out
- * of behind the backdrop is a modal a keyboard user cannot finish.
+ * The overlay is the widget's shell surface (a `drawer`, like any form opened from a header action),
+ * so Esc, the focus trap, returning focus to the button and one-drawer-at-a-time are the shell's.
+ * `BugReportModal` is the same form as a centred modal, kept for hosts that mount it themselves.
  */
-import { useEffect, useId, useRef, useState } from 'react'
-import { Icon } from '@ragbits/agui-react'
+import { useEffect, useRef, useState } from 'react'
+import { ShellSurface, ShellSurfaces } from '@ragbits/chat'
 
 const KIND_LABELS: Record<string, string> = {
     bug: '🐞 Bug',
@@ -27,15 +28,12 @@ function safeExternalRef(ref: string | null | undefined): string | null {
 }
 
 export interface BugReportDraft {
-    /** The conversation open when the modal was launched; null → a report about the app itself. */
+    /** The conversation open when the drawer was launched; null → a report about the app itself. */
     conversationId: string | null
-    /** The run in flight when the modal opened. Snapshotted here, not re-read at submit: by the time
+    /** The run in flight when the drawer opened. Snapshotted here, not re-read at submit: by the time
      *  the user finishes typing, the store may have moved on to a different run. */
     runId: string | null
 }
-
-const FOCUSABLE =
-    'button:not(:disabled), [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
 
 /** What a submission may answer with: the tracker's copy, when a delivery opened one. */
 export interface BugReportOutcome {
@@ -59,7 +57,7 @@ export interface BugReportFormProps {
 /**
  * The report form alone — kind toggle, description, consent, Cancel/Send — for hosts with their
  * own shell (a side drawer). Acknowledges a sent report in place, then closes itself after a
- * beat. `BugReportModal` is this inside the extension's own overlay.
+ * beat. `BugReportDrawer` is this inside the widget's shell surface.
  */
 export function BugReportForm({
     draft,
@@ -84,7 +82,7 @@ export function BugReportForm({
     const textRef = useRef<HTMLTextAreaElement>(null)
 
     // Acknowledge the report before closing. Someone who took the trouble to write one deserves to
-    // know it landed — a modal that just vanishes reads exactly like a modal that lost it. When a
+    // know it landed — a form that just vanishes reads exactly like a form that lost it. When a
     // delivery opened a tracker issue, the acknowledgement links it and stays until dismissed:
     // a link that disappears after two seconds is a link nobody clicked.
     useEffect(() => {
@@ -111,7 +109,7 @@ export function BugReportForm({
             setExternalRef(safeExternalRef(outcome?.externalRef))
             setSent(true)
         } catch {
-            // Keep the modal open with the text intact — a report that silently vanished is worse
+            // Keep the form open with the text intact — a report that silently vanished is worse
             // than one that says it failed, and retyping it is the last thing an annoyed user wants.
             setError("Couldn't send that. Try again in a moment.")
             setSubmitting(false)
@@ -218,75 +216,46 @@ export function BugReportForm({
     )
 }
 
-export function BugReportModal(props: BugReportFormProps) {
-    const { onClose } = props
-    const dialogRef = useRef<HTMLDivElement>(null)
-    const titleId = useId()
+interface SurfaceProps {
+    /** The widget's surface registry, `ctx.shell`. Without one (a host mounting the form outside a
+     *  widget) the component arbitrates only itself. */
+    shell?: ShellSurfaces
+}
 
-    useEffect(() => {
-        const opener = document.activeElement as HTMLElement | null
-        return () => opener?.focus?.()
-    }, [])
-
-    // Esc closes; Tab cycles inside the dialog instead of escaping to the page behind it.
-    useEffect(() => {
-        const onKeyDown = (event: KeyboardEvent) => {
-            if (event.key === 'Escape') {
-                event.stopPropagation()
-                onClose()
-                return
-            }
-            if (event.key !== 'Tab' || !dialogRef.current) return
-            const focusable = Array.from(
-                dialogRef.current.querySelectorAll<HTMLElement>(FOCUSABLE)
-            )
-            if (focusable.length === 0) return
-            const first = focusable[0]
-            const last = focusable[focusable.length - 1]
-            if (event.shiftKey && document.activeElement === first) {
-                event.preventDefault()
-                last.focus()
-            } else if (!event.shiftKey && document.activeElement === last) {
-                event.preventDefault()
-                first.focus()
-            }
-        }
-        document.addEventListener('keydown', onKeyDown, true)
-        return () => document.removeEventListener('keydown', onKeyDown, true)
-    }, [onClose])
-
+function BugReportSurface({
+    kind,
+    shell,
+    draft,
+    ...form
+}: SurfaceProps & Omit<BugReportFormProps, 'draft'> & { kind: 'drawer' | 'modal'; draft: BugReportDraft | null }) {
+    const [local] = useState(() => new ShellSurfaces())
     return (
-        <div
-            className="absolute inset-0 z-20 flex items-center justify-center bg-ink/30 p-4"
-            onClick={(event) => {
-                if (event.target === event.currentTarget) onClose()
-            }}
+        <ShellSurface
+            shell={shell ?? local}
+            kind={kind}
+            id="bugreports.form"
+            open={draft !== null}
+            onClose={form.onClose}
+            title="Report a bug or share feedback"
+            testId={`bugreport-${kind}`}
         >
-            <div
-                ref={dialogRef}
-                role="dialog"
-                aria-modal="true"
-                aria-labelledby={titleId}
-                className="w-full max-w-lg rounded-lg border border-line bg-paper p-5 shadow-lg"
-            >
-                <div className="mb-4 flex items-start justify-between gap-3">
-                    <h2 id={titleId} className="text-sm font-semibold">
-                        Report a bug or share feedback
-                    </h2>
-                    <button
-                        type="button"
-                        onClick={onClose}
-                        aria-label="Close"
-                        className="agui-button"
-                        data-variant="light"
-                        data-size="sm"
-                        data-icon-only
-                    >
-                        <Icon name="x" />
-                    </button>
-                </div>
-                <BugReportForm {...props} />
-            </div>
-        </div>
+            {draft && <BugReportForm {...form} draft={draft} />}
+        </ShellSurface>
     )
+}
+
+export interface BugReportDrawerProps extends SurfaceProps, Omit<BugReportFormProps, 'draft'> {
+    /** Non-null while open: the conversation and run the report is about, snapshotted at open. */
+    draft: BugReportDraft | null
+}
+
+export function BugReportDrawer(props: BugReportDrawerProps) {
+    return <BugReportSurface kind="drawer" {...props} />
+}
+
+export type BugReportModalProps = SurfaceProps & BugReportFormProps
+
+/** The report form as a centred modal, open while mounted. */
+export function BugReportModal(props: BugReportModalProps) {
+    return <BugReportSurface kind="modal" {...props} />
 }

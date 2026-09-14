@@ -3,13 +3,25 @@
  * stored text rather than hiding it behind a tooltip — the write already happened, so the only
  * useful thing to offer is seeing exactly what landed and being able to undo it.
  */
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import type { CustomItem } from '@ragbits/agui'
-import { boundMemoryClient } from './api'
+import { useChatPluginContext } from '@ragbits/chat'
+import { createMemoryClient, parseMemoryConfig, type MemoryClient } from './api'
 
 type State = 'saved' | 'deleting' | 'deleted' | 'failed'
 
-export function MemorySavedNotice({ item }: { item: CustomItem }) {
+export function MemorySavedNotice({ item, client: suppliedClient }: { item: CustomItem; client?: MemoryClient }) {
+    const ctx = useChatPluginContext('memory')
+    const apiUrl = ctx?.apiUrl
+    const authHeaders = ctx?.authHeaders
+    const onAuthError = ctx?.onAuthError
+    const enabled = parseMemoryConfig(ctx?.featureConfig) !== null
+    const client = useMemo(
+        () => suppliedClient ?? (enabled && apiUrl !== undefined && onAuthError
+            ? createMemoryClient(apiUrl, authHeaders, onAuthError)
+            : null),
+        [suppliedClient, enabled, apiUrl, authHeaders, onAuthError]
+    )
     const value = (item.data ?? {}) as { memory_id?: unknown; summary?: unknown; action?: unknown }
     const memoryId = typeof value.memory_id === 'string' ? value.memory_id : null
     const summary = typeof value.summary === 'string' ? value.summary : null
@@ -17,7 +29,6 @@ export function MemorySavedNotice({ item }: { item: CustomItem }) {
     if (memoryId === null || summary === null) return null
 
     const remove = async () => {
-        const client = boundMemoryClient()
         if (!client) return
         setState('deleting')
         try {
@@ -47,7 +58,7 @@ export function MemorySavedNotice({ item }: { item: CustomItem }) {
                     className="agui-button"
                     data-variant="light"
                     data-size="sm"
-                    disabled={state === 'deleting'}
+                    disabled={!client || state === 'deleting'}
                     onClick={() => void remove()}
                 >
                     {state === 'failed' ? 'Retry' : 'Delete'}

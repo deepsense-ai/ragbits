@@ -1,3 +1,5 @@
+import { createApiTransport, requireApiSuccess } from '@ragbits/agui'
+
 /** `GET /api/search` and the shape it answers with. */
 
 export interface SearchHit {
@@ -16,17 +18,10 @@ export function createSearch(
     headers: Record<string, string> | undefined,
     onAuthError: () => void
 ): SearchFn {
-    const base = apiUrl.replace(/\/$/, '')
+    const request = createApiTransport({ apiUrl, headers, onAuthError })
     return async (query, signal) => {
-        const response = await fetch(`${base}/api/search?q=${encodeURIComponent(query)}`, {
-            credentials: 'include',
-            headers,
-            signal,
-        })
-        if (response.status === 401) {
-            onAuthError()
-            throw new Error('Your session expired — sign in and try again.')
-        }
+        const response = await request(`/api/search?q=${encodeURIComponent(query)}`, { signal })
+        if (response.status === 401) await requireApiSuccess(response)
         if (!response.ok) throw new Error(`Search failed (${response.status}).`)
         const body = (await response.json()) as { results?: SearchHit[] }
         return Array.isArray(body.results) ? body.results : []

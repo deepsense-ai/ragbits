@@ -1,3 +1,4 @@
+import { ChatPluginContext } from './pluginContext'
 /**
  * ChatWidget — the complete ragbits chat experience as one React component.
  *
@@ -954,31 +955,33 @@ function Chat({
                                     {composerBlock}
                                 </EmptyState>
                             ) : (
-                                <AguiProvider
-                                    renderers={pluginRenderers}
-                                    assetBaseUrl={apiUrl}
-                                    assetHeaders={authHeaders}
-                                >
-                                    <ConversationView
-                                        items={items}
-                                        onRespondToConfirmation={
-                                            // A read-only (shared) conversation must not offer live
-                                            // tool-confirmation buttons — clicking would POST /agui
-                                            // against the owner's conversation (refused server-side).
-                                            // Absent callback => ConfirmationBlock renders disabled.
-                                            readOnly
-                                                ? undefined
-                                                : respondToConfirmation
-                                        }
-                                        // Contributed by the feedback plugin, which owns the gating
-                                        // (owner-only, feature config) — absent seam, no thumbs.
-                                        feedback={feedbackContribution?.api}
-                                        ratings={feedbackContribution?.ratings}
-                                        pendingRatings={
-                                            feedbackContribution?.pendingRatings
-                                        }
-                                    />
-                                </AguiProvider>
+                                <ChatPluginContext.Provider value={pluginCtx}>
+                                    <AguiProvider
+                                        renderers={pluginRenderers}
+                                        assetBaseUrl={apiUrl}
+                                        assetHeaders={authHeaders}
+                                    >
+                                        <ConversationView
+                                            items={items}
+                                            onRespondToConfirmation={
+                                                // A read-only (shared) conversation must not offer live
+                                                // tool-confirmation buttons — clicking would POST /agui
+                                                // against the owner's conversation (refused server-side).
+                                                // Absent callback => ConfirmationBlock renders disabled.
+                                                readOnly
+                                                    ? undefined
+                                                    : respondToConfirmation
+                                            }
+                                            // Contributed by the feedback plugin, which owns the gating
+                                            // (owner-only, feature config) — absent seam, no thumbs.
+                                            feedback={feedbackContribution?.api}
+                                            ratings={feedbackContribution?.ratings}
+                                            pendingRatings={
+                                                feedbackContribution?.pendingRatings
+                                            }
+                                        />
+                                    </AguiProvider>
+                                </ChatPluginContext.Provider>
                             )}
                         </main>
                     </div>

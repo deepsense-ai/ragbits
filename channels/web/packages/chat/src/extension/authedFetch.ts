@@ -7,7 +7,8 @@
  * admin) fetches through this, so the conventions live in one place and a host embedding the
  * widget with a token gets the same behaviour from every feature.
  */
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { createApiTransport } from '@ragbits/agui'
 import type { ChatPluginUiContext } from '../plugins'
 
 export interface AuthedRequestInit {
@@ -48,20 +49,17 @@ export function useAuthedFetch(
     ctx: Pick<ChatPluginUiContext, 'apiUrl' | 'authHeaders' | 'onAuthError'>
 ): AuthedFetch {
     const { apiUrl, authHeaders, onAuthError } = ctx
-    const base = apiBase(apiUrl)
+    const transport = useMemo(
+        () => createApiTransport({ apiUrl, headers: authHeaders, onAuthError }),
+        [apiUrl, authHeaders, onAuthError]
+    )
     return useCallback(
-        async (path, { failure, headers, ...init }) => {
-            const response = await fetch(`${base}${path}`, {
-                credentials: 'include',
-                ...init,
-                headers: headers ? { ...authHeaders, ...headers } : authHeaders,
-            })
-            if (init.signal.aborted) throw new DOMException('The request was aborted.', 'AbortError')
-            if (response.status === 401) onAuthError()
+        async (path, { failure, ...init }) => {
+            const response = await transport(path, init)
             if (!response.ok) throw new AuthedFetchError(failure, response.status, response)
             return response
         },
-        [base, authHeaders, onAuthError]
+        [transport]
     )
 }
 

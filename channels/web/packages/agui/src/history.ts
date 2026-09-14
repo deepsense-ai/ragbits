@@ -20,6 +20,7 @@
  */
 import type { AguiEvent } from './events'
 import { newId } from './input'
+import { apiErrorDetail, createApiTransport } from './transport'
 import type { LogEntry, UserAttachment } from './reducer'
 
 /**
@@ -246,12 +247,10 @@ function withQuery(path: string, params: Record<string, string>): string {
 }
 
 export class HistoryClient {
-    private readonly baseUrl: string
-    private readonly headers: Record<string, string>
+    private readonly request: ReturnType<typeof createApiTransport>
 
     constructor(config: HistoryClientConfig) {
-        this.baseUrl = config.baseUrl.replace(/\/$/, '')
-        this.headers = config.headers ?? {}
+        this.request = createApiTransport({ apiUrl: config.baseUrl, headers: config.headers })
     }
 
     /** The caller's conversations, latest first: their own plus any shared with them (`owned:false`). */
@@ -369,20 +368,19 @@ export class HistoryClient {
      */
     async rename(conversationId: string, title: string): Promise<{ title: string }> {
         const path = '/api/conversations'
-        const response = await fetch(`${this.baseUrl}${path}`, {
+        const response = await this.request(path, {
             method: 'PATCH',
-            credentials: 'include',
-            headers: { ...this.headers, 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ conversation_id: conversationId, title }),
         })
         if (!response.ok) {
             // FastAPI's HTTPException(detail=...) is the server's actual reason (e.g. "title
             // must be at most 80 characters") — surface it instead of a bare status code. Falls
             // back to a generic message when the body isn't JSON (e.g. an empty 500 body).
-            const body = (await response.json().catch(() => null)) as { detail?: string } | null
+            const detail = await apiErrorDetail(response)
             throw new HistoryApiError(
                 response.status,
-                body?.detail ?? `PATCH ${path} failed: HTTP ${response.status}`
+                detail ?? `PATCH ${path} failed: HTTP ${response.status}`
             )
         }
         const payload = (await response.json()) as { title?: string }
@@ -396,10 +394,8 @@ export class HistoryClient {
      */
     async delete(conversationId: string): Promise<void> {
         const path = withQuery('/api/conversations', { conversation_id: conversationId })
-        const response = await fetch(`${this.baseUrl}${path}`, {
+        const response = await this.request(path, {
             method: 'DELETE',
-            credentials: 'include',
-            headers: this.headers,
         })
         if (!response.ok && response.status !== 404) {
             throw new Error(`DELETE ${path} failed: HTTP ${response.status}`)
@@ -567,16 +563,14 @@ export class HistoryClient {
     /** GET that surfaces the status (and FastAPI's `detail`) as a `HistoryApiError` — callers here
      *  branch on 401 vs 404, which a bare `Error` can't express. */
     private async get(path: string, signal?: AbortSignal): Promise<unknown> {
-        const response = await fetch(`${this.baseUrl}${path}`, {
+        const response = await this.request(path, {
             ...(signal ? { signal } : {}),
-            credentials: 'include',
-            headers: this.headers,
         })
         if (!response.ok) {
-            const detail = (await response.json().catch(() => null)) as { detail?: string } | null
+            const detail = await apiErrorDetail(response)
             throw new HistoryApiError(
                 response.status,
-                detail?.detail ?? `GET ${path} failed: HTTP ${response.status}`
+                detail ?? `GET ${path} failed: HTTP ${response.status}`
             )
         }
         return response.json()
@@ -587,13 +581,9 @@ export class HistoryClient {
         path: string,
         body?: unknown
     ): Promise<Response> {
-        return fetch(`${this.baseUrl}${path}`, {
+        return this.request(path, {
             method,
-            credentials: 'include',
-            headers:
-                body === undefined
-                    ? this.headers
-                    : { ...this.headers, 'Content-Type': 'application/json' },
+            headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
             body: body === undefined ? undefined : JSON.stringify(body),
         })
     }
@@ -612,10 +602,10 @@ export class HistoryClient {
     private async postJsonOrThrow(path: string, body: unknown): Promise<unknown> {
         const response = await this.send('POST', path, body)
         if (!response.ok) {
-            const detail = (await response.json().catch(() => null)) as { detail?: string } | null
+            const detail = await apiErrorDetail(response)
             throw new HistoryApiError(
                 response.status,
-                detail?.detail ?? `POST ${path} failed: HTTP ${response.status}`
+                detail ?? `POST ${path} failed: HTTP ${response.status}`
             )
         }
         return response.json()

@@ -183,7 +183,7 @@ describe('SkillEditor', () => {
         )
         await waitFor(() => expect(screen.getByTestId('skill-md-input')).toHaveValue(stored))
         expect(screen.getByText(/Kept as they are: references\/a.md/)).toBeInTheDocument()
-        expect(states.at(-1)).toEqual({ name: 'refund', text: stored, saveable: true })
+        await waitFor(() => expect(states.at(-1)).toEqual({ name: 'refund', text: stored, saveable: true }))
         cleanup()
 
         const onCopy = vi.fn()

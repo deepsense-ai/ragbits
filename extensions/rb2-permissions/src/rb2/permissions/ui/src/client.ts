@@ -1,3 +1,5 @@
+import { createApiTransport, apiErrorDetail } from '@ragbits/agui'
+
 /**
  * The `/api/permissions` client: one method per route, the wire shapes as the server sends them.
  * Identifiers travel in the query string or the body, never a path segment (ADR 0054).
@@ -49,29 +51,20 @@ export interface PermissionsClientOptions {
 }
 
 export class PermissionsClient {
-    private readonly base: string
+    private readonly request: ReturnType<typeof createApiTransport>
 
-    constructor(private readonly options: PermissionsClientOptions) {
-        this.base = options.baseUrl.replace(/\/$/, '')
+    constructor(options: PermissionsClientOptions) {
+        this.request = createApiTransport({ apiUrl: options.baseUrl, headers: options.headers, onAuthError: options.onAuthError })
     }
 
     private async call<T>(path: string, init: RequestInit = {}): Promise<T> {
-        const response = await fetch(`${this.base}/api/permissions${path}`, {
-            credentials: 'include',
+        const response = await this.request(`/api/permissions${path}`, {
             ...init,
-            headers: {
-                ...(init.body ? { 'content-type': 'application/json' } : {}),
-                ...this.options.headers,
-                ...(init.headers ?? {}),
-            },
+            headers: init.body ? { 'content-type': 'application/json', ...init.headers } : init.headers,
         })
-        if (response.status === 401) this.options.onAuthError?.()
         if (!response.ok) {
             // The server's reason (an unknown scope, a lock-out) is far more useful than the status.
-            const detail = await response
-                .json()
-                .then((body: { detail?: unknown }) => (typeof body.detail === 'string' ? body.detail : null))
-                .catch(() => null)
+            const detail = await apiErrorDetail(response)
             throw new PermissionsApiError(response.status, detail ?? `Request failed (${response.status}).`)
         }
         if (response.status === 204) return undefined as T

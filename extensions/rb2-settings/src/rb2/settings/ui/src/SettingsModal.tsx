@@ -1,18 +1,16 @@
 /**
- * SettingsModal — the header gear's dialog: the form this server declared, filled with whatever
+ * SettingsModal — the header gear's modal: the form this server declared, filled with whatever
  * this user saved last.
  *
  * The values are the *user's*, not the conversation's: they are stored per user and apply to every
  * chat, which is what ragbits v1 did by keeping them in the browser and resending them per request.
  *
- * Focus is trapped while open and returned to whatever opened it on close — a modal you can tab out
- * of behind the backdrop is a modal a keyboard user cannot finish.
+ * The overlay is the widget's shell surface (a `modal`), so Esc, the focus trap, returning focus to
+ * the gear and the one-modal-at-a-time rule are the shell's, not this file's.
  */
-import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
+import { type ReactNode, useId, useState } from 'react'
+import { ShellSurface, ShellSurfaces } from '@ragbits/chat'
 import { initialValue, type SettingsField, type SettingsForm } from './schema'
-
-const FOCUSABLE =
-    'button:not(:disabled), [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
 
 function Field({
     field,
@@ -132,7 +130,7 @@ function Field({
 /**
  * The form alone — fields, the note about unrenderable ones, the error line and the Cancel/Save
  * row — for hosts that supply their own shell (a side drawer, a settings page). `SettingsModal`
- * is this inside the extension's own overlay.
+ * is this inside the widget's shell surface.
  */
 export function SettingsForm({
     form,
@@ -236,75 +234,37 @@ export function SettingsForm({
     )
 }
 
-export function SettingsModal(props: Parameters<typeof SettingsForm>[0]) {
-    const { onClose } = props
-    const dialogRef = useRef<HTMLDivElement>(null)
-    const titleId = useId()
+export type SettingsModalProps = Parameters<typeof SettingsForm>[0] & {
+    /** The widget's surface registry, `ctx.shell`. Without one (a host mounting the modal outside a
+     *  widget) the modal arbitrates only itself. */
+    shell?: ShellSurfaces
+    /** Defaults to open while mounted. */
+    open?: boolean
+    /** The user's saved values are still being read: the form waits for them, or its initial state
+     *  would snapshot the schema defaults and Save would write those over what is stored. */
+    loading?: boolean
+}
 
-    useEffect(() => {
-        const opener = document.activeElement as HTMLElement | null
-        dialogRef.current?.querySelector<HTMLElement>(FOCUSABLE)?.focus()
-        return () => opener?.focus?.()
-    }, [])
-
-    useEffect(() => {
-        const onKeyDown = (event: KeyboardEvent) => {
-            if (event.key === 'Escape') {
-                event.stopPropagation()
-                onClose()
-                return
-            }
-            if (event.key !== 'Tab' || !dialogRef.current) return
-            const focusable = Array.from(dialogRef.current.querySelectorAll<HTMLElement>(FOCUSABLE))
-            if (focusable.length === 0) return
-            const first = focusable[0]
-            const last = focusable[focusable.length - 1]
-            if (event.shiftKey && document.activeElement === first) {
-                event.preventDefault()
-                last.focus()
-            } else if (!event.shiftKey && document.activeElement === last) {
-                event.preventDefault()
-                first.focus()
-            }
-        }
-        document.addEventListener('keydown', onKeyDown, true)
-        return () => document.removeEventListener('keydown', onKeyDown, true)
-    }, [onClose])
-
+export function SettingsModal({ shell, open = true, loading = false, ...form }: SettingsModalProps) {
+    const [local] = useState(() => new ShellSurfaces())
     return (
-        <div
-            className="absolute inset-0 z-20 flex items-center justify-center bg-ink/30 p-4"
-            onClick={(event) => {
-                if (event.target === event.currentTarget) onClose()
-            }}
+        <ShellSurface
+            shell={shell ?? local}
+            kind="modal"
+            id="settings.form"
+            open={open}
+            onClose={form.onClose}
+            title="Settings"
+            subtitle="These apply to every conversation."
+            testId="settings-modal"
         >
-            <div
-                ref={dialogRef}
-                role="dialog"
-                aria-modal="true"
-                aria-labelledby={titleId}
-                className="max-h-[85dvh] overflow-y-auto w-full max-w-lg rounded-lg border border-line bg-paper p-5 shadow-lg"
-            >
-                <div className="flex items-start justify-between gap-3">
-                    <h2 id={titleId} className="text-sm font-semibold">
-                        Settings
-                    </h2>
-                    <button
-                        type="button"
-                        onClick={onClose}
-                        aria-label="Close"
-                        className="text-ink-muted hover:text-ink"
-                    >
-                        ✕
-                    </button>
-                </div>
-
-                <p className="mt-1 mb-4 text-xs text-ink-muted">
-                    These apply to every conversation.
+            {loading ? (
+                <p role="status" aria-busy="true" className="text-sm text-ink-muted">
+                    Loading your settings…
                 </p>
-
-                <SettingsForm {...props} />
-            </div>
-        </div>
+            ) : (
+                <SettingsForm {...form} />
+            )}
+        </ShellSurface>
     )
 }

@@ -8,8 +8,8 @@
  * first sign-in, and they find it in the app. The org link is a standing door for everyone in the
  * organization — the link *is* the grant, so revoking it withdraws access from everyone at once.
  *
- * Overlay scoping and focus handling mirror BugReportModal: an embedded widget must never throw a
- * modal over its host's page, and a keyboard user must not be able to tab out behind the backdrop.
+ * Overlay scoping and focus handling match the shell surfaces (`extension/surfaces.tsx`): an embedded
+ * widget must never throw a modal over its host's page, and a keyboard user must not be able to tab out behind the backdrop.
  */
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import {

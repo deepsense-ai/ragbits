@@ -17,13 +17,14 @@
  *
  * The component renders where `Ui` mounts: inside the widget root, which is positioned, so the
  * overlay is scoped to the widget and never the host page. Esc closes, focus is trapped while
- * open and returned to the opener on close.
+ * open and returned to the opener on close — unless another surface took over, which keeps it.
  */
 import {
     useCallback,
     useEffect,
     useId,
     useRef,
+    useState,
     useSyncExternalStore,
     type ReactNode,
 } from 'react'
@@ -173,25 +174,63 @@ function Overlay({
     testId,
     children,
 }: Omit<ShellSurfaceProps, 'open' | 'dismissable'> & { dismissable: boolean }) {
+    const backdropRef = useRef<HTMLDivElement>(null)
     const dialogRef = useRef<HTMLDivElement>(null)
     const bodyRef = useRef<HTMLDivElement>(null)
     const titleId = useId()
+    // The opener is read while rendering, before any effect runs: content that focuses its own
+    // field on mount (a report's textarea) would otherwise be mistaken for the opener.
+    const [opener] = useState(() => typeof document === 'undefined' ? null : document.activeElement as HTMLElement | null)
+    // Whether focus has reached the content yet — content still loading gets it once it arrives —
+    // and whether it was parked on the dialog meanwhile.
+    const settled = useRef(false)
+    const parked = useRef(false)
 
     // Focus moves in on open — to the content's first control, not the Close button in the
     // header — and back to the opener on close. A sheet a keyboard user cannot reach, or cannot
     // leave, is a sheet they cannot finish.
     useEffect(() => {
-        const opener = document.activeElement as HTMLElement | null
+        const dialog = dialogRef.current
+        return () => {
+            // A remount (StrictMode) places focus afresh.
+            settled.current = false
+            parked.current = false
+            // Only when focus went down with this surface: a surface evicted because another one
+            // opened must not pull focus back out of its replacement.
+            const active = document.activeElement
+            if (!active || active === document.body || dialog?.contains(active)) opener?.focus?.()
+        }
+    }, [opener])
+
+    useEffect(() => {
+        if (settled.current) return
+        const dialog = dialogRef.current
+        if (!dialog) return
+        const active = document.activeElement
+        const waiting = parked.current
+        parked.current = true
+        // Content that placed focus itself keeps it; so does a user who moved it while waiting.
+        if (active && active !== dialog && (dialog.contains(active) || waiting)) {
+            settled.current = true
+            return
+        }
         const first = bodyRef.current?.querySelector<HTMLElement>(FOCUSABLE)
-        ;(first ?? dialogRef.current)?.focus()
-        return () => opener?.focus?.()
-    }, [])
+        if (first) {
+            first.focus()
+            settled.current = true
+        } else if (!waiting) {
+            dialog.focus()
+        }
+    })
 
     useEffect(() => {
         const onKeyDown = (event: KeyboardEvent) => {
             // Every open surface listens on the document; only the topmost one owns the keys —
-            // Esc closes a drawer over a panel, not both.
+            // Esc closes a drawer over a panel, not both. A key pressed inside another widget's
+            // surface belongs to that widget's registry, not this one.
             if (shell.top() !== id) return
+            const within = event.target instanceof Element ? event.target.closest('[data-surface]') : null
+            if (within && within !== backdropRef.current) return
             if (event.key === 'Escape') {
                 if (!dismissable) return
                 event.stopPropagation()
@@ -219,6 +258,7 @@ function Overlay({
     const centred = kind === 'modal'
     return (
         <div
+            ref={backdropRef}
             className={`absolute inset-0 ${LAYER[kind]} flex bg-ink/30 ${
                 centred ? 'items-center justify-center p-4' : 'justify-end'
             }`}

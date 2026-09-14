@@ -7,11 +7,11 @@
  * until the server publishes `features.memory.enabled` — an installed extension with no cipher
  * configured announces `{}`, and a panel whose routes 404 is worse than no panel.
  */
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Icon } from '@ragbits/agui-react'
 import type { ChatPlugin, ChatPluginUiContext } from '@ragbits/chat'
-import { bindMemoryClient, createMemoryClient, parseMemoryConfig } from './api'
+import { createMemoryClient, parseMemoryConfig } from './api'
 import { MemoryPanel } from './MemoryPanel'
 import { MemorySavedNotice } from './MemorySavedNotice'
 
@@ -22,12 +22,6 @@ function MemoryUi({ ctx }: { ctx: ChatPluginUiContext }) {
         [ctx.apiUrl, ctx.authHeaders, ctx.onAuthError]
     )
     const [open, setOpen] = useState(false)
-
-    // The saved-marker renderer lives in the timeline and reaches the client through this binding.
-    useEffect(() => {
-        bindMemoryClient(config ? client : null)
-        return () => bindMemoryClient(null)
-    }, [client, config])
 
     if (!config) return null
     // The rail while it is up, the header's overflow menu otherwise — reachable at every width.
