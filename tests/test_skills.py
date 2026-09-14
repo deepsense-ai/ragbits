@@ -454,6 +454,7 @@ def test_the_extension_declares_its_parts(tmp_path: Path) -> None:
         "/api/skills",
         "/api/skills/skill",
         "/api/skills/import",
+        "/api/skills/personal",
         "/api/skills/export",
         "/api/skills/personal",
     ]

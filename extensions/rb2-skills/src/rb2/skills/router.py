@@ -19,7 +19,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from rb2.serve.identity import Principal, get_principal
 
-from .bundle import FORMAT_VERSION, MAX_BUNDLE_BYTES, MAX_BUNDLE_FILES, SkillError
+from .bundle import FORMAT_VERSION, MAX_BODY_BYTES, MAX_BUNDLE_BYTES, MAX_BUNDLE_FILES, SkillError
 from .catalog import ResolvedSkill, SkillCatalog
 from .service import MAX_PERSONAL_SKILLS, LimitReached, SkillService
 from .store import EXTENSION_ID
@@ -32,6 +32,15 @@ class UploadedFile(BaseModel):
 
     path: str = Field(min_length=1, max_length=512)
     content_base64: str
+
+
+class SaveRequest(BaseModel):
+    """The editor's save: the text of ``SKILL.md`` for one of the caller's skills, new or existing."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=64)
+    skill_md: str = Field(max_length=MAX_BODY_BYTES * 2)
 
 
 class ImportRequest(BaseModel):
@@ -128,7 +137,7 @@ async def api_list_skills(request: Request, principal: Principal = Depends(get_p
 async def api_get_skill(
     request: Request, name: str, namespace: str | None = None, principal: Principal = Depends(get_principal)
 ) -> dict:
-    """One skill with its body text (``SKILL.md`` as stored) — for a preview, never for editing."""
+    """One skill with its body text — and, for the caller's own, ``SKILL.md`` as stored, which the editor opens."""
     catalog, records = await _catalog(request, principal)
     skill = catalog.resolve(f"{namespace}/{name}" if namespace else name)
     if skill is None:
@@ -185,6 +194,31 @@ async def api_import_skill(
     return skill_payload(skill, catalog, record=records[record.name])
 
 
+@router.put("/api/skills/personal")
+async def api_save_skill(body: SaveRequest, request: Request, principal: Principal = Depends(get_principal)) -> dict:
+    """Write ``SKILL.md`` for one of the caller's skills — a new one, or the next revision of an existing one.
+
+    Bundled files beside ``SKILL.md`` are carried over untouched. The text is parsed exactly as an
+    upload is, so the same 422s apply; 409 at the per-user limit for a new name.
+    """
+    service = _service(request)
+    user_id = _identified(principal)
+    try:
+        record = await service.write_skill_md(
+            principal.tenant_key, user_id, body.name, body.skill_md.encode("utf-8"), source={"kind": "editor"}
+        )
+    except LimitReached as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except SkillError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    catalog, records = await _catalog(request, principal)
+    skill = catalog.resolve(f"personal/{record.name}")
+    assert skill is not None
+    payload = skill_payload(skill, catalog, record=records[record.name])
+    payload["skill_md"] = record.skill_md
+    return payload
+
+
 @router.get("/api/skills/export")
 async def api_export_skill(request: Request, name: str, principal: Principal = Depends(get_principal)) -> Response:
     """The caller's skill as a zip wrapping ``<name>/`` — the bytes that were imported, verbatim."""
@@ -211,4 +245,4 @@ async def api_delete_skill(request: Request, name: str, principal: Principal = D
     return Response(status_code=204)
 
 
-__all__ = ["ImportRequest", "UploadedFile", "router", "skill_payload"]
+__all__ = ["ImportRequest", "SaveRequest", "UploadedFile", "router", "skill_payload"]

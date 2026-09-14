@@ -110,6 +110,32 @@ def test_the_detail_route_returns_the_body_and_frontmatter_for_either_namespace(
     assert client.get("/api/skills/skill", params={"name": "nope"}).status_code == 404
 
 
+def test_the_editor_save_creates_a_skill_then_revises_it_keeping_the_bundled_files(client):
+    created = client.put("/api/skills/personal", json={"name": "notes", "skill_md": SKILL})
+    assert created.status_code == 200, created.text
+    body = created.json()
+    assert body["namespace"] == "personal" and body["revision_number"] == 1 and body["source"] == {"kind": "editor"}
+    assert body["skill_md"] == SKILL
+
+    # An uploaded bundle with files beside SKILL.md, then a save of SKILL.md alone: the files stay.
+    files = {"SKILL.md": SKILL.encode(), "references/policy.md": b"# Policy\n"}
+    assert client.post("/api/skills/import", json=files_payload("refund", files)).status_code == 201
+    edited = SKILL.replace("Refund order $0.", "Refund order $0, politely.")
+    saved = client.put("/api/skills/personal", json={"name": "refund", "skill_md": edited})
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["revision_number"] == 2 and [f["path"] for f in saved.json()["files"]] == [
+        "references/policy.md"
+    ]
+    assert client.get("/api/skills/skill", params={"name": "refund"}).json()["skill_md"] == edited
+    exported = zipfile.ZipFile(io.BytesIO(client.get("/api/skills/export", params={"name": "refund"}).content))
+    assert exported.read("refund/references/policy.md") == b"# Policy\n"
+
+    # The same parser as an upload: a broken frontmatter is refused with the reason, nothing stored.
+    refused = client.put("/api/skills/personal", json={"name": "broken", "skill_md": "---\ndescription: [\n---\n"})
+    assert refused.status_code == 422 and "frontmatter" in refused.json()["detail"].lower()
+    assert "broken" not in [s["name"] for s in client.get("/api/skills").json()["skills"]]
+
+
 def test_a_personal_skill_may_share_a_shipped_name_and_the_menu_qualifies_both(client):
     created = client.post("/api/skills/import", json=files_payload("house_style", {"SKILL.md": SKILL.encode()}))
     assert created.status_code == 201

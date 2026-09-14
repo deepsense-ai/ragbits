@@ -12,6 +12,7 @@ import { createPortal } from 'react-dom'
 import { useChatSelector } from '@ragbits/agui-react'
 import { ShellSurface, WorkspaceItem, WorkspacePortal, type ChatPlugin, type ChatPluginUiContext } from '@ragbits/chat'
 import { parseSkillsConfig, SkillsClient, type SkillSummary, type SkillsListing } from './api'
+import { SkillEditor, type EditorTarget, type SkillEditorState } from './SkillEditor'
 import { SkillPicker } from './SkillPicker'
 import { SkillsPanel } from './SkillsPanel'
 
@@ -22,6 +23,9 @@ function SkillsUi({ ctx }: { ctx: ChatPluginUiContext }) {
     const [error, setError] = useState<string | null>(null)
     const [busy, setBusy] = useState(false)
     const [open, setOpen] = useState(false)
+    const [editing, setEditing] = useState<EditorTarget | null>(null)
+    const [draft, setDraft] = useState<SkillEditorState>({ name: '', text: '', saveable: false })
+    const [saveError, setSaveError] = useState<string | null>(null)
     const streaming = useChatSelector(ctx.store, (state) => state.connection === 'streaming')
 
     const reload = useCallback(async () => {
@@ -75,7 +79,23 @@ function SkillsUi({ ctx }: { ctx: ChatPluginUiContext }) {
         [client]
     )
 
+    const openEditor = useCallback((target: EditorTarget) => {
+        setSaveError(null)
+        setEditing(target)
+    }, [])
+    const loadSkill = useCallback((skill: SkillSummary) => client.get(skill.name, skill.namespace), [client])
+    const saveDraft = useCallback(async () => {
+        setSaveError(null)
+        try {
+            await guarded(async () => void (await client.save(draft.name.trim(), draft.text)))
+            setEditing(null)
+        } catch (caught) {
+            setSaveError(caught instanceof Error ? caught.message : String(caught))
+        }
+    }, [client, draft, guarded])
+
     if (!config) return null
+    const editorTitle = editing?.kind === 'new' ? 'New skill' : editing?.kind === 'edit' ? 'Edit skill' : 'Skill'
     const personalCount = listing?.skills.filter((skill) => skill.namespace === 'personal').length
     return (
         <>
@@ -115,7 +135,43 @@ function SkillsUi({ ctx }: { ctx: ChatPluginUiContext }) {
                     onImportFiles={(name, entries) => guarded(async () => void (await client.importFiles(name, entries)))}
                     onExport={exportSkill}
                     onDelete={(skill) => guarded(() => client.remove(skill.name))}
+                    onEdit={openEditor}
                 />
+            </ShellSurface>
+            {/* The editor is a drawer over the panel: the list stays in view, Esc closes the drawer alone. */}
+            <ShellSurface
+                shell={ctx.shell}
+                kind="drawer"
+                id="skills.editor"
+                open={editing !== null}
+                onClose={() => setEditing(null)}
+                title={editorTitle}
+                subtitle={editing?.kind === 'view' ? 'Shipped with this agent; make a copy to change it.' : 'Saved as a new revision the next turn reads.'}
+                dismissable={!busy}
+                testId="skills-editor"
+                footer={
+                    editing?.kind === 'view' ? undefined : (
+                        <div className="flex items-center justify-end gap-2">
+                            <button type="button" className="agui-button" data-variant="light" data-size="sm" onClick={() => setEditing(null)} disabled={busy}>
+                                Cancel
+                            </button>
+                            <button type="button" className="agui-button" data-variant="solid" data-size="sm" onClick={() => void saveDraft()} disabled={busy || !draft.saveable} data-testid="skill-save">
+                                {editing?.kind === 'new' ? 'Create skill' : 'Save revision'}
+                            </button>
+                        </div>
+                    )
+                }
+            >
+                {editing && (
+                    <SkillEditor
+                        key={editing.kind === 'new' ? `new:${editing.seed ?? ''}` : `${editing.kind}:${editing.skill.namespace}/${editing.skill.name}`}
+                        target={editing}
+                        load={loadSkill}
+                        error={saveError}
+                        onStateChange={setDraft}
+                        onCopy={(seed) => openEditor({ kind: 'new', seed })}
+                    />
+                )}
             </ShellSurface>
         </>
     )
@@ -127,5 +183,7 @@ export default plugin
 export { SkillPicker, invocationText } from './SkillPicker'
 export { SkillsPanel } from './SkillsPanel'
 export type { SkillsPanelProps } from './SkillsPanel'
-export { bundleFromPicked, parseSkillsConfig, SkillsClient, suggestName } from './api'
-export type { SkillSummary, SkillsListing, UnavailableBehaviour } from './api'
+export { SkillEditor } from './SkillEditor'
+export type { EditorTarget, SkillEditorProps, SkillEditorState } from './SkillEditor'
+export { bundleFromPicked, composeSkillMd, parseSkillsConfig, SKILL_TEMPLATE, SkillsClient, suggestName } from './api'
+export type { SkillDetail, SkillSummary, SkillsListing, UnavailableBehaviour } from './api'

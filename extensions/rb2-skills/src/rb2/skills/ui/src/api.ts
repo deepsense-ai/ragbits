@@ -35,6 +35,13 @@ export interface SkillSummary {
     source?: Record<string, unknown>
 }
 
+/** One skill with its text: `skill_md` as stored for the caller's own, `null` for a shipped one. */
+export interface SkillDetail extends SkillSummary {
+    body: string
+    skill_md: string | null
+    frontmatter: Record<string, unknown>
+}
+
 export interface SkillsListing {
     format: string
     skills: SkillSummary[]
@@ -104,6 +111,27 @@ export class SkillsClient {
             await fetch(this.url('/api/skills'), { credentials: 'include', headers: this.headers })
         )
         return (await response.json()) as SkillsListing
+    }
+
+    async get(name: string, namespace?: SkillSummary['namespace']): Promise<SkillDetail> {
+        const query = new URLSearchParams({ name, ...(namespace ? { namespace } : {}) })
+        const response = await this.check(
+            await fetch(this.url(`/api/skills/skill?${query}`), { credentials: 'include', headers: this.headers })
+        )
+        return (await response.json()) as SkillDetail
+    }
+
+    /** The editor's save: `SKILL.md` for a new skill, or the next revision of one, files beside it kept. */
+    async save(name: string, skillMd: string): Promise<SkillDetail> {
+        const response = await this.check(
+            await fetch(this.url('/api/skills/personal'), {
+                method: 'PUT',
+                credentials: 'include',
+                headers: { 'content-type': 'application/json', ...this.headers },
+                body: JSON.stringify({ name, skill_md: skillMd }),
+            })
+        )
+        return (await response.json()) as SkillDetail
     }
 
     async importZip(zipBase64: string, name?: string): Promise<SkillSummary> {
@@ -183,6 +211,37 @@ export function bundleFromPicked(files: { relativePath: string; content_base64: 
         }
     }
     return { name: null, entries }
+}
+
+/** A fresh `SKILL.md`: the two fields everyone fills, then room for the procedure. */
+export const SKILL_TEMPLATE = `---
+description: What this skill is for — one line the agent reads when choosing it.
+argument-hint: ""
+---
+
+## When to use it
+
+## Steps
+
+1.
+`
+
+/**
+ * A shipped skill's text reassembled from its frontmatter and body, so "duplicate as mine" seeds
+ * the editor with something the parser accepts. Scalars and flat lists only — anything nested is
+ * left out, and the editor shows the result before it is saved.
+ */
+export function composeSkillMd(frontmatter: Record<string, unknown>, body: string): string {
+    const lines: string[] = []
+    for (const [key, value] of Object.entries(frontmatter)) {
+        if (typeof value === 'string') lines.push(`${key}: ${JSON.stringify(value)}`)
+        else if (typeof value === 'boolean' || typeof value === 'number') lines.push(`${key}: ${String(value)}`)
+        else if (Array.isArray(value) && value.every((item) => typeof item === 'string')) {
+            lines.push(`${key}: [${value.map((item) => JSON.stringify(item)).join(', ')}]`)
+        }
+    }
+    const head = lines.length > 0 ? `---\n${lines.join('\n')}\n---\n\n` : ''
+    return `${head}${body.replace(/\s+$/, '')}\n`
 }
 
 /** The name the format takes: what the user typed, lower-cased, with runs of anything else as `-`. */

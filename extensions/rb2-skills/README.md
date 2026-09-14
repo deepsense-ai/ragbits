@@ -3,7 +3,8 @@
 **Skills** for a served agent — a serve extension
 ([ADR 0075](../../docs/adr/0075-a-skill-is-a-file-on-disk-the-model-opens-by-name.md),
 [ADR 0104](../../docs/adr/0104-a-personal-skill-is-an-imported-bundle-revision.md),
-[ADR 0105](../../docs/adr/0105-a-skill-runs-with-the-agents-tools-only.md)).
+[ADR 0105](../../docs/adr/0105-a-skill-runs-with-the-agents-tools-only.md),
+[ADR 0110](../../docs/adr/0110-a-personal-skill-is-edited-as-its-skill-md-text.md)).
 
 A skill is a **bundle** in the Claude Code `SKILL.md` format — frontmatter, a body, and the files
 beside it — in one of two namespaces:
@@ -13,7 +14,7 @@ skills/                      # shipped: on disk next to the app, loaded at boot
   refund_policy/
     SKILL.md
     references/policy.md
-                             # personal: imported by a user, stored per (tenant, user, name)
+                             # personal: written or imported by a user, stored per (tenant, user, name)
 ```
 
 ```markdown
