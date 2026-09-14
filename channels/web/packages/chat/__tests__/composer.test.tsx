@@ -69,3 +69,15 @@ it('uses server limits, previews images, and sends accepted files only after rea
     fireEvent.click(ui.getByRole('button', { name: 'Send' }))
     expect(onSend).toHaveBeenCalledWith('', [expect.objectContaining({ name: 'image.png', kind: 'image' })])
 })
+
+it('refuses a file that would take the message over the combined cap', async () => {
+    const { container } = render(<Composer streaming={false} onSend={() => {}} onStop={() => {}} allowUploads
+        uploadLimits={{ maxSizeBytes: 6, maxAttachments: 3, maxTotalBytes: 8, allowedMimeTypes: [] }} />)
+    const ui = within(container)
+    const input = container.querySelector('input[type=file]')!
+    fireEvent.change(input, { target: { files: [new File(['abcdef'], 'first.txt', { type: 'text/plain' })] } })
+    expect(await ui.findByText('first.txt')).toBeInTheDocument()
+    fireEvent.change(input, { target: { files: [new File(['ghi'], 'second.txt', { type: 'text/plain' })] } })
+    expect(await ui.findByRole('alert')).toHaveTextContent('total at most')
+    expect(ui.queryByText('second.txt')).toBeNull()
+})

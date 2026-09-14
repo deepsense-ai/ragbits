@@ -1,13 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react'
-import type { UserAttachment } from '@ragbits/agui'
+import type { UploadLimits, UserAttachment } from '@ragbits/agui'
 import { Icon } from '@ragbits/agui-react'
 
+export type { UploadLimits }
+
 /** Uploads ride the request body as base64, so keep them small. */
-export interface UploadLimits {
-    maxSizeBytes: number
-    maxAttachments: number
-    allowedMimeTypes: string[]
-}
 const DEFAULT_UPLOAD_LIMITS: UploadLimits = {
     maxSizeBytes: 5 * 1024 * 1024,
     maxAttachments: 5,
@@ -129,6 +126,10 @@ export function Composer({
         setReading(true)
         setError(null)
         const next: UserAttachment[] = []
+        // Base64 is 4/3 of the bytes, so the decoded size is recovered from what is already held.
+        const decodedBytes = ({ data = '' }: UserAttachment) =>
+            Math.floor((data.length * 3) / 4) - (data.match(/=+$/)?.[0].length ?? 0)
+        let totalBytes = attachments.reduce((sum, attachment) => sum + decodedBytes(attachment), 0)
         for (const file of Array.from(files)) {
             if (attachments.length + next.length >= uploadLimits.maxAttachments) {
                 setError(`Attach at most ${uploadLimits.maxAttachments} files per message.`)
@@ -142,6 +143,10 @@ export function Composer({
                 setError(`${file.name} is larger than ${uploadLimits.maxSizeBytes / 1024 / 1024} MB.`)
                 continue
             }
+            if (uploadLimits.maxTotalBytes !== undefined && totalBytes + file.size > uploadLimits.maxTotalBytes) {
+                setError(`Attachments in one message may total at most ${uploadLimits.maxTotalBytes / 1024 / 1024} MB.`)
+                continue
+            }
             try {
                 next.push({
                     name: file.name,
@@ -149,6 +154,7 @@ export function Composer({
                     kind: attachmentKind(file.type),
                     data: await readAsBase64(file),
                 })
+                totalBytes += file.size
             } catch {
                 setError(`Could not read ${file.name}.`)
             }

@@ -22,6 +22,10 @@ export interface UiConfig {
     plugins: string[]
     /** Whether the composer offers a file picker for uploading artifacts to the agent. */
     supportsUpload: boolean
+    /** The request gate's attachment caps (`ui.upload_limits`, ADR 0102), for the composer to
+     *  refuse the same files first. `null` when uploads are off or the payload is missing or
+     *  malformed — the widget then offers no uploads rather than guessing limits. */
+    uploadLimits: UploadLimits | null
     /** Whether the server can sign anyone in at all — the full variant's sign-in gate checks this
      * before ever showing a "Sign in" screen (`authentication.enabled` at the top level of
      * `/api/config`, a sibling of `ui`, not nested under it). */
@@ -49,6 +53,15 @@ export interface UiConfig {
     connections: ConnectionCatalogEntry[]
 }
 
+/** Attachment caps in the composer's terms. `allowedMimeTypes` empty accepts any declared type. */
+export interface UploadLimits {
+    maxSizeBytes: number
+    maxAttachments: number
+    /** Combined size of one message's attachments; absent means only the per-file cap applies. */
+    maxTotalBytes?: number
+    allowedMimeTypes: string[]
+}
+
 export interface ConnectionCatalogEntry {
     id: string
     displayName: string
@@ -71,6 +84,7 @@ export const EMPTY_UI_CONFIG: UiConfig = {
     defaultTheme: null,
     plugins: [],
     supportsUpload: false,
+    uploadLimits: null,
     authEnabled: false,
     authTypes: [],
     authProviders: [],
@@ -101,6 +115,27 @@ function parseAuthProviders(value: unknown): AuthProvider[] {
             },
         ]
     })
+}
+
+const positiveInteger = (value: unknown): value is number =>
+    typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+
+/** `ui.upload_limits` → composer limits. Anything malformed is `null`: the gate is the contract,
+ *  and a composer that cannot pre-validate with the server's caps offers no uploads. */
+function parseUploadLimits(value: unknown): UploadLimits | null {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) return null
+    const raw = value as Record<string, unknown>
+    const types = raw.allowed_mime_types
+    if (!positiveInteger(raw.max_bytes) || !positiveInteger(raw.max_count) || !positiveInteger(raw.max_total_bytes))
+        return null
+    if (types !== null && !(Array.isArray(types) && types.length > 0 && types.every((t) => typeof t === 'string')))
+        return null
+    return {
+        maxSizeBytes: raw.max_bytes,
+        maxAttachments: raw.max_count,
+        maxTotalBytes: raw.max_total_bytes,
+        allowedMimeTypes: types === null ? [] : [...(types as string[])],
+    }
 }
 
 /** The raw `features` map: extension id → public feature config. Malformed → empty (off). */
@@ -167,6 +202,7 @@ export async function fetchUiConfig(
             themes?: { available?: unknown; default?: unknown }
             plugins?: unknown
             supports_upload?: unknown
+            upload_limits?: unknown
         }
         supports_upload?: unknown
         authentication?: { enabled?: unknown; auth_types?: unknown; providers?: unknown }
@@ -186,6 +222,7 @@ export async function fetchUiConfig(
     // `supports_upload` is mirrored to the top level by the server; the `ui` copy is the source.
     const supportsUpload =
         payload.ui?.supports_upload === true || payload.supports_upload === true
+    const uploadLimits = supportsUpload ? parseUploadLimits(payload.ui?.upload_limits) : null
     const ui = payload.ui
     if (ui === undefined)
         return {
@@ -196,6 +233,7 @@ export async function fetchUiConfig(
             features,
             connections,
             supportsUpload,
+            uploadLimits,
         }
     return {
         welcome: {
@@ -216,6 +254,7 @@ export async function fetchUiConfig(
                 : null,
         plugins: stringList(ui.plugins),
         supportsUpload,
+        uploadLimits,
         authEnabled,
         authTypes,
         authProviders,

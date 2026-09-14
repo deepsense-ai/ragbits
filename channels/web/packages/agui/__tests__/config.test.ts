@@ -33,3 +33,32 @@ describe('fetchUiConfig treats "config unknown" differently from "config says of
         expect(config.authEnabled).toBe(true)
     })
 })
+
+describe('fetchUiConfig reads the published upload limits', () => {
+    const limits = { max_bytes: 10, max_count: 2, max_total_bytes: 15, allowed_mime_types: ['image/png'] }
+    const configWith = async (ui: Record<string, unknown>) => {
+        stubFetch({ ok: true, status: 200, statusText: 'OK', json: async () => ({ ui }) })
+        return fetchUiConfig('http://x')
+    }
+
+    it('maps ui.upload_limits to composer limits while uploads are on', async () => {
+        await expect(configWith({ supports_upload: true, upload_limits: limits })).resolves.toMatchObject({
+            supportsUpload: true,
+            uploadLimits: { maxSizeBytes: 10, maxAttachments: 2, maxTotalBytes: 15, allowedMimeTypes: ['image/png'] },
+        })
+    })
+
+    it('reads a null type list as any declared type', async () => {
+        const config = await configWith({ supports_upload: true, upload_limits: { ...limits, allowed_mime_types: null } })
+        expect(config.uploadLimits?.allowedMimeTypes).toEqual([])
+    })
+
+    it.each([
+        ['uploads are off', { supports_upload: false, upload_limits: limits }],
+        ['the limits are missing', { supports_upload: true }],
+        ['a cap is not a positive integer', { supports_upload: true, upload_limits: { ...limits, max_count: 0 } }],
+        ['the type list is empty', { supports_upload: true, upload_limits: { ...limits, allowed_mime_types: [] } }],
+    ])('publishes no limits when %s', async (_case, ui) => {
+        expect((await configWith(ui)).uploadLimits).toBeNull()
+    })
+})

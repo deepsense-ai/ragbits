@@ -156,6 +156,11 @@ export interface ChatWidgetProps {
     /** Client metadata for each send/resume. Changing the callback preserves the conversation. */
     /** Show protocol details in the footer; product hosts can turn these off. */
     showProtocol?: boolean
+    /**
+     * Overrides the server's published attachment caps (`/api/config` `ui.upload_limits`), which
+     * the composer uses when this is omitted; `null` offers no uploads. Uploads also need the
+     * server's `supports_upload`.
+     */
     uploadLimits?: UploadLimits | null
     /** Product mark for the sidebar rail's brand block (a square image URL). */
     logoUrl?: string
@@ -581,6 +586,8 @@ function Chat({
     const connection = useChatSelector(store, (s) => s.connection)
 
     const streaming = connection === 'streaming'
+    // A host override wins; otherwise the caps the server publishes (ADR 0102), or none.
+    const composerLimits = uploadLimits !== undefined ? uploadLimits : uiConfig.uploadLimits
     const compact = variant === 'embedded'
     // Gates the rail's mount, not just its visibility: a rail hidden with `display: none` still
     // mounts the plugin sections inside it, and a mounted connections panel fetches
@@ -808,8 +815,8 @@ function Chat({
                         streaming={streaming}
                         onSend={sendMessage}
                         onStop={() => store.stop()}
-                        allowUploads={uiConfig.supportsUpload && uploadLimits !== null}
-                        uploadLimits={uploadLimits ?? undefined}
+                        allowUploads={uiConfig.supportsUpload && composerLimits !== null}
+                        uploadLimits={composerLimits ?? undefined}
                         draft={refusedDraft}
                         restoreNonce={restoreNonce}
                         onDraftRestored={() =>
