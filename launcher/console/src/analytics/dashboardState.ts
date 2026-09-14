@@ -150,6 +150,124 @@ export function resettable(held: HeldLayouts, browserCopy: boolean): HeldLayouts
     return { personal: held.personal || browserCopy, main: held.main }
 }
 
+const LAYOUT_SOURCES: readonly LayoutSource[] = ['personal', 'browser', 'main', 'shipped']
+
+/** A stored preference is only a string; anything but one of the four sources reads as none. */
+export function parseLayoutSource(raw: string | null | undefined): LayoutSource | null {
+    return LAYOUT_SOURCES.includes(raw as LayoutSource) ? (raw as LayoutSource) : null
+}
+
+/** Which sources have a layout to show. The shipped panels always exist; the rest only when stored. */
+export function availableLayoutSources(
+    layouts: StoredLayouts,
+    browser: ParsedSavedLayout | null
+): Record<LayoutSource, boolean> {
+    return {
+        personal: layouts.personal !== null,
+        browser: browser !== null,
+        main: layouts.main !== null,
+        shipped: true,
+    }
+}
+
+/**
+ * Resolve a preferred source against what actually exists.
+ *
+ * A preference outlives the layout it names — another operator can delete the project layout, and
+ * the operator's own is gone the moment they reset it — so a preference that no longer resolves
+ * falls back to the ordinary precedence (`resolveLayout`) rather than showing an empty dashboard.
+ * `shipped` always resolves: it is the one source that needs nothing stored.
+ */
+export function effectiveLayoutSource(
+    preferred: LayoutSource | null,
+    layouts: StoredLayouts,
+    browser: ParsedSavedLayout | null
+): LayoutSource {
+    if (preferred !== null && availableLayoutSources(layouts, browser)[preferred]) return preferred
+    return resolveLayout(layouts, browser).source
+}
+
+/** The layout a source names, or `null` for the shipped panels, which the caller builds itself. */
+export function layoutForSource(
+    source: LayoutSource,
+    layouts: StoredLayouts,
+    browser: ParsedSavedLayout | null
+): ParsedSavedLayout | null {
+    if (source === 'personal') return layouts.personal
+    if (source === 'browser') return browser
+    if (source === 'main') return layouts.main
+    return null
+}
+
+/** Who last wrote the project layout, and when — as the launcher reports it, when it does. */
+export interface LayoutProvenance {
+    by?: string
+    at?: string
+}
+
+/**
+ * A sentence for a confirm about overwriting or deleting the project layout: `" Last saved by
+ * {who} on {date}."`, with the date localised for whoever is reading, or nothing when the launcher
+ * reported no author. Leading space included, so it appends to a question cleanly.
+ */
+export function describeProvenance(provenance: LayoutProvenance | undefined, locale?: string): string {
+    if (!provenance?.by) return ''
+    const stamp = provenance.at ? new Date(provenance.at) : null
+    const when = stamp && !Number.isNaN(stamp.getTime()) ? stamp.toLocaleString(locale) : null
+    return when ? ` Last saved by ${provenance.by} on ${when}.` : ` Last saved by ${provenance.by}.`
+}
+
+/** The part of the historical/channel payload the status line reads. */
+export interface BusinessSummary {
+    stats: { limit: number; truncated: boolean; orphaned_annotations: number }
+    summary: {
+        total_conversations: number
+        measured_conversations: number
+        chat_turns: number
+        turns_with_stats: number
+        chat_turns_with_stats: number
+        non_chat_sessions: number
+        stats_coverage: number | null
+        total_tokens: number
+        total_cost: number | null
+        unpriced_calls: number
+        annotated_turns: number
+        annotation_coverage: number | null
+    }
+}
+
+/**
+ * The historical/channel data, in one clause-per-fact line for the status summary.
+ *
+ * Every optional clause names a thing that otherwise reads as a bug: conversations older than
+ * measurement are left out rather than shown as free and instant, an unpriced call is not a free
+ * one, and a coverage ratio is only stated when the backend could define it (`null` when the two
+ * counts stopped describing one population, which `null * 100` would have rendered as a confident
+ * "0%").
+ */
+export function describeBusiness(business: BusinessSummary): string {
+    const { summary, stats } = business
+    const cost = summary.total_cost === null ? 'no priced turns' : `$${summary.total_cost.toFixed(2)}`
+    const parts = [
+        `${summary.measured_conversations} conversations`,
+        `${summary.turns_with_stats} measured turns`,
+        `${cost}${summary.unpriced_calls > 0 ? ` (+${summary.unpriced_calls} unpriced)` : ''}`,
+        `${summary.total_tokens.toLocaleString()} tokens`,
+    ]
+    if (summary.non_chat_sessions > 0) parts.push(`${summary.non_chat_sessions} channel sessions`)
+    const unmeasured = summary.total_conversations - summary.measured_conversations
+    if (unmeasured > 0) parts.push(`${unmeasured} unmeasured conversations excluded`)
+    if (summary.stats_coverage !== null && summary.chat_turns > summary.chat_turns_with_stats) {
+        parts.push(`measures cover ${Math.round(summary.stats_coverage * 100)}% of ${summary.chat_turns} chat turns`)
+    }
+    if (summary.annotation_coverage !== null && summary.annotated_turns < summary.turns_with_stats) {
+        parts.push(`labels cover ${Math.round(summary.annotation_coverage * 100)}% of measured turns`)
+    }
+    if (stats.orphaned_annotations > 0) parts.push(`${stats.orphaned_annotations} labels outlived their conversation`)
+    if (stats.truncated) parts.push(`TRUNCATED at ${stats.limit} rows per table — showing the most recent`)
+    return parts.join(' · ')
+}
+
 export function assertCurrentAnalyticsPayload(value: unknown): void {
     const current =
         isRecord(value) &&

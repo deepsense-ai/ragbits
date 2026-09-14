@@ -52,14 +52,21 @@ import { DEFAULT_PANELS as businessPanels } from '../businessAnalytics/panels'
 import { analyticsPath } from '../launcherAnalytics'
 import {
     assertCurrentAnalyticsPayload,
+    availableLayoutSources,
+    describeBusiness,
+    describeProvenance,
+    effectiveLayoutSource,
     LoadCoordinator,
     layoutBadge,
+    layoutForSource,
+    parseLayoutSource,
     parseLayoutValue,
     parseSavedLayout,
     resettable,
-    resolveLayout,
     type HeldLayouts,
     type LayoutBadge,
+    type LayoutProvenance,
+    type LayoutSource,
     type ParsedSavedLayout,
     type SavedDashboardLayout,
     type SavedPanelLayout,
@@ -263,7 +270,11 @@ const EMPTY_SCHEMAS: Record<TableName, Record<string, PerspectiveType>> = {
 // page exists at a time, so module-level bindings assigned by `mountAnalytics` are enough.
 let toolbar: {
     project: HTMLSelectElement
+    /** Which layout to show; a value, so a `<select>` like the project picker. */
+    layoutSource: HTMLSelectElement
     reload: HTMLButtonElement
+    /** Puts the baseline layout back; enabled only while `live.dirty`. */
+    discard: HTMLButtonElement
     /** Whatever can add a panel, each carrying its fact table in `data-panel-table`. */
     addPanel: HTMLButtonElement[]
     /** The `<details>` dropdowns — the layout menu today, queried as a set so a second one would
@@ -299,6 +310,17 @@ const BADGE_LABELS: Record<LayoutBadge, string> = {
     unreadable: 'saved layout unreadable',
 }
 
+/** The layout picker's option text — lowercase like the neighbouring controls. */
+const SOURCE_LABELS: Record<LayoutSource, string> = {
+    personal: 'mine',
+    browser: 'this browser',
+    main: 'project',
+    shipped: 'shipped',
+}
+
+/** Where the picker's last choice is remembered, per project, in this browser. */
+const sourceKey = (project: string) => `ragbits.analytics.layoutSource.${project}`
+
 /**
  * Everything that acts on the dashboard, off in one call.
  *
@@ -313,11 +335,13 @@ function disableLayoutActions(): void {
     toolbar.saveMain.disabled = true
     toolbar.resetPersonal.disabled = true
     toolbar.resetMain.disabled = true
+    toolbar.discard.disabled = true
+    toolbar.layoutSource.disabled = true
 }
 
 /**
  * What the toolbar can do, given what has loaded and what is stored. The single source of truth for
- * these five controls once a load has landed.
+ * these controls once a load has landed.
  *
  * Nothing acts on a dashboard that is not on screen: until `live.ready`, there is no payload to
  * build a panel from and no layout worth saving, so the controls say so by being unavailable rather
@@ -333,9 +357,42 @@ function syncLayoutControls(project: string | null): void {
     for (const button of toolbar.addPanel) button.disabled = !ready || (button.dataset.panelTable?.startsWith('business_') === true && !live.payload?.business)
     toolbar.savePersonal.disabled = !ready
     toolbar.saveMain.disabled = !ready
-    const forgettable = resettable(live.held, project !== null && storage.get(layoutKey(project)) !== null)
+    const browserCopy = project !== null ? savedLayout(project) : null
+    const forgettable = resettable(live.held, browserCopy !== null)
     toolbar.resetPersonal.disabled = !ready || !forgettable.personal
     toolbar.resetMain.disabled = !ready || !forgettable.main
+    // Discarding puts the baseline back, so it has nothing to do until the grid has moved off it.
+    toolbar.discard.disabled = !ready || !live.dirty
+    toolbar.layoutSource.disabled = !ready
+    syncLayoutSourceOptions(browserCopy)
+}
+
+/**
+ * Keep the layout picker describing what can actually be shown.
+ *
+ * An option whose layout is not stored is disabled and says so, rather than hidden: the operator
+ * should be able to see that a project layout *could* exist. The legacy browser copy is the one
+ * option that appears only when there is one — it is a migration leftover, not a scope anyone
+ * chooses to save into.
+ */
+function syncLayoutSourceOptions(browserCopy: ParsedSavedLayout | null): void {
+    const select = toolbar.layoutSource
+    const available = availableLayoutSources(live.layouts, browserCopy)
+    let browserOption = select.querySelector<HTMLOptionElement>('option[value="browser"]')
+    if (available.browser && browserOption === null) {
+        browserOption = document.createElement('option')
+        browserOption.value = 'browser'
+        select.querySelector('option[value="personal"]')?.after(browserOption)
+    } else if (!available.browser && browserOption !== null) {
+        browserOption.remove()
+    }
+    for (const option of Array.from(select.options)) {
+        const source = parseLayoutSource(option.value)
+        if (source === null) continue
+        option.disabled = !available[source]
+        option.textContent = available[source] ? SOURCE_LABELS[source] : `${SOURCE_LABELS[source]} (none saved)`
+    }
+    select.value = live.source
 }
 
 /** Collapse the dropdown a control lives in, so acting on a menu item also dismisses the menu. */
@@ -415,12 +472,18 @@ const layoutsUrl = (project: string) => `/ragbits/api/analytics/layouts/${encode
 async function fetchStoredLayouts(
     project: string,
     signal?: AbortSignal
-): Promise<{ layouts: StoredLayouts; held: HeldLayouts }> {
+): Promise<{ layouts: StoredLayouts; held: HeldLayouts; provenance: LayoutProvenance }> {
     const response = await fetch(layoutsUrl(project), { signal })
     if (!response.ok) {
         throw new Error(`the launcher did not return saved layouts (HTTP ${response.status})`)
     }
-    const body = (await response.json()) as { personal?: unknown; main?: unknown }
+    const body = (await response.json()) as {
+        personal?: unknown
+        main?: unknown
+        /** Who last wrote the project layout and when — optional; older launchers omit both. */
+        main_updated_by?: unknown
+        main_updated_at?: unknown
+    }
     // Validated, not trusted: the file behind this is editable, and one bad half should not cost the
     // other. An unreadable layout reads as absent, which falls through to the next candidate — but
     // `held` still records that the launcher has something there, so it stays deletable.
@@ -432,6 +495,10 @@ async function fetchStoredLayouts(
         held: {
             personal: (body.personal ?? null) !== null,
             main: (body.main ?? null) !== null,
+        },
+        provenance: {
+            by: typeof body.main_updated_by === 'string' && body.main_updated_by ? body.main_updated_by : undefined,
+            at: typeof body.main_updated_at === 'string' && body.main_updated_at ? body.main_updated_at : undefined,
         },
     }
 }
@@ -734,6 +801,16 @@ const live: {
     layouts: StoredLayouts
     /** Which scopes the launcher has an entry under, parseable or not — what `reset` acts on. */
     held: HeldLayouts
+    /** Who last saved the project layout, when the launcher says. */
+    provenance: LayoutProvenance
+    /** Whether the last load could read the store at all — what the badge reports when not. */
+    storeReadable: boolean
+    /** Which layout the panels came from: the picker's value and the badge's source. */
+    source: LayoutSource
+    /** The layout last loaded or saved for `source`, as `discard` puts it back; `null` is the shipped panels. */
+    baseline: ParsedSavedLayout | null
+    /** The shipped panels for this payload, built once per load — what a `null` layout means. */
+    defaults: Panel[]
 } = {
     tables: [],
     tableSet: null,
@@ -747,6 +824,11 @@ const live: {
     project: null,
     layouts: { personal: null, main: null },
     held: { personal: false, main: false },
+    provenance: {},
+    storeReadable: true,
+    source: 'shipped',
+    baseline: null,
+    defaults: [],
 }
 
 /**
@@ -764,6 +846,8 @@ function markDirty(): void {
     live.dirty = true
     live.revision += 1
     setLayoutStatus('unsaved changes')
+    // `discard` wakes up with the first change; this is the one place that decides.
+    syncLayoutControls(live.project)
 }
 
 function clear(): void {
@@ -782,7 +866,21 @@ function clear(): void {
     live.panels = []
     live.payload = null
     live.grid = null
+    live.defaults = []
     grid.replaceChildren()
+}
+
+/**
+ * Empty the grid of panels while keeping the grid, the tables and the payload: what a layout switch
+ * and a discard need, where a reload would tear everything down and fetch it back.
+ */
+function removeAllPanels(): void {
+    for (const viewer of live.viewers) {
+        void viewer.delete().catch(() => undefined)
+    }
+    live.grid?.removeAll(true)
+    live.viewers = []
+    live.panels = []
 }
 
 function removeLivePanel(panel: LivePanel): void {
@@ -1040,39 +1138,28 @@ async function loadCurrent(source: Source, attempt: LoadAttempt): Promise<void> 
         const stored = await fetchStoredLayouts(source.name, attempt.signal)
         live.layouts = stored.layouts
         live.held = stored.held
+        live.provenance = stored.provenance
     } catch {
         if (!loads.isCurrent(attempt)) return
         live.layouts = { personal: null, main: null }
         live.held = { personal: false, main: false }
+        live.provenance = {}
         storeReadable = false
     }
     if (!loads.isCurrent(attempt)) return
-    const { layout: saved, source: layoutSource } = resolveLayout(live.layouts, savedLayout(source.name))
+    live.storeReadable = storeReadable
+    const browserCopy = savedLayout(source.name)
+    // The picker's last choice wins when that layout still exists; otherwise the ordinary
+    // precedence (`resolveLayout`) decides, exactly as if nothing had been chosen.
+    live.source = effectiveLayoutSource(parseLayoutSource(storage.get(sourceKey(source.name))), live.layouts, browserCopy)
+    live.baseline = layoutForSource(live.source, live.layouts, browserCopy)
     live.project = source.name
-    const defaults = panels(payload)
-    if (payload.business) defaults.push(...businessPanels(payload.business).map(panel => ({
+    live.defaults = panels(payload)
+    if (payload.business) live.defaults.push(...businessPanels(payload.business).map(panel => ({
         ...panel, id: `business-${panel.id}`, table: `business_${panel.table}` as TableName,
     })))
-    const defaultsById = new Map(defaults.map((panel) => [panel.id, panel]))
-    const selectedPanels: Panel[] =
-        saved?.version === 2
-            ? saved.panels.map((panel) => ({ ...panel }))
-            : defaults.map((panel) => ({ ...panel }))
 
-    // Cards first, so the grid's final layout exists before any viewer measures itself.
-    live.grid!.batchUpdate()
-    const pending = selectedPanels.map((panel) => {
-        const fallback = defaultsById.get(panel.id)?.config ?? { plugin: 'Datagrid', settings: true }
-        const config = saved?.version === 1 ? (saved.configs[panel.title] ?? panel.config) : panel.config
-        return createLivePanel(panel, payload, config, fallback)
-    })
-    live.grid!.batchUpdate(false)
-
-    for (const panel of pending) {
-        await hydrateLivePanel(panel, tables, attempt)
-        if (!loads.isCurrent(attempt)) return
-    }
-
+    await buildPanels(live.baseline, attempt)
     if (!loads.isCurrent(attempt)) return
     const { stats, totals } = payload
     const summary =
@@ -1082,7 +1169,7 @@ async function loadCurrent(source: Source, attempt: LoadAttempt): Promise<void> 
         `${stats.annotated_conversations} annotated · ` +
         `${stats.annotation_facts} labels` +
         (stats.inexact_time_facts > 0 ? ` · ${stats.inexact_time_facts} undated` : '') +
-        (payload.business ? ` · historical/channel rows: ${payload.business.stats.returned_total}${payload.business.stats.truncated ? ' (TRUNCATED)' : ''}` : ' · historical/channel data unavailable')
+        (payload.business ? ` · historical/channel: ${describeBusiness(payload.business)}` : ' · historical/channel data unavailable')
     // A capped scan that stays quiet reads as the whole population.
     setStatus(
         stats.truncated
@@ -1094,9 +1181,64 @@ async function loadCurrent(source: Source, attempt: LoadAttempt): Promise<void> 
     // answers "why do my panels differ from the shipped ones", and it must survive the next load
     // rewriting the summary. `layoutBadge` is what decides between the four sources and the two
     // ways there can be no usable layout at all.
-    setLayoutStatus(BADGE_LABELS[layoutBadge(layoutSource, live.layouts, live.held, storeReadable)])
+    setLayoutStatus(BADGE_LABELS[layoutBadge(live.source, live.layouts, live.held, storeReadable)])
     live.ready = true
     syncLayoutControls(source.name)
+}
+
+/**
+ * Build the panels a layout describes into the grid — the shipped ones for `null` — and hydrate
+ * them against the current tables. Shared by the load and by every in-memory re-apply (switching
+ * the picker, discarding changes), which is why it reads the payload and tables from `live` rather
+ * than fetching anything.
+ *
+ * Stops quietly whenever `attempt` is no longer current: a reload or a page change mid-hydration
+ * must not race panels into a grid that has moved on.
+ */
+async function buildPanels(saved: ParsedSavedLayout | null, attempt: LoadAttempt): Promise<void> {
+    const payload = live.payload
+    const tables = live.tableSet
+    if (payload === null || tables === null || live.grid === null) return
+    const defaultsById = new Map(live.defaults.map((panel) => [panel.id, panel]))
+    const selectedPanels: Panel[] =
+        saved?.version === 2
+            ? saved.panels.map((panel) => ({ ...panel }))
+            : live.defaults.map((panel) => ({ ...panel }))
+
+    // Cards first, so the grid's final layout exists before any viewer measures itself.
+    live.grid.batchUpdate()
+    const pending = selectedPanels.map((panel) => {
+        const fallback = defaultsById.get(panel.id)?.config ?? { plugin: 'Datagrid', settings: true }
+        const config = saved?.version === 1 ? (saved.configs[panel.title] ?? panel.config) : panel.config
+        return createLivePanel(panel, payload, config, fallback)
+    })
+    live.grid.batchUpdate(false)
+
+    for (const panel of pending) {
+        await hydrateLivePanel(panel, tables, attempt)
+        if (!loads.isCurrent(attempt)) return
+    }
+}
+
+/**
+ * Replace the panels on screen with a layout already in memory — no fetch, the tables stay.
+ *
+ * Runs as its own load attempt so a reload or project switch that lands mid-way stops it the same
+ * way it would stop a load; the controls are off while it runs for the same reason they are off
+ * during one. Resolves to whether it finished as the current attempt.
+ */
+async function applyLayout(saved: ParsedSavedLayout | null): Promise<boolean> {
+    if (!live.ready || live.project === null) return false
+    const attempt = loads.begin()
+    live.ready = false
+    live.dirty = false
+    disableLayoutActions()
+    removeAllPanels()
+    await buildPanels(saved, attempt)
+    if (!loads.isCurrent(attempt)) return false
+    live.ready = true
+    syncLayoutControls(live.project)
+    return true
 }
 
 /**
@@ -1176,7 +1318,14 @@ async function main(): Promise<void> {
     }
     // Escape is the other half of that: a disclosure opened by keyboard has to be closable by one,
     // and focus goes back to the trigger rather than being dropped on a popover that just left.
+    // Ctrl/Cmd-S is what anyone with unsaved work reaches for, and the browser's own save dialog
+    // is never the intent on this page. Detached with the click listener when the page unmounts.
     const onDocumentKeyDown = (event: KeyboardEvent) => {
+        if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 's') {
+            event.preventDefault()
+            if (live.ready) save('personal')
+            return
+        }
         if (event.key !== 'Escape') return
         const open = toolbar.menus.find((menu) => menu.open)
         if (open === undefined) return
@@ -1232,6 +1381,15 @@ async function main(): Promise<void> {
             // that *was* on screen while the grid is empty, so saving would store no panels at all
             // over that project's layout.
             if (project === null || !live.ready) return
+            // Publishing is the one save that changes what other people see, so it asks — and says
+            // who last did it, when the launcher knows.
+            if (scope === 'main') {
+                const question = live.held.main
+                    ? `Overwrite the project layout? Operators without their own layout will see it.${describeProvenance(live.provenance)}`
+                    : 'Save this as the project layout? Operators without their own layout will see it.'
+                if (!confirm(question)) return
+                if (live.project !== project || !live.ready) return
+            }
             const revision = live.revision
             const layout = await currentLayout()
             try {
@@ -1253,19 +1411,69 @@ async function main(): Promise<void> {
                 // a candidate: leaving it would make "reset personal" fall back to a stale
                 // arrangement instead of revealing the project layout.
                 storage.remove(layoutKey(project))
-                setStatus(`saved this layout as yours for ${project}`)
-                setLayoutStatus(BADGE_LABELS.personal)
+                // Saving is what makes a layout yours, whichever one you were looking at: the view
+                // just kept is now your own copy, so the picker follows it there.
+                const forked = live.source !== 'personal'
+                live.source = 'personal'
+                storage.set(sourceKey(project), 'personal')
+                setStatus(
+                    forked
+                        ? `saved this layout as yours for ${project} — you are now viewing your own copy`
+                        : `saved this layout as yours for ${project}`
+                )
             } else {
                 setStatus(
                     `saved this layout as the ${project} project layout — it is what operators` +
-                        ' without one of their own now see'
+                        ' without one of their own now see' +
+                        (live.source === 'personal' ? '; your own layout is unchanged' : '')
                 )
-                // A personal layout still outranks it, so the badge only changes when there is none.
-                if (live.layouts.personal === null) setLayoutStatus(BADGE_LABELS.main)
+                // Only the shared copy was written. Viewed from your own layout, nothing unsaved
+                // became saved, so the baseline — and the dirty state — deliberately stay put.
+                if (live.source !== 'main') {
+                    syncLayoutControls(project)
+                    return
+                }
             }
-            if (live.revision === revision) live.dirty = false
-            else setLayoutStatus("unsaved changes")
+            live.baseline = layout
+            if (live.revision === revision) {
+                live.dirty = false
+                setLayoutStatus(BADGE_LABELS[live.source])
+            } else setLayoutStatus('unsaved changes')
             syncLayoutControls(project)
+        })()
+    }
+
+    /** Put the baseline back — the layout last loaded or saved for the selected source — from memory. */
+    const discard = () => {
+        void (async () => {
+            if (!live.ready || !live.dirty) return
+            if (await applyLayout(live.baseline)) {
+                setLayoutStatus(BADGE_LABELS[layoutBadge(live.source, live.layouts, live.held, live.storeReadable)])
+                setStatus('changes discarded')
+            }
+        })()
+    }
+
+    /**
+     * Show a different layout. A view change, not a write: nothing is saved, deleted or copied, so
+     * unsaved edits are the only thing at stake and the only thing worth asking about.
+     */
+    const switchSource = () => {
+        void (async () => {
+            const project = live.project
+            const next = parseLayoutSource(toolbar.layoutSource.value)
+            if (project === null || !live.ready || next === null || next === live.source) return
+            if (live.dirty && !confirm('Switch layouts? Unsaved changes will be lost.')) {
+                toolbar.layoutSource.value = live.source
+                return
+            }
+            const browserCopy = savedLayout(project)
+            live.source = next
+            live.baseline = layoutForSource(next, live.layouts, browserCopy)
+            storage.set(sourceKey(project), next)
+            if (await applyLayout(live.baseline)) {
+                setLayoutStatus(BADGE_LABELS[layoutBadge(next, live.layouts, live.held, live.storeReadable)])
+            }
         })()
     }
 
@@ -1273,7 +1481,14 @@ async function main(): Promise<void> {
         void (async () => {
             const project = live.project
             if (project === null || !live.ready) return
-            if (!confirm(scope === 'personal' ? 'Reset your saved layout?' : 'Reset the shared project layout for everyone?')) return
+            if (
+                !confirm(
+                    scope === 'personal'
+                        ? 'Reset your saved layout?'
+                        : `Reset the shared project layout for everyone?${describeProvenance(live.provenance)}`
+                )
+            ) return
+            if (live.project !== project || !live.ready) return
             live.dirty = false
             // Only ask the launcher to forget what it is actually holding. When the browser copy is
             // all that is left — including when the store could not be read at all, so `held` is
@@ -1315,6 +1530,8 @@ async function main(): Promise<void> {
         closeMenu(toolbar.resetMain)
         reset('main')
     })
+    toolbar.discard.addEventListener('click', discard)
+    toolbar.layoutSource.addEventListener('change', switchSource)
 
     reload()
 }
@@ -1330,7 +1547,9 @@ export function mountAnalytics(root: HTMLElement, options: AnalyticsOptions = {}
     mountGeneration += 1
     toolbar = {
         project: root.querySelector<HTMLSelectElement>('#project')!,
+        layoutSource: root.querySelector<HTMLSelectElement>('#layout-source')!,
         reload: root.querySelector<HTMLButtonElement>('#reload')!,
+        discard: root.querySelector<HTMLButtonElement>('#discard')!,
         addPanel: Array.from(root.querySelectorAll<HTMLButtonElement>('[data-panel-table]')),
         menus: Array.from(root.querySelectorAll<HTMLDetailsElement>('.analytics-menu')),
         savePersonal: root.querySelector<HTMLButtonElement>('#save-personal')!,

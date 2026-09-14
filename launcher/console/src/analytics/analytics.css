@@ -23,6 +23,9 @@
 .analytics-menu[open]>.analytics-button{border-color:var(--accent-line);color:var(--accent-hover)}
 .analytics-menu[open]>.analytics-button svg{transform:rotate(180deg)}
 .analyticsPage .analytics-reload{width:var(--ctl-h);padding:0}
+.analyticsPage .analytics-guide-button{width:var(--ctl-h);padding:0;font-weight:700}
+.analyticsPage .analytics-button:disabled{opacity:.5;cursor:not-allowed}
+.analyticsPage .analytics-button:disabled:hover{border-color:var(--line);color:var(--body)}
 .analytics-reload svg{color:var(--body)}
 .analytics-reload:hover svg{color:var(--accent-hover)}
 
@@ -33,6 +36,25 @@
 .analyticsPage .analytics-menu-popover button{display:block;width:100%;min-height:0;padding:8px 10px;border:0;border-radius:6px;background:none;color:var(--body);font-size:13px;font-weight:500;text-align:left;white-space:nowrap;cursor:pointer}
 .analyticsPage .analytics-menu-popover button:hover:not(:disabled){background:var(--wash);color:var(--ink);border:0}
 .analyticsPage .analytics-menu-popover button:disabled{opacity:.5;cursor:not-allowed}
+
+/* --- The guide: a native dialog, modal where the platform supports it. The dialog element is the
+   backdrop-sized click target; the body inside is the card, so a click on the card never closes. */
+.analytics-guide{width:min(720px,calc(100vw - 32px));max-height:min(85vh,900px);padding:0;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);color:var(--body);box-shadow:var(--shadow-pop);overflow:auto}
+.analytics-guide::backdrop{background:#0f1b3d66}
+.analytics-guide:not([open]){display:none}
+.analytics-guide-body{display:grid;gap:18px;padding:26px 30px 30px}
+.analytics-guide-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px}
+.analytics-guide-head h2{margin:0;font-size:20px;font-weight:600;color:var(--ink)}
+.analytics-guide-body p,.analytics-guide-body li{margin:0;font-size:13.5px;line-height:1.55;color:var(--ink-dim)}
+.analytics-guide-lead{color:var(--body)}
+.analytics-guide-body hr{margin:0;border:0;border-top:1px solid var(--line-soft)}
+.analytics-guide-section{display:grid;gap:8px}
+.analytics-guide-section h3{margin:0;font-size:14px;font-weight:600;color:var(--ink)}
+.analytics-guide-term>span{font-weight:600;color:var(--ink)}
+.analytics-guide-note{color:var(--ink-faint)}
+.analytics-guide-example{font-weight:600;color:var(--ink)}
+.analytics-guide-body ol{margin:0;padding-left:22px;display:grid;gap:4px}
+.analytics-guide-body code{font:12px var(--font-mono);color:var(--ink);background:var(--wash);padding:1px 4px;border-radius:4px}
 
 /* --- The query card: one row, with the history browser's toggle at its far end. */
 .analytics-query{flex:none;display:flex;align-items:center;gap:10px;padding:12px 14px;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius)}
@@ -108,8 +130,9 @@ main.analyticsPage perspective-viewer:focus-visible{outline:2px solid var(--acce
   .analytics-head{flex-direction:column;align-items:stretch}
   .analytics-actions{justify-content:flex-start}
   .analytics-status{width:100%}
-  .analytics-button,.analyticsPage .analytics-reload{min-height:44px}
-  .analyticsPage .analytics-reload{width:44px}
+  .analytics-button,.analyticsPage .analytics-reload,.analyticsPage .analytics-guide-button{min-height:44px}
+  .analyticsPage .analytics-reload,.analyticsPage .analytics-guide-button{width:44px}
+  .analytics-guide-body{padding:20px 16px 24px}
   .analytics-menu-popover{left:auto;right:0;min-width:240px}
   .analyticsPage .analytics-menu-popover button{padding:12px 10px}
   .analytics-query{flex-wrap:wrap}

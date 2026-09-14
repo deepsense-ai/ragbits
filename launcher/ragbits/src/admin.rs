@@ -1934,8 +1934,9 @@ pub async fn save_agent_annotations(
     }
 }
 
-/// This operator's layout for one project, plus the shared fallback. The dashboard resolves the
-/// precedence itself — see `dashboardState.ts`.
+/// This operator's layout for one project, plus the shared fallback and, when known, who last
+/// saved the shared one and when (`main_updated_by` / `main_updated_at`, null otherwise). The
+/// dashboard resolves the precedence itself — see `dashboardState.ts`.
 pub async fn analytics_layouts(
     State(state): State<AppState>,
     Extension(principal): Extension<crate::admin_auth::AdminPrincipal>,
@@ -1974,7 +1975,7 @@ pub async fn save_analytics_layout(
     let Some(owner) = scope.owner(&principal) else {
         return reserved_subject();
     };
-    match state.analytics_layouts.put(&project, owner, layout).await {
+    match state.analytics_layouts.put(&project, owner, layout, &principal.subject).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(err) => {
             tracing::warn!(project = %project, "saving an analytics layout failed: {err:#}");

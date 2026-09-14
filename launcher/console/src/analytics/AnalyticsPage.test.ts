@@ -27,6 +27,59 @@ describe('AnalyticsPage accessibility', () => {
         expect(screen.getByRole('button', { name: 'Reload data' })).toBeInTheDocument()
     })
 
+    it('offers the layout picker as a labelled select over the three stored scopes', () => {
+        render(createElement(AnalyticsPage))
+
+        const picker = screen.getByRole('combobox', { name: 'layout' })
+        expect(within(picker).getAllByRole('option').map((option) => [option.getAttribute('value'), option.textContent])).toEqual([
+            ['personal', 'mine'],
+            ['main', 'project'],
+            ['shipped', 'shipped'],
+        ])
+    })
+
+    it('keeps discard changes in the toolbar and off until something is dirty', () => {
+        render(createElement(AnalyticsPage))
+
+        const discard = screen.getByRole('button', { name: 'discard changes' })
+        expect(screen.getByRole('toolbar', { name: 'Analytics controls' })).toContainElement(discard)
+        expect(discard).toBeDisabled()
+    })
+
+    it('mentions the keyboard shortcut on the personal save', () => {
+        render(createElement(AnalyticsPage))
+
+        expect(screen.getByRole('button', { name: 'save as mine' })).toHaveAttribute('title', expect.stringContaining('Ctrl/Cmd-S'))
+    })
+
+    it('opens the guide from a named button and closes it from its own close, Escape and the backdrop', () => {
+        render(createElement(AnalyticsPage))
+
+        // Closed, a `<dialog>` is out of the accessibility tree, so it is reached by element here
+        // and by role only once open.
+        const guide = document.querySelector<HTMLDialogElement>('dialog.analytics-guide')!
+        expect(guide).not.toHaveAttribute('open')
+        expect(screen.queryByRole('dialog', { name: 'About this data' })).not.toBeInTheDocument()
+        const trigger = screen.getByRole('button', { name: 'About this data' })
+
+        fireEvent.click(trigger)
+        expect(screen.getByRole('dialog', { name: 'About this data' })).toBe(guide)
+        expect(within(guide).getByRole('heading', { name: 'About this data' })).toBeInTheDocument()
+        fireEvent.click(within(guide).getByRole('button', { name: 'Close' }))
+        expect(guide).not.toHaveAttribute('open')
+
+        fireEvent.click(trigger)
+        expect(guide).toHaveAttribute('open')
+        fireEvent.keyDown(guide, { key: 'Escape' })
+        expect(guide).not.toHaveAttribute('open')
+
+        fireEvent.click(trigger)
+        expect(guide).toHaveAttribute('open')
+        // The dialog element itself is the backdrop-sized target; its body is the card.
+        fireEvent.click(guide)
+        expect(guide).not.toHaveAttribute('open')
+    })
+
     it('offers every analytics table, including tool and model calls', () => {
         render(createElement(AnalyticsPage))
         expect(screen.getByRole('button', { name: 'Conversation turns' })).toHaveAttribute('data-panel-table', 'turns')

@@ -2,7 +2,7 @@
  * The console's analytics page: static markup for the header, the query card and the grid, handed
  * to `dashboard.ts` to run. React owns nothing below `#grid` — GridStack and Perspective build the
  * panels straight into the DOM — so the mount effect is keyed on nothing; the only React state here
- * is whether the history browser is unfolded.
+ * is whether the history browser is unfolded and whether the guide dialog is open.
  *
  * Table selection and layout actions use disclosures; the history browser and query form
  * extend the same dashboard. `dashboard.ts` manages disclosure keyboard behavior and status.
@@ -10,6 +10,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { I } from '../console/Icons'
 import type { ConversationTarget } from '../conversation/conversationState'
+import { AnalyticsGuide } from './AnalyticsGuide'
 import { HistoryBrowser } from './HistoryBrowser'
 import { mountAnalytics } from './dashboard'
 
@@ -31,6 +32,7 @@ export function AnalyticsPage({
     const preferred = useRef(project)
     preferred.current = project
     const [history, setHistory] = useState(false)
+    const [guide, setGuide] = useState(false)
     useEffect(
         () => mountAnalytics(root.current!, { openConversation: (target) => opener.current?.(target), preferredProject: () => preferred.current }),
         []
@@ -48,6 +50,17 @@ export function AnalyticsPage({
                     </span>
                 </div>
                 <div id="toolbar" className="headActions analytics-actions" role="toolbar" aria-label="Analytics controls">
+                    {/* The guide is the one control whose meaning survives being a glyph: "?" reads as
+                        help everywhere. Its name is on the button, not the glyph. */}
+                    <button
+                        type="button"
+                        className="analytics-button analytics-guide-button"
+                        aria-label="About this data"
+                        title="About this data"
+                        onClick={() => setGuide(true)}
+                    >
+                        ?
+                    </button>
                     {/* A *project*, not an agent: one launcher entry is one process with one database, and a
                         project may register several agents inside it. Those are the `agent` column in the data.
 
@@ -58,6 +71,18 @@ export function AnalyticsPage({
                     <label className="analytics-field">
                         <span>project</span>
                         <select id="project" className="analytics-select"></select>
+                    </label>
+                    {/* Which layout to show — yours, the project's, the shipped panels, or the legacy copy
+                        this browser holds, which `dashboard.ts` adds only when one exists. A value, so a
+                        native `<select>` like the project picker. Options whose layout is not stored are
+                        disabled rather than hidden, so what *could* be there stays discoverable. */}
+                    <label className="analytics-field">
+                        <span>layout</span>
+                        <select id="layout-source" className="analytics-select">
+                            <option value="personal">mine</option>
+                            <option value="main">project</option>
+                            <option value="shipped">shipped</option>
+                        </select>
                     </label>
                     {/* Which layout is on screen, as a standing fact rather than a clause appended to the
                         scan summary — the summary is rewritten by every load, this outlives them. */}
@@ -102,7 +127,7 @@ export function AnalyticsPage({
                             <button
                                 id="save-personal"
                                 type="button"
-                                title="Remember this layout for you, on this project"
+                                title="Remember this layout for you, on this project (Ctrl/Cmd-S)"
                             >
                                 save as mine
                             </button>
@@ -129,6 +154,16 @@ export function AnalyticsPage({
                             </button>
                         </div>
                     </details>
+                    {/* Enabled only while there is something to discard; `syncLayoutControls` decides. */}
+                    <button
+                        id="discard"
+                        type="button"
+                        className="analytics-button"
+                        title="Put back the layout you started from, without reloading the data"
+                        disabled
+                    >
+                        discard changes
+                    </button>
                     {/* Icon-only: it is the one control used often enough to be recognised by shape, and
                         dropping its label is what keeps the bar on a single line. */}
                     <button
@@ -162,6 +197,7 @@ export function AnalyticsPage({
             <div id="grid-scroll" role="region" aria-label="Analytics panels" tabIndex={0}>
                 <div id="grid" className="grid-stack"></div>
             </div>
+            <AnalyticsGuide open={guide} onClose={() => setGuide(false)} />
         </main>
     )
 }
