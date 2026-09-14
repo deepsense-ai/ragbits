@@ -765,7 +765,11 @@ def _finalize(
         # The interface reported a failure mid-stream, so the turn ended on RUN_ERROR. Storing the
         # partial reply would tell the next turn the exchange completed, and committing state or
         # running the export would describe a turn that did not happen — the same outcome an
-        # exception escaping chat() already produces.
+        # exception escaping chat() already produces. The usage row says so too: without the
+        # status it commits as ``ok``, and every failed-turn count reads the failure as a success.
+        # A stable code only, as the runtime records for a raised error — never the message.
+        ctx.usage["status"] = "error"
+        ctx.usage["error"] = "ErrorResponse"
         return
 
     scratch = ctx.extras.setdefault(EXTENSION_ID, {})

@@ -298,6 +298,17 @@ async def test_a_failed_turn_stores_no_memory():
     assert memory_outcome_of(ctx) == NoMemory(reason=NoMemoryReason.NOTHING_RAN)
 
 
+async def test_a_failed_turn_records_an_error_status_without_the_message():
+    """A turn that ended on the interface's ErrorResponse is a failed turn in the usage row, the
+    same as one whose exception escaped chat(); the message stays out of the durable record."""
+    ctx = _ctx()
+    await _collect(Failing, ctx)
+
+    assert ctx.usage["status"] == "error"
+    assert ctx.usage["error"] == "ErrorResponse"
+    assert "unreachable" not in json.dumps(ctx.usage)
+
+
 class Interrupted(ChatInterface):
     """Streams a partial reply, then blocks until the consumer cancels the turn."""
 
