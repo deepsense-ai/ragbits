@@ -1,0 +1,495 @@
+{
+  "discovery": {
+    "datasets": [
+      {
+        "columns": [
+          {
+            "description": "",
+            "filters": [],
+            "name": "order_id",
+            "role": "identifier",
+            "title": "Order",
+            "type": "string"
+          },
+          {
+            "description": "",
+            "filters": [
+              "gte",
+              "lt"
+            ],
+            "name": "placed_on",
+            "role": "time",
+            "title": "Placed",
+            "type": "datetime"
+          },
+          {
+            "description": "",
+            "filters": [
+              "eq",
+              "in"
+            ],
+            "name": "region",
+            "role": "category",
+            "title": "Region",
+            "type": "string"
+          },
+          {
+            "description": "",
+            "filters": [
+              "eq",
+              "in"
+            ],
+            "name": "category",
+            "role": "category",
+            "title": "Category",
+            "type": "string"
+          },
+          {
+            "description": "",
+            "filters": [
+              "gte"
+            ],
+            "name": "items",
+            "role": "value",
+            "title": "Items",
+            "type": "integer"
+          },
+          {
+            "description": "",
+            "filters": [],
+            "name": "total_usd",
+            "role": "value",
+            "title": "Total (USD)",
+            "type": "float"
+          },
+          {
+            "description": "",
+            "filters": [
+              "eq"
+            ],
+            "name": "refunded",
+            "role": "category",
+            "title": "Refunded",
+            "type": "boolean"
+          }
+        ],
+        "description": "One row per order. Refunded orders are excluded from revenue.",
+        "id": "shop.orders",
+        "limits": {
+          "deadline_seconds": 10.0,
+          "default_rows": 500,
+          "max_filters": 16,
+          "max_rows": 100000
+        },
+        "metrics": [
+          {
+            "description": "",
+            "format": "currency_usd",
+            "id": "revenue_usd",
+            "title": "revenue"
+          },
+          {
+            "description": "",
+            "format": "number",
+            "id": "orders",
+            "title": "orders"
+          },
+          {
+            "description": "",
+            "format": "percent",
+            "id": "refund_rate",
+            "title": "refunded"
+          }
+        ],
+        "panels": [
+          {
+            "aggregates": {},
+            "columns": [
+              "total_usd"
+            ],
+            "filter": [
+              [
+                "refunded",
+                "==",
+                false
+              ]
+            ],
+            "group_by": [
+              "week"
+            ],
+            "height": 5,
+            "id": "revenue-by-week",
+            "plugin": "Y Line",
+            "sort": [],
+            "split_by": [
+              "region"
+            ],
+            "time_bucket": {
+              "column": "placed_on",
+              "name": "week",
+              "unit": "W"
+            },
+            "title": "Revenue per week by region",
+            "width": 12
+          },
+          {
+            "aggregates": {
+              "items": "sum",
+              "order_id": "count"
+            },
+            "columns": [
+              "order_id",
+              "items"
+            ],
+            "filter": [],
+            "group_by": [
+              "category"
+            ],
+            "height": 5,
+            "id": "category-mix",
+            "plugin": "X Bar",
+            "sort": [],
+            "split_by": [],
+            "time_bucket": null,
+            "title": "Orders and items by category",
+            "width": 6
+          },
+          {
+            "aggregates": {},
+            "columns": [
+              "order_id",
+              "placed_on",
+              "region",
+              "category",
+              "total_usd",
+              "refunded"
+            ],
+            "filter": [],
+            "group_by": [],
+            "height": 5,
+            "id": "largest-orders",
+            "plugin": "Datagrid",
+            "sort": [
+              [
+                "total_usd",
+                "desc"
+              ]
+            ],
+            "split_by": [],
+            "time_bucket": null,
+            "title": "Largest orders",
+            "width": 6
+          }
+        ],
+        "title": "Orders",
+        "version": 1
+      }
+    ],
+    "schema_version": 1
+  },
+  "features": {
+    "analytics": {
+      "datasets": {
+        "endpoint": "/api/analytics/datasets"
+      },
+      "panel": {
+        "endpoint": "/api/analytics/datasets",
+        "native": false,
+        "title": "Analytics"
+      }
+    }
+  },
+  "queries": {
+    "shop.orders": {
+      "dataset": {
+        "id": "shop.orders",
+        "version": 1
+      },
+      "metrics": {
+        "orders": 600,
+        "refund_rate": 0.055,
+        "revenue_usd": 79605.03
+      },
+      "rows": [
+        {
+          "category": "toys",
+          "items": 1,
+          "order_id": "ord-00599",
+          "placed_on": "2026-10-03T19:00:00+00:00",
+          "refunded": false,
+          "region": "apac",
+          "total_usd": 6.91
+        },
+        {
+          "category": "kitchen",
+          "items": 1,
+          "order_id": "ord-00598",
+          "placed_on": "2026-10-03T14:00:00+00:00",
+          "refunded": false,
+          "region": "amer",
+          "total_usd": 70.11
+        },
+        {
+          "category": "garden",
+          "items": 5,
+          "order_id": "ord-00597",
+          "placed_on": "2026-10-03T09:00:00+00:00",
+          "refunded": true,
+          "region": "emea",
+          "total_usd": 384.7
+        },
+        {
+          "category": "kitchen",
+          "items": 5,
+          "order_id": "ord-00596",
+          "placed_on": "2026-10-03T04:00:00+00:00",
+          "refunded": false,
+          "region": "apac",
+          "total_usd": 374.8
+        },
+        {
+          "category": "toys",
+          "items": 1,
+          "order_id": "ord-00595",
+          "placed_on": "2026-10-02T23:00:00+00:00",
+          "refunded": false,
+          "region": "amer",
+          "total_usd": 64.56
+        },
+        {
+          "category": "garden",
+          "items": 5,
+          "order_id": "ord-00594",
+          "placed_on": "2026-10-02T18:00:00+00:00",
+          "refunded": false,
+          "region": "emea",
+          "total_usd": 346.64
+        },
+        {
+          "category": "garden",
+          "items": 3,
+          "order_id": "ord-00593",
+          "placed_on": "2026-10-02T13:00:00+00:00",
+          "refunded": false,
+          "region": "apac",
+          "total_usd": 172.52
+        },
+        {
+          "category": "books",
+          "items": 5,
+          "order_id": "ord-00592",
+          "placed_on": "2026-10-02T08:00:00+00:00",
+          "refunded": false,
+          "region": "amer",
+          "total_usd": 73.42
+        },
+        {
+          "category": "toys",
+          "items": 1,
+          "order_id": "ord-00591",
+          "placed_on": "2026-10-02T03:00:00+00:00",
+          "refunded": false,
+          "region": "emea",
+          "total_usd": 6.73
+        },
+        {
+          "category": "books",
+          "items": 6,
+          "order_id": "ord-00590",
+          "placed_on": "2026-10-01T22:00:00+00:00",
+          "refunded": false,
+          "region": "apac",
+          "total_usd": 216.03
+        },
+        {
+          "category": "kitchen",
+          "items": 1,
+          "order_id": "ord-00589",
+          "placed_on": "2026-10-01T17:00:00+00:00",
+          "refunded": false,
+          "region": "amer",
+          "total_usd": 50.75
+        },
+        {
+          "category": "books",
+          "items": 6,
+          "order_id": "ord-00588",
+          "placed_on": "2026-10-01T12:00:00+00:00",
+          "refunded": false,
+          "region": "emea",
+          "total_usd": 224.86
+        },
+        {
+          "category": "garden",
+          "items": 1,
+          "order_id": "ord-00587",
+          "placed_on": "2026-10-01T07:00:00+00:00",
+          "refunded": false,
+          "region": "apac",
+          "total_usd": 6.74
+        },
+        {
+          "category": "garden",
+          "items": 3,
+          "order_id": "ord-00586",
+          "placed_on": "2026-10-01T02:00:00+00:00",
+          "refunded": false,
+          "region": "amer",
+          "total_usd": 27.41
+        },
+        {
+          "category": "books",
+          "items": 5,
+          "order_id": "ord-00585",
+          "placed_on": "2026-09-30T21:00:00+00:00",
+          "refunded": false,
+          "region": "emea",
+          "total_usd": 96.23
+        },
+        {
+          "category": "books",
+          "items": 6,
+          "order_id": "ord-00584",
+          "placed_on": "2026-09-30T16:00:00+00:00",
+          "refunded": true,
+          "region": "apac",
+          "total_usd": 163.95
+        },
+        {
+          "category": "books",
+          "items": 5,
+          "order_id": "ord-00583",
+          "placed_on": "2026-09-30T11:00:00+00:00",
+          "refunded": false,
+          "region": "amer",
+          "total_usd": 239.5
+        },
+        {
+          "category": "kitchen",
+          "items": 5,
+          "order_id": "ord-00582",
+          "placed_on": "2026-09-30T06:00:00+00:00",
+          "refunded": false,
+          "region": "emea",
+          "total_usd": 356.79
+        },
+        {
+          "category": "garden",
+          "items": 3,
+          "order_id": "ord-00581",
+          "placed_on": "2026-09-30T01:00:00+00:00",
+          "refunded": false,
+          "region": "apac",
+          "total_usd": 227.23
+        },
+        {
+          "category": "garden",
+          "items": 3,
+          "order_id": "ord-00580",
+          "placed_on": "2026-09-29T20:00:00+00:00",
+          "refunded": false,
+          "region": "amer",
+          "total_usd": 122.45
+        },
+        {
+          "category": "kitchen",
+          "items": 5,
+          "order_id": "ord-00579",
+          "placed_on": "2026-09-29T15:00:00+00:00",
+          "refunded": false,
+          "region": "emea",
+          "total_usd": 138.18
+        },
+        {
+          "category": "books",
+          "items": 2,
+          "order_id": "ord-00578",
+          "placed_on": "2026-09-29T10:00:00+00:00",
+          "refunded": false,
+          "region": "apac",
+          "total_usd": 91.11
+        },
+        {
+          "category": "toys",
+          "items": 2,
+          "order_id": "ord-00577",
+          "placed_on": "2026-09-29T05:00:00+00:00",
+          "refunded": false,
+          "region": "amer",
+          "total_usd": 33.18
+        },
+        {
+          "category": "kitchen",
+          "items": 1,
+          "order_id": "ord-00576",
+          "placed_on": "2026-09-29T00:00:00+00:00",
+          "refunded": false,
+          "region": "emea",
+          "total_usd": 64.42
+        },
+        {
+          "category": "garden",
+          "items": 5,
+          "order_id": "ord-00575",
+          "placed_on": "2026-09-28T19:00:00+00:00",
+          "refunded": false,
+          "region": "apac",
+          "total_usd": 121.64
+        },
+        {
+          "category": "kitchen",
+          "items": 5,
+          "order_id": "ord-00574",
+          "placed_on": "2026-09-28T14:00:00+00:00",
+          "refunded": false,
+          "region": "amer",
+          "total_usd": 274.58
+        },
+        {
+          "category": "books",
+          "items": 3,
+          "order_id": "ord-00573",
+          "placed_on": "2026-09-28T09:00:00+00:00",
+          "refunded": true,
+          "region": "emea",
+          "total_usd": 69.94
+        },
+        {
+          "category": "kitchen",
+          "items": 6,
+          "order_id": "ord-00572",
+          "placed_on": "2026-09-28T04:00:00+00:00",
+          "refunded": false,
+          "region": "apac",
+          "total_usd": 302.52
+        },
+        {
+          "category": "kitchen",
+          "items": 2,
+          "order_id": "ord-00571",
+          "placed_on": "2026-09-27T23:00:00+00:00",
+          "refunded": false,
+          "region": "amer",
+          "total_usd": 113.08
+        },
+        {
+          "category": "books",
+          "items": 3,
+          "order_id": "ord-00570",
+          "placed_on": "2026-09-27T18:00:00+00:00",
+          "refunded": false,
+          "region": "emea",
+          "total_usd": 50.44
+        }
+      ],
+      "stats": {
+        "complete": true,
+        "limit": 30,
+        "returned_rows": 30,
+        "stop_reason": null,
+        "total_rows": 600,
+        "truncated": true
+      }
+    }
+  }
+}

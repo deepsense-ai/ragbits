@@ -34,6 +34,7 @@ members = [
     "rb2-settings",
     "rb2-shares",
     "rb2-skills",
+    "rb2-workflows",
 ]
 overrides = [{ name = "griffelib", marker = "sys_platform == 'never'" }]
 
@@ -3450,6 +3451,7 @@ dependencies = [
     { name = "rb2-settings" },
     { name = "rb2-shares" },
     { name = "rb2-skills" },
+    { name = "rb2-workflows" },
 ]
 
 [package.dev-dependencies]
@@ -3492,6 +3494,7 @@ requires-dist = [
     { name = "rb2-settings", editable = "extensions/rb2-settings" },
     { name = "rb2-shares", editable = "extensions/rb2-shares" },
     { name = "rb2-skills", editable = "extensions/rb2-skills" },
+    { name = "rb2-workflows", editable = "extensions/rb2-workflows" },
 ]
 
 [package.metadata.requires-dev]
@@ -4276,6 +4279,23 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "pyyaml", specifier = ">=6" },
+    { name = "rb2", editable = "core/rb2" },
+]
+
+[[package]]
+name = "rb2-workflows"
+version = "0.1.0"
+source = { editable = "extensions/rb2-workflows" }
+dependencies = [
+    { name = "fastapi" },
+    { name = "pydantic" },
+    { name = "rb2" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "fastapi", specifier = ">=0.115" },
+    { name = "pydantic", specifier = ">=2.7" },
     { name = "rb2", editable = "core/rb2" },
 ]
 

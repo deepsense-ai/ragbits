@@ -166,6 +166,15 @@ Notes for whoever touches the frontend next:
 - `build.target: 'esnext'` is required and sufficient — verified against upstream's own Vite example.
   No WASM plugin, and **no COOP/COEP headers**.
 
+## Application datasets
+
+An application adds its own tables with `app.use(analytics(datasets=[...]))`: typed descriptors
+plus in-process providers, served through two launcher-signed operations
+(`GET /api/analytics/datasets`, `POST /api/analytics/datasets/{id}/query`) and rendered by the same
+console page. `native=False` serves only the datasets. See
+[Application analytics datasets](../../docs/features/analytics/application-datasets.md) and
+[`examples/analytics_datasets`](../../examples/analytics_datasets/README.md).
+
 ## Public calculation inputs
 
 The Python fact functions accept timezone-naive datetimes as UTC and return timezone-aware

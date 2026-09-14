@@ -80,6 +80,35 @@ The arrangement of panels an operator saved for one agent — personal per subje
 shared fallback — stored by the launcher as console state.
 _Avoid_: dashboard (bare), view, workspace
 
+### Datasets
+
+**Dataset**:
+An application's own table on the Analytics page, declared in code by a namespaced id
+(`shop.orders`), a version, typed columns with optional roles and accepted filters, domain
+metrics, default panels and limits, and answered by its provider
+([feature page](../docs/features/analytics/application-datasets.md)).
+_Avoid_: business table, custom table, report
+
+**Dataset descriptor**:
+The serializable, versioned description of a dataset the console renders: data only, never the
+provider, and discovered only through a launcher-signed call.
+_Avoid_: schema (bare), dataset config, manifest
+
+**Dataset provider**:
+The in-process callable answering a validated dataset query with rows, metrics and explicit
+truncation and completeness; its failure is reported as a failure, never as empty data.
+_Avoid_: data source (bare), executor, connector
+
+**Analytics source**:
+One contributor of tables, default panels and a status clause to the console's Analytics page:
+the native facts, the configured datasets, or the historical/channel **compatibility source**
+kept for saved `business_*` panels.
+_Avoid_: plugin, provider (the dataset's word), backend
+
+**Dormant panel**:
+A saved panel whose table did not load this time: not drawn, and stored back with the layout.
+_Avoid_: broken panel, orphan panel
+
 ### Money
 
 **Spend**:

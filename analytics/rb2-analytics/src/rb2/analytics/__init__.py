@@ -20,14 +20,34 @@ The response keeps each natural grain separate:
 
 Access is launcher-only and intentionally covers every tenant in one project database. See
 :mod:`.access` and :mod:`.router`.
+
+An application adds its own domains as **datasets** (:mod:`.datasets`): typed descriptors plus an
+in-process provider, configured with ``app.use(analytics(datasets=[...]))`` and served through two
+fixed launcher-only operations (:mod:`.dataset_router`).
 """
 
 from __future__ import annotations
+
+from collections.abc import Sequence
 
 from rb2.core.extension import Extension
 
 from .access import launcher_supervised
 from .conversations import ConversationFact, conversation_fact, label_column
+from .datasets import (
+    Column,
+    Dataset,
+    DatasetAccessDenied,
+    DatasetContext,
+    DatasetDefinitionError,
+    DatasetQuery,
+    DatasetResult,
+    DefaultPanel,
+    Filter,
+    Metric,
+    TimeBucket,
+    validate_datasets,
+)
 from .facts import CURRENT_ROLES, ROLES, Fact, facts_for_conversation, labels_with_roles
 from .pulse import pulse_payload
 from .scan import ScanResult, ScanStats, scan
@@ -41,21 +61,45 @@ PANEL = {"title": "Analytics", "endpoint": "/api/analytics/facts"}
 #: rule as :data:`PANEL` — the announcement names where the data lives, never the data.
 PULSE = {"endpoint": "/api/analytics/pulse"}
 
+#: Where an application's datasets are discovered. Announcing the route says datasets exist; what
+#: they are — ids, columns, panels — is answered only to a launcher-signed call.
+DATASETS = {"endpoint": "/api/analytics/datasets"}
 
-def _config() -> dict:
+
+def _config(*, native: bool = True, datasets: Sequence[Dataset] = ()) -> dict:
     """``features.analytics`` in ``/api/config``: enough for the UI to know the panel exists and
     where its data lives, and nothing else."""
-    return {"panel": dict(PANEL), "pulse": dict(PULSE)} if launcher_supervised() else {}
+    if not launcher_supervised() or not (native or datasets):
+        return {}
+    # `native` says which read the page should make; a datasets-only application points the
+    # announcement at discovery, never at a facts route it does not serve.
+    announced: dict = {
+        "panel": {**PANEL, "endpoint": PANEL["endpoint"] if native else DATASETS["endpoint"], "native": native}
+    }
+    if native:
+        announced["pulse"] = dict(PULSE)
+    if datasets:
+        announced["datasets"] = dict(DATASETS)
+    return announced
 
 
-def extension() -> Extension:
+def analytics(*, datasets: Sequence[Dataset] = (), native: bool = True) -> Extension:
+    """The analytics feature, configured: ``app.use(analytics(datasets=[...]))``.
+
+    ``datasets`` are the application's own (:class:`Dataset`), validated here so a bad definition
+    fails the build naming itself. ``native=False`` drops the conversation read model — facts,
+    pulse and history browsing — for an application whose analytics are only its datasets. The
+    result replaces the installed default with the same ``analytics`` id; with neither native nor
+    any dataset, the feature is on but exposes no data operation.
+    """
     from .router import AgentScope, build_router
 
+    checked = validate_datasets(datasets)
     scope = AgentScope()
     return Extension(
         id="analytics",
-        routers=[build_router(scope)],
-        config=_config,
+        routers=[build_router(scope, native=native, datasets=checked)],
+        config=lambda: _config(native=native, datasets=checked),
         configure=scope.adopt,
         # No `ui_dir`, deliberately. The dashboard is not a chat plugin: it is an operator surface —
         # the Analytics page of the launcher's console (`launcher/console`), reached beside the
@@ -65,8 +109,26 @@ def extension() -> Extension:
     )
 
 
+def extension() -> Extension:
+    """The installed default: the native read model, no application datasets."""
+    return analytics()
+
+
 __all__ = [
     "CURRENT_ROLES",
+    "DATASETS",
+    "Column",
+    "Dataset",
+    "DatasetAccessDenied",
+    "DatasetContext",
+    "DatasetDefinitionError",
+    "DatasetQuery",
+    "DatasetResult",
+    "DefaultPanel",
+    "Filter",
+    "Metric",
+    "TimeBucket",
+    "analytics",
     "PANEL",
     "PULSE",
     "ROLES",

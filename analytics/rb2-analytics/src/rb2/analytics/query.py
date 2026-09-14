@@ -11,7 +11,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 logger = logging.getLogger(__name__)
-ColumnType = Literal["string", "integer", "float", "datetime"]
+ColumnType = Literal["string", "integer", "float", "boolean", "date", "datetime"]
 
 
 class QueryRequest(BaseModel):
@@ -103,7 +103,8 @@ async def generate_query(body: QueryRequest) -> dict:
                 "Use only the supplied table and column names. Never invent data or claim to have read rows. "
                 "The browser executes your query against its loaded snapshot, which may be truncated. "
                 "Explain the grain, filters and aggregation. Business-prefixed tables describe historical "
-                "and channel activity, other tables describe Ragbits activity. Do not combine their totals. "
+                "and channel activity; dotted table names are application datasets with their own domain; other "
+                "tables describe Ragbits activity. Do not combine totals across these families. "
                 "Cost and tokens must not be summed over annotations or tool facts. Prefer Datagrid unless "
                 "a chart was requested. If a request is only partly expressible, describe that limitation."
             ),

@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest'
 import {
     assertCurrentAnalyticsPayload,
     availableLayoutSources,
-    describeBusiness,
     describeProvenance,
     effectiveLayoutSource,
     layoutBadge,
@@ -12,9 +11,10 @@ import {
     parseLayoutSource,
     parseLayoutValue,
     parseSavedLayout,
+    partitionPanels,
     resettable,
+    withDormant,
     resolveLayout,
-    type BusinessSummary,
     type ParsedSavedLayout,
 } from './dashboardState'
 
@@ -52,8 +52,21 @@ describe('saved dashboard layouts', () => {
         expect(parseSavedLayout(raw)).toBeNull()
     })
 
+    it('accepts a panel on an application dataset, by its namespaced id', () => {
+        const layout = parseSavedLayout('{"version":2,"panels":[{"id":"shop.orders/revenue","title":"Revenue","table":"shop.orders","config":{}}]}')
+        expect(layout?.version === 2 && layout.panels[0].table).toBe('shop.orders')
+    })
+
+    it('keeps accepting every table name a layout saved before datasets existed', () => {
+        for (const table of ['conversations', 'turns', 'annotations', 'subagents', 'business_turns', 'business_llm_calls', 'business_tools', 'business_annotations']) {
+            expect(parseSavedLayout(`{"version":2,"panels":[{"id":"x","title":"x","table":"${table}","config":{}}]}`)).not.toBeNull()
+        }
+    })
+
     it.each([
         '{"version":2,"panels":[{"id":"x","title":"x","table":"unknown","config":{}}]}',
+        '{"version":2,"panels":[{"id":"x","title":"x","table":"Shop.Orders","config":{}}]}',
+        '{"version":2,"panels":[{"id":"x","title":"x","table":"../facts","config":{}}]}',
         '{"version":2,"panels":[{"id":"x","title":"x","table":"turns","config":{},"w":0}]}',
         '{"version":2,"panels":[{"id":"x","title":"x","table":"turns","config":{}},{"id":"x","title":"again","table":"turns","config":{}}]}',
     ])('rejects an invalid draggable layout %s', (raw) => {
@@ -257,63 +270,23 @@ describe('project layout provenance', () => {
     })
 })
 
-describe('the historical and channel summary', () => {
-    const business = (overrides: Partial<BusinessSummary['summary']> = {}, stats: Partial<BusinessSummary['stats']> = {}): BusinessSummary => ({
-        stats: { limit: 5000, truncated: false, orphaned_annotations: 0, ...stats },
-        summary: {
-            total_conversations: 12,
-            measured_conversations: 12,
-            chat_turns: 40,
-            turns_with_stats: 40,
-            chat_turns_with_stats: 40,
-            non_chat_sessions: 0,
-            stats_coverage: 1,
-            total_tokens: 12345,
-            total_cost: 1.234,
-            unpriced_calls: 0,
-            annotated_turns: 40,
-            annotation_coverage: 1,
-            ...overrides,
-        },
-    })
+describe('panels whose data did not load', () => {
+    const panel = (id: string, table: string) => ({ id, title: id, table, config: {} })
 
-    it('states the measured population and its cost in one compact line', () => {
-        expect(describeBusiness(business())).toBe('12 conversations · 40 measured turns · $1.23 · 12,345 tokens')
-    })
-
-    it('never lets an unpriced call read as a free one', () => {
-        expect(describeBusiness(business({ total_cost: null }))).toContain('no priced turns')
-        expect(describeBusiness(business({ unpriced_calls: 3 }))).toContain('$1.23 (+3 unpriced)')
-    })
-
-    it('counts channel sessions without naming a product', () => {
-        expect(describeBusiness(business({ non_chat_sessions: 4 }))).toContain('4 channel sessions')
-    })
-
-    it('explains what was left out rather than showing it as free and instant', () => {
-        const line = describeBusiness(
-            business({
-                total_conversations: 20,
-                chat_turns: 50,
-                chat_turns_with_stats: 40,
-                stats_coverage: 0.8,
-                annotated_turns: 24,
-                annotation_coverage: 0.6,
-            })
+    it('hides only the panels on a missing table and keeps every other panel', () => {
+        const { live, dormant } = partitionPanels(
+            [panel('a', 'turns'), panel('b', 'shop.orders'), panel('c', 'business_turns')],
+            new Set(['turns', 'business_turns'])
         )
-        expect(line).toContain('8 unmeasured conversations excluded')
-        expect(line).toContain('measures cover 80% of 50 chat turns')
-        expect(line).toContain('labels cover 60% of measured turns')
+        expect(live.map((p) => p.id)).toEqual(['a', 'c'])
+        expect(dormant.map((p) => p.id)).toEqual(['b'])
     })
 
-    it('stays quiet about a coverage the backend could not define', () => {
-        const line = describeBusiness(business({ chat_turns: 50, stats_coverage: null, annotated_turns: 10, annotation_coverage: null }))
-        expect(line).not.toContain('cover')
-    })
-
-    it('warns about orphaned labels and a truncated scan', () => {
-        const line = describeBusiness(business({}, { orphaned_annotations: 2, truncated: true }))
-        expect(line).toContain('2 labels outlived their conversation')
-        expect(line).toContain('TRUNCATED at 5000 rows per table — showing the most recent')
+    it('stores dormant panels back with the layout rather than deleting them', () => {
+        const kept = withDormant([panel('a', 'turns')], [panel('b', 'shop.orders'), panel('a', 'turns')])
+        expect(kept.map((p) => [p.id, p.table])).toEqual([
+            ['a', 'turns'],
+            ['b', 'shop.orders'],
+        ])
     })
 })

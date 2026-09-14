@@ -13,6 +13,7 @@ import type { ConversationTarget } from '../conversation/conversationState'
 import { AnalyticsGuide } from './AnalyticsGuide'
 import { HistoryBrowser } from './HistoryBrowser'
 import { mountAnalytics } from './dashboard'
+import { DEFAULT_SOURCES } from './defaultSources'
 
 export function AnalyticsPage({
     project,
@@ -34,7 +35,12 @@ export function AnalyticsPage({
     const [history, setHistory] = useState(false)
     const [guide, setGuide] = useState(false)
     useEffect(
-        () => mountAnalytics(root.current!, { openConversation: (target) => opener.current?.(target), preferredProject: () => preferred.current }),
+        () =>
+            mountAnalytics(root.current!, {
+                openConversation: (target) => opener.current?.(target),
+                preferredProject: () => preferred.current,
+                sources: [...DEFAULT_SOURCES],
+            }),
         []
     )
     return (
@@ -94,16 +100,9 @@ export function AnalyticsPage({
                             Add panel
                             <I name="chevron" size={14} />
                         </summary>
-                        <div className="analytics-menu-popover">
-                            {[
-                                ['conversations', 'Conversations'], ['turns', 'Conversation turns'],
-                                ['annotations', 'Annotations'], ['subagents', 'Subagent activity'],
-                                ['business_turns', 'Historical and channel turns'],
-                                ['business_llm_calls', 'Historical and channel model calls'],
-                                ['business_tools', 'Historical and channel tool calls'],
-                                ['business_annotations', 'Historical and channel annotations'],
-                            ].map(([table, label]) => <button key={table} type="button" data-panel-table={table}>{label}</button>)}
-                        </div>
+                        {/* Filled by `dashboard.ts` from whatever the load brought: the native tables,
+                            the historical/channel ones, and each dataset the project declares. */}
+                        <div id="add-panel-menu" className="analytics-menu-popover"></div>
                     </details>
                     {/* Exploring is throwaway by default; these are how a layout becomes the one you get
                         next time. Two scopes: yours alone, or the project's starting point for every
@@ -123,7 +122,11 @@ export function AnalyticsPage({
                             <I name="chevron" size={14} />
                         </summary>
                         <div className="analytics-menu-popover">
-                            <button id="import-business" type="button">import saved business panels</button>
+                            {/* Shown by `dashboard.ts` only when a loaded source can import panels an
+                                older page saved — today the historical/channel adapter. */}
+                            <button id="import-legacy" type="button" hidden>
+                                import saved business panels
+                            </button>
                             <button
                                 id="save-personal"
                                 type="button"

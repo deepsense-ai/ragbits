@@ -8,9 +8,11 @@ import {
 } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { WorkflowsPage } from './WorkflowsPage'
-import type { BotSummary } from './types'
+import { describeRefusal } from './api'
+import type { WorkflowDescriptor } from './types'
 
-const bot: BotSummary = {
+/** The legacy shape an application's own router serves: no contract, title or capabilities. */
+const legacy: WorkflowDescriptor = {
   id: 'demo',
   name: 'Demo',
   description: 'A test workflow',
@@ -35,10 +37,40 @@ const bot: BotSummary = {
     window_7d: { successful: 5, failed: 8 },
   },
 }
-let sent: { url: string; method: string; body: any }[], refuseSave: boolean
+/** The `ragbits.workflows/v1` shape `rb2-workflows` serves, for a cancellable background workflow. */
+const background: WorkflowDescriptor = {
+  contract: 'ragbits.workflows/v1',
+  id: 'reindex',
+  title: 'Search reindex',
+  name: 'Search reindex',
+  description: 'Rebuild one collection',
+  enabled: true,
+  production: true,
+  triggers: ['manual'],
+  config_schema: { type: 'object', properties: {} },
+  run_params_schema: {
+    type: 'object',
+    properties: { batches: { type: 'integer', title: 'Batches' } },
+  },
+  capabilities: { manual_run: true, execution: 'background', cancel: true },
+  stats: {
+    last_run_at: null,
+    last_status: null,
+    window_24h: { successful: 0, failed: 0 },
+    window_7d: { successful: 0, failed: 0 },
+  },
+}
+let sent: { url: string; method: string; body: any }[],
+  refuseSave: boolean,
+  listed: WorkflowDescriptor[] | null,
+  runReply: { status: number; data: unknown } | null,
+  statusReplies: unknown[]
 beforeEach(() => {
   sent = []
   refuseSave = false
+  listed = [legacy]
+  runReply = null
+  statusReplies = []
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
@@ -47,7 +79,22 @@ beforeEach(() => {
       sent.push({ url, method, body })
       const response = (data: unknown, status = 200) =>
         new Response(JSON.stringify(data), { status })
-      if (url.endsWith('/workflows')) return response([bot])
+      if (url.endsWith('/workflows'))
+        return listed ? response(listed) : new Response('Not Found', { status: 404 })
+      if (url.endsWith('/cancel'))
+        return response({
+          id: 'run1',
+          status: 'cancelled',
+          summary: 'Stopped after 1/5 batches',
+          error: null,
+          started_at: '2026-09-09T10:00:00Z',
+          terminal: true,
+          cancellable: false,
+        })
+      if (/\/runs\/run1$/.test(url))
+        return response(statusReplies.shift() ?? statusReplies[0])
+      if (url.endsWith('/run') && runReply)
+        return response(runReply.data, runReply.status)
       if (url.includes('/timeseries'))
         return response({ range: '7d', bucket_seconds: 86400, buckets: [] })
       if (url.includes('/runs?'))
@@ -152,4 +199,167 @@ it('runs once and shows the result in the dialog', async () => {
       name: 'Run now',
     }),
   ).not.toBeInTheDocument()
+})
+
+it('never polls after a legacy run: its result is final', async () => {
+  mount('workflows.read', 'workflows.run')
+  fireEvent.click(await screen.findByRole('button', { name: 'Run Demo' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Run now' }))
+  expect(await screen.findByText('Finished once')).toBeInTheDocument()
+  await new Promise((resolve) => setTimeout(resolve, 30))
+  expect(sent.some((s) => s.url.includes('/runs/'))).toBe(false)
+  expect(screen.queryByRole('button', { name: 'Cancel run' })).not.toBeInTheDocument()
+})
+
+const runner = (pollMs = 5) =>
+  render(
+    <WorkflowsPage
+      projects={['hostapp']}
+      pollMs={pollMs}
+      permissions={{
+        allow: ['workflows.read', 'workflows.run'].map((permission) => ({
+          permission,
+          projects: ['hostapp'],
+        })),
+        deny: [],
+      }}
+    />,
+  )
+
+it('polls a background run and cancels it because the workflow advertises cancellation', async () => {
+  listed = [background]
+  runReply = {
+    status: 202,
+    data: {
+      id: 'run1',
+      run_id: 'run1',
+      status: 'queued',
+      summary: '',
+      error: null,
+      terminal: false,
+      cancellable: true,
+    },
+  }
+  statusReplies = [
+    {
+      id: 'run1',
+      status: 'running',
+      summary: '1/5 batches',
+      error: null,
+      started_at: '2026-09-09T10:00:00Z',
+      terminal: false,
+      cancellable: true,
+    },
+  ]
+  runner()
+  expect(await screen.findByText('Background')).toBeInTheDocument()
+  expect(screen.queryByText('Test')).not.toBeInTheDocument()
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Run Search reindex' }),
+  )
+  fireEvent.click(screen.getByRole('button', { name: 'Run now' }))
+  expect(await screen.findByText('1/5 batches')).toBeInTheDocument()
+  expect(screen.getByText(/Running in the background/)).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel run' }))
+  expect(
+    await screen.findByText('Stopped after 1/5 batches'),
+  ).toBeInTheDocument()
+  expect(
+    screen.queryByRole('button', { name: 'Cancel run' }),
+  ).not.toBeInTheDocument()
+  expect(sent.filter((s) => s.method === 'POST').map((s) => s.url)).toEqual([
+    '/ragbits/api/agents/hostapp/workflows/reindex/run',
+    '/ragbits/api/agents/hostapp/workflows/reindex/runs/run1/cancel',
+  ])
+})
+
+it('offers no cancellation when the adapter cannot cancel', async () => {
+  listed = [
+    {
+      ...background,
+      capabilities: { manual_run: true, execution: 'background', cancel: false },
+    },
+  ]
+  runReply = {
+    status: 202,
+    data: {
+      id: 'run1',
+      run_id: 'run1',
+      status: 'queued',
+      summary: 'Queued',
+      error: null,
+      terminal: false,
+    },
+  }
+  statusReplies = [
+    {
+      id: 'run1',
+      status: 'running',
+      summary: 'Still going',
+      error: null,
+      started_at: '2026-09-09T10:00:00Z',
+      terminal: false,
+    },
+  ]
+  runner()
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Run Search reindex' }),
+  )
+  fireEvent.click(screen.getByRole('button', { name: 'Run now' }))
+  expect(await screen.findByText('Still going')).toBeInTheDocument()
+  expect(
+    screen.queryByRole('button', { name: 'Cancel run' }),
+  ).not.toBeInTheDocument()
+})
+
+it("shows the project's refusal and disables Run for a disabled workflow", async () => {
+  listed = [{ ...legacy, enabled: false }, { ...background, enabled: false }]
+  runReply = { status: 409, data: { detail: 'Workflow is disabled' } }
+  runner()
+  expect(
+    await screen.findByRole('button', { name: 'Run Search reindex' }),
+  ).toBeDisabled()
+  // The legacy router ran a switched-off workflow manually; its button keeps that behaviour.
+  expect(screen.getByRole('button', { name: 'Run Demo' })).toBeEnabled()
+  fireEvent.click(screen.getByRole('button', { name: 'Run Demo' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Run now' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Workflow is disabled',
+  )
+})
+
+it('reports a project without the workflow feature as unavailable', async () => {
+  listed = null
+  mount('workflows.read')
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Workflows are unavailable on this project.',
+  )
+})
+
+it('turns validation refusals into sentences', () => {
+  expect(
+    describeRefusal(
+      422,
+      JSON.stringify({
+        detail: [{ loc: ['max_items'], msg: 'Input should be greater than 0' }],
+      }),
+    ),
+  ).toBe('max_items: Input should be greater than 0')
+  expect(
+    describeRefusal(
+      409,
+      JSON.stringify({
+        detail: {
+          message: 'Workflow configuration is invalid',
+          errors: [{ loc: ['audience'], msg: 'Field required' }],
+        },
+      }),
+    ),
+  ).toBe('Workflow configuration is invalid: audience: Field required')
+  expect(
+    describeRefusal(404, JSON.stringify({ detail: 'Unknown workflow' })),
+  ).toBe('Unknown workflow')
+  expect(describeRefusal(503, 'project is not running\n')).toBe(
+    'project is not running',
+  )
 })

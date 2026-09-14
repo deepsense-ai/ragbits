@@ -129,8 +129,9 @@ pub const CATALOGUE: &[PermissionInfo] = &[
         id: CONVERSATIONS_READ,
         group: "Conversation history",
         label: "Read conversation history",
-        help: "Read conversation transcripts, attachments, reports and per-turn Analytics facts \
-               for the permitted projects, including retained records of deleted projects.",
+        help: "Read conversation transcripts, attachments, reports, per-turn Analytics facts and \
+               application analytics dataset rows for the permitted projects, including retained \
+               records of deleted projects.",
         scopable: true,
     },
     PermissionInfo {

@@ -314,3 +314,20 @@ _Avoid_: full-text index, history search, semantic search
 The one `agui.turn` span the telemetry extension emits per turn, filled from the turn context —
 model, tokens, latency, status — in GenAI semantic conventions; no PII, no user id.
 _Avoid_: trace (the whole tree), request span
+
+### workflows
+
+**Workflow**:
+An operator-run automation the application registers — id, title, configuration schema, optional
+run-parameter schema, executor — and the console configures, runs and inspects through the
+launcher. The feature owns the contract around it, never what it does or when it fires.
+_Avoid_: bot, job (that is the adapter's), automation (bare), scheduled task
+
+**Workflow executor**:
+What performs one run: *inline* (awaited, answers with the finished run) or *background* (started
+by handle and asked for status); only a background executor with `cancel` is cancellable.
+_Avoid_: runner, worker, handler, scheduler
+
+**Run handle**:
+A background executor's own reference to a run it started; stored with the run, never served.
+_Avoid_: job id, task id, run id (that is the feature's)

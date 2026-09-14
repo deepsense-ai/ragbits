@@ -21,6 +21,14 @@ import { ensureEngine } from "../analytics/engine";
  * rather than being configured with it — install the extension in a project and the project appears
  * here.
  *
+ * **What it reads is not written here.** The engine is handed sources (`sources.ts`): the native
+ * fact tables, the historical/channel compatibility adapter, and whatever datasets the project
+ * declared through `analytics(datasets=[...])`, discovered through the launcher's authenticated
+ * route. Each contributes tables keyed by the name saved layouts store, default panels and a status
+ * clause; the engine builds "Add panel", the shipped layout and the status line from those alone, so
+ * an application with new datasets needs no change to this file. A saved panel whose table did not
+ * load is kept aside and written back on save rather than drawn empty or dropped.
+ *
  * **Why the `@finos` packages and not `@perspective-dev`.** Perspective moved scope: `@finos/*` is
  * frozen at 3.8.0 and marked deprecated, development continues as `@perspective-dev/*` at 5.x under the
  * same maintainers. This app was built on 5.1.0 first, and on that line the **chart plugins do not
@@ -46,14 +54,8 @@ import type { GridItemHTMLElement, GridStackWidget } from 'gridstack'
 import '@finos/perspective-viewer/dist/css/themes.css'
 import 'gridstack/dist/gridstack.min.css'
 import './analytics.css'
-import { analyticsApi } from '../businessAnalytics/api/analytics'
-import { TABLE_NAMES as BUSINESS_TABLES, type AnalyticsPayload as BusinessPayload } from '../businessAnalytics/dashboardState'
-import { DEFAULT_PANELS as businessPanels } from '../businessAnalytics/panels'
-import { analyticsPath } from '../launcherAnalytics'
 import {
-    assertCurrentAnalyticsPayload,
     availableLayoutSources,
-    describeBusiness,
     describeProvenance,
     effectiveLayoutSource,
     LoadCoordinator,
@@ -62,7 +64,9 @@ import {
     parseLayoutSource,
     parseLayoutValue,
     parseSavedLayout,
+    partitionPanels,
     resettable,
+    withDormant,
     type HeldLayouts,
     type LayoutBadge,
     type LayoutProvenance,
@@ -70,11 +74,23 @@ import {
     type ParsedSavedLayout,
     type SavedDashboardLayout,
     type SavedPanelLayout,
-    type SavedTableName,
     type StoredLayouts,
     type LoadAttempt,
 } from './dashboardState'
 import { type ConversationTarget, openableConversation } from '../conversation/conversationState'
+import {
+    columnsOf,
+    combineLoads,
+    datetimeColumns,
+    loadSources,
+    messageOf,
+    withRealDates,
+    type AnalyticsSource,
+    type LoadedTable,
+    type PanelSpec,
+    type ProjectCapabilities,
+    type SourceLoad,
+} from './sources'
 
 
 /** What the page hands the dashboard: where a clicked conversation should open, and which project the console is about. */
@@ -82,11 +98,17 @@ export interface AnalyticsOptions {
     openConversation?: (target: ConversationTarget) => void
     /** Read at load time, so the console's current project wins over the first source listed. */
     preferredProject?: () => string | undefined
+    /**
+     * What the page reads, in the order their tables and default panels appear. The engine knows
+     * none of them by name — see `sources.ts` and the page's composition in `defaultSources.ts`.
+     */
+    sources?: AnalyticsSource[]
 }
 
 /** Set by `mountAnalytics`; `null` when the host wired no reader, which keeps every row inert. */
 let openConversation: ((target: ConversationTarget) => void) | null = null
 let preferredProject: (() => string | undefined) | null = null
+let sources: AnalyticsSource[] = []
 
 /** Only what this file calls on a viewer element. */
 interface ViewerElement extends HTMLElement {
@@ -97,174 +119,13 @@ interface ViewerElement extends HTMLElement {
     delete(): Promise<void>
 }
 
-interface FactsPayload {
-    /** `source` is `"aggregate"` only when the launcher answered from its own copy; a relayed
-     *  answer omits it, and the launcher then holds no transcript to open. */
-    scope: { all_tenants: true; agents: string[]; limit: number; source?: string }
-    stats: {
-        total_conversations: number | null
-        scanned_conversations: number
-        returned_conversations: number
-        returned_rows: number
-        annotated_conversations: number
-        annotation_facts: number
-        returned_annotation_facts: number
-        inexact_time_facts: number
-        truncated: boolean
-        summary_complete: boolean
-        stop_reason: string | null
-    }
-    dimensions: string[]
-    label_columns: string[]
-    totals: {
-        conversations: number
-        turns: number
-        messages: number
-        total_tokens: number
-        cost_usd: number | null
-    }
-    conversations: Record<string, unknown>[]
-    turns: Record<string, unknown>[]
-    annotations: Record<string, unknown>[]
-    subagents: Record<string, unknown>[]
-    business_turns: Record<string, unknown>[]
-    business_llm_calls: Record<string, unknown>[]
-    business_tools: Record<string, unknown>[]
-    business_annotations: Record<string, unknown>[]
-    business?: BusinessPayload
-    businessError?: string
-}
+/** A project the launcher knows about that announced analytics, and what it announced. */
+type Source = ProjectCapabilities
 
-/** A project the launcher knows about that announced an analytics panel. */
-interface Source {
-    /** The launcher's registry name for the project — the only thing needed to address it. */
-    name: string
-}
-
-type TableName = SavedTableName
+type TableName = string
 
 /** One panel of the dashboard. */
-interface Panel {
-    id: string
-    title: string
-    /** Which fact table it reads — the grain decides which questions are answerable. */
-    table: TableName
-    config: Record<string, unknown>
-    x?: number
-    y?: number
-    w?: number
-    h?: number
-}
-
-/** Columns holding an RFC 3339 timestamp, which must reach Perspective as a real datetime. */
-const TIME_COLUMNS = ['created_at', 'last_activity_at', 'at', 'conv_created_at']
-
-type PerspectiveType = 'string' | 'integer' | 'float' | 'datetime'
-
-const EMPTY_SCHEMAS: Record<TableName, Record<string, PerspectiveType>> = {
-    business_turns: { at: 'datetime' },
-    business_llm_calls: { at: 'datetime' },
-    business_tools: { at: 'datetime' },
-    business_annotations: { at: 'datetime' },
-    conversations: {
-        tenant_id: 'string',
-        conversation_id: 'string',
-        agent: 'string',
-        user_id: 'string',
-        status: 'string',
-        provider: 'string',
-        model: 'string',
-        created_at: 'datetime',
-        last_activity_at: 'datetime',
-        duration_seconds: 'integer',
-        turns: 'integer',
-        failed_turns: 'integer',
-        unharvested_turns: 'integer',
-        user_messages: 'integer',
-        assistant_messages: 'integer',
-        messages: 'integer',
-        tool_calls: 'integer',
-        input_tokens: 'integer',
-        output_tokens: 'integer',
-        cached_tokens: 'integer',
-        total_tokens: 'integer',
-        llm_calls: 'integer',
-        billed_input_tokens: 'integer',
-        billed_output_tokens: 'integer',
-        billed_cached_tokens: 'integer',
-        billed_cache_write_tokens: 'integer',
-        priced_calls: 'integer',
-        unpriced_calls: 'integer',
-        cost_usd: 'float',
-        latency_ms_total: 'integer',
-        latency_samples: 'integer',
-        max_latency_ms: 'integer',
-        providers: 'integer',
-        models: 'integer',
-        dimensions: 'integer',
-        labels: 'integer',
-        dropped_labels: 'integer',
-        annotated: 'integer',
-    },
-    turns: {
-        tenant_id: 'string',
-        conversation_id: 'string',
-        turn_index: 'integer',
-        agent: 'string',
-        provider: 'string',
-        model: 'string',
-        status: 'string',
-        created_at: 'datetime',
-        duration_ms: 'integer',
-        source_rows: 'integer',
-        failed: 'integer',
-        unharvested: 'integer',
-        user_messages: 'integer',
-        assistant_messages: 'integer',
-        messages: 'integer',
-        tool_calls: 'integer',
-        input_tokens: 'integer',
-        output_tokens: 'integer',
-        cached_tokens: 'integer',
-        total_tokens: 'integer',
-        billed_calls: 'integer',
-        billed_input_tokens: 'integer',
-        billed_output_tokens: 'integer',
-        billed_cached_tokens: 'integer',
-        billed_cache_write_tokens: 'integer',
-        priced_calls: 'integer',
-        unpriced_calls: 'integer',
-        cost_usd: 'float',
-        latency_ms_total: 'integer',
-        latency_samples: 'integer',
-    },
-    annotations: {
-        tenant_id: 'string',
-        conversation_id: 'string',
-        dimension: 'string',
-        label: 'string',
-        role: 'string',
-        version: 'string',
-        turn_index: 'integer',
-        at: 'datetime',
-        time_exact: 'integer',
-        agent: 'string',
-        user_id: 'string',
-        conv_created_at: 'datetime',
-        conv_turns: 'integer',
-        dim_label_count: 'integer',
-        dim_seen_count: 'integer',
-        is_current: 'integer',
-    },
-    subagents: {
-        tenant_id: 'string',
-        conversation_id: 'string',
-        turn_index: 'integer',
-        agent: 'string',
-        subagent: 'string',
-        at: 'datetime',
-    },
-}
+type Panel = PanelSpec
 
 // Bound at mount time: the page's markup belongs to `AnalyticsPage.tsx`, and only one analytics
 // page exists at a time, so module-level bindings assigned by `mountAnalytics` are enough.
@@ -275,8 +136,10 @@ let toolbar: {
     reload: HTMLButtonElement
     /** Puts the baseline layout back; enabled only while `live.dirty`. */
     discard: HTMLButtonElement
-    /** Whatever can add a panel, each carrying its fact table in `data-panel-table`. */
-    addPanel: HTMLButtonElement[]
+    /** The "Add panel" popover: one button per loaded table, rebuilt by every load. */
+    addPanelMenu: HTMLElement
+    /** Brings in panels an older page saved; shown only when a loaded source can. */
+    importLegacy: HTMLButtonElement
     /** The `<details>` dropdowns — the layout menu today, queried as a set so a second one would
         inherit the same open/close behaviour. */
     menus: HTMLDetailsElement[]
@@ -330,7 +193,8 @@ const sourceKey = (project: string) => `ragbits.analytics.layoutSource.${project
  * stored one. Only ever off — `syncLayoutControls` is what decides which come back.
  */
 function disableLayoutActions(): void {
-    for (const button of toolbar.addPanel) button.disabled = true
+    for (const button of addPanelButtons()) button.disabled = true
+    toolbar.importLegacy.disabled = true
     toolbar.savePersonal.disabled = true
     toolbar.saveMain.disabled = true
     toolbar.resetPersonal.disabled = true
@@ -354,7 +218,9 @@ function disableLayoutActions(): void {
  */
 function syncLayoutControls(project: string | null): void {
     const ready = live.ready && project !== null
-    for (const button of toolbar.addPanel) button.disabled = !ready || (button.dataset.panelTable?.startsWith('business_') === true && !live.payload?.business)
+    for (const button of addPanelButtons()) button.disabled = !ready
+    toolbar.importLegacy.hidden = live.importers.length === 0
+    toolbar.importLegacy.disabled = !ready || live.importers.length === 0
     toolbar.savePersonal.disabled = !ready
     toolbar.saveMain.disabled = !ready
     const browserCopy = project !== null ? savedLayout(project) : null
@@ -393,6 +259,27 @@ function syncLayoutSourceOptions(browserCopy: ParsedSavedLayout | null): void {
         option.textContent = available[source] ? SOURCE_LABELS[source] : `${SOURCE_LABELS[source]} (none saved)`
     }
     select.value = live.source
+}
+
+function addPanelButtons(): HTMLButtonElement[] {
+    return Array.from(toolbar.addPanelMenu.querySelectorAll<HTMLButtonElement>('button[data-panel-table]'))
+}
+
+/** "Add panel" offers exactly the tables this load has — whatever sources and datasets those are. */
+function renderAddPanelMenu(tables: LoadedTable[]): void {
+    toolbar.addPanelMenu.replaceChildren(
+        ...tables.map((table) => {
+            const button = document.createElement('button')
+            button.type = 'button'
+            button.dataset.panelTable = table.key
+            button.textContent = table.title
+            button.addEventListener('click', () => {
+                closeMenu(button)
+                addCustomPanel(table.key)
+            })
+            return button
+        })
+    )
 }
 
 /** Collapse the dropdown a control lives in, so acting on a menu item also dismisses the menu. */
@@ -535,7 +422,7 @@ async function discover(): Promise<Source[]> {
     }
     // The launcher wraps its list: `{ agents: [...] }`, not a bare array.
     const { agents } = (await response.json()) as { agents: { name: string; state: string }[] }
-    const sources: Source[] = []
+    const found: Source[] = []
     for (const project of agents) {
         // A stopped project cannot answer, and asking only logs a failed proxy attempt.
         if (project.state !== 'healthy') continue
@@ -543,183 +430,40 @@ async function discover(): Promise<Source[]> {
             const detail = await fetch(`/ragbits/api/agents/${encodeURIComponent(project.name)}`)
             if (!detail.ok) continue
             const body = (await detail.json()) as {
-                live?: { features?: { analytics?: { panel?: { endpoint?: string } } } }
+                live?: {
+                    features?: {
+                        analytics?: { panel?: { endpoint?: string; native?: boolean }; datasets?: { endpoint?: string } }
+                    }
+                }
             }
             // The announcement is only evidence that the plugin is installed — the launcher's route is
             // where the data is read from, so the announced path is never dialled and never trusted.
-            if (typeof body.live?.features?.analytics?.panel?.endpoint === 'string') {
-                sources.push({ name: project.name })
+            // It says *which* reads exist, never what a dataset contains: that needs the operator.
+            const announced = body.live?.features?.analytics
+            if (typeof announced?.panel?.endpoint === 'string') {
+                found.push({
+                    name: project.name,
+                    native: announced.panel.native !== false,
+                    datasets: typeof announced.datasets?.endpoint === 'string',
+                })
             }
         } catch {
             // Unreachable mid-list: skip it rather than failing the whole page.
         }
     }
-    return sources
+    return found
 }
 
 /**
- * Timestamps arrive as RFC 3339 strings. Perspective infers a column's type from its values, and a
- * string stays a string — which silently costs every time axis, every date bucket and every range
- * filter. Handing it real `Date` objects is what makes those columns datetimes.
+ * A table's Perspective input. Declared tables are created from their schema and filled, so an
+ * empty answer still has real columns; the native tables keep inferring from their rows, because
+ * their label columns are per project.
  */
-function withRealDates(rows: Record<string, unknown>[]): Record<string, unknown>[] {
-    return rows.map((row) => {
-        const copy: Record<string, unknown> = { ...row }
-        for (const column of TIME_COLUMNS) {
-            const value = copy[column]
-            if (typeof value === 'string') copy[column] = new Date(value)
-        }
-        return copy
-    })
-}
-
-function tableInput(payload: FactsPayload, name: TableName): Parameters<psp.Client['table']>[0] {
-    const rows = payload[name]
-    if (rows.length > 0 && !name.startsWith('business_')) return withRealDates(rows)
-
-    const schema = { ...(name.startsWith('business_') ? payload.business?.schemas[name.slice(9) as typeof BUSINESS_TABLES[number]] : undefined) ?? EMPTY_SCHEMAS[name] }
-    if (name === 'conversations') {
-        for (const column of payload.label_columns) schema[column] = 'string'
-    }
+function tableInput(table: LoadedTable): Parameters<psp.Client['table']>[0] {
+    if (table.inferFromRows && table.rows.length > 0) return withRealDates(table.rows, datetimeColumns(table.schema))
     // Perspective documents schema objects as valid input, but its 3.8 declaration only describes
     // row/column data. Keep the cast at that missing overload boundary.
-    return schema as unknown as Parameters<psp.Client['table']>[0]
-}
-
-/**
- * The panels.
- *
- * Built from the payload rather than written out, because the annotation dimensions are whatever the
- * agent's developer declared — `ann_topic` here, something else in another project. A hardcoded column
- * name would produce an empty chart on any project but ours.
- *
- * `settings: true` on the first panel is deliberate: the point of a pivot UI is the config sidebar, and
- * a panel that opens with it collapsed looks like a static table. The rest open clean, one click from
- * the same thing.
- */
-function panels(payload: FactsPayload): Panel[] {
-    const [first, second] = payload.label_columns
-    const dimension = first ?? 'agent'
-    const cross = second ?? 'agent'
-    const label = (column: string) => column.replace(/^ann_/, '')
-
-    return [
-        {
-            id: 'conversation-pivot',
-            title: 'conversations — drag a column into Group By, or filter under Where',
-            table: 'conversations',
-            w: 12,
-            config: {
-                group_by: [dimension],
-                columns: [
-                    'conversation_id',
-                    'cost_usd',
-                    'total_tokens',
-                    'turns',
-                    'tool_calls',
-                    'latency_ms_total',
-                    'latency_samples',
-                ],
-                // This table already has exactly one row per (tenant, conversation). Counting rows
-                // preserves that composite identity; a distinct id would merge equal ids from two
-                // tenants.
-                aggregates: { conversation_id: 'count' },
-                plugin: 'Datagrid',
-                settings: true,
-            },
-        },
-        {
-            id: 'spend-by-label',
-            title: `spend by ${label(dimension)}`,
-            table: 'conversations',
-            config: { group_by: [dimension], columns: ['cost_usd'], plugin: 'Y Bar' },
-        },
-        {
-            id: 'spend-per-day',
-            title: 'spend per day',
-            table: 'conversations',
-            config: {
-                // A raw timestamp groups to one row per conversation; the bucket is what makes this a
-                // time series.
-                expressions: { day: `bucket("created_at", 'D')` },
-                group_by: ['day'],
-                columns: ['cost_usd'],
-                plugin: 'Y Line',
-            },
-        },
-        {
-            id: 'tokens-label-cross',
-            // A crosstab, as a grid. `Heatmap` is the obvious plugin for this and is deliberately not
-            // used: its `restore()` never resolves, which used to hang every panel after it. Switching
-            // plugin from the config sidebar works, so the chart is one click away for anyone who
-            // wants to find out whether that reproduces for them.
-            title: `tokens: ${label(dimension)} × ${label(cross)}`,
-            table: 'conversations',
-            config: {
-                group_by: [dimension],
-                split_by: [cross],
-                columns: ['total_tokens'],
-                plugin: 'Datagrid',
-            },
-        },
-        {
-            id: 'turn-duration-by-agent',
-            title: 'turn duration by agent',
-            table: 'turns',
-            config: {
-                group_by: ['agent'],
-                columns: ['duration_ms'],
-                aggregates: { duration_ms: 'avg' },
-                plugin: 'Y Bar',
-            },
-        },
-        {
-            id: 'tokens-by-agent',
-            title: 'reported and billed tokens by agent',
-            table: 'turns',
-            config: {
-                group_by: ['agent'],
-                columns: ['input_tokens', 'output_tokens', 'billed_input_tokens', 'billed_output_tokens'],
-                plugin: 'Datagrid',
-            },
-        },
-        {
-            id: 'labels-current-vs-ever',
-            title: 'labels — carried now vs ever',
-            table: 'annotations',
-            config: {
-                group_by: ['dimension', 'label'],
-                split_by: ['role'],
-                columns: ['conversation_id'],
-                // Within one dimension/label/role bucket there is at most one annotation row per
-                // conversation, so row count is the cross-tenant conversation count.
-                aggregates: { conversation_id: 'count' },
-                plugin: 'Datagrid',
-            },
-        },
-        {
-            id: 'subagent-activity',
-            title: 'sub-agent activity',
-            table: 'subagents',
-            config: {
-                group_by: ['agent', 'subagent'],
-                columns: ['turn_index'],
-                // Sub-agent facts are already unique per (tenant, conversation, turn, sub-agent).
-                aggregates: { turn_index: 'count' },
-                plugin: 'Datagrid',
-            },
-        },
-        {
-            id: 'busiest-conversations',
-            title: 'busiest conversations',
-            table: 'conversations',
-            config: {
-                columns: ['tenant_id', 'conversation_id', 'agent', 'turns', 'total_tokens', 'cost_usd', 'created_at'],
-                sort: [['total_tokens', 'desc']],
-                plugin: 'Datagrid',
-            },
-        },
-    ]
+    return { ...table.schema } as unknown as Parameters<psp.Client['table']>[0]
 }
 
 /**
@@ -757,17 +501,6 @@ function columnSelect(
     return wrapper
 }
 
-/**
- * Which columns a panel offers, in the order that makes them findable: the annotation label columns
- * first — they are what someone came here to slice by — then everything else alphabetically.
- */
-function columnsOf(rows: Record<string, unknown>[], labelColumns: string[]): string[] {
-    const all = [...new Set(rows.flatMap((row) => Object.keys(row)))]
-    const labels = labelColumns.filter((column) => all.includes(column))
-    const rest = all.filter((column) => !labels.includes(column)).sort()
-    return [...labels, ...rest]
-}
-
 let worker!: psp.Client
 const loads = new LoadCoordinator()
 type TableSet = Record<TableName, psp.Table>
@@ -791,7 +524,8 @@ const live: {
     tableSet: TableSet | null
     viewers: ViewerElement[]
     panels: LivePanel[]
-    payload: FactsPayload | null
+    /** The tables this load has, by key — what panels and "Add panel" may name. */
+    loaded: Map<string, LoadedTable>
     grid: GridStack | null
     ready: boolean
     dirty: boolean
@@ -811,12 +545,18 @@ const live: {
     baseline: ParsedSavedLayout | null
     /** The shipped panels for this payload, built once per load — what a `null` layout means. */
     defaults: Panel[]
+    /** Saved panels whose table this load does not have: hidden, and stored back on save. */
+    dormant: SavedPanelLayout[]
+    /** `"aggregate"` when some source says the launcher holds transcripts rows can open. */
+    conversationReader: string | undefined
+    /** The loaded sources that can import panels an older page saved. */
+    importers: NonNullable<SourceLoad['importPanels']>[]
 } = {
     tables: [],
     tableSet: null,
     viewers: [],
     panels: [],
-    payload: null,
+    loaded: new Map(),
     grid: null,
     ready: false,
     dirty: false,
@@ -829,6 +569,9 @@ const live: {
     source: 'shipped',
     baseline: null,
     defaults: [],
+    dormant: [],
+    conversationReader: undefined,
+    importers: [],
 }
 
 /**
@@ -864,9 +607,12 @@ function clear(): void {
     live.tables = []
     live.tableSet = null
     live.panels = []
-    live.payload = null
+    live.loaded = new Map()
     live.grid = null
     live.defaults = []
+    live.dormant = []
+    live.importers = []
+    live.conversationReader = undefined
     grid.replaceChildren()
 }
 
@@ -893,7 +639,7 @@ function removeLivePanel(panel: LivePanel): void {
 
 function createLivePanel(
     panel: Panel,
-    payload: FactsPayload,
+    table: LoadedTable,
     config: Record<string, unknown>,
     fallbackConfig: Record<string, unknown>
 ): LivePanel {
@@ -937,14 +683,18 @@ function createLivePanel(
     })
     viewer.addEventListener('perspective-click', (event) => {
         const row = (event as CustomEvent<{ row?: Record<string, unknown> }>).detail?.row
+        const link = table.conversationLink
         const target =
-            row && live.project && !panel.table.startsWith('business_')
-                ? openableConversation(live.project, row, live.payload?.scope.source)
+            row && live.project && link
+                ? openableConversation(
+                      live.project,
+                      { tenant_id: row[link.tenantColumn], conversation_id: row[link.idColumn] },
+                      live.conversationReader
+                  )
                 : null
         if (target) openConversation?.(target)
     })
-    const columns = columnsOf(payload[panel.table], payload.label_columns)
-    if (!columns.length) columns.push(...Object.keys(EMPTY_SCHEMAS[panel.table]))
+    const columns = columnsOf(table)
     const asOne = (value: unknown) => (Array.isArray(value) ? (value[0] as string | undefined) : undefined)
     const offered = (current: string | undefined) =>
         current && !columns.includes(current) ? [current, ...columns] : columns
@@ -1038,19 +788,20 @@ async function hydrateLivePanel(panel: LivePanel, tables: TableSet, attempt?: Lo
  * to the front of `live.panels`, so the order a `save` records is the order on screen.
  */
 function addCustomPanel(table: TableName, generated?: { title: string; config: Record<string, unknown> }): void {
-    if (live.payload === null || live.tableSet === null || live.grid === null) return
+    const loaded = live.loaded.get(table)
+    if (loaded === undefined || live.tableSet === null || live.grid === null) return
     const number = live.panels.filter((panel) => panel.table === table && panel.id.startsWith('custom-')).length + 1
     const config = generated?.config ?? { plugin: 'Datagrid', settings: true }
     const panel = createLivePanel(
         {
             id: `custom-${crypto.randomUUID()}`,
-            title: generated?.title ?? `${table} panel ${number}`,
+            title: generated?.title ?? `${loaded.title} panel ${number}`,
             table,
             config,
             x: 0,
             y: 0,
         },
-        live.payload,
+        loaded,
         config,
         config
     )
@@ -1078,43 +829,41 @@ async function loadCurrent(source: Source, attempt: LoadAttempt): Promise<void> 
     // back on whatever is warranted at the end, once there is a payload, a grid and a project.
     disableLayoutActions()
     setLayoutStatus('loading layout…')
-    const response = await fetch(analyticsPath(source.name, 'facts'), { signal: attempt.signal })
-    if (!response.ok) {
-        throw new Error((await response.text()).trim() || `HTTP ${response.status}`)
-    }
-    const body: unknown = await response.json()
-    assertCurrentAnalyticsPayload(body)
-    const payload = body as FactsPayload
-    for (const table of BUSINESS_TABLES) payload[`business_${table}`] = []
-    try {
-        payload.business = await analyticsApi(source.name).fetchFacts(attempt.signal)
-        for (const table of BUSINESS_TABLES) payload[`business_${table}`] = payload.business[table]
-    } catch (cause) {
-        payload.businessError = cause instanceof Error ? cause.message : String(cause)
-    }
+    const combined = combineLoads(await loadSources(sources, source, attempt.signal))
     if (!loads.isCurrent(attempt)) return
+    const loadedTables = combined.tables
+    if (loadedTables.length === 0) {
+        // Nothing to draw at all: the one case that is still the page's failure rather than a clause.
+        throw new Error(combined.status || 'no analytics source answered')
+    }
 
     // Replace rather than update: each response is a fresh snapshot of a full scan, not a delta, so
     // keeping the old rows would double every count.
     const tables = {} as TableSet
     try {
-        for (const name of Object.keys(EMPTY_SCHEMAS) as TableName[]) {
-            tables[name] = await worker.table(tableInput(payload, name))
-            if (name.startsWith('business_') && payload[name].length) await tables[name].update(withRealDates(payload[name]))
+        for (const table of loadedTables) {
+            const created = await worker.table(tableInput(table))
+            tables[table.key] = created
+            if (!table.inferFromRows && table.rows.length > 0) {
+                await created.update(withRealDates(table.rows, datetimeColumns(table.schema)))
+            }
             if (!loads.isCurrent(attempt)) {
-                for (const table of Object.values(tables)) void table.delete().catch(() => undefined)
+                for (const made of Object.values(tables)) void made.delete().catch(() => undefined)
                 return
             }
         }
     } catch (cause) {
-        for (const table of Object.values(tables)) void table.delete().catch(() => undefined)
+        for (const made of Object.values(tables)) void made.delete().catch(() => undefined)
         throw cause
     }
 
     clear()
     live.tables = Object.values(tables)
     live.tableSet = tables
-    live.payload = payload
+    live.loaded = new Map(loadedTables.map((table) => [table.key, table]))
+    live.conversationReader = combined.conversationReader
+    live.importers = combined.importers
+    renderAddPanelMenu(loadedTables)
     live.grid = GridStack.init(
         {
             column: 12,
@@ -1154,29 +903,11 @@ async function loadCurrent(source: Source, attempt: LoadAttempt): Promise<void> 
     live.source = effectiveLayoutSource(parseLayoutSource(storage.get(sourceKey(source.name))), live.layouts, browserCopy)
     live.baseline = layoutForSource(live.source, live.layouts, browserCopy)
     live.project = source.name
-    live.defaults = panels(payload)
-    if (payload.business) live.defaults.push(...businessPanels(payload.business).map(panel => ({
-        ...panel, id: `business-${panel.id}`, table: `business_${panel.table}` as TableName,
-    })))
+    live.defaults = combined.defaults
 
     await buildPanels(live.baseline, attempt)
     if (!loads.isCurrent(attempt)) return
-    const { stats, totals } = payload
-    const summary =
-        `${stats.returned_conversations} conversations · ${stats.returned_rows} rows · ` +
-        `${totals.turns} turns · ${totals.messages} messages · ` +
-        `${totals.total_tokens.toLocaleString()} tokens · ` +
-        `${stats.annotated_conversations} annotated · ` +
-        `${stats.annotation_facts} labels` +
-        (stats.inexact_time_facts > 0 ? ` · ${stats.inexact_time_facts} undated` : '') +
-        (payload.business ? ` · historical/channel: ${describeBusiness(payload.business)}` : ' · historical/channel data unavailable')
-    // A capped scan that stays quiet reads as the whole population.
-    setStatus(
-        stats.truncated
-            ? `${summary} — TRUNCATED: ${stats.stop_reason ?? `row limit ${payload.scope.limit}`}`
-            : summary,
-        stats.truncated || !!payload.business?.stats.truncated
-    )
+    setStatus(combined.status + dormantNote(), combined.warn || live.dormant.length > 0)
     // Which layout is on screen is its own standing fact, not a clause on the scan summary: it
     // answers "why do my panels differ from the shipped ones", and it must survive the next load
     // rewriting the summary. `layoutBadge` is what decides between the four sources and the two
@@ -1184,6 +915,14 @@ async function loadCurrent(source: Source, attempt: LoadAttempt): Promise<void> 
     setLayoutStatus(BADGE_LABELS[layoutBadge(live.source, live.layouts, live.held, storeReadable)])
     live.ready = true
     syncLayoutControls(source.name)
+}
+
+/** Says, when it is so, that saved panels are hidden because their data did not load. */
+function dormantNote(): string {
+    const count = live.dormant.length
+    if (count === 0) return ''
+    const tables = [...new Set(live.dormant.map((panel) => panel.table))].join(', ')
+    return ` · ${count} saved panel${count === 1 ? '' : 's'} hidden — no data loaded for ${tables}; saving keeps ${count === 1 ? 'it' : 'them'}`
 }
 
 /**
@@ -1196,21 +935,23 @@ async function loadCurrent(source: Source, attempt: LoadAttempt): Promise<void> 
  * must not race panels into a grid that has moved on.
  */
 async function buildPanels(saved: ParsedSavedLayout | null, attempt: LoadAttempt): Promise<void> {
-    const payload = live.payload
     const tables = live.tableSet
-    if (payload === null || tables === null || live.grid === null) return
+    if (tables === null || live.grid === null) return
     const defaultsById = new Map(live.defaults.map((panel) => [panel.id, panel]))
-    const selectedPanels: Panel[] =
+    // A saved panel whose table this load lacks stays out of the grid but in the layout: see
+    // `partitionPanels`. The shipped panels are already only the loaded tables'.
+    const { live: selectedPanels, dormant } =
         saved?.version === 2
-            ? saved.panels.map((panel) => ({ ...panel }))
-            : live.defaults.map((panel) => ({ ...panel }))
+            ? partitionPanels(saved.panels.map((panel): Panel => ({ ...panel })), new Set(live.loaded.keys()))
+            : { live: live.defaults.map((panel) => ({ ...panel })), dormant: [] }
+    live.dormant = dormant
 
     // Cards first, so the grid's final layout exists before any viewer measures itself.
     live.grid.batchUpdate()
     const pending = selectedPanels.map((panel) => {
         const fallback = defaultsById.get(panel.id)?.config ?? { plugin: 'Datagrid', settings: true }
         const config = saved?.version === 1 ? (saved.configs[panel.title] ?? panel.config) : panel.config
-        return createLivePanel(panel, payload, config, fallback)
+        return createLivePanel(panel, live.loaded.get(panel.table)!, config, fallback)
     })
     live.grid.batchUpdate(false)
 
@@ -1255,15 +996,15 @@ async function main(): Promise<void> {
     const generation = mountGeneration
     worker = await ensureEngine()
 
-    const sources = await discover()
+    const projects = await discover()
     if (generation !== mountGeneration) return
-    if (sources.length === 0) {
+    if (projects.length === 0) {
         setStatus('no running project offers analytics — start one, or install rb2-analytics in it', true)
         return
     }
 
     toolbar.project.replaceChildren(
-        ...sources.map((source) => {
+        ...projects.map((source) => {
             const option = document.createElement('option')
             option.value = source.name
             option.textContent = source.name
@@ -1273,9 +1014,9 @@ async function main(): Promise<void> {
     // The console is one project's console: start on it, and with a single source there is
     // nothing to pick — the field would only restate the sidebar.
     const wanted = preferredProject?.()
-    if (wanted && sources.some((source) => source.name === wanted)) toolbar.project.value = wanted
-    toolbar.project.closest<HTMLElement>('.analytics-field')?.toggleAttribute('hidden', sources.length === 1)
-    const selected = () => sources.find((source) => source.name === toolbar.project.value) ?? sources[0]
+    if (wanted && projects.some((source) => source.name === wanted)) toolbar.project.value = wanted
+    toolbar.project.closest<HTMLElement>('.analytics-field')?.toggleAttribute('hidden', projects.length === 1)
+    const selected = () => projects.find((source) => source.name === toolbar.project.value) ?? projects[0]
     const reload = () => {
         if (live.dirty && !confirm('Discard unsaved layout changes?')) {
             if (live.project) toolbar.project.value = live.project
@@ -1287,12 +1028,6 @@ async function main(): Promise<void> {
     }
     toolbar.project.addEventListener('change', reload)
     toolbar.reload.addEventListener('click', reload)
-    for (const button of toolbar.addPanel) {
-        button.addEventListener('click', () => {
-            closeMenu(button)
-            addCustomPanel(button.dataset.panelTable as TableName)
-        })
-    }
 
     // Two jobs on one event. `toggle` fires on a programmatic `removeAttribute('open')` as well as
     // a user click, so mirroring the state into `aria-expanded` here covers every path that closes
@@ -1370,7 +1105,9 @@ async function main(): Promise<void> {
                 h: widget?.h,
             })
         }
-        return { version: 2, panels: savedPanels }
+        // Panels hidden because their data did not load go back in unchanged: a failed provider
+        // today must not delete the panels someone arranged for it.
+        return { version: 2, panels: withDormant(savedPanels, live.dormant) }
     }
 
     const save = (scope: 'personal' | 'main') => {
@@ -1544,13 +1281,15 @@ async function main(): Promise<void> {
 export function mountAnalytics(root: HTMLElement, options: AnalyticsOptions = {}): () => void {
     openConversation = options.openConversation ?? null
     preferredProject = options.preferredProject ?? null
+    sources = options.sources ?? []
     mountGeneration += 1
     toolbar = {
         project: root.querySelector<HTMLSelectElement>('#project')!,
         layoutSource: root.querySelector<HTMLSelectElement>('#layout-source')!,
         reload: root.querySelector<HTMLButtonElement>('#reload')!,
         discard: root.querySelector<HTMLButtonElement>('#discard')!,
-        addPanel: Array.from(root.querySelectorAll<HTMLButtonElement>('[data-panel-table]')),
+        addPanelMenu: root.querySelector<HTMLElement>('#add-panel-menu')!,
+        importLegacy: root.querySelector<HTMLButtonElement>('#import-legacy')!,
         menus: Array.from(root.querySelectorAll<HTMLDetailsElement>('.analytics-menu')),
         savePersonal: root.querySelector<HTMLButtonElement>('#save-personal')!,
         saveMain: root.querySelector<HTMLButtonElement>('#save-main')!,
@@ -1559,21 +1298,28 @@ export function mountAnalytics(root: HTMLElement, options: AnalyticsOptions = {}
         layoutStatus: root.querySelector<HTMLSpanElement>('#layout-status')!,
         status: root.querySelector<HTMLSpanElement>('#status')!,
     }
-    root.querySelector<HTMLButtonElement>('#import-business')!.addEventListener('click', () => {
-        const project = live.project
+    toolbar.importLegacy.addEventListener('click', () => {
+        closeMenu(toolbar.importLegacy)
         const tableSet = live.tableSet
-        if (!project || !live.ready || !live.payload?.business) return
-        void analyticsApi(project).fetchLayouts().then(layouts => {
-            if (live.tableSet !== tableSet) return
-            const layout = layouts.personal ?? layouts.main
-            if (!layout) { setStatus('No saved business layout exists for this project.'); return }
-            for (const panel of [...layout.panels].reverse()) {
-                if (!BUSINESS_TABLES.includes(panel.table as typeof BUSINESS_TABLES[number])) continue
-                addCustomPanel(`business_${panel.table}` as TableName, panel)
+        if (!live.project || !live.ready || live.importers.length === 0) return
+        void (async () => {
+            let imported = 0
+            for (const importer of live.importers) {
+                const found = await importer()
+                if (live.tableSet !== tableSet) return
+                for (const panel of [...(found ?? [])].reverse()) {
+                    if (!live.loaded.has(panel.table)) continue
+                    addCustomPanel(panel.table, panel)
+                    imported += 1
+                }
+            }
+            if (imported === 0) {
+                setStatus('No saved panels to import exist for this project.')
+                return
             }
             setLayoutStatus('unsaved imported panels')
-            setStatus('Imported your business panels. Save as mine to keep them in this layout.')
-        }).catch(cause => setStatus(`Could not import layout: ${cause instanceof Error ? cause.message : String(cause)}`, true))
+            setStatus('Imported your saved panels. Save as mine to keep them in this layout.')
+        })().catch((cause: unknown) => setStatus(`Could not import layout: ${messageOf(cause)}`, true))
     })
     const beforeUnload = (event: BeforeUnloadEvent) => {
         if (live.dirty) { event.preventDefault(); event.returnValue = '' }
@@ -1600,10 +1346,7 @@ export function mountAnalytics(root: HTMLElement, options: AnalyticsOptions = {}
         void (async () => {
             try {
                 const schemas: Record<string, unknown> = {}
-                for (const [name, table] of Object.entries(tableSet)) {
-                    if (name.startsWith('business_') && !live.payload?.business) continue
-                    schemas[name] = await table.schema()
-                }
+                for (const [name, table] of Object.entries(tableSet)) schemas[name] = await table.schema()
                 const response = await fetch(`/ragbits/api/agents/${encodeURIComponent(project)}/analytics/query`, {
                     method: 'POST', signal: controller.signal,
                     headers: { 'Content-Type': 'application/json' },

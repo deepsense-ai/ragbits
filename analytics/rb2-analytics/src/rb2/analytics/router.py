@@ -27,6 +27,7 @@ import asyncio
 import contextlib
 import logging
 import threading
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
@@ -37,6 +38,8 @@ from rb2.serve.launcher import launcher_only
 from .access import require_launcher_read
 from .browser import browser_router
 from .conversations import label_column
+from .dataset_router import dataset_router
+from .datasets import Dataset
 from .pulse import pulse_payload
 from .query import QueryRequest, generate_query
 from .scan import ScanResult, scan
@@ -142,8 +145,22 @@ async def _run_scan(request: Request, scope: AgentScope, limit: int) -> ScanResu
     return result
 
 
-def build_router(scope: AgentScope) -> APIRouter:
+def build_router(scope: AgentScope, *, native: bool = True, datasets: Sequence[Dataset] = ()) -> APIRouter:
+    """The analytics routes this configuration enables — and only those.
+
+    ``native`` is the conversation read model (facts, pulse, the history browser); ``datasets`` the
+    application's own (:mod:`.dataset_router`). The query generator serves whichever tables the
+    page has loaded, so it exists whenever either does.
+    """
     router = APIRouter()
+    router.include_router(dataset_router(datasets))
+
+    @router.post("/api/analytics/query", dependencies=[Depends(launcher_only("analytics-query"))])
+    async def api_analytics_query(body: QueryRequest) -> dict:
+        return await generate_query(body)
+
+    if not native:
+        return router
     router.include_router(browser_router())
 
     @router.get("/api/analytics/facts", dependencies=[Depends(require_launcher_read)])
@@ -164,9 +181,5 @@ def build_router(scope: AgentScope) -> APIRouter:
         """
         result = await _run_scan(request, scope, DEFAULT_LIMIT)
         return pulse_payload(result, now=datetime.now(timezone.utc))
-
-    @router.post("/api/analytics/query", dependencies=[Depends(launcher_only("analytics-query"))])
-    async def api_analytics_query(body: QueryRequest) -> dict:
-        return await generate_query(body)
 
     return router

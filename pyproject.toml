@@ -27,6 +27,7 @@ dependencies = [
     "rb2-search",
     "rb2-files",
     "rb2-analytics",
+    "rb2-workflows",
     "rb2-provider-kubernetes",
 ]
 
@@ -73,6 +74,7 @@ rb2-memory = { workspace = true }
 rb2-search = { workspace = true }
 rb2-files = { workspace = true }
 rb2-analytics = { workspace = true }
+rb2-workflows = { workspace = true }
 rb2-provider-kubernetes = { workspace = true }
 
 [dependency-groups]
@@ -135,6 +137,7 @@ root_packages = [
     "rb2.settings",
     "rb2.shares",
     "rb2.skills",
+    "rb2.workflows",
 ]
 
 [[tool.importlinter.contracts]]
@@ -186,6 +189,7 @@ forbidden_modules = [
     "rb2.settings",
     "rb2.shares",
     "rb2.skills",
+    "rb2.workflows",
 ]
 # Historical model-default wrappers are the only history-to-demo bridge.
 ignore_imports = ["rb2.history.config -> rb2.demo"]
@@ -219,6 +223,7 @@ forbidden_modules = [
     "rb2.search",
     "rb2.settings",
     "rb2.skills",
+    "rb2.workflows",
 ]
 
 # ---- ty ----

@@ -1,4 +1,28 @@
-export type SavedTableName = 'conversations' | 'turns' | 'annotations' | 'subagents' | 'business_turns' | 'business_llm_calls' | 'business_tools' | 'business_annotations'
+import { DATASET_ID } from './datasets'
+
+/**
+ * The table a saved panel reads: a native table, a historical/channel compatibility table, or an
+ * application dataset's namespaced id. A string rather than a union because datasets are whatever a
+ * project declares — the check is {@link isSavedTableName}, and whether the table is *loaded* is
+ * decided per load, never here.
+ */
+export type SavedTableName = string
+
+/** Every table name a layout saved before datasets existed may hold — kept readable for good. */
+export const LEGACY_TABLES: ReadonlySet<string> = new Set([
+    'conversations',
+    'turns',
+    'annotations',
+    'subagents',
+    'business_turns',
+    'business_llm_calls',
+    'business_tools',
+    'business_annotations',
+])
+
+export function isSavedTableName(value: unknown): value is SavedTableName {
+    return typeof value === 'string' && (LEGACY_TABLES.has(value) || DATASET_ID.test(value))
+}
 
 export interface SavedPanelLayout {
     id: string
@@ -22,8 +46,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
     return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
-const TABLES = new Set<SavedTableName>(['conversations', 'turns', 'annotations', 'subagents', 'business_turns', 'business_llm_calls', 'business_tools', 'business_annotations'])
-
 function optionalCoordinate(value: unknown, minimum: number): boolean {
     return value === undefined || (Number.isInteger(value) && (value as number) >= minimum)
 }
@@ -35,8 +57,7 @@ function isSavedPanel(value: unknown): value is SavedPanelLayout {
         value.id.length > 0 &&
         typeof value.title === 'string' &&
         value.title.length > 0 &&
-        typeof value.table === 'string' &&
-        TABLES.has(value.table as SavedTableName) &&
+        isSavedTableName(value.table) &&
         isRecord(value.config) &&
         optionalCoordinate(value.x, 0) &&
         optionalCoordinate(value.y, 0) &&
@@ -217,57 +238,6 @@ export function describeProvenance(provenance: LayoutProvenance | undefined, loc
     return when ? ` Last saved by ${provenance.by} on ${when}.` : ` Last saved by ${provenance.by}.`
 }
 
-/** The part of the historical/channel payload the status line reads. */
-export interface BusinessSummary {
-    stats: { limit: number; truncated: boolean; orphaned_annotations: number }
-    summary: {
-        total_conversations: number
-        measured_conversations: number
-        chat_turns: number
-        turns_with_stats: number
-        chat_turns_with_stats: number
-        non_chat_sessions: number
-        stats_coverage: number | null
-        total_tokens: number
-        total_cost: number | null
-        unpriced_calls: number
-        annotated_turns: number
-        annotation_coverage: number | null
-    }
-}
-
-/**
- * The historical/channel data, in one clause-per-fact line for the status summary.
- *
- * Every optional clause names a thing that otherwise reads as a bug: conversations older than
- * measurement are left out rather than shown as free and instant, an unpriced call is not a free
- * one, and a coverage ratio is only stated when the backend could define it (`null` when the two
- * counts stopped describing one population, which `null * 100` would have rendered as a confident
- * "0%").
- */
-export function describeBusiness(business: BusinessSummary): string {
-    const { summary, stats } = business
-    const cost = summary.total_cost === null ? 'no priced turns' : `$${summary.total_cost.toFixed(2)}`
-    const parts = [
-        `${summary.measured_conversations} conversations`,
-        `${summary.turns_with_stats} measured turns`,
-        `${cost}${summary.unpriced_calls > 0 ? ` (+${summary.unpriced_calls} unpriced)` : ''}`,
-        `${summary.total_tokens.toLocaleString()} tokens`,
-    ]
-    if (summary.non_chat_sessions > 0) parts.push(`${summary.non_chat_sessions} channel sessions`)
-    const unmeasured = summary.total_conversations - summary.measured_conversations
-    if (unmeasured > 0) parts.push(`${unmeasured} unmeasured conversations excluded`)
-    if (summary.stats_coverage !== null && summary.chat_turns > summary.chat_turns_with_stats) {
-        parts.push(`measures cover ${Math.round(summary.stats_coverage * 100)}% of ${summary.chat_turns} chat turns`)
-    }
-    if (summary.annotation_coverage !== null && summary.annotated_turns < summary.turns_with_stats) {
-        parts.push(`labels cover ${Math.round(summary.annotation_coverage * 100)}% of measured turns`)
-    }
-    if (stats.orphaned_annotations > 0) parts.push(`${stats.orphaned_annotations} labels outlived their conversation`)
-    if (stats.truncated) parts.push(`TRUNCATED at ${stats.limit} rows per table — showing the most recent`)
-    return parts.join(' · ')
-}
-
 export function assertCurrentAnalyticsPayload(value: unknown): void {
     const current =
         isRecord(value) &&
@@ -282,6 +252,27 @@ export function assertCurrentAnalyticsPayload(value: unknown): void {
     if (!current) {
         throw new Error('incompatible analytics payload — restart the project and reload this page')
     }
+}
+
+/**
+ * Split a layout's panels into those whose table this load has and those it does not.
+ *
+ * A panel on a dataset that is missing — a provider that failed this time, a project that stopped
+ * serving it, a retired table — is *dormant*, not deleted: it is not drawn, since an empty panel
+ * reads as "no data", but it is kept so that saving the layout does not quietly throw it away.
+ * Every other panel is unaffected.
+ */
+export function partitionPanels<T extends { table: string }>(panels: T[], loaded: ReadonlySet<string>): { live: T[]; dormant: T[] } {
+    const live: T[] = []
+    const dormant: T[] = []
+    for (const panel of panels) (loaded.has(panel.table) ? live : dormant).push(panel)
+    return { live, dormant }
+}
+
+/** The layout to store: what is on screen, then the dormant panels it was loaded with, ids unique. */
+export function withDormant(onScreen: SavedPanelLayout[], dormant: SavedPanelLayout[]): SavedPanelLayout[] {
+    const ids = new Set(onScreen.map((panel) => panel.id))
+    return [...onScreen, ...dormant.filter((panel) => !ids.has(panel.id))]
 }
 
 export interface LoadAttempt {

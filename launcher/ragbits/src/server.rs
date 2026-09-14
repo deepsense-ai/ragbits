@@ -554,6 +554,14 @@ pub(crate) fn admin_routes(state: &AppState) -> Router<AppState> {
             "/ragbits/api/agents/{name}/workflows/{id}/runs",
             axum::routing::get(admin::workflow_runs.layer(need(perm::WORKFLOWS_READ))),
         )
+        .route(
+            "/ragbits/api/agents/{name}/workflows/{id}/runs/{run}",
+            axum::routing::get(admin::workflow_run_status.layer(need(perm::WORKFLOWS_READ))),
+        )
+        .route(
+            "/ragbits/api/agents/{name}/workflows/{id}/runs/{run}/cancel",
+            axum::routing::post(admin::workflow_run_cancel.layer(need(perm::WORKFLOWS_RUN))),
+        )
         // A project's scopes, relayed to `rb2-permissions` (ADR 0107): the catalog is read-only
         // here, the mappings and assignments are edited under the manage permission.
         .route(
@@ -605,6 +613,17 @@ pub(crate) fn admin_routes(state: &AppState) -> Router<AppState> {
         .route(
             "/ragbits/api/agents/{name}/analytics/facts",
             get(admin::agent_analytics_facts).layer(need(perm::CONVERSATIONS_READ)),
+        )
+        // Application datasets (`ragbits_analytics.dataset_router`): discovery reads schemas, so it
+        // sits with the other analytics reads; a dataset's rows are row-level records like the
+        // facts above, so they gate on the same permission the facts do.
+        .route(
+            "/ragbits/api/agents/{name}/analytics/datasets",
+            get(admin::agent_analytics_datasets).layer(need(perm::ANALYTICS_READ)),
+        )
+        .route(
+            "/ragbits/api/agents/{name}/analytics/datasets/{dataset}/query",
+            post(admin::agent_analytics_dataset_query).layer(need(perm::CONVERSATIONS_READ)),
         )
         .route(
             "/ragbits/api/agents/{name}/analytics/tables/{table}",

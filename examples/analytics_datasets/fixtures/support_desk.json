@@ -1,0 +1,686 @@
+{
+  "discovery": {
+    "datasets": [
+      {
+        "columns": [
+          {
+            "description": "",
+            "filters": [],
+            "name": "tenant_id",
+            "role": "conversation_tenant",
+            "title": "Tenant",
+            "type": "string"
+          },
+          {
+            "description": "",
+            "filters": [],
+            "name": "conversation_id",
+            "role": "conversation_id",
+            "title": "Conversation",
+            "type": "string"
+          },
+          {
+            "description": "",
+            "filters": [
+              "gte",
+              "lt"
+            ],
+            "name": "started_at",
+            "role": "time",
+            "title": "Started",
+            "type": "datetime"
+          },
+          {
+            "description": "",
+            "filters": [
+              "eq",
+              "in"
+            ],
+            "name": "channel",
+            "role": "category",
+            "title": "Channel",
+            "type": "string"
+          },
+          {
+            "description": "",
+            "filters": [
+              "eq",
+              "in"
+            ],
+            "name": "queue",
+            "role": "category",
+            "title": "Queue",
+            "type": "string"
+          },
+          {
+            "description": "",
+            "filters": [],
+            "name": "messages",
+            "role": "value",
+            "title": "Messages",
+            "type": "integer"
+          },
+          {
+            "description": "",
+            "filters": [],
+            "name": "handle_seconds",
+            "role": "value",
+            "title": "Handling time (s)",
+            "type": "integer"
+          },
+          {
+            "description": "",
+            "filters": [],
+            "name": "csat",
+            "role": "value",
+            "title": "Satisfaction",
+            "type": "integer"
+          },
+          {
+            "description": "",
+            "filters": [
+              "eq"
+            ],
+            "name": "resolved",
+            "role": "category",
+            "title": "Resolved",
+            "type": "boolean"
+          }
+        ],
+        "description": "One row per support conversation across chat, email and Slack.",
+        "id": "support.conversations",
+        "limits": {
+          "deadline_seconds": 10.0,
+          "default_rows": 200,
+          "max_filters": 16,
+          "max_rows": 5000
+        },
+        "metrics": [
+          {
+            "description": "",
+            "format": "number",
+            "id": "conversations",
+            "title": "conversations"
+          },
+          {
+            "description": "",
+            "format": "percent",
+            "id": "resolution_rate",
+            "title": "resolved"
+          },
+          {
+            "description": "",
+            "format": "number",
+            "id": "mean_csat",
+            "title": "mean CSAT"
+          }
+        ],
+        "panels": [
+          {
+            "aggregates": {
+              "conversation_id": "count"
+            },
+            "columns": [
+              "conversation_id"
+            ],
+            "filter": [],
+            "group_by": [
+              "day"
+            ],
+            "height": 5,
+            "id": "volume-by-channel",
+            "plugin": "Y Bar",
+            "sort": [],
+            "split_by": [
+              "channel"
+            ],
+            "time_bucket": {
+              "column": "started_at",
+              "name": "day",
+              "unit": "D"
+            },
+            "title": "Conversations per day by channel",
+            "width": 6
+          },
+          {
+            "aggregates": {
+              "csat": "avg",
+              "handle_seconds": "avg",
+              "messages": "sum"
+            },
+            "columns": [
+              "handle_seconds",
+              "csat",
+              "messages"
+            ],
+            "filter": [],
+            "group_by": [
+              "queue"
+            ],
+            "height": 5,
+            "id": "queues",
+            "plugin": "Datagrid",
+            "sort": [],
+            "split_by": [],
+            "time_bucket": null,
+            "title": "Handling time and satisfaction by queue",
+            "width": 6
+          },
+          {
+            "aggregates": {},
+            "columns": [
+              "tenant_id",
+              "conversation_id",
+              "channel",
+              "queue",
+              "started_at",
+              "messages"
+            ],
+            "filter": [
+              [
+                "resolved",
+                "==",
+                false
+              ]
+            ],
+            "group_by": [],
+            "height": 5,
+            "id": "unresolved",
+            "plugin": "Datagrid",
+            "sort": [
+              [
+                "started_at",
+                "desc"
+              ]
+            ],
+            "split_by": [],
+            "time_bucket": null,
+            "title": "Unresolved conversations",
+            "width": 12
+          }
+        ],
+        "title": "Support conversations",
+        "version": 1
+      }
+    ],
+    "schema_version": 1
+  },
+  "features": {
+    "analytics": {
+      "datasets": {
+        "endpoint": "/api/analytics/datasets"
+      },
+      "panel": {
+        "endpoint": "/api/analytics/facts",
+        "native": true,
+        "title": "Analytics"
+      },
+      "pulse": {
+        "endpoint": "/api/analytics/pulse"
+      }
+    }
+  },
+  "queries": {
+    "support.conversations": {
+      "dataset": {
+        "id": "support.conversations",
+        "version": 1
+      },
+      "metrics": {
+        "conversations": 240,
+        "mean_csat": 2.9153439153439153,
+        "resolution_rate": 0.7875
+      },
+      "rows": [
+        {
+          "channel": "chat",
+          "conversation_id": "support-0000",
+          "csat": 1,
+          "handle_seconds": 5392,
+          "messages": 14,
+          "queue": "access",
+          "resolved": true,
+          "started_at": "2026-09-01T00:00:00+00:00",
+          "tenant_id": "tenant-0"
+        },
+        {
+          "channel": "email",
+          "conversation_id": "support-0001",
+          "csat": null,
+          "handle_seconds": 4834,
+          "messages": 13,
+          "queue": "billing",
+          "resolved": false,
+          "started_at": "2026-09-01T00:37:00+00:00",
+          "tenant_id": "tenant-1"
+        },
+        {
+          "channel": "slack",
+          "conversation_id": "support-0002",
+          "csat": null,
+          "handle_seconds": 764,
+          "messages": 3,
+          "queue": "access",
+          "resolved": false,
+          "started_at": "2026-09-01T01:14:00+00:00",
+          "tenant_id": "tenant-2"
+        },
+        {
+          "channel": "chat",
+          "conversation_id": "support-0003",
+          "csat": 5,
+          "handle_seconds": 803,
+          "messages": 9,
+          "queue": "billing",
+          "resolved": true,
+          "started_at": "2026-09-01T01:51:00+00:00",
+          "tenant_id": "tenant-0"
+        },
+        {
+          "channel": "email",
+          "conversation_id": "support-0004",
+          "csat": 5,
+          "handle_seconds": 5226,
+          "messages": 9,
+          "queue": "billing",
+          "resolved": true,
+          "started_at": "2026-09-01T02:28:00+00:00",
+          "tenant_id": "tenant-1"
+        },
+        {
+          "channel": "slack",
+          "conversation_id": "support-0005",
+          "csat": 1,
+          "handle_seconds": 1871,
+          "messages": 3,
+          "queue": "how-to",
+          "resolved": true,
+          "started_at": "2026-09-01T03:05:00+00:00",
+          "tenant_id": "tenant-2"
+        },
+        {
+          "channel": "chat",
+          "conversation_id": "support-0006",
+          "csat": 2,
+          "handle_seconds": 3493,
+          "messages": 11,
+          "queue": "access",
+          "resolved": true,
+          "started_at": "2026-09-01T03:42:00+00:00",
+          "tenant_id": "tenant-0"
+        },
+        {
+          "channel": "email",
+          "conversation_id": "support-0007",
+          "csat": 1,
+          "handle_seconds": 1540,
+          "messages": 19,
+          "queue": "outage",
+          "resolved": true,
+          "started_at": "2026-09-01T04:19:00+00:00",
+          "tenant_id": "tenant-1"
+        },
+        {
+          "channel": "slack",
+          "conversation_id": "support-0008",
+          "csat": 5,
+          "handle_seconds": 858,
+          "messages": 13,
+          "queue": "access",
+          "resolved": true,
+          "started_at": "2026-09-01T04:56:00+00:00",
+          "tenant_id": "tenant-2"
+        },
+        {
+          "channel": "chat",
+          "conversation_id": "support-0009",
+          "csat": 4,
+          "handle_seconds": 1747,
+          "messages": 21,
+          "queue": "billing",
+          "resolved": true,
+          "started_at": "2026-09-01T05:33:00+00:00",
+          "tenant_id": "tenant-0"
+        },
+        {
+          "channel": "email",
+          "conversation_id": "support-0010",
+          "csat": 4,
+          "handle_seconds": 2633,
+          "messages": 26,
+          "queue": "how-to",
+          "resolved": true,
+          "started_at": "2026-09-01T06:10:00+00:00",
+          "tenant_id": "tenant-1"
+        },
+        {
+          "channel": "slack",
+          "conversation_id": "support-0011",
+          "csat": 2,
+          "handle_seconds": 2515,
+          "messages": 13,
+          "queue": "how-to",
+          "resolved": true,
+          "started_at": "2026-09-01T06:47:00+00:00",
+          "tenant_id": "tenant-2"
+        },
+        {
+          "channel": "chat",
+          "conversation_id": "support-0012",
+          "csat": 3,
+          "handle_seconds": 4765,
+          "messages": 4,
+          "queue": "access",
+          "resolved": true,
+          "started_at": "2026-09-01T07:24:00+00:00",
+          "tenant_id": "tenant-0"
+        },
+        {
+          "channel": "email",
+          "conversation_id": "support-0013",
+          "csat": 3,
+          "handle_seconds": 3736,
+          "messages": 25,
+          "queue": "outage",
+          "resolved": true,
+          "started_at": "2026-09-01T08:01:00+00:00",
+          "tenant_id": "tenant-1"
+        },
+        {
+          "channel": "slack",
+          "conversation_id": "support-0014",
+          "csat": 4,
+          "handle_seconds": 4253,
+          "messages": 5,
+          "queue": "billing",
+          "resolved": true,
+          "started_at": "2026-09-01T08:38:00+00:00",
+          "tenant_id": "tenant-2"
+        },
+        {
+          "channel": "chat",
+          "conversation_id": "support-0015",
+          "csat": 4,
+          "handle_seconds": 4065,
+          "messages": 6,
+          "queue": "outage",
+          "resolved": true,
+          "started_at": "2026-09-01T09:15:00+00:00",
+          "tenant_id": "tenant-0"
+        },
+        {
+          "channel": "email",
+          "conversation_id": "support-0016",
+          "csat": null,
+          "handle_seconds": 4631,
+          "messages": 26,
+          "queue": "billing",
+          "resolved": false,
+          "started_at": "2026-09-01T09:52:00+00:00",
+          "tenant_id": "tenant-1"
+        },
+        {
+          "channel": "slack",
+          "conversation_id": "support-0017",
+          "csat": 5,
+          "handle_seconds": 2928,
+          "messages": 12,
+          "queue": "outage",
+          "resolved": true,
+          "started_at": "2026-09-01T10:29:00+00:00",
+          "tenant_id": "tenant-2"
+        },
+        {
+          "channel": "chat",
+          "conversation_id": "support-0018",
+          "csat": 3,
+          "handle_seconds": 826,
+          "messages": 4,
+          "queue": "how-to",
+          "resolved": true,
+          "started_at": "2026-09-01T11:06:00+00:00",
+          "tenant_id": "tenant-0"
+        },
+        {
+          "channel": "email",
+          "conversation_id": "support-0019",
+          "csat": 5,
+          "handle_seconds": 2596,
+          "messages": 3,
+          "queue": "billing",
+          "resolved": true,
+          "started_at": "2026-09-01T11:43:00+00:00",
+          "tenant_id": "tenant-1"
+        },
+        {
+          "channel": "slack",
+          "conversation_id": "support-0020",
+          "csat": 3,
+          "handle_seconds": 3220,
+          "messages": 11,
+          "queue": "how-to",
+          "resolved": true,
+          "started_at": "2026-09-01T12:20:00+00:00",
+          "tenant_id": "tenant-2"
+        },
+        {
+          "channel": "chat",
+          "conversation_id": "support-0021",
+          "csat": null,
+          "handle_seconds": 1436,
+          "messages": 13,
+          "queue": "how-to",
+          "resolved": false,
+          "started_at": "2026-09-01T12:57:00+00:00",
+          "tenant_id": "tenant-0"
+        },
+        {
+          "channel": "email",
+          "conversation_id": "support-0022",
+          "csat": 3,
+          "handle_seconds": 1847,
+          "messages": 3,
+          "queue": "how-to",
+          "resolved": true,
+          "started_at": "2026-09-01T13:34:00+00:00",
+          "tenant_id": "tenant-1"
+        },
+        {
+          "channel": "slack",
+          "conversation_id": "support-0023",
+          "csat": null,
+          "handle_seconds": 3262,
+          "messages": 14,
+          "queue": "access",
+          "resolved": false,
+          "started_at": "2026-09-01T14:11:00+00:00",
+          "tenant_id": "tenant-2"
+        },
+        {
+          "channel": "chat",
+          "conversation_id": "support-0024",
+          "csat": 4,
+          "handle_seconds": 1422,
+          "messages": 4,
+          "queue": "how-to",
+          "resolved": true,
+          "started_at": "2026-09-01T14:48:00+00:00",
+          "tenant_id": "tenant-0"
+        },
+        {
+          "channel": "email",
+          "conversation_id": "support-0025",
+          "csat": 4,
+          "handle_seconds": 1181,
+          "messages": 30,
+          "queue": "outage",
+          "resolved": true,
+          "started_at": "2026-09-01T15:25:00+00:00",
+          "tenant_id": "tenant-1"
+        },
+        {
+          "channel": "slack",
+          "conversation_id": "support-0026",
+          "csat": 3,
+          "handle_seconds": 3462,
+          "messages": 24,
+          "queue": "outage",
+          "resolved": true,
+          "started_at": "2026-09-01T16:02:00+00:00",
+          "tenant_id": "tenant-2"
+        },
+        {
+          "channel": "chat",
+          "conversation_id": "support-0027",
+          "csat": 1,
+          "handle_seconds": 1296,
+          "messages": 9,
+          "queue": "how-to",
+          "resolved": true,
+          "started_at": "2026-09-01T16:39:00+00:00",
+          "tenant_id": "tenant-0"
+        },
+        {
+          "channel": "email",
+          "conversation_id": "support-0028",
+          "csat": 1,
+          "handle_seconds": 1971,
+          "messages": 23,
+          "queue": "access",
+          "resolved": true,
+          "started_at": "2026-09-01T17:16:00+00:00",
+          "tenant_id": "tenant-1"
+        },
+        {
+          "channel": "slack",
+          "conversation_id": "support-0029",
+          "csat": 1,
+          "handle_seconds": 2369,
+          "messages": 10,
+          "queue": "access",
+          "resolved": true,
+          "started_at": "2026-09-01T17:53:00+00:00",
+          "tenant_id": "tenant-2"
+        },
+        {
+          "channel": "chat",
+          "conversation_id": "support-0030",
+          "csat": null,
+          "handle_seconds": 4699,
+          "messages": 21,
+          "queue": "outage",
+          "resolved": false,
+          "started_at": "2026-09-01T18:30:00+00:00",
+          "tenant_id": "tenant-0"
+        },
+        {
+          "channel": "email",
+          "conversation_id": "support-0031",
+          "csat": 5,
+          "handle_seconds": 4282,
+          "messages": 24,
+          "queue": "access",
+          "resolved": true,
+          "started_at": "2026-09-01T19:07:00+00:00",
+          "tenant_id": "tenant-1"
+        },
+        {
+          "channel": "slack",
+          "conversation_id": "support-0032",
+          "csat": 4,
+          "handle_seconds": 4641,
+          "messages": 16,
+          "queue": "billing",
+          "resolved": true,
+          "started_at": "2026-09-01T19:44:00+00:00",
+          "tenant_id": "tenant-2"
+        },
+        {
+          "channel": "chat",
+          "conversation_id": "support-0033",
+          "csat": 4,
+          "handle_seconds": 4004,
+          "messages": 5,
+          "queue": "how-to",
+          "resolved": true,
+          "started_at": "2026-09-01T20:21:00+00:00",
+          "tenant_id": "tenant-0"
+        },
+        {
+          "channel": "email",
+          "conversation_id": "support-0034",
+          "csat": null,
+          "handle_seconds": 3669,
+          "messages": 8,
+          "queue": "billing",
+          "resolved": false,
+          "started_at": "2026-09-01T20:58:00+00:00",
+          "tenant_id": "tenant-1"
+        },
+        {
+          "channel": "slack",
+          "conversation_id": "support-0035",
+          "csat": 1,
+          "handle_seconds": 490,
+          "messages": 21,
+          "queue": "outage",
+          "resolved": true,
+          "started_at": "2026-09-01T21:35:00+00:00",
+          "tenant_id": "tenant-2"
+        },
+        {
+          "channel": "chat",
+          "conversation_id": "support-0036",
+          "csat": null,
+          "handle_seconds": 891,
+          "messages": 19,
+          "queue": "access",
+          "resolved": false,
+          "started_at": "2026-09-01T22:12:00+00:00",
+          "tenant_id": "tenant-0"
+        },
+        {
+          "channel": "email",
+          "conversation_id": "support-0037",
+          "csat": 5,
+          "handle_seconds": 1763,
+          "messages": 4,
+          "queue": "billing",
+          "resolved": true,
+          "started_at": "2026-09-01T22:49:00+00:00",
+          "tenant_id": "tenant-1"
+        },
+        {
+          "channel": "slack",
+          "conversation_id": "support-0038",
+          "csat": 3,
+          "handle_seconds": 4993,
+          "messages": 13,
+          "queue": "outage",
+          "resolved": true,
+          "started_at": "2026-09-01T23:26:00+00:00",
+          "tenant_id": "tenant-2"
+        },
+        {
+          "channel": "chat",
+          "conversation_id": "support-0039",
+          "csat": 4,
+          "handle_seconds": 4058,
+          "messages": 29,
+          "queue": "billing",
+          "resolved": true,
+          "started_at": "2026-09-02T00:03:00+00:00",
+          "tenant_id": "tenant-0"
+        }
+      ],
+      "stats": {
+        "complete": true,
+        "limit": 40,
+        "returned_rows": 40,
+        "stop_reason": null,
+        "total_rows": 240,
+        "truncated": true
+      }
+    }
+  }
+}

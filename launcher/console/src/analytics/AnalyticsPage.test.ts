@@ -2,13 +2,31 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { createElement } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AnalyticsPage } from './AnalyticsPage'
+import { BUSINESS_TABLE_TITLES } from '../businessAnalytics/source'
 import { mountAnalytics } from './dashboard'
+import { NATIVE_TABLE_TITLES } from './nativeSource'
 
 vi.mock('./dashboard', () => ({ mountAnalytics: vi.fn(() => vi.fn()) }))
 
 afterEach(() => {
     cleanup()
     vi.clearAllMocks()
+})
+
+describe('AnalyticsPage composition', () => {
+    it('mounts the one dashboard engine with the native, compatibility and dataset sources', () => {
+        render(createElement(AnalyticsPage))
+
+        const options = vi.mocked(mountAnalytics).mock.calls[0][1]
+        expect(options?.sources?.map((source) => source.id)).toEqual(['native', 'business', 'datasets'])
+    })
+
+    it('leaves "Add panel" for the dashboard to fill from what loaded, and hides the legacy import until a source offers one', () => {
+        render(createElement(AnalyticsPage))
+
+        expect(document.querySelector('#add-panel-menu')?.children).toHaveLength(0)
+        expect(document.querySelector('#import-legacy')).toHaveAttribute('hidden')
+    })
 })
 
 describe('AnalyticsPage accessibility', () => {
@@ -80,11 +98,21 @@ describe('AnalyticsPage accessibility', () => {
         expect(guide).not.toHaveAttribute('open')
     })
 
-    it('offers every analytics table, including tool and model calls', () => {
+    it('keeps the add-panel labels operators know for the native and historical tables', () => {
         render(createElement(AnalyticsPage))
-        expect(screen.getByRole('button', { name: 'Conversation turns' })).toHaveAttribute('data-panel-table', 'turns')
-        expect(screen.getByRole('button', { name: 'Historical and channel tool calls' })).toHaveAttribute('data-panel-table', 'business_tools')
-        expect(screen.getByRole('button', { name: 'Historical and channel model calls' })).toHaveAttribute('data-panel-table', 'business_llm_calls')
+        // The buttons are built per load from these; the words on them stay what they were.
+        expect(NATIVE_TABLE_TITLES).toEqual({
+            conversations: 'Conversations',
+            turns: 'Conversation turns',
+            annotations: 'Annotations',
+            subagents: 'Subagent activity',
+        })
+        expect(BUSINESS_TABLE_TITLES).toEqual({
+            turns: 'Historical and channel turns',
+            llm_calls: 'Historical and channel model calls',
+            tools: 'Historical and channel tool calls',
+            annotations: 'Historical and channel annotations',
+        })
         expect(screen.getByRole('textbox', { name: 'Ask analytics' })).toBeRequired()
     })
 
@@ -116,7 +144,8 @@ describe('AnalyticsPage accessibility', () => {
         render(createElement(AnalyticsPage))
 
         const disclosure = screen.getAllByRole('group')[1]
-        expect(within(disclosure).getByRole('button', { name: 'import saved business panels' })).toHaveAttribute('id', 'import-business')
+        // Hidden until a loaded source can import, and a hidden control has no accessible name yet.
+        expect(disclosure.querySelector('#import-legacy')).toHaveTextContent('import saved business panels')
     })
 
     it('unfolds the history browser from the query card and keeps it mounted while folded', () => {

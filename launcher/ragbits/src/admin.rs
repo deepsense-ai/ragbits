@@ -692,6 +692,94 @@ pub async fn agent_analytics_pulse(
     .await
 }
 
+/// The application datasets a project declared (`ragbits_analytics.dataset_router`): descriptors only
+/// — ids, column types, default panels — never rows.
+///
+/// Discovery is an operator surface like the rest of `/ragbits/api/`: the project announces only that
+/// the route exists in its public config, and answers the schemas to a call the launcher signs with
+/// the same analytics scope as the native facts. No aggregate path: datasets are the application's
+/// own providers, so only a running instance can describe or answer them.
+pub async fn agent_analytics_datasets(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+) -> Response {
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::GET,
+        "/api/analytics/datasets",
+        None,
+        Scope::Analytics,
+        SCAN_TIMEOUT,
+    )
+    .await
+}
+
+/// A dataset id as the library defines one (`ragbits_analytics.datasets.DATASET_ID`): two or three
+/// dot-joined lowercase segments. Checked here as well as in the project because the id becomes a
+/// path segment of the relayed call — the launcher relays a fixed operation, never an arbitrary path.
+pub(crate) fn is_dataset_id(id: &str) -> bool {
+    let segments: Vec<&str> = id.split('.').collect();
+    (2..=3).contains(&segments.len())
+        && segments.iter().all(|segment| {
+            let mut chars = segment.chars();
+            matches!(chars.next(), Some(first) if first.is_ascii_lowercase())
+                && segment.len() <= 32
+                && chars.all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_')
+        })
+}
+
+/// The largest dataset query body relayed. A query is a limit and at most sixteen small filters;
+/// anything bigger is not a query this contract can express.
+const DATASET_QUERY_MAX_BYTES: usize = 16 * 1024;
+
+/// A dataset provider may run up to its declared deadline (at most 30s) plus a short grace
+/// (`ragbits_analytics.datasets.DEADLINE_CEILING`, `dataset_router.GRACE_SECONDS`). The relay
+/// outwaits both, so a provider that answered is never turned into a gateway error.
+const DATASET_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(35);
+
+/// The relayed path for one dataset read, carrying the operator the launcher authenticated so the
+/// application can apply a *stricter* rule of its own. Only a launcher-signed call reaches it, so
+/// the project can trust the parameter the way it trusts the token.
+fn dataset_query_path(dataset: &str, operator: &str) -> String {
+    format!("/api/analytics/datasets/{dataset}/query?operator={}", business_segment(operator))
+}
+
+/// Read one application dataset. The body is validated as a bounded JSON object and passed on; the
+/// project checks it against the dataset's declaration and answers rows with explicit truncation and
+/// completeness, or a distinct error — relayed with its status, so a provider failure never reaches
+/// the console as an empty table.
+///
+/// Dropping this handler drops its upstream request. The instance observes upstream disconnection
+/// and signals cooperative provider cancellation. Socket regressions cover both hops.
+pub async fn agent_analytics_dataset_query(
+    State(state): State<AppState>,
+    Path((name, dataset)): Path<(String, String)>,
+    Extension(principal): Extension<AdminPrincipal>,
+    Json(body): Json<serde_json::Value>,
+) -> Response {
+    if !is_dataset_id(&dataset) {
+        return (StatusCode::UNPROCESSABLE_ENTITY, "invalid dataset id\n").into_response();
+    }
+    if !body.is_object() {
+        return (StatusCode::UNPROCESSABLE_ENTITY, "a dataset query is a JSON object\n")
+            .into_response();
+    }
+    if body.to_string().len() > DATASET_QUERY_MAX_BYTES {
+        return (StatusCode::PAYLOAD_TOO_LARGE, "dataset query too large\n").into_response();
+    }
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::POST,
+        &dataset_query_path(&dataset, &principal.subject),
+        Some(body),
+        Scope::Analytics,
+        DATASET_TIMEOUT,
+    )
+    .await
+}
+
 /// Answer an analytics call from the aggregate, or `None` when it cannot: no aggregate configured,
 /// or a project whose tables the aggregate has never seen — each the relay's case, not an error.
 /// The scan is blocking work on the record; it runs off the runtime.
@@ -4134,6 +4222,56 @@ pub async fn workflow_runs(
     .await
 }
 
+/// One run's status, for a background workflow the console polls until it is terminal
+/// (`rb2-workflows`). Read scope: polling observes, it starts nothing.
+pub async fn workflow_run_status(
+    State(state): State<AppState>,
+    Path((name, id, run)): Path<(String, String, String)>,
+) -> Response {
+    if !is_relayable_user_id(&id) || !is_relayable_user_id(&run) {
+        return StatusCode::UNPROCESSABLE_ENTITY.into_response();
+    }
+    let path =
+        format!("/api/console/workflows/{}/runs/{}", business_segment(&id), business_segment(&run));
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::GET,
+        &path,
+        None,
+        Scope::WorkflowsRead,
+        std::time::Duration::from_secs(30),
+    )
+    .await
+}
+
+/// Cancel one run. Run scope, like starting one: stopping a workflow is operating it. The project
+/// answers 409 for a workflow whose adapter cannot cancel, so the console only offers it when the
+/// descriptor advertises it. No body is relayed.
+pub async fn workflow_run_cancel(
+    State(state): State<AppState>,
+    Path((name, id, run)): Path<(String, String, String)>,
+) -> Response {
+    if !is_relayable_user_id(&id) || !is_relayable_user_id(&run) {
+        return StatusCode::UNPROCESSABLE_ENTITY.into_response();
+    }
+    let path = format!(
+        "/api/console/workflows/{}/runs/{}/cancel",
+        business_segment(&id),
+        business_segment(&run)
+    );
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::POST,
+        &path,
+        None,
+        Scope::WorkflowsRun,
+        std::time::Duration::from_secs(60),
+    )
+    .await
+}
+
 /// A project's permissions administration, relayed (ADR 0107).
 ///
 /// The console reads a project's scope catalog, its role-to-scope mappings and its per-user
@@ -4475,4 +4613,187 @@ pub async fn agent_analytics_table(
         SCAN_TIMEOUT,
     )
     .await
+}
+
+#[cfg(test)]
+mod dataset_relay_tests {
+    use axum::extract::{Extension, Path, State};
+    use axum::http::StatusCode;
+    use axum::Json;
+
+    fn caller(subject: &str) -> Extension<crate::admin_auth::AdminPrincipal> {
+        Extension(crate::admin_auth::AdminPrincipal {
+            subject: subject.into(),
+            display_name: subject.into(),
+            role: "admin".into(),
+            permissions: crate::admin_roles::Permissions::all(),
+        })
+    }
+
+    #[test]
+    fn a_dataset_id_is_the_librarys_namespaced_shape_and_nothing_that_steers_a_path() {
+        for good in ["shop.orders", "support.conversations", "a.b_2.c3"] {
+            assert!(super::is_dataset_id(good), "{good}");
+        }
+        for bad in [
+            "",
+            "orders",
+            "Shop.orders",
+            "shop..orders",
+            "shop.orders.",
+            "shop/orders",
+            "../facts",
+            "shop.orders?x=1",
+            "shop.orders%2F..",
+            "a.b.c.d",
+            "1shop.orders",
+            &format!("shop.{}", "o".repeat(33)),
+        ] {
+            assert!(!super::is_dataset_id(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_relayed_read_is_the_fixed_operation_with_the_operator_encoded() {
+        assert_eq!(
+            super::dataset_query_path("shop.orders", "ada+ops@example.com"),
+            "/api/analytics/datasets/shop.orders/query?operator=ada%2Bops%40example%2Ecom"
+        );
+        assert_eq!(
+            super::dataset_query_path("shop.orders", "x&operator=root"),
+            "/api/analytics/datasets/shop.orders/query?operator=x%26operator%3Droot"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_malformed_read_is_refused_before_anything_is_relayed() {
+        let state = crate::admin_auth::test_state();
+        let invalid_id = super::agent_analytics_dataset_query(
+            State(state.clone()),
+            Path(("shop".into(), "../facts".into())),
+            caller("ada@example.com"),
+            Json(serde_json::json!({})),
+        )
+        .await;
+        assert_eq!(invalid_id.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+        let not_object = super::agent_analytics_dataset_query(
+            State(state.clone()),
+            Path(("shop".into(), "shop.orders".into())),
+            caller("ada@example.com"),
+            Json(serde_json::json!(["select * from orders"])),
+        )
+        .await;
+        assert_eq!(not_object.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+        let oversized = super::agent_analytics_dataset_query(
+            State(state.clone()),
+            Path(("shop".into(), "shop.orders".into())),
+            caller("ada@example.com"),
+            Json(serde_json::json!({"filters": [{"value": "x".repeat(20_000)}]})),
+        )
+        .await;
+        assert_eq!(oversized.status(), StatusCode::PAYLOAD_TOO_LARGE);
+
+        // A well-formed read of a project the launcher does not know is the relay's own 404.
+        let unknown = super::agent_analytics_dataset_query(
+            State(state),
+            Path(("ghost".into(), "shop.orders".into())),
+            caller("ada@example.com"),
+            Json(serde_json::json!({"limit": 10})),
+        )
+        .await;
+        assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
+    }
+}
+
+#[cfg(test)]
+mod dataset_disconnect_tests {
+    use axum::{extract::Extension, routing::post, Router};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[tokio::test]
+    async fn disconnecting_a_dataset_caller_closes_the_pending_upstream_request() {
+        let upstream = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = upstream.local_addr().unwrap().port();
+        let (started_tx, mut started_rx) = tokio::sync::mpsc::channel(1);
+        let (closed_tx, mut closed_rx) = tokio::sync::mpsc::channel(1);
+        let backend = tokio::spawn(async move {
+            while let Ok((mut stream, _)) = upstream.accept().await {
+                let started = started_tx.clone();
+                let closed = closed_tx.clone();
+                tokio::spawn(async move {
+                    let mut request = Vec::new();
+                    let mut buffer = [0u8; 4096];
+                    loop {
+                        let n = stream.read(&mut buffer).await.unwrap_or(0);
+                        if n == 0 {
+                            return;
+                        }
+                        request.extend_from_slice(&buffer[..n]);
+                        if request.windows(4).any(|part| part == b"\r\n\r\n") {
+                            break;
+                        }
+                    }
+                    if String::from_utf8_lossy(&request).contains("/api/analytics/datasets/") {
+                        started.send(()).await.unwrap();
+                        // A real upstream sees EOF when the relaying client abandons this request.
+                        let outcome =
+                            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                                loop {
+                                    if stream.read(&mut buffer).await.unwrap_or(0) == 0 {
+                                        break;
+                                    }
+                                }
+                            })
+                            .await;
+                        let _ = closed.send(outcome.is_ok()).await;
+                    } else {
+                        let _ = stream.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}").await;
+                    }
+                });
+            }
+        });
+        let state = crate::admin_auth::test_state();
+        let record: crate::config::ProjectRecord = serde_json::from_value(serde_json::json!({
+            "port": port, "path": ".", "framework": "pydantic_ai", "autostart": false
+        }))
+        .unwrap();
+        if let crate::provider::Provider::Local(local) = state.provider.as_ref() {
+            for instance in crate::routing::instances("shop", &record) {
+                local.attach_test_process(&instance.id).await;
+            }
+        }
+        state.config.write().await.projects.insert("shop".into(), record.clone());
+        let principal = crate::admin_auth::AdminPrincipal {
+            subject: "operator@example.test".into(),
+            display_name: "Operator".into(),
+            role: "admin".into(),
+            permissions: crate::admin_roles::Permissions::all(),
+        };
+        let app = Router::new()
+            .route("/datasets/{name}/{dataset}", post(super::agent_analytics_dataset_query))
+            .layer(Extension(principal))
+            .with_state(state.clone());
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let relay = tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        let mut caller = tokio::net::TcpStream::connect(address).await.unwrap();
+        caller.write_all(b"POST /datasets/shop/shop.orders HTTP/1.1\r\nHost: localhost\r\ncontent-type: application/json\r\ncontent-length: 2\r\n\r\n{}").await.unwrap();
+        let reached =
+            tokio::time::timeout(std::time::Duration::from_secs(3), started_rx.recv()).await;
+        drop(caller);
+        let disconnected =
+            tokio::time::timeout(std::time::Duration::from_secs(3), closed_rx.recv()).await;
+        relay.abort();
+        backend.abort();
+        state.provider.stop("shop", &record).await.unwrap();
+        assert!(matches!(reached, Ok(Some(()))), "request did not reach dataset provider");
+        assert!(
+            matches!(disconnected, Ok(Some(true))),
+            "caller disconnect did not close dataset upstream"
+        );
+    }
 }

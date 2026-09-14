@@ -1033,6 +1033,81 @@ mod gate {
         }
     }
 
+    /// Application datasets reuse the analytics gates: discovery needs `analytics.read` for the
+    /// project in the path, a dataset's rows need `conversations.read` like the native facts. A
+    /// passed gate reads as 404 here — the test registry holds no project to relay to.
+    #[tokio::test]
+    async fn dataset_routes_enforce_the_analytics_permissions_per_project() {
+        let state = state();
+        settled_account(&state, "root@corp", "admin");
+        scoped_role(
+            &state,
+            "analytics-reader",
+            crate::admin_permissions::ANALYTICS_READ,
+            &["visible"],
+        );
+        scoped_role(
+            &state,
+            "history-reader",
+            crate::admin_permissions::CONVERSATIONS_READ,
+            &["visible"],
+        );
+        let analytics = settled_account(&state, "analyst@corp", "analytics-reader");
+        let history = settled_account(&state, "historian@corp", "history-reader");
+        let query = "/ragbits/api/agents/visible/analytics/datasets/shop.orders/query";
+        for (session, method, path, expected) in [
+            (
+                &analytics,
+                "GET",
+                "/ragbits/api/agents/visible/analytics/datasets",
+                StatusCode::NOT_FOUND,
+            ),
+            (
+                &analytics,
+                "GET",
+                "/ragbits/api/agents/secret/analytics/datasets",
+                StatusCode::FORBIDDEN,
+            ),
+            (&analytics, "POST", query, StatusCode::FORBIDDEN),
+            (
+                &history,
+                "GET",
+                "/ragbits/api/agents/visible/analytics/datasets",
+                StatusCode::FORBIDDEN,
+            ),
+            (&history, "POST", query, StatusCode::NOT_FOUND),
+            (
+                &history,
+                "POST",
+                "/ragbits/api/agents/secret/analytics/datasets/shop.orders/query",
+                StatusCode::FORBIDDEN,
+            ),
+            (
+                &history,
+                "POST",
+                "/ragbits/api/agents/visible/analytics/datasets/Shop.Orders/query",
+                StatusCode::UNPROCESSABLE_ENTITY,
+            ),
+        ] {
+            let mut request = Request::builder()
+                .method(method)
+                .uri(path)
+                .header("cookie", format!("{}={session}", admin_accounts::SESSION_COOKIE))
+                .header("content-type", "application/json")
+                .body(Body::from("{}"))
+                .unwrap();
+            request
+                .extensions_mut()
+                .insert(ConnectInfo(std::net::SocketAddr::from(([203, 0, 113, 9], 4444))));
+            let response = crate::server::admin_routes(&state)
+                .with_state(state.clone())
+                .oneshot(request)
+                .await
+                .unwrap();
+            assert_eq!(response.status(), expected, "{method} {path}");
+        }
+    }
+
     /// A project's scopes are read and edited under two permissions of their own, narrowed to the
     /// project in the path: a reader reaches the listing of the project they were scoped to (404,
     /// since the test registry holds no such project — the gate passed), nothing of another, and
@@ -1658,5 +1733,53 @@ mod gate {
         // The real loopback administrator is untouched: it is spared by the peer address, not by
         // the name, so the two cannot be confused.
         assert_eq!(call_revocations(state, [127, 0, 0, 1], &[]).await, StatusCode::OK);
+    }
+
+    /// Background workflow runs add two relays: polling a run is a read, cancelling one is a run.
+    /// Each passes its own gate (404: the test registry holds no project) and no other.
+    #[tokio::test]
+    async fn workflow_run_status_and_cancel_routes_enforce_read_run_and_project() {
+        let state = state();
+        settled_account(&state, "root@corp", "admin");
+        scoped_role(&state, "wf-reader", crate::admin_permissions::WORKFLOWS_READ, &["visible"]);
+        scoped_role(&state, "wf-runner", crate::admin_permissions::WORKFLOWS_RUN, &["visible"]);
+        let reader = settled_account(&state, "reader@corp", "wf-reader");
+        let runner = settled_account(&state, "runner@corp", "wf-runner");
+        let run = "/ragbits/api/agents/visible/workflows/job/runs/0123abcd";
+        let cancel = "/ragbits/api/agents/visible/workflows/job/runs/0123abcd/cancel";
+        for (session, method, path, expected) in [
+            (&reader, "GET", run, StatusCode::NOT_FOUND),
+            (
+                &reader,
+                "GET",
+                "/ragbits/api/agents/secret/workflows/job/runs/0123abcd",
+                StatusCode::FORBIDDEN,
+            ),
+            (&reader, "POST", cancel, StatusCode::FORBIDDEN),
+            (&runner, "POST", cancel, StatusCode::NOT_FOUND),
+            (&runner, "GET", run, StatusCode::FORBIDDEN),
+            (
+                &runner,
+                "POST",
+                "/ragbits/api/agents/visible/workflows/job/runs/a%2Fb/cancel",
+                StatusCode::UNPROCESSABLE_ENTITY,
+            ),
+        ] {
+            let mut request = Request::builder()
+                .method(method)
+                .uri(path)
+                .header("cookie", format!("{}={session}", admin_accounts::SESSION_COOKIE))
+                .body(Body::empty())
+                .unwrap();
+            request
+                .extensions_mut()
+                .insert(ConnectInfo(std::net::SocketAddr::from(([203, 0, 113, 9], 4444))));
+            let response = crate::server::admin_routes(&state)
+                .with_state(state.clone())
+                .oneshot(request)
+                .await
+                .unwrap();
+            assert_eq!(response.status(), expected, "{method} {path}");
+        }
     }
 }

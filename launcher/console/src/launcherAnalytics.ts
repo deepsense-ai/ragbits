@@ -10,3 +10,13 @@
 export function analyticsPath(project: string, resource: 'facts' | 'pulse'): string {
     return `/ragbits/api/agents/${encodeURIComponent(project)}/analytics/${resource}`
 }
+
+/** Where the console discovers a project's application datasets — authenticated, like the facts. */
+export function datasetsPath(project: string): string {
+    return `/ragbits/api/agents/${encodeURIComponent(project)}/analytics/datasets`
+}
+
+/** Where the console reads one dataset. The id is validated by the launcher before it is relayed. */
+export function datasetQueryPath(project: string, dataset: string): string {
+    return `${datasetsPath(project)}/${encodeURIComponent(dataset)}/query`
+}

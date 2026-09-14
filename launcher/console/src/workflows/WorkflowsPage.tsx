@@ -12,12 +12,16 @@ import {
 import { useDialogFocus } from '../console/useDialogFocus'
 import { I } from '../console/Icons'
 import { workflowApi } from './api'
-import type {
-  BotConfig,
-  BotRun,
-  BotSummary,
-  RunResult,
-  TimeseriesResponse,
+import {
+  isPending,
+  normalizeWorkflow,
+  runBlockedWhileDisabled,
+  type RunResult,
+  type TimeseriesResponse,
+  type Workflow,
+  type WorkflowConfig,
+  type WorkflowDescriptor,
+  type WorkflowRun,
 } from './types'
 import {
   aggregateWindow,
@@ -29,15 +33,21 @@ import {
 } from './format'
 import './workflows.css'
 
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
+/** How often a background run the dialog started is asked for its status. */
+const POLL_MS = 2_000
+
 export function WorkflowsPage({
   projects,
   project: preferred,
   permissions,
+  pollMs = POLL_MS,
 }: {
   projects: string[]
   /** The console's current project; the picker only appears when several are eligible. */
   project?: string
   permissions?: Permissions
+  pollMs?: number
 }) {
   const eligible = projects.filter((p) =>
     allows(permissions, WORKFLOWS_READ, p),
@@ -82,6 +92,7 @@ export function WorkflowsPage({
           refresh={refresh}
           manage={allows(permissions, WORKFLOWS_MANAGE, project)}
           run={allows(permissions, WORKFLOWS_RUN, project)}
+          pollMs={pollMs}
         />
       ) : (
         <p className="empty">No projects with workflow access.</p>
@@ -108,25 +119,25 @@ export function editableSchema(schema: RJSFSchema): RJSFSchema {
 
 type Sort = 'name' | 'last_run' | 'rate24' | 'rate7'
 export function workflowRows(
-  bots: BotSummary[],
+  workflows: Workflow[],
   query: string,
   filter: string,
   sort: Sort,
   descending: boolean,
-): BotSummary[] {
+): Workflow[] {
   const q = query.trim().toLowerCase()
-  const value = (b: BotSummary) =>
+  const value = (b: Workflow) =>
     sort === 'name'
-      ? b.name.toLowerCase()
+      ? b.title.toLowerCase()
       : sort === 'last_run'
         ? Date.parse(b.stats.last_run_at ?? '') || 0
         : (successRate(b.stats[sort === 'rate24' ? 'window_24h' : 'window_7d'])
             .rate ?? -1)
-  return bots
+  return workflows
     .filter(
       (b) =>
         !q ||
-        `${b.name} ${b.description} ${b.triggers.join(' ')}`
+        `${b.title} ${b.description} ${b.triggers.join(' ')}`
           .toLowerCase()
           .includes(q),
     )
@@ -153,6 +164,8 @@ const TONE: Record<string, string> = {
   warning: 'warn',
   pending: 'warn',
   rejected_by_user: 'warn',
+  queued: 'warn',
+  running: 'warn',
   danger: 'bad',
   failed: 'bad',
 }
@@ -182,14 +195,16 @@ function WorkflowList({
   refresh,
   manage,
   run,
+  pollMs,
 }: {
   project: string
   refresh: number
   manage: boolean
   run: boolean
+  pollMs: number
 }) {
   const api = useMemo(() => workflowApi(project), [project])
-  const [bots, setBots] = useState<BotSummary[] | null>(null),
+  const [workflows, setWorkflows] = useState<Workflow[] | null>(null),
     [error, setError] = useState(''),
     [reload, setReload] = useState(0)
   const [query, setQuery] = useState(''),
@@ -200,20 +215,20 @@ function WorkflowList({
     [series, setSeries] = useState<TimeseriesResponse | null>(null),
     [trendError, setTrendError] = useState('')
   const [editor, setEditor] = useState<{
-      bot: BotSummary
+      workflow: Workflow
       mode: 'config' | 'run'
     } | null>(null),
     [pending, setPending] = useState<string[]>([])
   useEffect(() => {
     const controller = new AbortController()
     const load = () =>
-      api<BotSummary[]>('', 'GET', undefined, controller.signal)
-        .then((b) => {
-          setBots(b)
+      api<WorkflowDescriptor[]>('', 'GET', undefined, controller.signal)
+        .then((listed) => {
+          setWorkflows(listed.map(normalizeWorkflow))
           setError('')
         })
         .catch((e) => {
-          if (!controller.signal.aborted) setError(String(e))
+          if (!controller.signal.aborted) setError(message(e))
         })
     void load()
     const timer = setInterval(load, 30_000)
@@ -236,7 +251,7 @@ function WorkflowList({
           setTrendError('')
         })
         .catch((e) => {
-          if (!controller.signal.aborted) setTrendError(String(e))
+          if (!controller.signal.aborted) setTrendError(message(e))
         })
     setSeries(null)
     void load()
@@ -246,20 +261,20 @@ function WorkflowList({
       clearInterval(timer)
     }
   }, [api, range, refresh, reload])
-  const toggle = async (bot: BotSummary) => {
-    setPending((p) => [...p, bot.id])
+  const toggle = async (workflow: Workflow) => {
+    setPending((p) => [...p, workflow.id])
     try {
-      await api(`/${encodeURIComponent(bot.id)}/enabled`, 'PUT', {
-        enabled: !bot.enabled,
+      await api(`/${encodeURIComponent(workflow.id)}/enabled`, 'PUT', {
+        enabled: !workflow.enabled,
       })
       setReload((n) => n + 1)
     } catch (e) {
-      setError(String(e))
+      setError(message(e))
     } finally {
-      setPending((p) => p.filter((id) => id !== bot.id))
+      setPending((p) => p.filter((id) => id !== workflow.id))
     }
   }
-  const sorted = workflowRows(bots ?? [], query, filter, sort, descending)
+  const sorted = workflowRows(workflows ?? [], query, filter, sort, descending)
   const sortBy = (key: Sort) => {
     if (sort === key) setDescending((d) => !d)
     else {
@@ -267,9 +282,13 @@ function WorkflowList({
       setDescending(false)
     }
   }
-  const enabled = bots?.filter((b) => b.enabled).length ?? 0
-  const day = bots ? successRate(aggregateWindow(bots, 'window_24h')) : null
-  const week = bots ? successRate(aggregateWindow(bots, 'window_7d')) : null
+  const enabled = workflows?.filter((b) => b.enabled).length ?? 0
+  const day = workflows
+    ? successRate(aggregateWindow(workflows, 'window_24h'))
+    : null
+  const week = workflows
+    ? successRate(aggregateWindow(workflows, 'window_7d'))
+    : null
   const percent = (r: { rate: number | null } | null) =>
     r?.rate == null ? '—' : `${Math.round(r.rate * 100)}%`
   return (
@@ -282,17 +301,19 @@ function WorkflowList({
       <div className="metrics">
         <article>
           <small>Workflows</small>
-          <b>{bots ? bots.length : '—'}</b>
+          <b>{workflows ? workflows.length : '—'}</b>
           <span>registered by the project</span>
         </article>
         <article>
           <small>Enabled</small>
-          <b>{bots ? enabled : '—'}</b>
-          <span>{bots ? `${bots.length - enabled} switched off` : ' '}</span>
+          <b>{workflows ? enabled : '—'}</b>
+          <span>
+            {workflows ? `${workflows.length - enabled} switched off` : ' '}
+          </span>
         </article>
         <article>
           <small>Failing</small>
-          <b>{bots ? countFailing(bots) : '—'}</b>
+          <b>{workflows ? countFailing(workflows) : '—'}</b>
           <span>under 70% success in 24h</span>
         </article>
         <article>
@@ -370,7 +391,7 @@ function WorkflowList({
             </div>
           </div>
         </div>
-        {!bots ? (
+        {!workflows ? (
           <p role="status" className="workflowNote">
             {error
               ? 'Unable to load workflows. Use Refresh to retry.'
@@ -416,20 +437,27 @@ function WorkflowList({
                 </tr>
               </thead>
               <tbody>
-                {sorted.map((bot) => (
-                  <tr key={bot.id}>
+                {sorted.map((workflow) => (
+                  <tr key={workflow.id}>
                     <td className="nameCell">
                       <div>
-                        <b>{bot.name}</b>
-                        <span className={`pill ${bot.production ? 'ok' : ''}`}>
-                          {bot.production ? 'Production' : 'Test'}
-                        </span>
+                        <b>{workflow.title}</b>
+                        {workflow.production !== null && (
+                          <span
+                            className={`pill ${workflow.production ? 'ok' : ''}`}
+                          >
+                            {workflow.production ? 'Production' : 'Test'}
+                          </span>
+                        )}
+                        {workflow.capabilities.execution === 'background' && (
+                          <span className="pill">Background</span>
+                        )}
                       </div>
-                      {bot.description && <p>{bot.description}</p>}
+                      {workflow.description && <p>{workflow.description}</p>}
                     </td>
                     <td>
                       <div className="triggers">
-                        {bot.triggers.map((t) => (
+                        {workflow.triggers.map((t) => (
                           <span key={t} className="trigger">
                             {t}
                           </span>
@@ -440,29 +468,31 @@ function WorkflowList({
                       <input
                         type="checkbox"
                         className="switch"
-                        aria-label={`Enable ${bot.name}`}
-                        checked={bot.enabled}
-                        disabled={!manage || pending.includes(bot.id)}
-                        onChange={() => void toggle(bot)}
+                        aria-label={`Enable ${workflow.title}`}
+                        checked={workflow.enabled}
+                        disabled={!manage || pending.includes(workflow.id)}
+                        onChange={() => void toggle(workflow)}
                       />
                     </td>
                     <td>
-                      <span className={`pill ${tone(bot.stats.last_status)}`}>
-                        {bot.stats.last_status ?? '—'}
+                      <span
+                        className={`pill ${tone(workflow.stats.last_status)}`}
+                      >
+                        {workflow.stats.last_status ?? '—'}
                       </span>
                     </td>
                     <td
                       className="lastRun"
-                      title={bot.stats.last_run_at ?? 'Never run'}
+                      title={workflow.stats.last_run_at ?? 'Never run'}
                     >
-                      {relativeTime(bot.stats.last_run_at)}
+                      {relativeTime(workflow.stats.last_run_at)}
                     </td>
                     {(['window_24h', 'window_7d'] as const).map((w) => (
                       <td key={w}>
                         <span
-                          className={`pill ${tone(rateColor(successRate(bot.stats[w]).rate))}`}
+                          className={`pill ${tone(rateColor(successRate(workflow.stats[w]).rate))}`}
                         >
-                          {formatRate(successRate(bot.stats[w]))}
+                          {formatRate(successRate(workflow.stats[w]))}
                         </span>
                       </td>
                     ))}
@@ -471,26 +501,36 @@ function WorkflowList({
                         <button
                           type="button"
                           className="btn small"
-                          onClick={() => setEditor({ bot, mode: 'config' })}
+                          onClick={() => setEditor({ workflow, mode: 'config' })}
                         >
                           {manage ? 'Configure' : 'View'}{' '}
-                          <span className="visuallyHidden">{bot.name}</span>
+                          <span className="visuallyHidden">
+                            {workflow.title}
+                          </span>
                         </button>
                         <button
                           type="button"
                           className="btn small"
-                          disabled={!run || bot.run_params_schema === null}
+                          disabled={
+                            !run ||
+                            !workflow.capabilities.manual_run ||
+                            runBlockedWhileDisabled(workflow)
+                          }
                           title={
-                            bot.run_params_schema === null
+                            !workflow.capabilities.manual_run
                               ? 'Runs from its trigger; cannot be run manually'
                               : !run
                                 ? 'Workflow run permission required'
-                                : 'Run now'
+                                : runBlockedWhileDisabled(workflow)
+                                  ? 'Enable the workflow to run it'
+                                  : 'Run now'
                           }
-                          onClick={() => setEditor({ bot, mode: 'run' })}
+                          onClick={() => setEditor({ workflow, mode: 'run' })}
                         >
                           Run{' '}
-                          <span className="visuallyHidden">{bot.name}</span>
+                          <span className="visuallyHidden">
+                            {workflow.title}
+                          </span>
                         </button>
                       </div>
                     </td>
@@ -506,11 +546,12 @@ function WorkflowList({
       </section>
       {editor && (
         <WorkflowEditor
-          key={`${editor.bot.id}:${editor.mode}`}
+          key={`${editor.workflow.id}:${editor.mode}`}
           project={project}
           {...editor}
           manage={manage}
           run={run}
+          pollMs={pollMs}
           close={() => setEditor(null)}
           saved={() => setReload((n) => n + 1)}
         />
@@ -630,30 +671,35 @@ function TrendChart({ series }: { series: TimeseriesResponse }) {
 
 function WorkflowEditor({
   project,
-  bot,
+  workflow,
   mode,
   manage,
   run,
+  pollMs,
   close,
   saved,
 }: {
   project: string
-  bot: BotSummary
+  workflow: Workflow
   mode: 'config' | 'run'
   manage: boolean
   run: boolean
+  pollMs: number
   close: () => void
   saved: () => void
 }) {
   const api = useMemo(() => workflowApi(project), [project]),
-    base = `/${encodeURIComponent(bot.id)}`
-  const [config, setConfig] = useState<BotConfig | null>(null),
-    [runs, setRuns] = useState<BotRun[] | null>(null),
+    base = `/${encodeURIComponent(workflow.id)}`
+  const [config, setConfig] = useState<WorkflowConfig | null>(null),
+    [runs, setRuns] = useState<WorkflowRun[] | null>(null),
     [tab, setTab] = useState('configuration')
   const [params, setParams] = useState<Record<string, unknown>>({}),
     [result, setResult] = useState<RunResult | null>(null),
     [error, setError] = useState(''),
     [runsError, setRunsError] = useState(''),
+    [pollError, setPollError] = useState(''),
+    [poll, setPoll] = useState(0),
+    [cancelling, setCancelling] = useState(''),
     [busy, setBusy] = useState(false)
   const focus = useDialogFocus(true)
   const dismiss = useCallback(() => {
@@ -666,27 +712,79 @@ function WorkflowEditor({
     addEventListener('keydown', escape)
     return () => removeEventListener('keydown', escape)
   }, [dismiss])
+  const loadRuns = useCallback(
+    (signal?: AbortSignal) =>
+      api<WorkflowRun[]>(`${base}/runs?limit=20`, 'GET', undefined, signal)
+        .then((listed) => {
+          setRuns(listed)
+          setRunsError('')
+        })
+        .catch((e) => {
+          if (!signal?.aborted) setRunsError(message(e))
+        }),
+    [api, base],
+  )
   useEffect(() => {
     if (mode !== 'config') return
     const controller = new AbortController()
-    api<BotConfig>(`${base}/config`, 'GET', undefined, controller.signal)
+    api<WorkflowConfig>(`${base}/config`, 'GET', undefined, controller.signal)
       .then(setConfig)
       .catch((e) => {
-        if (!controller.signal.aborted) setError(String(e))
+        if (!controller.signal.aborted) setError(message(e))
       })
-    api<BotRun[]>(`${base}/runs?limit=20`, 'GET', undefined, controller.signal)
-      .then(setRuns)
-      .catch((e) => {
-        if (!controller.signal.aborted) setRunsError(String(e))
-      })
+    void loadRuns(controller.signal)
     return () => controller.abort()
-  }, [api, base, mode])
+  }, [api, base, mode, loadRuns])
   useEffect(() => {
     if (!busy) return
     const leaving = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = '' }
     addEventListener('beforeunload', leaving)
     return () => removeEventListener('beforeunload', leaving)
   }, [busy])
+  // A background run answers with a queued run: ask for its status until it is terminal. A failed
+  // poll stops polling and says so; "Check status" resumes it.
+  useEffect(() => {
+    if (!result || !isPending(workflow, result)) return
+    const controller = new AbortController()
+    const timer = setTimeout(() => {
+      api<WorkflowRun>(
+        `${base}/runs/${encodeURIComponent(result.run_id)}`,
+        'GET',
+        undefined,
+        controller.signal,
+      )
+        .then((latest) => {
+          const next = { ...latest, run_id: latest.id }
+          setPollError('')
+          setResult(next)
+          if (!isPending(workflow, next)) saved()
+        })
+        .catch((e) => {
+          if (!controller.signal.aborted) setPollError(message(e))
+        })
+    }, pollMs)
+    return () => {
+      controller.abort()
+      clearTimeout(timer)
+    }
+  }, [api, base, workflow, result, poll, pollMs, saved])
+  const cancel = async (runId: string) => {
+    setCancelling(runId)
+    setError('')
+    try {
+      const latest = await api<WorkflowRun>(
+        `${base}/runs/${encodeURIComponent(runId)}/cancel`,
+        'POST',
+      )
+      if (result?.run_id === runId) setResult({ ...latest, run_id: latest.id })
+      if (mode === 'config') void loadRuns()
+      saved()
+    } catch (e) {
+      setError(message(e))
+    } finally {
+      setCancelling('')
+    }
+  }
   const submit = async () => {
     if (busy || (mode === 'run' ? !run : !manage || !config)) return
     setBusy(true)
@@ -695,7 +793,7 @@ function WorkflowEditor({
       if (mode === 'run')
         setResult(await api<RunResult>(`${base}/run`, 'POST', { params }))
       else {
-        const editable = editableSchema(bot.config_schema)
+        const editable = editableSchema(workflow.config_schema)
         await api(`${base}/config`, 'PUT', {
           ...config,
           config: Object.fromEntries(
@@ -708,11 +806,18 @@ function WorkflowEditor({
       }
       saved()
     } catch (e) {
-      setError(mode === 'run' ? `Run request failed. Check Runs before retrying; the workflow may still be executing. ${String(e)}` : String(e))
+      setError(
+        mode === 'run'
+          ? `Run request failed. Check Runs before retrying; the workflow may still be executing. ${message(e)}`
+          : message(e),
+      )
     } finally {
       setBusy(false)
     }
   }
+  const pending = result !== null && isPending(workflow, result)
+  const canCancel = (r: { cancellable?: boolean }) =>
+    run && workflow.capabilities.cancel && r.cancellable !== false
   return (
     <div
       className="workflowOverlay"
@@ -725,16 +830,16 @@ function WorkflowEditor({
         tabIndex={-1}
         role="dialog"
         aria-modal="true"
-        aria-label={`${mode === 'run' ? 'Run' : 'Configure'} ${bot.name}`}
+        aria-label={`${mode === 'run' ? 'Run' : 'Configure'} ${workflow.title}`}
         className="workflowEditor"
       >
         <div className="editorHead">
           <div>
             <p className="eyebrow">{mode === 'run' ? 'Run workflow' : 'Workflow'}</p>
             <h2>
-              {mode === 'run' ? 'Run' : 'Configure'} {bot.name}
+              {mode === 'run' ? 'Run' : 'Configure'} {workflow.title}
             </h2>
-            {bot.description && <p>{bot.description}</p>}
+            {workflow.description && <p>{workflow.description}</p>}
           </div>
           <button type="button" className="btn" disabled={busy} onClick={close}>
             Close
@@ -748,7 +853,9 @@ function WorkflowEditor({
         {busy && (
           <p role="status" className="workflowNote">
             {mode === 'run'
-              ? 'Workflow is running. Waiting for its result…'
+              ? workflow.capabilities.execution === 'background'
+                ? 'Starting the workflow…'
+                : 'Workflow is running. Waiting for its result…'
               : 'Saving…'}
           </p>
         )}
@@ -762,15 +869,49 @@ function WorkflowEditor({
                 Result
               </h3>
               <p>{result.summary}</p>
+              {pending && (
+                <p role="status" className="workflowNote">
+                  Running in the background. Closing this dialog does not stop
+                  the run; its outcome appears under Runs.
+                </p>
+              )}
+              {pollError && (
+                <p role="alert" className="error">
+                  Status unavailable: {pollError}
+                </p>
+              )}
               {result.error && (
                 <p role="alert" className="error">
                   {result.error}
                 </p>
               )}
+              {pending && (
+                <div className="editorActions">
+                  {pollError && (
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => setPoll((n) => n + 1)}
+                    >
+                      Check status
+                    </button>
+                  )}
+                  {canCancel(result) && (
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={cancelling !== ''}
+                      onClick={() => void cancel(result.run_id)}
+                    >
+                      {cancelling ? 'Cancelling…' : 'Cancel run'}
+                    </button>
+                  )}
+                </div>
+              )}
             </section>
           ) : (
             <Form
-              schema={bot.run_params_schema ?? { type: 'object' }}
+              schema={workflow.run_params_schema ?? { type: 'object' }}
               validator={validator}
               formData={params}
               onChange={(e) => setParams(e.formData ?? {})}
@@ -834,6 +975,16 @@ function WorkflowEditor({
                       </summary>
                       <p>{r.summary || '(no summary)'}</p>
                       {r.error && <p className="error">{r.error}</p>}
+                      {r.cancellable && canCancel(r) && (
+                        <button
+                          type="button"
+                          className="btn small"
+                          disabled={cancelling !== ''}
+                          onClick={() => void cancel(r.id)}
+                        >
+                          {cancelling === r.id ? 'Cancelling…' : 'Cancel run'}
+                        </button>
+                      )}
                     </details>
                   ))
                 )}
@@ -852,7 +1003,7 @@ function WorkflowEditor({
                   />
                   <span>Enabled</span>
                 </label>
-                {Object.entries(bot.config_schema.properties ?? {})
+                {Object.entries(workflow.config_schema.properties ?? {})
                   .filter(
                     ([, p]) =>
                       p &&
@@ -879,7 +1030,7 @@ function WorkflowEditor({
                     </p>
                   ))}
                 <Form
-                  schema={editableSchema(bot.config_schema)}
+                  schema={editableSchema(workflow.config_schema)}
                   validator={validator}
                   formData={config.config}
                   onChange={(e) =>

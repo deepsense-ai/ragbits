@@ -1,4 +1,4 @@
-import type { BotSummary, BotWindowStats } from './types'
+import type { WindowStats, Workflow } from './types'
 
 export function relativeTime(
   iso: string | null,
@@ -26,7 +26,7 @@ export interface SuccessRate {
   volume: number
 }
 
-export function successRate(window: BotWindowStats): SuccessRate {
+export function successRate(window: WindowStats): SuccessRate {
   const volume = window.successful + window.failed
   return { rate: volume === 0 ? null : window.successful / volume, volume }
 }
@@ -48,24 +48,24 @@ export function formatRate({ rate, volume }: SuccessRate): string {
 
 type WindowKey = 'window_24h' | 'window_7d'
 
-/** Sum a stats window across all bots into a single fleet-wide window. */
+/** Sum a stats window across all workflows into a single project-wide window. */
 export function aggregateWindow(
-  bots: BotSummary[],
+  workflows: Workflow[],
   key: WindowKey,
-): BotWindowStats {
-  return bots.reduce(
-    (acc, bot) => ({
-      successful: acc.successful + bot.stats[key].successful,
-      failed: acc.failed + bot.stats[key].failed,
+): WindowStats {
+  return workflows.reduce(
+    (acc, workflow) => ({
+      successful: acc.successful + workflow.stats[key].successful,
+      failed: acc.failed + workflow.stats[key].failed,
     }),
     { successful: 0, failed: 0 },
   )
 }
 
 /** Count workflows whose 24h success rate is in the danger band (<70%). */
-export function countFailing(bots: BotSummary[]): number {
-  return bots.filter((bot) => {
-    const { rate } = successRate(bot.stats.window_24h)
+export function countFailing(workflows: Workflow[]): number {
+  return workflows.filter((workflow) => {
+    const { rate } = successRate(workflow.stats.window_24h)
     return rate !== null && rate < 0.7
   }).length
 }
