@@ -18,6 +18,8 @@ import {
     type Override,
     type PermissionInfo,
     type Role,
+    SIMULATIONS_READ,
+    SIMULATIONS_RUN,
     toLocalInput,
 } from './permissions'
 
@@ -154,6 +156,31 @@ describe('byGroup', () => {
             ['One', 2],
             ['Two', 1],
         ])
+    })
+})
+
+describe('simulation permissions', () => {
+    it('are the launcher ids the Rust catalogue checks', () => {
+        expect(SIMULATIONS_READ).toBe('simulations.read')
+        expect(SIMULATIONS_RUN).toBe('simulations.run')
+    })
+
+    // Read and run are scoped independently: reading one project's results grants nothing for
+    // another, and running is its own grant rather than implied by, or implying, read.
+    it('scope read and run to projects independently', () => {
+        const resolved = effectivePermissions(
+            role([
+                { permission: SIMULATIONS_READ, projects: ['travel', 'shop'] },
+                { permission: SIMULATIONS_RUN, projects: ['travel'] },
+            ]),
+            [entry('deny', SIMULATIONS_RUN, ['travel'], null), entry('allow', SIMULATIONS_RUN, ['shop'])],
+            NOW,
+        )
+        expect(allows(resolved, SIMULATIONS_READ, 'travel')).toBe(true)
+        expect(allows(resolved, SIMULATIONS_RUN, 'travel')).toBe(false)
+        expect(allows(resolved, SIMULATIONS_RUN, 'shop')).toBe(true)
+        expect(allows(resolved, SIMULATIONS_READ, 'crm')).toBe(false)
+        expect(allows(resolved, SIMULATIONS_READ, null)).toBe(false)
     })
 })
 

@@ -36,6 +36,8 @@ pub struct PermissionInfo {
 pub const WORKFLOWS_READ: &str = "workflows.read";
 pub const WORKFLOWS_MANAGE: &str = "workflows.manage";
 pub const WORKFLOWS_RUN: &str = "workflows.run";
+pub const SIMULATIONS_READ: &str = "simulations.read";
+pub const SIMULATIONS_RUN: &str = "simulations.run";
 pub const PROJECTS_READ: &str = "projects.read";
 pub const PROJECTS_OPERATE: &str = "projects.operate";
 pub const PROJECTS_REGISTER: &str = "projects.register";
@@ -86,6 +88,21 @@ pub const CATALOGUE: &[PermissionInfo] = &[
         group: "Workflows",
         label: "Run workflows",
         help: "Manually execute workflows, including their external actions.",
+        scopable: true,
+    },
+    PermissionInfo {
+        id: SIMULATIONS_READ,
+        group: "Simulations",
+        label: "Read simulations",
+        help: "See a project's simulation targets and the transcripts and results of its runs.",
+        scopable: true,
+    },
+    PermissionInfo {
+        id: SIMULATIONS_RUN,
+        group: "Simulations",
+        label: "Run simulations",
+        help: "Start and cancel simulated conversations against a project's test targets, using \
+               the project's model budget.",
         scopable: true,
     },
     PermissionInfo {
@@ -273,6 +290,18 @@ mod tests {
             let entry = lookup(id).expect("a governing permission is missing from the catalogue");
             assert!(!entry.scopable, "{id} must be launcher-wide: it governs the launcher itself");
         }
+    }
+
+    /// Both simulation permissions gate routes with the project in the path, so each is narrowable
+    /// to named projects, and on its own: holding one never implies the other.
+    #[test]
+    fn the_simulation_permissions_are_declared_separately_and_scopable() {
+        for id in [SIMULATIONS_READ, SIMULATIONS_RUN] {
+            let entry = lookup(id).expect("a simulation permission is missing from the catalogue");
+            assert!(entry.scopable, "{id} must be narrowable to projects");
+            assert_eq!(entry.group, "Simulations");
+        }
+        assert_ne!(SIMULATIONS_READ, SIMULATIONS_RUN);
     }
 
     /// The console renders the catalogue in the order it arrives, grouped by `group`. Entries of

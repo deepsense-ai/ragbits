@@ -227,3 +227,7 @@ export const fromLocalInput = (value: string): string | null => {
 export const WORKFLOWS_READ = 'workflows.read'
 export const WORKFLOWS_MANAGE = 'workflows.manage'
 export const WORKFLOWS_RUN = 'workflows.run'
+// Simulations: read shows the page and its run history; run adds starting and cancelling. Each is
+// project-scoped on its own — run without read offers nothing, since the page cannot be opened.
+export const SIMULATIONS_READ = 'simulations.read'
+export const SIMULATIONS_RUN = 'simulations.run'

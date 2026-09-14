@@ -1398,7 +1398,7 @@ async fn relay_to_project(
     scope: Scope,
     timeout: std::time::Duration,
 ) -> Response {
-    match relay_raw(state, target, method, path, body, scope, timeout).await {
+    let mut response = match relay_raw(state, target, method, path, body, scope, timeout).await {
         Ok(relayed) => (
             relayed.status,
             [
@@ -1409,7 +1409,14 @@ async fn relay_to_project(
         )
             .into_response(),
         Err(response) => *response,
+    };
+    if matches!(scope, Scope::SimulationsRead | Scope::SimulationsRun) {
+        response.headers_mut().insert(
+            hyper::header::CACHE_CONTROL,
+            hyper::header::HeaderValue::from_static("no-store"),
+        );
     }
+    response
 }
 
 async fn relay_raw(
@@ -4293,6 +4300,315 @@ pub async fn workflow_run_cancel(
         std::time::Duration::from_secs(60),
     )
     .await
+}
+
+// --- simulations ---------------------------------------------------------------------------------
+//
+// A project's simulations (`ragbits.simulations.v1`, the `simulations` extension) are relayed on five
+// fixed routes and nothing else: the launcher never forwards an operator-chosen path, query or
+// header to them. Every call is signed for the answering instance with a simulations scope, the
+// route gate has already checked the operator's permission for the project in the path, and a run
+// body is re-serialized from the typed contract shape, so a field the contract does not name — a
+// key, a token, an upstream URL — is refused here rather than carried to the project.
+//
+// The bounds below are the launcher's outer fence. The project validates the same body again with
+// its own, possibly tighter, limits; what the launcher guarantees is that an oversized or
+// malformed body never costs the project a signed call.
+
+/// Starting, listing, reading and cancelling a run are all bookkeeping on the project: a run is
+/// executed in the background and the start answers `202` before any turn is taken.
+const SIMULATIONS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+/// The largest run body the launcher reads. Twenty tasks of maximal text fit well inside it.
+pub const SIMULATION_BODY_LIMIT: usize = 256 * 1024;
+const SIMULATION_MAX_TURNS: u32 = 30;
+const SIMULATION_MAX_TASKS: usize = 20;
+const SIMULATION_MAX_TARGET_ID: usize = 128;
+const SIMULATION_MAX_NAME: usize = 200;
+const SIMULATION_MAX_TEXT: usize = 4_000;
+const SIMULATION_MAX_RUNS_LIMIT: u32 = 100;
+
+/// `POST /runs`, exactly as the contract states it. `deny_unknown_fields` at every level is what
+/// keeps anything but these fields — a credential included — from crossing to the project.
+#[derive(Debug, Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SimulationRunBody {
+    target_id: String,
+    scenario: SimulationScenario,
+    max_turns: u32,
+}
+
+#[derive(Debug, Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct SimulationScenario {
+    name: String,
+    persona: String,
+    tasks: Vec<SimulationTask>,
+}
+
+/// An empty `expected` is structurally valid and relayed as such: whether a task with nothing to
+/// check can pass is the project's checker's decision (it cannot), not a shape error.
+#[derive(Debug, Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct SimulationTask {
+    goal: String,
+    expected: String,
+}
+
+/// `GET /runs?limit=N` — the only query the list relays.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SimulationRunsQuery {
+    limit: Option<u32>,
+}
+
+impl SimulationRunBody {
+    /// The sentence an operator reads for the first bound the body breaks, or `None` when it fits.
+    fn violation(&self) -> Option<&'static str> {
+        let target = &self.target_id;
+        if target.len() > SIMULATION_MAX_TARGET_ID || !is_relayable_user_id(target) {
+            return Some("target_id must be 1-128 characters of letters, digits and '_-.@+'");
+        }
+        if !(1..=SIMULATION_MAX_TURNS).contains(&self.max_turns) {
+            return Some("max_turns must be between 1 and 30");
+        }
+        let scenario = &self.scenario;
+        if scenario.name.trim().is_empty() || scenario.name.chars().count() > SIMULATION_MAX_NAME {
+            return Some("scenario.name must be 1-200 characters");
+        }
+        if scenario.persona.chars().count() > SIMULATION_MAX_TEXT {
+            return Some("scenario.persona must be at most 4000 characters");
+        }
+        if scenario.tasks.is_empty() || scenario.tasks.len() > SIMULATION_MAX_TASKS {
+            return Some("scenario.tasks must hold between 1 and 20 tasks");
+        }
+        let too_long = |text: &str| text.chars().count() > SIMULATION_MAX_TEXT;
+        if scenario.tasks.iter().any(|task| too_long(&task.goal) || too_long(&task.expected)) {
+            return Some("a task's goal and expected must each be at most 4000 characters");
+        }
+        None
+    }
+}
+
+/// A run id as the project mints it: 32 lowercase hex digits, and nothing a path could be steered by.
+fn is_simulation_run_id(id: &str) -> bool {
+    id.len() == 32 && id.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn simulation_refusal(detail: &str) -> Response {
+    (StatusCode::UNPROCESSABLE_ENTITY, Json(serde_json::json!({"detail": detail}))).into_response()
+}
+
+/// The project's simulation targets and limits. Read scope.
+pub async fn simulations_describe(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+) -> Response {
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::GET,
+        "/api/console/simulations",
+        None,
+        Scope::SimulationsRead,
+        SIMULATIONS_TIMEOUT,
+    )
+    .await
+}
+
+/// Recent runs, newest first. Read scope; only `limit` is relayed, rebuilt from its parsed value.
+pub async fn simulation_runs(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    Query(query): Query<SimulationRunsQuery>,
+) -> Response {
+    let mut path = "/api/console/simulations/runs".to_string();
+    if let Some(limit) = query.limit {
+        if !(1..=SIMULATION_MAX_RUNS_LIMIT).contains(&limit) {
+            return simulation_refusal("limit must be between 1 and 100");
+        }
+        path.push_str(&format!("?limit={limit}"));
+    }
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::GET,
+        &path,
+        None,
+        Scope::SimulationsRead,
+        SIMULATIONS_TIMEOUT,
+    )
+    .await
+}
+
+/// Start a run. Run scope: it spends the project's model budget against a test target.
+pub async fn simulation_start(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    Json(body): Json<SimulationRunBody>,
+) -> Response {
+    if let Some(detail) = body.violation() {
+        return simulation_refusal(detail);
+    }
+    let Ok(body) = serde_json::to_value(&body) else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::POST,
+        "/api/console/simulations/runs",
+        Some(body),
+        Scope::SimulationsRun,
+        SIMULATIONS_TIMEOUT,
+    )
+    .await
+}
+
+/// One run with its turns, polled by the console until it is terminal. Read scope.
+pub async fn simulation_run_status(
+    State(state): State<AppState>,
+    Path((name, run)): Path<(String, String)>,
+) -> Response {
+    if !is_simulation_run_id(&run) {
+        return simulation_refusal("a run id is 32 lowercase hex digits");
+    }
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::GET,
+        &format!("/api/console/simulations/runs/{run}"),
+        None,
+        Scope::SimulationsRead,
+        SIMULATIONS_TIMEOUT,
+    )
+    .await
+}
+
+/// Cancel one run. Run scope, like starting one: stopping a run changes it. No body is relayed.
+pub async fn simulation_run_cancel(
+    State(state): State<AppState>,
+    Path((name, run)): Path<(String, String)>,
+) -> Response {
+    if !is_simulation_run_id(&run) {
+        return simulation_refusal("a run id is 32 lowercase hex digits");
+    }
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::POST,
+        &format!("/api/console/simulations/runs/{run}/cancel"),
+        None,
+        Scope::SimulationsRun,
+        SIMULATIONS_TIMEOUT,
+    )
+    .await
+}
+
+#[cfg(test)]
+mod simulation_tests {
+    use super::{is_simulation_run_id, SimulationRunBody};
+
+    fn run_body() -> serde_json::Value {
+        serde_json::json!({
+            "target_id": "support-bot",
+            "scenario": {
+                "name": "refund",
+                "persona": "An impatient customer.",
+                "tasks": [{"goal": "Ask for a refund", "expected": "refund"}],
+            },
+            "max_turns": 5,
+        })
+    }
+
+    fn parsed(value: serde_json::Value) -> Result<SimulationRunBody, serde_json::Error> {
+        serde_json::from_value(value)
+    }
+
+    #[test]
+    fn a_contract_body_is_relayed_as_exactly_the_contract_fields() {
+        let body = parsed(run_body()).unwrap();
+        assert_eq!(body.violation(), None);
+        assert_eq!(serde_json::to_value(&body).unwrap(), run_body());
+    }
+
+    /// Nothing the contract does not name crosses to the project, at any level of the body.
+    #[test]
+    fn an_unknown_field_is_refused_rather_than_forwarded() {
+        let mut top = run_body();
+        top["api_key"] = "sk-secret".into();
+        let mut scenario = run_body();
+        scenario["scenario"]["authorization"] = "Bearer x".into();
+        let mut task = run_body();
+        task["scenario"]["tasks"][0]["token"] = "x".into();
+        for body in [top, scenario, task] {
+            assert!(parsed(body).is_err());
+        }
+    }
+
+    #[test]
+    fn max_turns_is_bounded_to_one_through_thirty() {
+        for (turns, fits) in [(0, false), (1, true), (30, true), (31, false)] {
+            let mut body = run_body();
+            body["max_turns"] = turns.into();
+            assert_eq!(parsed(body).unwrap().violation().is_none(), fits, "max_turns {turns}");
+        }
+        for turns in [serde_json::json!(-1), serde_json::json!(2.5), serde_json::json!("5")] {
+            let mut body = run_body();
+            body["max_turns"] = turns;
+            assert!(parsed(body).is_err());
+        }
+    }
+
+    #[test]
+    fn texts_task_counts_and_target_ids_are_bounded() {
+        let long = "x".repeat(4_001);
+        let task = serde_json::json!({"goal": "g", "expected": "e"});
+        let cases: Vec<(&str, serde_json::Value)> = vec![
+            ("/target_id", "".into()),
+            ("/target_id", "../admin".into()),
+            ("/target_id", "a/b".into()),
+            ("/target_id", "t".repeat(129).into()),
+            ("/scenario/name", " ".into()),
+            ("/scenario/name", "n".repeat(201).into()),
+            ("/scenario/persona", long.clone().into()),
+            ("/scenario/tasks", serde_json::json!([])),
+            ("/scenario/tasks", serde_json::Value::Array(vec![task; 21])),
+            ("/scenario/tasks/0/goal", long.clone().into()),
+            ("/scenario/tasks/0/expected", long.into()),
+        ];
+        for (pointer, value) in cases {
+            let mut body = run_body();
+            *body.pointer_mut(pointer).unwrap() = value;
+            assert!(parsed(body).unwrap().violation().is_some(), "{pointer} should be refused");
+        }
+    }
+
+    /// A missing `expected` is a shape error; an empty one is the checker's to fail, not ours.
+    #[test]
+    fn expected_must_be_present_but_may_be_empty() {
+        let mut missing = run_body();
+        missing["scenario"]["tasks"][0].as_object_mut().unwrap().remove("expected");
+        assert!(parsed(missing).is_err());
+        let mut empty = run_body();
+        empty["scenario"]["tasks"][0]["expected"] = "".into();
+        assert_eq!(parsed(empty).unwrap().violation(), None);
+    }
+
+    #[test]
+    fn a_run_id_is_exactly_thirty_two_lowercase_hex_digits() {
+        assert!(is_simulation_run_id("0123456789abcdef0123456789abcdef"));
+        for id in [
+            "",
+            "0123456789abcdef0123456789abcde",
+            "0123456789abcdef0123456789abcdef0",
+            "0123456789ABCDEF0123456789ABCDEF",
+            "0123456789abcdef0123456789abcdeg",
+            "0123456789abcdef/123456789abcdef",
+            "..",
+        ] {
+            assert!(!is_simulation_run_id(id), "{id:?}");
+        }
+    }
 }
 
 /// A project's permissions administration, relayed (ADR 0107).

@@ -48,6 +48,7 @@ Thumbs.db
 .claude/worktrees
 /target/
 /.ragbits/
+/.ragbits-simulation-lab/
 # An example run from its own directory creates its state there instead of at the repo root
 # (`load_dotenv`/state resolution both start from the working directory). Same file, same reason
 # to keep it out of git — and it holds real accounts once anyone signs in.

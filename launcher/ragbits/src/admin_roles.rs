@@ -549,6 +549,8 @@ pub fn built_in_roles(now: &str) -> Vec<RoleRow> {
         p::WORKFLOWS_READ,
         p::WORKFLOWS_MANAGE,
         p::WORKFLOWS_RUN,
+        p::SIMULATIONS_READ,
+        p::SIMULATIONS_RUN,
         p::PROJECTS_REGISTER,
         p::PROJECTS_DELETE,
         p::CONSOLE_USERS_READ,
@@ -978,6 +980,10 @@ mod tests {
             assert!(admin.allows(id, None));
         }
         assert!(admin.allows(p::PROJECTS_REGISTER, None) && admin.allows(p::PROJECTS_DELETE, None));
+        // Simulations spend a project's model budget, so like workflows they start at admin.
+        assert!(admin.allows(p::SIMULATIONS_READ, None) && admin.allows(p::SIMULATIONS_RUN, None));
+        assert!(!manager.allows(p::SIMULATIONS_READ, None));
+        assert!(!manager.allows(p::SIMULATIONS_RUN, None));
         // Every tier contains the one below it, which is what the old `>=` meant.
         for entry in p::CATALOGUE {
             if viewer.allows(entry.id, None) {

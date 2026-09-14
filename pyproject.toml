@@ -28,6 +28,7 @@ dependencies = [
     "rb2-files",
     "rb2-analytics",
     "rb2-workflows",
+    "rb2-simulations",
     "rb2-provider-kubernetes",
 ]
 
@@ -75,6 +76,7 @@ rb2-search = { workspace = true }
 rb2-files = { workspace = true }
 rb2-analytics = { workspace = true }
 rb2-workflows = { workspace = true }
+rb2-simulations = { workspace = true }
 rb2-provider-kubernetes = { workspace = true }
 
 [dependency-groups]
@@ -136,6 +138,7 @@ root_packages = [
     "rb2.search",
     "rb2.settings",
     "rb2.shares",
+    "rb2.simulations",
     "rb2.skills",
     "rb2.workflows",
 ]
@@ -189,6 +192,7 @@ forbidden_modules = [
     "rb2.search",
     "rb2.settings",
     "rb2.shares",
+    "rb2.simulations",
     "rb2.skills",
     "rb2.workflows",
 ]
@@ -221,6 +225,7 @@ forbidden_modules = [
     "rb2.provider_kubernetes",
     "rb2.search",
     "rb2.settings",
+    "rb2.simulations",
     "rb2.skills",
     "rb2.workflows",
 ]

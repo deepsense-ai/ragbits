@@ -1,0 +1,14 @@
+{
+  "name": "Return-policy questions",
+  "persona": "A concise customer who asks one practical question at a time.",
+  "tasks": [
+    {
+      "goal": "Ask how long you have to return a purchase.",
+      "expected": "30 days"
+    },
+    {
+      "goal": "Ask what proof of purchase you must provide.",
+      "expected": "receipt"
+    }
+  ]
+}

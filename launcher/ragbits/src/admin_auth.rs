@@ -1795,4 +1795,123 @@ mod gate {
             assert_eq!(response.status(), expected, "{method} {path}");
         }
     }
+
+    /// Simulations: every read passes `simulations.read`, starting and cancelling pass
+    /// `simulations.run`, neither implies the other, and both are narrowed to the project in the
+    /// path. A call that clears its gate and the launcher's shape checks reaches the relay, which
+    /// answers 404 because the test registry holds no project; a shape refusal answers before it.
+    #[tokio::test]
+    async fn simulation_routes_enforce_read_run_project_and_shape() {
+        let state = state();
+        settled_account(&state, "root@corp", "admin");
+        scoped_role(&state, "sim-reader", crate::admin_permissions::SIMULATIONS_READ, &["visible"]);
+        scoped_role(&state, "sim-runner", crate::admin_permissions::SIMULATIONS_RUN, &["visible"]);
+        let reader = settled_account(&state, "reader@corp", "sim-reader");
+        let runner = settled_account(&state, "runner@corp", "sim-runner");
+
+        let base = "/ragbits/api/agents/visible/simulations";
+        let runs = "/ragbits/api/agents/visible/simulations/runs";
+        let run = "/ragbits/api/agents/visible/simulations/runs/0123456789abcdef0123456789abcdef";
+        let cancel =
+            "/ragbits/api/agents/visible/simulations/runs/0123456789abcdef0123456789abcdef/cancel";
+        let body = serde_json::json!({
+            "target_id": "echo",
+            "scenario": {"name": "s", "persona": "p", "tasks": [{"goal": "g", "expected": "e"}]},
+            "max_turns": 3,
+        })
+        .to_string();
+        let mut with_key: serde_json::Value = serde_json::from_str(&body).unwrap();
+        with_key["api_key"] = "sk-secret".into();
+        let with_key = with_key.to_string();
+        let mut too_many_turns: serde_json::Value = serde_json::from_str(&body).unwrap();
+        too_many_turns["max_turns"] = 31.into();
+        let too_many_turns = too_many_turns.to_string();
+        let oversized = format!(
+            r#"{{"target_id":"echo","scenario":{{"name":"s","persona":"{}","tasks":[]}},"max_turns":1}}"#,
+            "x".repeat(crate::admin::SIMULATION_BODY_LIMIT)
+        );
+
+        let secret_base = "/ragbits/api/agents/secret/simulations";
+        let secret_runs = "/ragbits/api/agents/secret/simulations/runs";
+        let limit = |value: &str| format!("{runs}?{value}");
+        let (limit_20, limit_0, limit_101, url_query) =
+            (limit("limit=20"), limit("limit=0"), limit("limit=101"), limit("url=http://x"));
+        let unrouted = "/ragbits/api/agents/visible/simulations/anything";
+        let (body, with_key, too_many_turns, oversized) =
+            (body.as_str(), with_key.as_str(), too_many_turns.as_str(), oversized.as_str());
+        let (limit_20, limit_0, limit_101, url_query) =
+            (limit_20.as_str(), limit_0.as_str(), limit_101.as_str(), url_query.as_str());
+
+        let cases: Vec<(&String, &str, &str, &str, StatusCode)> = vec![
+            // Reads: the reader reaches them, for its own project only.
+            (&reader, "GET", base, "", StatusCode::NOT_FOUND),
+            (&reader, "GET", runs, "", StatusCode::NOT_FOUND),
+            (&reader, "GET", limit_20, "", StatusCode::NOT_FOUND),
+            (&reader, "GET", run, "", StatusCode::NOT_FOUND),
+            (&reader, "GET", secret_base, "", StatusCode::FORBIDDEN),
+            (&reader, "GET", secret_runs, "", StatusCode::FORBIDDEN),
+            // …and no mutation.
+            (&reader, "POST", runs, body, StatusCode::FORBIDDEN),
+            (&reader, "POST", cancel, "", StatusCode::FORBIDDEN),
+            // Run permission: mutations only, for its own project only.
+            (&runner, "POST", runs, body, StatusCode::NOT_FOUND),
+            (&runner, "POST", cancel, "", StatusCode::NOT_FOUND),
+            (&runner, "GET", base, "", StatusCode::FORBIDDEN),
+            (&runner, "GET", run, "", StatusCode::FORBIDDEN),
+            (&runner, "POST", secret_runs, body, StatusCode::FORBIDDEN),
+            // Shape: refused by the launcher before anything is signed.
+            (&runner, "POST", runs, with_key, StatusCode::UNPROCESSABLE_ENTITY),
+            (&runner, "POST", runs, too_many_turns, StatusCode::UNPROCESSABLE_ENTITY),
+            (&runner, "POST", runs, "not json", StatusCode::BAD_REQUEST),
+            (&runner, "POST", runs, oversized, StatusCode::PAYLOAD_TOO_LARGE),
+            (
+                &runner,
+                "POST",
+                "/ragbits/api/agents/visible/simulations/runs/0123abcd/cancel",
+                "",
+                StatusCode::UNPROCESSABLE_ENTITY,
+            ),
+            (
+                &runner,
+                "POST",
+                "/ragbits/api/agents/visible/simulations/runs/a%2Fb/cancel",
+                "",
+                StatusCode::UNPROCESSABLE_ENTITY,
+            ),
+            (
+                &reader,
+                "GET",
+                "/ragbits/api/agents/visible/simulations/runs/0123456789ABCDEF0123456789ABCDEF",
+                "",
+                StatusCode::UNPROCESSABLE_ENTITY,
+            ),
+            (&reader, "GET", limit_0, "", StatusCode::UNPROCESSABLE_ENTITY),
+            (&reader, "GET", limit_101, "", StatusCode::UNPROCESSABLE_ENTITY),
+            (&reader, "GET", url_query, "", StatusCode::BAD_REQUEST),
+            // Fixed routes only: nothing beneath them is relayed generically.
+            (&reader, "GET", unrouted, "", StatusCode::NOT_FOUND),
+            (&runner, "DELETE", run, "", StatusCode::METHOD_NOT_ALLOWED),
+        ];
+        for (session, method, path, payload, expected) in cases {
+            let mut request = Request::builder()
+                .method(method)
+                .uri(path)
+                .header("cookie", format!("{}={session}", admin_accounts::SESSION_COOKIE))
+                .header("content-type", "application/json")
+                .body(Body::from(payload.to_owned()))
+                .unwrap();
+            request
+                .extensions_mut()
+                .insert(ConnectInfo(std::net::SocketAddr::from(([203, 0, 113, 9], 4444))));
+            let response = crate::server::admin_routes(&state)
+                .with_state(state.clone())
+                .oneshot(request)
+                .await
+                .unwrap();
+            assert_eq!(response.status(), expected, "{method} {path}");
+            if expected == StatusCode::NOT_FOUND && path != unrouted {
+                assert_eq!(response.headers().get("cache-control").unwrap(), "no-store");
+            }
+        }
+    }
 }

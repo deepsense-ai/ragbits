@@ -61,6 +61,11 @@ pub enum Scope {
     /// two console permissions.
     PermissionsRead,
     PermissionsManage,
+    /// A project's simulation runs (`/api/console/simulations`): list targets and read runs, or
+    /// start and cancel them. Two scopes, because starting a run spends the project's model budget
+    /// against its targets, and observing one does not.
+    SimulationsRead,
+    SimulationsRun,
     /// The launcher's own aggregate API, called *by* an instance (`crate::aggregate`). Its
     /// audience is the launcher rather than an instance.
     Aggregate,
@@ -86,6 +91,8 @@ impl Scope {
             Self::WorkflowsRun => "workflows-run",
             Self::PermissionsRead => "permissions-read",
             Self::PermissionsManage => "permissions-manage",
+            Self::SimulationsRead => "simulations-read",
+            Self::SimulationsRun => "simulations-run",
             Self::Aggregate => "aggregate",
             Self::Project => "project",
             Self::Annotations => "annotations",
@@ -285,6 +292,18 @@ mod tests {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
         let exp = payload["exp"].as_u64().unwrap();
         assert!((now..=now + LIFETIME.as_secs()).contains(&exp), "exp {exp} against now {now}");
+    }
+
+    /// The simulations extension accepts exactly these two scope strings; reading and running are
+    /// separate credentials, so a token minted to poll a run cannot start or cancel one.
+    #[test]
+    fn simulation_tokens_carry_their_own_read_and_run_scopes() {
+        let (_dir, identity) = identity();
+        let public_key = identity.public_key();
+        let read = verify(&identity.mint("travel", Scope::SimulationsRead), &public_key).unwrap();
+        let run = verify(&identity.mint("travel", Scope::SimulationsRun), &public_key).unwrap();
+        assert_eq!(read["scope"], "simulations-read");
+        assert_eq!(run["scope"], "simulations-run");
     }
 
     #[test]

@@ -15,6 +15,7 @@ server for the frontend.
 | [`ragbits_knowledge_desk/`](ragbits_knowledge_desk/README.md) | An **unmodified ragbits v1 `ChatInterface` application** mounted on v2 in one line — references, live updates, followups, tool confirmation and `ChatContext.state` all carried over. | `mise r examples:ragbits-knowledge-desk` |
 | [`analytics_datasets/`](analytics_datasets/README.md) | Two applications configuring **analytics datasets** — support conversations beside native analytics, and shop orders without it — rendered by the same console build. | see its README |
 | [`workflow_ops/`](workflow_ops/README.md) | Two console workflows: an inline release digest and a cancellable background reindex, configured by the application. | `uv run examples/workflow_ops/server.py` |
+| [`agent_simulation/`](agent_simulation/README.md) | Console simulations against an offline fixture or an explicitly configured, tool-free LLM test agent. | see its README |
 | [`agui-components/`](agui-components/README.md) | A standalone FastAPI AG-UI mock server driving the event-browser frontend — every AG-UI event type, wire payload + rendered card. No SDK, no ragbits imports. | `mise r examples:agui-components`   |
 
 [`_shared/`](_shared/README.md) is not an example: it holds the connected-tool classes

@@ -562,6 +562,26 @@ pub(crate) fn admin_routes(state: &AppState) -> Router<AppState> {
             "/ragbits/api/agents/{name}/workflows/{id}/runs/{run}/cancel",
             axum::routing::post(admin::workflow_run_cancel.layer(need(perm::WORKFLOWS_RUN))),
         )
+        // A project's simulations (`ragbits.simulations.v1`): five fixed relays, reads under
+        // `simulations.read` and every mutation — starting and cancelling — under `simulations.run`.
+        .route(
+            "/ragbits/api/agents/{name}/simulations",
+            get(admin::simulations_describe.layer(need(perm::SIMULATIONS_READ))),
+        )
+        .route(
+            "/ragbits/api/agents/{name}/simulations/runs",
+            get(admin::simulation_runs.layer(need(perm::SIMULATIONS_READ)))
+                .post(admin::simulation_start.layer(need(perm::SIMULATIONS_RUN)))
+                .layer(axum::extract::DefaultBodyLimit::max(admin::SIMULATION_BODY_LIMIT)),
+        )
+        .route(
+            "/ragbits/api/agents/{name}/simulations/runs/{run}",
+            get(admin::simulation_run_status.layer(need(perm::SIMULATIONS_READ))),
+        )
+        .route(
+            "/ragbits/api/agents/{name}/simulations/runs/{run}/cancel",
+            post(admin::simulation_run_cancel.layer(need(perm::SIMULATIONS_RUN))),
+        )
         // A project's scopes, relayed to `rb2-permissions` (ADR 0107): the catalog is read-only
         // here, the mappings and assignments are edited under the manage permission.
         .route(
