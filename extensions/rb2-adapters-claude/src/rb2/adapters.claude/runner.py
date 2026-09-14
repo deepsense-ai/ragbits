@@ -22,7 +22,7 @@ from claude_agent_sdk import (
     query,
 )
 from rb2.history.blobs import BlobStore
-from rb2.history.config import claude_agent_model
+from rb2.auth import auth
 from rb2.history.runners._common import CLAUDE_SYSTEM_PROMPT, TurnResult, error_summary, sdk_version
 from rb2.history.stores.claude_store import ClaudeAgentStore
 

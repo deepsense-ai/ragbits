@@ -34,7 +34,8 @@ from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict
-from rb2.history.config import annotations_classify_timeout_s, pydantic_ai_model
+from rb2.demo import pydantic_ai_model
+from rb2.history.config import annotations_classify_timeout_s
 from rb2.serve.launcher import launcher_only
 
 from . import TurnText

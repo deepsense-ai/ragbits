@@ -147,7 +147,7 @@ def test_the_cli_converts_an_export_into_a_stopped_servers_database(tmp_path: Pa
 
     db = Database.open(db_path)
     try:
-        from rb2.serve.schemas import installed_schemas
+        from rb2.core.schemas import installed_schemas
 
         apply_schemas(db, installed_schemas())
         service = SkillService(db, DatabaseFileStorage(db))

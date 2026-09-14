@@ -25,7 +25,7 @@ from pydantic_ai.messages import (
 )
 from pydantic_core import to_jsonable_python
 from rb2.history.blobs import BlobStore, is_blob_ref
-from rb2.history.config import pydantic_ai_model
+from rb2.demo import pydantic_ai_model
 from rb2.history.runners._common import SYSTEM_PROMPT, TurnResult, error_summary, get_weather, sdk_version
 from rb2.history.stores.pydantic_store import PydanticAIStore
 

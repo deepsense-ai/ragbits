@@ -136,7 +136,7 @@ export interface RunResult {
   cancellable?: boolean
 }
 
-export const TERMINAL_STATUSES = ['success', 'failed', 'cancelled']
+export const TERMINAL_STATUSES = ['success', 'failed', 'cancelled', 'skipped', 'approved', 'rejected_by_user']
 
 /**
  * Whether Run is refused while the workflow is switched off. `rb2-workflows` answers 409 then;

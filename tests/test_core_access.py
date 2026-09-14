@@ -270,7 +270,7 @@ def test_the_shares_entry_point_declares_the_shares_id():
 
 
 def test_the_shares_module_is_owned_by_the_ragbits_shares_distribution():
-    from rb2.serve.schemas import schema_owners
+    from rb2.core.schemas import schema_owners
 
     assert schema_owners()["shares"] == "rb2-shares"
 

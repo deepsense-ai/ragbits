@@ -12,7 +12,7 @@ import time
 
 from agents import Agent, Runner, function_tool
 from rb2.history.blobs import BlobStore, is_blob_ref
-from rb2.history.config import openai_agents_model
+from rb2.demo import openai_agents_model
 from rb2.history.runners._common import (
     SYSTEM_PROMPT,
     TurnResult,

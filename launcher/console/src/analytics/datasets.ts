@@ -65,6 +65,7 @@ export interface DatasetPanel {
 }
 
 export interface DatasetDescriptor {
+    legacy_tables?: string[]
     id: string
     version: number
     title: string
@@ -196,11 +197,14 @@ export function parseDescriptor(value: unknown): DatasetDescriptor {
     const panels = (Array.isArray(value.panels) ? value.panels : fail('panels are not a list')).map((panel) => parsePanel(panel, columnNames, datetimes))
     if (new Set(panels.map((panel) => panel.id)).size !== panels.length) fail('it declares a panel twice')
     const limits = isRecord(value.limits) ? value.limits : fail('it declares no limits')
+    const legacy = value.legacy_tables ?? []
+    if (!Array.isArray(legacy) || legacy.length > 16 || legacy.some((key) => typeof key !== 'string' || !NAME.test(key))) fail('legacy_tables is invalid')
     const defaultRows = positiveInt(limits.default_rows, 'default_rows')
     const maxRows = positiveInt(limits.max_rows, 'max_rows')
     if (defaultRows > maxRows) fail('default_rows exceeds max_rows')
     return {
         id: value.id,
+        legacy_tables: legacy,
         version: positiveInt(value.version, 'version'),
         title: text(value.title, 'title', 160),
         description: value.description === undefined ? '' : text(value.description, 'description'),
@@ -262,6 +266,7 @@ export function datasetTable(dataset: DatasetDescriptor, answer: DatasetAnswer):
     const conversation = dataset.columns.find((column) => column.role === 'conversation_id')
     return {
         key: dataset.id,
+        legacyTables: dataset.legacy_tables,
         title: dataset.title,
         schema: Object.fromEntries(dataset.columns.map((column) => [column.name, column.type])),
         rows: answer.rows,

@@ -34,7 +34,7 @@ def _date_rows(items):
 
 
 def test_python_storage_adapter_matches_frozen_reference(tmp_path, monkeypatch):
-    from rb2.serve.schemas import installed_schemas
+    from rb2.core.schemas import installed_schemas
 
     fixture = json.loads(FIXTURE.read_text())
     db = Database.open(tmp_path / "shared.redb")

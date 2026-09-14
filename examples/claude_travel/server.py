@@ -31,7 +31,7 @@ from pathlib import Path
 import rb2
 import uvicorn
 from rb2.adapters.claude import ClaudeAgentAdapter
-from rb2.history.config import claude_agent_model
+from rb2.auth import auth
 from rb2.connections import GOOGLE, OAuth2Resolver, connections
 from rb2.connections.config import google_client_id, google_client_secret
 from rb2.core.config import serve_host, serve_port

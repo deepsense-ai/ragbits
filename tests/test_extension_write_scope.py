@@ -21,7 +21,7 @@ import pytest
 from rb2.connections.store import GRANTS, ConnectionGrantStore
 from rb2.core.schemas import installed_schemas
 from rb2.db import Database, apply_schemas
-from rb2.serve.schemas import installed_schemas
+from rb2.bugreports.store import REPORTS, BugReportStore
 from rb2.feedback import extension as feedback_extension
 from rb2.feedback.store import FEEDBACK, FeedbackStore
 from rb2.history.replication import enqueue_erase, install, tenant_of

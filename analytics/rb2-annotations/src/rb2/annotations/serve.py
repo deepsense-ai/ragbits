@@ -58,11 +58,11 @@ from rb2.core.events import user_messages_from_log, user_messages_from_run_input
 from rb2.core.extension import Extension
 from rb2.core.hooks import TurnHooks
 from rb2.core.store import AguiStore
+from rb2.demo import pydantic_ai_model
 from rb2.history.config import (
     annotations_classify_timeout_s,
     annotations_refresh_interval_s,
     launcher_target,
-    pydantic_ai_model,
 )
 
 from . import (

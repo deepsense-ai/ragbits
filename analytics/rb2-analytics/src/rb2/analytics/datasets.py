@@ -304,6 +304,7 @@ class Dataset:
     default_limit: int = 10_000
     max_limit: int = ROW_CEILING
     deadline_seconds: float = 10.0
+    legacy_tables: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "columns", tuple(self.columns))
@@ -327,6 +328,7 @@ class Dataset:
             "title": self.title,
             "description": self.description,
             "columns": [column.descriptor() for column in self.columns],
+            **({"legacy_tables": list(self.legacy_tables)} if self.legacy_tables else {}),
             "metrics": [metric.descriptor() for metric in self.metrics],
             "panels": [panel.descriptor() for panel in self.panels],
             "limits": {
@@ -374,6 +376,14 @@ def _validate(dataset: Dataset) -> None:
     if not isinstance(dataset.id, str) or not DATASET_ID.fullmatch(dataset.id):
         raise _fail(str(dataset.id), "id must be namespaced lowercase, like 'shop.orders'")
     ident = dataset.id
+    if len(dataset.legacy_tables) > 16 or any(
+        not isinstance(key, str)
+        or not NAME.fullmatch(key)
+        or key in {"conversations", "turns", "annotations", "subagents"}
+        for key in dataset.legacy_tables
+    ):
+        raise _fail(ident, "legacy_tables must contain at most 16 simple table keys")
+    object.__setattr__(dataset, "legacy_tables", tuple(dataset.legacy_tables))
     if isinstance(dataset.version, bool) or not isinstance(dataset.version, int) or dataset.version < 1:
         raise _fail(ident, "version must be a positive integer")
     _text(ident, "title", dataset.title, MAX_TITLE)
@@ -500,12 +510,17 @@ def validate_datasets(datasets: Sequence[Dataset]) -> tuple[Dataset, ...]:
     if len(checked) > MAX_DATASETS:
         raise DatasetDefinitionError(f"at most {MAX_DATASETS} analytics datasets")
     seen: set[str] = set()
+    legacy: set[str] = set()
     for dataset in checked:
         if not isinstance(dataset, Dataset):
             raise DatasetDefinitionError(f"analytics datasets must be Dataset instances, got {type(dataset).__name__}")
         if dataset.id in seen:
             raise DatasetDefinitionError(f"duplicate analytics dataset {dataset.id!r}")
         seen.add(dataset.id)
+        for key in dataset.legacy_tables:
+            if key in legacy:
+                raise DatasetDefinitionError(f"duplicate analytics legacy table {key!r}")
+            legacy.add(key)
     return checked
 
 

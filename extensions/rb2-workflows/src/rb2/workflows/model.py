@@ -29,11 +29,15 @@ from pydantic import BaseModel, ConfigDict, Field
 #: A workflow id is a path segment the launcher relays and a key an adapter stores: lower-case,
 #: digits, ``-`` and ``_``, at most 64 characters.
 WORKFLOW_ID_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}\Z")
-#: Run ids are minted by the feature (``uuid4().hex``), so anything else cannot name a run.
-RUN_ID_RE = re.compile(r"[0-9a-f]{32}\Z")
+#: New runs use ``uuid4().hex``; hyphenated UUIDs keep existing application history links valid.
+RUN_ID_RE = re.compile(r"(?:[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\Z")
 
-RunStatus = Literal["queued", "running", "success", "failed", "cancelled"]
-TERMINAL_STATUSES: frozenset[str] = frozenset({"success", "failed", "cancelled"})
+RunStatus = Literal[
+    "queued", "running", "pending", "success", "failed", "cancelled", "skipped", "approved", "rejected_by_user"
+]
+TERMINAL_STATUSES: frozenset[str] = frozenset(
+    {"success", "failed", "cancelled", "skipped", "approved", "rejected_by_user"}
+)
 
 #: The marker the console reads to show a configuration property read-only (the key the existing
 #: schema-driven console already honours).
@@ -70,11 +74,15 @@ class RunContext(Generic[C, P]):
 
 
 class RunResult(BaseModel):
-    """How an inline run finished."""
+    """An inline operation's outcome, including a proposal awaiting external approval.
+
+    Pending proposals remain mutable in shared history until approved or rejected. Skipped and
+    approval outcomes do not count as successful execution in the catalogue's health metrics.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
-    status: Literal["success", "failed"]
+    status: Literal["success", "failed", "pending", "skipped", "approved", "rejected_by_user"]
     summary: str = Field(default="", max_length=4_000)
     error: str | None = Field(default=None, max_length=4_000)
     output: dict[str, Any] | None = None

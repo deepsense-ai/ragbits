@@ -10,7 +10,7 @@ from __future__ import annotations
 import gc
 
 import pytest
-from rb2.history.cli import main
+from rb2.history.tables import CONVERSATIONS, CORE_SCHEMA, MESSAGES, now_utc
 from rb2.db import Database, apply_schemas
 from rb2.history_cli import main
 

@@ -27,6 +27,8 @@ export interface ConversationLink {
 }
 
 export interface LoadedTable {
+    /** Old durable keys resolved without rewriting the saved layout; supports rollback. */
+    legacyTables?: string[]
     /** The durable table key a saved panel names. */
     key: string
     /** What "Add panel" calls it. */
@@ -164,6 +166,12 @@ export function combineLoads(outcomes: readonly SourceLoad[]): CombinedLoad {
     const tables: LoadedTable[] = []
     const clauses: string[] = []
     const keys = new Set<string>()
+    const replacements = new Map<string, LoadedTable>()
+    for (const table of outcomes.flatMap((outcome) => outcome.tables)) {
+        for (const key of table.legacyTables ?? []) {
+            if (!['conversations', 'turns', 'annotations', 'subagents'].includes(key) && !replacements.has(key)) replacements.set(key, table)
+        }
+    }
     for (const outcome of outcomes) {
         for (const table of outcome.tables) {
             if (keys.has(table.key)) {
@@ -171,9 +179,18 @@ export function combineLoads(outcomes: readonly SourceLoad[]): CombinedLoad {
                 continue
             }
             keys.add(table.key)
-            tables.push(table)
+            const replacement = replacements.get(table.key)
+            tables.push(replacement ? { ...replacement, key: table.key, legacyTables: [] } : table)
         }
         if (outcome.summary) clauses.push(outcome.summary)
+    }
+    // Aliases remain usable even when the application has retired its old facts endpoint.
+    // Persisted table keys and panel ids remain untouched, so rollback needs no data rewrite.
+    for (const [key, table] of replacements) {
+        if (!keys.has(key)) {
+            keys.add(key)
+            tables.push({ ...table, key, legacyTables: [] })
+        }
     }
     return {
         tables,

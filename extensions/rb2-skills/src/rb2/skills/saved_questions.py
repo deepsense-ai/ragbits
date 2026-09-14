@@ -217,7 +217,7 @@ def main(argv: list[str] | None = None) -> int:
     from datetime import datetime, timezone
 
     from rb2.core.files import DatabaseFileStorage, LocalDirectoryFileStorage
-    from rb2.serve.schemas import installed_schemas
+    from rb2.core.schemas import installed_schemas
     from rb2.ext.record import installed_schemas
 
     questions = load_export(args.export)

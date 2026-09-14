@@ -145,7 +145,7 @@ def backfill(
     Opens ONE read snapshot for the whole walk — the instance is stopped, and a snapshot is what
     makes the deterministic turn ids mean the same thing from the first batch to the last.
     ``dry_run`` walks and counts without touching the sink. ``schemas`` is the module set the
-    server applied at boot (``rb2.serve.schemas.installed_schemas``) — handed in, because the
+    server applied at boot (``rb2.core.schemas.installed_schemas``) — handed in, because the
     storage layer does not know which extensions a server runs with.
     """
     report = BackfillReport()

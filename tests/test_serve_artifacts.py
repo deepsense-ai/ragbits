@@ -15,7 +15,7 @@ from rb2.core import artifacts
 from rb2.core.adapter import TurnContext
 from rb2.core.artifacts import (
     ArtifactSink,
-    _UploadLimits,
+    UploadLimits,
     attachment_parts,
     dehydrate_attachments,
     drain_artifacts,
@@ -122,13 +122,13 @@ def test_reject_attachments_flags_data_sources_over_the_per_part_limit():
             ]
         )
     )
-    rejection = reject_attachments(parts, _UploadLimits(max_bytes=1000))
+    rejection = reject_attachments(parts, UploadLimits(max_bytes=1000))
     assert rejection is not None
     message, code = rejection
     assert code == "attachment_too_large"
     assert "big.txt" in message
 
-    assert reject_attachments(parts, _UploadLimits(max_bytes=1_000_000)) is None
+    assert reject_attachments(parts, UploadLimits(max_bytes=1_000_000)) is None
     assert reject_attachments(parts) is None  # core's default cap is far above 5 KB
     assert reject_attachments([]) is None
 
@@ -153,7 +153,7 @@ def _parts(*specs: tuple[str, str]) -> list:
 def test_reject_attachments_applies_the_applications_limits():
     """The application narrows core's caps (ADR 0102): a count it set, a type list it set — the same
     values the composer reads, so what the browser refuses and what the gate refuses agree."""
-    limits = _UploadLimits(max_count=1, allowed_mime_types=("image/png", "application/pdf"))
+    limits = UploadLimits(max_count=1, allowed_mime_types=("image/png", "application/pdf"))
 
     assert reject_attachments(_parts(("image", "image/png")), limits) is None
 
@@ -178,42 +178,42 @@ def test_reject_attachments_applies_the_applications_limits():
 def test_reject_attachments_applies_the_applications_total_cap():
     # Each test part carries five bytes, which the gate estimates from its 8-character base64 as 6
     # (padding counts — the estimate errs high, never low).
-    limits = _UploadLimits(max_bytes=5, max_total_bytes=6)
+    limits = UploadLimits(max_bytes=5, max_total_bytes=6)
 
     rejection = reject_attachments(_parts(("image", "image/png")), limits)
     assert rejection is not None and rejection[1] == "attachment_too_large"
 
-    limits = _UploadLimits(max_bytes=6, max_total_bytes=6)
+    limits = UploadLimits(max_bytes=6, max_total_bytes=6)
     assert reject_attachments(_parts(("image", "image/png")), limits) is None
     rejection = reject_attachments(_parts(("image", "image/png"), ("image", "image/png")), limits)
     assert rejection is not None and rejection[1] == "attachments_too_large"
 
 
 def test_upload_limits_default_to_cores_caps_and_validate():
-    limits = _UploadLimits()
+    limits = UploadLimits()
     assert (limits.max_bytes, limits.max_count, limits.max_total_bytes, limits.allowed_mime_types) == (
         artifacts.MAX_ATTACHMENT_BYTES,
         artifacts.MAX_ATTACHMENT_COUNT,
         artifacts.MAX_TOTAL_ATTACHMENT_BYTES,
         None,
     )
-    assert _UploadLimits(allowed_mime_types=["image/png"]).allowed_mime_types == ("image/png",)
-    assert _UploadLimits(max_bytes=2, max_total_bytes=2).to_payload() == {
+    assert UploadLimits(allowed_mime_types=["image/png"]).allowed_mime_types == ("image/png",)
+    assert UploadLimits(max_bytes=2, max_total_bytes=2).to_payload() == {
         "max_bytes": 2,
         "max_count": artifacts.MAX_ATTACHMENT_COUNT,
         "max_total_bytes": 2,
         "allowed_mime_types": None,
     }
     with pytest.raises(ValueError, match="positive integer"):
-        _UploadLimits(max_bytes=0)
+        UploadLimits(max_bytes=0)
     with pytest.raises(ValueError, match="positive integer"):
-        _UploadLimits(max_count=True)
+        UploadLimits(max_count=True)
     with pytest.raises(ValueError, match="below max_bytes"):
-        _UploadLimits(max_bytes=10, max_total_bytes=5)
+        UploadLimits(max_bytes=10, max_total_bytes=5)
     with pytest.raises(ValueError, match="at least one type"):
-        _UploadLimits(allowed_mime_types=())
+        UploadLimits(allowed_mime_types=())
     with pytest.raises(ValueError, match="not one string"):
-        _UploadLimits(allowed_mime_types="image/png")
+        UploadLimits(allowed_mime_types="image/png")
 
 
 def test_replayed_attachment_parts_read_the_newest_user_message():
@@ -258,11 +258,11 @@ def test_reject_attachments_caps_count_and_aggregate_size():
     source = {"type": "data", "value": b64, "mimeType": "text/plain"}
     parts = attachment_parts(_run_input([_user([{"type": "document", "source": source} for _ in range(3)])]))
 
-    rejection = reject_attachments(parts, _UploadLimits(max_count=2))
+    rejection = reject_attachments(parts, UploadLimits(max_count=2))
     assert rejection is not None and rejection[1] == "too_many_attachments"
 
     # Each part is under the per-part cap, but together they exceed the message budget.
-    rejection = reject_attachments(parts, _UploadLimits(max_count=10, max_bytes=1000, max_total_bytes=1500))
+    rejection = reject_attachments(parts, UploadLimits(max_count=10, max_bytes=1000, max_total_bytes=1500))
     assert rejection is not None and rejection[1] == "attachments_too_large"
 
 
