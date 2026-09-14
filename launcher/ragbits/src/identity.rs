@@ -55,8 +55,6 @@ pub enum Scope {
     WorkflowsRead,
     WorkflowsManage,
     WorkflowsRun,
-    BusinessAnalyticsRead,
-    BusinessAnalyticsWrite,
     /// A project's scope catalog, role mappings and user assignments as the console reads them
     /// (`rb2-permissions`' `/api/console/permissions/*`, ADR 0107) — and the writes to the two
     /// that are editable there. Two scopes, because reading who holds what and changing it are
@@ -86,8 +84,6 @@ impl Scope {
             Self::WorkflowsRead => "workflows-read",
             Self::WorkflowsManage => "workflows-manage",
             Self::WorkflowsRun => "workflows-run",
-            Self::BusinessAnalyticsRead => "business-analytics-read",
-            Self::BusinessAnalyticsWrite => "business-analytics-write",
             Self::PermissionsRead => "permissions-read",
             Self::PermissionsManage => "permissions-manage",
             Self::Aggregate => "aggregate",

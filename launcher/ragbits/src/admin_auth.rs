@@ -1006,13 +1006,7 @@ mod gate {
             ("POST", "/ragbits/api/agents/visible/workflows/job/run", StatusCode::FORBIDDEN),
             ("GET", "/ragbits/api/agents/visible/analytics/tables/turns", StatusCode::FORBIDDEN),
             ("POST", "/ragbits/api/agents/visible/analytics/query", StatusCode::FORBIDDEN),
-            ("GET", "/ragbits/api/agents/visible/business-analytics/facts", StatusCode::FORBIDDEN),
-            ("GET", "/ragbits/api/agents/visible/business-analytics/layouts", StatusCode::FORBIDDEN),
-            (
-                "PUT",
-                "/ragbits/api/agents/visible/business-analytics/layouts/main",
-                StatusCode::FORBIDDEN,
-            ),
+            ("GET", "/ragbits/api/agents/visible/analytics/datasets/imports", StatusCode::FORBIDDEN),
         ] {
             let mut request = Request::builder()
                 .method(method)
@@ -1087,6 +1081,25 @@ mod gate {
                 "POST",
                 "/ragbits/api/agents/visible/analytics/datasets/Shop.Orders/query",
                 StatusCode::UNPROCESSABLE_ENTITY,
+            ),
+            // The saved-panel import is layout configuration, gated like discovery.
+            (
+                &analytics,
+                "GET",
+                "/ragbits/api/agents/visible/analytics/datasets/imports",
+                StatusCode::NOT_FOUND,
+            ),
+            (
+                &analytics,
+                "GET",
+                "/ragbits/api/agents/secret/analytics/datasets/imports",
+                StatusCode::FORBIDDEN,
+            ),
+            (
+                &history,
+                "GET",
+                "/ragbits/api/agents/visible/analytics/datasets/imports",
+                StatusCode::FORBIDDEN,
             ),
         ] {
             let mut request = Request::builder()

@@ -22,12 +22,13 @@ import { ensureEngine } from "../analytics/engine";
  * here.
  *
  * **What it reads is not written here.** The engine is handed sources (`sources.ts`): the native
- * fact tables, the historical/channel compatibility adapter, and whatever datasets the project
- * declared through `analytics(datasets=[...])`, discovered through the launcher's authenticated
- * route. Each contributes tables keyed by the name saved layouts store, default panels and a status
- * clause; the engine builds "Add panel", the shipped layout and the status line from those alone, so
- * an application with new datasets needs no change to this file. A saved panel whose table did not
- * load is kept aside and written back on save rather than drawn empty or dropped.
+ * fact tables and whatever datasets the project declared through `analytics(datasets=[...])`,
+ * discovered through the launcher's authenticated route. Each contributes tables keyed by the name
+ * saved layouts store, default panels and a status clause; the engine builds "Add panel", the shipped
+ * layout and the status line from those alone, so an application with new datasets needs no change
+ * to this file. A saved panel whose table did not load is kept aside and written back on save rather
+ * than drawn empty or dropped; one naming a key its application retired reads the dataset that
+ * declared it, under the key it was saved with.
  *
  * **Why the `@finos` packages and not `@perspective-dev`.** Perspective moved scope: `@finos/*` is
  * frozen at 3.8.0 and marked deprecated, development continues as `@perspective-dev/*` at 5.x under the
@@ -82,8 +83,10 @@ import {
     columnsOf,
     combineLoads,
     datetimeColumns,
+    defaultsById,
     loadSources,
     messageOf,
+    resolveTableKey,
     withRealDates,
     type AnalyticsSource,
     type LoadedTable,
@@ -526,6 +529,8 @@ const live: {
     panels: LivePanel[]
     /** The tables this load has, by key — what panels and "Add panel" may name. */
     loaded: Map<string, LoadedTable>
+    /** Retired table keys saved panels may still hold, to the loaded table that answers each. */
+    aliases: ReadonlyMap<string, string>
     grid: GridStack | null
     ready: boolean
     dirty: boolean
@@ -557,6 +562,7 @@ const live: {
     viewers: [],
     panels: [],
     loaded: new Map(),
+    aliases: new Map(),
     grid: null,
     ready: false,
     dirty: false,
@@ -608,6 +614,7 @@ function clear(): void {
     live.tableSet = null
     live.panels = []
     live.loaded = new Map()
+    live.aliases = new Map()
     live.grid = null
     live.defaults = []
     live.dormant = []
@@ -763,7 +770,7 @@ async function hydrateLivePanel(panel: LivePanel, tables: TableSet, attempt?: Lo
     }
     try {
         if (attempt && !loads.isCurrent(attempt)) return
-        await panel.viewer.load(tables[panel.table])
+        await panel.viewer.load(tables[resolveTableKey(live.aliases, panel.table)])
     } catch (cause: unknown) {
         if (attempt && !loads.isCurrent(attempt)) return
         fail(cause)
@@ -861,6 +868,7 @@ async function loadCurrent(source: Source, attempt: LoadAttempt): Promise<void> 
     live.tables = Object.values(tables)
     live.tableSet = tables
     live.loaded = new Map(loadedTables.map((table) => [table.key, table]))
+    live.aliases = combined.aliases
     live.conversationReader = combined.conversationReader
     live.importers = combined.importers
     renderAddPanelMenu(loadedTables)
@@ -937,21 +945,23 @@ function dormantNote(): string {
 async function buildPanels(saved: ParsedSavedLayout | null, attempt: LoadAttempt): Promise<void> {
     const tables = live.tableSet
     if (tables === null || live.grid === null) return
-    const defaultsById = new Map(live.defaults.map((panel) => [panel.id, panel]))
+    const shipped = defaultsById(live.defaults)
     // A saved panel whose table this load lacks stays out of the grid but in the layout: see
-    // `partitionPanels`. The shipped panels are already only the loaded tables'.
+    // `partitionPanels`. The shipped panels are already only the loaded tables'. A retired key
+    // counts as loaded when a dataset declared it; the panel keeps that key for the next save.
+    const readable = new Set([...live.loaded.keys(), ...live.aliases.keys()])
     const { live: selectedPanels, dormant } =
         saved?.version === 2
-            ? partitionPanels(saved.panels.map((panel): Panel => ({ ...panel })), new Set(live.loaded.keys()))
+            ? partitionPanels(saved.panels.map((panel): Panel => ({ ...panel })), readable)
             : { live: live.defaults.map((panel) => ({ ...panel })), dormant: [] }
     live.dormant = dormant
 
     // Cards first, so the grid's final layout exists before any viewer measures itself.
     live.grid.batchUpdate()
     const pending = selectedPanels.map((panel) => {
-        const fallback = defaultsById.get(panel.id)?.config ?? { plugin: 'Datagrid', settings: true }
+        const fallback = shipped.get(panel.id)?.config ?? { plugin: 'Datagrid', settings: true }
         const config = saved?.version === 1 ? (saved.configs[panel.title] ?? panel.config) : panel.config
-        return createLivePanel(panel, live.loaded.get(panel.table)!, config, fallback)
+        return createLivePanel(panel, live.loaded.get(resolveTableKey(live.aliases, panel.table))!, config, fallback)
     })
     live.grid.batchUpdate(false)
 
@@ -1308,8 +1318,9 @@ export function mountAnalytics(root: HTMLElement, options: AnalyticsOptions = {}
                 const found = await importer()
                 if (live.tableSet !== tableSet) return
                 for (const panel of [...(found ?? [])].reverse()) {
-                    if (!live.loaded.has(panel.table)) continue
-                    addCustomPanel(panel.table, panel)
+                    const table = resolveTableKey(live.aliases, panel.table)
+                    if (!live.loaded.has(table)) continue
+                    addCustomPanel(table, panel)
                     imported += 1
                 }
             }

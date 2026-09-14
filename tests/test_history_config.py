@@ -12,6 +12,7 @@ from urllib.parse import urlparse
 
 import pytest
 from rb2 import config as ragbits_config
+from rb2 import demo
 from rb2.core import config as serve_config
 from rb2.core.registration import clear_registry, init_agent
 from rb2.history import config as history_config
@@ -314,9 +315,9 @@ def test_serve_bind_kwargs_explicit_socket_wins_over_everything(monkeypatch: pyt
 @pytest.mark.parametrize(
     ("reader", "var", "default"),
     [
-        (history_config.openai_agents_model, "OPENAI_AGENTS_MODEL", "gpt-4o-mini"),
-        (history_config.claude_agent_model, "CLAUDE_AGENT_MODEL", "claude-haiku-4-5"),
-        (history_config.pydantic_ai_model, "PYDANTIC_AI_MODEL", "openai:gpt-4o-mini"),
+        (demo.openai_agents_model, "OPENAI_AGENTS_MODEL", "gpt-4o-mini"),
+        (demo.claude_agent_model, "CLAUDE_AGENT_MODEL", "claude-haiku-4-5"),
+        (demo.pydantic_ai_model, "PYDANTIC_AI_MODEL", "openai:gpt-4o-mini"),
     ],
 )
 def test_model_defaults(monkeypatch: pytest.MonkeyPatch, reader, var: str, default: str) -> None:

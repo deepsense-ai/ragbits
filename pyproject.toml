@@ -155,10 +155,11 @@ layers = [
     # (ADR 0039).
     "rb2.config",
 ]
-# Legacy command import only; storage modules never use this compatibility shim.
+# Two entry points reach up on purpose: `python -m rb2.history` runs the offline command, and the
+# bare factory's demo fill (`build_fastapi_app()` with no registry — `rb2.run()`,
+# `python -m rb2.serve`) is the only serving-to-demo bridge. Storage modules import neither.
 ignore_imports = [
-    "rb2.history.cli -> rb2.history_cli",
-    "rb2.history.config -> rb2.demo",
+    "rb2.history.__main__ -> rb2.history_cli",
     "rb2.serve.adapters -> rb2.demo",
 ]
 
@@ -191,8 +192,6 @@ forbidden_modules = [
     "rb2.skills",
     "rb2.workflows",
 ]
-# Historical model-default wrappers are the only history-to-demo bridge.
-ignore_imports = ["rb2.history.config -> rb2.demo"]
 
 [[tool.importlinter.contracts]]
 # The identity seam's central claim, checked on the import graph rather than only in a

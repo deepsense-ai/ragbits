@@ -1,27 +1,23 @@
 import { DATASET_ID } from './datasets'
 
 /**
- * The table a saved panel reads: a native table, a historical/channel compatibility table, or an
- * application dataset's namespaced id. A string rather than a union because datasets are whatever a
- * project declares — the check is {@link isSavedTableName}, and whether the table is *loaded* is
- * decided per load, never here.
+ * The table a saved panel reads: a native table, an application dataset's namespaced id, or a key an
+ * application retired and still declares on the dataset that replaced it (`legacy_tables`). A string
+ * rather than a union because datasets are whatever a project declares — the check is
+ * {@link isSavedTableName}, and whether the table is *loaded* is decided per load, never here.
  */
 export type SavedTableName = string
 
-/** Every table name a layout saved before datasets existed may hold — kept readable for good. */
-export const LEGACY_TABLES: ReadonlySet<string> = new Set([
-    'conversations',
-    'turns',
-    'annotations',
-    'subagents',
-    'business_turns',
-    'business_llm_calls',
-    'business_tools',
-    'business_annotations',
-])
+/** A plain table key: every native name, and the shape the library requires of a retired one. */
+const TABLE_KEY = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/
 
+/**
+ * Whether a stored panel's table is a name any layout could hold. Deliberately not a list of known
+ * names: a layout outlives the tables it was saved against, and one unrecognised key must not make
+ * the whole layout unreadable — such a panel is kept dormant instead (`partitionPanels`).
+ */
 export function isSavedTableName(value: unknown): value is SavedTableName {
-    return typeof value === 'string' && (LEGACY_TABLES.has(value) || DATASET_ID.test(value))
+    return typeof value === 'string' && (TABLE_KEY.test(value) || DATASET_ID.test(value))
 }
 
 export interface SavedPanelLayout {

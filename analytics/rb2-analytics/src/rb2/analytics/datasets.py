@@ -39,6 +39,7 @@ coerce it.
 from __future__ import annotations
 
 import inspect
+import json
 import math
 import re
 import time
@@ -58,6 +59,9 @@ DATASET_ID = re.compile(r"[a-z][a-z0-9_]{0,31}(?:\.[a-z][a-z0-9_]{0,31}){1,2}")
 #: A column, metric or panel name: what a pivot engine and a saved layout can both carry verbatim.
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
 PANEL_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
+#: A panel id an older page saved: what an application maps onto a default panel so a saved layout
+#: keeps its fallback configuration. Printable, bounded, and never a path or expression.
+LEGACY_PANEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,119}")
 
 MAX_DATASETS = 32
 MAX_COLUMNS = 128
@@ -68,6 +72,11 @@ MAX_FILTER_VALUES = 100
 MAX_STRING_VALUE = 1024
 MAX_TITLE = 160
 MAX_DESCRIPTION = 2000
+MAX_LEGACY_IDS = 8
+#: What one layout import may carry: a saved dashboard is at most this many panels, each config a
+#: bounded JSON object — the same bounds the launcher's layout store holds panels to.
+MAX_IMPORTED_PANELS = 50
+MAX_IMPORTED_CONFIG_BYTES = 64 * 1024
 #: The hard ceiling a dataset's own ``max_limit`` may not exceed — the native read model's.
 ROW_CEILING = 100_000
 #: Kept below the launcher's relay budget for a dataset read (`DATASET_TIMEOUT`), grace included.
@@ -182,8 +191,19 @@ class DefaultPanel:
     time_bucket: TimeBucket | None = None
     width: int = 6
     height: int = 5
+    #: Panel ids an earlier page saved for this panel. A saved layout keeps the id it holds; the
+    #: console only uses the mapping to find this panel's configuration as that panel's fallback.
+    legacy_ids: tuple[str, ...] = ()
+    #: Placement among *every* dataset's default panels, lower first; equal values keep declaration
+    #: order. Lets an application keep a shipped layout's order when its panels span datasets.
+    order: int = 0
 
     def descriptor(self) -> dict[str, Any]:
+        extra: dict[str, Any] = {}
+        if self.legacy_ids:
+            extra["legacy_ids"] = list(self.legacy_ids)
+        if self.order:
+            extra["order"] = self.order
         return {
             "id": self.id,
             "title": self.title,
@@ -201,6 +221,7 @@ class DefaultPanel:
             ),
             "width": self.width,
             "height": self.height,
+            **extra,
         }
 
 
@@ -462,6 +483,13 @@ def _validate_panel(ident: str, dataset: Dataset, panel: DefaultPanel, seen: set
         raise _fail(ident, f"{where} width must be 1-12")
     if isinstance(panel.height, bool) or not isinstance(panel.height, int) or not 3 <= panel.height <= 24:
         raise _fail(ident, f"{where} height must be 3-24")
+    if isinstance(panel.order, bool) or not isinstance(panel.order, int) or not -1000 <= panel.order <= 1000:
+        raise _fail(ident, f"{where} order must be an integer within -1000..1000")
+    object.__setattr__(panel, "legacy_ids", tuple(panel.legacy_ids))
+    if len(panel.legacy_ids) > MAX_LEGACY_IDS or any(
+        not isinstance(legacy, str) or not LEGACY_PANEL_ID.fullmatch(legacy) for legacy in panel.legacy_ids
+    ):
+        raise _fail(ident, f"{where} legacy_ids must be at most {MAX_LEGACY_IDS} saved panel ids")
     for name in ("columns", "group_by", "split_by", "sort", "filter"):
         object.__setattr__(panel, name, tuple(tuple(v) if isinstance(v, list) else v for v in getattr(panel, name)))
     object.__setattr__(panel, "aggregates", dict(panel.aggregates))
@@ -511,6 +539,7 @@ def validate_datasets(datasets: Sequence[Dataset]) -> tuple[Dataset, ...]:
         raise DatasetDefinitionError(f"at most {MAX_DATASETS} analytics datasets")
     seen: set[str] = set()
     legacy: set[str] = set()
+    legacy_panels: set[str] = set()
     for dataset in checked:
         if not isinstance(dataset, Dataset):
             raise DatasetDefinitionError(f"analytics datasets must be Dataset instances, got {type(dataset).__name__}")
@@ -521,11 +550,71 @@ def validate_datasets(datasets: Sequence[Dataset]) -> tuple[Dataset, ...]:
             if key in legacy:
                 raise DatasetDefinitionError(f"duplicate analytics legacy table {key!r}")
             legacy.add(key)
+        for panel in dataset.panels:
+            for legacy_id in panel.legacy_ids:
+                # One saved id resolves to one panel. A current id (`dataset/panel`) cannot be declared:
+                # the slash is outside LEGACY_PANEL_ID.
+                if legacy_id in legacy_panels:
+                    raise DatasetDefinitionError(f"analytics legacy panel id {legacy_id!r} is ambiguous")
+                legacy_panels.add(legacy_id)
     return checked
 
 
-def discovery_payload(datasets: Sequence[Dataset]) -> dict[str, Any]:
-    return {"schema_version": SCHEMA_VERSION, "datasets": [dataset.descriptor() for dataset in datasets]}
+def discovery_payload(datasets: Sequence[Dataset], *, imports: bool = False) -> dict[str, Any]:
+    payload: dict[str, Any] = {"schema_version": SCHEMA_VERSION, "datasets": [d.descriptor() for d in datasets]}
+    if imports:
+        payload["imports"] = True
+    return payload
+
+
+# --- layout import -----------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ImportedPanel:
+    """A panel an application's earlier dashboard saved, mapped by the application onto a dataset.
+
+    The application reads its own store and names the dataset each panel now reads; nothing about
+    the earlier store's table names crosses to the console. ``config`` is the pivot viewer's saved
+    configuration, carried as data.
+    """
+
+    dataset: str
+    title: str
+    config: Mapping[str, Any]
+
+
+#: Called with the console operator the launcher authenticated (``None`` when it sent none) and
+#: returns that operator's saved panels. Reading, never writing: an import leaves the earlier store
+#: untouched, so it stays the backup and a rollback still finds it.
+LayoutImport = Callable[[str | None], "Sequence[ImportedPanel] | Awaitable[Sequence[ImportedPanel]]"]
+
+
+def normalize_imports(datasets: Sequence[Dataset], panels: object) -> dict[str, Any]:
+    """Check an importer's answer against the configured datasets and bound it."""
+    if not isinstance(panels, Sequence) or isinstance(panels, str | bytes):
+        raise ProviderContractError("a layout import returns a sequence of ImportedPanel")
+    if len(panels) > MAX_IMPORTED_PANELS:
+        raise ProviderContractError(f"a layout import returns at most {MAX_IMPORTED_PANELS} panels")
+    known = {dataset.id for dataset in datasets}
+    shaped = []
+    for index, panel in enumerate(panels):
+        if not isinstance(panel, ImportedPanel):
+            raise ProviderContractError(f"imported panel {index} is not an ImportedPanel")
+        if panel.dataset not in known:
+            raise ProviderContractError(f"imported panel {index} names unknown dataset {panel.dataset!r}")
+        if not isinstance(panel.title, str) or not panel.title.strip() or len(panel.title) > MAX_TITLE:
+            raise ProviderContractError(f"imported panel {index} title must be 1-{MAX_TITLE} characters")
+        if not isinstance(panel.config, Mapping):
+            raise ProviderContractError(f"imported panel {index} config is not an object")
+        try:
+            encoded = json.dumps(dict(panel.config), allow_nan=False)
+        except (TypeError, ValueError) as exc:
+            raise ProviderContractError(f"imported panel {index} config is not JSON") from exc
+        if len(encoded.encode()) > MAX_IMPORTED_CONFIG_BYTES:
+            raise ProviderContractError(f"imported panel {index} config is too large")
+        shaped.append({"dataset": panel.dataset, "title": panel.title, "config": json.loads(encoded)})
+    return {"panels": shaped}
 
 
 # --- provider answers --------------------------------------------------------------------------

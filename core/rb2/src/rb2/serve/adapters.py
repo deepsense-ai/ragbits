@@ -1,8 +1,9 @@
 """Resolve application registries and inject the conformance agent when requested.
 
-Demo SDK construction lives in :mod:`rb2.demo`. ``build_adapters`` and
-``default_adapters`` retain the legacy bare-factory behavior for existing callers.
-Application-owned registries never acquire demo agents merely because an SDK is installed.
+Demo SDK construction lives in :mod:`rb2.demo`. ``build_adapters`` remains only as the bare
+factory's demo fill (``build_fastapi_app()`` with no adapters and no global registrations — what
+``rb2.run()`` and ``python -m rb2.serve`` serve). Application-owned registries never acquire demo
+agents merely because an SDK is installed.
 """
 
 from __future__ import annotations
@@ -81,16 +82,16 @@ class ConformAdapter:
         yield RunFinishedEvent(thread_id=thread_id, run_id=run_id)
 
 
-def resolve_adapters(adapters: dict[str, AgentAdapter] | None) -> dict[str, AgentAdapter]:
-    """The adapter registry an app actually serves: what it was given (or the default fill), plus
-    the conformance agent while the switch is on.
+def resolve_adapters(adapters: dict[str, AgentAdapter]) -> dict[str, AgentAdapter]:
+    """The adapter registry an app actually serves: what it was given, plus the conformance agent
+    while the switch is on.
 
     Every path into the server lands here — an explicit ``adapters=``, a ``RagbitsApp``'s
     ``init_agent`` registry, the demo fill — which is why the conformance agent is merged at this
-    point and not inside :func:`default_adapters`: a project that registers its own agents never
-    reaches that function, and it is exactly the kind of project a conformance run judges.
+    point: a project that registers its own agents is exactly the kind a conformance run judges.
+    An empty registry stays empty apart from that switch.
     """
-    resolved = dict(adapters) if adapters is not None else default_adapters()
+    resolved = dict(adapters)
     if conform_enabled():
         logger.info("%s is set: serving the conformance agent %r", CONFORM_ENV, CONFORM_AGENT)
         resolved[CONFORM_AGENT] = ConformAdapter()
@@ -98,27 +99,14 @@ def resolve_adapters(adapters: dict[str, AgentAdapter] | None) -> dict[str, Agen
 
 
 def build_adapters() -> dict[str, AgentAdapter]:
-    """Compatibility wrapper for :func:`rb2.demo.build_adapters`.
+    """The bare factory's demo fill, delegating to :func:`rb2.demo.build_adapters`.
 
-    New demo composition should import that explicit entrypoint. Application-owned
-    registries remain independent of the installed demo SDK distributions.
+    Only the lifecycle calls this, for ``build_fastapi_app()`` given neither adapters nor global
+    registrations. New demo composition imports :mod:`rb2.demo` directly.
     """
     from rb2.demo import build_adapters as build_demo_adapters
 
     return build_demo_adapters()
-
-
-def default_adapters() -> dict[str, AgentAdapter]:
-    """Legacy global-registry fallback, retained for callers of this exported helper.
-
-    Application-owned registries do not use this fallback: an empty ``RagbitsApp`` serves no
-    agents. Direct callers get ``init_agent`` registrations, or the installed demo adapters.
-    """
-    from rb2.core.registration import build_registered_adapters, registered_agents
-
-    if registered_agents():
-        return build_registered_adapters()
-    return build_adapters()
 
 
 __all__ = [
@@ -129,6 +117,5 @@ __all__ = [
     "ConformAdapter",
     "build_adapters",
     "conform_enabled",
-    "default_adapters",
     "resolve_adapters",
 ]

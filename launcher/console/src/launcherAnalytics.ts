@@ -16,6 +16,11 @@ export function datasetsPath(project: string): string {
     return `/ragbits/api/agents/${encodeURIComponent(project)}/analytics/datasets`
 }
 
+/** Where the console reads panels an application's earlier dashboard saved, mapped onto its datasets. */
+export function datasetImportsPath(project: string): string {
+    return `${datasetsPath(project)}/imports`
+}
+
 /** Where the console reads one dataset. The id is validated by the launcher before it is relayed. */
 export function datasetQueryPath(project: string, dataset: string): string {
     return `${datasetsPath(project)}/${encodeURIComponent(dataset)}/query`

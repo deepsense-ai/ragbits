@@ -39,7 +39,7 @@ from .access import require_launcher_read
 from .browser import browser_router
 from .conversations import label_column
 from .dataset_router import dataset_router
-from .datasets import Dataset
+from .datasets import Dataset, LayoutImport
 from .pulse import pulse_payload
 from .query import QueryRequest, generate_query
 from .scan import ScanResult, scan
@@ -145,7 +145,13 @@ async def _run_scan(request: Request, scope: AgentScope, limit: int) -> ScanResu
     return result
 
 
-def build_router(scope: AgentScope, *, native: bool = True, datasets: Sequence[Dataset] = ()) -> APIRouter:
+def build_router(
+    scope: AgentScope,
+    *,
+    native: bool = True,
+    datasets: Sequence[Dataset] = (),
+    layout_import: LayoutImport | None = None,
+) -> APIRouter:
     """The analytics routes this configuration enables — and only those.
 
     ``native`` is the conversation read model (facts, pulse, the history browser); ``datasets`` the
@@ -153,7 +159,7 @@ def build_router(scope: AgentScope, *, native: bool = True, datasets: Sequence[D
     page has loaded, so it exists whenever either does.
     """
     router = APIRouter()
-    router.include_router(dataset_router(datasets))
+    router.include_router(dataset_router(datasets, layout_import))
 
     @router.post("/api/analytics/query", dependencies=[Depends(launcher_only("analytics-query"))])
     async def api_analytics_query(body: QueryRequest) -> dict:

@@ -742,7 +742,34 @@ const DATASET_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(35);
 /// application can apply a *stricter* rule of its own. Only a launcher-signed call reaches it, so
 /// the project can trust the parameter the way it trusts the token.
 fn dataset_query_path(dataset: &str, operator: &str) -> String {
-    format!("/api/analytics/datasets/{dataset}/query?operator={}", business_segment(operator))
+    format!("/api/analytics/datasets/{dataset}/query?operator={}", path_segment(operator))
+}
+
+/// The relayed path for an application's layout import, carrying the authenticated operator whose
+/// saved panels it reads — the same encoding and trust as [`dataset_query_path`].
+fn dataset_imports_path(operator: &str) -> String {
+    format!("/api/analytics/datasets/imports?operator={}", path_segment(operator))
+}
+
+/// Panels an application's earlier dashboard saved for this operator, mapped by the application
+/// onto its datasets (`ragbits_analytics.dataset_router`, `layout_import`). Read-only on both sides:
+/// the console adds them to the layout on screen and the operator decides whether to save, so the
+/// application's store stays as it was — the backup a rollback reads.
+pub async fn agent_analytics_dataset_imports(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    Extension(principal): Extension<AdminPrincipal>,
+) -> Response {
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::GET,
+        &dataset_imports_path(&principal.subject),
+        None,
+        Scope::Analytics,
+        SCAN_TIMEOUT,
+    )
+    .await
 }
 
 /// Read one application dataset. The body is validated as a bounded JSON object and passed on; the
@@ -4060,7 +4087,7 @@ mod annotation_tests {
 }
 
 // Business dashboards use a fixed route vocabulary, never an operator-supplied upstream URL.
-fn business_segment(value: &str) -> String {
+fn path_segment(value: &str) -> String {
     value
         .bytes()
         .map(|byte| {
@@ -4116,7 +4143,7 @@ pub async fn workflow_config(
     if !is_relayable_user_id(&id) {
         return StatusCode::UNPROCESSABLE_ENTITY.into_response();
     }
-    let id = business_segment(&id);
+    let id = path_segment(&id);
     let path = format!("/api/console/workflows/{id}/config");
     relay_to_project(
         &state,
@@ -4138,7 +4165,7 @@ pub async fn workflow_save(
     if !is_relayable_user_id(&id) {
         return StatusCode::UNPROCESSABLE_ENTITY.into_response();
     }
-    let id = business_segment(&id);
+    let id = path_segment(&id);
     let path = format!("/api/console/workflows/{id}/config");
     relay_to_project(
         &state,
@@ -4160,7 +4187,7 @@ pub async fn workflow_enable(
     if !is_relayable_user_id(&id) {
         return StatusCode::UNPROCESSABLE_ENTITY.into_response();
     }
-    let id = business_segment(&id);
+    let id = path_segment(&id);
     let path = format!("/api/console/workflows/{id}/enabled");
     relay_to_project(
         &state,
@@ -4182,7 +4209,7 @@ pub async fn workflow_run(
     if !is_relayable_user_id(&id) {
         return StatusCode::UNPROCESSABLE_ENTITY.into_response();
     }
-    let id = business_segment(&id);
+    let id = path_segment(&id);
     let path = format!("/api/console/workflows/{id}/run");
     relay_to_project(
         &state,
@@ -4204,7 +4231,7 @@ pub async fn workflow_runs(
     if !is_relayable_user_id(&id) {
         return StatusCode::UNPROCESSABLE_ENTITY.into_response();
     }
-    let id = business_segment(&id);
+    let id = path_segment(&id);
     let mut path = format!("/api/console/workflows/{id}/runs");
     if let Some(query) = query {
         path.push('?');
@@ -4231,8 +4258,7 @@ pub async fn workflow_run_status(
     if !is_relayable_user_id(&id) || !is_relayable_user_id(&run) {
         return StatusCode::UNPROCESSABLE_ENTITY.into_response();
     }
-    let path =
-        format!("/api/console/workflows/{}/runs/{}", business_segment(&id), business_segment(&run));
+    let path = format!("/api/console/workflows/{}/runs/{}", path_segment(&id), path_segment(&run));
     relay_to_project(
         &state,
         RelayTarget { project: &name, instance: None },
@@ -4255,11 +4281,8 @@ pub async fn workflow_run_cancel(
     if !is_relayable_user_id(&id) || !is_relayable_user_id(&run) {
         return StatusCode::UNPROCESSABLE_ENTITY.into_response();
     }
-    let path = format!(
-        "/api/console/workflows/{}/runs/{}/cancel",
-        business_segment(&id),
-        business_segment(&run)
-    );
+    let path =
+        format!("/api/console/workflows/{}/runs/{}/cancel", path_segment(&id), path_segment(&run));
     relay_to_project(
         &state,
         RelayTarget { project: &name, instance: None },
@@ -4408,100 +4431,6 @@ pub async fn project_set_user_assignment(
         Some(body),
         Scope::PermissionsManage,
         PERMISSIONS_TIMEOUT,
-    )
-    .await
-}
-
-pub async fn business_analytics_facts(
-    State(state): State<AppState>,
-    Path(name): Path<String>,
-    RawQuery(query): RawQuery,
-) -> Response {
-    let mut path = "/api/console/business-analytics/facts".to_string();
-    if let Some(query) = query {
-        path.push('?');
-        path.push_str(&query);
-    }
-    relay_to_project(
-        &state,
-        RelayTarget { project: &name, instance: None },
-        Method::GET,
-        &path,
-        None,
-        Scope::BusinessAnalyticsRead,
-        std::time::Duration::from_secs(30),
-    )
-    .await
-}
-
-pub async fn business_analytics_layouts(
-    State(state): State<AppState>,
-    Path(name): Path<String>,
-    Extension(principal): Extension<AdminPrincipal>,
-) -> Response {
-    let mut path = "/api/console/business-analytics/layouts".to_string();
-    path.push_str(&format!("?operator={}", business_segment(&principal.subject)));
-    relay_to_project(
-        &state,
-        RelayTarget { project: &name, instance: None },
-        Method::GET,
-        &path,
-        None,
-        Scope::BusinessAnalyticsRead,
-        std::time::Duration::from_secs(30),
-    )
-    .await
-}
-
-pub async fn business_analytics_save(
-    State(state): State<AppState>,
-    Path((name, id)): Path<(String, String)>,
-    Extension(principal): Extension<AdminPrincipal>,
-    Json(body): Json<serde_json::Value>,
-) -> Response {
-    if id != "personal" && id != "main" {
-        return StatusCode::NOT_FOUND.into_response();
-    }
-    if !is_relayable_user_id(&id) {
-        return StatusCode::UNPROCESSABLE_ENTITY.into_response();
-    }
-    let id = business_segment(&id);
-    let mut path = format!("/api/console/business-analytics/layouts/{id}");
-    path.push_str(&format!("?operator={}", business_segment(&principal.subject)));
-    relay_to_project(
-        &state,
-        RelayTarget { project: &name, instance: None },
-        Method::PUT,
-        &path,
-        Some(body),
-        Scope::BusinessAnalyticsWrite,
-        std::time::Duration::from_secs(30),
-    )
-    .await
-}
-
-pub async fn business_analytics_delete(
-    State(state): State<AppState>,
-    Path((name, id)): Path<(String, String)>,
-    Extension(principal): Extension<AdminPrincipal>,
-) -> Response {
-    if id != "personal" && id != "main" {
-        return StatusCode::NOT_FOUND.into_response();
-    }
-    if !is_relayable_user_id(&id) {
-        return StatusCode::UNPROCESSABLE_ENTITY.into_response();
-    }
-    let id = business_segment(&id);
-    let mut path = format!("/api/console/business-analytics/layouts/{id}");
-    path.push_str(&format!("?operator={}", business_segment(&principal.subject)));
-    relay_to_project(
-        &state,
-        RelayTarget { project: &name, instance: None },
-        Method::DELETE,
-        &path,
-        None,
-        Scope::BusinessAnalyticsWrite,
-        std::time::Duration::from_secs(30),
     )
     .await
 }
@@ -4662,6 +4591,10 @@ mod dataset_relay_tests {
         assert_eq!(
             super::dataset_query_path("shop.orders", "x&operator=root"),
             "/api/analytics/datasets/shop.orders/query?operator=x%26operator%3Droot"
+        );
+        assert_eq!(
+            super::dataset_imports_path("x&operator=root"),
+            "/api/analytics/datasets/imports?operator=x%26operator%3Droot"
         );
     }
 

@@ -129,10 +129,6 @@ _current_sink: contextvars.ContextVar[ArtifactSink | None] = contextvars.Context
 )
 
 
-# Compatibility for callers of the former internal spelling. New code uses UploadLimits.
-_UploadLimits = UploadLimits
-
-
 def set_artifact_sink(sink: ArtifactSink) -> contextvars.Token:
     """Install ``sink`` as the current turn's sink; pass the token to :func:`reset_artifact_sink`."""
     return _current_sink.set(sink)

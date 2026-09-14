@@ -77,7 +77,7 @@ rollup edits, no constraints to grow (the `sdk` fields are deliberately unconstr
 | `history/stores/` | `base.py` = the single `HistoryStore` (all writes) + per-SDK codec modules — **pure storage code, imports no SDK** (fast + testable) |
 | `history/runners/` | shared runner bits (SDK version stamping, error summaries) used by the serve-path adapters |
 | `history/aggregate.py` | token-usage + cost report — Python rollups over one read snapshot |
-| `history_cli.py` (`history/cli.py` compatibility import) | `python -m rb2.history` CLI: `init-db`, `report`, `purge` |
+| `history_cli.py` | `python -m rb2.history` CLI: `init-db`, `report`, `purge` |
 
 ### Write-path guarantees
 

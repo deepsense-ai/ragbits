@@ -100,8 +100,8 @@ export function AnalyticsPage({
                             Add panel
                             <I name="chevron" size={14} />
                         </summary>
-                        {/* Filled by `dashboard.ts` from whatever the load brought: the native tables,
-                            the historical/channel ones, and each dataset the project declares. */}
+                        {/* Filled by `dashboard.ts` from whatever the load brought: the native tables
+                            and each dataset the project declares. */}
                         <div id="add-panel-menu" className="analytics-menu-popover"></div>
                     </details>
                     {/* Exploring is throwaway by default; these are how a layout becomes the one you get
@@ -122,10 +122,10 @@ export function AnalyticsPage({
                             <I name="chevron" size={14} />
                         </summary>
                         <div className="analytics-menu-popover">
-                            {/* Shown by `dashboard.ts` only when a loaded source can import panels an
-                                older page saved — today the historical/channel adapter. */}
+                            {/* Shown by `dashboard.ts` only when the project offers panels its earlier
+                                dashboard saved (`analytics(layout_import=...)`), mapped onto its datasets. */}
                             <button id="import-legacy" type="button" hidden>
-                                import saved business panels
+                                import earlier saved panels
                             </button>
                             <button
                                 id="save-personal"

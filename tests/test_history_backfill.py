@@ -14,6 +14,7 @@ import json
 from datetime import datetime, timezone
 
 import pytest
+from rb2.core.schemas import installed_schemas
 from rb2.history import backfill as bf
 from rb2.history.backfill import (
     BackfillReport,
@@ -33,7 +34,6 @@ from rb2.history.tables import (
     MESSAGES,
     TURNS,
 )
-from rb2.core.schemas import installed_schemas
 from rb2.auth import AUTH_SCHEMA
 from rb2.auth.tables import SESSIONS, USERS
 from rb2.db import Database, Schema, TableRef, TableSpec, apply_schemas

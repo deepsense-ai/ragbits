@@ -44,6 +44,8 @@ from .datasets import (
     DatasetResult,
     DefaultPanel,
     Filter,
+    ImportedPanel,
+    LayoutImport,
     Metric,
     TimeBucket,
     validate_datasets,
@@ -83,7 +85,12 @@ def _config(*, native: bool = True, datasets: Sequence[Dataset] = ()) -> dict:
     return announced
 
 
-def analytics(*, datasets: Sequence[Dataset] = (), native: bool = True) -> Extension:
+def analytics(
+    *,
+    datasets: Sequence[Dataset] = (),
+    native: bool = True,
+    layout_import: LayoutImport | None = None,
+) -> Extension:
     """The analytics feature, configured: ``app.use(analytics(datasets=[...]))``.
 
     ``datasets`` are the application's own (:class:`Dataset`), validated here so a bad definition
@@ -91,14 +98,20 @@ def analytics(*, datasets: Sequence[Dataset] = (), native: bool = True) -> Exten
     pulse and history browsing — for an application whose analytics are only its datasets. The
     result replaces the installed default with the same ``analytics`` id; with neither native nor
     any dataset, the feature is on but exposes no data operation.
+
+    ``layout_import`` lets an application that had its own dashboard offer that dashboard's saved
+    panels to the console, mapped onto its datasets (:class:`ImportedPanel`). It reads, never
+    writes, so the earlier store remains the backup.
     """
     from .router import AgentScope, build_router
 
     checked = validate_datasets(datasets)
+    if layout_import is not None and (not checked or not callable(layout_import)):
+        raise DatasetDefinitionError("layout_import must be a callable, and needs at least one dataset to import onto")
     scope = AgentScope()
     return Extension(
         id="analytics",
-        routers=[build_router(scope, native=native, datasets=checked)],
+        routers=[build_router(scope, native=native, datasets=checked, layout_import=layout_import)],
         config=lambda: _config(native=native, datasets=checked),
         configure=scope.adopt,
         # No `ui_dir`, deliberately. The dashboard is not a chat plugin: it is an operator surface —
@@ -126,6 +139,8 @@ __all__ = [
     "DatasetResult",
     "DefaultPanel",
     "Filter",
+    "ImportedPanel",
+    "LayoutImport",
     "Metric",
     "TimeBucket",
     "analytics",

@@ -1,4 +1,6 @@
-"""Configuration: model defaults per SDK, plus the replication knobs.
+"""Configuration: the replication, lease and eviction knobs.
+
+Per-SDK model defaults belong to explicit demo composition (:mod:`rb2.demo`).
 
 Env loading and the tenancy defaults live in :mod:`rb2.config` — one home for the settings every
 layer reads. They are re-exported here because ``load_env``/``default_tenant`` have been part of
@@ -11,28 +13,6 @@ import os
 
 from rb2.config import default_tenant as default_tenant
 from rb2.config import load_env
-
-
-# Compatibility names; model defaults belong to explicit demo composition.
-def openai_agents_model() -> str:
-    """Compatibility wrapper for ``rb2.demo.openai_agents_model``."""
-    from rb2.demo import openai_agents_model as model_default
-
-    return model_default()
-
-
-def claude_agent_model() -> str:
-    """Compatibility wrapper for ``rb2.demo.claude_agent_model``."""
-    from rb2.demo import claude_agent_model as model_default
-
-    return model_default()
-
-
-def pydantic_ai_model() -> str:
-    """Compatibility wrapper for ``rb2.demo.pydantic_ai_model``."""
-    from rb2.demo import pydantic_ai_model as model_default
-
-    return model_default()
 
 
 # --- Replication to the launcher-hosted aggregate (ADR 0030, ADR 0031) --------------------

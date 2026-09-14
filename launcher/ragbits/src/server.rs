@@ -587,25 +587,6 @@ pub(crate) fn admin_routes(state: &AppState) -> Router<AppState> {
             )
             .put(admin::project_set_user_assignment.layer(need(perm::PROJECT_SCOPES_MANAGE))),
         )
-        .route(
-            "/ragbits/api/agents/{name}/business-analytics/facts",
-            axum::routing::get(
-                admin::business_analytics_facts.layer(need(perm::CONVERSATIONS_READ)),
-            ),
-        )
-        .route(
-            "/ragbits/api/agents/{name}/business-analytics/layouts",
-            axum::routing::get(
-                admin::business_analytics_layouts.layer(need(perm::CONVERSATIONS_READ)),
-            ),
-        )
-        .route(
-            "/ragbits/api/agents/{name}/business-analytics/layouts/{scope}",
-            axum::routing::put(
-                admin::business_analytics_save.layer(need(perm::ANALYTICS_LAYOUTS_WRITE)),
-            )
-            .delete(admin::business_analytics_delete.layer(need(perm::ANALYTICS_LAYOUTS_WRITE))),
-        )
         // The console reads a project's analytics through here, not through the public proxy path:
         // see `admin::agent_analytics_facts`. The fact rows are conversation-grained — one row per
         // turn, per conversation — so they are the conversation history this launcher serves, and
@@ -620,6 +601,11 @@ pub(crate) fn admin_routes(state: &AppState) -> Router<AppState> {
         .route(
             "/ragbits/api/agents/{name}/analytics/datasets",
             get(admin::agent_analytics_datasets).layer(need(perm::ANALYTICS_READ)),
+        )
+        // An application's saved-panel import is layout configuration, not rows: discovery's gate.
+        .route(
+            "/ragbits/api/agents/{name}/analytics/datasets/imports",
+            get(admin::agent_analytics_dataset_imports).layer(need(perm::ANALYTICS_READ)),
         )
         .route(
             "/ragbits/api/agents/{name}/analytics/datasets/{dataset}/query",

@@ -10,6 +10,10 @@ and default panels an application declares are console data, and never appear in
 ``POST /api/analytics/datasets/{id}/query`` — body ``{"limit"?: int, "filters"?: [{column, op,
 value}]}``; answers ``{"dataset", "rows", "metrics", "stats"}``.
 
+``GET  /api/analytics/datasets/imports`` — only when the application configured a layout import:
+``{"panels": [{dataset, title, config}…]}``, the operator's panels an earlier dashboard saved,
+mapped by the application onto its datasets. Discovery says ``"imports": true`` when it exists.
+
 The failure answers are distinct on purpose, because the console must not render any of them as an
 empty table: ``404`` unknown dataset, ``422`` a query the declaration does not allow, ``403`` the
 application's own access rule refused the operator, ``502`` with ``error: provider_failed`` or
@@ -21,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import inspect
 import logging
 import threading
 import time
@@ -38,8 +43,10 @@ from .datasets import (
     DatasetAccessDenied,
     DatasetContext,
     DatasetQueryError,
+    LayoutImport,
     ProviderContractError,
     discovery_payload,
+    normalize_imports,
     normalize_result,
 )
 
@@ -48,6 +55,8 @@ logger = logging.getLogger("serve")
 #: How long past its deadline a provider may run before the call gives up on it. A synchronous
 #: provider cannot be interrupted, only told (``context.cancelled()``); this bounds the wait.
 GRACE_SECONDS = 2.0
+#: A layout import reads one operator's saved layout; kept inside the launcher's relay budget.
+IMPORT_TIMEOUT_SECONDS = 20.0
 
 
 class QueryBody(BaseModel):
@@ -118,14 +127,45 @@ async def run_dataset(
             await watcher
 
 
-def dataset_router(datasets: Sequence[Dataset]) -> APIRouter:
+async def run_import(datasets: Sequence[Dataset], layout_import: LayoutImport, operator: str | None) -> Any:
+    """Call the application's layout import and check its answer. A failure is an answer too."""
+    try:
+        call = getattr(layout_import, "__call__", None)  # noqa: B004 — a callable object's own method
+        if inspect.iscoroutinefunction(layout_import) or inspect.iscoroutinefunction(call):
+            pending = layout_import(operator)
+        else:
+            pending = asyncio.to_thread(layout_import, operator)
+        panels = await asyncio.wait_for(pending, timeout=IMPORT_TIMEOUT_SECONDS)
+        return normalize_imports(datasets, panels)
+    except asyncio.TimeoutError:
+        logger.warning("analytics layout import exceeded its deadline")
+        return _error(504, "import_timeout", "the layout import did not answer in time")
+    except asyncio.CancelledError:
+        raise
+    except DatasetAccessDenied as exc:
+        return _error(403, "access_denied", str(exc) or "the application refused this layout import")
+    except ProviderContractError as exc:
+        logger.error("analytics layout import broke its contract: %s", exc)
+        return _error(502, "import_contract", f"the layout import answered outside its contract: {exc}")
+    except Exception:  # noqa: BLE001 — an import failure is an answer, with its cause logged
+        logger.exception("analytics layout import failed")
+        return _error(502, "import_failed", "the layout import failed")
+
+
+def dataset_router(datasets: Sequence[Dataset], layout_import: LayoutImport | None = None) -> APIRouter:
     """The dataset operations. With no datasets configured the router is empty — no operation
     exists to call, rather than one that answers an empty list."""
     router = APIRouter()
     if not datasets:
         return router
     by_id = {dataset.id: dataset for dataset in datasets}
-    discovery = discovery_payload(datasets)
+    discovery = discovery_payload(datasets, imports=layout_import is not None)
+
+    if layout_import is not None:
+        # Registered before the `{dataset_id}` routes so the fixed path is never read as an id.
+        @router.get("/api/analytics/datasets/imports", dependencies=[Depends(require_launcher_read)])
+        async def api_analytics_dataset_imports(operator: str | None = Query(None, max_length=512)) -> Any:
+            return await run_import(datasets, layout_import, operator)
 
     @router.get("/api/analytics/datasets", dependencies=[Depends(require_launcher_read)])
     async def api_analytics_datasets() -> dict[str, Any]:
