@@ -29,7 +29,7 @@ import logging
 from collections.abc import Callable
 from datetime import datetime
 from enum import Enum
-from typing import TYPE_CHECKING
+from typing import TypeVar
 
 from rb2.db import Database
 
@@ -48,8 +48,9 @@ from rb2.history.tables import (
     now_utc,
 )
 
-if TYPE_CHECKING:
-    from rb2.core.adapter import TurnContext
+#: One applied annotation, as the injected ``merge`` understands it. Opaque to the store: it only
+#: hands ``applied`` to ``merge``, so the type links the two instead of naming the extension's model.
+_Applied = TypeVar("_Applied")
 
 _SHARE_TOKEN_BYTES = 32  # secrets.token_urlsafe entropy, matching session ids / OAuth states
 
@@ -294,9 +295,9 @@ class AguiStore(HistoryStore):
         tenant_id: str,
         conversation_id: str,
         turn_index: int,
-        applied: dict[str, AppliedAnnotation],
+        applied: dict[str, _Applied],
         *,
-        merge: Callable[[dict, dict[str, AppliedAnnotation], int], dict],
+        merge: Callable[[dict, dict[str, _Applied], int], dict],
     ) -> None:
         """This repo's ``AnnotationStore`` implementation: merge one turn's pre-classified results
         into ``conversations.metadata.annotations``. No-op when ``applied`` is empty. The merge
@@ -327,9 +328,9 @@ class AguiStore(HistoryStore):
         tenant_id: str,
         conversation_id: str,
         turn_index: int,
-        applied: dict[str, AppliedAnnotation],
+        applied: dict[str, _Applied],
         *,
-        merge: Callable[[dict, dict[str, AppliedAnnotation], int], dict],
+        merge: Callable[[dict, dict[str, _Applied], int], dict],
     ) -> None:
         """Async surface of :meth:`store_annotations` — the shape ``annotations.AnnotationStore``
         expects once the tenant is bound (``functools.partial(store.astore_annotations, tenant_id)``)."""

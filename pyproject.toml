@@ -141,7 +141,7 @@ root_packages = [
 name = "rb2 layers"
 type = "layers"
 layers = [
-    "rb2.ui_build | rb2.conform",
+    "rb2.ui_build | rb2.conform | rb2.history_cli | rb2.demo",
     "rb2.web",
     "rb2.serve",
     "rb2.core",
@@ -152,7 +152,12 @@ layers = [
     # (ADR 0039).
     "rb2.config",
 ]
-ignore_imports = ["rb2.history.cli -> rb2.serve.schemas"]
+# Legacy command import only; storage modules never use this compatibility shim.
+ignore_imports = [
+    "rb2.history.cli -> rb2.history_cli",
+    "rb2.history.config -> rb2.demo",
+    "rb2.serve.adapters -> rb2.demo",
+]
 
 [[tool.importlinter.contracts]]
 name = "core is framework-free"
@@ -182,9 +187,8 @@ forbidden_modules = [
     "rb2.shares",
     "rb2.skills",
 ]
-# The history CLI's `backfill` needs the schema set the *server* applied (auth + every
-# installed extension); that set is assembled in the HTTP layer. One documented upward edge.
-ignore_imports = ["rb2.history.cli -> rb2.serve.schemas"]
+# Historical model-default wrappers are the only history-to-demo bridge.
+ignore_imports = ["rb2.history.config -> rb2.demo"]
 
 [[tool.importlinter.contracts]]
 # The identity seam's central claim, checked on the import graph rather than only in a
@@ -194,7 +198,7 @@ ignore_imports = ["rb2.history.cli -> rb2.serve.schemas"]
 # `rb2.core.identity` / `rb2.serve.identity` now, and an installed extension answers.
 #
 # The SDK adapter distributions are deliberately absent from the list below. They are a different
-# seam with a different rule: `rb2.serve.adapters` imports them lazily inside `try/except
+# seam with a different rule: `rb2.demo` imports them lazily inside `try/except
 # ImportError`, so a minimal install serves the adapters it has, and `tests/test_core_isolation.py`
 # proves the whole core import graph runs without any of them installed.
 name = "rb2 never imports an extension distribution"

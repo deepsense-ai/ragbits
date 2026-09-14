@@ -54,6 +54,8 @@ def test_core_imports_without_sdks_or_adapters():
         import rb2.serve
         import rb2.core
         import rb2.history
+        import rb2.demo
+        assert not rb2.demo.build_adapters()
         import rb2.history.stores  # pure-Postgres codecs, no SDK
         import rb2.core.identity      # the seam itself must not reach for a provider
         import rb2.serve.identity     # nor the HTTP dependency over it

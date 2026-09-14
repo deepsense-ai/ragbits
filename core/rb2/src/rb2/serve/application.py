@@ -32,7 +32,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from rb2.core.artifacts import _UploadLimits
+from rb2.core.artifacts import UploadLimits
 from rb2.core.epilogue import DEFAULT_EPILOGUE_BUDGET_S, EpilogueProducer
 from rb2.core.extension import Extension, RestPlacement
 from rb2.core.registration import AgentFunction, AgentRegistration, build_adapters_for, register_agent, rosters_for
@@ -61,7 +61,7 @@ class UIConfig:
     default_theme: str = "deepsense"
     uploads: bool = False
     # The application's attachment caps (ADR 0102); ``None`` publishes core's defaults.
-    upload_limits: _UploadLimits | None = None
+    upload_limits: UploadLimits | None = None
 
     def to_payload(self) -> dict[str, Any]:
         payload = {
@@ -71,7 +71,7 @@ class UIConfig:
             "supports_upload": self.uploads,
         }
         if self.uploads:
-            payload["upload_limits"] = (self.upload_limits or _UploadLimits()).to_payload()
+            payload["upload_limits"] = (self.upload_limits or UploadLimits()).to_payload()
         return payload
 
 
@@ -241,7 +241,7 @@ class RagbitsApp:
             if value is not None
         }
         if given:
-            self.ui.upload_limits = _UploadLimits(**given)
+            self.ui.upload_limits = UploadLimits(**given)
         return self
 
     def set_frontend(self, dist: str | Path) -> RagbitsApp:
@@ -324,17 +324,16 @@ class RagbitsApp:
         return self
 
     def declare(self, extension_id: str, **options: Any) -> RagbitsApp:
-        """Turn a declared-only feature on for this app, with its options (ADR 0104).
+        """Supply options to an extension that consumes ``declaration()`` in ``configure``.
 
-        Installation alone does not enable an in-scope feature: skills, memory, search, shares,
-        reports, files and the permissions admin ship an entry point whose default is *inert*
-        (no routes, ``features[id].enabled`` false) and read their declaration in ``configure``
-        through :meth:`declaration`. A feature package wraps this in its own ``register`` —
-        ``rb2.settings.register(app, form=...)`` is the shape — so the main file names every
-        feature it runs, and a deployment cannot gain one by a dependency drifting in.
+        This records application configuration; it does not itself enable a feature, remove its
+        routes, or apply the options. The extension owns those decisions. Extensions may instead
+        use their typed factory with ``use()`` or a package-specific registration helper (for
+        example, ``rb2.settings.register(app, form=...)``). Consult that feature's API rather
+        than assuming every installed extension consumes declarations.
 
         A declaration for an extension that is not installed, or that this app disabled, fails
-        the build naming it: a main file that declares a feature means to run it.
+        the build naming it: a main file that declares a feature means to configure it.
         """
         if not _EXTENSION_ID.fullmatch(extension_id):
             raise ValueError(f"invalid extension id {extension_id!r}: expected [a-z][a-z0-9_]*")
@@ -343,8 +342,8 @@ class RagbitsApp:
 
     def declaration(self, extension_id: str) -> Mapping[str, Any] | None:
         """What the main file declared for ``extension_id`` — read by the extension's
-        ``configure(app)`` at build; ``None`` when it declared nothing, which leaves the feature
-        inert."""
+        ``configure(app)`` at build; ``None`` when it declared nothing. The extension decides
+        whether absence means defaults or an inert feature."""
         found = self._declarations.get(extension_id)
         return copy.deepcopy(found) if found is not None else None
 

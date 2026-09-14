@@ -7,9 +7,11 @@ one entry point in the ``rb2.extensions`` group::
     feedback = "rb2.feedback:extension"
 
 The value is a **zero-argument factory** returning an :class:`Extension`. Installing the
-distribution is what turns the feature on: ``build_fastapi_app`` discovers every declared
-extension at build time and wires its parts in. Everything an extension contributes is
-declarative — routers, a storage :class:`rb2.db.Schema`, config, a :class:`~rb2.core.channel.Channel`,
+distribution makes it discoverable: ``build_fastapi_app`` resolves installed factories, app
+overrides and disable switches, then configures and wires their parts. An extension may enable
+itself by default or require feature-specific configuration before it offers usable behavior.
+Everything an extension contributes is declarative — routers, a storage :class:`rb2.db.Schema`,
+config, a :class:`~rb2.core.channel.Channel`,
 a :class:`~rb2.core.capability.CapabilityProvider`, per-channel surfaces — except
 :class:`~rb2.core.hooks.TurnHooks`, the one deep seam into the turn lifecycle.
 

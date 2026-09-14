@@ -60,13 +60,13 @@ MAX_URL_SOURCE_CHARS = 2048
 
 
 @dataclass(frozen=True)
-class _UploadLimits:
+class UploadLimits:
     """The per-message caps on attachments: what the request gate enforces and what
     ``/api/config.ui.upload_limits`` publishes for the composer to pre-validate against.
 
-    Private on purpose: an application never builds one — it names its caps as arguments to
-    ``RagbitsApp.set_uploads(...)`` — and the browser never sees one, only the ``to_payload()`` dict.
-    This is the carrier between those two and the gate, nothing more. Core's caps above are the
+    Shared by the runtime and serving configuration. Applications normally name their caps
+    through ``RagbitsApp.set_uploads(...)``; direct runtime users can construct this value.
+    The browser receives only its ``to_payload()`` dictionary. Core's caps above are the
     defaults; an application narrows them so the browser refuses what the server would refuse,
     before the upload starts. ``allowed_mime_types`` ``None`` accepts any declared type; a tuple refuses a part
     whose declared type is missing or not listed — the application's content validation (an upload
@@ -127,6 +127,10 @@ class ArtifactSink:
 _current_sink: contextvars.ContextVar[ArtifactSink | None] = contextvars.ContextVar(
     "ragbits_artifact_sink", default=None
 )
+
+
+# Compatibility for callers of the former internal spelling. New code uses UploadLimits.
+_UploadLimits = UploadLimits
 
 
 def set_artifact_sink(sink: ArtifactSink) -> contextvars.Token:
@@ -263,7 +267,7 @@ def _is_inline_url_source(value: str) -> bool:
     return value.lstrip().lower().startswith("data:") or len(value) > MAX_URL_SOURCE_CHARS
 
 
-def reject_attachments(parts: list[Any], limits: _UploadLimits | None = None) -> tuple[str, str] | None:
+def reject_attachments(parts: list[Any], limits: UploadLimits | None = None) -> tuple[str, str] | None:
     """Why this message's attachments must be refused, as ``(message, code)`` — ``None`` accepts.
 
     The server-side backstop, checked before anything is streamed, stored, or run, against
@@ -279,7 +283,7 @@ def reject_attachments(parts: list[Any], limits: _UploadLimits | None = None) ->
     though it were a file. The decode is one pass over an already size-capped payload, and it
     happens before any blob of a sibling part is written.
     """
-    limits = limits or _UploadLimits()
+    limits = limits or UploadLimits()
     if len(parts) > limits.max_count:
         return (f"a message may carry at most {limits.max_count} attachments", "too_many_attachments")
     total = 0

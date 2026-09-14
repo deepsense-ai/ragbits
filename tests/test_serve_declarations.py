@@ -1,6 +1,5 @@
-"""Explicit feature declaration (ADR 0104): a declared-only feature is inert until the main file
-declares it, the declaration is what its ``configure`` reads, and a declaration nothing serves
-fails the build."""
+"""Declaration options and real feature activation: the extension owns defaults and configuration,
+while the host refuses declarations that resolve to no extension."""
 
 from __future__ import annotations
 
@@ -81,3 +80,41 @@ def test_a_declaration_nothing_serves_fails_the_build(db_conn):
 def test_declare_validates_the_id():
     with pytest.raises(ValueError, match="invalid extension id"):
         rb2.create_app().declare("Memory-Feature")
+
+
+@pytest.mark.parametrize("mode", ["installed", "configured", "declared", "disabled", "environment-disabled"])
+def test_search_activation_uses_its_factory_and_disable_switches(db_conn, monkeypatch, mode):
+    from rb2.search import search
+    from rb2.serve import configuration
+    from rb2.serve.routes import api_endpoints
+
+    # Actual shipped factories, not a synthetic declared-only extension. The declaration API
+    # cannot silently pretend to apply an option this feature does not consume.
+    monkeypatch.setattr(
+        configuration,
+        "discover_extensions",
+        lambda: {
+            "search": search(conversation_limit=20, result_limit=5),
+            "web": web_extension(),
+        },
+    )
+    app = rb2.create_app()
+    if mode == "configured":
+        app.use(search(conversation_limit=20, result_limit=2))
+    elif mode == "declared":
+        app.declare("search", result_limit=2)
+    elif mode == "disabled":
+        app.disable("search")
+    elif mode == "environment-disabled":
+        monkeypatch.setenv("RAGBITS_DISABLE_EXTENSIONS", "search")
+    server = app.fastapi(db=db_conn)
+    endpoints = set(api_endpoints(server.routes))
+    with TestClient(server) as client:
+        features = client.get("/api/config").json()["features"]
+        if mode in {"disabled", "environment-disabled"}:
+            assert "search" not in features
+            assert ("/api/search", "GET") not in endpoints
+        else:
+            assert features["search"]["enabled"] is True
+            assert features["search"]["result_limit"] == (2 if mode == "configured" else 5)
+            assert ("/api/search", "GET") in endpoints

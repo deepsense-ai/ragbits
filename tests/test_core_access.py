@@ -20,7 +20,8 @@ from rb2.core.identity import Principal
 from rb2.core.store import AguiStore, Permission
 from rb2.history.blobs import RedbBlobStore, record_blob_refs
 from rb2.history.retention import delete_tenant
-from rb2.serve.app import _iter_api_routes, build_fastapi_app
+from rb2.serve.app import build_fastapi_app
+from rb2.serve.routes import api_endpoints
 from rb2.connections import connections
 
 _EMBED_SECRET = "test-access-secret"
@@ -280,7 +281,7 @@ def test_disabling_shares_leaves_the_server_bootable_and_owner_only(db_conn, ten
     app = build_fastapi_app(adapters={"stub": stub_adapter}, db=db_conn, extensions=_without_shares())
     # `app.routes` is not flat: FastAPI 0.140 keeps each `include_router` as an `_IncludedRouter`
     # wrapper with no `.path`, so the house walker is what sees an extension's routes at all.
-    paths = {path for path, _method in _iter_api_routes(app.routes)}
+    paths = {path for path, _method in api_endpoints(app.routes)}
     assert "/api/conversations/shares" not in paths
     assert "/api/share-links/{token}" not in paths
     with TestClient(app) as client:

@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -33,6 +33,8 @@ from starlette.responses import RedirectResponse
 from starlette.routing import Mount as StarletteMount
 from starlette.routing import Route
 from starlette.types import ASGIApp
+
+from .routes import HttpRoute, http_routes, mount_claims
 
 logger = logging.getLogger("serve")
 
@@ -208,25 +210,7 @@ def ordered(mounts: Sequence[Mount]) -> list[Mount]:
     return sorted(mounts, key=lambda mount: -mount.specificity)
 
 
-def _http_route_paths(routes: Sequence[Any]) -> Iterator[str]:
-    """Every HTTP route path the server serves, included routers descended into (the same walk
-    the route-collision guard in ``rb2.serve.app`` does, paths only)."""
-    from fastapi.routing import APIRoute
-
-    for route in routes:
-        if isinstance(route, APIRoute):
-            yield route.path
-            continue
-        if isinstance(route, Route):
-            yield route.path
-            continue
-        inner = getattr(route, "original_router", None)
-        if inner is not None:
-            prefix = getattr(getattr(route, "include_context", None), "prefix", "") or ""
-            yield from (f"{prefix}{path}" for path in _http_route_paths(inner.routes))
-
-
-def refuse_shadowed(mounts: Sequence[Mount], route_paths: Sequence[str]) -> None:
+def refuse_shadowed(mounts: Sequence[Mount], routes: Sequence[HttpRoute]) -> None:
     """A mount may not claim a namespace the server already serves routes under.
 
     Order alone would make such a mount *partly* dead — ``/api/config`` keeps resolving to its
@@ -235,11 +219,9 @@ def refuse_shadowed(mounts: Sequence[Mount], route_paths: Sequence[str]) -> None
     """
     conflicts: list[str] = []
     for mount in mounts:
-        prefix = mount.path + "/"
-        for path in route_paths:
-            template = re.sub(r"\{[^}]*\}", "x", path)
-            if template == mount.path or template.startswith(prefix):
-                conflicts.append(f"{mount.path}  (route {path})")
+        for route in routes:
+            if mount_claims(mount.path, route.path):
+                conflicts.append(f"{mount.path}  (route {route.path})")
     if conflicts:
         listed = "\n  ".join(sorted(set(conflicts)))
         raise ValueError(
@@ -260,7 +242,7 @@ def attach_mounts(app: Any, mounts: Sequence[Mount]) -> list[Mount]:
     if not mounts:
         return []
     routes = app.router.routes
-    refuse_shadowed(mounts, list(_http_route_paths(routes)))
+    refuse_shadowed(mounts, list(http_routes(routes)))
     placed = ordered(mounts)
     catch_all = next(
         (index for index, route in enumerate(routes) if isinstance(route, StarletteMount) and route.path == ""),

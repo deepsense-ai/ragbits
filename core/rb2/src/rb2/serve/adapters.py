@@ -1,16 +1,8 @@
-"""Which adapters the server serves: the registry every path resolves through, and the demo fill.
+"""Resolve application registries and inject the conformance agent when requested.
 
-:func:`resolve_adapters` is the one point every path lands on — an explicit ``adapters=``, a
-``RagbitsApp``'s ``init_agent`` registry, or the demo fill below — and the place the conformance
-agent (:class:`ConformAdapter`, contract/agent-image/v1.md) is merged in while ``RAGBITS_CONFORM``
-is set.
-
-The adapter *seam* is ``rb2.core.adapter``; the demo fill is the HTTP layer's default for it.
-It lives in ``rb2.serve`` rather than core because it names the adapter distributions by
-hand (``rb2-adapters-pydantic``, ``rb2-adapters-claude``, ``rb2-adapters-openai``),
-which the framework-free layer is forbidden from importing (ADR 0037) — core resolves
-adapters only through the ``rb2.adapters`` entry-point group. Every import here is lazy
-and guarded, so a deployment serves the adapters it has installed.
+Demo SDK construction lives in :mod:`rb2.demo`. ``build_adapters`` and
+``default_adapters`` retain the legacy bare-factory behavior for existing callers.
+Application-owned registries never acquire demo agents merely because an SDK is installed.
 """
 
 from __future__ import annotations
@@ -106,42 +98,14 @@ def resolve_adapters(adapters: dict[str, AgentAdapter] | None) -> dict[str, Agen
 
 
 def build_adapters() -> dict[str, AgentAdapter]:
-    """The demo adapter registry: one entry per adapter distribution that is installed.
+    """Compatibility wrapper for :func:`rb2.demo.build_adapters`.
 
-    The concrete adapters live in optional distributions (``rb2-adapters-pydantic``,
-    ``rb2-adapters-claude``, ``rb2-adapters-openai``); ``ragbits`` depends on none of
-    them, so a deployment installs only the ones it serves. Each entry is therefore built behind a
-    ``try/except ImportError`` — a minimal install (say, pydantic + claude only) serves the adapters
-    it has instead of failing at boot; a skipped adapter is logged so a *missing* distribution is
-    not silent. Imports are local so merely importing ``rb2.serve.adapters`` does not require any
-    distribution.
+    New demo composition should import that explicit entrypoint. Application-owned
+    registries remain independent of the installed demo SDK distributions.
     """
-    from rb2.history.config import claude_agent_model, openai_agents_model, pydantic_ai_model
+    from rb2.demo import build_adapters as build_demo_adapters
 
-    adapters: dict[str, AgentAdapter] = {}
-
-    try:
-        from rb2.adapters.pydantic import build_pydantic_adapter
-
-        adapters["pydantic_ai"] = build_pydantic_adapter(model=pydantic_ai_model())
-    except ImportError as exc:
-        logger.info("skipping 'pydantic_ai' adapter: %s", exc)
-
-    try:
-        from rb2.adapters.claude import ClaudeAgentAdapter
-
-        adapters["claude_agent"] = ClaudeAgentAdapter(model=claude_agent_model())
-    except ImportError as exc:
-        logger.info("skipping 'claude_agent' adapter: %s", exc)
-
-    try:
-        from rb2.adapters.openai import build_openai_adapter
-
-        adapters["openai_agents"] = build_openai_adapter(model=openai_agents_model())
-    except ImportError as exc:
-        logger.info("skipping 'openai_agents' adapter: %s", exc)
-
-    return adapters
+    return build_demo_adapters()
 
 
 def default_adapters() -> dict[str, AgentAdapter]:

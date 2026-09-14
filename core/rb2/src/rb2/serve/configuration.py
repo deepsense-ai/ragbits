@@ -25,9 +25,9 @@ from rb2.core.extension import (
     warn_unknown_surfaces,
 )
 from rb2.core.identity import IdentityProvider, UserDirectory
+from rb2.core.schemas import installed_schemas, schema_owners
 
 from .identity import NoAuthProvider, no_auth_enabled
-from .schemas import installed_schemas, schema_owners
 
 if TYPE_CHECKING:
     from .application import RagbitsApp
@@ -36,7 +36,10 @@ if TYPE_CHECKING:
 def resolve_extensions(
     *, overrides: Mapping[str, Extension] | None = None, disabled: Iterable[str] = ()
 ) -> dict[str, Extension]:
-    """Installed means on, with explicit replacements followed by both disable switches."""
+    """Resolve installed factories, explicit replacements and both disable switches.
+
+    Individual extensions still decide which capabilities their configuration enables.
+    """
     resolved = discover_extensions()
     resolved.update(overrides or {})
     env_disabled = {ext.strip() for ext in os.getenv("RAGBITS_DISABLE_EXTENSIONS", "").split(",") if ext.strip()}

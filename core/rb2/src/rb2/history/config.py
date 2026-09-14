@@ -13,22 +13,26 @@ from rb2.config import default_tenant as default_tenant
 from rb2.config import load_env
 
 
-# --- Model defaults per SDK (env-overridable). Kept cheap; the demo may swap these. -----------------
+# Compatibility names; model defaults belong to explicit demo composition.
 def openai_agents_model() -> str:
-    load_env()
-    return os.getenv("OPENAI_AGENTS_MODEL", "gpt-4o-mini")
+    """Compatibility wrapper for ``rb2.demo.openai_agents_model``."""
+    from rb2.demo import openai_agents_model as model_default
+
+    return model_default()
 
 
 def claude_agent_model() -> str:
-    load_env()
-    # Claude Agent SDK accepts full model ids or short aliases (e.g. "haiku"); overridable via env.
-    return os.getenv("CLAUDE_AGENT_MODEL", "claude-haiku-4-5")
+    """Compatibility wrapper for ``rb2.demo.claude_agent_model``."""
+    from rb2.demo import claude_agent_model as model_default
+
+    return model_default()
 
 
 def pydantic_ai_model() -> str:
-    load_env()
-    # Pydantic AI routes by "<provider>:<model>" prefix.
-    return os.getenv("PYDANTIC_AI_MODEL", "openai:gpt-4o-mini")
+    """Compatibility wrapper for ``rb2.demo.pydantic_ai_model``."""
+    from rb2.demo import pydantic_ai_model as model_default
+
+    return model_default()
 
 
 # --- Replication to the launcher-hosted aggregate (ADR 0030, ADR 0031) --------------------

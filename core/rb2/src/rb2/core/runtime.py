@@ -67,7 +67,7 @@ from .adapter import (
     memory_policy_of,
 )
 from .artifacts import (
-    _UploadLimits,
+    UploadLimits,
     attachment_parts,
     dehydrate_attachments,
     reject_attachments,
@@ -354,7 +354,7 @@ class AgentRuntime:
         user_names: UserNames | None = None,
         access: AccessPolicy | None = None,
         erase_usage: str = "tombstone",
-        upload_limits: _UploadLimits | None = None,
+        upload_limits: UploadLimits | None = None,
     ) -> None:
         if erase_usage not in ERASE_USAGE_MODES:
             raise ValueError(f"erase_usage must be one of {ERASE_USAGE_MODES}, got {erase_usage!r}")
@@ -387,7 +387,7 @@ class AgentRuntime:
         # The attachment caps the request gate enforces — the application's when it set them
         # (`RagbitsApp.set_uploads`), core's otherwise; the same values the web channel publishes as
         # `ui.upload_limits`, so the composer refuses what this gate would refuse.
-        self.upload_limits: _UploadLimits = upload_limits or _UploadLimits()
+        self.upload_limits: UploadLimits = upload_limits or UploadLimits()
         self._user_names: UserNames = user_names or _no_user_names
         # The one access decision (ADR 0017, ADR 0059), resolved once at construction: which
         # extension answers "may this caller reach a conversation they do not own". Resolved from

@@ -40,12 +40,11 @@ import logging
 import os
 import re
 from collections import Counter
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Annotated, Any
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field
 from rb2.db import Database
 
@@ -69,6 +68,7 @@ from .identity import (
 from .launcher import INSTANCE_ENV
 from .lifecycle import ApplicationLifecycle
 from .mounts import Mount, attach_mounts
+from .routes import api_endpoints, route_key
 
 if TYPE_CHECKING:
     from .application import RagbitsApp
@@ -78,51 +78,9 @@ logger = logging.getLogger("serve")
 _BLOB_ID_SHAPE = re.compile(r"[0-9a-f]{64}")  # a bare sha256 hexdigest (see blobs.make_ref)
 
 
-def _route_key(path: str, method: str) -> tuple[str, str]:
-    """A route's identity for collision purposes: method + path with parameter *names* erased.
-
-    ``/api/share-links/{id}`` and ``/api/share-links/{token}`` are different strings
-    that match the same URL, and FastAPI resolves such a pair by registration order — the second is
-    simply dead. Comparing raw paths would wave that through, which is the exact failure this check
-    exists to prevent.
-    """
-    return method.upper(), re.sub(r"\{[^}]*\}", "{}", path)
-
-
-def _iter_api_routes(routes: Sequence[Any], prefix: str = "") -> Iterator[tuple[str, str]]:
-    """Walk (path, method) pairs out of a route list, descending into included routers.
-
-    ``include_router`` does not always flatten: FastAPI 0.140 keeps each inclusion as an
-    ``_IncludedRouter`` wrapper holding the original router, so a plain ``isinstance(route,
-    APIRoute)`` scan of ``app.routes`` sees only the routes declared with a decorator — it misses
-    auth, shares and *every* extension. Both shapes are handled so this does not quietly go blind
-    again on a version bump.
-
-    Deliberately limited to HTTP routes: WebSocket routes and sub-application mounts are invisible
-    here, so the collision guard does not cover them. Today that is exact — ragbits registers no
-    WebSocket routes, and every mount comes after the routes: the web channel's SPA catch-all is
-    registered by the channel *after* the extra routers, and the application's own mounts
-    (``rb2.serve.mounts``) are inserted ahead of that catch-all, last of all, with their own
-    shadowing check against the complete route set. If a mount ever moves ahead of
-    ``_attach_extra_routers`` (or a WebSocket route appears), extend this walk before relying on
-    the guard for it.
-    """
-    for route in routes:
-        if isinstance(route, APIRoute):
-            for method in route.methods or ():
-                yield f"{prefix}{route.path}", method
-            continue
-        inner = getattr(route, "original_router", None)
-        if inner is not None:
-            # The router's own prefix is already baked into its routes' paths; the include-time
-            # prefix is not, so it is carried down.
-            context_prefix = getattr(getattr(route, "include_context", None), "prefix", "") or ""
-            yield from _iter_api_routes(inner.routes, f"{prefix}{context_prefix}")
-
-
 def _registered_routes(app: FastAPI) -> set[tuple[str, str]]:
     """Every (method, normalised path) the app already serves, included routers included."""
-    return {_route_key(path, method) for path, method in _iter_api_routes(app.routes)}
+    return {route_key(path, method) for path, method in api_endpoints(app.routes)}
 
 
 def _attach_extra_routers(app: FastAPI, extra_routers: list[tuple[APIRouter, str]]) -> None:
@@ -143,8 +101,8 @@ def _attach_extra_routers(app: FastAPI, extra_routers: list[tuple[APIRouter, str
     app_conflicts: list[str] = []
     for router, prefix in extra_routers:
         label = f"{type(router).__name__}(prefix={prefix!r})" if prefix else type(router).__name__
-        for path, method in _iter_api_routes(router.routes, prefix):
-            key = _route_key(path, method)
+        for path, method in api_endpoints(router.routes, prefix):
+            key = route_key(path, method)
             if key in reserved:
                 ragbits_conflicts.append(f"{method.upper()} {path}")
             elif (owner := seen.get(key)) is not None:
@@ -185,7 +143,7 @@ def _mount_channels(app: FastAPI, runtime: AgentRuntime, extensions: dict[str, E
         ext.channel.mount(runtime, app)
         # A route registered twice is exactly a collision: count every (method, path) the whole
         # server now serves, included routers descended into.
-        counts = Counter(_route_key(path, method) for path, method in _iter_api_routes(app.routes))
+        counts = Counter(route_key(path, method) for path, method in api_endpoints(app.routes))
         duplicated = sorted(f"{method} {path}" for (method, path), n in counts.items() if n > 1)
         if duplicated:
             listed = "\n  ".join(duplicated)
