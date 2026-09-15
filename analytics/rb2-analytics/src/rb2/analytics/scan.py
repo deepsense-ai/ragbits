@@ -31,7 +31,6 @@ import json
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
-from rb2.history import pricing
 from rb2.history.tables import AGUI_EVENTS, CONVERSATIONS, LLM_CALLS, TURNS
 from rb2.db.analytics import dumps, raw_rows, scan_pages
 from rb2.ext.record import AGUI_EVENTS, CONVERSATIONS, LLM_CALLS, TURNS
@@ -127,7 +126,6 @@ def scan(
                 "agents": list(agents) if agents is not None else None,
                 "page_size": SCAN_CHUNK_SIZE,
             },
-            prices=pricing.MODEL_PRICING,
         )
     conversations = []
     for row in payload["conversations"]:

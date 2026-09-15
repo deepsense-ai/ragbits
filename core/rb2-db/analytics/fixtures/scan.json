@@ -196,7 +196,9 @@
           "cached_tokens": null,
           "cache_write_tokens": null,
           "raw": {},
-          "created_at": "2026-08-01T12:00:00+00:00"
+          "created_at": "2026-08-01T12:00:00+00:00",
+          "cost_usd": 0.00021,
+          "price_ref": "registry:openai/gpt-4o-mini@2026-01-01T00:00:00+00:00"
         }
       },
       {
@@ -217,7 +219,9 @@
           "cached_tokens": null,
           "cache_write_tokens": null,
           "raw": {},
-          "created_at": "malformed"
+          "created_at": "malformed",
+          "cost_usd": null,
+          "price_ref": null
         }
       },
       {
@@ -238,7 +242,9 @@
           "cached_tokens": null,
           "cache_write_tokens": null,
           "raw": {},
-          "created_at": "2026-08-01T12:00:00+00:00"
+          "created_at": "2026-08-01T12:00:00+00:00",
+          "cost_usd": 0.0,
+          "price_ref": "registry:openai/gpt-4o-mini@2026-01-01T00:00:00+00:00"
         }
       },
       {
@@ -259,7 +265,9 @@
           "cached_tokens": null,
           "cache_write_tokens": null,
           "raw": {},
-          "created_at": "2026-08-01T12:00:00+00:00"
+          "created_at": "2026-08-01T12:00:00+00:00",
+          "cost_usd": null,
+          "price_ref": null
         }
       }
     ],

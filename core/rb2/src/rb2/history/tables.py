@@ -58,7 +58,8 @@ TURNS = CORE.table(
 )
 
 # -> {sdk, provider, model, agent_id, provider_response_id, input_tokens, output_tokens,
-#     cached_tokens, cache_write_tokens, raw, created_at}
+#     cached_tokens, cache_write_tokens, reported_cost_usd, raw, created_at, cost_usd, price_ref}
+# The last two are stamped at write time (ADR 0124); rows from before the stamp have neither key.
 LLM_CALLS = CORE.table(
     "llm_calls",
     key=(

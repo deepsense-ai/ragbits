@@ -7,7 +7,7 @@ nor retains a process-global pricing registry.
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, is_dataclass
+from dataclasses import is_dataclass
 from datetime import datetime
 from typing import Any
 
@@ -18,7 +18,9 @@ def _default(value: Any) -> Any:
     if isinstance(value, datetime):
         return value.isoformat()
     if is_dataclass(value):
-        return asdict(value)
+        # Shallow on purpose: the registry crosses on every pricing call, and `asdict` deep-copies
+        # each of its thousands of flat rows.
+        return vars(value)
     if isinstance(value, (set, frozenset)):
         return sorted(value)
     raise TypeError(f"unsupported analytics value: {type(value).__name__}")
@@ -47,8 +49,8 @@ def calculate(operation: str, data: Any = None) -> Any:
     return json.loads(analytics_calculate(operation, dumps(data)))
 
 
-def scan_pages(page, cancelled, *, options: dict, prices: list) -> dict:
-    return json.loads(analytics_scan(page, cancelled, dumps(options), dumps(prices)))
+def scan_pages(page, cancelled, *, options: dict) -> dict:
+    return json.loads(analytics_scan(page, cancelled, dumps(options)))
 
 
 def calculation_row(row: dict, *, table: str = "conversations") -> dict:
@@ -71,7 +73,15 @@ def calculation_row(row: dict, *, table: str = "conversations") -> dict:
             "tool_calls",
             "latency_ms",
         ),
-        "llm_calls": ("provider", "model", "input_tokens", "output_tokens", "cached_tokens", "cache_write_tokens"),
+        "llm_calls": (
+            "provider",
+            "model",
+            "input_tokens",
+            "output_tokens",
+            "cached_tokens",
+            "cache_write_tokens",
+            "cost_usd",
+        ),
         "agui_events": ("turn_index", "event_type"),
     }[table]
     out = {key: row[key] for key in fields if key in row}
@@ -117,7 +127,16 @@ def pricing_row(row: dict) -> dict:
     """Pricing never needs annotations, events, or opaque SDK values."""
     out = {
         key: row[key]
-        for key in ("provider", "model", "input_tokens", "output_tokens", "cached_tokens", "cache_write_tokens")
+        for key in (
+            "sdk",
+            "provider",
+            "model",
+            "input_tokens",
+            "output_tokens",
+            "cached_tokens",
+            "cache_write_tokens",
+            "reported_cost_usd",
+        )
         if key in row
     }
     at = row.get("created_at")

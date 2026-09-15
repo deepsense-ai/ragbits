@@ -5,7 +5,6 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 from datetime import datetime
 
-from rb2.history import pricing
 from rb2.db.analytics import calculate, raw_rows
 
 from ._bridge import decode_fact
@@ -92,7 +91,6 @@ def turn_facts(
             "turn_rows": raw_rows(turn_rows, table="turns"),
             "call_rows": raw_rows(call_rows, table="llm_calls"),
             "event_rows": raw_rows(event_rows, table="agui_events"),
-            "prices": pricing.MODEL_PRICING,
         },
     )
     return (

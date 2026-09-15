@@ -112,16 +112,18 @@ _Avoid_: broken panel, orphan panel
 ### Money
 
 **Spend**:
-The cost in USD of a conversation's or turn's priced model calls; `None`, never zero, when
-nothing could be priced.
+The cost in USD of a conversation's or turn's priced model calls, summed from the `cost_usd`
+each call was stamped with when written; `None`, never zero, when nothing could be priced.
 _Avoid_: cost (bare), billing, usage (Conversation's tokens)
 
 **Billable call**:
-A model call with a price row for its model at its time, so it contributes to spend; an
-unpriced call is counted beside spend, never priced at zero.
+A model call stamped with a cost when written — from a price row for its model at its time, or
+failing that from the cost its framework reported — so it contributes to spend; an unpriced
+call is counted beside spend, never priced at zero, until `reprice` visits it.
 _Avoid_: paid call, priced request
 
 **Pricing**:
-The per-model, dated price rows spend is computed from; both analytics readers share the
-same defaults, which an application can override.
+The per-model, dated price rows spend is computed from: a snapshot of LiteLLM's price map,
+keyed by provider and bare model name, which both analytics readers share and an application
+can override.
 _Avoid_: rates, tariff, cost table

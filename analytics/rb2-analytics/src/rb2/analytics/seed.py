@@ -38,6 +38,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from rb2.history.pricing import price_calls
 from rb2.history.tables import CONVERSATIONS, CONVERSATIONS_BY_UPDATED, LLM_CALLS, TURNS, to_us
 
 #: ``(label, weight)`` — weights are relative, and deliberately lopsided.
@@ -62,12 +63,13 @@ TAXONOMY_VERSIONS = ["v1", "v2"]
 #: because :func:`rb2.history.pricing.resolve_price` matches on both — a mismatched pair would price
 #: as ``None`` by accident and silently misrepresent what the unpriced column means.
 #:
-#: ``gpt-4o`` is here precisely *because* it has no price row: the demo needs a visible unpriced
-#: minority. The other two are seeded in ``MODEL_PRICING``.
+#: The in-house model is here precisely *because* it has no price row — the seed is a snapshot of
+#: LiteLLM's map, which lists no such thing: the demo needs a visible unpriced minority. The other
+#: two are seeded in ``MODEL_PRICING``.
 MODELS = [
     ("openai", "gpt-4o-mini", 52),
     ("anthropic", "claude-haiku-4-5", 33),
-    ("openai", "gpt-4o", 15),
+    ("acme", "in-house-7b", 15),
 ]
 
 
@@ -265,10 +267,14 @@ def seed(
             n_annotated += 1
             n_drifted += 1 if drifted else 0
 
+        # Stamped as the store stamps a live call (ADR 0124): the seeded spend is what a real
+        # deployment would have recorded, unpriced minority included.
+        stamps = price_calls([row for _, _, row in calls])
         with db.write_sync() as txn:
             for turn_index, row in turns:
                 txn.put(TURNS, (tenant_id, conversation_id, turn_index, 0), row)
-            for turn_index, call_index, row in calls:
+            for (turn_index, call_index, row), (cost_usd, price_ref) in zip(calls, stamps, strict=True):
+                row.update(cost_usd=cost_usd, price_ref=price_ref)
                 txn.put(LLM_CALLS, (tenant_id, conversation_id, turn_index, call_index), row)
             txn.put(
                 CONVERSATIONS,

@@ -10,6 +10,8 @@ Commands:
   dump             print rows of one table — the `psql SELECT` of last resort
   backfill         reconstruct the aggregate's turn envelopes from an existing database and write
                    them as a bundle (history/backfill.py) — how a pre-aggregate deployment migrates
+  reprice          stamp llm_calls rows that carry no cost with the registry's price (history/reprice.py);
+                   --all re-stamps every row, for a price correction meant to apply backwards
 
 The last three are the operator surface Postgres used to provide (`\\l+`, `VACUUM FULL`, `psql`)
 and the embedded file does not. Every one of them takes the database exclusively, so a running
@@ -28,6 +30,7 @@ from rb2.history.aggregate import print_report
 from rb2.history.backfill import JsonlSink, OutboxSink, backfill
 from rb2.history.config import aggregate_target, default_tenant
 from rb2.history.db import open_database, resolve_db_path
+from rb2.history import pricing
 from rb2.history.retention import RetentionPolicy, purge
 from rb2.db import Database, apply_schemas
 
@@ -109,6 +112,12 @@ def main(argv: list[str] | None = None) -> None:
     )
     p_backfill.add_argument("--tenant", default=None, help="limit to one tenant (default: all)")
     p_backfill.add_argument("--dry-run", action="store_true", help="walk and count, write nothing")
+    p_reprice = sub.add_parser(
+        "reprice",
+        help="Stamp llm_calls rows written before write-time pricing, or left unpriced, with today's registry",
+    )
+    p_reprice.add_argument("--tenant", default=None, help="tenant to visit (default: the configured one)")
+    p_reprice.add_argument("--all", action="store_true", help="re-stamp priced rows too (a price correction)")
     args = parser.parse_args(argv)
 
     if args.command == "backfill" and bool(args.out) == args.to_outbox:
@@ -169,6 +178,9 @@ def main(argv: list[str] | None = None) -> None:
         print("schema: " + ", ".join(f"{module}={action}" for module, action in actions.items()))
     elif args.command == "report":
         print_report(db, args.tenant or default_tenant())
+    elif args.command == "reprice":
+        report = reprice(db, args.tenant or default_tenant(), all_rows=args.all)
+        print(f"visited {report.visited} llm_calls rows: {report.stamped} priced, {report.unpriced} left unpriced")
     elif args.command == "purge":
         # With an aggregate configured the purge is eviction (ADR 0033): nothing is queued,
         # and only acknowledged conversations go (ADR 0027).

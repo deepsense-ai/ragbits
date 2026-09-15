@@ -151,10 +151,10 @@ def totals_by_model(db: Database, tenant_id: str) -> list[dict]:
 
 
 def _priced_calls(view: ReadView, tenant_id: str) -> list[tuple[tuple, dict, float | None]]:
-    """Every llm_calls row with its resolved USD cost — the old ``v_cost`` grain.
+    """Every llm_calls row with the USD cost stamped on it — the old ``v_cost`` grain.
 
-    Prices through :func:`~.pricing.call_row_cost_usd` rather than unpacking the row here, so this
-    report and the analytics facts cannot answer differently for the same row."""
+    Reads through :func:`~.pricing.call_row_cost_usd` rather than the row itself, so this report
+    and the analytics facts cannot answer differently for the same row."""
     return [(key, row, call_row_cost_usd(row)) for key, row in view.prefix(LLM_CALLS, tenant_id)]
 
 

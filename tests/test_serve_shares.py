@@ -1195,6 +1195,7 @@ def test_cost_by_actor_attributes_spend_per_writer_without_duplicating_any_of_it
                     "input_tokens": tokens,
                     "output_tokens": 0,
                     "created_at": now_utc(),
+                    "cost_usd": tokens * 0.15 / 1e6,
                 },
             )
 
@@ -1202,7 +1203,7 @@ def test_cost_by_actor_attributes_spend_per_writer_without_duplicating_any_of_it
     assert set(split) == {"alice", "bob"}
     assert split["alice"]["input_tokens"] == 100
     assert split["bob"]["input_tokens"] == 300  # the grantee's spend is the grantee's, not the owner's
-    assert split["bob"]["cost_usd"] > split["alice"]["cost_usd"] > 0  # priced from the seeded model
+    assert split["bob"]["cost_usd"] > split["alice"]["cost_usd"] > 0  # the stamped cost, per writer
 
     with db_conn.read() as view:
         calls = view.prefix(LLM_CALLS, tenant)

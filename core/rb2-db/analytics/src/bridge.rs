@@ -30,12 +30,24 @@ pub fn calculate(operation: &str, data: Value) -> Result<Value> {
             let price: Option<ModelPrice> = serde_json::from_value(data["price"].clone())?;
             json!(call_cost_usd(price.as_ref(), &data["row"]))
         }
-        "call_row_cost" => json!(call_row_cost_usd(&prices(&data)?, &data["row"])),
+        // One registry crossing for a whole batch: the seed is thousands of rows, a row at a time
+        // would ship it thousands of times.
+        "price_calls" => {
+            let prices = prices(&data)?;
+            let book = PriceBook::new(&prices);
+            let rows = data["rows"].as_array().ok_or_else(|| anyhow!("rows must be a list"))?;
+            json!(rows
+                .iter()
+                .map(|row| {
+                    let (cost_usd, price_ref) = book.price_call(row);
+                    json!({"cost_usd": cost_usd, "price_ref": price_ref})
+                })
+                .collect::<Vec<_>>())
+        }
         "total_tokens" => json!(total_tokens(&data)),
         "labels" => json!(labels_with_roles(&data)),
         "turns" => {
             let (turns, subagents) = turn_facts(
-                &prices(&data)?,
                 &rows(&data, "turn_rows")?,
                 &rows(&data, "call_rows")?,
                 &rows(&data, "event_rows")?,

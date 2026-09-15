@@ -643,6 +643,13 @@ async def test_the_turns_provider_is_recorded_alongside_its_model():
     assert ctx.provider is None  # a bare LiteLLM id carries no provider prefix — never a guess
 
 
+async def test_the_turns_llm_calls_carry_v1s_reported_cost():
+    ctx = _ctx()
+    await _collect(Reporting, ctx)
+
+    assert [call["reported_cost_usd"] for call in ctx.llm_calls] == [0.001]
+
+
 class Namespaced(ChatInterface):
     async def chat(self, message: str, history, context: ChatContext) -> AsyncGenerator:
         from ragbits.core.llms.base import Usage, UsageItem
@@ -668,7 +675,7 @@ async def test_a_provider_qualified_model_id_fills_the_provider():
     await _collect(Namespaced, ctx)
 
     assert ctx.provider == "openai"
-    assert ctx.model == "openai/gpt-4o-mini"
+    assert ctx.model == "gpt-4o-mini"
 
 
 async def test_an_upload_handler_with_an_async_call_still_runs():

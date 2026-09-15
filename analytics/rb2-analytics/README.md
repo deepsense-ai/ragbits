@@ -66,10 +66,11 @@ repeated per row: filter and group by them, never sum them.
 ## Shared calculation
 
 The Python storage reader and launcher aggregate reader use `ragbits-analytics-core`, shipped through
-the existing `rb2-db` wheel. Public Python fact and pricing interfaces remain compatible; runtime
-`register_pricing` overrides are passed into the shared calculation. The launcher uses the same
-embedded default seed; application overrides are not replicated to it. See
-[ADR 0077](../../docs/adr/0077-analytics-calculations-are-shared-rust.md).
+the existing `rb2-db` wheel. Neither reader prices a call: spend is the `cost_usd` the store
+stamped on each `llm_calls` row when it was written, from the registry (seed plus the application's
+`register_pricing`) in force at that instant, so the two readers sum the same figure by construction.
+See [ADR 0077](../../docs/adr/0077-analytics-calculations-are-shared-rust.md) and
+[ADR 0124](../../docs/adr/0124-a-model-call-is-priced-once-at-write-time.md).
 
 ## Cost and bounds
 

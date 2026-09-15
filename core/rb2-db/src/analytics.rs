@@ -49,11 +49,9 @@ pub fn analytics_scan(
     page: Py<PyAny>,
     cancelled: Py<PyAny>,
     options: String,
-    prices: String,
 ) -> PyResult<String> {
     py.allow_threads(move || {
         let options: Value = serde_json::from_str(&options)?;
-        let prices: Vec<ragbits_analytics_core::ModelPrice> = serde_json::from_str(&prices)?;
         let limit = options["limit"].as_u64().map_or(usize::MAX, |value| value as usize);
         let scan_options = ScanOptions {
             limit,
@@ -63,8 +61,7 @@ pub fn analytics_scan(
             agents: serde_json::from_value(options["agents"].clone())?,
             page_size: options["page_size"].as_u64().unwrap_or(256).max(1) as usize,
         };
-        let result =
-            ragbits_analytics_core::scan(&PythonReader { page, cancelled }, &prices, scan_options)?;
+        let result = ragbits_analytics_core::scan(&PythonReader { page, cancelled }, scan_options)?;
         Ok(ragbits_analytics_core::facts_payload(&result, limit).to_string())
     })
     .map_err(python_error)

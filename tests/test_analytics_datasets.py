@@ -527,7 +527,9 @@ def test_the_layout_import_reads_the_operators_panels_mapped_onto_datasets(db, m
         answer = client.get("/api/analytics/datasets/imports?operator=ada%40example.com")
     assert answer.status_code == 200
     assert answer.json() == {
-        "panels": [{"dataset": "shop.orders", "title": "Old revenue", "config": {"plugin": "Y Bar", "columns": ["total"]}}]
+        "panels": [
+            {"dataset": "shop.orders", "title": "Old revenue", "config": {"plugin": "Y Bar", "columns": ["total"]}}
+        ]
     }
     assert seen == ["ada@example.com"]
 

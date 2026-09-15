@@ -22,6 +22,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 from launcher_credential import Launcher
+from rb2.analytics import extension as analytics_extension
 from rb2.history.tables import TURN_STATUS_UNHARVESTED
 from rb2.analytics.access import SCOPE_ANALYTICS
 from rb2.analytics.conversations import ConversationFact, conversation_fact, label_column
@@ -129,6 +130,7 @@ def test_turn_fact_is_the_single_source_for_usage_cost_messages_and_duration() -
                 "cached_tokens": 10,
                 "cache_write_tokens": 0,
                 "created_at": NOW,
+                "cost_usd": 0.0000255,
             },
         )
     ]
@@ -388,6 +390,15 @@ def test_chunk_boundaries_do_not_change_the_scan(db, tenant, monkeypatch) -> Non
         fact.as_row(dimensions=expected.dimensions) for fact in expected.conversations
     ]
     assert [fact.as_row() for fact in actual.annotations] == [fact.as_row() for fact in expected.annotations]
+
+
+def test_the_seed_carries_the_litellm_snapshot() -> None:
+    assert len(pricing.MODEL_PRICING) > 1000
+    assert all(
+        0 < row.input_usd_per_mtok <= 1000 and 0 < row.output_usd_per_mtok <= 1000 for row in pricing.MODEL_PRICING
+    )
+    versions = {(row.provider, row.model, row.effective_from) for row in pricing.MODEL_PRICING}
+    assert len(versions) == len(pricing.MODEL_PRICING)
 
 
 def test_the_scan_prices_calls_and_leaves_the_unpriceable_visible(db, tenant) -> None:

@@ -19,3 +19,8 @@ payload differences before comparing the Python reference.
 Treat expected values as the compatibility contract: when a calculation intentionally changes,
 review the expected numbers and the relevant public interface together. Do not regenerate this
 file from the shared implementation merely to make a failing assertion pass.
+
+The `llm_calls` inputs carry `cost_usd` and `price_ref` as the store stamps them at write time
+(ADR 0124) — the same figures the calculation used to derive from the seed at read time, so every
+expected number is unchanged. The undated and unknown-model calls carry a null: unpriced when
+written, unpriced when read.

@@ -7,7 +7,9 @@ differently here because v1 does not report cache tokens at all.
 
 The one thing worth keeping is v1's own cost figure. ``usage_by_model_from_calls`` can only
 attribute a turn-level cost when a single model served the turn; v1 knows the cost *per request*,
-so :func:`usage_by_model` folds the exact per-model split back in afterwards.
+so :func:`usage_by_model` folds the exact per-model split back in afterwards. The same figure goes
+on the ``llm_calls`` row as ``reported_cost_usd``: what v1 charged for the call, which prices it
+when the registry has no row for its model (ADR 0124).
 
 **Known gap, upstream (#275).** A turn that raises a tool confirmation under-reports by one
 model call: v1's ``_stream_internal`` breaks out of its loop on the text-only summary turn *before*
@@ -34,6 +36,7 @@ def llm_calls(usage: Usage | None) -> list[dict]:
             "model": model_of(item.model),
             "input_tokens": item.prompt_tokens,
             "output_tokens": item.completion_tokens,
+            "reported_cost_usd": item.estimated_cost,
             "raw": {
                 "prompt_tokens": item.prompt_tokens,
                 "completion_tokens": item.completion_tokens,
@@ -86,33 +89,41 @@ def usage_by_model(calls: list[dict]) -> dict[str, dict[str, Any]]:
 
 #: v1 tags every usage row with its LLM *backend*, not a bare model name: ``LLM.get_model_id()`` is
 #: ``"litellm:" + model_name`` (and ``mock:`` / ``local:`` on the other two classes). Nothing
-#: downstream wants that tag — ``resolve_price`` matches an exact ``(provider, model)`` pair, so a
-#: stored ``litellm:gpt-4o-mini`` silently matches no price at all, and every cost aggregation
-#: groups on the tagged id. Split it off here, once, at the only place v1's ids enter ragbits.
+#: downstream wants that tag — the pricing registry keys on ``(provider, model)`` and every cost
+#: aggregation groups on the stored id — so a stored ``litellm:openai/gpt-4o-mini`` would match no
+#: price and read as a model of its own. Split it into its parts here, once, at the only place
+#: v1's ids enter ragbits: the backend tag goes, the routing prefix becomes the provider, and what
+#: is left is the model.
 _BACKENDS = ("litellm:", "mock:", "local:")
 
 
-def model_of(model_id: str) -> str:
-    """The model name proper — v1's backend tag stripped (``litellm:gpt-4o-mini`` → ``gpt-4o-mini``).
-
-    Only the known backend tags are stripped. A model name legitimately containing a colon (some
-    Ollama and Bedrock ids do) must survive untouched, so this is a prefix allowlist rather than a
-    ``split(":")``.
-    """
+def _untagged(model_id: str) -> str:
     for backend in _BACKENDS:
         if model_id.startswith(backend):
             return model_id[len(backend) :]
     return model_id
 
 
-def provider_of(model_id: str) -> str | None:
-    """The provider of a v1 usage row (``litellm:openai/gpt-4o-mini`` → ``openai``).
+def _parts(model_id: str) -> tuple[str | None, str]:
+    """``(provider, model)`` of a v1 usage row — the routing prefix, if any, and the rest.
 
-    The backend tag comes off first — without that, splitting on ``/`` yields ``litellm:openai``,
-    which is not a provider anyone can price. What remains is a LiteLLM model id, which is
-    provider-qualified only when the caller wrote it that way; a bare ``gpt-4o-mini`` carries no
-    provider and gets ``None`` rather than a guess (LiteLLM's own default routing is not something
-    this adapter should second-guess).
+    Only the known backend tags are stripped, as a prefix allowlist rather than a ``split(":")``:
+    a model name legitimately containing a colon (some Ollama and Bedrock ids do) must survive.
+    A LiteLLM id is provider-qualified only when the caller wrote it that way, so a bare
+    ``gpt-4o-mini`` carries no provider and gets ``None`` rather than a guess (LiteLLM's own default
+    routing is not something this adapter should second-guess); a prefix past the first is part of
+    the model (``openrouter/openai/gpt-4o`` is ``openai/gpt-4o`` at OpenRouter).
     """
-    model = model_of(model_id)
-    return model.split("/", 1)[0] if "/" in model else None
+    untagged = _untagged(model_id)
+    provider, separator, model = untagged.partition("/")
+    return (provider, model) if separator else (None, untagged)
+
+
+def model_of(model_id: str) -> str:
+    """The model name proper: ``litellm:openai/gpt-4o-mini`` → ``gpt-4o-mini``."""
+    return _parts(model_id)[1]
+
+
+def provider_of(model_id: str) -> str | None:
+    """The provider of a v1 usage row: ``litellm:openai/gpt-4o-mini`` → ``openai``."""
+    return _parts(model_id)[0]

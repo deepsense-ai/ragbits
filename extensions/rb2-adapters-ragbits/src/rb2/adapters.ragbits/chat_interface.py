@@ -845,10 +845,11 @@ def _llm_calls_from_usage(usage: dict[str, dict[str, Any]]) -> list[dict]:
     """v1 reports usage already aggregated per model, so one ``llm_calls`` row per model is the
     finest split available — ``n_requests`` records how many calls it stands for.
 
-    The keys are ``LLM.get_model_id()`` values, i.e. backend-tagged (``litellm:gpt-4o-mini``);
-    :func:`~.usage.model_of` / :func:`~.usage.provider_of` split that tag off so the stored rows
-    match what ``resolve_price`` and the cost aggregates key on. Same normalisation as the agent
-    path — the two must not disagree about what a model is called.
+    The keys are ``LLM.get_model_id()`` values, i.e. backend-tagged (``litellm:openai/gpt-4o-mini``);
+    :func:`~.usage.model_of` / :func:`~.usage.provider_of` split them into the provider and model
+    the pricing registry and the cost aggregates key on. Same normalisation as the agent path —
+    the two must not disagree about what a model is called, nor about carrying v1's own cost
+    figure as ``reported_cost_usd`` (ADR 0124).
     """
     return [
         {
@@ -856,6 +857,7 @@ def _llm_calls_from_usage(usage: dict[str, dict[str, Any]]) -> list[dict]:
             "model": model_of(model_id),
             "input_tokens": entry.get("prompt_tokens", 0),
             "output_tokens": entry.get("completion_tokens", 0),
+            "reported_cost_usd": entry.get("estimated_cost"),
             "raw": {**entry, "model_id": model_id},
         }
         for model_id, entry in usage.items()

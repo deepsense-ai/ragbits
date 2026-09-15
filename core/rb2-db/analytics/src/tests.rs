@@ -170,7 +170,7 @@ fn cancellation_discards_the_conversation_being_calculated() {
     }
     let reader =
         FixtureReader { exhausted: Cell::new(false), checks: Cell::new(0), pages: Cell::new(0) };
-    let result = scan(&reader, &seed_prices(), ScanOptions::default()).unwrap();
+    let result = scan(&reader, ScanOptions::default()).unwrap();
     assert_eq!(reader.pages.get(), 4);
     assert_eq!(result.stats["stop_reason"], json!("cancelled"));
     assert_eq!(result.stats["scanned_conversations"], json!(0));
@@ -187,32 +187,105 @@ fn expired_deadline_never_calls_storage() {
             panic!("deadline must precede any read")
         }
     }
-    let result = scan(
-        &Unreadable,
-        &seed_prices(),
-        ScanOptions { deadline: Some(Duration::ZERO), ..Default::default() },
-    )
-    .unwrap();
+    let result =
+        scan(&Unreadable, ScanOptions { deadline: Some(Duration::ZERO), ..Default::default() })
+            .unwrap();
     assert_eq!(result.stats["stop_reason"], json!("deadline"));
     assert_eq!(result.stats["total_conversations"], Value::Null);
     assert!(result.truncated);
 }
 
+/// The demo models keep the rates and the 2026-01-01 version the frozen fixture was priced at, so
+/// a re-snapshot of the seed cannot move a number the fixture pins.
 #[test]
-fn seed_prices_cover_aliases_snapshots_and_cache_fallback() {
+fn seed_prices_keep_the_demo_models_and_their_cache_fallback() {
     let prices = seed_prices();
-    for price in &prices {
-        let at = iso(price.effective_from);
-        let call = json!({"provider": price.provider, "model": price.model, "created_at": at,
+    let demo = [
+        ("openai", "gpt-4o-mini", 0.975),
+        ("openai", "gpt-4o-mini-2024-07-18", 0.975),
+        ("anthropic", "claude-haiku-4-5", 7.35),
+        ("anthropic", "claude-haiku-4-5-20251001", 7.35),
+    ];
+    for (provider, model, expected) in demo {
+        let call = json!({"provider": provider, "model": model, "created_at": "2026-01-01T00:00:00+00:00",
             "input_tokens": 1_000_000, "output_tokens": 1_000_000, "cached_tokens": 1_000_000, "cache_write_tokens": 1_000_000});
-        let expected = if price.provider == "openai" { 0.975 } else { 7.35 };
-        assert!((call_row_cost_usd(&prices, &call).unwrap() - expected).abs() < 1e-12);
+        let book = PriceBook::new(&prices);
+        assert!((book.price_call(&call).0.unwrap() - expected).abs() < 1e-12, "{provider}/{model}");
         let mut early = call.clone();
         early["created_at"] = json!("2025-12-31T23:59:59+00:00");
-        assert_eq!(call_row_cost_usd(&prices, &early), None);
+        assert_eq!(book.price_call(&early), (None, None));
         early["created_at"] = json!("2026-08-01T12:00:00");
-        assert_eq!(call_row_cost_usd(&prices, &early), None);
+        assert_eq!(book.price_call(&early), (None, None));
     }
+    assert!(prices.len() > 1000);
+}
+
+/// The stamp-time rule (ADR 0124): a registry row is the operator's word and wins; a call the
+/// registry cannot price answers what the framework itself reported; a call with neither is
+/// unpriced — and the ref says which it was.
+#[test]
+fn price_call_names_what_priced_the_call() {
+    let prices = seed_prices();
+    let book = PriceBook::new(&prices);
+    let call = json!({"sdk": "ragbits", "provider": "openai", "model": "gpt-4o-mini", "created_at": "2026-08-01T12:00:00+00:00",
+        "input_tokens": 1_000_000, "output_tokens": 0, "reported_cost_usd": 0.5});
+    assert_eq!(
+        book.price_call(&call),
+        (Some(0.15), Some("registry:openai/gpt-4o-mini@2026-01-01T00:00:00+00:00".into()))
+    );
+    let mut unlisted = call.clone();
+    unlisted["model"] = json!("gpt-4o-2099");
+    assert_eq!(book.price_call(&unlisted), (Some(0.5), Some("reported:ragbits".into())));
+    let mut undated = unlisted.clone();
+    undated["created_at"] = Value::Null;
+    assert_eq!(book.price_call(&undated), (Some(0.5), Some("reported:ragbits".into())));
+    let mut bare = unlisted.clone();
+    bare["reported_cost_usd"] = Value::Null;
+    assert_eq!(book.price_call(&bare), (None, None));
+}
+
+/// Readers sum what was stamped, never re-price: a stored figure is the spend, a stored null is
+/// an unpriced call however well the registry could price it today, and a row from before the
+/// stamp — no key at all — is unpriced too, until `ragbits history reprice` visits it.
+#[test]
+fn readers_sum_the_stamped_cost_and_never_price_a_row_themselves() {
+    let dated = |cost: Value| {
+        json!({"provider": "openai", "model": "gpt-4o-mini", "created_at": "2026-08-01T12:00:00+00:00",
+            "input_tokens": 1_000_000, "output_tokens": 0, "cost_usd": cost})
+    };
+    assert_eq!(stored_cost_usd(&dated(json!(0.5))), Some(0.5));
+    assert_eq!(stored_cost_usd(&dated(Value::Null)), None);
+    let mut legacy = dated(Value::Null);
+    legacy.as_object_mut().unwrap().remove("cost_usd");
+    assert_eq!(stored_cost_usd(&legacy), None);
+}
+
+/// A LiteLLM-style id names its provider in the model (`openai/gpt-4o-mini`); the seed keys the
+/// bare name. The prefix resolves the row whether or not the call also carries the provider — a
+/// bare name with no provider at all stays unpriced rather than guessed.
+#[test]
+fn a_provider_prefixed_model_prices_as_its_bare_name() {
+    let prices = seed_prices();
+    let at = Utc.with_ymd_and_hms(2026, 8, 1, 12, 0, 0).unwrap().fixed_offset();
+    let bare = resolve_price(&prices, Some("openai"), Some("gpt-4o-mini"), at).unwrap();
+    for (provider, model) in [(Some("openai"), "openai/gpt-4o-mini"), (None, "openai/gpt-4o-mini")]
+    {
+        let hit = resolve_price(&prices, provider, Some(model), at).unwrap();
+        assert!(std::ptr::eq(hit, bare), "{provider:?}/{model}");
+    }
+    assert!(resolve_price(&prices, None, Some("gpt-4o-mini"), at).is_none());
+    assert!(resolve_price(&prices, Some("anthropic"), Some("openai/gpt-4o-mini"), at).is_none());
+    // A provider family (`bedrock_converse`, `vertex_ai-anthropic_models`) is seeded under the
+    // routing prefix a caller actually writes.
+    assert!(resolve_price(
+        &prices,
+        Some("bedrock"),
+        Some("anthropic.claude-haiku-4-5-20251001-v1:0"),
+        at
+    )
+    .is_some());
+    assert!(resolve_price(&prices, Some("vertex_ai"), Some("vertex_ai/claude-sonnet-4-5"), at)
+        .is_some());
 }
 
 #[test]

@@ -77,7 +77,7 @@ def test_runtime_pricing_versions_overrides_and_identity(monkeypatch):
     assert pricing.resolve_price("custom", "model", future.effective_from) is future
     assert pricing.resolve_price("custom", "model", initial.effective_from - timedelta(seconds=1)) is None
     assert (
-        pricing.call_row_cost_usd(
+        pricing.price_call(
             dict(
                 provider="custom",
                 model="model",
@@ -87,14 +87,15 @@ def test_runtime_pricing_versions_overrides_and_identity(monkeypatch):
                 cached_tokens=30,
                 cache_write_tokens=40,
             )
-        )
+        )[0]
         == 0.00025
     )
     # Public registry mutation and equal-version ties retain the first registered object.
     pricing.MODEL_PRICING.append(pricing.ModelPrice("custom", "model", initial.effective_from, 99, 99))
     assert pricing.resolve_price("custom", "model", now) is replacement
-    with pytest.raises(TypeError):
-        pricing.resolve_price("custom", "model", now.replace(tzinfo=None))
+    for provider, model in [("custom", "model"), ("custom", "custom/model"), (None, "custom/model"), (None, "nothing")]:
+        with pytest.raises(TypeError):
+            pricing.resolve_price(provider, model, now.replace(tzinfo=None))
 
 
 def test_scan_uses_runtime_pricing(db, tenant, monkeypatch):
@@ -104,7 +105,7 @@ def test_scan_uses_runtime_pricing(db, tenant, monkeypatch):
     monkeypatch.setattr(pricing, "MODEL_PRICING", [price])
     _write(db, tenant, "custom", [_call()])
     result = scan(db, tenant)
-    assert result.totals["cost_usd"] == pytest.approx(pricing.call_row_cost_usd(_call()))
+    assert result.totals["cost_usd"] == pytest.approx(pricing.price_call(_call())[0])
 
 
 def test_cancellation_during_a_page_discards_partial_conversation(db, tenant, monkeypatch):
@@ -175,7 +176,7 @@ def test_opaque_metadata_and_custom_event_payloads_do_not_enter_calculations(db,
     assert result.conversations[0].main_labels == {"topic": "billing"}
     assert result.turns[0].messages == 0
     assert (
-        pricing.call_row_cost_usd({**_call(), "metadata": b"opaque", "event": b"opaque", "raw": float("nan")})
+        pricing.price_call({**_call(), "metadata": b"opaque", "event": b"opaque", "raw": float("nan")})[0]
         == result.totals["cost_usd"]
     )
 
@@ -318,7 +319,7 @@ def test_public_fact_dates_use_utc_for_naive_inputs_and_retain_aware_offsets(off
     assert fact.created_at.isoformat() == at.replace(tzinfo=offset or timezone.utc).isoformat()
     assert fact.duration_seconds == 2
     # Date normalization for fact calculations must not make undated spend priceable.
-    cost = pricing.call_row_cost_usd(_call(created_at=started))
+    cost = pricing.price_call(_call(created_at=started))[0]
     if offset is None:
         assert cost is None
     else:

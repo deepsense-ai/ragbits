@@ -27,6 +27,7 @@ from datetime import datetime
 
 from rb2.db import Context, Database, ReadView, WriteView
 
+from ..pricing import price_calls
 from ..tables import (
     CONVERSATIONS,
     CONVERSATIONS_BY_UPDATED,
@@ -389,27 +390,38 @@ class HistoryStore:
 
         ``calls`` entries are already normalised by the runner's extractor to billing semantics:
         ``input_tokens`` excludes cache reads, ``cached_tokens`` = cache-read input,
-        ``cache_write_tokens`` = cache-creation input where reported.
+        ``cache_write_tokens`` = cache-creation input where reported; ``reported_cost_usd`` is the
+        framework's own figure for the call, where it has one.
+
+        This is where a call is priced — once, now, and never again on a read (ADR 0124):
+        :func:`~rb2.history.pricing.price_calls` stamps ``cost_usd`` and ``price_ref`` from the
+        registry in force at this instant, or from the reported figure, or leaves both ``None``.
         """
+        now = now_utc()
+        rows = [
+            {
+                "sdk": self.sdk,
+                "provider": call.get("provider"),
+                "model": call.get("model"),
+                "agent_id": call.get("agent_id"),
+                "provider_response_id": call.get("provider_response_id"),
+                "input_tokens": call.get("input_tokens") or 0,
+                "output_tokens": call.get("output_tokens") or 0,
+                "cached_tokens": call.get("cached_tokens"),
+                "cache_write_tokens": call.get("cache_write_tokens"),
+                "reported_cost_usd": call.get("reported_cost_usd"),
+                "raw": call.get("raw"),
+                "created_at": now,
+            }
+            for call in calls
+        ]
+        stamps = price_calls(rows)
         with self._write(tenant_id, conversation_id) as txn:
-            now = now_utc()
-            for call_index, call in enumerate(calls):
+            for call_index, (row, (cost_usd, price_ref)) in enumerate(zip(rows, stamps, strict=True)):
                 txn.put(
                     LLM_CALLS,
                     (tenant_id, conversation_id, turn_index, call_index),
-                    {
-                        "sdk": self.sdk,
-                        "provider": call.get("provider"),
-                        "model": call.get("model"),
-                        "agent_id": call.get("agent_id"),
-                        "provider_response_id": call.get("provider_response_id"),
-                        "input_tokens": call.get("input_tokens") or 0,
-                        "output_tokens": call.get("output_tokens") or 0,
-                        "cached_tokens": call.get("cached_tokens"),
-                        "cache_write_tokens": call.get("cache_write_tokens"),
-                        "raw": call.get("raw"),
-                        "created_at": now,
-                    },
+                    {**row, "cost_usd": cost_usd, "price_ref": price_ref},
                 )
 
     # --- sequencing ------------------------------------------------------------------------------

@@ -51,7 +51,8 @@ const SUBAGENTS_ACTIVITY: &str = "SUBAGENTS";
 const LABEL_COLUMN_PREFIX: &str = "ann_";
 
 // ---------------------------------------------------------------------------------------------
-// Pricing — `rb2.history.pricing`, the same seed under the same versioning rule.
+// Pricing — `rb2.history.pricing`, the same seed under the same versioning rule. Used when a
+// call's row is written (ADR 0124); the readers below only sum what was stamped.
 // ---------------------------------------------------------------------------------------------
 
 /// One price version for one (provider, model): USD per million tokens. `None` cache rates bill
@@ -75,31 +76,105 @@ pub fn seed_prices() -> Vec<ModelPrice> {
     serde_json::from_str(include_str!("../prices.json")).expect("checked-in pricing seed")
 }
 
-/// The newest price whose `effective_from` is not newer than `at`; `None` means cost unknown,
-/// visibly, never zero.
+/// The registry indexed by `(provider, model)`, built once per batch of calls to stamp: the seed
+/// is thousands of rows, and a linear pass per call is the difference between microseconds and
+/// nanoseconds on a `reprice` that visits tens of thousands of them.
+pub struct PriceBook<'a> {
+    versions: HashMap<(&'a str, &'a str), Vec<&'a ModelPrice>>,
+}
+
+impl<'a> PriceBook<'a> {
+    pub fn new(prices: &'a [ModelPrice]) -> Self {
+        let mut versions: HashMap<(&str, &str), Vec<&ModelPrice>> = HashMap::new();
+        for price in prices {
+            versions.entry((&price.provider, &price.model)).or_default().push(price);
+        }
+        Self { versions }
+    }
+
+    /// The newest price whose `effective_from` is not newer than `at`; `None` means cost unknown,
+    /// visibly, never zero.
+    ///
+    /// The seed keys a model by its bare name under the provider a caller routes through. The
+    /// exact pair is tried first; then, for rows written before the adapters split the routing
+    /// prefix off the model themselves, the model with a prefix naming its own provider stripped;
+    /// then — for a call that carries no provider at all — the prefix read as the provider. A
+    /// bare name with no provider is never guessed at.
+    pub fn resolve(
+        &self,
+        provider: Option<&str>,
+        model: Option<&str>,
+        at: DateTime<FixedOffset>,
+    ) -> Option<&'a ModelPrice> {
+        let model = model?;
+        let candidates: [Option<(&str, &str)>; 3] = match provider {
+            Some(provider) => [
+                Some((provider, model)),
+                model
+                    .strip_prefix(provider)
+                    .and_then(|rest| rest.strip_prefix('/'))
+                    .map(|bare| (provider, bare)),
+                None,
+            ],
+            None => [None, None, model.split_once('/')],
+        };
+        candidates.into_iter().flatten().find_map(|pair| self.newest(pair, at))
+    }
+
+    fn newest(&self, pair: (&str, &str), at: DateTime<FixedOffset>) -> Option<&'a ModelPrice> {
+        self.versions.get(&pair)?.iter().copied().filter(|p| p.effective_from <= at).fold(
+            None,
+            |best: Option<&ModelPrice>, price| {
+                if best.is_none_or(|known| price.effective_from > known.effective_from) {
+                    Some(price)
+                } else {
+                    best
+                }
+            },
+        )
+    }
+
+    /// The stamp-time rule (ADR 0124): a call's cost and what priced it, as the row will carry
+    /// them. A registry row in force at the call's instant is the operator's word and wins; a call
+    /// the registry cannot price — no row for the model, or no usable instant — answers the cost
+    /// the framework itself reported; a call with neither is `(None, None)`, visibly unpriced.
+    pub fn price_call(&self, call: &Value) -> (Option<f64>, Option<String>) {
+        let priced = string(call, "created_at")
+            .and_then(|at| DateTime::parse_from_rfc3339(at).ok())
+            .and_then(|at| self.resolve(string(call, "provider"), string(call, "model"), at))
+            .and_then(|price| {
+                let cost = call_cost_usd(Some(price), call)?;
+                let version = iso(price.effective_from);
+                Some((cost, format!("registry:{}/{}@{version}", price.provider, price.model)))
+            });
+        match priced {
+            Some((cost, price_ref)) => (Some(cost), Some(price_ref)),
+            None => match call.get("reported_cost_usd").and_then(Value::as_f64) {
+                Some(reported) => (
+                    Some(reported),
+                    Some(format!("reported:{}", string(call, "sdk").unwrap_or("unknown"))),
+                ),
+                None => (None, None),
+            },
+        }
+    }
+}
+
+/// [`PriceBook::resolve`] for one lookup; a batch builds the book once.
 pub fn resolve_price<'a>(
     prices: &'a [ModelPrice],
     provider: Option<&str>,
     model: Option<&str>,
     at: DateTime<FixedOffset>,
 ) -> Option<&'a ModelPrice> {
-    let (provider, model) = (provider?, model?);
-    prices
-        .iter()
-        .filter(|p| p.provider == provider && p.model == model && p.effective_from <= at)
-        .fold(None, |best: Option<&ModelPrice>, price| {
-            if best.is_none_or(|known| price.effective_from > known.effective_from) {
-                Some(price)
-            } else {
-                best
-            }
-        })
+    PriceBook::new(prices).resolve(provider, model, at)
 }
 
-pub fn call_row_cost_usd(prices: &[ModelPrice], call: &Value) -> Option<f64> {
-    let at = DateTime::parse_from_rfc3339(string(call, "created_at")?).ok()?;
-    let price = resolve_price(prices, string(call, "provider"), string(call, "model"), at)?;
-    call_cost_usd(Some(price), call)
+/// What a stored `llm_calls` row says it cost — the one rule every reader sums by. Pricing
+/// happened when the row was written (ADR 0124); a null, or a row from before the stamp with no
+/// key at all, is an unpriced call, never re-priced here and never zero.
+pub fn stored_cost_usd(call: &Value) -> Option<f64> {
+    call.get("cost_usd").and_then(Value::as_f64)
 }
 
 pub fn call_cost_usd(price: Option<&ModelPrice>, call: &Value) -> Option<f64> {
@@ -370,7 +445,6 @@ struct Subagent {
 
 /// `ragbits_analytics.turns.turn_facts`: join the three core grains once per conversation.
 fn turn_facts(
-    prices: &[ModelPrice],
     turn_rows: &[RowRead],
     call_rows: &[RowRead],
     event_rows: &[RowRead],
@@ -429,7 +503,7 @@ fn turn_facts(
             if stopped()? {
                 return Ok((Vec::new(), Vec::new()));
             }
-            costs.push(call_row_cost_usd(prices, row));
+            costs.push(stored_cost_usd(row));
         }
         let mut providers = BTreeSet::new();
         let mut models = BTreeSet::new();
@@ -895,11 +969,7 @@ struct TurnPoint {
 }
 
 /// Scan one snapshot. Readers own storage and scope; all calculation and retention rules live here.
-pub fn scan(
-    reader: &dyn Reader,
-    prices: &[ModelPrice],
-    options: ScanOptions,
-) -> Result<ScanResult> {
+pub fn scan(reader: &dyn Reader, options: ScanOptions) -> Result<ScanResult> {
     let mut control =
         Control { started: Instant::now(), deadline: options.deadline, reason: None, reader };
     let mut conversations = Pager::new(reader, "conversations", options.page_size);
@@ -936,7 +1006,7 @@ pub fn scan(
         agents.insert(agent.to_string());
 
         let (turn_facts, subagents) =
-            turn_facts(prices, &turn_rows, &call_rows, &event_rows, &mut || control.stopped())?;
+            turn_facts(&turn_rows, &call_rows, &event_rows, &mut || control.stopped())?;
         if control.stopped()? {
             break;
         }

@@ -36,7 +36,6 @@ pub fn knows_project(store: &dyn AggregateStore, project: &str) -> bool {
 pub fn scan(store: &dyn AggregateStore, project: &str, limit: usize) -> Result<ScanResult> {
     ragbits_analytics_core::scan(
         &AggregateReader { store, project },
-        &ragbits_analytics_core::seed_prices(),
         ScanOptions { limit, ..Default::default() },
     )
 }
@@ -110,7 +109,6 @@ mod tests {
             // One-row pages exercise the actual aggregate reader's cursor semantics.
             let result = ragbits_analytics_core::scan(
                 &AggregateReader { store: &store, project: "project" },
-                &ragbits_analytics_core::seed_prices(),
                 ScanOptions { limit, page_size: 1, ..Default::default() },
             )
             .unwrap();

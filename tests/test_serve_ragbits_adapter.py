@@ -141,7 +141,7 @@ async def test_function_turn_streams_events_and_harvests_memory_and_usage():
         "tool_calls": 0,
     }
     assert ctx.provider == "openai"
-    assert ctx.model == "openai/gpt-4o-mini"
+    assert ctx.model == "gpt-4o-mini"
 
 
 async def test_function_shape_leaves_the_journal_cut_to_the_serve_layer():
@@ -329,6 +329,21 @@ async def test_usage_event_carries_v1s_own_per_model_cost():
     assert ctx.usage["tool_calls"] == 1
 
 
+def test_llm_calls_carry_v1s_reported_cost_as_a_column():
+    from rb2.adapters.ragbits.usage import llm_calls
+
+    usage = Usage(
+        requests=[
+            UsageItem(
+                model="litellm:openai/m", prompt_tokens=10, completion_tokens=1, total_tokens=11, estimated_cost=0.5
+            )
+        ]
+    )
+
+    assert llm_calls(usage)[0]["reported_cost_usd"] == 0.5
+    assert llm_calls(None) == []
+
+
 # --- model / provider normalisation --------------------------------------------------------------
 #
 # v1 never reports a bare model name: every ``LLM.get_model_id()`` is backend-tagged
@@ -340,12 +355,14 @@ def test_the_backend_tag_is_split_off_the_model_name():
     from rb2.adapters.ragbits.usage import model_of
 
     assert model_of("litellm:gpt-4o-mini") == "gpt-4o-mini"
-    assert model_of("litellm:openai/gpt-4o-mini") == "openai/gpt-4o-mini"
-    assert model_of("local:meta-llama/Llama-3") == "meta-llama/Llama-3"
+    # the provider prefix is the provider's, not the model's: it goes to provider_of
+    assert model_of("litellm:openai/gpt-4o-mini") == "gpt-4o-mini"
+    assert model_of("litellm:openrouter/openai/gpt-4o") == "openai/gpt-4o"
+    assert model_of("local:meta-llama/Llama-3") == "Llama-3"
     assert model_of("mock:whatever") == "whatever"
-    # an untagged id passes through, and a colon inside a real model name is NOT a backend tag
+    # an untagged id is read the same way, and a colon inside a real model name is NOT a backend tag
     assert model_of("gpt-4o-mini") == "gpt-4o-mini"
-    assert model_of("ollama_chat/llama3:8b") == "ollama_chat/llama3:8b"
+    assert model_of("ollama_chat/llama3:8b") == "llama3:8b"
 
 
 def test_the_provider_is_read_after_the_tag_comes_off():
@@ -354,6 +371,7 @@ def test_the_provider_is_read_after_the_tag_comes_off():
     # the bug: splitting the tagged id on "/" yielded "litellm:openai", which prices nothing
     assert provider_of("litellm:openai/gpt-4o-mini") == "openai"
     assert provider_of("litellm:anthropic/claude-sonnet-4-5") == "anthropic"
+    assert provider_of("litellm:openrouter/openai/gpt-4o") == "openrouter"
     # a bare LiteLLM id carries no provider — None, never a guess
     assert provider_of("litellm:gpt-4o-mini") is None
 
@@ -384,7 +402,7 @@ async def test_a_provider_qualified_tagged_id_yields_its_provider():
     await _collect(RagbitsAgentAdapter(agent_factory=lambda: agent), ctx)
 
     assert ctx.provider == "openai"
-    assert ctx.model == "openai/gpt-4o-mini"
+    assert ctx.model == "gpt-4o-mini"
 
 
 async def test_a_run_that_dies_mid_stream_still_bills_its_partial_spend():
@@ -407,7 +425,7 @@ async def test_a_run_that_dies_mid_stream_still_bills_its_partial_spend():
         await _collect(RagbitsAgentAdapter(agent_factory=_DyingAgent, autocompact=False), ctx)
 
     assert len(ctx.llm_calls) == 1
-    assert ctx.llm_calls[0]["model"] == "openai/gpt-4o-mini"
+    assert ctx.llm_calls[0]["model"] == "gpt-4o-mini"
     assert ctx.llm_calls[0]["raw"]["estimated_cost"] == 0.004
     assert ctx.usage["input_tokens"] == 10
     assert ctx.usage["output_tokens"] == 5

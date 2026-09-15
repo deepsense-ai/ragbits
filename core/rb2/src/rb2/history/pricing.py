@@ -1,11 +1,12 @@
 """Model pricing: USD per million tokens, per (provider, model), versioned by effective date.
 
-Replaces the old ``model_pricing`` seed table: prices are code now, not rows — a small
-registry seeded with the demo models' list prices, extended (or overridden) by the consumer
-via :func:`register_pricing`. Versioning semantics are unchanged from the SQL view's LATERAL
-join: :func:`resolve_price` picks the newest row whose ``effective_from`` is not newer than
-the moment being priced, so price changes never rewrite history. No match means cost is
-*unknown* (``None``), deliberately visible rather than silently zero.
+Prices are code, not rows: a registry seeded from a snapshot of LiteLLM's price map
+(``core/rb2-db/analytics/prices.json``, refreshed by ``bin/update_prices.py`` — ADR 0123),
+extended or overridden by the consumer via :func:`register_pricing`. :func:`resolve_price` picks
+the newest row whose ``effective_from`` is not newer than the moment being priced, so price
+changes never rewrite history. No match means cost is *unknown* (``None``), deliberately visible
+rather than silently zero. The arithmetic and the lookup live in the shared Rust crate; this
+module is its Python face.
 """
 
 from __future__ import annotations
@@ -57,7 +58,10 @@ def register_pricing(rows: list[ModelPrice]) -> None:
     """Extend the registry — the consumer's real pricing source replacing/extending the seed.
 
     A row with the same (provider, model, effective_from) as an existing one *overrides* it;
-    otherwise rows accumulate as additional price versions.
+    otherwise rows accumulate as additional price versions. The seed's own rows are dated at the
+    snapshot they came from (the first one 2026-01-01), so a consumer's rate must carry an
+    ``effective_from`` no earlier than that to be the version in force from then on — a row dated
+    before the seed's is exactly that, an earlier version, and the seed row takes over on its date.
     """
     for row in rows:
         key = (row.provider, row.model, row.effective_from)
@@ -77,7 +81,7 @@ def resolve_price(provider: str | None, model: str | None, at: datetime) -> Mode
     rather than being read under an assumed zone. Callers reading a *stored row* should go through
     :func:`call_row_cost_usd`, which turns an instant it cannot use into an unpriced call.
     """
-    if at.tzinfo is None and any(row.provider == provider and row.model == model for row in MODEL_PRICING):
+    if at.tzinfo is None:
         raise TypeError("can't compare offset-naive and offset-aware datetimes")
     index = calculate("resolve_price", {"prices": MODEL_PRICING, "provider": provider, "model": model, "at": at})
     return MODEL_PRICING[index] if index is not None else None
@@ -106,22 +110,44 @@ def call_cost_usd(
     )
 
 
+def price_calls(rows: list[dict]) -> list[tuple[float | None, str | None]]:
+    """The stamp-time rule (ADR 0124) over a batch of ``llm_calls`` rows: each row's ``cost_usd`` and
+    ``price_ref``, in one crossing of the registry.
+
+    A registry row in force at the call's instant is the operator's word and wins
+    (``registry:<provider>/<model>@<effective_from>``); a call the registry cannot price — no row
+    for its model, or no usable instant — answers the cost the framework itself reported
+    (``reported:<sdk>``); a call with neither is ``(None, None)``: unpriced, visibly, never zero.
+
+    A call that cannot be dated cannot take a registry price: prices are versioned by
+    ``effective_from``, so with no instant there is no version to apply. *Cannot be dated* covers a
+    naive datetime too — it is an instant only under an assumed zone, and guessing that zone would
+    move the call across a price boundary. A row read back from the database is never naive (the
+    value codec refuses one), so that arm is for rows built by a caller, a fixture, or an import. A
+    stored ``None`` token count means the provider reported nothing on that axis, which bills as 0
+    rather than refusing to price the call.
+
+    Batched because the seed is thousands of price rows and every crossing serialises all of them.
+    """
+    if not rows:
+        return []
+    stamped = calculate("price_calls", {"prices": MODEL_PRICING, "rows": [pricing_row(row) for row in rows]})
+    return [(stamp["cost_usd"], stamp["price_ref"]) for stamp in stamped]
+
+
+def price_call(row: dict) -> tuple[float | None, str | None]:
+    """:func:`price_calls` for one row."""
+    return price_calls([row])[0]
+
+
 def call_row_cost_usd(row: dict) -> float | None:
-    """One stored ``llm_calls`` row's USD cost — the single rule for reading a call into a price.
+    """What a stored ``llm_calls`` row says it cost — the one rule every reader sums by.
 
     Public and shared because these rows have two readers — the ``ragbits history`` report
     (:mod:`rb2.history.aggregate`) and the analytics turn facts (``rb2.analytics.turns``) — and
-    ADR 0022 gives cost one implementation. Each used to unpack the row itself, and the two
-    unpackings agreed only on well-formed rows: an undatable call read as unpriced on one side and
-    raised on the other, so the same database answered two different things.
-
-    A call that cannot be dated is *unpriced* (``None``), not free: prices are versioned by
-    ``effective_from``, so with no instant there is no version to apply — the same "visible rather
-    than silently zero" rule as an unknown model. *Cannot be dated* covers a naive datetime too — it
-    is an instant only under an assumed zone, and guessing that zone would move the call across a
-    price boundary. A row read back from the database is never naive (the value codec refuses one),
-    so that arm is for rows built by a caller, a fixture, or an import. A stored ``None`` token count
-    means the provider reported nothing on that axis, which bills as 0 rather than refusing to price
-    the call.
+    ADR 0022 gives cost one implementation. Pricing happened when the row was written
+    (:func:`price_calls`, ADR 0124); a stored ``None``, or a row from before the stamp with no key at
+    all, is an unpriced call — never re-priced here, never zero — until ``ragbits history reprice``
+    visits it.
     """
-    return calculate("call_row_cost", {"prices": MODEL_PRICING, "row": pricing_row(row)})
+    return row.get("cost_usd")
