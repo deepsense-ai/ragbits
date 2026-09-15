@@ -193,6 +193,40 @@ def test_agui_streams_sse_and_records_everything(client, db_conn, tenant):
     assert [r["kind"] for r in _journal_rows(db_conn, tenant, "conv-1")] == ["entry"]
 
 
+@pytest.mark.parametrize("failure", ["exception", "reported"])
+def test_failed_turn_keeps_completed_usage_without_storing_error_details(client, db_conn, tenant, failure):
+    class ChargedFailureAdapter:
+        sdk = "charged-failure"
+
+        async def stream(self, ctx):
+            yield RunStartedEvent(thread_id=ctx.conversation_id, run_id=ctx.run_input.run_id)
+            ctx.usage = {
+                "input_tokens": 7,
+                "output_tokens": 3,
+                "total_tokens": 10,
+                "requests": 1,
+                "tool_calls": 2,
+                "estimated_cost": 0.125,
+            }
+            if failure == "exception":
+                raise RuntimeError("private provider detail")
+            yield RunErrorEvent(message="private provider detail")
+
+    client.app.state.adapters["charged-failure"] = ChargedFailureAdapter()
+    response = client.post("/agui", json=_run_payload("charged-failure", "hi", agent="charged-failure"))
+    assert _sse_events(response.text)[-1]["type"] == "RUN_ERROR"
+    (row,) = _turn_rows(db_conn, tenant, "charged-failure")
+    assert row["status"] == "error"
+    assert row["error"] == ("RuntimeError" if failure == "exception" else "AdapterReportedError")
+    assert row["input_tokens"] == 7
+    assert row["output_tokens"] == 3
+    assert row["total_tokens"] == 10
+    assert row["raw"]["requests"] == 1
+    assert row["tool_calls"] == 2
+    assert row["raw"]["estimated_cost"] == 0.125
+    assert "private provider detail" not in str(row)
+
+
 def test_second_turn_gets_stored_memory_and_keeps_sdk(client):
     client.post("/agui", json=_run_payload("conv-2", "first"))
     # second turn asks for a different adapter — the conversation's registered SDK must win

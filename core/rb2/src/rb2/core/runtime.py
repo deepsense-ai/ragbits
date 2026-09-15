@@ -831,7 +831,8 @@ class AgentRuntime:
                 # The class name only — a stable code for metrics. The full text is in the server log
                 # and the client's RUN_ERROR; persisted into `turns` it would outlive erasure (usage
                 # rows are tombstoned, not deleted) carrying provider/content fragments.
-                usage = {"status": "error", "error": type(error).__name__}
+                usage = dict(ctx.usage)
+                usage.update(status="error", error=type(error).__name__)
             elif _is_unharvested(memory_outcome_of(ctx)):
                 # The agent function never yielded its result handle, so nothing could be harvested
                 # — but it answered the user, and the model call it made cost real tokens. Left
