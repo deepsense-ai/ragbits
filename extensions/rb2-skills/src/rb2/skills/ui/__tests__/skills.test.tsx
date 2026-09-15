@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ChatStore } from '@ragbits/agui'
 import { ShellSurfaces, type ChatPluginUiContext } from '@ragbits/chat'
-import { bundleFromPicked, composeSkillMd, parseSkillsConfig, SKILL_TEMPLATE, suggestName, type SkillDetail, type SkillSummary } from '../src/api'
+import { bundleFromPicked, composeSkillMd, parseSkillsConfig, skillTemplate, suggestName, type SkillDetail, type SkillSummary } from '../src/api'
 import plugin from '../src/index'
 import { SkillEditor, type SkillEditorState } from '../src/SkillEditor'
 import { invocationText, SkillPicker } from '../src/SkillPicker'
@@ -132,6 +132,41 @@ describe('SkillsPanel', () => {
     })
 })
 
+describe('SkillsPanel import', () => {
+    const picked = (relativePath: string, content: string): File => {
+        const file = new File([content], relativePath.split('/').pop() ?? relativePath, { type: 'text/markdown' })
+        Object.defineProperty(file, 'webkitRelativePath', { value: relativePath })
+        Object.defineProperty(file, 'arrayBuffer', { value: async () => new TextEncoder().encode(content).buffer })
+        return file
+    }
+
+    it('says what an import became and takes the same folder again', async () => {
+        const onImportFiles = vi.fn().mockResolvedValue(skill({ name: 'weekly-status', menu_name: 'weekly-status', revision_number: 3 }))
+        render(
+            <SkillsPanel
+                listing={{ format: 'f', limits: { max_personal_skills: 10, max_bundle_bytes: 1, max_bundle_files: 1 }, skills: [skill({ name: 'weekly-status', menu_name: 'weekly-status', revision_number: 2 })] }}
+                error={null}
+                busy={false}
+                onImportZip={vi.fn()}
+                onImportFiles={onImportFiles}
+                onExport={vi.fn()}
+                onDelete={vi.fn()}
+                onEdit={vi.fn()}
+            />
+        )
+        const input = screen.getByTestId('dir-input') as HTMLInputElement
+        const files = [picked('weekly-status/SKILL.md', '---\ndescription: x\n---\nBody\n')]
+        fireEvent.change(input, { target: { files } })
+        await waitFor(() => expect(onImportFiles).toHaveBeenCalledWith('weekly-status', [{ path: 'SKILL.md', content_base64: expect.any(String) }]))
+        const notice = await screen.findByTestId('skill-import-notice')
+        expect(notice).toHaveTextContent('weekly-status')
+        expect(notice).toHaveTextContent('3')
+        expect(input.value).toBe('')
+        fireEvent.change(input, { target: { files } })
+        await waitFor(() => expect(onImportFiles).toHaveBeenCalledTimes(2))
+    })
+})
+
 describe('SkillsPanel empty state', () => {
     it('invites the first skill with the same actions the header shows later', () => {
         const onEdit = vi.fn()
@@ -157,15 +192,84 @@ describe('SkillsPanel empty state', () => {
 describe('SkillEditor', () => {
     const detail = (over: Partial<SkillDetail>): SkillDetail => ({ ...skill({}), body: 'Refund order $0.', skill_md: null, frontmatter: {}, ...over })
 
-    it('starts a new skill from the template and is saveable once named', () => {
+    it('starts a new skill as a form and is saveable once named and described', () => {
         const states: SkillEditorState[] = []
         render(<SkillEditor target={{ kind: 'new' }} load={vi.fn()} error={null} onStateChange={(state) => states.push(state)} onCopy={vi.fn()} />)
-        expect(screen.getByTestId('skill-md-input')).toHaveValue(SKILL_TEMPLATE)
-        expect(states.at(-1)?.saveable).toBe(false)
+        expect(screen.queryByTestId('skill-md-input')).toBeNull()
+        expect(screen.getByTestId('skill-body-input')).toHaveValue(skillTemplate('both'))
         fireEvent.change(screen.getByTestId('skill-name-input'), { target: { value: 'Refund Policy!' } })
         expect(screen.getByTestId('skill-name-input')).toHaveValue('refund-policy-')
-        fireEvent.change(screen.getByTestId('skill-md-input'), { target: { value: '---\ndescription: x\n---\nBody\n' } })
-        expect(states.at(-1)).toEqual({ name: 'refund-policy-', text: '---\ndescription: x\n---\nBody\n', saveable: true })
+        expect(states.at(-1)?.saveable).toBe(false)
+        fireEvent.change(screen.getByTestId('skill-description-input'), { target: { value: 'When money is owed.' } })
+        fireEvent.click(screen.getByTestId('skill-mode-user'))
+        fireEvent.change(screen.getByTestId('skill-hint-input'), { target: { value: '[order id]' } })
+        fireEvent.change(screen.getByTestId('skill-body-input'), { target: { value: 'Refund order $0.\n' } })
+        expect(states.at(-1)).toEqual({
+            name: 'refund-policy-',
+            text: '---\ndescription: When money is owed.\nargument-hint: "[order id]"\ndisable-model-invocation: true\n---\nRefund order $0.\n',
+            saveable: true,
+        })
+    })
+
+    it('swaps the template with the audience until the steps are edited', () => {
+        render(<SkillEditor target={{ kind: 'new' }} load={vi.fn()} error={null} onStateChange={vi.fn()} onCopy={vi.fn()} />)
+        fireEvent.click(screen.getByTestId('skill-mode-user'))
+        expect(screen.getByTestId('skill-body-input')).toHaveValue(skillTemplate('user'))
+        fireEvent.click(screen.getByTestId('skill-mode-agent'))
+        expect(screen.getByTestId('skill-body-input')).toHaveValue(skillTemplate('agent'))
+        expect(skillTemplate('agent')).not.toBe(skillTemplate('user'))
+        fireEvent.change(screen.getByTestId('skill-body-input'), { target: { value: 'Mine.\n' } })
+        fireEvent.click(screen.getByTestId('skill-mode-both'))
+        expect(screen.getByTestId('skill-body-input')).toHaveValue('Mine.\n')
+        expect(screen.getByTestId('skill-mode-both')).toBeChecked()
+    })
+
+    it('shows the same text in the form and as SKILL.md, whichever was edited last', () => {
+        const states: SkillEditorState[] = []
+        render(<SkillEditor target={{ kind: 'new' }} load={vi.fn()} error={null} onStateChange={(state) => states.push(state)} onCopy={vi.fn()} />)
+        fireEvent.change(screen.getByTestId('skill-name-input'), { target: { value: 'refund' } })
+        fireEvent.change(screen.getByTestId('skill-description-input'), { target: { value: 'From the form.' } })
+        fireEvent.click(screen.getByTestId('skill-raw-toggle'))
+        const raw = screen.getByTestId('skill-md-input')
+        expect(raw).toHaveValue(states.at(-1)?.text)
+        expect(String(states.at(-1)?.text)).toContain('description: From the form.')
+        fireEvent.change(raw, { target: { value: '---\ndescription: From the text.\nuser-invocable: false\n---\nBody\n' } })
+        fireEvent.click(screen.getByTestId('skill-raw-toggle'))
+        expect(screen.getByTestId('skill-description-input')).toHaveValue('From the text.')
+        expect(screen.getByTestId('skill-mode-agent')).toBeChecked()
+        expect(screen.getByTestId('skill-body-input')).toHaveValue('Body\n')
+        expect(states.at(-1)).toEqual({ name: 'refund', text: '---\ndescription: From the text.\nuser-invocable: false\n---\nBody\n', saveable: true })
+    })
+
+    it('blocks a save the server would refuse and says why', () => {
+        const states: SkillEditorState[] = []
+        render(<SkillEditor target={{ kind: 'new' }} load={vi.fn()} error={null} onStateChange={(state) => states.push(state)} onCopy={vi.fn()} />)
+        fireEvent.change(screen.getByTestId('skill-name-input'), { target: { value: 'refund' } })
+        fireEvent.change(screen.getByTestId('skill-description-input'), { target: { value: 'x'.repeat(1537) } })
+        expect(states.at(-1)?.saveable).toBe(false)
+        expect(screen.getByTestId('skill-form-problem')).toBeInTheDocument()
+        fireEvent.change(screen.getByTestId('skill-description-input'), { target: { value: 'Short.' } })
+        expect(states.at(-1)?.saveable).toBe(true)
+        expect(screen.queryByTestId('skill-form-problem')).toBeNull()
+    })
+
+    it('shows a skill offered to nobody as disabled instead of a fourth choice', async () => {
+        const stored = '---\ndescription: Parked.\nuser-invocable: false\ndisable-model-invocation: true\n---\nBody\n'
+        render(<SkillEditor target={{ kind: 'edit', skill: skill({ mode: 'neither' }) }} load={vi.fn().mockResolvedValue(detail({ skill_md: stored }))} error={null} onStateChange={vi.fn()} onCopy={vi.fn()} />)
+        await waitFor(() => expect(screen.getByTestId('skill-mode-disabled')).toBeInTheDocument())
+        expect(screen.queryByTestId('skill-mode-neither')).toBeNull()
+        expect(screen.getAllByRole('radio')).toHaveLength(3)
+        fireEvent.click(screen.getByTestId('skill-mode-user'))
+        await waitFor(() => expect(screen.queryByTestId('skill-mode-disabled')).toBeNull())
+        expect(screen.getByTestId('skill-mode-user')).toBeChecked()
+    })
+
+    it('opens a skill the form cannot rewrite as SKILL.md only', async () => {
+        const stored = '---\ndescription: |\n  two\n  lines\n---\nBody\n'
+        render(<SkillEditor target={{ kind: 'edit', skill: skill({}) }} load={vi.fn().mockResolvedValue(detail({ skill_md: stored }))} error={null} onStateChange={vi.fn()} onCopy={vi.fn()} />)
+        await waitFor(() => expect(screen.getByTestId('skill-md-input')).toHaveValue(stored))
+        expect(screen.queryByTestId('skill-raw-toggle')).toBeNull()
+        expect(screen.queryByTestId('skill-description-input')).toBeNull()
     })
 
     it('loads a personal skill as stored and a shipped one read-only with a copy action', async () => {
@@ -181,7 +285,8 @@ describe('SkillEditor', () => {
                 onCopy={vi.fn()}
             />
         )
-        await waitFor(() => expect(screen.getByTestId('skill-md-input')).toHaveValue(stored))
+        await waitFor(() => expect(screen.getByTestId('skill-description-input')).toHaveValue('When money is owed.'))
+        expect(screen.getByTestId('skill-body-input')).toHaveValue('\nRefund order $0.\n')
         expect(screen.getByText(/Kept as they are: references\/a.md/)).toBeInTheDocument()
         await waitFor(() => expect(states.at(-1)).toEqual({ name: 'refund', text: stored, saveable: true }))
         cleanup()
@@ -197,8 +302,9 @@ describe('SkillEditor', () => {
                 onCopy={onCopy}
             />
         )
-        await waitFor(() => expect(screen.getByTestId('skill-md-input')).toHaveValue('---\ndescription: "The house style."\n---\n\nBe brief.\n'))
-        expect(screen.getByTestId('skill-md-input')).toHaveAttribute('readonly')
+        await waitFor(() => expect(screen.getByTestId('skill-description-input')).toHaveValue('The house style.'))
+        expect(screen.getByTestId('skill-description-input')).toHaveAttribute('readonly')
+        expect(screen.getByTestId('skill-body-input')).toHaveAttribute('readonly')
         expect(states.at(-1)?.saveable).toBe(false)
         fireEvent.click(screen.getByRole('button', { name: 'Make a copy' }))
         expect(onCopy).toHaveBeenCalledWith('---\ndescription: "The house style."\n---\n\nBe brief.\n')
@@ -228,6 +334,7 @@ describe('skills plugin', () => {
             sharedWithMe: false,
             slots: { headerActions: null, sidebar: rail, menu: null, composerAbove: null },
             setFeedback: () => {},
+            setSlashCommands: vi.fn(),
             onAuthError: vi.fn(),
             shell: new ShellSurfaces(),
             openConversation: vi.fn(async () => false),
@@ -235,6 +342,20 @@ describe('skills plugin', () => {
         }
         return { ctx, rail }
     }
+
+    it('contributes the user-invocable skills as composer slash commands and withdraws them on unmount', async () => {
+        vi.stubGlobal('fetch', vi.fn(async () => json(listing([skill({}), skill({ name: 'hidden', menu_name: 'hidden', user_invocable: false, mode: 'agent' })]))))
+        const { ctx } = context()
+        const Ui = plugin.Ui!
+        const view = render(<Ui ctx={ctx} />)
+        await waitFor(() =>
+            expect(ctx.setSlashCommands).toHaveBeenLastCalledWith([
+                { name: 'refund', description: 'When money is owed.', hint: '[order]' },
+            ])
+        )
+        view.unmount()
+        expect(ctx.setSlashCommands).toHaveBeenLastCalledWith(undefined)
+    })
 
     it('adds a Skills entry to the workspace list that opens the panel surface', async () => {
         vi.stubGlobal('fetch', vi.fn(async () => json(listing([skill({}), skill({ namespace: 'shipped', name: 'house', menu_name: 'house' })]))))
@@ -284,8 +405,8 @@ describe('skills plugin', () => {
         const drawer = await screen.findByTestId('skills-editor')
         expect(drawer.parentElement).toHaveAttribute('data-surface', 'drawer')
         expect(screen.getByTestId('skills-panel')).toBeInTheDocument()
-        await waitFor(() => expect(screen.getByTestId('skill-md-input')).toHaveValue(stored))
-        fireEvent.change(screen.getByTestId('skill-md-input'), { target: { value: stored + 'Politely.\n' } })
+        await waitFor(() => expect(screen.getByTestId('skill-body-input')).toHaveValue('\nRefund order $0.\n'))
+        fireEvent.change(screen.getByTestId('skill-body-input'), { target: { value: '\nRefund order $0.\nPolitely.\n' } })
         fireEvent.click(screen.getByTestId('skill-save'))
         await waitFor(() => expect(screen.queryByTestId('skills-editor')).toBeNull())
         const save = calls.find((call) => call.url.endsWith('/api/skills/personal'))

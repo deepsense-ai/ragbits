@@ -210,6 +210,7 @@ describe('sources compose into one dashboard load', () => {
         const combined = combineLoads(loads)
         expect(combined.tables.map((t) => t.key)).toEqual(['shop.orders'])
         expect(combined.status).toBe('conversation analytics unavailable — HTTP 503 · Orders: 1 rows')
+        expect(combined.warnings).toEqual(['conversation analytics unavailable — HTTP 503'])
         expect(combined.warn).toBe(true)
     })
 

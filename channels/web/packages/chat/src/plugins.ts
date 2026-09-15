@@ -32,6 +32,15 @@ export interface FeedbackContribution {
     pendingRatings: ReadonlySet<string>
 }
 
+/**
+ * One entry of the composer's slash menu (ADR 0124): what `/name` the writer can type, shown
+ * with its argument hint and a line of description while the name is being typed.
+ */
+export interface SlashCommand {
+    name: string
+    description: string
+    hint?: string
+}
 /** A conversation opened from history — a fresh object per open, so effects keyed on its
  *  identity re-fire when the same conversation is re-opened. `null` = a fresh chat. */
 export interface OpenedConversation {
@@ -97,6 +106,9 @@ export interface ChatPluginUiContext {
     /** Thread a per-message feedback UI (thumbs) into the core timeline; `undefined` clears it.
      *  Single-slot by nature — the last plugin to set it wins. */
     setFeedback: (contribution: FeedbackContribution | undefined) => void
+    /** Contribute the composer's slash commands (ADR 0124); `undefined` withdraws them. Single-slot
+     *  like `setFeedback` — the last plugin to set it wins. */
+    setSlashCommands: (commands: readonly SlashCommand[] | undefined) => void
     /** Route a rejected credential (HTTP 401) into the widget's auth-expiry flow. */
     onAuthError: () => void
     /**

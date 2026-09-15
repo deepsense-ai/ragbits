@@ -20,7 +20,6 @@ const PATHS = {
     key: '<circle cx="8" cy="14" r="4"/><path d="M11 11l9-8"/><path d="M16 6l3 3"/>',
     role: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 10h6"/><path d="M7 14h10"/>',
     external: '<path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M19 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5"/>',
-    arrow: '<path d="M5 12h14"/><path d="M13 6l6 6-6 6"/>',
     chevron: '<path d="M6 9l6 6 6-6"/>',
     reload: '<path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v5h-5"/>',
     plus: '<path d="M12 5v14"/><path d="M5 12h14"/>',

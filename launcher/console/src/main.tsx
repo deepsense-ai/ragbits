@@ -112,7 +112,7 @@ function LastHour({pulse}:{pulse?:PulseState}) {
  * configures it. Deployment facts come from the launcher's own record; usage from the project's
  * analytics pulse, which the launcher relays and is honest about when there is none.
  */
-function ProjectHome({project, pulse, overview, loadDetail, action, busy, operate, links, navigate, openConversation}:{project:Agent;pulse?:PulseState;overview:Overview|null;loadDetail:(name:string)=>Promise<Detail>;action:(name:string,verb:'start'|'stop')=>void;busy:string;operate:boolean;links:{route:Route;label:string;note:string}[];navigate:(e:MouseEvent|undefined,to:Route)=>void;openConversation:(e:MouseEvent|undefined,target:ConversationTarget)=>void;}) {
+function ProjectHome({project, pulse, overview, loadDetail, action, busy, operate, openConversation}:{project:Agent;pulse?:PulseState;overview:Overview|null;loadDetail:(name:string)=>Promise<Detail>;action:(name:string,verb:'start'|'stop')=>void;busy:string;operate:boolean;openConversation:(e:MouseEvent|undefined,target:ConversationTarget)=>void;}) {
     const [detail,setDetail]=useState<Detail|null>(null)
     useEffect(()=>{setDetail(null);loadDetail(project.name).then(setDetail).catch(()=>{})},[project.name,loadDetail])
     const totals = pulse?.kind==='ok' ? pulse.pulse.totals : null
@@ -158,10 +158,6 @@ function ProjectHome({project, pulse, overview, loadDetail, action, busy, operat
                         <div><dt>Live config</dt><dd>{detail?.live?'Available':'Unavailable'}</dd></div>
                         {detail?.instances?.length ? <div><dt>Instances</dt><dd>{detail.instances.filter(i=>i.healthy).length} of {detail.instances.length} healthy</dd></div> : null}
                     </dl>
-                </section>
-                <section className="panel">
-                    <div className="panelHead"><div><h2>Configure</h2></div></div>
-                    <div className="linkRows">{links.map(link => <a key={link.route} className="linkRow" href={`${BASE}${ROUTE_PATHS[link.route]}`} onClick={e=>navigate(e,link.route)}><div><b>{link.label}</b><span>{link.note}</span></div><I name="arrow" size={14}/></a>)}</div>
                 </section>
             </div>
         </div>
@@ -221,25 +217,25 @@ function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(
     const seeConversations=perm.allowsAnywhere(held,perm.CONVERSATIONS_READ)
     const seeSimulations=perm.allows(held,perm.SIMULATIONS_READ,project)
     const seeAnnotations=perm.allows(held,perm.ANNOTATIONS_READ,project), seeScopes=perm.allows(held,perm.PROJECT_SCOPES_READ,project)
-    type Item = {route:Route;label:string;icon:IconName;note:string;show:boolean}
+    type Item = {route:Route;label:string;icon:IconName;show:boolean}
     const groups: {cap:string; items:Item[]}[] = [
         {cap:'Project', items:[
-            {route:'overview',label:'Overview',icon:'home',note:'',show:true},
-            {route:'analytics',label:'Analytics',icon:'chart',note:'',show:true},
-            {route:'conversations',label:'Conversations',icon:'chat',note:'',show:seeConversations},
-            {route:'reports',label:'Reports',icon:'flag',note:'',show:seeConversations},
-            {route:'workflows',label:'Workflows',icon:'flow',note:'',show:seeWorkflows},
-            {route:'simulations',label:'Simulations',icon:'play',note:'',show:seeSimulations},
+            {route:'overview',label:'Overview',icon:'home',show:true},
+            {route:'analytics',label:'Analytics',icon:'chart',show:true},
+            {route:'conversations',label:'Conversations',icon:'chat',show:seeConversations},
+            {route:'reports',label:'Reports',icon:'flag',show:seeConversations},
+            {route:'workflows',label:'Workflows',icon:'flow',show:seeWorkflows},
+            {route:'simulations',label:'Simulations',icon:'play',show:seeSimulations},
         ]},
         {cap:'Configuration', items:[
-            {route:'access',label:'User access',icon:'users',note:'Who has signed in, what they used, and who may keep using it',show:true},
-            {route:'annotations',label:'Annotation dimensions',icon:'tag',note:'Closed label sets a small model picks from on every turn',show:seeAnnotations},
-            {route:'scopes',label:'Scopes & permissions',icon:'shield',note:'What each project role reaches, and per-person exceptions',show:seeScopes},
-            {route:'plugins',label:'Plugins',icon:'plug',note:`${plugins.filter(p=>!project||p.projects.includes(project)).length} extensions announced by this project`,show:true},
+            {route:'access',label:'User access',icon:'users',show:true},
+            {route:'annotations',label:'Annotation dimensions',icon:'tag',show:seeAnnotations},
+            {route:'scopes',label:'Scopes & permissions',icon:'shield',show:seeScopes},
+            {route:'plugins',label:'Plugins',icon:'plug',show:true},
         ]},
         {cap:'Console', items:[
-            {route:'users',label:'Users',icon:'key',note:'',show:seeUsers},
-            {route:'roles',label:'Roles',icon:'role',note:'',show:seeRoles},
+            {route:'users',label:'Users',icon:'key',show:seeUsers},
+            {route:'roles',label:'Roles',icon:'role',show:seeRoles},
         ]},
     ]
     const active = (r:Route) => route===r || (r==='conversations' && route==='conversation')
@@ -258,7 +254,7 @@ function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(
         if (route==='scopes') return seeScopes ? <ScopesPage project={project} held={held}/> : <main><p className="error">Project scope access is required to read a project's scopes and permissions.</p></main>
         if (route==='access') return <AccessPage project={project}/>
         if (!selectedProject) return null
-        return <ProjectHome project={selectedProject} pulse={pulses[project]} overview={overview} loadDetail={loadDetail} action={action} busy={busy} operate={canOperate} links={groups[1].items.filter(i=>i.show).map(i=>({route:i.route,label:i.label,note:i.note}))} navigate={navigate} openConversation={openConversation}/>
+        return <ProjectHome project={selectedProject} pulse={pulses[project]} overview={overview} loadDetail={loadDetail} action={action} busy={busy} operate={canOperate} openConversation={openConversation}/>
     }
     return <div className="shell">
         <aside>

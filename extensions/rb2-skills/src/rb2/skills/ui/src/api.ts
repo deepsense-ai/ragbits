@@ -1,4 +1,5 @@
 import { createApiTransport, requireApiSuccess } from '@ragbits/agui'
+import type { InvocationMode } from './frontmatter'
 
 /**
  * The `/api/skills` client and the `features.skills` parser — the plugin's wiring, kept apart
@@ -171,18 +172,49 @@ export function bundleFromPicked(files: { relativePath: string; content_base64: 
     return { name: null, entries }
 }
 
-/** A fresh `SKILL.md`: the two fields everyone fills, then room for the procedure. */
-export const SKILL_TEMPLATE = `---
-description: What this skill is for — one line the agent reads when choosing it.
-argument-hint: ""
----
+/**
+ * A fresh skill's steps, one per audience: what a slash command, background knowledge, and a
+ * skill for both need said differently. The form supplies the frontmatter. The guidance is in
+ * HTML comments — shown while writing, dropped when rendered, harmless if left in.
+ */
+export function skillTemplate(mode: InvocationMode): string {
+    switch (mode) {
+        case 'user':
+            return `## What to do
+<!-- What to answer or produce when you send /name. $ARGUMENTS is everything you typed after the
+     name, $0 the first word. Example: "Summarise the $0 project's open tickets for this week." -->
 
-## When to use it
+## How to answer
+<!-- Shape and tone: a table or bullets, how long, what to leave out, who it is written for. -->
+`
+        case 'agent':
+            return `## What this covers
+<!-- Facts, rules or house style the agent should know when the description fits the moment.
+     It reads this on its own, so write it as reference, not as a conversation. -->
+
+## Rules
+<!-- One per line. Say what must always or never happen — "never quote a price without the
+     currency", "escalate anything over €500". -->
+-
+
+## Example
+<!-- A typical question and the answer you expect, so the tone is unmistakable. -->
+`
+        default:
+            return `## When to use it
+<!-- The situation this is for: what the user says or needs that means this skill applies.
+     The agent reads it to decide; you send /name to be explicit. -->
 
 ## Steps
-
+<!-- What to do, in order: check, ask, look up, then answer. $ARGUMENTS is what was typed after
+     /name, $0 the first word. -->
 1.
+
+## How to answer
+<!-- Tone, what to include, what never to promise. -->
 `
+    }
+}
 
 /**
  * A shipped skill's text reassembled from its frontmatter and body, so "duplicate as mine" seeds

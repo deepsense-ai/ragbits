@@ -96,14 +96,6 @@ code{font-family:var(--font-mono)}
 .facts>div{display:grid;grid-template-columns:120px 1fr;gap:12px;align-items:baseline;font-size:13px}
 .facts dt{color:var(--ink-dim)}.facts dd{margin:0;color:var(--ink);font-weight:500;overflow-wrap:anywhere;min-width:0}
 .detailRows{display:grid;grid-template-columns:repeat(4,1fr);gap:18px}.detailRows div{display:grid;gap:6px}.detailRows b{font-size:14px;color:var(--ink)}
-.linkRows{display:grid}
-.linkRow{display:flex;align-items:center;gap:12px;padding:11px 0;border-top:1px solid var(--line-soft);text-decoration:none;color:inherit}
-.linkRow:first-child{border-top:0;padding-top:0}
-.linkRow>div{display:grid;gap:2px;flex:1;min-width:0}
-.linkRow b{font-size:13.5px;font-weight:600;color:var(--ink)}
-.linkRow span{font-size:12px;color:var(--ink-dim)}
-.linkRow svg{color:var(--accent);flex:none}
-.linkRow:hover b{color:var(--accent)}
 .hourChart{display:grid;gap:8px}
 .hourChart svg{width:100%;height:120px}
 .hourChart .axis{display:flex;justify-content:space-between;font:10px var(--font-mono);color:var(--ink-faint)}

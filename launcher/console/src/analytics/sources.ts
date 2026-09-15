@@ -158,6 +158,8 @@ export interface CombinedLoad {
     /** A saved table key an application retired, to the loaded table that now answers it. */
     aliases: ReadonlyMap<string, string>
     status: string
+    /** Only what the reader must not miss — a truncated source, a failed one, a conflict. */
+    warnings: string[]
     warn: boolean
     conversationReader: string | undefined
     importers: NonNullable<SourceLoad['importPanels']>[]
@@ -172,12 +174,15 @@ export interface CombinedLoad {
 export function combineLoads(outcomes: readonly SourceLoad[]): CombinedLoad {
     const tables: LoadedTable[] = []
     const clauses: string[] = []
+    const warnings: string[] = []
     const keys = new Set<string>()
     let conflict = false
     for (const outcome of outcomes) {
         for (const table of outcome.tables) {
             if (keys.has(table.key)) {
-                clauses.push(`table ${table.key} is offered twice; the first source's is shown`)
+                const clause = `table ${table.key} is offered twice; the first source's is shown`
+                clauses.push(clause)
+                warnings.push(clause)
                 conflict = true
                 continue
             }
@@ -185,17 +190,18 @@ export function combineLoads(outcomes: readonly SourceLoad[]): CombinedLoad {
             tables.push(table)
         }
         if (outcome.summary) clauses.push(outcome.summary)
+        if (outcome.summary && outcome.warn) warnings.push(outcome.summary)
     }
     const aliases = new Map<string, string>()
     for (const table of tables) {
         for (const legacy of table.legacyTables ?? []) {
             const claimed = aliases.get(legacy)
             if (keys.has(legacy) || (claimed !== undefined && claimed !== table.key)) {
-                clauses.push(
-                    keys.has(legacy)
-                        ? `saved table ${legacy} is still loaded itself; ${table.key} does not replace it`
-                        : `saved table ${legacy} is claimed by ${claimed} and ${table.key}; ${claimed} is used`
-                )
+                const clause = keys.has(legacy)
+                    ? `saved table ${legacy} is still loaded itself; ${table.key} does not replace it`
+                    : `saved table ${legacy} is claimed by ${claimed} and ${table.key}; ${claimed} is used`
+                clauses.push(clause)
+                warnings.push(clause)
                 conflict = true
                 continue
             }
@@ -207,6 +213,7 @@ export function combineLoads(outcomes: readonly SourceLoad[]): CombinedLoad {
         defaults: outcomes.flatMap((outcome) => outcome.defaults).filter((panel) => keys.has(panel.table)),
         aliases,
         status: clauses.join(' · '),
+        warnings,
         warn: outcomes.some((outcome) => outcome.warn) || conflict,
         conversationReader: outcomes.find((outcome) => outcome.conversationReader !== undefined)?.conversationReader,
         importers: outcomes.flatMap((outcome) => (outcome.importPanels ? [outcome.importPanels] : [])),

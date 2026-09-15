@@ -30,6 +30,7 @@ function ctxWith(slots: Partial<ChatPluginUiContext['slots']>): ChatPluginUiCont
         openedConversation: null,
         slots: { headerActions: null, headerCenter: null, sidebar: null, menu: null, composerAbove: null, ...slots },
         setFeedback: () => {},
+        setSlashCommands: () => {},
         onAuthError: () => {},
         shell: {} as ChatPluginUiContext['shell'],
         openConversation: async () => true,

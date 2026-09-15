@@ -56,6 +56,7 @@ import {
     type ChatPluginUiContext,
     type FeedbackContribution,
     type OpenedConversation,
+    type SlashCommand,
 } from './plugins'
 import { ShellSurfaces } from './extension/surfaces'
 import { PREFERS_DARK, resolveTheme } from './theme'
@@ -362,6 +363,9 @@ function ChatWidgetSession({
     const [feedbackContribution, setFeedbackContribution] = useState<
         FeedbackContribution | undefined
     >(undefined)
+    // The composer's slash menu, filled by a plugin (rb2-skills) through `ctx.setSlashCommands`
+    // (ADR 0124). Same shape: the widget renders the contribution and owns none of it.
+    const [slashCommands, setSlashCommands] = useState<readonly SlashCommand[] | undefined>(undefined)
 
     // Full-app trigger: open a `?share=<token>` link on load and strip the param. Runs per page load
     // (guarded once), which is also how the full OAuth flow arrives — the login redirect reloads this
@@ -465,6 +469,8 @@ function ChatWidgetSession({
             }
             feedbackContribution={feedbackContribution}
             onFeedbackContribution={setFeedbackContribution}
+            slashCommands={slashCommands}
+            onSlashCommands={setSlashCommands}
             openedConversation={openedConversation}
             readOnly={readOnly}
             sharedWithMe={sharedWithMe}
@@ -513,6 +519,8 @@ function Chat({
     onCycleTheme,
     feedbackContribution,
     onFeedbackContribution,
+    slashCommands,
+    onSlashCommands,
     openedConversation,
     readOnly,
     sharedWithMe,
@@ -563,6 +571,9 @@ function Chat({
     onFeedbackContribution: (
         contribution: FeedbackContribution | undefined
     ) => void
+    /** The plugin-contributed slash menu (ADR 0124); undefined → a leading `/` is just text. */
+    slashCommands?: readonly SlashCommand[]
+    onSlashCommands: (commands: readonly SlashCommand[] | undefined) => void
     openedConversation: OpenedConversation | null
     /** The open conversation may be read but not continued — no composer, no tool confirmations. */
     readOnly: boolean
@@ -649,6 +660,7 @@ function Chat({
                 composerAbove: composerSlot,
             },
             setFeedback: onFeedbackContribution,
+            setSlashCommands: onSlashCommands,
             onAuthError: onAuthErrorSignal,
             shell,
             openConversation: onOpenConversation,
@@ -668,6 +680,7 @@ function Chat({
             menuSlot,
             composerSlot,
             onFeedbackContribution,
+            onSlashCommands,
             onAuthErrorSignal,
             shell,
             onOpenConversation,
@@ -822,6 +835,7 @@ function Chat({
                         onDraftRestored={() =>
                             store.markRefusedDraftTaken()
                         }
+                        slashCommands={slashCommands}
                     />
                 </>
             )}

@@ -915,7 +915,10 @@ async function loadCurrent(source: Source, attempt: LoadAttempt): Promise<void> 
 
     await buildPanels(live.baseline, attempt)
     if (!loads.isCurrent(attempt)) return
-    setStatus(combined.status + dormantNote(), combined.warn || live.dormant.length > 0)
+    // A load that is in says nothing: the panels are the summary. The line speaks only for what
+    // the reader must not miss — a truncated source, a failed one, panels hidden for want of data.
+    const notices = [...combined.warnings, ...(live.dormant.length ? [dormantNote()] : [])]
+    setStatus(notices.join(' · '), notices.length > 0)
     // Which layout is on screen is its own standing fact, not a clause on the scan summary: it
     // answers "why do my panels differ from the shipped ones", and it must survive the next load
     // rewriting the summary. `layoutBadge` is what decides between the four sources and the two
@@ -930,7 +933,7 @@ function dormantNote(): string {
     const count = live.dormant.length
     if (count === 0) return ''
     const tables = [...new Set(live.dormant.map((panel) => panel.table))].join(', ')
-    return ` · ${count} saved panel${count === 1 ? '' : 's'} hidden — no data loaded for ${tables}; saving keeps ${count === 1 ? 'it' : 'them'}`
+    return `${count} saved panel${count === 1 ? '' : 's'} hidden — no data loaded for ${tables}; saving keeps ${count === 1 ? 'it' : 'them'}`
 }
 
 /**

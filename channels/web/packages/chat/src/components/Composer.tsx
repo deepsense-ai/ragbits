@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type DragEvent, type KeyboardEvent } from 'react'
 import type { UploadLimits, UserAttachment } from '@ragbits/agui'
 import { Icon } from '@ragbits/agui-react'
+import type { SlashCommand } from '../plugins'
 
 export type { UploadLimits }
 
@@ -34,6 +35,28 @@ const attachmentKind = (mimeType: string): UserAttachment['kind'] =>
             ? 'video'
             : 'document'
 
+/**
+ * The word being typed is a command name: `/we`, `please tell me about /re` — never a name already
+ * followed by a space (`/weekly-status team`), nor prose. Group 1 is the prose before it, group 2
+ * the partial name.
+ */
+const COMMAND_AT_END = /^([\s\S]*?)(?:^|\s)\/(\S*)$/
+
+/**
+ * The commands the writer's partial name still matches (ADR 0124): name prefixes first, then —
+ * once there are two characters to go on — names containing it, so `/status` finds
+ * `weekly-status`. Descriptions are shown, not searched: two letters match too much prose.
+ */
+export function matchSlashCommands(commands: readonly SlashCommand[], text: string): SlashCommand[] {
+    const typed = COMMAND_AT_END.exec(text)?.[2].toLowerCase()
+    if (typed === undefined) return []
+    const names = commands.map((command) => command.name.toLowerCase())
+    const byPrefix = commands.filter((_, index) => names[index].startsWith(typed))
+    if (typed.length < 2) return byPrefix
+    const within = commands.filter((command, index) => !byPrefix.includes(command) && names[index].includes(typed))
+    return [...byPrefix, ...within]
+}
+
 export function Composer({
     streaming,
     onSend,
@@ -44,6 +67,7 @@ export function Composer({
     draft = null,
     restoreNonce,
     onDraftRestored,
+    slashCommands,
 }: {
     streaming: boolean
     onSend: (text: string, attachments?: UserAttachment[]) => void
@@ -63,6 +87,8 @@ export function Composer({
     restoreNonce?: number
     /** Called when a `draft` has actually been taken, by either route. */
     onDraftRestored?: () => void
+    /** The slash menu's entries (ADR 0124); none, and a leading `/` is just text. */
+    slashCommands?: readonly SlashCommand[]
 }) {
     const [text, setText] = useState('')
     const [attachments, setAttachments] = useState<UserAttachment[]>([])
@@ -73,6 +99,44 @@ export function Composer({
     const [reading, setReading] = useState(false)
     const readingRef = useRef(false)
     const canSend = !reading && (text.trim() !== '' || attachments.length > 0)
+
+    // The slash menu: open while the message is still a command name and something matches, closed
+    // by Escape until the text changes again. The highlight is an index into the current matches.
+    const suggestions = slashCommands?.length ? matchSlashCommands(slashCommands, text) : []
+    const [menuDismissed, setMenuDismissed] = useState(false)
+    const [highlight, setHighlight] = useState(0)
+    const menuOpen = suggestions.length > 0 && !menuDismissed
+    const menuId = useId()
+    // The server reads a slash invocation only at the start of the message (ADR 0118), so a pick
+    // made after prose moves the command to the front and keeps the prose as its arguments.
+    const pick = (command: SlashCommand) => {
+        const rest = COMMAND_AT_END.exec(text)?.[1].trim() ?? ''
+        setText(rest ? `/${command.name} ${rest} ` : `/${command.name} `)
+        setMenuDismissed(true)
+        textareaRef.current?.focus()
+    }
+    const onMenuKey = (event: KeyboardEvent<HTMLTextAreaElement>): boolean => {
+        if (!menuOpen) return false
+        switch (event.key) {
+            case 'ArrowDown':
+                setHighlight((index) => (index + 1) % suggestions.length)
+                break
+            case 'ArrowUp':
+                setHighlight((index) => (index + suggestions.length - 1) % suggestions.length)
+                break
+            case 'Enter':
+            case 'Tab':
+                pick(suggestions[Math.min(highlight, suggestions.length - 1)])
+                break
+            case 'Escape':
+                setMenuDismissed(true)
+                break
+            default:
+                return false
+        }
+        event.preventDefault()
+        return true
+    }
 
     // This ref exists so the arrival effect below can read `text` WITHOUT listing it as a dep.
     // That is not a lint workaround — the missing dep IS the behaviour: with `text` in the dep list
@@ -238,6 +302,37 @@ export function Composer({
                 onDragLeave={onDragLeave}
                 onDrop={onDrop}
             >
+                {menuOpen && (
+                    <ul
+                        id={menuId}
+                        role="listbox"
+                        aria-label="Slash commands"
+                        className="agui-slash-menu mb-1 max-h-56 overflow-y-auto rounded-agui border border-line bg-paper p-1 text-sm shadow-md"
+                    >
+                        {suggestions.map((command, index) => (
+                            <li
+                                key={command.name}
+                                role="option"
+                                aria-selected={index === Math.min(highlight, suggestions.length - 1)}
+                                className={`flex cursor-pointer flex-col gap-0.5 rounded px-2 py-1.5 ${
+                                    index === Math.min(highlight, suggestions.length - 1) ? 'bg-surface' : 'hover:bg-surface'
+                                }`}
+                                onMouseEnter={() => setHighlight(index)}
+                                onMouseDown={(event) => {
+                                    // Before the textarea loses focus, so picking never blurs the box.
+                                    event.preventDefault()
+                                    pick(command)
+                                }}
+                            >
+                                <span className="font-mono">
+                                    /{command.name}
+                                    {command.hint && <span className="ml-1.5 text-ink-faint">{command.hint}</span>}
+                                </span>
+                                <span className="text-xs text-ink-muted">{command.description}</span>
+                            </li>
+                        ))}
+                    </ul>
+                )}
                 <textarea
                     ref={textareaRef}
                     value={text}
@@ -245,13 +340,19 @@ export function Composer({
                     placeholder={placeholder}
                     aria-label="Message the agent"
                     className="max-h-40 min-h-12 w-full resize-none bg-transparent px-1 py-1 text-[15px] leading-6 outline-none placeholder:text-ink-faint"
+                    aria-autocomplete={slashCommands?.length ? 'list' : undefined}
+                    aria-controls={menuOpen ? menuId : undefined}
+                    aria-expanded={slashCommands?.length ? menuOpen : undefined}
                     onChange={(event) => {
                         setText(event.target.value)
+                        setMenuDismissed(false)
+                        setHighlight(0)
                         const el = event.target
                         el.style.height = 'auto'
                         el.style.height = `${el.scrollHeight}px`
                     }}
                     onKeyDown={(event) => {
+                        if (onMenuKey(event)) return
                         if (event.key === 'Enter' && !event.shiftKey) {
                             event.preventDefault()
                             send()

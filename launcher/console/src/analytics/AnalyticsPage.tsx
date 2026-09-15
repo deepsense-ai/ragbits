@@ -49,8 +49,8 @@ export function AnalyticsPage({
                 <div>
                     <p className="eyebrow">Project · Analytics</p>
                     <h1>Analytics</h1>
-                    {/* The scan summary is the page's subtitle: rewritten by every load, and the
-                        one line that says what the panels below were built from. */}
+                    {/* The load's one line: in progress, failed, or what must not be missed about
+                        the data — a truncated or unreachable source. A load that is in says nothing. */}
                     <span id="status" className="analytics-status" role="status" aria-live="polite" aria-atomic="true">
                         loading…
                     </span>

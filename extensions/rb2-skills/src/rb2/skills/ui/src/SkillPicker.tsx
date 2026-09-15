@@ -5,6 +5,7 @@
  * (ADR 0118), so the transcript shows what the user chose and the model gets the skill.
  */
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import type { SlashCommand } from '@ragbits/chat'
 import type { SkillSummary } from './api'
 
 export interface SkillPickerProps {
@@ -18,6 +19,17 @@ export function invocationText(skill: SkillSummary, args: string): string {
     const name = skill.menu_name.includes('/') ? skill.menu_name : skill.name
     const trimmed = args.trim()
     return trimmed ? `/${name} ${trimmed}` : `/${name}`
+}
+
+/** The composer's slash menu entries (ADR 0126): every user-invocable skill, under the name a pick sends. */
+export function slashCommandsOf(skills: readonly SkillSummary[]): SlashCommand[] {
+    return skills
+        .filter((skill) => skill.user_invocable)
+        .map((skill) => ({
+            name: skill.menu_name.includes('/') ? skill.menu_name : skill.name,
+            description: skill.description,
+            ...(skill.argument_hint ? { hint: skill.argument_hint } : {}),
+        }))
 }
 
 export function SkillPicker({ skills, disabled = false, onSend }: SkillPickerProps) {

@@ -9,6 +9,7 @@ export {
     type ChatPlugin,
     type ChatPluginUiContext,
     type FeedbackContribution,
+    type SlashCommand,
     type OpenedConversation,
 } from './plugins'
 export * from './extension'

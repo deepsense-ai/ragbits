@@ -13,7 +13,7 @@ import { useChatSelector } from '@ragbits/agui-react'
 import { ShellSurface, WorkspaceItem, WorkspacePortal, type ChatPlugin, type ChatPluginUiContext } from '@ragbits/chat'
 import { parseSkillsConfig, SkillsClient, type SkillSummary, type SkillsListing } from './api'
 import { SkillEditor, type EditorTarget, type SkillEditorState } from './SkillEditor'
-import { SkillPicker } from './SkillPicker'
+import { SkillPicker, slashCommandsOf } from './SkillPicker'
 import { SkillsPanel } from './SkillsPanel'
 
 function SkillsUi({ ctx }: { ctx: ChatPluginUiContext }) {
@@ -53,12 +53,21 @@ function SkillsUi({ ctx }: { ctx: ChatPluginUiContext }) {
         }
     }, [config, client])
 
+    // The composer's slash menu (ADR 0124): typing `/` offers the same skills the picker lists.
+    const { setSlashCommands } = ctx
+    useEffect(() => {
+        if (!listing) return
+        setSlashCommands(slashCommandsOf(listing.skills))
+        return () => setSlashCommands(undefined)
+    }, [listing, setSlashCommands])
+
     const guarded = useCallback(
-        async (work: () => Promise<void>) => {
+        async <T,>(work: () => Promise<T>): Promise<T> => {
             setBusy(true)
             try {
-                await work()
+                const result = await work()
                 await reload()
+                return result
             } finally {
                 setBusy(false)
             }
@@ -87,7 +96,7 @@ function SkillsUi({ ctx }: { ctx: ChatPluginUiContext }) {
     const saveDraft = useCallback(async () => {
         setSaveError(null)
         try {
-            await guarded(async () => void (await client.save(draft.name.trim(), draft.text)))
+            await guarded(() => client.save(draft.name.trim(), draft.text))
             setEditing(null)
         } catch (caught) {
             setSaveError(caught instanceof Error ? caught.message : String(caught))
@@ -131,8 +140,8 @@ function SkillsUi({ ctx }: { ctx: ChatPluginUiContext }) {
                     listing={listing}
                     error={error}
                     busy={busy}
-                    onImportZip={(zip, name) => guarded(async () => void (await client.importZip(zip, name)))}
-                    onImportFiles={(name, entries) => guarded(async () => void (await client.importFiles(name, entries)))}
+                    onImportZip={(zip, name) => guarded(() => client.importZip(zip, name))}
+                    onImportFiles={(name, entries) => guarded(() => client.importFiles(name, entries))}
                     onExport={exportSkill}
                     onDelete={(skill) => guarded(() => client.remove(skill.name))}
                     onEdit={openEditor}
@@ -180,10 +189,12 @@ function SkillsUi({ ctx }: { ctx: ChatPluginUiContext }) {
 const plugin: ChatPlugin = { name: 'skills', Ui: SkillsUi }
 export default plugin
 
-export { SkillPicker, invocationText } from './SkillPicker'
+export { SkillPicker, invocationText, slashCommandsOf } from './SkillPicker'
 export { SkillsPanel } from './SkillsPanel'
 export type { SkillsPanelProps } from './SkillsPanel'
 export { SkillEditor } from './SkillEditor'
 export type { EditorTarget, SkillEditorProps, SkillEditorState } from './SkillEditor'
-export { bundleFromPicked, composeSkillMd, parseSkillsConfig, SKILL_TEMPLATE, SkillsClient, suggestName } from './api'
+export { readSkillMd, writeSkillMd } from './frontmatter'
+export type { InvocationMode, SkillDocument, SkillFields } from './frontmatter'
+export { bundleFromPicked, composeSkillMd, parseSkillsConfig, skillTemplate, SkillsClient, suggestName } from './api'
 export type { SkillDetail, SkillSummary, SkillsListing, UnavailableBehaviour } from './api'

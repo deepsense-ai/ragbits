@@ -20,8 +20,9 @@ export interface SkillsPanelProps {
     listing: SkillsListing | null
     error: string | null
     busy: boolean
-    onImportZip: (zipBase64: string, name?: string) => Promise<void>
-    onImportFiles: (name: string, entries: { path: string; content_base64: string }[]) => Promise<void>
+    /** Both resolve to what the import became: a new skill, or the next revision of one by that name. */
+    onImportZip: (zipBase64: string, name?: string) => Promise<SkillSummary>
+    onImportFiles: (name: string, entries: { path: string; content_base64: string }[]) => Promise<SkillSummary>
     onExport: (skill: SkillSummary) => Promise<void>
     onDelete: (skill: SkillSummary) => Promise<void>
     /** Open the editor drawer: a new skill, one of the user's own, or a shipped one read-only. */
@@ -163,20 +164,28 @@ function SectionHeading({ title, count, children }: { title: string; count?: str
 /** The panel alone — the lists and the import controls — for hosts with their own shell. */
 export function SkillsPanel({ listing, error, busy, onImportZip, onImportFiles, onExport, onDelete, onEdit }: SkillsPanelProps) {
     const [localError, setLocalError] = useState<string | null>(null)
+    const [notice, setNotice] = useState<string | null>(null)
     const zipRef = useRef<HTMLInputElement>(null)
     const dirRef = useRef<HTMLInputElement>(null)
 
-    const attempt = async (work: () => Promise<void>) => {
+    // An import by an existing name is a new revision, not a new row — said here, or the list
+    // looks untouched. The input is cleared so the same pick fires again next time.
+    const attempt = async (input: HTMLInputElement, work: () => Promise<SkillSummary>) => {
         setLocalError(null)
+        setNotice(null)
         try {
-            await work()
+            const imported = await work()
+            const revision = imported.revision_number ?? 1
+            setNotice(revision > 1 ? `Imported /${imported.menu_name} as revision ${revision}.` : `Imported /${imported.menu_name}.`)
         } catch (caught) {
             setLocalError(caught instanceof Error ? caught.message : String(caught))
+        } finally {
+            input.value = ''
         }
     }
-    const importZip = (file: File) => attempt(async () => onImportZip(await fileToBase64(file), suggestName(file.name) || undefined))
-    const importDir = (files: FileList) =>
-        attempt(async () => {
+    const importZip = (input: HTMLInputElement, file: File) => attempt(input, async () => onImportZip(await fileToBase64(file), suggestName(file.name) || undefined))
+    const importDir = (input: HTMLInputElement, files: FileList) =>
+        attempt(input, async () => {
             const picked = await Promise.all(
                 Array.from(files).map(async (file) => ({
                     relativePath: (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name,
@@ -185,7 +194,7 @@ export function SkillsPanel({ listing, error, busy, onImportZip, onImportFiles, 
             )
             const bundle = bundleFromPicked(picked)
             if (!bundle.name) throw new Error('Pick the folder that holds SKILL.md — its name becomes the skill’s.')
-            await onImportFiles(bundle.name, bundle.entries)
+            return onImportFiles(bundle.name, bundle.entries)
         })
 
     const shipped = listing?.skills.filter((skill) => skill.namespace === 'shipped') ?? []
@@ -196,7 +205,7 @@ export function SkillsPanel({ listing, error, busy, onImportZip, onImportFiles, 
 
     const pickers = (
         <>
-            <input ref={zipRef} type="file" accept=".zip,application/zip" className="hidden" data-testid="zip-input" onChange={(event) => event.target.files?.[0] && void importZip(event.target.files[0])} />
+            <input ref={zipRef} type="file" accept=".zip,application/zip" className="hidden" data-testid="zip-input" onChange={(event) => event.target.files?.[0] && void importZip(event.target, event.target.files[0])} />
             <input
                 ref={dirRef}
                 type="file"
@@ -205,7 +214,7 @@ export function SkillsPanel({ listing, error, busy, onImportZip, onImportFiles, 
                 data-testid="dir-input"
                 // @ts-expect-error — non-standard but the only directory pick browsers have
                 webkitdirectory=""
-                onChange={(event) => event.target.files && event.target.files.length > 0 && void importDir(event.target.files)}
+                onChange={(event) => event.target.files && event.target.files.length > 0 && void importDir(event.target, event.target.files)}
             />
         </>
     )
@@ -253,6 +262,11 @@ export function SkillsPanel({ listing, error, busy, onImportZip, onImportFiles, 
                 {shown && (
                     <p role="alert" className="rounded-md border border-alert bg-alert-soft px-2.5 py-1.5 text-xs text-alert">
                         {shown}
+                    </p>
+                )}
+                {notice && !shown && (
+                    <p role="status" className="rounded-md border border-line bg-surface-sunken px-2.5 py-1.5 text-xs text-ink-muted" data-testid="skill-import-notice">
+                        {notice}
                     </p>
                 )}
                 {personal.length > 0 && (

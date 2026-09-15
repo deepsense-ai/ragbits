@@ -82,6 +82,7 @@ describe('settings plugin', () => {
             openedConversation: null,
             slots: { headerActions: header, headerCenter: null, sidebar: null, menu: null, composerAbove: null },
             setFeedback: () => {},
+            setSlashCommands: () => {},
             onAuthError: vi.fn(),
             shell: new ShellSurfaces(),
             openConversation: vi.fn(async () => false),
