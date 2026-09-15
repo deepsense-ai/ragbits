@@ -59,25 +59,104 @@
 .workflowTable td.actions{white-space:nowrap}
 .workflowTable td.actions>div{display:inline-flex;gap:6px}
 .workflowsPage .btn.small{min-height:30px;padding:0 11px;font-size:12.5px}
-/* --- Editor drawer: slides in from the right, over a navy scrim. */
+/* --- Editor drawer: a 520px rail over a navy scrim. Header, tab bar and footer stay put; only
+   the body scrolls. Type scale, spacing and radii follow the bot-configuration handoff; colour
+   comes from the shell tokens like every other console surface. */
 .workflowOverlay{position:fixed;inset:0;z-index:10;display:flex;justify-content:flex-end;background:#0f1b3d66}
-.workflowEditor{width:min(640px,95vw);height:100%;overflow:auto;background:var(--surface);padding:28px;border-radius:0;box-shadow:var(--shadow-pop);outline:none;display:flex;flex-direction:column;gap:18px}
-.editorHead{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;padding-bottom:18px;border-bottom:1px solid var(--line)}
-.editorHead>div{display:grid;gap:4px;min-width:0}
-.editorHead h2{margin:0;font-size:18px;font-weight:600;color:var(--ink);letter-spacing:-.2px}
-.editorHead p{margin:0;font-size:13px;line-height:1.5;color:var(--ink-dim)}
-.workflowEditor .error{margin:0}
-.workflowEditor .workflowNote{padding:0}
-.editorTabs{align-self:flex-start}
-.switchRow{display:inline-flex;align-items:center;gap:10px;font-size:13px;font-weight:500;color:var(--ink);cursor:pointer}
-.fixedField{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0;font-size:13px;color:var(--body)}
-.fixedField strong{color:var(--ink);font-weight:600}
-.fixedField code{font:12px var(--font-mono);color:var(--ink-dim);background:var(--wash);border:1px solid var(--line-soft);border-radius:6px;padding:2px 6px}
+.workflowEditor{width:min(520px,100vw);height:100%;background:var(--surface);border-left:1px solid var(--line);box-shadow:var(--shadow-pop);outline:none;display:flex;flex-direction:column;overflow:hidden}
+.editorHead{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;padding:18px 24px 0;flex:none}
+.editorHead>div{display:grid;min-width:0}
+.editorHead .eyebrow{margin:0;font-size:11px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--accent)}
+.editorHead h2{margin:5px 0 0;font-size:19px;font-weight:600;color:var(--ink);letter-spacing:-.015em}
+.editorHead p{margin:3px 0 0;font-size:13.5px;line-height:1.45;color:var(--ink-dim);text-wrap:pretty}
+.editorHead .btn{flex:none}
+.workflowEditor>.error,.workflowEditor>.workflowNote{margin:14px 24px 0;padding:0;flex:none}
+.workflowEditor>.workflowNote:last-child{padding:0 0 24px}
+/* Tab bar: underlined tabs on the left, the Enabled switch with its state word on the right. */
+.editorTabs{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;margin-top:16px;padding:0 24px;border-bottom:1px solid var(--line);flex:none}
+.editorTabs>div[role=group]{display:flex;gap:18px}
+.workflowEditor .tab{min-height:0;height:auto;padding:0 2px 11px;border:0;border-radius:0;background:none;box-shadow:none;font-size:14px;font-weight:500;color:var(--ink-dim)}
+.workflowEditor .tab:hover:not(:disabled){background:none;border-color:transparent;color:var(--ink)}
+.workflowEditor .tab[aria-pressed=true]{font-weight:600;color:var(--accent);box-shadow:inset 0 -2px 0 var(--accent)}
+.switchRow{display:inline-flex;align-items:center;gap:10px;padding-bottom:9px;font-size:13.5px;font-weight:500;color:var(--ink-dim);cursor:pointer}
+.switchRow span[data-on]{color:var(--ink)}
+.workflowEditor input.switch{width:40px;height:22px}
+.workflowEditor input.switch::after{width:18px;height:18px}
+.workflowEditor input.switch:checked::after{left:20px}
+/* Body: the identity block, then the sections, then the fixed bindings. */
+.editorBody{flex:1;min-height:0;overflow-y:auto;padding:22px 24px 26px;display:flex;flex-direction:column;gap:26px}
+.editorBody.runList{display:grid;gap:0;align-content:start}
+.configIdentity h3{margin:0;font-size:15px;font-weight:600;letter-spacing:-.01em;color:var(--ink)}
+.configIdentity p{margin:2px 0 0;font-size:13px;line-height:1.45;color:var(--ink-dim)}
+.configForm,.configForm>.form-group{display:flex;flex-direction:column;gap:26px;margin:0}
+.sectionHead{display:flex;align-items:baseline;gap:10px;margin-bottom:9px}
+.sectionHead h3{margin:0;font-size:11px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-dim)}
+.sectionHead p{margin:0;font-size:12.5px;color:var(--ink-dim)}
+.sectionCard{border:1px solid var(--line);border-radius:8px;padding:16px;display:grid;grid-template-columns:repeat(auto-fit,minmax(196px,1fr));gap:16px 18px}
+.sectionCard[data-rows]{display:block;padding:0}
+.sectionCard[data-rows] .fieldCell+.fieldCell{border-top:1px solid var(--line-soft)}
+/* A field cell: label, description, then the control pinned to the bottom so a row of controls
+   shares a baseline whatever the description lengths — height:100% + margin-top:auto is the
+   mechanism, not decoration. */
+.fieldCell{display:flex;flex-direction:column;gap:4px;min-width:0;height:100%}
+.fieldCell[data-span="2"],.fieldCell:has(.listField){grid-column:1/-1}
+.fieldCell>label{font-size:13px;font-weight:600;color:var(--ink)}
+.fieldCell>p{margin:0;font-size:12.5px;line-height:1.35;color:var(--ink-dim)}
+.fieldCell .control,.fieldCell .pairRow,.fieldCell .emptyState,.fieldCell>.form-group{margin-top:auto}
+.fieldCell .form-group{display:block;margin:0}
+.workflowEditor .configForm :is(input:not([type=checkbox]):not([type=radio]),select){width:100%;min-height:0;height:auto;box-sizing:border-box;padding:8px 10px;border:1px solid var(--line-strong);border-radius:6px;background:var(--surface);color:var(--ink);font-size:14px;font-family:inherit}
+.workflowEditor .configForm select{cursor:pointer}
+.workflowEditor .configForm .fieldCell input[data-mono]{font-family:var(--font-mono);font-size:13px}
+.workflowEditor .configForm input[data-numeric]{font-variant-numeric:tabular-nums}
+.workflowEditor .configForm :is(input,select):focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-color:var(--accent);box-shadow:none}
+.workflowEditor .configForm :is(input,select)::placeholder{color:var(--ink-mute)}
+.pairRow{display:flex;gap:8px;margin-top:6px}
+.pairRow>.form-group:first-child{width:52%;flex:none}
+.pairRow>.form-group:last-child{flex:1;min-width:0}
+.pairRow.labelled{margin-top:2px}
+.pairRow.labelled>div{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
+.pairRow.labelled label{font-size:13px;font-weight:600;color:var(--ink)}
+.emptyState{display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px dashed var(--line-strong);border-radius:6px}
+.emptyState span{flex:1;font-size:13px;color:var(--ink-dim)}
+.workflowEditor .configForm .addRow{min-height:0;height:auto;padding:0;border:0;background:none;box-shadow:none;font-size:13px;font-weight:500;color:var(--accent)}
+.workflowEditor .configForm .addRow:hover:not(:disabled){background:none;border-color:transparent;color:var(--accent-hover)}
+/* A populated list or mapping: one entry per row inside a solid box, the Add action last. */
+.listField{margin-top:auto;display:grid;gap:8px;padding:10px 12px;border:1px solid var(--line-strong);border-radius:6px}
+.listField .addRow{justify-self:start}
+.listRow{display:flex;align-items:center;gap:8px;min-width:0}
+.listRow>.form-group{flex:1;min-width:0}
+.listRow .mapKey{flex:0 0 44%}
+.workflowEditor .configForm .removeRow{min-height:0;height:auto;padding:4px;border:0;background:none;box-shadow:none;color:var(--ink-faint);flex:none}
+.workflowEditor .configForm .removeRow:hover:not(:disabled){background:none;border-color:transparent;color:var(--bad)}
+.workflowEditor .configForm .listRow .field-description{display:none}
+/* Checkbox rows: the whole row is the target; the description sits under the title, never above the box. */
+.checkRow{display:flex;align-items:flex-start;gap:12px;padding:13px 16px;cursor:pointer}
+.checkRow:hover{background:var(--wash)}
+.checkRow input{width:16px;height:16px;margin:1px 0 0;flex:none;accent-color:var(--accent)}
+.checkRow>span{display:grid;gap:1px;min-width:0}
+.checkRow b{font-size:14px;font-weight:500;color:var(--ink)}
+.checkRow>span>span{font-size:12.5px;line-height:1.35;color:var(--ink-dim)}
+/* Fixed bindings: one disclosure, collapsed by default; the heading says "read-only" once. */
+.fixedBindings>button{display:flex;align-items:baseline;gap:8px;min-height:0;height:auto;padding:0;border:0;background:none;box-shadow:none;cursor:pointer;color:var(--ink-dim)}
+.fixedBindings>button:hover{background:none;border-color:transparent}
+.fixedBindings>button svg{align-self:center;transform:rotate(-90deg);transition:transform .15s}
+.fixedBindings>button[aria-expanded=true] svg{transform:none}
+.fixedBindings h3{margin:0;font-size:11px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-dim)}
+.fixedBindings>button>span{font-size:12.5px;color:var(--ink-dim)}
+.fixedBindings dl{margin:9px 0 0;border:1px solid var(--line);border-radius:8px;padding:6px 16px 10px}
+.fixedBindings dl>div{display:flex;align-items:baseline;gap:10px;padding:7px 0;border-bottom:1px solid var(--line-soft)}
+.fixedBindings dl>div:last-child{border-bottom:0}
+.fixedBindings dt{width:44%;flex:none;font-size:12.5px;font-weight:600;color:var(--body)}
+.fixedBindings dd{margin:0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:12px var(--font-mono);color:var(--ink-dim)}
+/* Footer: the draft state on the left, Reset and Save on the right; sticks to the bottom. */
+.editorFoot{display:flex;align-items:center;gap:12px;padding:13px 24px;border-top:1px solid var(--line);background:var(--wash);flex:none}
+.editorFoot p{margin:0 auto 0 0;font-size:13px;color:var(--ink-dim)}
+.editorFoot p[data-dirty]{color:var(--warn)}
+.workflowEditor>form,.workflowEditor>.runResult{padding:22px 24px 26px;overflow-y:auto}
 .editorActions{display:flex;justify-content:flex-end;gap:8px;padding-top:18px;margin-top:6px;border-top:1px solid var(--line-soft)}
 .runResult{display:grid;gap:8px}
 .runResult h3{display:flex;align-items:center;gap:8px;margin:0;font-size:15px;font-weight:600;color:var(--ink)}
 .runResult p{margin:0;font-size:13px;line-height:1.5;color:var(--body)}
-.runList{display:grid}
 .runRow{border-top:1px solid var(--line-soft);padding:10px 0}
 .runRow:first-child{border-top:0;padding-top:0}
 .runRow summary{display:flex;align-items:center;gap:10px;cursor:pointer;list-style:none;font-size:13px;color:var(--body)}
@@ -88,7 +167,7 @@
 .runRow p{margin:10px 0 0 16px;font-size:13px;line-height:1.5;color:var(--body)}
 .runRow .error{margin-top:8px}
 /* --- RJSF form fields: the shell's field scale, stacked with the console's spacing. */
-.workflowEditor form{display:grid;gap:14px}
+.workflowEditor>form{display:grid;gap:14px}
 .workflowEditor .form-group{display:grid;gap:6px;margin:0}
 .workflowEditor fieldset{border:0;padding:0;margin:0;min-width:0;display:grid;gap:14px}
 .workflowEditor legend{padding:0;margin:0 0 4px;font-size:14px;font-weight:600;color:var(--ink)}
@@ -114,5 +193,11 @@
   .workflowsPage .metrics{grid-template-columns:1fr 1fr}
   .workflowsPage .panelHead{flex-direction:column}
   .workflowFilters{justify-content:flex-start}
-  .workflowEditor{padding:20px}
+}
+@media(max-width:400px){
+  .editorHead,.editorTabs,.editorFoot{padding-left:16px;padding-right:16px}
+  .editorBody,.workflowEditor>form,.workflowEditor>.runResult{padding-left:16px;padding-right:16px}
+  .editorFoot{flex-wrap:wrap}
+  .editorFoot p{flex-basis:100%}
+  .editorFoot .btn{flex:1}
 }

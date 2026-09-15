@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Form from '@rjsf/core'
 import validator from '@rjsf/validator-ajv8'
-import type { RJSFSchema } from '@rjsf/utils'
 import {
   allows,
   WORKFLOWS_MANAGE,
@@ -12,6 +11,7 @@ import {
 import { useDialogFocus } from '../console/useDialogFocus'
 import { I } from '../console/Icons'
 import { workflowApi } from './api'
+import { ConfigForm, editableSchema, fixedBindings } from './ConfigForm'
 import {
   isPending,
   normalizeWorkflow,
@@ -101,23 +101,8 @@ export function WorkflowsPage({
   )
 }
 
-export function editableSchema(schema: RJSFSchema): RJSFSchema {
-  const properties = Object.fromEntries(
-    Object.entries(schema.properties ?? {}).filter(
-      ([, property]) =>
-        !property ||
-        typeof property !== 'object' ||
-        Reflect.get(property, 'admin_editable') !== false,
-    ),
-  )
-  return {
-    ...schema,
-    properties,
-    required: schema.required?.filter((key: string) => key in properties),
-  }
-}
-
 type Sort = 'name' | 'last_run' | 'rate24' | 'rate7'
+
 export function workflowRows(
   workflows: Workflow[],
   query: string,
@@ -691,8 +676,10 @@ function WorkflowEditor({
   const api = useMemo(() => workflowApi(project), [project]),
     base = `/${encodeURIComponent(workflow.id)}`
   const [config, setConfig] = useState<WorkflowConfig | null>(null),
+    [savedConfig, setSavedConfig] = useState<WorkflowConfig | null>(null),
     [runs, setRuns] = useState<WorkflowRun[] | null>(null),
-    [tab, setTab] = useState('configuration')
+    [tab, setTab] = useState('configuration'),
+    [fixedOpen, setFixedOpen] = useState(false)
   const [params, setParams] = useState<Record<string, unknown>>({}),
     [result, setResult] = useState<RunResult | null>(null),
     [error, setError] = useState(''),
@@ -702,9 +689,15 @@ function WorkflowEditor({
     [cancelling, setCancelling] = useState(''),
     [busy, setBusy] = useState(false)
   const focus = useDialogFocus(true)
+  // Every edit lands in the draft; nothing persists until Save. The indicator, Reset and the
+  // close guard all read this one comparison against the last persisted values.
+  const dirty =
+    config !== null && JSON.stringify(config) !== JSON.stringify(savedConfig)
   const dismiss = useCallback(() => {
-    if (!busy) close()
-  }, [busy, close])
+    if (busy) return
+    if (dirty && !window.confirm('Discard unsaved changes?')) return
+    close()
+  }, [busy, dirty, close])
   useEffect(() => {
     const escape = (e: KeyboardEvent) => {
       if (e.key === 'Escape') dismiss()
@@ -728,7 +721,10 @@ function WorkflowEditor({
     if (mode !== 'config') return
     const controller = new AbortController()
     api<WorkflowConfig>(`${base}/config`, 'GET', undefined, controller.signal)
-      .then(setConfig)
+      .then((loaded) => {
+        setConfig(loaded)
+        setSavedConfig(loaded)
+      })
       .catch((e) => {
         if (!controller.signal.aborted) setError(message(e))
       })
@@ -841,7 +837,7 @@ function WorkflowEditor({
             </h2>
             {workflow.description && <p>{workflow.description}</p>}
           </div>
-          <button type="button" className="btn" disabled={busy} onClick={close}>
+          <button type="button" className="btn" disabled={busy} onClick={dismiss}>
             Close
           </button>
         </div>
@@ -931,26 +927,47 @@ function WorkflowEditor({
           )
         ) : (
           <>
-            <div className="chips editorTabs" role="group" aria-label="Section">
-              <button
-                type="button"
-                className="chip"
-                aria-pressed={tab === 'configuration'}
-                onClick={() => setTab('configuration')}
-              >
-                Configuration
-              </button>
-              <button
-                type="button"
-                className="chip"
-                aria-pressed={tab === 'runs'}
-                onClick={() => setTab('runs')}
-              >
-                Runs
-              </button>
+            <div className="editorTabs">
+              <div role="group" aria-label="Section">
+                <button
+                  type="button"
+                  className="tab"
+                  aria-pressed={tab === 'configuration'}
+                  onClick={() => setTab('configuration')}
+                >
+                  Configuration
+                </button>
+                <button
+                  type="button"
+                  className="tab"
+                  aria-pressed={tab === 'runs'}
+                  onClick={() => setTab('runs')}
+                >
+                  Runs
+                </button>
+              </div>
+              {config && (
+                <label className="switchRow">
+                  <span data-on={config.enabled ? 'true' : undefined}>
+                    {config.enabled ? 'Enabled' : 'Disabled'}
+                  </span>
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    className="switch"
+                    aria-label="Enabled"
+                    aria-checked={config.enabled}
+                    checked={config.enabled}
+                    disabled={!manage || busy}
+                    onChange={(e) =>
+                      setConfig({ ...config, enabled: e.target.checked })
+                    }
+                  />
+                </label>
+              )}
             </div>
             {tab === 'runs' ? (
-              <div className="runList">
+              <div className="editorBody runList">
                 {runsError && (
                   <p role="alert" className="error">
                     {runsError}
@@ -991,64 +1008,50 @@ function WorkflowEditor({
               </div>
             ) : config ? (
               <>
-                <label className="switchRow">
-                  <input
-                    type="checkbox"
-                    className="switch"
-                    checked={config.enabled}
+                <div className="editorBody">
+                  {workflow.config_schema.title && (
+                    <div className="configIdentity">
+                      <h3>{workflow.config_schema.title}</h3>
+                      {workflow.config_schema.description && (
+                        <p>{workflow.config_schema.description}</p>
+                      )}
+                    </div>
+                  )}
+                  <ConfigForm
+                    id="workflowConfig"
+                    schema={workflow.config_schema}
+                    formData={config.config}
+                    onChange={(data) => setConfig({ ...config, config: data })}
+                    onSubmit={() => void submit()}
                     disabled={!manage || busy}
-                    onChange={(e) =>
-                      setConfig({ ...config, enabled: e.target.checked })
-                    }
                   />
-                  <span>Enabled</span>
-                </label>
-                {Object.entries(workflow.config_schema.properties ?? {})
-                  .filter(
-                    ([, p]) =>
-                      p &&
-                      typeof p === 'object' &&
-                      Reflect.get(p, 'admin_editable') === false,
-                  )
-                  .map(([key, prop]) => (
-                    <p key={key} className="fixedField">
-                      <strong>
-                        {prop && typeof prop === 'object'
-                          ? (Reflect.get(prop, 'title') ?? key)
-                          : key}
-                      </strong>
-                      <code>
-                        {JSON.stringify(
-                          config.config[key] ??
-                            (prop && typeof prop === 'object'
-                              ? Reflect.get(prop, 'default')
-                              : null) ??
-                            '—',
-                        )}
-                      </code>
-                      <span className="pill">fixed</span>
-                    </p>
-                  ))}
-                <Form
-                  schema={editableSchema(workflow.config_schema)}
-                  validator={validator}
-                  formData={config.config}
-                  onChange={(e) =>
-                    setConfig({ ...config, config: e.formData ?? {} })
-                  }
-                  onSubmit={() => void submit()}
-                  disabled={!manage || busy}
-                >
-                  <div className="editorActions">
-                    <button
-                      type="submit"
-                      className="btn primary"
-                      disabled={!manage || busy}
-                    >
-                      Save configuration
-                    </button>
-                  </div>
-                </Form>
+                  <FixedBindings
+                    open={fixedOpen}
+                    toggle={() => setFixedOpen((o) => !o)}
+                    bindings={fixedBindings(workflow.config_schema, config.config)}
+                  />
+                </div>
+                <div className="editorFoot">
+                  <p role="status" aria-label="Draft state" data-dirty={dirty ? 'true' : undefined}>
+                    {dirty ? 'Unsaved changes' : 'No changes'}
+                  </p>
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={!manage || busy || !dirty}
+                    onClick={() => setConfig(savedConfig)}
+                  >
+                    Reset
+                  </button>
+                  <button
+                    type="submit"
+                    form="workflowConfig"
+                    className="btn primary"
+                    disabled={!manage || busy}
+                  >
+                    Save configuration
+                  </button>
+                </div>
               </>
             ) : (
               <p className="workflowNote">
@@ -1060,6 +1063,46 @@ function WorkflowEditor({
           </>
         )}
       </section>
+    </div>
+  )
+}
+
+/** The `admin_editable: false` values, set in code: one disclosure, collapsed, no per-row tag. */
+function FixedBindings({
+  open,
+  toggle,
+  bindings,
+}: {
+  open: boolean
+  toggle: () => void
+  bindings: ReturnType<typeof fixedBindings>
+}) {
+  if (!bindings.length) return null
+  return (
+    <div className="fixedBindings">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls="fixedBindingsList"
+        onClick={toggle}
+      >
+        <I name="chevron" size={14} />
+        <h3>Fixed bindings</h3>
+        <span>
+          {bindings.length} {bindings.length === 1 ? 'value' : 'values'} set in code,
+          read-only
+        </span>
+      </button>
+      {open && (
+        <dl id="fixedBindingsList">
+          {bindings.map((binding) => (
+            <div key={binding.key}>
+              <dt>{binding.title}</dt>
+              <dd aria-readonly="true">{binding.value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
     </div>
   )
 }

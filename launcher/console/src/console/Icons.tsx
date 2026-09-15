@@ -23,6 +23,7 @@ const PATHS = {
     chevron: '<path d="M6 9l6 6 6-6"/>',
     reload: '<path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v5h-5"/>',
     plus: '<path d="M12 5v14"/><path d="M5 12h14"/>',
+    close: '<path d="M6 6l12 12"/><path d="M18 6L6 18"/>',
     play: '<path d="M7 4l13 8-13 8z"/>',
     settings: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3"/><path d="M12 19v3"/><path d="M2 12h3"/><path d="M19 12h3"/><path d="M4.9 4.9l2.2 2.2"/><path d="M16.9 16.9l2.2 2.2"/><path d="M4.9 19.1l2.2-2.2"/><path d="M16.9 7.1l2.2-2.2"/>',
     search: '<circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/>',

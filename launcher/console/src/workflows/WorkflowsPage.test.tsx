@@ -63,12 +63,14 @@ const background: WorkflowDescriptor = {
 let sent: { url: string; method: string; body: any }[],
   refuseSave: boolean,
   listed: WorkflowDescriptor[] | null,
+  storedConfig: Record<string, unknown>,
   runReply: { status: number; data: unknown } | null,
   statusReplies: unknown[]
 beforeEach(() => {
   sent = []
   refuseSave = false
   listed = [legacy]
+  storedConfig = { text: 'old', fixed: 'original' }
   runReply = null
   statusReplies = []
   vi.stubGlobal(
@@ -111,7 +113,7 @@ beforeEach(() => {
         return method === 'GET'
           ? response({
               enabled: true,
-              config: { text: 'old', fixed: 'original' },
+              config: storedConfig,
             })
           : response({ status: 'ok' }, refuseSave ? 503 : 200)
       if (url.endsWith('/run'))
@@ -177,6 +179,32 @@ it('keeps the configuration draft after a failed save and excludes fixed propert
   await waitFor(() =>
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument(),
   )
+})
+
+it('saves unrelated workflow edits while preserving inherited nullable configuration', async () => {
+  listed = [{
+    ...legacy,
+    config_schema: {
+      ...legacy.config_schema,
+      properties: {
+        ...legacy.config_schema.properties,
+        command_channels: { anyOf: [{ type: 'array', items: { type: 'string' } }, { type: 'null' }], default: null },
+        channel: { anyOf: [{ type: 'string' }, { type: 'null' }], default: null },
+      },
+    },
+  }]
+  storedConfig = { ...storedConfig, command_channels: null, channel: null }
+  mount('workflows.read', 'workflows.manage')
+  fireEvent.click(await screen.findByRole('button', { name: 'Configure Demo' }))
+  const input = await screen.findByLabelText('Text')
+  expect(screen.getByRole('status', { name: 'Draft state' })).toHaveTextContent('No changes')
+  fireEvent.change(input, { target: { value: 'draft' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Save configuration' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  expect(sent.find((request) => request.method === 'PUT')?.body).toEqual({
+    enabled: true,
+    config: { text: 'draft', command_channels: null, channel: null },
+  })
 })
 
 it('runs once and shows the result in the dialog', async () => {
@@ -362,4 +390,42 @@ it('turns validation refusals into sentences', () => {
   expect(describeRefusal(503, 'project is not running\n')).toBe(
     'project is not running',
   )
+})
+
+it('tracks the draft: an unsaved indicator, Reset back to the saved values, and Close asks before discarding', async () => {
+  const confirm = vi.fn(() => false)
+  vi.stubGlobal('confirm', confirm)
+  mount('workflows.read', 'workflows.manage')
+  fireEvent.click(await screen.findByRole('button', { name: 'Configure Demo' }))
+  const input = await screen.findByLabelText('Text')
+  const indicator = screen.getByRole('status', { name: 'Draft state' })
+  expect(indicator).toHaveTextContent('No changes')
+  fireEvent.change(input, { target: { value: 'draft' } })
+  expect(indicator).toHaveTextContent('Unsaved changes')
+  fireEvent.click(screen.getByRole('button', { name: 'Reset' }))
+  expect(input).toHaveValue('old')
+  expect(indicator).toHaveTextContent('No changes')
+  fireEvent.click(screen.getByRole('switch', { name: 'Enabled' }))
+  expect(indicator).toHaveTextContent('Unsaved changes')
+  fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+  expect(confirm).toHaveBeenCalledOnce()
+  expect(screen.getByRole('dialog')).toBeInTheDocument()
+  confirm.mockReturnValue(true)
+  fireEvent.keyDown(window, { key: 'Escape' })
+  await waitFor(() =>
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument(),
+  )
+  expect(sent.some((s) => s.method === 'PUT')).toBe(false)
+})
+
+it('keeps fixed bindings behind one collapsed disclosure', async () => {
+  mount('workflows.read', 'workflows.manage')
+  fireEvent.click(await screen.findByRole('button', { name: 'Configure Demo' }))
+  await screen.findByLabelText('Text')
+  const disclosure = screen.getByRole('button', { name: /Fixed bindings/ })
+  expect(disclosure).toHaveAttribute('aria-expanded', 'false')
+  expect(screen.queryByText('original')).toBeNull()
+  fireEvent.click(disclosure)
+  expect(disclosure).toHaveAttribute('aria-expanded', 'true')
+  expect(screen.getByText('original')).toBeInTheDocument()
 })
