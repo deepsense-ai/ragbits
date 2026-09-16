@@ -1,0 +1,18 @@
+{
+  "inherited_from_v1": [
+    "listen.port", "health.ok", "frontend.index", "frontend.asset", "config.public",
+    "launcher.unsigned", "launcher.signed", "launcher.audience", "launcher.scope", "launcher.expiry",
+    "launcher.signature", "launcher.malformed", "launcher.absent-key",
+    "provenance.revision", "provenance.source",
+    "termination.signal", "termination.records", "termination.exit"
+  ],
+  "renamed": { "health.instance": "role.host.instance" },
+  "added": [
+    "role.default", "role.host.instance", "role.host.health", "role.agent.health", "role.agent.no-frontend",
+    "role.agent.no-auth-surface", "role.agent.registers", "role.agent.stale-exits",
+    "env.agent.refuses-database", "env.agent.no-project-token", "env.agent.scratch",
+    "runtime.token.unsigned", "runtime.token.signed", "runtime.token.audience", "runtime.token.scope",
+    "runtime.token.generation", "runtime.token.expiry",
+    "termination.agent.drain", "termination.agent.exit"
+  ]
+}

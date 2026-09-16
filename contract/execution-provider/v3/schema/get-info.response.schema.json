@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ragbits.dev/contract/execution-provider/v3/get-info.response.schema.json",
+  "type": "object",
+  "required": ["provider", "contract_version"],
+  "properties": {
+    "provider": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+    "contract_version": { "type": "integer", "const": 3 },
+    "contract_versions": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "uniqueItems": true, "contains": { "const": 3 } },
+    "registry": { "type": "string", "minLength": 1 }
+  }
+}

@@ -10,7 +10,7 @@ use —
 - OpenAI Agents:  ``json.dumps(items).encode()``  /  ``json.loads(blob)``
 - Pydantic AI:    ``ModelMessagesTypeAdapter.dump_json(msgs)``  /  ``...validate_json(blob)``
 
-With ``--db`` it also times the storage leg (``RedbBlobStore.put``/``get``) so the full
+With ``--db`` it also times the storage leg (``RecordBlobStore.put``/``get``) so the full
 per-turn memory overhead (encode + write, read + decode) is visible. Run:
 
     uv run python benchmarks/memory_snapshot_bench.py [--turns 10,50,100,250,500,1000] [--db]
@@ -125,13 +125,13 @@ def measure_sdk(name: str, build, encode, decode, turn_counts: list[int], repeat
 def measure_db(rows: list[dict], build_blob, repeat: int) -> None:
     """Time the storage leg for each row's turn count: content-addressed put of a fresh payload
     (salted per repetition — a repeated identical put would dedupe into a no-op) and get."""
-    from rb2.history.blobs import RedbBlobStore
+    from rb2.history.blobs import RecordBlobStore
     from rb2.history.db import open_database
     from rb2.history.tables import BLOBS, CORE
 
     db = open_database()
     tenant = "bench-memory-snapshot"
-    blobs = RedbBlobStore(db)
+    blobs = RecordBlobStore(db)
     for row in rows:
         payload = build_blob(row["turns"])
         put_samples, get_samples = [], []
@@ -179,7 +179,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--turns", default="10,50,100,250,500,1000", help="comma-separated turn counts")
     parser.add_argument("--repeat", type=int, default=5, help="samples per measurement (median reported)")
-    parser.add_argument("--db", action="store_true", help="also time RedbBlobStore put/get per payload")
+    parser.add_argument("--db", action="store_true", help="also time RecordBlobStore put/get per payload")
     args = parser.parse_args()
     turn_counts = [int(t) for t in args.turns.split(",")]
 

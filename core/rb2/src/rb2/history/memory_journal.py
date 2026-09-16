@@ -28,6 +28,7 @@ server must hand the model plaintext during every run.)
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable
 from contextlib import contextmanager
 from typing import Protocol
 
@@ -51,6 +52,21 @@ def journal_delta(prior: list, full: list) -> tuple[str, bytes]:
     if full[: len(prior)] == prior:
         return "entry", json.dumps(full[len(prior) :]).encode()
     return "checkpoint", json.dumps(full).encode()
+
+
+def fold_chunks(chunks: Iterable[bytes]) -> bytes:
+    """Concatenate serialized JSON-array chunks into one array, the way a journal read folds rows.
+
+    Extracted from :meth:`MemoryJournalStore._fold` because the same fold is owed to chunks that
+    are *not* journal rows: a run's staged journal checkpoints (ADR 0127 §0.8, T10) are the same
+    wire-format arrays, and a resume of that run reads its committed journal and its staged tail
+    as one history. Doing it here keeps "a conversation's memory is the concatenation of its
+    chunks, uninterpreted beyond that" one statement rather than two that could drift.
+    """
+    items: list = []
+    for chunk in chunks:
+        items.extend(json.loads(chunk))
+    return json.dumps(items).encode()
 
 
 def _kth_newest_checkpoint(view: ReadView, tenant_id: str, conversation_id: str, k: int) -> int | None:
@@ -241,11 +257,11 @@ class MemoryJournalStore:
             if rows[i][1]["kind"] == "checkpoint":
                 start = i
                 break
-        items: list = []
-        for _, row in rows[start:]:
-            chunk = self.cipher.decrypt(bytes(row["payload"]), tenant_id=tenant_id, conversation_id=conversation_id)
-            items.extend(json.loads(chunk))
-        return json.dumps(items).encode(), rows[-1][0][2]
+        chunks = [
+            self.cipher.decrypt(bytes(row["payload"]), tenant_id=tenant_id, conversation_id=conversation_id)
+            for _, row in rows[start:]
+        ]
+        return fold_chunks(chunks), rows[-1][0][2]
 
     async def amaterialize(
         self, tenant_id: str, conversation_id: str, up_to_seq: int | None = None

@@ -72,7 +72,7 @@ rollup edits, no constraints to grow (the `sdk` fields are deliberately unconstr
 |------|------|
 | `history/config.py` | env loading, tenant + model defaults |
 | `history/db.py` | resolves the database file path (`RAGBITS_DB_PATH` / `$RAGBITS_STATE_DIR/ragbits.redb` / `./.ragbits/ragbits.redb`) and opens the one process-wide `rb2.db.Database` handle |
-| `history/blobs.py` | `BlobStore` protocol; `RedbBlobStore` (`core/blobs`, content-addressed per tenant, insert-only) |
+| `history/blobs.py` | `BlobStore` / `StreamingBlobStore` protocols; `RecordBlobStore` (`core/blobs`, content-addressed per tenant, insert-only; `RedbBlobStore` is its retired name) |
 | `history/tables.py` | the core module's table registry — every `core/*` table, its key shape, and the versioned schema (applied automatically at boot via `rb2.db.apply_schemas`) |
 | `history/stores/` | `base.py` = the single `HistoryStore` (all writes) + per-SDK codec modules — **pure storage code, imports no SDK** (fast + testable) |
 | `history/runners/` | shared runner bits (SDK version stamping, error summaries) used by the serve-path adapters |
@@ -129,8 +129,12 @@ report` prints the per-model cost rollup.
 
 Bytes never go inline in the log. Each runner replaces image/file bytes with a content-addressed
 `blob://<sha256>` reference (dedup for free) and stores the bytes via `BlobStore`; they are rehydrated
-right before a model call. `RedbBlobStore` is the one implementation of the core `BlobStore`
-seam; no second backing store is built.
+right before a model call. `RecordBlobStore` is the one implementation of the core `BlobStore`
+seam — it stores blobs in the record backend, whichever one that is, and was called
+`RedbBlobStore` before [ADR 0127](../../docs/adr/0127-the-host-owns-persistence-and-a-conversation-session-scopes-the-runtime.md);
+the old name still imports and warns. No second backing store is built. Behind the host, a
+conversation's files are reached through `rb2.host.files` and the session's `files.*`
+operations, in chunks, and a runtime never learns where the bytes are.
 
 ### Identity & per-conversation stats
 
@@ -302,7 +306,7 @@ Decisions taken with this design (2026-07-06, task 0006) and the open ends:
   deleting it from the database file — turning "delete" into "move to cold storage". Deferred until
   someone needs it; the purge engine is the hook point.
 - **Blob tiering is not built:** the blob store as built is `core/blobs` — content-addressed by
-  sha256 per tenant (`RedbBlobStore`, insert-only, get-before-put). No object-store backend sits
+  sha256 per tenant (`RecordBlobStore`, insert-only, get-before-put). No object-store backend sits
   behind it; tiering the bytes to a bucket is direction, not a decision
   ([ADR 0011](../../docs/adr/0011-artifacts-and-blobs.md)), and it is recorded in
   [where next](../../docs/concepts/where-next.md).

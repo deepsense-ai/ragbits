@@ -139,12 +139,19 @@ _Avoid_: snapshot, save point
 **Compaction**:
 An adapter shrinking the SDK's context after a context-limit error, then writing a checkpoint;
 it never touches the event log.
-_Avoid_: summarisation, aggregate compaction (a different concern, Serving & Ops avoids the word)
+_Avoid_: summarisation, compaction
 
 **Session mirror**:
 The durable mirror of an SDK-native transcript that an adapter opts into beside the journal; the
 core sees an opaque append/load contract, not the SDK.
 _Avoid_: session store (the auth one is Identity's), Claude sessions (the table name)
+
+**Staged checkpoint**:
+Mid-run SDK state a runtime writes through the host's `checkpoint` operation, held under that
+run's `(run_id, generation)` fence until a commit promotes it into the session mirror or the run's
+end discards it (ADR 0127). Never history, and never reachable from another run.
+_Avoid_: checkpoint (bare — that is the memory journal's), draft turn, pending write, uncommitted
+turn
 
 **Memory policy**:
 An adapter's declaration of who persists its agent memory — journalled by the core (the default)
@@ -259,7 +266,7 @@ _Avoid_: permission checker, authz backend, ACL
 
 **Gravestone**:
 The `deleted` status left on an erased conversation so a late persist is refused.
-_Avoid_: tombstone (the aggregate's counterpart, Serving & Ops), marker row
+_Avoid_: tombstone, marker row
 
 **Removal marker**:
 `replay_removed_at` and `replay_removal_reason` on the conversation row, saying a retention purge
@@ -279,3 +286,47 @@ fixed window per caller, held in this process, every cap env-driven with `0` dis
 (ADR 0058). A cap bounds cost; it does not decide who may do the thing.
 _Avoid_: rate limit (as a noun for the knob), quota (that is exact and project-wide), throttle
 (reserved for the failed-login windows in `identity/`)
+
+### The host and its runtimes
+
+Terms of the host-owned storage migration ([ADR 0127](../docs/adr/0127-the-host-owns-persistence-and-a-conversation-session-scopes-the-runtime.md)); they describe the new
+serving authority and coexist with the instance vocabulary until the legacy path retires.
+
+**Host**:
+The trusted application process that authenticates, admits, claims, places, commits and serves
+every read API, and the only holder of record-database and file-storage credentials.
+_Avoid_: server (bare), instance (that is the legacy per-agent process)
+
+**Agent runtime**:
+The disposable process a turn executes in — a pooled worker, a per-conversation or a per-user
+process — holding a conversation session and no credential.
+_Avoid_: worker (bare), instance (for a runtime)
+
+**Conversation session**:
+The capability the host issues per admitted run, bound to project, tenant, principal,
+conversation, run, generation and revision; the whole storage surface a runtime has, and one
+that no caller-supplied identifier can widen.
+_Avoid_: database handle, connection, session (bare — the identity layer's word)
+
+**Capability scope**:
+The tuple a conversation session is bound to. Every operation is revalidated against it: the run
+still holds its claim, the generation is current, the principal still may, the conversation is
+not erased.
+_Avoid_: permissions (that is the sharing vocabulary), grant
+
+**Commit status**:
+The durable outcome of one `(run_id, commit_id)`: `unknown` (never decided), `committed`,
+`refused` (policy or content) or `failed` (store). The `committed` row lands in the turn's own
+transaction; a lost acknowledgement is resolved by a status lookup before any retry.
+_Avoid_: persist result, ack
+
+**Runtime generation**:
+The fence on a dedicated runtime's identity `(project, tenant, scope, revision, generation)`: a
+replaced runtime's runs lose their capability. Grants no database scope.
+_Avoid_: lease generation (the retired replication word), epoch
+
+**Assigned revision**:
+The revision written on a conversation at creation from the host-derived canary key and kept for
+every later turn, device and participant; moved only by an explicit, compatibility-checked
+revision transition.
+_Avoid_: cohort, sticky revision

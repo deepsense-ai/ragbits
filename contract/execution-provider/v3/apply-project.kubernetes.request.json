@@ -1,0 +1,24 @@
+{
+  "project_id": "travel",
+  "base_url": "https://ragbits.example.com/travel/",
+  "revisions": [
+    {
+      "revision_id": "stable",
+      "host": { "replicas": 2 },
+      "execution": {
+        "mode": "user",
+        "idle_timeout_s": 900,
+        "max_runtimes": 50,
+        "max_active_turns": 2
+      },
+      "env": { "LOG_LEVEL": "info" },
+      "host_env": { "RAGBITS_DB_BACKEND": "postgres", "RAGBITS_POSTGRES_SCHEMA": "travel_ragbits" },
+      "agent_env": {},
+      "config": {
+        "image": "europe-west1-docker.pkg.dev/acme/ragbits/travel@sha256:4f1f3d1c9e2a7b5c0d8e6f4a2b1c3d5e7f9a0b2c4d6e8f0a1b3c5d7e9f1a3b5c",
+        "resources": { "cpu": "500m", "memory": "1Gi" },
+        "secrets": { "host": ["travel-host-db"], "agent": ["travel-model-keys"] }
+      }
+    }
+  ]
+}

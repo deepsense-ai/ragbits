@@ -94,8 +94,8 @@ def analytics(
     """The analytics feature, configured: ``app.use(analytics(datasets=[...]))``.
 
     ``datasets`` are the application's own (:class:`Dataset`), validated here so a bad definition
-    fails the build naming itself. ``native=False`` drops the conversation read model — facts,
-    pulse and history browsing — for an application whose analytics are only its datasets. The
+    fails the build naming itself. ``native=False`` drops the conversation read model — facts and
+    pulse — for an application whose analytics are only its datasets. The
     result replaces the installed default with the same ``analytics`` id; with neither native nor
     any dataset, the feature is on but exposes no data operation.
 

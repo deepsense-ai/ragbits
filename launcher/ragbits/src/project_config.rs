@@ -12,8 +12,8 @@
 //! with — but nothing else rides it yet, and a second reader should be a second field rather than a
 //! second credential.
 //!
-//! **This is not the console's API.** These routes sit outside `require_admin`, beside the
-//! aggregate's and before the `/{agent}` proxy, and they authenticate a *project* rather than an
+//! **This is not the console's API.** These routes sit outside `require_admin`, before the
+//! `/{agent}` proxy, and they authenticate a *project* rather than an
 //! operator: the bearer is the project-scope token the launcher minted into the instance's
 //! environment (`crate::identity`). An instance is not an administrator, and the console's edge
 //! never sees these calls.
@@ -40,9 +40,7 @@ struct Caller {
 }
 
 /// What a provider puts in an instance's environment so it can read its own configuration: the
-/// launcher URL reachable *from the instance*, and a project-scoped token. The twin of
-/// `crate::aggregate::AggregateHandoff`, and deliberately not folded into it — that one exists only
-/// where an aggregate is configured, and this must exist everywhere.
+/// launcher URL reachable *from the instance*, and a project-scoped token.
 #[derive(Clone)]
 pub struct ProjectHandoff {
     url: String,
@@ -263,11 +261,11 @@ mod tests {
     #[tokio::test]
     async fn nothing_but_a_project_token_opens_the_route() {
         let state = crate::admin_auth::test_state();
-        // An aggregate token is the closest thing to a valid one: same audience, same signature,
-        // same lifetime — and a different scope, which is the whole point of checking it.
-        let aggregate = state.identity.mint_aggregate("shop");
+        // A runtime token is the closest thing to a valid one: the same signature and a `sub` that
+        // names a project — and a different audience and scope, which is what is being checked.
+        let runtime = state.identity.mint_runtime("shop", "shop--stable--pool--0", 1);
 
-        for token in [None, Some("nonsense"), Some(aggregate.as_str())] {
+        for token in [None, Some("nonsense"), Some(runtime.as_str())] {
             let response = call(&state, request("/ragbits/project/annotations", token, None)).await;
             assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{token:?}");
         }

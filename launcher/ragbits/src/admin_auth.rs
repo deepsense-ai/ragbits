@@ -582,6 +582,7 @@ mod gate {
             Arc::new(crate::identity::LauncherIdentity::load_or_create(&registry).unwrap());
         let client = crate::proxy::http_client();
         AppState {
+            scheduler: crate::scheduler::for_tests(registry.clone(), identity.clone()),
             registry,
             config: Arc::new(tokio::sync::RwLock::new(Config::default())),
             server_port: 8000,
@@ -591,7 +592,6 @@ mod gate {
                     client.clone(),
                     8000,
                     identity.clone(),
-                    None,
                     crate::project_config::ProjectHandoff::new(
                         "http://127.0.0.1:8000".into(),
                         identity.clone(),
@@ -612,8 +612,6 @@ mod gate {
                 cli: None,
             }),
             identity,
-            aggregate: None,
-            aggregate_blobs: None,
             // Per-test file: these tests never read layouts back, but a shared path would let
             // two tests running in the same process scribble over each other.
             analytics_layouts: Arc::new(crate::analytics_layout::Store::new(
@@ -936,8 +934,8 @@ mod gate {
             for path in [
                 "/ragbits/api/agents/x/conversation",
                 "/ragbits/api/agents/x/conversations",
-                "/ragbits/api/aggregate/projects",
-                "/ragbits/api/aggregate/reports",
+                "/ragbits/api/console/projects",
+                "/ragbits/api/console/reports",
                 "/ragbits/api/agents/x/assets/t/c/blobs/ref",
             ] {
                 let mut request = Request::builder()
@@ -1167,24 +1165,7 @@ mod gate {
 
     #[tokio::test]
     async fn production_transcript_routes_and_collections_enforce_project_scope() {
-        use crate::aggregate::{AggregateStore, KeyColumn, KeyKind, TableSchema};
-        let mut state = state();
-        let dir = tempfile::tempdir().unwrap();
-        let store =
-            crate::aggregate::sqlite::SqliteStore::open(&dir.path().join("aggregate.db")).unwrap();
-        for project in ["visible", "secret"] {
-            store
-                .ensure_tables(
-                    project,
-                    &[TableSchema {
-                        module: "test".into(),
-                        table: "rows".into(),
-                        key: vec![KeyColumn { name: "id".into(), kind: KeyKind::Str }],
-                    }],
-                )
-                .unwrap();
-        }
-        state.aggregate = Some(Arc::new(store));
+        let state = state();
         settled_account(&state, "root@corp", "admin");
         let session = settled_account(&state, "reader@corp", "empty");
         admin_accounts::update_account(
@@ -1208,8 +1189,8 @@ mod gate {
             "/ragbits/api/agents/secret/conversation",
             "/ragbits/api/agents/secret/conversations",
             "/ragbits/api/agents/secret/assets/t/c/blobs/ref",
-            "/ragbits/api/aggregate/projects",
-            "/ragbits/api/aggregate/reports",
+            "/ragbits/api/console/projects",
+            "/ragbits/api/console/reports",
         ] {
             let mut request = Request::builder()
                 .uri(path)

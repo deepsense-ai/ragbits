@@ -11,10 +11,10 @@ subagent deduplication, annotation role precedence, missing annotation times, fa
 sub-millisecond duration precision, pulse windows and whole-conversation retention limits.
 
 `tests/test_analytics_shared.py` supplies the rows through a real redb snapshot;
-`launcher/ragbits/src/analytics.rs` supplies them through a real SQLite aggregate. Both force
-one-row pages and compare all facts, summaries, totals, coverage and pulse outputs. The launcher
-retains its additional actor, tenant and source fields; the tests remove only those deliberate
-payload differences before comparing the Python reference.
+`the_calculation_matches_the_frozen_python_reference` in `../src/tests.rs` supplies them through
+the module's own `Reader` seam. Both force one-row pages and compare all facts, summaries, totals,
+coverage and pulse outputs. The shared calculation retains its additional actor and tenant fields;
+the tests remove only those deliberate payload differences before comparing the Python reference.
 
 Treat expected values as the compatibility contract: when a calculation intentionally changes,
 review the expected numbers and the relevant public interface together. Do not regenerate this

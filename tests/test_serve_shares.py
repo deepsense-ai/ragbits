@@ -33,7 +33,7 @@ from fastapi.testclient import TestClient
 from rb2.core.adapter import AppCut, MemoryStamp, TurnContext
 from rb2.core.store import AguiStore, Permission
 from rb2.history import aggregate
-from rb2.history.blobs import RedbBlobStore, record_blob_refs
+from rb2.history.blobs import RecordBlobStore, record_blob_refs
 from rb2.history.retention import erase_conversation
 from rb2.history.tables import (
     AGUI_EVENTS,
@@ -505,7 +505,7 @@ def test_claiming_an_empty_or_blank_address_does_nothing(db_conn, tenant):
 def test_blob_is_shared_through_a_grant_or_an_org_link(db_conn, tenant):
     store = ConversationShareStore(db_conn)
     _make_conv(db_conn, tenant, "c1", owner="alice")
-    ref = RedbBlobStore(db_conn).put(b"artifact", "text/plain", tenant_id=tenant)
+    ref = RecordBlobStore(db_conn).put(b"artifact", "text/plain", tenant_id=tenant)
     with db_conn.write_sync("core") as txn:  # the server's own materialization point: link=True
         record_blob_refs(txn, tenant, "c1", [ref], link=True)
 
@@ -1773,7 +1773,7 @@ def test_an_org_linked_conversation_does_not_appear_in_another_members_sidebar(s
 
 def test_recipient_can_download_a_shared_conversations_blob(share_client, db_conn, tenant):
     share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
-    ref = RedbBlobStore(db_conn).put(b"shared artifact", "text/plain", tenant_id=tenant)
+    ref = RecordBlobStore(db_conn).put(b"shared artifact", "text/plain", tenant_id=tenant)
     with db_conn.write_sync("core") as txn:
         record_blob_refs(txn, tenant, "c1", [ref], link=True)
     blob_id = ref.removeprefix("blob://")

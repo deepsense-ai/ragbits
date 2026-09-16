@@ -145,6 +145,10 @@ pub struct RevisionStatus {
 
 /// The envelope every non-2xx response carries. `code` and `message` are always present;
 /// `provider` and `field` (a JSON Pointer into the request body) where they apply.
+/// Unconstructed since the client moved to version 3's envelope, which is this plus
+/// `current_generation` and so parses both ([`super::contract_v3::ErrorEnvelope`]); kept as the
+/// version 2 record of what the field set was.
+#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ErrorEnvelope {
     pub error: ErrorBody,

@@ -33,15 +33,25 @@ const SEED_KEY: &str = "launcher_signing_seed";
 /// to within the verifier's leeway, which NTP-synced hosts do.
 const LIFETIME: Duration = Duration::from_secs(60);
 
-/// The audience of a token an instance presents *to* the launcher (aggregate scope). Fixed, so a
-/// token minted for one instance's routes can never double as a credential for the launcher's.
+/// The audience of a token an instance presents *to* the launcher. Fixed, so a token minted for one
+/// instance's routes can never double as a credential for the launcher's.
 const LAUNCHER_AUDIENCE: &str = "launcher";
 
-/// How long a launcher-audience token lives (aggregate and project scope alike). It is handed to an instance once, in its environment, and
-/// a provider may keep that instance running unattended for a long time; the launcher re-mints
+/// How long a launcher-audience token lives. It is handed to an instance once, in its environment,
+/// and a provider may keep that instance running unattended for a long time; the launcher re-mints
 /// on every start (local) or apply (remote), so a long lifetime costs nothing but bounds the
 /// damage of a leaked one. A project restarted less than yearly is a project restarted.
-const AGGREGATE_LIFETIME: Duration = Duration::from_secs(365 * 24 * 3600);
+const LAUNCHER_AUDIENCE_LIFETIME: Duration = Duration::from_secs(365 * 24 * 3600);
+
+/// The audience of a runtime's bootstrap token (`contract/agent-image/v2.md`, *The runtime token*):
+/// the literal `host`, so a runtime token presented to a launcher-only route fails that route's
+/// `aud == RAGBITS_INSTANCE_ID` check, and a launcher token presented at registration fails this one.
+const HOST_AUDIENCE: &str = "host";
+
+/// How long a runtime has to start and register with its host before its bootstrap token is
+/// useless. Minutes, not days: after acceptance the token is never presented again, so its lifetime
+/// is only the window between the provider starting the process and the process registering.
+const RUNTIME_TOKEN_LIFETIME: Duration = Duration::from_secs(5 * 60);
 
 /// What a token authorizes. Each launcher-only route on a project accepts exactly one scope, so a
 /// token minted for one of them is not a credential for the rest.
@@ -66,18 +76,30 @@ pub enum Scope {
     /// against its targets, and observing one does not.
     SimulationsRead,
     SimulationsRun,
-    /// The launcher's own aggregate API, called *by* an instance (`crate::aggregate`). Its
-    /// audience is the launcher rather than an instance.
-    Aggregate,
     /// The launcher's per-project configuration, read *by* an instance — today the annotation
-    /// dimensions an operator configured. Audience the launcher, like `Aggregate`, and read-only:
-    /// an instance asks what it was told to run, it never writes what it was told.
+    /// dimensions an operator configured. Its audience is the launcher rather than an instance, and
+    /// it is read-only: an instance asks what it was told to run, it never writes what it was told.
     Project,
+    /// The host's console-read surface (`crate::host_reads`, ADR 0127) — four scopes, because
+    /// the console tabs behind them are four operator permissions and a token opens exactly one
+    /// route family: the analytics grains and the capability probe; the conversation index,
+    /// transcript and linked blobs; the reports listing; and the operator's history-table
+    /// browser. A token for the counts is not a credential for the content.
+    HostAnalytics,
+    HostConversations,
+    HostReports,
+    HostInspect,
     /// An instance's annotation surface: classify one sample under a draft dimension, and report
     /// what the loaded dimensions are actually doing. The opposite direction from `Project` — the
     /// launcher calls the instance — and its own scope rather than a widening of `Analytics`,
     /// because it spends the project's model budget and `Analytics` reads a database.
     Annotations,
+    /// A scoped agent runtime's bootstrap credential (`contract/agent-image/v2.md`): opens the
+    /// registration stream with the host named in `ensure_runtime.host_endpoint`, for one scope
+    /// and one generation, and nothing else. Audience `host`, minted by the scheduler
+    /// (`crate::scheduler`) when it places a runtime, verified by the host with
+    /// `RAGBITS_LAUNCHER_PUBLIC_KEY` — the launcher never verifies one.
+    Runtime,
 }
 
 impl Scope {
@@ -93,9 +115,13 @@ impl Scope {
             Self::PermissionsManage => "permissions-manage",
             Self::SimulationsRead => "simulations-read",
             Self::SimulationsRun => "simulations-run",
-            Self::Aggregate => "aggregate",
             Self::Project => "project",
+            Self::HostAnalytics => "host-analytics",
+            Self::HostConversations => "host-conversations",
+            Self::HostReports => "host-reports",
+            Self::HostInspect => "host-inspect",
             Self::Annotations => "annotations",
+            Self::Runtime => "runtime",
         }
     }
 }
@@ -145,23 +171,47 @@ impl LauncherIdentity {
         self.mint_until(audience, scope, (now + LIFETIME).as_secs())
     }
 
-    /// A token an instance of `project` presents to the launcher's aggregate API. Differs from
-    /// [`Self::mint`] in direction only: the audience is the launcher, and `sub` names the
-    /// project every row and lease the bearer touches is scoped by. One token per project, not
-    /// per instance, because a remote provider materializes instances the launcher never names —
-    /// what the fence between instances of one project protects is correctness under a race,
-    /// not one instance from another (`crate::aggregate`).
-    pub fn mint_aggregate(&self, project: &str) -> String {
-        self.mint_for_launcher(project, Scope::Aggregate)
-    }
-
     /// A token an instance of `project` presents to the launcher to read that project's own
-    /// configuration (`crate::project_config`). Same direction and lifetime as
-    /// [`Self::mint_aggregate`] and deliberately a *separate* credential: the aggregate token is
-    /// handed out only where an aggregate is configured, and widening its meaning would make a
-    /// deployment's choice about replication decide whether an operator can configure anything.
+    /// configuration (`crate::project_config`). Differs from [`Self::mint`] in direction only: the
+    /// audience is the launcher, and `sub` names the project the bearer speaks for. One token per
+    /// project, not per instance, because a remote provider materializes instances the launcher
+    /// never names.
     pub fn mint_project(&self, project: &str) -> String {
         self.mint_for_launcher(project, Scope::Project)
+    }
+
+    /// A runtime's bootstrap token for one scope and generation — the `credential` of
+    /// `ensure_runtime`, which the provider hands the runtime as `RAGBITS_RUNTIME_TOKEN`. The claims
+    /// are the agent-image contract's table exactly: `aud: "host"`, `scope: "runtime"`, `sub` the
+    /// project, `runtime` the scope id, `generation`, and a short `exp`. Every ensure mints a fresh
+    /// one; a provider already running the scope at that generation ignores the body, so nothing
+    /// needs to remember a token past the call that carried it.
+    pub fn mint_runtime(&self, project: &str, scope_id: &str, generation: u64) -> String {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+        self.mint_runtime_until(
+            project,
+            scope_id,
+            generation,
+            (now + RUNTIME_TOKEN_LIFETIME).as_secs(),
+        )
+    }
+
+    fn mint_runtime_until(
+        &self,
+        project: &str,
+        scope_id: &str,
+        generation: u64,
+        expires: u64,
+    ) -> String {
+        let payload = serde_json::json!({
+            "aud": HOST_AUDIENCE,
+            "scope": Scope::Runtime.as_str(),
+            "sub": project,
+            "runtime": scope_id,
+            "generation": generation,
+            "exp": expires,
+        });
+        self.sign_payload(&payload)
     }
 
     /// The one shape of a token addressed to the launcher: the project it speaks for in `sub`, and
@@ -172,21 +222,14 @@ impl LauncherIdentity {
             "aud": LAUNCHER_AUDIENCE,
             "scope": scope.as_str(),
             "sub": project,
-            "exp": (now + AGGREGATE_LIFETIME).as_secs(),
+            "exp": (now + LAUNCHER_AUDIENCE_LIFETIME).as_secs(),
         });
         self.sign_payload(&payload)
     }
 
-    /// Verify a token against the launcher's own key and return the project it names — only for
-    /// an unexpired aggregate-scope token whose audience is the launcher. Every field the
-    /// payload carries is checked, and anything malformed verifies as nothing.
-    pub fn verify_aggregate(&self, token: &str) -> Option<String> {
-        self.verify_for_launcher(token, Scope::Aggregate)
-    }
-
-    /// The project a valid, unexpired project-scope token speaks for. An aggregate token is not
-    /// one of these and vice versa: the scope is checked, so the surface a token opens is the one
-    /// it was minted for.
+    /// The project a valid, unexpired project-scope token speaks for. Every field the payload
+    /// carries is checked — the scope included, so a token minted for another of the launcher's own
+    /// surfaces is not one of these — and anything malformed verifies as nothing.
     pub fn verify_project(&self, token: &str) -> Option<String> {
         self.verify_for_launcher(token, Scope::Project)
     }
@@ -265,6 +308,46 @@ mod tests {
             ),
             example["token"]
         );
+    }
+
+    /// The agent-image contract's runtime-token example is a real token under a throwaway key; the
+    /// launcher asserts it still mints those bytes for those claims, the host's verifier asserts it
+    /// still accepts them (`contract/agent-image/v2.md`, *The runtime token*).
+    #[test]
+    fn the_published_runtime_token_is_the_one_this_launcher_mints() {
+        use sha2::Digest;
+        let example: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../contract/agent-image/v2/runtime-token.example.json"
+        ))
+        .unwrap();
+        let seed: [u8; 32] =
+            sha2::Sha256::digest(b"ragbits agent-image v2 runtime-token fixture (throwaway key)")
+                .into();
+        let identity = LauncherIdentity { key: SigningKey::from_bytes(&seed) };
+        assert_eq!(identity.public_key(), example["public_key"]);
+        let claims = &example["claims"];
+        assert_eq!(
+            identity.mint_runtime_until(
+                claims["sub"].as_str().unwrap(),
+                claims["runtime"].as_str().unwrap(),
+                claims["generation"].as_u64().unwrap(),
+                claims["exp"].as_u64().unwrap(),
+            ),
+            example["token"]
+        );
+        // And what a host will read out of a freshly minted one.
+        let token = identity.mint_runtime("travel", "travel--stable--user--3b7a9d0e", 7);
+        let payload = verify(&token, &identity.public_key()).unwrap();
+        assert_eq!(payload["aud"], "host");
+        assert_eq!(payload["scope"], "runtime");
+        assert_eq!(payload["sub"], "travel");
+        assert_eq!(payload["runtime"], "travel--stable--user--3b7a9d0e");
+        assert_eq!(payload["generation"], 7);
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+        let exp = payload["exp"].as_u64().unwrap();
+        assert!((now..=now + RUNTIME_TOKEN_LIFETIME.as_secs()).contains(&exp));
+        // A runtime token is not a credential for the launcher's own surfaces.
+        assert!(identity.verify_project(&token).is_none());
     }
 
     /// The verification a project performs, spelled out here so a change to the wire form has to

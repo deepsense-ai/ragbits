@@ -1,9 +1,7 @@
 # Serving & Ops
 
-The launcher, execution providers and deployment, the served instance's operational face, and
-replication at both ends: the instance writes the outbox, the launcher hosts the aggregate. Home
-of `launcher/`; also speaks for the replication modules under `core/rb2/src/rb2/history/`,
-`contract/`, `infra/` and `docker/`.
+The launcher, execution providers and deployment, and the served instance's operational face.
+Home of `launcher/`; also speaks for `contract/`, `infra/` and `docker/`.
 
 ## Language
 
@@ -11,15 +9,14 @@ of `launcher/`; also speaks for the replication modules under `core/rb2/src/rb2/
 
 **Launcher**:
 The resident Rust process for one project. It supervises that project through one execution
-provider, fronts its requests, authenticates operators and hosts its aggregate. Configuration and
-state are project-local by default. The optional `extensions/ragbits-hub` executable registers
+provider, fronts its requests, authenticates operators and schedules its agent runtimes.
+Configuration and state are project-local by default. The optional `extensions/ragbits-hub` executable registers
 independent server addresses and centrally manages them through authenticated remote APIs.
 _Avoid_: server, orchestrator, control plane, daemon (bare)
 
 **Agent**:
-The unit the launcher registers, runs and routes: one registration, one URL prefix, one
-database file per instance. Conversation's *agent* — a registered name inside it — is a
-different word.
+The unit the launcher registers, runs and routes: one registration, one URL prefix, one host-owned
+record. Conversation's *agent* — a registered name inside it — is a different word.
 _Avoid_: project, app, service, endpoint, workload
 
 **Agent image**:
@@ -56,7 +53,7 @@ _Avoid_: version, release, deployment
 
 **Instance**:
 One running process of an agent, named `{agent}--{revision}-{replica}` and identified by
-`RAGBITS_INSTANCE_ID` as the launcher set it; the lease owner in replication.
+`RAGBITS_INSTANCE_ID` as the launcher set it.
 _Avoid_: workload, pod, process, replica (bare)
 
 **Replica**:
@@ -97,9 +94,8 @@ _Avoid_: launcher token, bearer (bare), API key
 
 **Project token**:
 The long-lived, project-scoped, Ed25519-signed token an instance presents *to* the launcher to read
-its own project's configuration; it answers "which project is asking", never "who". Beside the
-aggregate token in shape and direction, and separate from it so that whether a deployment
-replicates has no bearing on whether an operator can configure it.
+its own project's configuration; it answers "which project is asking", never "who". The one
+credential of its direction that crosses the execution-provider seam.
 _Avoid_: signed token (that one goes the other way), project credential, config token
 
 ### Execution providers
@@ -107,7 +103,8 @@ _Avoid_: signed token (that one goes the other way), project credential, config 
 **Execution provider**:
 What answers *where* an agent's instances run — asked by the launcher, never described by it;
 one per deployment, chosen by `[provider] kind`.
-_Avoid_: provider (bare), runtime, backend, environment
+_Avoid_: provider (bare), backend, environment; *runtime* bare, which since execution-provider
+contract version 3 means an **agent runtime** (below) and not the provider
 
 **Local execution provider**:
 The built-in execution provider that runs instances as child processes on the launcher's host.
@@ -131,106 +128,56 @@ _Avoid_: spec (bare), API, interface
 How long an instance has between SIGTERM and being killed, *as the instance is told it* — stated
 by whoever runs it, because only they know. The same duration seen from the other side is the
 grace period the environment grants; the budget is what the instance sizes its teardown against.
-_Avoid_: grace period (the granting side of the same duration), timeout, shutdown window, drain
-(the replication one)
+_Avoid_: grace period (the granting side of the same duration), timeout, shutdown window
 
-### Replication
+### Runtime scheduling
 
-**Write-ahead store**:
-What an instance's local redb file is under replication: the only write path and the
-authoritative copy of everything the aggregate has not yet acknowledged.
-_Avoid_: cache, local copy, buffer
+The vocabulary of execution-provider contract version 3 and [ADR 0127](../docs/adr/0127-the-host-owns-persistence-and-a-conversation-session-scopes-the-runtime.md),
+as `launcher/ragbits/src/scheduler` uses it.
 
-**Replication outbox**:
-The per-instance queue of committed envelopes of every kind, one row per journaled transaction,
-written inside that transaction.
-_Avoid_: queue (bare), turn queue, pending turns
+**Host**:
+The long-lived instance of a project that authenticates, admits, claims, commits and serves every
+read — the only workload holding a database credential. What `list_instances` lists and what the
+proxy dials.
+_Avoid_: worker, server, backend instance
 
-**Drain**:
-The instance's shipping of outbox envelopes to the aggregate, in outbox order, after commit;
-it takes and renews leases and never touches the append path.
-_Avoid_: sync, flush, upload
+**Agent runtime**:
+A disposable process or container that executes turns and holds no durable state and no database
+credential. Never listed by `list_instances`; never dialled by the launcher.
+_Avoid_: worker, instance, pod
 
-**Envelope**:
-The unit of replication: its kind, ids, tenant and conversation, lease generation, instance,
-seq, rows and blob refs. Applied idempotently, one transaction each.
-_Avoid_: batch (a delivery unit only), message, event
+**Scope**:
+The unit a runtime is ensured for: the revision's pool (`pooled`), one conversation
+(`conversation`) or one principal (`user`). Named on the wire by a **scope id**
+`{project}--{revision}--{mode}--{key prefix}`.
+_Avoid_: session, slot, shard
 
-**Envelope kind**:
-One of three: a **turn envelope** (a committed turn; fenced), a **change envelope** (any other
-journaled write; unfenced) or an **erase envelope** (a scope deletion; unfenced, no rows).
-_Avoid_: type, operation
+**Scope key**:
+The opaque, host-derived, salted digest that identifies a scope — of
+`(project, tenant, conversation)` or `(project, tenant, principal)`. Never a conversation id, a
+user id or an e-mail, so nothing a provider logs identifies a person.
+_Avoid_: conversation key, user key, cohort key (the routing one)
 
-**Conversation lease**:
-The aggregate's record of which instance replicates a conversation — owner, generation, expiry,
-last replicated seq — taken and renewed by the drain at ship time, never before the append.
-_Avoid_: lock, ownership, claim
+**Generation**:
+The fence between two lifetimes of one scope. Claimed durably by the launcher before the runtime
+is ensured, carried in the runtime's identity and in its bootstrap token, and checked by the host
+on every scoped write — so a replaced runtime cannot commit past its successor. It grants nothing.
+_Avoid_: version, epoch, incarnation
 
-**Lease generation**:
-A counter incremented on every takeover of a conversation lease.
-_Avoid_: epoch, version
+**Runtime ownership**:
+Which runtime serves a scope, at which generation — the launcher's, recorded durably so two
+launchers or a restart never produce two live dedicated runtimes for one scope. **Not** a
+conversation claim: a claim admits one producer to one conversation in the record store, is the
+host's, and lasts one turn.
+_Avoid_: lease, lock, claim (the conversation one)
 
-**Pre-lease generation**:
-Generation 0: what an envelope carries for a conversation never leased, or for no conversation
-at all.
-_Avoid_: null generation, initial epoch
+**Placement**:
+The launcher's answer to a host that has admitted a turn: a runtime's address and generation, or
+a typed refusal. A fact about where a process is — it carries no database scope and no capability.
+_Avoid_: routing, scheduling decision, dispatch (which is the host's, afterwards)
 
-**Fencing**:
-The aggregate refusing a turn envelope whose generation is not the lease's current one; change
-and erase envelopes are never fenced.
-_Avoid_: rejection (bare), conflict, stale write
-
-**Contest**:
-A lease held by another live, renewing instance; the drain waits up to 300 s before shipping to
-be fenced.
-_Avoid_: split brain, race
-
-**Loss window**:
-The span of committed writes an instance holds that the aggregate has not acknowledged: one
-round-trip when nothing is held, up to the contest wait for a contested conversation, one
-backoff while an envelope in the batch is held.
-_Avoid_: lag, durability gap
-
-**Eviction**:
-Deleting the replay class — events, messages, blob links — of an acknowledged, idle conversation
-from the local file; never the conversation row, memory or blob bytes.
-_Avoid_: retention, compaction, purge, cleanup
-
-**Backfill**:
-The one-time reconstruction of an instance's existing rows into envelopes through the outbox,
-under the pre-lease generation.
-_Avoid_: bundle, migration, import, export
-
-**Replicating table**:
-A table whose rows ride envelopes — every table unless it opts out; only derived indexes and
-nonces do.
-_Avoid_: synced table, mirrored table
-
-**Tombstone**:
-The row an erase leaves on the aggregate so a later envelope for the scope is refused.
-_Avoid_: gravestone (the instance's, Conversation), marker
-
-### The aggregate
-
-**Aggregate**:
-The launcher-hosted durable, agent-scoped copy of what every instance recorded; optional, and
-never on the write path.
-_Avoid_: the rollup (`rb2.history.aggregate`, a Python module), central database, cache,
-warehouse
-
-**Aggregate store**:
-The seam through which the aggregate is written and read.
-_Avoid_: aggregate API, storage layer
-
-**Aggregate engine**:
-The storage behind the aggregate store — SQLite on the launcher's disk.
-_Avoid_: backend, database (bare)
-
-**Blob store**:
-The seam for replicated blob bytes — a directory on the launcher's disk.
-_Avoid_: bucket, object store, file store
-
-**Aggregate token**:
-A per-agent, long-lived credential the launcher mints so an agent's instances can reach the
-aggregate API and nothing else; the one credential that crosses the execution-provider seam.
-_Avoid_: launcher secret, service token
+**Claim budget**:
+How many turns a project may have in flight at once, from `[storage] pool_size` per host times its
+ready hosts — the record-store connections a turn's claim leases. Exhausting it is host capacity,
+never a busy conversation.
+_Avoid_: rate limit, concurrency limit (which is `max_active_turns`, per runtime)

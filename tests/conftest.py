@@ -1,7 +1,8 @@
 """Shared pytest fixtures for the history tests.
 
 DB-backed tests use the ``db_conn`` fixture: a session-scoped redb database by default.
-``RAGBITS_TEST_BACKEND=postgres`` selects a disposable schema in ``RAGBITS_TEST_POSTGRES_DSN``;
+``RAGBITS_TEST_BACKEND=sqlite`` selects the SQLite record backend on a temporary file, and
+``RAGBITS_TEST_BACKEND=postgres`` a disposable schema in ``RAGBITS_TEST_POSTGRES_DSN``;
 an explicitly requested but unconfigured backend fails instead of silently skipping.
 The ``tenant`` fixtures hand each test an isolated tenant id. The file/schema is removed
 after the session, so no per-row cleanup is needed.
@@ -33,6 +34,8 @@ def db_conn(tmp_path_factory):
         db = Database.open_postgres(dsn, schema=schema)
     elif backend == "redb":
         db = Database.open(tmp_path_factory.mktemp("rb2-db") / "test.redb")
+    elif backend == "sqlite":
+        db = Database.open_sqlite(tmp_path_factory.mktemp("rb2-db") / "test.sqlite")
     else:
         pytest.fail(f"unknown RAGBITS_TEST_BACKEND: {backend}")
     # The same schema set the server's lifespan applies: core plus every installed extension's
@@ -110,8 +113,13 @@ SIGN_IN_ENV = (
 )
 
 
-@pytest.fixture(params=["redb", "postgres"])
+@pytest.fixture(params=["redb", "sqlite", "postgres"])
 def storage_db(tmp_path, request):
+    """One open database per record backend, for the storage contracts every backend must pass.
+
+    redb and SQLite run everywhere; PostgreSQL needs ``RAGBITS_TEST_POSTGRES_DSN`` and skips
+    without it.
+    """
     if request.param == "postgres":
         dsn = os.environ.get("RAGBITS_TEST_POSTGRES_DSN")
         if not dsn:
@@ -127,6 +135,12 @@ def storage_db(tmp_path, request):
             database.close()
             with psycopg.connect(dsn) as conn:
                 conn.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema)))
+    elif request.param == "sqlite":
+        database = Database.open_sqlite(tmp_path / "test.sqlite")
+        try:
+            yield database
+        finally:
+            database.close()
     else:
         database = Database.open(tmp_path / "test.redb")
         try:

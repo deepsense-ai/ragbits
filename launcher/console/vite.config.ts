@@ -2,7 +2,7 @@ import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
-// The web channel's timeline, rendering a conversation the launcher read from its aggregate copy.
+// The web channel’s timeline, rendering a conversation the launcher read from the project’s host.
 // The packages are consumed as TypeScript source (their `main` is `src/index.ts`), exactly as the
 // chat app consumes them through its npm workspace — this console is not in that workspace, so it
 // reaches them by alias instead. Their own runtime deps (dompurify, marked) are listed in this

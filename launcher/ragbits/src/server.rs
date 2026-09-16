@@ -46,18 +46,14 @@ pub struct AppState {
     pub admin_auth: Option<crate::config::AdminAuthConfig>,
     /// Signs the launcher's calls into a project's launcher-only routes (`crate::identity`).
     pub identity: Arc<crate::identity::LauncherIdentity>,
-    /// The aggregate's record when `[aggregate] enabled`: what the launcher's own analytics reads
-    /// (`crate::analytics`) instead of relaying to an instance.
-    pub aggregate: Option<Arc<dyn crate::aggregate::AggregateStore>>,
-    /// The aggregate's blob bytes, beside its record (ADR 0031). Held here as well as inside the
-    /// aggregate service because the operator console reads them too: an attachment in a
-    /// conversation an administrator is reading comes from the launcher's copy, not the agent's.
-    pub aggregate_blobs: Option<Arc<dyn crate::aggregate::blobs::BlobStore>>,
     /// Saved analytics dashboard layouts, per operator and shared.
     pub analytics_layouts: Arc<crate::analytics_layout::Store>,
     /// Failed console-login windows (`crate::admin_accounts`): in-memory on purpose — the
     /// launcher is one process, so unlike the project side there is nothing to fragment across.
     pub console_throttles: Arc<crate::admin_accounts::Throttles>,
+    /// Runtime scheduling and lifecycle coordination (`crate::scheduler`): the only caller of the
+    /// execution provider's scoped-runtime calls, and what a project's host asks for a placement.
+    pub scheduler: Arc<crate::scheduler::Scheduler>,
     /// The redirect sign-in providers the console offers (`crate::console_oidc`, ADR 0068), in
     /// declared order — which is the order the sign-in screen offers them.
     pub console_providers: Arc<crate::console_oidc::ConsoleProviders>,
@@ -129,6 +125,10 @@ pub async fn up(mut config: Config) -> Result<()> {
     crate::config::validate_revisions(&config)?;
     crate::config::validate_env(&config)?;
     crate::config::validate_ports(&config)?;
+    // The `[storage]` / `[execution]` tables (migration plan T04): refused here against what the
+    // file says; re-checked against the provider's advertised modes once `get_capabilities` has
+    // answered (contract/execution-provider/v3.md, mode discovery).
+    crate::config::validate_storage_execution(&config, None)?;
 
     // Every revision replica gets a persisted port before anything spawns or routes — the same
     // "no silent reallocation" rule as the project's own port, now persisted where the registry
@@ -199,53 +199,7 @@ pub async fn up(mut config: Config) -> Result<()> {
     let client = proxy::http_client();
     let admin_auth = config.server.admin_auth.clone();
     let identity = Arc::new(crate::identity::LauncherIdentity::load_or_create(&registry)?);
-    // The aggregate opens before any instance starts: an instance handed RAGBITS_AGGREGATE_URL
-    // expects the route to answer, and a database that cannot open fails boot like a config that
-    // cannot work.
-    let mut aggregate_store: Option<Arc<dyn crate::aggregate::AggregateStore>> = None;
-    let mut aggregate_blob_store: Option<Arc<dyn crate::aggregate::blobs::BlobStore>> = None;
-    let aggregate = if config.aggregate.enabled {
-        let store: Arc<dyn crate::aggregate::AggregateStore> = match config.aggregate.engine() {
-            crate::config::AggregateEngine::Sqlite => {
-                let path = config.aggregate.path()?;
-                let store = crate::aggregate::sqlite::SqliteStore::open(&path)?;
-                info!(path = %path.display(), "aggregate record on sqlite");
-                Arc::new(store)
-            }
-            crate::config::AggregateEngine::Postgres => {
-                let dsn = config.aggregate.resolved_dsn()?;
-                // The sync postgres client drives its connection with block_on, which tokio
-                // refuses on a runtime worker thread — open off the runtime, like every later
-                // store call goes through AggregateService::blocking.
-                let store = tokio::task::spawn_blocking(move || {
-                    crate::aggregate::postgres::PostgresStore::open(&dsn)
-                })
-                .await
-                .context("aggregate postgres open task")??;
-                info!("aggregate record on postgres");
-                Arc::new(store)
-            }
-        };
-        aggregate_store = Some(store.clone());
-        let blobs_path = config.aggregate.blobs_path()?;
-        let blobs: Arc<dyn crate::aggregate::blobs::BlobStore> =
-            Arc::new(crate::aggregate::blobs::DiskBlobStore::open(&blobs_path)?);
-        aggregate_blob_store = Some(blobs.clone());
-        info!(blobs = %blobs_path.display(), "aggregate blob bytes on disk");
-        Some(crate::aggregate::AggregateService::new(
-            store,
-            blobs,
-            identity.clone(),
-            config.aggregate.max_blob_bytes(),
-        ))
-    } else {
-        None
-    };
-    let handoff = aggregate.as_ref().map(|_| {
-        crate::aggregate::AggregateHandoff::new(config.aggregate.url(server_port), identity.clone())
-    });
-    // Unconditional, unlike the aggregate's: an instance reads its own project's configuration
-    // whether or not this deployment replicates anything.
+    // An instance reads its own project's configuration from the launcher (`crate::project_config`).
     let project_handoff =
         crate::project_config::ProjectHandoff::new(config.instance_facing_url(), identity.clone());
     let provider = Arc::new(match &config.provider {
@@ -253,7 +207,6 @@ pub async fn up(mut config: Config) -> Result<()> {
             client.clone(),
             server_port,
             identity.clone(),
-            handoff.clone(),
             project_handoff.clone(),
             config.server.public_url.clone(),
         )),
@@ -265,7 +218,6 @@ pub async fn up(mut config: Config) -> Result<()> {
                 client.clone(),
                 server_port,
                 identity.clone(),
-                handoff.clone(),
                 project_handoff.clone(),
                 config.server.public_url.clone(),
             )
@@ -279,6 +231,19 @@ pub async fn up(mut config: Config) -> Result<()> {
         provider.check_supported(name, record)?;
     }
     let instances = InstanceView::default();
+    // Mode discovery, and the boot check T04 left for the scheduler: a project configured for an
+    // execution mode this provider does not run must fail here, not when a user's first turn is
+    // silently served by a pool it was promised isolation from.
+    let modes = crate::scheduler::advertised_modes(&provider).await;
+    crate::config::validate_storage_execution(&config, Some(&modes))?;
+    let scheduler = Arc::new(crate::scheduler::Scheduler::new(
+        provider.clone(),
+        Arc::new(crate::scheduler::ViewFleet::new(instances.clone())),
+        Arc::new(crate::scheduler::state::RegistryOwnership::new(registry.clone())),
+        identity.clone(),
+        crate::deployment::id()?,
+        modes,
+    ));
     let autostart: Vec<(String, crate::config::ProjectRecord)> = config
         .projects
         .iter()
@@ -297,12 +262,11 @@ pub async fn up(mut config: Config) -> Result<()> {
         started: std::time::Instant::now(),
         admin_auth,
         identity,
-        aggregate: aggregate_store,
-        aggregate_blobs: aggregate_blob_store,
         analytics_layouts: Arc::new(crate::analytics_layout::Store::new(
             crate::config::analytics_layouts_path()?,
         )),
         console_throttles: Arc::new(crate::admin_accounts::Throttles::default()),
+        scheduler,
         console_providers,
     };
 
@@ -339,8 +303,17 @@ pub async fn up(mut config: Config) -> Result<()> {
     state.instances.refresh_all(&state.provider, &*state.config.read().await).await;
     tokio::spawn(refresh_instances(state.clone()));
     tokio::spawn(sweep_console_sessions(state.clone()));
+    tokio::spawn(sweep_runtimes(state.clone()));
 
     let admin_router = admin_routes(&state);
+    let admin_router = if crate::metrics::metrics_are_open() {
+        admin_router
+    } else {
+        admin_router.merge(crate::metrics::routes().layer(middleware::from_fn_with_state(
+            crate::admin_permissions::PROJECTS_READ,
+            crate::admin_auth::require_permission,
+        )))
+    };
 
     // The console shell — HTML, JS, CSS — is served unauthenticated, and must be: it *is* the
     // sign-in screen. Behind the gate, a browser with no session gets a 401 body instead of the
@@ -361,8 +334,16 @@ pub async fn up(mut config: Config) -> Result<()> {
 
     let deployment_id = crate::deployment::id()?;
     let reported_id = deployment_id.clone();
+    // Readiness and liveness (T20), open like `/health` and beside it. `/health` stays what it
+    // always was — "something is listening" — and `/ragbits/readyz` is the one that says whether to
+    // send this launcher work and, when not, which of the store, the provider or a budget is the
+    // reason. The metrics themselves are mounted below, behind the console permission unless the
+    // deployment scrapes this port itself.
+    let open_metrics = crate::metrics::metrics_are_open();
     let router = Router::new()
         .route("/health", get(|| async { "ok\n" }))
+        .merge(crate::metrics::probes())
+        .merge(if open_metrics { crate::metrics::routes() } else { Router::new() })
         .route(
             "/ragbits/deployment",
             get(move || {
@@ -402,15 +383,13 @@ pub async fn up(mut config: Config) -> Result<()> {
         .route("/ragbits/api/callback/{provider}", get(admin::console_callback))
         .merge(console_router)
         .merge(admin_router)
-        // The aggregate API instances replicate into (ADR 0031): its own bearer check, never
-        // the operator console's, and mounted ahead of the proxy so `/ragbits/aggregate/*` is
-        // never mistaken for a project named `ragbits`.
-        .merge(aggregate.map(crate::aggregate::AggregateService::router).unwrap_or_default())
-        // What an instance reads back about its own project (`crate::project_config`): the same
-        // shape of credential as the aggregate's, and mounted for the same reason — ahead of the
-        // proxy, outside the console's gate. Unconditional, unlike the aggregate: configuring a
-        // project has nothing to do with whether this deployment replicates.
+        // What an instance reads back about its own project (`crate::project_config`): a
+        // project-scoped bearer check of its own, never the operator console's, and mounted ahead
+        // of the proxy so `/ragbits/project/*` is never mistaken for a project named `ragbits`.
         .merge(crate::project_config::router(state.clone()))
+        // The placement handoff a project's host calls (ADR 0127 §6, `crate::scheduler::api`):
+        // the same project credential as the two above, mounted for the same reason.
+        .merge(crate::scheduler::api::router(state.clone()))
         // Everything else is an agent route: /{agent} and /{agent}/{*rest}.
         .route("/{agent}", any(proxy::proxy_to_agent))
         .route("/{agent}/", any(proxy::proxy_to_agent))
@@ -458,6 +437,30 @@ async fn refresh_instances(state: AppState) {
         tokio::time::sleep(REFRESH_INTERVAL).await;
         let config = state.config.read().await.clone();
         state.instances.refresh_all(&state.provider, &config).await;
+    }
+}
+
+/// Drain runtimes that should no longer run: dedicated scopes idle past their timeout, and scopes
+/// of a revision that has left the registry. Never a scope with an admitted turn in it.
+///
+/// The first pass reconciles instead of sweeping: a launcher that has just restarted has to learn
+/// which scopes the provider is running, and at which generation, before it decides that any of
+/// them is idle — its own active-turn accounting is empty at that moment, which would otherwise
+/// read as "everything is idle".
+async fn sweep_runtimes(state: AppState) {
+    for project in state.config.read().await.projects.keys().cloned().collect::<Vec<_>>() {
+        let report = state.scheduler.reconcile(&project).await;
+        if !report.is_quiet() {
+            info!(project = %project, ?report, "reconciled runtimes");
+        }
+    }
+    loop {
+        tokio::time::sleep(crate::scheduler::SWEEP_INTERVAL).await;
+        let policies = crate::scheduler::policies(&state).await;
+        let report = state.scheduler.sweep(&policies).await;
+        if !report.is_quiet() {
+            info!(?report, "swept runtimes");
+        }
     }
 }
 
@@ -674,21 +677,21 @@ pub(crate) fn admin_routes(state: &AppState) -> Router<AppState> {
             "/ragbits/api/agents/{name}/conversation",
             get(admin::agent_conversation).layer(need(perm::CONVERSATIONS_READ)),
         )
-        // The index behind the console's conversation list, and the projects the record can answer
-        // for — which outlive their registrations, so this is not `/ragbits/api/agents`.
+        // The index behind the console's conversation list, and the projects whose conversations
+        // the operator may read — a cross-project answer, so not a `/ragbits/api/agents` route.
         .route(
             "/ragbits/api/agents/{name}/conversations",
             get(admin::agent_conversations).layer(need(perm::CONVERSATIONS_READ)),
         )
         .route(
-            "/ragbits/api/aggregate/projects",
-            get(admin::aggregate_projects).layer(need(perm::CONVERSATIONS_READ)),
+            "/ragbits/api/console/projects",
+            get(admin::console_projects).layer(need(perm::CONVERSATIONS_READ)),
         )
-        // Reports are merged, filtered and paged across every project the record holds, so this
-        // is one route rather than one per project: see `admin::aggregate_reports`.
+        // Reports are merged, filtered and paged across every project's host, so this is one route
+        // rather than one per project: see `admin::console_reports`.
         .route(
-            "/ragbits/api/aggregate/reports",
-            get(admin::aggregate_reports).layer(need(perm::CONVERSATIONS_READ)),
+            "/ragbits/api/console/reports",
+            get(admin::console_reports).layer(need(perm::CONVERSATIONS_READ)),
         )
         // The asset base a conversation payload hands the timeline: `<base>/blobs/{digest}`.
         .route(

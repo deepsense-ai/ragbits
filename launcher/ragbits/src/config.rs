@@ -35,9 +35,15 @@ pub struct Config {
     /// process lifetime; absent means the in-process local provider.
     #[serde(default)]
     pub provider: ProviderConfig,
-    /// The launcher-hosted aggregate (ADR 0031): off unless `[aggregate] enabled = true`.
-    #[serde(default)]
-    pub aggregate: AggregateConfig,
+    /// `[storage]` — the record store this deployment's project hosts own (ADR 0127). Absent means
+    /// one SQLite file behind one host.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub storage: StorageConfig,
+    /// `[execution]` — the deployment's default execution policy and per-project overrides
+    /// (`[execution.projects.<name>]`), sent to the provider as each revision's `execution`
+    /// (`contract/execution-provider/v3.md`). Absent means pooled, one worker, no budgets.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub execution: ExecutionConfig,
     /// Keyed by project name (also the reverse-proxy route segment).
     ///
     /// `alias = "agents"` keeps every `config.toml` written before the rename parsing unchanged;
@@ -117,138 +123,377 @@ pub struct ConsoleProviderConfig {
     pub jwks_min_refetch_secs: Option<u64>,
 }
 
-/// `[aggregate]` — the record every instance replicates to (ADR 0031). Two engines:
-/// `engine = "sqlite"` (the default) keeps the record in one file on the launcher's volume,
-/// `path` defaulting to `state/aggregate.sqlite` beside the registry; `engine = "postgres"`
-/// keeps it in an external Postgres — the swap ADR 0031 deferred — which makes the launcher's
-/// volume expendable (the per-instance redb files are already just local-first caches of this
-/// record). The Postgres DSN is `dsn` here, overridden by `RAGBITS_AGGREGATE_DSN` in the
-/// environment — the place a deployment injects it so the credential never lands on the data
-/// volume — falling back to the libpq `PGHOST`/`PGPORT`/`PGUSER`/`PGPASSWORD`/`PGDATABASE`
-/// variables when neither names one.
-///
-/// The blob bytes live beside the record under `blobs_path` (default `state/blobs`), a directory
-/// being the only blob engine — with Postgres they are the one thing still on the volume.
-/// `max_blob_bytes` bounds one upload (default 64 MiB). `url` is how an *instance* reaches this
-/// launcher — defaults to loopback on the server port, which is right for the local provider and
-/// wrong for every other, so a remote deployment sets it (the launcher Service in a cluster).
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct AggregateConfig {
-    #[serde(default)]
-    pub enabled: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub engine: Option<AggregateEngine>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub path: Option<PathBuf>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub dsn: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub blobs_path: Option<PathBuf>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_blob_bytes: Option<usize>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub url: Option<String>,
-}
-
-/// Which store implements the aggregate seam.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum AggregateEngine {
-    #[default]
-    Sqlite,
-    Postgres,
-}
-
-/// One blob upload may be this large unless `[aggregate] max_blob_bytes` says otherwise.
-pub const DEFAULT_MAX_BLOB_BYTES: usize = 64 * 1024 * 1024;
-
-impl AggregateConfig {
-    pub fn engine(&self) -> AggregateEngine {
-        self.engine.unwrap_or_default()
-    }
-
-    /// The Postgres DSN, resolved in the order the doc comment above promises: environment
-    /// (`RAGBITS_AGGREGATE_DSN`), then `dsn` in the file, then the libpq variables. Only consulted
-    /// when the engine is Postgres, and refusing to guess: no host anywhere is a config error,
-    /// not a localhost default that would "work" in dev and dump the record somewhere surprising.
-    pub fn resolved_dsn(&self) -> Result<String> {
-        if let Ok(dsn) = std::env::var(brand::ENV_AGGREGATE_DSN) {
-            if !dsn.trim().is_empty() {
-                return Ok(dsn);
-            }
-        }
-        if let Some(dsn) = &self.dsn {
-            return Ok(dsn.clone());
-        }
-        let var = |name: &str| std::env::var(name).ok().filter(|v| !v.trim().is_empty());
-        let Some(host) = var("PGHOST") else {
-            bail!(
-                "[aggregate] engine = \"postgres\" needs a DSN: set {} (preferred), \
-                 [aggregate] dsn, or the libpq PGHOST/PGUSER/PGPASSWORD/PGDATABASE variables",
-                brand::ENV_AGGREGATE_DSN
-            );
-        };
-        let mut dsn = format!("host={host}");
-        for (key, name) in [
-            ("port", "PGPORT"),
-            ("user", "PGUSER"),
-            ("password", "PGPASSWORD"),
-            ("dbname", "PGDATABASE"),
-            ("sslmode", "PGSSLMODE"),
-        ] {
-            if let Some(value) = var(name) {
-                // Keyword/value DSN form: quote so a password with spaces or quotes survives.
-                let escaped = value.replace('\\', r"\\").replace('\'', r"\'");
-                dsn.push_str(&format!(" {key}='{escaped}'"));
-            }
-        }
-        Ok(dsn)
-    }
-
-    pub fn path(&self) -> Result<PathBuf> {
-        match &self.path {
-            Some(path) => Ok(path.clone()),
-            None => Ok(home_dir()?.join("state").join("aggregate.sqlite")),
-        }
-    }
-
-    pub fn blobs_path(&self) -> Result<PathBuf> {
-        match &self.blobs_path {
-            Some(path) => Ok(path.clone()),
-            None => Ok(home_dir()?.join("state").join("blobs")),
-        }
-    }
-
-    pub fn max_blob_bytes(&self) -> usize {
-        self.max_blob_bytes.unwrap_or(DEFAULT_MAX_BLOB_BYTES)
-    }
-
-    pub fn url(&self, server_port: u16) -> String {
-        self.url.clone().unwrap_or_else(|| format!("http://127.0.0.1:{server_port}"))
-    }
-}
-
 impl Config {
-    /// Where an instance reaches this launcher — for the aggregate, and for the per-project
-    /// configuration it reads at boot (`crate::project_config`).
+    /// Where an instance reaches this launcher — for the per-project configuration it reads at boot
+    /// (`crate::project_config`) and the placement handoff its host calls (`crate::scheduler::api`).
     ///
-    /// `[aggregate] url` first, because a deployment that set it has already answered exactly this
-    /// question; then `[server] public_url`, which a non-loopback bind must set anyway; then
-    /// loopback, which is right for the local provider and the only honest guess elsewhere. The
-    /// fallback chain matters because the second reader has nothing to do with replication: an
-    /// operator running a remote provider with the aggregate off has no reason to have set the
-    /// aggregate's URL, and reading it alone would silently point every instance at its own
-    /// loopback.
+    /// `[server] public_url`, which a non-loopback bind must set anyway; else loopback, which is
+    /// right for the local provider and the only honest guess elsewhere.
     pub fn instance_facing_url(&self) -> String {
-        self.aggregate
-            .url
+        self.server
+            .public_url
             .clone()
-            .or_else(|| self.server.public_url.clone())
             .unwrap_or_else(|| format!("http://127.0.0.1:{}", self.server.port))
             .trim_end_matches('/')
             .to_string()
     }
 }
+
+/// The environment variable a deployment injects the record-store DSN through, so the credential
+/// never lands in `config.toml` (`[storage] dsn` is the fallback for a development file).
+pub const ENV_STORAGE_DSN: &str = "RAGBITS_DB_DSN";
+/// The default connection budget one host holds against PostgreSQL when the deployment states none.
+pub const DEFAULT_DB_POOL_SIZE: u32 = 8;
+/// The design's idle timeout for a dedicated runtime: fifteen minutes with no turn running.
+pub const DEFAULT_IDLE_TIMEOUT_S: u64 = 900;
+
+/// `[storage]` — which record store the project hosts of this deployment own (ADR 0127;
+/// `rb2.config.StorageConfig` is the same table on the Python side).
+///
+/// **The record store is host-owned.** Nothing else is the authority for it: there is no replica
+/// to reconcile with and no per-instance file to serve from, so the only question this table
+/// answers is which engine and where.
+///
+/// `backend = "sqlite"` (the default when the table is absent) is one file behind **one** host on
+/// this machine — a revision with more than one host replica, or a remote provider, is refused.
+/// `"postgres"` is the shared store; its DSN comes from `RAGBITS_DB_DSN` in the environment, else
+/// `dsn` here. `redb` is not a serving backend: an existing redb file is import-only, and offering
+/// one to a backend here is refused with the sentence that says so.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct StorageConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend: Option<StorageBackend>,
+    /// The SQLite file. Host paths only: an agent runtime never receives one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dsn: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schema: Option<String>,
+    /// Connections one host may hold against PostgreSQL. Required off loopback.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pool_size: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StorageBackend {
+    #[default]
+    Sqlite,
+    Postgres,
+}
+
+impl StorageBackend {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            StorageBackend::Sqlite => "sqlite",
+            StorageBackend::Postgres => "postgres",
+        }
+    }
+}
+
+impl StorageConfig {
+    pub fn backend(&self) -> StorageBackend {
+        self.backend.unwrap_or_default()
+    }
+
+    /// How many host processes may open this store at once: one for a file, no bound for Postgres.
+    pub fn max_host_owners(&self) -> Option<u16> {
+        match self.backend() {
+            StorageBackend::Postgres => None,
+            StorageBackend::Sqlite => Some(1),
+        }
+    }
+
+    /// The Postgres DSN: the environment first, the file second. `Err` names both.
+    pub fn resolved_dsn(&self) -> Result<String> {
+        if let Ok(dsn) = std::env::var(ENV_STORAGE_DSN) {
+            if !dsn.trim().is_empty() {
+                return Ok(dsn);
+            }
+        }
+        match &self.dsn {
+            Some(dsn) if !dsn.trim().is_empty() => Ok(dsn.clone()),
+            _ => bail!(
+                "[storage] backend = \"postgres\" needs a DSN: set {ENV_STORAGE_DSN} (preferred) or [storage] dsn"
+            ),
+        }
+    }
+
+    /// Read by the scheduler as the deployment's claim budget per host (`crate::scheduler`).
+    pub fn pool_size(&self) -> u32 {
+        self.pool_size.unwrap_or(DEFAULT_DB_POOL_SIZE)
+    }
+
+    /// The file a SQLite deployment opens: `path`, else `state/ragbits.sqlite` in the home.
+    pub fn file_path(&self) -> Result<Option<PathBuf>> {
+        let name = match self.backend() {
+            StorageBackend::Postgres => return Ok(None),
+            StorageBackend::Sqlite => "ragbits.sqlite",
+        };
+        Ok(Some(match &self.path {
+            Some(path) => path.clone(),
+            None => home_dir()?.join("state").join(name),
+        }))
+    }
+}
+
+/// What engine wrote the file at `path`, from its first bytes: `Some("redb")`, `Some("sqlite")`,
+/// `Some("empty")`, `Some("unknown")`, or `None` when there is no file.
+pub fn sniff_file_engine(path: &Path) -> Option<&'static str> {
+    use std::io::Read;
+    let mut file = fs::File::open(path).ok()?;
+    let mut head = [0u8; 16];
+    let n = file.read(&mut head).ok()?;
+    Some(if n == 0 {
+        "empty"
+    } else if head.starts_with(b"SQLite format 3\0") {
+        "sqlite"
+    } else if head.starts_with(b"redb") {
+        "redb"
+    } else {
+        "unknown"
+    })
+}
+
+/// `[execution]` — the deployment's execution policy, and per-project overrides under
+/// `[execution.projects.<name>]` (a project's agents share one policy at the launcher; a finer
+/// per-agent split is the Python side's `rb2.config.execution_policy(overrides)`).
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct ExecutionConfig {
+    #[serde(flatten)]
+    pub defaults: ExecutionPolicy,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub projects: std::collections::BTreeMap<String, ExecutionPolicy>,
+}
+
+/// One execution policy as `config.toml` spells it; `None` inherits (from the deployment default,
+/// and for the deployment default from the contract's own defaults).
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct ExecutionPolicy {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<ExecutionMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idle_timeout_s: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pool_size: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_runtimes: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_active_turns: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ExecutionMode {
+    #[default]
+    Pooled,
+    Conversation,
+    User,
+}
+
+impl ExecutionMode {
+    /// Every mode, in the order the operator surface shows them. The scheduler counts runtimes
+    /// per mode over this, so a mode with none reads as zero rather than as absent.
+    pub const ALL: [ExecutionMode; 3] =
+        [ExecutionMode::Pooled, ExecutionMode::Conversation, ExecutionMode::User];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ExecutionMode::Pooled => "pooled",
+            ExecutionMode::Conversation => "conversation",
+            ExecutionMode::User => "user",
+        }
+    }
+
+    pub fn is_dedicated(self) -> bool {
+        !matches!(self, ExecutionMode::Pooled)
+    }
+}
+
+/// A fully resolved policy: what the provider is sent as a revision's `execution`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ResolvedExecutionPolicy {
+    pub mode: ExecutionMode,
+    pub idle_timeout_s: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pool_size: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_runtimes: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_active_turns: Option<u32>,
+}
+
+impl ExecutionConfig {
+    /// The policy for one project: its override over the deployment default over the contract's.
+    pub fn resolve(&self, project: &str) -> ResolvedExecutionPolicy {
+        let over = self.projects.get(project);
+        let pick =
+            |f: fn(&ExecutionPolicy) -> Option<u32>| over.and_then(f).or_else(|| f(&self.defaults));
+        let mode = over.and_then(|p| p.mode).or(self.defaults.mode).unwrap_or_default();
+        ResolvedExecutionPolicy {
+            mode,
+            idle_timeout_s: over
+                .and_then(|p| p.idle_timeout_s)
+                .or(self.defaults.idle_timeout_s)
+                .unwrap_or(DEFAULT_IDLE_TIMEOUT_S),
+            pool_size: if mode.is_dedicated() {
+                None
+            } else {
+                Some(pick(|p| p.pool_size).unwrap_or(1))
+            },
+            max_runtimes: pick(|p| p.max_runtimes),
+            max_active_turns: pick(|p| p.max_active_turns),
+        }
+    }
+}
+
+/// Refuse a `[storage]` / `[execution]` configuration that cannot work, before anything is applied
+/// (migration plan T04). `provider_modes` is what the active provider advertised in
+/// `get_capabilities().modes` once it is known; `None` skips that one check (a registration made
+/// before boot), and the boot re-runs this with the answer. `production` is the same question the
+/// admin-auth rule asks — is the server reachable off loopback — and is what makes an unstated
+/// budget an error rather than a default.
+/// `skip_serializing_if` for tables a `config.toml` never asked for.
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
+}
+
+pub fn validate_storage_execution(
+    config: &Config,
+    provider_modes: Option<&[ExecutionMode]>,
+) -> Result<()> {
+    let storage = &config.storage;
+    let backend = storage.backend();
+    let production = !config.server.bind.is_loopback();
+    let remote_provider = matches!(config.provider, ProviderConfig::Remote(_));
+
+    match backend {
+        StorageBackend::Postgres => {
+            if storage.path.is_some() {
+                bail!("[storage] backend = \"postgres\" cannot be combined with [storage] path");
+            }
+            storage.resolved_dsn()?;
+            if production && storage.pool_size.is_none() {
+                bail!(
+                    "a non-loopback server.bind must state the host connection budget: set [storage] pool_size \
+                     (the local default is {DEFAULT_DB_POOL_SIZE})"
+                );
+            }
+        }
+        StorageBackend::Sqlite => {
+            if storage.dsn.is_some() || storage.schema.is_some() || storage.pool_size.is_some() {
+                bail!("[storage] dsn / schema / pool_size require backend = \"postgres\"");
+            }
+            if remote_provider {
+                bail!(
+                    "[storage] backend = \"sqlite\" is one file behind one host on this machine; a remote execution \
+                     provider runs hosts elsewhere — use backend = \"postgres\""
+                );
+            }
+            if let Some(path) = storage.file_path()? {
+                match sniff_file_engine(&path) {
+                    Some(engine) if engine == backend.as_str() || engine == "empty" => {}
+                    Some("unknown") => bail!("{} exists and is not a {} database; refusing to overwrite it", path.display(), backend.as_str()),
+                    // redb is the one an operator is likely to be holding: it is not a serving
+                    // backend, so the file is something to import from, never to open here.
+                    Some("redb") => bail!(
+                        "{} is a redb file, which is not a serving record store; import it into a new {} \
+                         file and point [storage] path at that",
+                        path.display(),
+                        backend.as_str()
+                    ),
+                    Some(engine) => bail!(
+                        "{} is an existing {engine} file offered to the {} backend; ragbits never converts a store in \
+                         place — import it into a new file, and point [storage] path at that",
+                        path.display(),
+                        backend.as_str()
+                    ),
+                    None => {}
+                }
+            }
+            if let Some(max) = storage.max_host_owners() {
+                for (name, record) in &config.projects {
+                    for revision in &record.revisions {
+                        if revision.replicas > max {
+                            bail!(
+                                "project {name:?} revision {:?}: [storage] backend = \"{}\" admits one host owner, \
+                                 the revision asks for {} host replicas — use backend = \"postgres\"",
+                                revision.id,
+                                backend.as_str(),
+                                revision.replicas
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut names: Vec<&String> = config.execution.projects.keys().collect();
+    for name in &names {
+        if !config.projects.contains_key(*name) {
+            bail!("[execution.projects.{name}] names a project that is not registered");
+        }
+    }
+    names.push(&DEFAULT_POLICY_NAME);
+    for name in names {
+        let policy = config.execution.resolve(name);
+        let label = if name == &DEFAULT_POLICY_NAME {
+            "[execution]".to_string()
+        } else {
+            format!("[execution.projects.{name}]")
+        };
+        if policy.idle_timeout_s == 0 {
+            bail!("{label} idle_timeout_s must be at least 1");
+        }
+        if let Some(0) = policy.pool_size {
+            bail!("{label} pool_size must be at least 1");
+        }
+        if policy.mode.is_dedicated() {
+            // A dedicated override inherits nothing from a pooled deployment default's pool_size;
+            // only a pool_size stated on this very policy is a contradiction.
+            let stated = match config.execution.projects.get(name) {
+                Some(project) => project.pool_size,
+                None => config.execution.defaults.pool_size,
+            };
+            if matches!(stated, Some(n) if n != 1) {
+                bail!(
+                    "{label} pool_size applies to pooled execution only; mode is \"{}\"",
+                    policy.mode.as_str()
+                );
+            }
+        }
+        if matches!(policy.max_runtimes, Some(0)) || matches!(policy.max_active_turns, Some(0)) {
+            bail!("{label} max_runtimes and max_active_turns must be at least 1");
+        }
+        if let Some(modes) = provider_modes {
+            if !modes.contains(&policy.mode) {
+                let advertised: Vec<&str> = modes.iter().map(|m| m.as_str()).collect();
+                bail!(
+                    "{label} mode = \"{}\" is not supported by the active execution provider (it advertises {advertised:?}); \
+                     a provider must reject a mode it cannot honour, so the launcher does first",
+                    policy.mode.as_str()
+                );
+            }
+        }
+        if policy.mode == ExecutionMode::User && config.server.admin_auth.is_none() && production {
+            bail!(
+                "{label} mode = \"user\" keys a runtime by the authenticated user and needs a stable authenticated \
+                 principal; a non-loopback launcher without server.admin_auth has none"
+            );
+        }
+        if production && (policy.max_runtimes.is_none() || policy.max_active_turns.is_none()) {
+            bail!(
+                "a non-loopback server.bind must state its execution budgets: set {label} max_runtimes and max_active_turns"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// The key `resolve` answers the deployment default under (no project has this name: it is not a
+/// DNS label).
+static DEFAULT_POLICY_NAME: String = String::new();
 
 /// One named remote launcher. The CLI reaches it through its authenticating edge with a bearer
 /// token, which is why the URL has to be `https://` unless the entry says `insecure = true`
@@ -1056,6 +1301,227 @@ pub fn sniff_framework(path: &Path) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    fn deployment(storage: &str, execution: &str, projects: &str) -> Config {
+        let raw = format!("{storage}\n{execution}\n{projects}");
+        toml::from_str(&raw).unwrap()
+    }
+
+    #[test]
+    fn storage_and_execution_tables_default_to_one_host_owned_file() {
+        let config: Config = toml::from_str("").unwrap();
+        assert_eq!(config.storage.backend(), StorageBackend::Sqlite);
+        assert_eq!(config.storage.pool_size(), DEFAULT_DB_POOL_SIZE);
+        let policy = config.execution.resolve("anything");
+        assert_eq!(policy.mode, ExecutionMode::Pooled);
+        assert_eq!(policy.idle_timeout_s, DEFAULT_IDLE_TIMEOUT_S);
+        assert_eq!(policy.pool_size, Some(1));
+        validate_storage_execution(&config, None).unwrap();
+        // Round-trips without writing the tables into a file that never asked for them.
+        let raw = toml::to_string_pretty(&config).unwrap();
+        assert!(!raw.contains("[storage]") && !raw.contains("[execution]"), "{raw}");
+    }
+
+    #[test]
+    fn a_project_override_wins_over_the_deployment_default() {
+        let config = deployment(
+            "[storage]\nbackend = \"sqlite\"",
+            "[execution]\nmode = \"pooled\"\npool_size = 3\nmax_runtimes = 10\nmax_active_turns = 4\n\
+             [execution.projects.travel]\nmode = \"conversation\"\nidle_timeout_s = 120",
+            "[projects.travel]\npath = \"/tmp/x\"",
+        );
+        let travel = config.execution.resolve("travel");
+        assert_eq!(
+            (travel.mode, travel.idle_timeout_s, travel.pool_size),
+            (ExecutionMode::Conversation, 120, None)
+        );
+        assert_eq!((travel.max_runtimes, travel.max_active_turns), (Some(10), Some(4)));
+        let other = config.execution.resolve("other");
+        assert_eq!((other.mode, other.pool_size), (ExecutionMode::Pooled, Some(3)));
+        validate_storage_execution(&config, None).unwrap();
+        assert_eq!(
+            serde_json::to_value(&travel).unwrap(),
+            serde_json::json!({ "mode": "conversation", "idle_timeout_s": 120, "max_runtimes": 10, "max_active_turns": 4 })
+        );
+    }
+
+    #[test]
+    fn a_storage_table_that_cannot_work_is_refused() {
+        for (storage, needle) in [
+            ("[storage]\nbackend = \"postgres\"\ndsn = \"postgresql://x\"\npath = \"/tmp/ragbits.sqlite\"", "cannot be combined with [storage] path"),
+            ("[storage]\nbackend = \"sqlite\"\ndsn = \"postgresql://x\"", "require backend = \"postgres\""),
+            ("[storage]\nbackend = \"sqlite\"\npool_size = 4", "require backend = \"postgres\""),
+        ] {
+            let config = deployment(storage, "", "");
+            let err = validate_storage_execution(&config, None).unwrap_err().to_string();
+            assert!(err.contains(needle), "{storage:?} -> {err}");
+        }
+        let err =
+            toml::from_str::<Config>("[storage]\nbackend = \"mysql\"").unwrap_err().to_string();
+        assert!(err.contains("mysql") || err.contains("unknown variant"), "{err}");
+    }
+
+    #[test]
+    fn a_postgres_deployment_needs_its_secret_and_states_its_budget_off_loopback() {
+        let config = deployment("[storage]\nbackend = \"postgres\"", "", "");
+        let err = validate_storage_execution(&config, None).unwrap_err().to_string();
+        assert!(err.contains(ENV_STORAGE_DSN), "{err}");
+        let config =
+            deployment("[storage]\nbackend = \"postgres\"\ndsn = \"postgresql://x\"", "", "");
+        validate_storage_execution(&config, None).unwrap();
+        // Off loopback the budget is not defaulted.
+        let config = deployment(
+            "[storage]\nbackend = \"postgres\"\ndsn = \"postgresql://x\"",
+            "[execution]\nmax_runtimes = 5\nmax_active_turns = 2",
+            "[server]\nbind = \"0.0.0.0\"",
+        );
+        let err = validate_storage_execution(&config, None).unwrap_err().to_string();
+        assert!(err.contains("pool_size"), "{err}");
+        let config = deployment(
+            "[storage]\nbackend = \"postgres\"\ndsn = \"postgresql://x\"\npool_size = 16",
+            "[execution]\nmax_runtimes = 5\nmax_active_turns = 2",
+            "[server]\nbind = \"0.0.0.0\"",
+        );
+        validate_storage_execution(&config, None).unwrap();
+    }
+
+    /// redb is not a serving backend, so naming it is not a configuration this launcher can run.
+    #[test]
+    fn redb_is_not_a_record_store_a_launcher_can_serve_from() {
+        let err =
+            toml::from_str::<Config>("[storage]\nbackend = \"redb\"").unwrap_err().to_string();
+        assert!(err.contains("redb"), "{err}");
+    }
+
+    /// An operator holding the old per-instance file is told what it is and what to do with it,
+    /// rather than having it opened or overwritten.
+    #[test]
+    fn an_existing_redb_file_is_something_to_import_from_never_to_serve() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ragbits.redb");
+        fs::write(&path, b"redb0000000000000000").unwrap();
+        let config = deployment(
+            &format!("[storage]\nbackend = \"sqlite\"\npath = {:?}", path.to_str().unwrap()),
+            "",
+            "",
+        );
+        let err = validate_storage_execution(&config, None).unwrap_err().to_string();
+        assert!(err.contains("is a redb file"), "{err}");
+        assert!(err.contains("import it into a new sqlite"), "{err}");
+    }
+
+    #[test]
+    fn sqlite_admits_one_host_on_this_machine() {
+        let config = deployment(
+            "[storage]\nbackend = \"sqlite\"",
+            "",
+            "[projects.travel]\npath = \"/tmp/x\"\n[[projects.travel.revisions]]\nid = \"stable\"\nreplicas = 2",
+        );
+        let err = validate_storage_execution(&config, None).unwrap_err().to_string();
+        assert!(err.contains("one host owner"), "{err}");
+        let config = deployment(
+            "[storage]\nbackend = \"sqlite\"",
+            "",
+            "[provider]\nkind = \"remote\"\nurl = \"https://k8s.example\"\ncredential = \"x\"",
+        );
+        let err = validate_storage_execution(&config, None).unwrap_err().to_string();
+        assert!(err.contains("remote execution provider"), "{err}");
+    }
+
+    #[test]
+    fn an_existing_redb_file_is_never_opened_as_sqlite() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("ragbits.sqlite");
+        std::fs::write(&path, b"redb\x1a\n\xa9\r\n\x05\x00\x00\x00\x10\x00\x00").unwrap();
+        assert_eq!(sniff_file_engine(&path), Some("redb"));
+        let config = deployment(
+            &format!("[storage]\nbackend = \"sqlite\"\npath = {:?}", path.to_str().unwrap()),
+            "",
+            "",
+        );
+        let err = validate_storage_execution(&config, None).unwrap_err().to_string();
+        assert!(err.contains("is a redb file"), "{err}");
+        // A file neither engine wrote is refused too, rather than being overwritten.
+        std::fs::write(&path, b"hello").unwrap();
+        let config = deployment(
+            &format!("[storage]\nbackend = \"sqlite\"\npath = {:?}", path.to_str().unwrap()),
+            "",
+            "",
+        );
+        assert!(validate_storage_execution(&config, None)
+            .unwrap_err()
+            .to_string()
+            .contains("refusing to overwrite"));
+        // An empty or absent file is fine: the engine initialises it.
+        std::fs::write(&path, b"").unwrap();
+        let config = deployment(
+            &format!("[storage]\nbackend = \"sqlite\"\npath = {:?}", path.to_str().unwrap()),
+            "",
+            "",
+        );
+        validate_storage_execution(&config, None).unwrap();
+        assert_eq!(sniff_file_engine(&tmp.path().join("missing")), None);
+    }
+
+    #[test]
+    fn an_execution_policy_the_provider_cannot_honour_is_refused_before_traffic() {
+        let config =
+            deployment("[storage]\nbackend = \"sqlite\"", "[execution]\nmode = \"user\"", "");
+        validate_storage_execution(&config, None).unwrap();
+        let err = validate_storage_execution(
+            &config,
+            Some(&[ExecutionMode::Pooled, ExecutionMode::Conversation]),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("mode = \"user\"") && err.contains("advertises"), "{err}");
+        assert!(validate_storage_execution(&config, Some(&ExecutionMode::ALL)).is_ok());
+        let err =
+            toml::from_str::<Config>("[execution]\nmode = \"thread\"").unwrap_err().to_string();
+        assert!(err.contains("thread") || err.contains("unknown variant"), "{err}");
+    }
+
+    #[test]
+    fn user_mode_needs_an_authenticated_principal_off_loopback() {
+        let config = deployment(
+            "[storage]\nbackend = \"postgres\"\ndsn = \"postgresql://x\"\npool_size = 8",
+            "[execution]\nmode = \"user\"\nmax_runtimes = 5\nmax_active_turns = 1",
+            "[server]\nbind = \"0.0.0.0\"",
+        );
+        let err = validate_storage_execution(&config, None).unwrap_err().to_string();
+        assert!(err.contains("stable authenticated principal"), "{err}");
+        // On loopback the dev principal is acceptable; budgets are optional there too.
+        let config =
+            deployment("[storage]\nbackend = \"sqlite\"", "[execution]\nmode = \"user\"", "");
+        validate_storage_execution(&config, None).unwrap();
+    }
+
+    #[test]
+    fn budgets_are_explicit_off_loopback_and_unknown_projects_are_named() {
+        let config = deployment(
+            "[storage]\nbackend = \"postgres\"\ndsn = \"postgresql://x\"\npool_size = 8",
+            "[execution]\nmode = \"pooled\"",
+            "[server]\nbind = \"0.0.0.0\"",
+        );
+        let err = validate_storage_execution(&config, None).unwrap_err().to_string();
+        assert!(err.contains("max_runtimes and max_active_turns"), "{err}");
+        let config = deployment(
+            "[storage]\nbackend = \"sqlite\"",
+            "[execution.projects.ghost]\nmode = \"pooled\"",
+            "",
+        );
+        let err = validate_storage_execution(&config, None).unwrap_err().to_string();
+        assert!(err.contains("ghost") && err.contains("not registered"), "{err}");
+        let config = deployment(
+            "[storage]\nbackend = \"sqlite\"",
+            "[execution]\nmode = \"conversation\"\npool_size = 4",
+            "",
+        );
+        assert!(validate_storage_execution(&config, None)
+            .unwrap_err()
+            .to_string()
+            .contains("pooled execution only"));
+    }
+
     #[test]
     fn project_homes_are_separate_and_stable_from_subdirectories() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1124,10 +1590,11 @@ mod tests {
         assert!(validate_ports(&config).unwrap_err().to_string().contains("8102"));
     }
 
-    /// The URL an instance dials for its own configuration has to work for a deployment that has
-    /// no aggregate and no reason to have set the aggregate's URL — the case the fallback exists for.
+    /// The URL an instance dials for its own configuration, and the one its host dials for a
+    /// placement: loopback is right for the local provider and the only honest guess elsewhere, so
+    /// a deployment that binds off loopback states it once as `[server] public_url`.
     #[test]
-    fn the_instance_facing_url_falls_back_from_aggregate_to_public_to_loopback() {
+    fn the_instance_facing_url_falls_back_from_the_public_url_to_loopback() {
         let mut config = Config::default();
         config.server.port = 9001;
         assert_eq!(config.instance_facing_url(), "http://127.0.0.1:9001");
@@ -1137,13 +1604,6 @@ mod tests {
             config.instance_facing_url(),
             "https://ragbits.example.com",
             "trailing slash dropped"
-        );
-
-        config.aggregate.url = Some("http://launcher.rb2.svc:8000".into());
-        assert_eq!(
-            config.instance_facing_url(),
-            "http://launcher.rb2.svc:8000",
-            "a deployment that answered this question for the aggregate answered it for everyone"
         );
     }
 

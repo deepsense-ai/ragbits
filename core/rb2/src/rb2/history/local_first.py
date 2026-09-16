@@ -28,7 +28,7 @@ conversation reads short until the aggregate returns — and it is the price ADR
 for putting the aggregate on the read path.
 
 Only the async read surface supplements (``aget_conversation``, ``aload_events``,
-``alist_conversations``, ``amaterialize``, ``RedbBlobStore.aget``): the sync methods run inside
+``alist_conversations``, ``amaterialize``, ``RecordBlobStore.aget``): the sync methods run inside
 a turn's write transaction or a worker thread, where a network round-trip is exactly what
 ADR 0014 forbids holding a view across. ``next_turn_index`` stays local as well — numbering
 after a handover is the lease's business (ADR 0027, deepsense-ai/ragbits#155), which

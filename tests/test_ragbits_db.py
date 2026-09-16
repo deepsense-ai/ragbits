@@ -12,6 +12,7 @@ import stat
 import string
 import subprocess
 import sys
+import threading
 
 import pytest
 from rb2.db import (
@@ -22,12 +23,15 @@ from rb2.db import (
     NamespaceViolationError,
     Schema,
     SchemaVersionError,
+    SqliteFormatError,
+    SqliteOptions,
     TableSpec,
     apply_schemas,
     pack_key,
     prefix_range,
     unpack_key,
 )
+from rb2.db.sqlite import SqliteBackend
 
 CORE = ModuleHandle("core")
 OTHER = ModuleHandle("feedback")
@@ -230,6 +234,60 @@ def test_ordered_binary_keys_and_empty_table_discovery(db):
         assert view.prefix("core/rows", limit=0) == []
 
 
+def test_writers_serialize_across_threads(db):
+    """Every backend has one writer at a time: concurrent read-modify-write never loses an
+    increment (redb: the native write slot; SQLite: the writer lock; PostgreSQL: the guard)."""
+
+    def worker():
+        for _ in range(25):
+            with db.write_sync("core") as txn:
+                count = (txn.get("core/counter", ("key",)) or {"n": 0})["n"]
+                txn.put("core/counter", ("key",), {"n": count + 1})
+
+    threads = [threading.Thread(target=worker) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    with db.read() as view:
+        assert view.get("core/counter", ("key",)) == {"n": 100}
+
+
+def test_concurrent_readers_see_whole_batches_while_a_writer_commits(db):
+    """A snapshot is all-or-nothing: readers running alongside a writer that commits batches of
+    rows never observe a partial batch, and never block the writer."""
+    t = CORE.table("batches")
+    batches, rows_per_batch = 20, 10
+    stop = threading.Event()
+    failures: list[str] = []
+
+    def writer():
+        for batch in range(batches):
+            with db.write_sync("core") as txn:
+                for i in range(rows_per_batch):
+                    txn.put(t, (batch, i), {"batch": batch})
+        stop.set()
+
+    def reader():
+        while not stop.is_set():
+            with db.read() as view:
+                count = view.count(t)
+                rows = view.prefix(t)
+                if count % rows_per_batch or len(rows) != count:
+                    failures.append(f"partial batch visible: count={count} rows={len(rows)}")
+                    return
+
+    readers = [threading.Thread(target=reader) for _ in range(3)]
+    w = threading.Thread(target=writer)
+    for thread in [w, *readers]:
+        thread.start()
+    for thread in [w, *readers]:
+        thread.join()
+    assert not failures, failures[0]
+    with db.read() as view:
+        assert view.count(t) == batches * rows_per_batch
+
+
 def test_postgres_process_writers_serialize_and_reopen(db):
     if db.path.parts[0] != "postgres":
         pytest.skip("redb excludes a second opener; PostgreSQL permits multiple workers")
@@ -341,6 +399,190 @@ def test_claim_loss_inside_write_rolls_back_before_commit(db):
                 claim.close()
     with db.read() as view:
         assert view.get("core/rows", ("key",)) is None
+
+
+# -- SQLite record backend: one local file, one host owner ----------------------------------------
+# The shared contracts above run on SQLite through the ``storage_db`` fixture; this section is
+# what is specific to the backend: host ownership, read-only inspection, file-format refusal,
+# fencing of a superseded run, and the sidecar files' modes.
+
+_SQLITE_OPENER = """
+import sys
+from rb2.db import Database, DatabaseLockedError
+try:
+    db = Database.open_sqlite(sys.argv[1])
+except DatabaseLockedError:
+    print('locked')
+else:
+    print('acquired')
+    db.close()
+"""
+
+
+def _is_sqlite(db) -> bool:
+    return isinstance(db._native, SqliteBackend)
+
+
+def test_sqlite_second_owner_is_refused_in_process_and_across_processes(tmp_path):
+    path = tmp_path / "host.sqlite"
+    db = Database.open_sqlite(path, options=SqliteOptions(owner="host-a"))
+    try:
+        with pytest.raises(DatabaseLockedError, match=rf"held by pid {os.getpid()} on .*\(host-a\)"):
+            Database.open_sqlite(path)
+        result = subprocess.run([sys.executable, "-c", _SQLITE_OPENER, str(path)], capture_output=True, text=True)
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.strip() == "locked"
+    finally:
+        db.close()
+    result = subprocess.run([sys.executable, "-c", _SQLITE_OPENER, str(path)], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "acquired"
+
+
+def test_sqlite_ownership_outlives_close_until_open_views_exit(tmp_path):
+    path = tmp_path / "views.sqlite"
+    db = Database.open_sqlite(path)
+    with db.write_sync("core") as txn:
+        txn.put("core/rows", ("k",), {"v": 1})
+    with db.read() as view:
+        db.close()
+        with pytest.raises(DatabaseLockedError):
+            Database.open_sqlite(path)
+        assert view.get("core/rows", ("k",)) == {"v": 1}  # the open snapshot is still served
+    successor = Database.open_sqlite(path)
+    successor.close()
+
+
+def test_sqlite_read_only_handle_coexists_with_the_owner_and_refuses_writes_and_claims(tmp_path):
+    path = tmp_path / "inspect.sqlite"
+    with pytest.raises(FileNotFoundError):
+        Database.open_sqlite(path, options=SqliteOptions(read_only=True))
+    owner = Database.open_sqlite(path)
+    inspector = Database.open_sqlite(path, options=SqliteOptions(read_only=True))
+    try:
+        with owner.write_sync("core") as txn:
+            txn.put("core/rows", ("k",), {"v": 1})
+        with inspector.read() as view:
+            assert view.get("core/rows", ("k",)) == {"v": 1}
+            assert view.tables() == ["core/rows"]
+        with pytest.raises(PermissionError):
+            with inspector.write_sync("core"):
+                pass
+        with pytest.raises(PermissionError):
+            inspector.try_claim_conversation("tenant", "conversation")
+        with pytest.raises(PermissionError):
+            inspector.compact()
+        # The inspector never took ownership: the owner's successor is refused, not the inspector.
+        with pytest.raises(DatabaseLockedError):
+            Database.open_sqlite(path)
+    finally:
+        inspector.close()
+        owner.close()
+
+
+def test_sqlite_refuses_a_redb_file_or_junk_in_place(tmp_path):
+    redb_path = tmp_path / "old.redb"
+    Database.open(redb_path).close()
+    with pytest.raises(SqliteFormatError, match="redb database"):
+        Database.open_sqlite(redb_path)
+    junk = tmp_path / "junk.sqlite"
+    junk.write_bytes(b"definitely not a database")
+    with pytest.raises(SqliteFormatError, match="not a SQLite database"):
+        Database.open_sqlite(junk)
+    assert junk.read_bytes() == b"definitely not a database"  # refused, never rewritten
+
+
+def test_sqlite_successor_claim_fences_a_run_the_owner_lost_track_of(db):
+    """The in-process claim set decides admission; the fencing token in the file is what makes a
+    stale run fail even if the owner's bookkeeping has already forgotten it."""
+    if not _is_sqlite(db):
+        pytest.skip("SQLite fencing tokens")
+    old = db.try_claim_conversation("tenant", "conversation")
+    assert old is not None
+    with db.claim_scope(old):
+        with db.write_sync("core") as txn:
+            txn.put("core/rows", ("key",), {"v": "old"})
+    # Simulate the owner losing the claim without the run noticing (the claim is not closed).
+    db._native._claims.clear()
+    successor = db.try_claim_conversation("tenant", "conversation")
+    assert successor is not None
+    try:
+        with db.claim_scope(successor):
+            with db.write_sync("core") as txn:
+                txn.put("core/rows", ("key",), {"v": "new"})
+        with db.claim_scope(old):
+            with pytest.raises(ConversationClaimLost, match="stale"):
+                with db.write_sync("core") as txn:
+                    txn.put("core/rows", ("key",), {"v": "stale"})
+        with db.read() as view:
+            assert view.get("core/rows", ("key",)) == {"v": "new"}
+    finally:
+        old.close()
+        successor.close()
+
+
+def test_sqlite_claims_do_not_survive_a_new_owner(tmp_path):
+    path = tmp_path / "claims.sqlite"
+    db = Database.open_sqlite(path)
+    claim = db.try_claim_conversation("tenant", "conversation")
+    assert claim is not None
+    db.close()  # the owner goes away with the claim still held — a crash, in effect
+    reopened = Database.open_sqlite(path)
+    try:
+        fresh = reopened.try_claim_conversation("tenant", "conversation")
+        assert fresh is not None
+        fresh.close()
+    finally:
+        reopened.close()
+
+
+def test_sqlite_options_are_validated():
+    with pytest.raises(ValueError):
+        SqliteOptions(synchronous="SOMETIMES")
+    with pytest.raises(ValueError):
+        SqliteOptions(busy_timeout_s=-1)
+
+
+def test_sqlite_codec_survives_reopen_and_stores_only_encoded_bytes(tmp_path):
+    from rb2.db import values
+
+    class Reverse:
+        def encode(self, table, key, value):
+            return value[::-1]
+
+        def decode(self, table, key, value):
+            return value[::-1]
+
+    path = tmp_path / "encoded.sqlite"
+    db = Database.open_sqlite(path, codec=Reverse())
+    with db.write_sync("core") as txn:
+        txn.put("core/events", ("a",), {"text": "persisted secret"})
+    with db.read() as view:
+        raw = view._txn.get("core/events", pack_key("a"))
+        assert b"persisted secret" not in raw
+        assert values.loads(raw[::-1]) == {"text": "persisted secret"}
+    db.close()
+    reopened = Database.open_sqlite(path, codec=Reverse())
+    try:
+        with reopened.read() as view:
+            assert view.get("core/events", ("a",)) == {"text": "persisted secret"}
+    finally:
+        reopened.close()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
+def test_sqlite_file_and_sidecars_are_owner_only(tmp_path):
+    path = tmp_path / "state" / "host.sqlite"
+    db = Database.open_sqlite(path)
+    try:
+        with db.write_sync("core") as txn:
+            txn.put("core/rows", ("k",), {"v": 1})
+        for sidecar in (path, path.with_name("host.sqlite.lock"), path.with_name("host.sqlite-wal")):
+            assert sidecar.exists(), sidecar
+            assert stat.S_IMODE(sidecar.stat().st_mode) == 0o600, sidecar
+        assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
+    finally:
+        db.close()
 
 
 # -- at-rest access control --------------------------------------------------------------------

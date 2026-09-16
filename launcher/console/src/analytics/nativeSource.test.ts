@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { describeFacts, nativePanels, nativeSource, nativeTables, type FactsPayload } from './nativeSource'
 
 const payload = {
-    scope: { all_tenants: true, agents: ['classifier'], limit: 10, source: 'aggregate' },
+    scope: { all_tenants: true, agents: ['classifier'], limit: 10, source: 'host' },
     stats: {
         total_conversations: 3, scanned_conversations: 3, returned_conversations: 2, returned_rows: 9,
         annotated_conversations: 1, annotation_facts: 4, returned_annotation_facts: 4, inexact_time_facts: 0,
@@ -50,6 +50,6 @@ describe('the native conversation source', () => {
     it('carries the launcher transcript reader through to row links', async () => {
         vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(payload))))
         const load = await nativeSource.load({ name: 'travel', native: true, datasets: false }, new AbortController().signal)
-        expect(load?.conversationReader).toBe('aggregate')
+        expect(load?.conversationReader).toBe('host')
     })
 })

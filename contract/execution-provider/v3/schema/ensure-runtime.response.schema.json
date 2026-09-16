@@ -1,0 +1,8 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ragbits.dev/contract/execution-provider/v3/ensure-runtime.response.schema.json",
+  "allOf": [
+    { "$ref": "defs.schema.json#/$defs/scope_status" },
+    { "type": "object", "required": ["created"] }
+  ]
+}

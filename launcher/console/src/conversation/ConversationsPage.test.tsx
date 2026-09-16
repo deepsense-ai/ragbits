@@ -31,7 +31,7 @@ function serving(projects: unknown, conversations: unknown) {
     return vi.fn((url: string) =>
         Promise.resolve({
             ok: true,
-            json: async () => (url.includes('/aggregate/projects') ? projects : conversations),
+            json: async () => (url.includes('/console/projects') ? projects : conversations),
             text: async () => '',
         })
     )

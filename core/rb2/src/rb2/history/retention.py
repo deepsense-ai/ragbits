@@ -75,6 +75,9 @@ from datetime import timedelta
 
 from rb2.db import Context, Database, ReadView, WriteView
 
+from . import host_schema as hs
+from .checkpoints import discard_conversation_in
+from .host_schema import CHECKPOINTS_BY_CONVERSATION
 from .memory_journal import prune_superseded
 from .replication import enqueue_erase
 from .tables import (
@@ -195,6 +198,20 @@ def _delete_conversation_blob_rows(txn: WriteView, tenant_id: str, conversation_
     return removed, refs
 
 
+def _host_tables_in(view) -> bool:
+    """Whether this database carries the host module's tables (ADR 0127).
+
+    Retention runs against legacy files too — an instance that predates the host schema, a file a
+    tool opened read-only — and neither the capability revocation nor the staged-checkpoint sweep
+    may turn an erase into a failure there. Discovery over declaration: what is on disk decides.
+    """
+    try:
+        tables = set(view.tables())
+    except Exception:  # pragma: no cover - a backend that cannot enumerate has nothing to sweep
+        return False
+    return hs.RUNS_BY_CONVERSATION.full in tables and CHECKPOINTS_BY_CONVERSATION.full in tables
+
+
 def _delete_claude_sessions(
     txn: WriteView, tenant_id: str, conversation_id: str, provider_session_id: str | None
 ) -> int:
@@ -247,6 +264,7 @@ def _erase_content_classes(
         "conversation_blobs": 0,
         "claude_sessions": 0,
         "memory_journal": 0,
+        "staged_checkpoints": 0,
     }
     refs: list[str] = []
     row_dirty = False
@@ -275,6 +293,13 @@ def _erase_content_classes(
             txn, tenant_id, conversation_id, row.get("provider_session_id")
         )
         counts["memory_journal"] = txn.delete_prefix(MEMORY_JOURNAL, tenant_id, conversation_id)
+        # Staged SDK checkpoints are agent memory that has not been committed yet (ADR 0127 §0.8):
+        # a run that was mid-turn when this ran holds the conversation's content under its fence,
+        # and leaving it would be a purge that spared the newest copy of what it deleted. Host
+        # tables, reached through the host-scoped view of this same transaction, so the sweep is
+        # atomic with the rest of the class.
+        if _host_tables_in(txn):
+            counts["staged_checkpoints"] = discard_conversation_in(txn, tenant_id, conversation_id)
         if row.get("provider_session_id") is not None:
             row["provider_session_id"] = None
             row_dirty = True
@@ -384,6 +409,7 @@ def purge_conversation_data(
         "conversation_blobs": 0,
         "claude_sessions": 0,
         "memory_journal": 0,
+        "staged_checkpoints": 0,
         "memory_journal_pruned": 0,
         "skipped_active": 0,
         "skipped_unacknowledged": 0,
@@ -430,6 +456,8 @@ def _erase_in(
         "conversation_blobs": 0,
         "claude_sessions": 0,
         "memory_journal": 0,
+        "staged_checkpoints": 0,
+        "revoked_runs": 0,
         "attachment_blobs": 0,
         "turns": 0,
         "llm_calls": 0,
@@ -445,6 +473,15 @@ def _erase_in(
     row = txn.get(CONVERSATIONS, (tenant_id, conversation_id))
     if row is None or row["status"] == "deleted":
         return counts
+
+    # Before anything is deleted: stop honouring the capability of every run still live on this
+    # conversation (ADR 0127 §0.8 — "erasure and revocation must invalidate active capabilities so
+    # late writes cannot resurrect deleted data"). A run that loaded the conversation before the
+    # delete landed is refused at its next operation and at its commit, and the gravestone below
+    # closes the same window for the legacy in-process path.
+    counts["revoked_runs"] = (
+        len(hs.revoke_conversation_in(txn, tenant_id, conversation_id)) if _host_tables_in(txn) else 0
+    )
 
     class_counts, attachment_refs = _erase_content_classes(
         txn, tenant_id, conversation_id, row, replay=True, memory=True
@@ -690,6 +727,8 @@ def purge(
         "claude_sessions": 0,
         "memory_journal": 0,
         "memory_journal_pruned": 0,
+        # Staged, unpromoted SDK checkpoints go with the conversation they belong to.
+        "staged_checkpoints": 0,
         "skipped_active": 0,
         "skipped_unacknowledged": 0,
     }

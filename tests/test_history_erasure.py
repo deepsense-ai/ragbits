@@ -14,7 +14,7 @@ from rb2.core.adapter import TurnContext
 from rb2.core.runtime import _persist_turn
 from rb2.core.session_store import RedbSessionStore
 from rb2.core.store import AguiStore
-from rb2.history.blobs import RedbBlobStore
+from rb2.history.blobs import RecordBlobStore
 from rb2.history.memory_journal import MemoryJournalStore
 from rb2.history.retention import erase_conversation
 from rb2.history.stores import OpenAIAgentsStore
@@ -233,7 +233,7 @@ def test_tombstoned_usage_rows_are_scrubbed_to_pure_billing(db_conn, tenant):
 def test_erase_deletes_attachment_blobs_but_spares_shared_ones(db_conn, tenant):
     """Transcript payloads reference uploaded bytes as blob:// markers — erasing the transcript
     must empty those lockers too, except ones another conversation still references."""
-    blobs = RedbBlobStore(db_conn)
+    blobs = RecordBlobStore(db_conn)
     own_ref = blobs.put(b"private image bytes", "image/png", tenant_id=tenant)
     shared_ref = blobs.put(b"shared image bytes", "image/png", tenant_id=tenant)
 
@@ -327,7 +327,7 @@ def test_dropped_turn_gcs_its_orphan_blobs_but_spares_shared(db_conn, tenant):
     """A turn whose persist is dropped (it targeted an erased gravestone) leaves the blobs it
     dehydrated during the run un-linked — GC them, but spare one whose bytes another live
     conversation still owns (content-addressed dedup)."""
-    blobs = RedbBlobStore(db_conn)
+    blobs = RecordBlobStore(db_conn)
     store = AguiStore(db_conn, sdk="stub")
 
     orphan = blobs.put(b"orphan bytes", "text/plain", tenant_id=tenant)  # only this dropped turn wrote it
@@ -393,7 +393,7 @@ def test_erase_collects_serve_path_attachments_via_links(db_conn, tenant):
     """Serve-path events carry the download form `/blobs/<sha>` — normalised into the blob-ref
     bookkeeping either way — but the authoritative collection path is the conversation's blob
     *links* (conversation_blobs), which erase must delete along with the transcript."""
-    blobs = RedbBlobStore(db_conn)
+    blobs = RecordBlobStore(db_conn)
     ref = blobs.put(b"served attachment bytes", "image/png", tenant_id=tenant)
 
     store = AguiStore(db_conn, sdk="stub")
@@ -422,7 +422,7 @@ def test_erase_collects_serve_path_attachments_via_links(db_conn, tenant):
 def test_erase_spares_blob_linked_by_another_conversation(db_conn, tenant):
     """Content-addressed dedup: the same bytes uploaded into two conversations share one blob
     row — erasing one conversation must not empty the other's locker."""
-    blobs = RedbBlobStore(db_conn)
+    blobs = RecordBlobStore(db_conn)
     ref = blobs.put(b"shared upload bytes", "image/png", tenant_id=tenant)
 
     store = AguiStore(db_conn, sdk="stub")

@@ -18,7 +18,7 @@ from rb2.core.access import AccessPolicy, OwnerOnlyAccess, resolve_access
 from rb2.core.extension import Extension
 from rb2.core.identity import Principal
 from rb2.core.store import AguiStore, Permission
-from rb2.history.blobs import RedbBlobStore, record_blob_refs
+from rb2.history.blobs import RecordBlobStore, record_blob_refs
 from rb2.history.retention import delete_tenant
 from rb2.serve.app import build_fastapi_app
 from rb2.serve.routes import api_endpoints
@@ -152,7 +152,7 @@ def test_a_conversation_is_unreachable_by_a_non_owner_without_shares(shareless_c
 
 def test_a_blob_is_unreachable_by_a_non_owner_without_shares(shareless_client, db_conn, tenant):
     shareless_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
-    ref = RedbBlobStore(db_conn).put(b"private artifact", "text/plain", tenant_id=tenant)
+    ref = RecordBlobStore(db_conn).put(b"private artifact", "text/plain", tenant_id=tenant)
     with db_conn.write_sync("core") as txn:
         record_blob_refs(txn, tenant, "c1", [ref], link=True)
     blob_id = ref.removeprefix("blob://")

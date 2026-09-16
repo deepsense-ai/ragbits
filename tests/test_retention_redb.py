@@ -2,14 +2,14 @@
 
 Self-contained (a tmp redb file per test) — no external services, no shared fixtures. Builds a
 small but complete conversation through the real stores (AguiStore turn + events + blob links,
-RedbBlobStore bytes, memory journal, shares, pending shares) and then erases it.
+RecordBlobStore bytes, memory journal, shares, pending shares) and then erases it.
 """
 
 from __future__ import annotations
 
 import pytest
 from rb2.core.store import AguiStore, Permission
-from rb2.history.blobs import RedbBlobStore
+from rb2.history.blobs import RecordBlobStore
 from rb2.history.memory_journal import MemoryJournalStore
 from rb2.history.retention import erase_conversation
 from rb2.history.stores.base import ConversationErasedError
@@ -50,7 +50,7 @@ def _build_conversation(db: Database, conversation_id: str, *, linked: bytes, me
     """One realistic conversation: a turn with events, a linked attachment blob, an optional
     mention-only blob ref inside an event payload, memory journal rows, a grant, and a pending
     share. Returns the refs used."""
-    blobs = RedbBlobStore(db)
+    blobs = RecordBlobStore(db)
     linked_ref = blobs.put(linked, "image/png", tenant_id=TENANT)
     mentioned_ref = blobs.put(mentioned, "image/png", tenant_id=TENANT) if mentioned is not None else None
 

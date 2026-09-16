@@ -1,10 +1,10 @@
 # Analytics
 
 The launcher-only read model and the labelling vocabulary it exists to count: annotations written
-in the turn transaction, and the facts, pulse and spend read back from the embedded history
-in-process or from the aggregate in the launcher. Home of `analytics/rb2-analytics` and
-`analytics/rb2-annotations`; also speaks for the launcher's `analytics.rs`,
-`analytics_layout.rs` and the console's analytics page.
+in the turn transaction, and the facts, pulse and spend read back from the record — in the project's
+own process, or by its host for the console (ADR 0127). Home of `analytics/rb2-analytics` and
+`analytics/rb2-annotations`; also speaks for the shared calculation in `core/rb2-db/analytics`,
+the launcher's `analytics_layout.rs` and the console's analytics page.
 
 ## Language
 
@@ -61,8 +61,8 @@ tables and a summary computed over the whole scan; bounded by a deadline and a r
 _Avoid_: query, report, aggregation
 
 **Analytics reader**:
-One source of a scan's conversation records: the embedded history or the launcher's aggregate,
-answering under the same calculation rules.
+One source of a scan's conversation records — the project's own process or its host — answering
+under the same calculation rules, which live once in `core/rb2-db/analytics`.
 _Avoid_: analytics port, second implementation
 
 **Pulse**:

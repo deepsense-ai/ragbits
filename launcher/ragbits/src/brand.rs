@@ -41,24 +41,13 @@ pub const ENV_LAUNCHER_PUBLIC_KEY: &str = "RAGBITS_LAUNCHER_PUBLIC_KEY";
 /// The credential the launcher presents to a remote execution provider, sent unchanged as the
 /// `Authorization` header of every contract call (`contract/execution-provider/v1.md`).
 pub const ENV_PROVIDER_CREDENTIAL: &str = "RAGBITS_PROVIDER_CREDENTIAL";
-/// Where an instance replicates to and reads evicted history from: the launcher's aggregate API
-/// (ADR 0031), as a URL reachable from the instance.
-pub const ENV_AGGREGATE_URL: &str = "RAGBITS_AGGREGATE_URL";
-/// The project-scoped bearer token the launcher minted for that API (`crate::aggregate`).
-pub const ENV_AGGREGATE_TOKEN: &str = "RAGBITS_AGGREGATE_TOKEN";
 /// Where an instance reads its own project's configuration from: this launcher's origin, as a URL
-/// reachable from the instance (`crate::project_config`). Handed with `ENV_PROJECT_TOKEN` and, like
-/// the aggregate pair, useless without it — and unlike `RAGBITS_LAUNCHER`, which says only that a
-/// launcher supervises this process, neither of these authorizes the instance to do anything.
+/// reachable from the instance (`crate::project_config`). Handed with `ENV_PROJECT_TOKEN` and
+/// useless without it — and unlike `RAGBITS_LAUNCHER`, which says only that a launcher supervises this
+/// process, neither of these authorizes the instance to do anything.
 pub const ENV_LAUNCHER_URL: &str = "RAGBITS_LAUNCHER_URL";
-/// The project-scoped bearer token for that origin (`crate::identity`, project scope): read-only,
-/// and separate from the aggregate's so that whether a deployment replicates has no bearing on
-/// whether an operator can configure a project.
+/// The project-scoped bearer token for that origin (`crate::identity`, project scope): read-only.
 pub const ENV_PROJECT_TOKEN: &str = "RAGBITS_PROJECT_TOKEN";
-/// Postgres DSN for the aggregate when `[aggregate] engine = "postgres"`. Read by the *launcher*,
-/// never handed to an instance: environment beats `config.toml` so the credential stays off the
-/// data volume, the way `RAGBITS_PROVIDER_CREDENTIAL` does.
-pub const ENV_AGGREGATE_DSN: &str = "RAGBITS_AGGREGATE_DSN";
 pub const LAUNCHER_TOKEN_HEADER: &str = "x-ragbits-launcher-token";
 /// Names the instance a relayed admin call reached (`admin::relay_to_project`): a revisioned
 /// project keeps a user directory per instance, so the console must know which one answered.

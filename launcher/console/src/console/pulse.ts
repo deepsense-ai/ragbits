@@ -42,11 +42,7 @@ export interface Pulse {
     }[]
     /** False when the scan was truncated: the series may undercount and must say so. */
     exact: boolean
-    /**
-     * `"aggregate"` when the launcher answered from its own replicated copy, absent when it relayed
-     * to a running instance. Only the first means a transcript can be opened from here: a relay
-     * proves the project is up, not that this launcher keeps a copy of what was said.
-     */
+    /** `"host"` when the project's host answered, which is the side that holds the transcript. */
     source?: string
 }
 

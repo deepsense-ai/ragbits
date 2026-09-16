@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import pytest
 from rb2.history.aggregate import conversation_stats, cost_by_model, overview, transcript
-from rb2.history.blobs import RedbBlobStore, make_ref
+from rb2.history.blobs import RecordBlobStore, make_ref
 from rb2.history.stores import ClaudeAgentStore, OpenAIAgentsStore, PydanticAIStore
 from rb2.history.stores.base import list_conversations
 from rb2.history.tables import BLOBS, CONVERSATIONS, LLM_CALLS, MESSAGES, TURNS
@@ -130,7 +130,7 @@ def test_claude_store_roundtrip_and_session(db_conn, tenant):
 
 
 def test_blob_store_dedup_and_get(db_conn, tenant):
-    blobs = RedbBlobStore(db_conn)
+    blobs = RecordBlobStore(db_conn)
     ref1 = blobs.put(b"abc", "image/png", tenant_id=tenant)
     ref2 = blobs.put(b"abc", "image/png", tenant_id=tenant)  # identical bytes -> same ref, single row
     assert ref1 == ref2 == make_ref(b"abc")
@@ -257,7 +257,7 @@ def test_conversation_ids_are_tenant_scoped(db_conn, tenant, tenant2):
 
 def test_blob_dedup_is_per_tenant(db_conn, tenant, tenant2):
     """Identical bytes uploaded by two tenants must be readable by both (no cross-tenant sharing)."""
-    blobs = RedbBlobStore(db_conn)
+    blobs = RecordBlobStore(db_conn)
     ref_a = blobs.put(b"shared-bytes", "image/png", tenant_id=tenant)
     ref_b = blobs.put(b"shared-bytes", "image/png", tenant_id=tenant2)
     assert ref_a == ref_b  # content-addressed: same ref

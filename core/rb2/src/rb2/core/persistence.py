@@ -2,14 +2,22 @@
 
 from __future__ import annotations
 
+import json
+import logging
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Protocol
 
-from .adapter import MemoryOutcome
+from rb2.db import WriteView
+
+from rb2.history.memory_journal import MemoryJournalStore, journal_delta
+
+from .adapter import AdapterCut, MemoryOutcome, NoMemory, Rewritten, SelfManaged
 from .events import assistant_text_from_events
 
 if TYPE_CHECKING:
     from .adapter import TurnContext
+
+logger = logging.getLogger("ragbits.persistence")
 
 
 class PersistencePolicyError(RuntimeError):
@@ -78,3 +86,64 @@ def apply_record(record: TurnRecord, ctx: TurnContext, events: list[dict], usage
     ctx.user_text = record.user_text
     ctx.assistant_text = assistant_text_from_events(record.events)
     return record.title
+
+
+def journal_turn_memory(
+    journal: MemoryJournalStore,
+    tenant_id: str,
+    conversation_id: str,
+    outcome: MemoryOutcome,
+    *,
+    base_seq: int | None,
+    prior: bytes | None,
+    txn: WriteView,
+) -> str:
+    """One turn's memory into the journal, inside the caller's open turn transaction (ADR 0015).
+
+    The single place that decides *how* a turn's memory is journalled, shared by the two writers
+    that persist a turn: the in-process runtime (``rb2.core.runtime``) and the host's commit
+    pipeline (``rb2.host.commit_pipeline``, ADR 0127 §4). Two copies of this policy would drift,
+    and the one they would drift on — append-vs-checkpoint — decides whether a conversation's
+    memory is correct.
+
+    Returns ``"checkpoint"``, ``"entry"`` or ``"none"``.
+
+    Precedence, unchanged from the runtime path it was extracted from: the two outcomes that
+    journal nothing (:class:`~rb2.core.adapter.NoMemory`, :class:`~rb2.core.adapter.SelfManaged`)
+    are a no-op, so no caller needs a guard of its own. An adapter checkpoint
+    (:class:`~rb2.core.adapter.Rewritten` — compaction, adapter-detected divergence) always wins.
+    A journal head that moved since ``base_seq`` means a concurrent turn landed first, so appending
+    would concatenate against the wrong base and the full state is written as a checkpoint instead.
+    :class:`~rb2.core.adapter.AdapterCut` entries append. An :class:`~rb2.core.adapter.AppCut`
+    gets the core-side cut against ``prior`` — the state the turn loaded — appending the suffix when
+    the turn only added to it and checkpointing when it rewrote it. ``prior=None`` cuts against an
+    empty state, which is a checkpoint of the whole thing: correct, merely larger.
+
+    Encryption is the journal's own :class:`~rb2.history.memory_journal.PayloadCipher`, so the
+    payload is sealed on the way in wherever the record came from (ADR 0082).
+    """
+    if isinstance(outcome, NoMemory | SelfManaged):
+        return "none"
+    sdk, version = outcome.stamp.sdk, outcome.stamp.version
+
+    def head_moved() -> bool:
+        """A concurrent turn landed while this one ran. Called only when the outcome is not
+        already a rewrite, so a compaction turn does not pay the read to learn what it knows."""
+        return journal.head_seq(tenant_id, conversation_id, txn=txn) != base_seq
+
+    if isinstance(outcome, Rewritten) or head_moved():
+        journal.append_checkpoint(tenant_id, conversation_id, outcome.full, sdk, version, txn=txn)
+        return "checkpoint"
+    if isinstance(outcome, AdapterCut):
+        for payload in outcome.entries:
+            journal.append_entry(tenant_id, conversation_id, payload, sdk, version, txn=txn)
+        return "entry"
+    kind, payload = journal_delta(json.loads(bytes(prior)) if prior else [], json.loads(outcome.full))
+    if kind == "entry":
+        journal.append_entry(tenant_id, conversation_id, payload, sdk, version, txn=txn)
+    else:
+        journal.append_checkpoint(tenant_id, conversation_id, payload, sdk, version, txn=txn)
+    # The per-turn write-amplification meter for the ``init_agent`` function shape: a conversation
+    # logging ``checkpoint`` every turn is paying full-state writes and should be looked at.
+    logger.info("journal write for a served function: %s (conversation=%s)", kind, conversation_id)
+    return kind

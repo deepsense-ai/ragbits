@@ -1025,13 +1025,13 @@ async def test_disconnect_during_persist_still_records_the_turn(db_conn, tenant,
 
 def test_blob_download_forces_attachment(client, db_conn, tenant):
     from rb2.core.store import AguiStore
-    from rb2.history.blobs import RedbBlobStore
+    from rb2.history.blobs import RecordBlobStore
 
     # A blob is only downloadable through a conversation that references it (per-user isolation) — link
     # it to the dev principal's own conversation before downloading.
     client.post("/agui", json=_run_payload("conv-blob", "hi"))
     data = b"# report\n\nhi"
-    ref = RedbBlobStore(db_conn).put(data, "text/markdown", tenant_id=tenant)
+    ref = RecordBlobStore(db_conn).put(data, "text/markdown", tenant_id=tenant)
     AguiStore(db_conn, sdk="stub").link_blobs(tenant, "conv-blob", [ref])
 
     resp = client.get(f"/blobs/{ref.removeprefix('blob://')}")
@@ -1045,10 +1045,10 @@ def test_blob_download_forces_attachment(client, db_conn, tenant):
 
 
 def test_blob_download_is_tenant_scoped(client, db_conn, tenant2):
-    from rb2.history.blobs import RedbBlobStore
+    from rb2.history.blobs import RecordBlobStore
 
     # A blob owned by another tenant is invisible to this client's tenant — 404, not 200.
-    ref = RedbBlobStore(db_conn).put(b"secret", "text/plain", tenant_id=tenant2)
+    ref = RecordBlobStore(db_conn).put(b"secret", "text/plain", tenant_id=tenant2)
     assert client.get(f"/blobs/{ref.removeprefix('blob://')}").status_code == 404
 
 
@@ -1251,12 +1251,12 @@ def test_blob_download_is_scoped_to_the_callers_user(client, db_conn, monkeypatc
     """A blob is downloadable only through a conversation the caller owns — via the
     conversation_blobs link written when the server stored the bytes."""
     from rb2.core.store import AguiStore
-    from rb2.history.blobs import RedbBlobStore
+    from rb2.history.blobs import RecordBlobStore
 
     monkeypatch.setenv("RAGBITS_USER_ID", "alice")
     client.post("/agui", json=_run_payload("conv-mine", "hello"))
 
-    attachment = RedbBlobStore(db_conn).put(b"attachment bytes", "image/png", tenant_id=tenant)
+    attachment = RecordBlobStore(db_conn).put(b"attachment bytes", "image/png", tenant_id=tenant)
     AguiStore(db_conn, sdk="stub").link_blobs(tenant, "conv-mine", [attachment])
 
     monkeypatch.setenv("RAGBITS_USER_ID", "bob")
@@ -1272,10 +1272,10 @@ def test_blob_download_allows_every_owner_of_deduplicated_bytes(client, db_conn,
     every legitimate uploader can download it, not just the first (this is why ownership lives
     in per-conversation link rows, not a single denormalized owner column on `blobs`)."""
     from rb2.core.store import AguiStore
-    from rb2.history.blobs import RedbBlobStore
+    from rb2.history.blobs import RecordBlobStore
 
     data = b"the same bytes, uploaded twice"
-    ref_a = RedbBlobStore(db_conn).put(data, "image/png", tenant_id=tenant)
+    ref_a = RecordBlobStore(db_conn).put(data, "image/png", tenant_id=tenant)
 
     monkeypatch.setenv("RAGBITS_USER_ID", "alice")
     client.post("/agui", json=_run_payload("conv-alice", "hi"))
@@ -1284,7 +1284,7 @@ def test_blob_download_allows_every_owner_of_deduplicated_bytes(client, db_conn,
 
     monkeypatch.setenv("RAGBITS_USER_ID", "bob")
     client.post("/agui", json=_run_payload("conv-bob", "hi"))
-    ref_b = RedbBlobStore(db_conn).put(data, "image/png", tenant_id=tenant)  # dedups to the same row
+    ref_b = RecordBlobStore(db_conn).put(data, "image/png", tenant_id=tenant)  # dedups to the same row
     assert ref_b == ref_a
     store.link_blobs(tenant, "conv-bob", [ref_b])
 

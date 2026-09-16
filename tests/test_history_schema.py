@@ -10,7 +10,7 @@ became a read-path refusal: a row without inline bytes reads as "stored off-data
 from __future__ import annotations
 
 import pytest
-from rb2.history.blobs import RedbBlobStore
+from rb2.db import Database, Schema, TableSpec, apply_schemas
 from rb2.db.schema import SchemaVersionError
 from rb2.history.blobs import RecordBlobStore
 from rb2.history.tables import BLOBS, CORE_SCHEMA, now_utc
@@ -82,4 +82,4 @@ def test_blob_without_inline_bytes_reads_as_stored_off_database(db_conn, tenant)
             },
         )
     with pytest.raises(KeyError, match="off-database"):
-        RedbBlobStore(db_conn).get("blob://" + "0" * 64, tenant_id=tenant)
+        RecordBlobStore(db_conn).get("blob://" + "0" * 64, tenant_id=tenant)

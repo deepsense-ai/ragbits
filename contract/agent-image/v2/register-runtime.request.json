@@ -1,0 +1,10 @@
+{
+  "runtime_id": "travel--canary--conversation--9c1e4d2f-g1-0",
+  "scope_id": "travel--canary--conversation--9c1e4d2f",
+  "generation": 1,
+  "mode": "conversation",
+  "revision": "canary",
+  "contract_version": 2,
+  "ragbits_version": "0.9.0",
+  "max_active_turns": 1
+}

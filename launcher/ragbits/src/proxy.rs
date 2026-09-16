@@ -309,7 +309,6 @@ mod tests {
             client.clone(),
             8000,
             identity.clone(),
-            None,
             crate::project_config::ProjectHandoff::new(
                 "http://127.0.0.1:8000".into(),
                 identity.clone(),
@@ -322,6 +321,7 @@ mod tests {
             }
         }
         AppState {
+            scheduler: crate::scheduler::for_tests(registry.clone(), identity.clone()),
             registry,
             config: Arc::new(tokio::sync::RwLock::new(config)),
             server_port: 8000,
@@ -334,8 +334,6 @@ mod tests {
             started: std::time::Instant::now(),
             admin_auth: None,
             identity,
-            aggregate: None,
-            aggregate_blobs: None,
             analytics_layouts: std::sync::Arc::new(crate::analytics_layout::Store::new(
                 std::env::temp_dir().join("ragbits-proxy-test-layouts.json"),
             )),

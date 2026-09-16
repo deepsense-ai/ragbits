@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ragbits.dev/contract/execution-provider/v3/ensure-runtime.request.schema.json",
+  "type": "object",
+  "required": ["revision_id", "generation", "scope", "host_endpoint", "credential", "agent_env"],
+  "properties": {
+    "revision_id": { "$ref": "defs.schema.json#/$defs/dns_label" },
+    "generation": { "$ref": "defs.schema.json#/$defs/generation" },
+    "scope": {
+      "type": "object",
+      "required": ["mode", "key"],
+      "properties": {
+        "mode": { "$ref": "defs.schema.json#/$defs/mode" },
+        "key": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9_-]+$" }
+      }
+    },
+    "host_endpoint": { "type": "string", "format": "uri" },
+    "credential": { "type": "string", "pattern": "^ragbits1\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$" },
+    "agent_env": { "$ref": "defs.schema.json#/$defs/env" }
+  }
+}

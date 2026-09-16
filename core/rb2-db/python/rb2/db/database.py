@@ -1,7 +1,7 @@
 """The Python face of one redb database file: views, namespaces, and the write discipline.
 
-One process owns one file (redb takes an OS file lock; a second opener fails — see
-:class:`DatabaseLockedError`). Tables are named ``"<module_id>/<table>"``: a module (the core,
+One process owns one file (redb takes an OS file lock, the SQLite backend a sidecar lock; a
+second opener fails — see :class:`DatabaseLockedError`). Tables are named ``"<module_id>/<table>"``: a module (the core,
 or a serve extension) writes only under its own prefix and may read every module's tables.
 Enforcement lives here, in :class:`WriteView` — it is a guard against accidental coupling, not
 a security boundary; extensions are in-process trusted code.
@@ -31,14 +31,17 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
-from . import keys, values
+from . import keys, observe, values
 from ._native import Database as _NativeDatabase
 from ._native import StorageError
 from .claims import ConversationClaim
 from .tables import KeyColumn, TableRef, TableSpec
 from .values import ValueCodec
+
+if TYPE_CHECKING:
+    from .sqlite import SqliteOptions
 
 logger = logging.getLogger("rb2.db")
 
@@ -366,17 +369,64 @@ class Database:
 
     @classmethod
     def open_postgres(
-        cls, dsn: str, *, schema: str = "ragbits", codec: ValueCodec | None = None, read_only: bool = False
+        cls,
+        dsn: str,
+        *,
+        schema: str = "ragbits",
+        codec: ValueCodec | None = None,
+        read_only: bool = False,
+        **budget: Any,
     ) -> Database:
         """Open the optional PostgreSQL backend (install ``rb2-db[postgres]``).
 
         ``read_only=True`` skips bootstrap DDL and refuses writes and conversation
         claims. The destination must already exist.
+        ``budget`` is the connection budget, forwarded to
+        :class:`~rb2.db.postgres.PostgresBackend`: ``pool_size`` (record transactions),
+        ``max_claims`` (leased claim sessions), ``acquire_timeout`` and ``max_idle_seconds``.
+        The process holds at most ``pool_size + max_claims`` connections.
         The diagnostic path deliberately omits the DSN, which may contain credentials.
         """
         from .postgres import PostgresBackend
 
-        return cls(PostgresBackend(dsn, schema, read_only=read_only), Path(f"postgres/{schema}"), codec=codec)
+        return cls(PostgresBackend(dsn, schema, read_only=read_only, **budget), Path(f"postgres/{schema}"), codec=codec)
+
+    @classmethod
+    def open_sqlite(
+        cls, path: str | Path, *, codec: ValueCodec | None = None, options: SqliteOptions | None = None
+    ) -> Database:
+        """Open the SQLite record backend: one local file, one trusted host owner.
+
+        The file (and its directory) is created owner-only exactly as a redb file is. The
+        opener takes exclusive ownership for as long as the handle is open; a second owner —
+        another process or another handle in this one — is refused with
+        :class:`DatabaseLockedError`, naming the current owner when the file records one.
+        ``options.read_only`` opens an inspection handle instead, which does not own the file,
+        refuses writes and claims, and never creates a database. A path that holds a redb file
+        (or anything that is not SQLite) is refused rather than reinterpreted; import it into a
+        new path instead. See :mod:`rb2.db.sqlite` for the semantics.
+        """
+        from .sqlite import DatabaseOwnedError, SqliteBackend, SqliteOptions, read_owner_info
+
+        options = options or SqliteOptions()
+        path = Path(path)
+        if not options.read_only:
+            path.parent.mkdir(parents=True, mode=DB_DIR_MODE, exist_ok=True)
+            _claim_private_file(path)
+        try:
+            backend = SqliteBackend(path, options)
+        except DatabaseOwnedError as exc:
+            owner = read_owner_info(path)
+            held_by = (
+                f"; held by pid {owner['pid']} on {owner['host']}"
+                + (f" ({owner['label']})" if owner.get("label") else "")
+                if owner
+                else ""
+            )
+            raise DatabaseLockedError(
+                f"another server owns this agent's database ({path}){held_by}; stop it before starting a second one"
+            ) from exc
+        return cls(backend, path, codec=codec)
 
     def close(self) -> None:
         """Release this handle and refuse new transactions; repeated close is harmless.
@@ -384,10 +434,15 @@ class Database:
         The owner must stop work using this database before closing it. Existing transaction
         views retain their native handles until they exit; closing does not interrupt or roll
         back a transaction in progress. The file lock is released once those views also exit.
+        A server backend closes its idle pooled connections here; lent ones close on return.
         """
-        self._native = None
+        native, self._native = self._native, None
         self._commit_hooks.clear()
         self.outbox_writer = None
+        # The redb module releases its file lock when the last handle is dropped; a backend
+        # that owns connections (SQLite) releases ownership explicitly, once open views exit.
+        if native is not None and hasattr(native, "close"):
+            native.close()
 
     def _require_native(self) -> Any:
         native = self._native
@@ -397,19 +452,32 @@ class Database:
 
     def try_claim_conversation(self, tenant: str, conversation_id: str) -> ConversationClaim | None:
         """Try admission without queueing behind another run; call on a worker thread."""
+        started = time.monotonic()
         native = self._require_native()
         if hasattr(native, "try_claim_conversation"):
-            return native.try_claim_conversation(tenant, conversation_id)
+            claim = native.try_claim_conversation(tenant, conversation_id)
+            observe.emit(
+                observe.CLAIM_ATTEMPT,
+                outcome="granted" if claim is not None else "busy",
+                wait_s=time.monotonic() - started,
+                backend="redb",
+            )
+            return claim
         key = (tenant, conversation_id)
         with self._claims_guard:
             if key in self._claimed:
+                observe.emit(
+                    observe.CLAIM_ATTEMPT, outcome="busy", wait_s=time.monotonic() - started, backend="redb"
+                )
                 return None
             self._claimed.add(key)
 
         def release() -> None:
             with self._claims_guard:
                 self._claimed.discard(key)
+            observe.emit(observe.CLAIM_RELEASE, reused=False, backend="redb")
 
+        observe.emit(observe.CLAIM_ATTEMPT, outcome="granted", wait_s=time.monotonic() - started, backend="redb")
         return ConversationClaim(release)
 
     async def aclaim_conversation(self, tenant: str, conversation_id: str) -> ConversationClaim | None:

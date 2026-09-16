@@ -1,0 +1,5 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ragbits.dev/contract/execution-provider/v3/scope-status.response.schema.json",
+  "$ref": "defs.schema.json#/$defs/scope_status"
+}

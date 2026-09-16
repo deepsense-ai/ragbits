@@ -72,7 +72,7 @@ const listing = (
         providers: ['google'],
         ...directory,
     },
-    usage: { available: true, source: 'aggregate', exact: true, window: null, unattributed },
+    usage: { available: true, source: 'host', exact: true, window: null, unattributed },
 })
 
 describe('displayName', () => {
@@ -228,8 +228,8 @@ describe('usageAvailability', () => {
     it('separates "no usage to be had" from "nobody has used it"', () => {
         const base = listing([])
         expect(usageAvailability(base)).toBe('ok')
-        // No aggregate, or a project it has never heard from. Every row's usage is unknown — which
-        // the tab must not render as zero.
+        // The project's host could not answer. Every row's usage is unknown — which the tab must
+        // not render as zero.
         expect(usageAvailability({ ...base, usage: { ...base.usage, available: false } })).toBe('none')
     })
 })

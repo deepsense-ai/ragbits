@@ -10,7 +10,7 @@ the event loop, sync callers untouched.
 from __future__ import annotations
 
 from rb2.core.store import AguiStore
-from rb2.history.blobs import RedbBlobStore
+from rb2.history.blobs import RecordBlobStore
 from rb2.history.retention import aerase_conversation
 
 
@@ -49,7 +49,7 @@ async def test_arename_conversation(db_conn, tenant):
 
 
 async def test_blob_aput_aget_roundtrip(db_conn, tenant):
-    blobs = RedbBlobStore(db_conn)
+    blobs = RecordBlobStore(db_conn)
     ref = await blobs.aput(b"bytes", "application/octet-stream", tenant_id=tenant)
 
     assert ref == blobs.put(b"bytes", "application/octet-stream", tenant_id=tenant)  # content-addressed
@@ -64,7 +64,7 @@ async def test_concurrent_wrappers_on_one_database_are_safe(db_conn, tenant):
     import asyncio
 
     store = AguiStore(db_conn)
-    blobs = RedbBlobStore(db_conn)
+    blobs = RecordBlobStore(db_conn)
 
     with store.turn(tenant, "c1"):
         store.append_events(tenant, "c1", 0, None, [_event("RUN_STARTED")])

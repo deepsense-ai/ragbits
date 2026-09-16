@@ -64,7 +64,7 @@ describe('which rows are a way in', () => {
     const row = { tenant_id: 'acme.example', conversation_id: 'c1' }
 
     it('opens a row the launcher answered from its own copy', () => {
-        expect(openableConversation('billing', row, 'aggregate')).toEqual(TARGET)
+        expect(openableConversation('billing', row, 'host')).toEqual(TARGET)
     })
 
     /** A relayed answer proves the project is up, not that anything replicated here: the link would
@@ -80,14 +80,14 @@ describe('which rows are a way in', () => {
             openableConversation(
                 'billing',
                 { tenant_id: 'acme.example', conversation_id: 7 },
-                'aggregate'
+                'host'
             )
         ).toBeNull()
     })
 
     /** Cross-tenant record, so an id without a tenant is not an address. */
     it('refuses a row with no tenant', () => {
-        expect(openableConversation('billing', { conversation_id: 'c1' }, 'aggregate')).toBeNull()
+        expect(openableConversation('billing', { conversation_id: 'c1' }, 'host')).toBeNull()
     })
 })
 
@@ -202,17 +202,17 @@ describe('the page', () => {
     })
 
     /** The launcher writes its refusals for an operator to read, so the operator gets to read them
-     *  — "503" alone would send someone to the logs to learn there is no aggregate. */
+     *  — "503" alone would send someone to the logs to learn the project's host is down. */
     it('shows the launcher’s own words when the read is refused', async () => {
         vi.stubGlobal(
             'fetch',
-            answer(null, false, 'no aggregate: this launcher keeps no copy of a project’s conversations')
+            answer(null, false, 'the project’s host is not answering, and its record is readable only through it')
         )
 
         render(<ConversationPage target={TARGET} onBack={() => {}} backLabel="Analytics" />)
 
         await waitFor(() => {
-            expect(screen.getByText(/no aggregate/)).toBeInTheDocument()
+            expect(screen.getByText(/host is not answering/)).toBeInTheDocument()
         })
     })
 })

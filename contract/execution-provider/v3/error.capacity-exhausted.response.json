@@ -1,0 +1,8 @@
+{
+  "error": {
+    "code": "capacity_exhausted",
+    "message": "revision `stable` of project `travel` already runs 50 runtimes (max_runtimes = 50); the scope was not created",
+    "provider": "kubernetes",
+    "field": "/scope"
+  }
+}

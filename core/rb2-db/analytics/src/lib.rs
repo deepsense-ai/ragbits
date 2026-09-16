@@ -1090,8 +1090,9 @@ pub fn scan(reader: &dyn Reader, options: ScanOptions) -> Result<ScanResult> {
 // Payloads — byte-for-byte the shapes `ragbits_analytics.router` and `.pulse` serve.
 // ---------------------------------------------------------------------------------------------
 
-/// The facts body: every table from one scan, the dimension column set, and the scope —
-/// which here says `"source": "aggregate"` so a reader knows it saw every instance's record.
+/// The facts body: every table from one scan, the dimension column set, and the scope. The scope
+/// names no `source`: this is the calculation, and which store it ran over is the serving layer's
+/// fact to state (`rb2.host.console_reads.analytics_facts` stamps it).
 pub fn facts_payload(result: &ScanResult, limit: usize) -> Value {
     let label_columns: Vec<String> = result
         .dimensions
@@ -1116,7 +1117,6 @@ pub fn facts_payload(result: &ScanResult, limit: usize) -> Value {
             "agents": result.agents,
             "limit": limit,
             "deadline_seconds": DEADLINE.as_secs_f64(),
-            "source": "aggregate",
         },
         "stats": result.stats,
         "summary": result.summary,
@@ -1196,7 +1196,6 @@ pub fn pulse_payload<Tz: TimeZone>(result: &ScanResult, now: DateTime<Tz>) -> Va
             "status": turn.status,
         })).collect::<Vec<_>>(),
         "exact": !result.truncated && result.summary_complete,
-        "source": "aggregate",
     })
 }
 
@@ -1391,7 +1390,6 @@ pub fn users_payload<Tz: TimeZone>(result: &ScanResult, now: DateTime<Tz>) -> Va
         // outright so the tab can mark itself approximate instead of presenting a sample as the
         // population.
         "exact": !result.truncated && result.summary_complete,
-        "source": "aggregate",
     })
 }
 

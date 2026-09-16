@@ -1,0 +1,8 @@
+{
+  "revision_id": "stable",
+  "generation": 2,
+  "scope": { "mode": "user", "key": "3b7a9d0e1f2c4b5a6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c" },
+  "host_endpoint": "http://travel-stable-0.travel-stable.ragbits.svc.cluster.local:8000",
+  "credential": "ragbits1.eyJhdWQiOiJob3N0Iiwic2NvcGUiOiJydW50aW1lIiwic3ViIjoidHJhdmVsIn0.PLACEHOLDER",
+  "agent_env": {}
+}

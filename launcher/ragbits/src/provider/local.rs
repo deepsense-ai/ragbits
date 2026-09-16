@@ -68,8 +68,6 @@ pub struct LocalProvider {
     server_port: u16,
     /// Signs launcher-to-project calls; every instance is handed its public half.
     identity: Arc<crate::identity::LauncherIdentity>,
-    /// Set when the aggregate is on: every instance learns where it is and gets a project token.
-    aggregate: Option<crate::aggregate::AggregateHandoff>,
     /// Always set: every instance learns where to read its own project's configuration.
     project_config: crate::project_config::ProjectHandoff,
     public_url: Option<String>,
@@ -178,7 +176,6 @@ impl LocalProvider {
         client: crate::proxy::HttpClient,
         server_port: u16,
         identity: Arc<crate::identity::LauncherIdentity>,
-        aggregate: Option<crate::aggregate::AggregateHandoff>,
         project_config: crate::project_config::ProjectHandoff,
         public_url: Option<String>,
     ) -> Arc<Self> {
@@ -187,7 +184,6 @@ impl LocalProvider {
             client,
             server_port,
             identity,
-            aggregate,
             project_config,
             public_url,
         })
@@ -332,11 +328,6 @@ impl LocalProvider {
         cmd.env(brand::ENV_REPLICA, instance.replica.to_string());
         cmd.env(brand::ENV_INSTANCE_ID, &instance.id);
         cmd.env(brand::ENV_LAUNCHER_PUBLIC_KEY, self.identity.public_key());
-        if let Some(aggregate) = &self.aggregate {
-            for (key, value) in aggregate.env_for(name) {
-                cmd.env(key, value);
-            }
-        }
         for (key, value) in self.project_config.env_for(name) {
             cmd.env(key, value);
         }

@@ -72,8 +72,8 @@ export interface AccessListing {
         providers?: string[]
     }
     usage: {
-        /** False when there is no per-user usage to be had: no aggregate, or a project it has never
-         *  heard from. Distinct from "nobody has used this project". */
+        /** False when there is no per-user usage to be had — the project's host could not answer.
+         *  Distinct from "nobody has used this project"; `reason` says which. */
         available: boolean
         /** Where the numbers came from, so the tab can say. */
         source: string | null

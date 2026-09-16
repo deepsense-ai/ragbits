@@ -1,0 +1,8 @@
+{
+  "error": {
+    "code": "unsupported_field",
+    "message": "the local provider cannot honour `resources`: it runs projects as child processes and does not enforce resource limits",
+    "provider": "local",
+    "field": "/revisions/0/config/resources"
+  }
+}

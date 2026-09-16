@@ -1,0 +1,6 @@
+{
+  "provider": "kubernetes",
+  "contract_version": 3,
+  "contract_versions": [2, 3],
+  "registry": "europe-west1-docker.pkg.dev/example/ragbits"
+}

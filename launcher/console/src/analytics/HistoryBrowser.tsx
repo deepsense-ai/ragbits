@@ -51,7 +51,7 @@ export function HistoryBrowser({ open }: { open: boolean }) {
             <label>History table <select value={table} onChange={event => { setTable(event.target.value); setCursors([null]) }}>
                 {Object.entries(TABLES).map(([name, label]) => <option key={name} value={name}>{label}</option>)}
             </select></label>
-            {page && <p className="history-meta">{page.source === 'aggregate' ? 'Launcher aggregate' : 'Live instance'} · page {cursors.length} · {page.rows.length} records</p>}
+            {page && <p className="history-meta">Project record · page {cursors.length} · {page.rows.length} records</p>}
         </div>
         <p className="history-note">Primary history tables, 100 source records per page. Tool calls are extracted from AG-UI events; a page can have no matches. Indexes are represented by their source tables.</p>
         {loading && <p className="history-note" aria-live="polite">Loading records…</p>}

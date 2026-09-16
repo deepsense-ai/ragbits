@@ -1,0 +1,12 @@
+{
+  "scope_id": "travel--canary--conversation--9c1e4d2f",
+  "revision_id": "canary",
+  "mode": "conversation",
+  "generation": 1,
+  "created": true,
+  "status": "pending",
+  "ready": false,
+  "runtimes": [
+    { "runtime_id": "travel--canary--conversation--9c1e4d2f-g1-0", "member": 0, "endpoint": null, "ready": false, "status": "pending" }
+  ]
+}

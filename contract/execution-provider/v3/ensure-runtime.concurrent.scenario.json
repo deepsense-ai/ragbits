@@ -1,0 +1,17 @@
+{
+  "description": "Two callers ensure the same scope at once (a host restart, two host replicas, a retried request). Exactly one creation happens; every response names the same scope, runtimes and generation.",
+  "scope_id": "travel--canary--conversation--9c1e4d2f",
+  "requests": [
+    { "revision_id": "canary", "generation": 1, "scope": { "mode": "conversation", "key": "9c1e4d2f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d" }, "host_endpoint": "http://127.0.0.1:8101", "credential": "ragbits1.a.PLACEHOLDER", "agent_env": {} },
+    { "revision_id": "canary", "generation": 1, "scope": { "mode": "conversation", "key": "9c1e4d2f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d" }, "host_endpoint": "http://127.0.0.1:8101", "credential": "ragbits1.a.PLACEHOLDER", "agent_env": {} }
+  ],
+  "responses": [
+    { "scope_id": "travel--canary--conversation--9c1e4d2f", "revision_id": "canary", "mode": "conversation", "generation": 1, "created": true, "status": "starting", "ready": false, "runtimes": [ { "runtime_id": "travel--canary--conversation--9c1e4d2f-g1-0", "member": 0, "endpoint": "http://127.0.0.1:8203", "ready": false, "status": "starting" } ] },
+    { "scope_id": "travel--canary--conversation--9c1e4d2f", "revision_id": "canary", "mode": "conversation", "generation": 1, "created": false, "status": "starting", "ready": false, "runtimes": [ { "runtime_id": "travel--canary--conversation--9c1e4d2f-g1-0", "member": 0, "endpoint": "http://127.0.0.1:8203", "ready": false, "status": "starting" } ] }
+  ],
+  "invariants": [
+    "exactly one response has created = true",
+    "every response has the same scope_id, generation and runtime_id set",
+    "the provider runs one runtime for the scope afterwards, never two"
+  ]
+}

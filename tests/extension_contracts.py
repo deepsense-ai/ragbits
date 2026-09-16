@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import pytest
 from rb2.core.extension import Extension
 from rb2.core.schemas import installed_schemas, schema_owners
+from rb2.db import Database, NamespaceViolationError, SchemaOwnerError, apply_schemas
 from rb2.history.host_schema import HOST
 from rb2.history.tables import CONVERSATIONS, CORE
 
@@ -35,7 +36,7 @@ def assert_storage_boundary(db: Database, extension: Extension) -> None:
     owners = schema_owners(extensions)
     apply_schemas(db, schemas, owners=owners)
     apply_schemas(db, schemas, owners=owners)  # reopening with the same owner is safe
-    assert set(schemas) == {"core", extension.id}
+    assert set(schemas) == {"core", HOST.module_id, extension.id}
     assert all(f"{extension.id}/{table.name}" in db.specs for table in extension.schema.tables)
     with pytest.raises(SchemaOwnerError):
         apply_schemas(db, schemas, owners={**owners, extension.id: "different-distribution"})

@@ -352,7 +352,7 @@ export function AccessPanel({ project, compact = false }: { project: string; com
                         <p>
                             {availability === 'ok'
                                 ? `Usage covers the last ${usage?.window?.days ?? 30} days for the series; totals are lifetime.`
-                                : 'No per-user usage for this project — the launcher’s aggregate holds no record of it, so usage is unknown rather than zero.'}
+                                : 'No per-user usage for this project — its host could not answer, so usage is unknown rather than zero.'}
                         </p>
                     </div>
                     <div className="accessTools">

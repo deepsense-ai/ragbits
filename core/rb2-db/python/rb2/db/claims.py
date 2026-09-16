@@ -11,6 +11,15 @@ class ConversationClaimLost(RuntimeError):
     """A run no longer owns its conversation and must not commit."""
 
 
+class ClaimBudgetExhausted(RuntimeError):
+    """The host has no admission slot left for another claim right now.
+
+    Distinct from a ``None`` claim (that conversation is busy): this is host capacity, so the
+    runtime should report it as such rather than as a per-conversation conflict. Raised by a
+    backend whose claims each hold a connection (PostgreSQL leases one session per claim).
+    """
+
+
 class ConversationClaim:
     """A run's admission token. Closing is idempotent and invalidates inherited scopes."""
 

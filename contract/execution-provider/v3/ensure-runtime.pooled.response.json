@@ -1,0 +1,13 @@
+{
+  "scope_id": "travel--stable--pooled--72b14e01",
+  "revision_id": "stable",
+  "mode": "pooled",
+  "generation": 4,
+  "created": true,
+  "status": "starting",
+  "ready": false,
+  "runtimes": [
+    { "runtime_id": "travel--stable--pooled--72b14e01-g4-0", "member": 0, "endpoint": "http://127.0.0.1:8201", "ready": false, "status": "starting" },
+    { "runtime_id": "travel--stable--pooled--72b14e01-g4-1", "member": 1, "endpoint": "http://127.0.0.1:8202", "ready": false, "status": "pending" }
+  ]
+}

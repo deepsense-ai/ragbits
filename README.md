@@ -46,8 +46,8 @@ explicit `RAGBITS_HOME` to fit the Unix socket path limit.
 
 For containers, mount a separate `RAGBITS_HOME` volume per project. For Kubernetes, use a separate
 namespace and execution-provider deployment per project; do not point independent launchers at
-one provider's workload namespace. Explicit external aggregate databases, blob directories, and
-other storage also need separate locations per deployment.
+one provider's workload namespace. An explicit external record store, blob directory or other
+storage also needs a separate location per deployment.
 
 **Migration:** existing config files or registries containing multiple projects are refused before
 startup imports or launches them. Set up one home/deployment per project and register it there;
@@ -145,7 +145,7 @@ Then open <http://localhost:5173> and type a message — try keywords like *imag
   observability, annotations.
 - **[docs/concepts/](docs/README.md)** — how ragbits is shaped and why: the constitution, one
   document per area as built (the turn record and the AG-UI wire, extensions and channels, the
-  launcher, the aggregate, identity, analytics) and where next.
+  launcher, storage and replication, identity, analytics) and where next.
 - **[docs/adr/README.md](docs/adr/README.md)** — why things are the way they are: the decision
   record, indexed by bounded context.
 - **[CONTEXT-MAP.md](CONTEXT-MAP.md)** — the bounded contexts and the words that change meaning

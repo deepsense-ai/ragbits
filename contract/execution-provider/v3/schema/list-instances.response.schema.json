@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ragbits.dev/contract/execution-provider/v3/list-instances.response.schema.json",
+  "type": "object",
+  "required": ["instances"],
+  "properties": {
+    "instances": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["instance_id", "revision_id", "replica", "role", "endpoint", "ready", "status"],
+        "properties": {
+          "instance_id": { "type": "string", "maxLength": 63 },
+          "revision_id": { "$ref": "defs.schema.json#/$defs/dns_label" },
+          "replica": { "type": "integer", "minimum": 0 },
+          "role": { "type": "string", "const": "host" },
+          "endpoint": { "type": "string", "format": "uri" },
+          "ready": { "type": "boolean" },
+          "status": { "$ref": "defs.schema.json#/$defs/instance_status" }
+        }
+      }
+    }
+  }
+}

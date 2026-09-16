@@ -1,0 +1,8 @@
+{
+  "error": {
+    "code": "unsupported_mode",
+    "message": "the local provider does not run `user` runtimes: it advertises modes [\"pooled\", \"conversation\"]",
+    "provider": "local",
+    "field": "/scope/mode"
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "storage": true,
+  "secrets": true,
+  "scaling": true,
+  "revisions": true,
+  "modes": ["pooled", "conversation", "user"],
+  "isolation": "container",
+  "max_runtimes": 200
+}

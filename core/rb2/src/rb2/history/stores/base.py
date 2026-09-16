@@ -262,20 +262,41 @@ class HistoryStore:
             raise RuntimeError("turn() cannot nest — one turn transaction per store at a time")
         context = Context(tenant_id, conversation_id, kind="turn")
         with self.db.write_sync(CORE.module_id, replicate=context) as txn:
-            self._txn = txn
-            try:
-                row = self._ensure_conversation_in(txn, tenant_id, conversation_id, user_id=owner_user_id)
-                if row["status"] == "deleted":
-                    raise ConversationErasedError(
-                        f"conversation {conversation_id!r} was erased — refusing to persist into it"
-                    )
-                if owner_user_id is not None and row["user_id"] is not None and row["user_id"] != owner_user_id:
-                    raise ConversationOwnershipError(
-                        f"conversation {conversation_id!r} belongs to another user — refusing to persist into it"
-                    )
+            with self.turn_in(txn, tenant_id, conversation_id, owner_user_id=owner_user_id):
                 yield txn
-            finally:
-                self._txn = None
+
+    @contextmanager
+    def turn_in(
+        self, txn: WriteView, tenant_id: str, conversation_id: str, *, owner_user_id: str | None = None
+    ) -> Iterator[WriteView]:
+        """The body of :meth:`turn` against a transaction the *caller* already opened.
+
+        Same guards, same ambient stashing, no transaction of its own — for a writer that must
+        put the turn and something else of its own into one commit. The host's commit pipeline is
+        that writer (ADR 0127 §4 step 5): the turn and the durable ``committed`` row are written
+        through :func:`~rb2.history.host_schema.commit_once`'s single transaction, so the turn
+        cannot land without its outcome and the outcome cannot claim a turn that did not land.
+
+        The caller owns the transaction's scope, module and journal context, and must abort it on
+        any exception — the erased and ownership refusals below raise *into* the caller's
+        transaction rather than committing a partial turn.
+        """
+        if self._txn is not None:
+            raise RuntimeError("turn_in() cannot nest — one turn transaction per store at a time")
+        self._txn = txn
+        try:
+            row = self._ensure_conversation_in(txn, tenant_id, conversation_id, user_id=owner_user_id)
+            if row["status"] == "deleted":
+                raise ConversationErasedError(
+                    f"conversation {conversation_id!r} was erased — refusing to persist into it"
+                )
+            if owner_user_id is not None and row["user_id"] is not None and row["user_id"] != owner_user_id:
+                raise ConversationOwnershipError(
+                    f"conversation {conversation_id!r} belongs to another user — refusing to persist into it"
+                )
+            yield txn
+        finally:
+            self._txn = None
 
     # --- writes --------------------------------------------------------------------------------
 

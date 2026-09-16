@@ -32,7 +32,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import copy
-import json
 import logging
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -41,8 +40,8 @@ from typing import Any
 from ag_ui.core import BaseEvent, RunAgentInput, RunErrorEvent
 from rb2.db import Database
 
-from rb2.history.blobs import RedbBlobStore
-from rb2.history.memory_journal import MemoryJournalStore, PayloadCipher, journal_delta
+from rb2.history.blobs import RecordBlobStore
+from rb2.history.memory_journal import MemoryJournalStore, PayloadCipher
 from rb2.history.retention import ERASE_USAGE_MODES
 from rb2.history.runners._common import error_summary
 from rb2.history.stores.base import ConversationErasedError, ConversationOwnershipError
@@ -53,14 +52,12 @@ from ._conversations import MAX_TITLE_LENGTH as MAX_TITLE_LENGTH
 from ._conversations import InvalidConversationTitle as InvalidConversationTitle
 from .access import AccessPolicy, OwnerOnlyAccess, resolve_access
 from .adapter import (
-    AdapterCut,
     AgentAdapter,
     ContextWindowExceededError,
     MemoryOutcome,
     MemoryPolicy,
     NoMemory,
     NoMemoryReason,
-    Rewritten,
     SelfManaged,
     TurnContext,
     memory_outcome_of,
@@ -87,7 +84,13 @@ from .events import (
 )
 from .extension import Extension, ExtensionRoster
 from .hooks import TurnHooks
-from .persistence import PersistencePolicy, PersistencePolicyError, TurnRecord, apply_record
+from .persistence import (
+    PersistencePolicy,
+    PersistencePolicyError,
+    TurnRecord,
+    apply_record,
+    journal_turn_memory,
+)
 from .principal import Principal
 from .registration import user_context_from
 from .session_store import RedbSessionStore, delete_sessions
@@ -649,7 +652,7 @@ class AgentRuntime:
             # in the order the agent declared. `sdk` is the adapters key — the registered name.
             space = self.agent_space(sdk)
 
-            blobs = RedbBlobStore(db)
+            blobs = RecordBlobStore(db)
             ctx = TurnContext(
                 tenant_id=tenant_id,
                 conversation_id=conversation_id,
@@ -1324,41 +1327,18 @@ def _persist_turn(
 def _persist_journal_memory(db: Database, ctx: TurnContext, cipher: PayloadCipher | None, txn) -> None:
     """One turn's memory into the journal, inside the caller's turn transaction.
 
-    A no-op for the two outcomes that journal nothing — ``NoMemory`` (there was none) and
-    ``SelfManaged`` (the SDK stored its own) — so the caller needs no guard of its own.
-
-    Precedence: an adapter checkpoint (compaction, adapter-detected divergence) always wins.
-    A moved journal head means a concurrent turn landed first (memory is loaded before the turn
-    lock): appending would concatenate against the wrong base, so the full state
-    (the outcome's ``full``) is written as a checkpoint instead — last-wins, like the snapshot
-    overwrite this replaced. Adapter entries append next. Finally, an adapter that answered with
-    ``AppCut`` (the ``init_agent`` function shape — consumer code may edit the history it was
-    handed, so the adapter cannot cut a delta) gets the core-side cut: ``journal_delta`` appends
-    the suffix when the turn only added to the loaded state, or a checkpoint when it rewrote it.
-    The per-turn info log is the write-amplification meter for that shape — a conversation logging
-    ``checkpoint`` every turn is paying full-state writes and should be looked at.
+    The policy itself — which outcomes journal nothing, when a delta may append and when the full
+    state must be checkpointed — is :func:`~rb2.core.persistence.journal_turn_memory`, shared
+    with the host's commit pipeline (ADR 0127 §4) so the two writers cannot drift apart on it.
+    This is the runtime's binding of that policy to a :class:`~rb2.core.adapter.TurnContext`:
+    the loaded state and the journal head the turn loaded at.
     """
-    outcome = memory_outcome_of(ctx)
-    if isinstance(outcome, NoMemory | SelfManaged):
-        return
-    journal = MemoryJournalStore(db, cipher)
-    sdk, version = outcome.stamp.sdk, outcome.stamp.version
-
-    def head_moved() -> bool:
-        """A concurrent turn landed while this one streamed. Called only when the outcome is not
-        already a rewrite, so a compaction turn does not pay the read to learn what it knows."""
-        return journal.head_seq(ctx.tenant_id, ctx.conversation_id, txn=txn) != ctx.journal_base_seq
-
-    if isinstance(outcome, Rewritten) or head_moved():
-        journal.append_checkpoint(ctx.tenant_id, ctx.conversation_id, outcome.full, sdk, version, txn=txn)
-    elif isinstance(outcome, AdapterCut):
-        for payload in outcome.entries:
-            journal.append_entry(ctx.tenant_id, ctx.conversation_id, payload, sdk, version, txn=txn)
-    else:
-        prior = json.loads(bytes(ctx.memory)) if ctx.memory else []
-        kind, payload = journal_delta(prior, json.loads(outcome.full))
-        if kind == "entry":
-            journal.append_entry(ctx.tenant_id, ctx.conversation_id, payload, sdk, version, txn=txn)
-        else:
-            journal.append_checkpoint(ctx.tenant_id, ctx.conversation_id, payload, sdk, version, txn=txn)
-        logger.info("journal write for a served function: %s (conversation=%s)", kind, ctx.conversation_id)
+    journal_turn_memory(
+        MemoryJournalStore(db, cipher),
+        ctx.tenant_id,
+        ctx.conversation_id,
+        memory_outcome_of(ctx),
+        base_seq=ctx.journal_base_seq,
+        prior=bytes(ctx.memory) if ctx.memory else None,
+        txn=txn,
+    )

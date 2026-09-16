@@ -11,7 +11,7 @@ from collections.abc import Mapping, Sequence
 
 from rb2.db import Database
 
-from rb2.history.blobs import RedbBlobStore
+from rb2.history.blobs import RecordBlobStore
 from rb2.history.retention import aerase_conversation
 
 from .access import AccessPolicy
@@ -120,7 +120,7 @@ async def read_blob(
             can_read = await asyncio.to_thread(access.blob_is_visible, db, principal, ref)
         if not can_read:
             return None
-        return await RedbBlobStore(db).aget(ref, tenant_id=tenant_id)
+        return await RecordBlobStore(db).aget(ref, tenant_id=tenant_id)
     except KeyError:
         return None
 

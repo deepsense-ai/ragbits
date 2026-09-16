@@ -1,6 +1,6 @@
 /**
- * One conversation, read from the launcher's aggregate copy and rendered with the web channel's own
- * timeline.
+ * One conversation, read from the project's host through the launcher and rendered with the web
+ * channel's own timeline.
  *
  * The console reuses `ConversationView` rather than growing a second renderer: the launcher answers
  * in the same replay shape the agent serves, so `replayEntries` → `foldLog` → `ConversationView` is

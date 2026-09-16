@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ragbits.dev/contract/execution-provider/v3/get-project-status.response.schema.json",
+  "type": "object",
+  "required": ["state", "revisions"],
+  "properties": {
+    "state": { "type": "string", "enum": ["stopped", "starting", "healthy"] },
+    "revisions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["revision_id", "desired", "ready", "runtimes"],
+        "properties": {
+          "revision_id": { "$ref": "defs.schema.json#/$defs/dns_label" },
+          "desired": { "type": "integer", "minimum": 0 },
+          "ready": { "type": "integer", "minimum": 0 },
+          "image": { "type": "string", "pattern": "@sha256:[0-9a-f]{64}$" },
+          "runtimes": {
+            "type": "object",
+            "required": ["pooled", "conversation", "user", "draining"],
+            "additionalProperties": { "type": "integer", "minimum": 0 }
+          }
+        }
+      }
+    }
+  }
+}

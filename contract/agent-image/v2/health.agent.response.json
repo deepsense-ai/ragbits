@@ -1,0 +1,11 @@
+{
+  "status": "ok",
+  "role": "agent",
+  "instance": null,
+  "runtime": "travel--canary--conversation--9c1e4d2f-g1-0",
+  "generation": 1,
+  "mode": "conversation",
+  "registered": true,
+  "contract_version": 2,
+  "ragbits_version": "0.9.0"
+}

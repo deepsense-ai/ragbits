@@ -20,7 +20,7 @@ from ag_ui.core import (
 from fastapi.testclient import TestClient
 from rb2.core.adapter import AppCut, MemoryStamp
 from rb2.core.store import AguiStore, Permission
-from rb2.history.blobs import RedbBlobStore, record_blob_refs
+from rb2.history.blobs import RecordBlobStore, record_blob_refs
 from rb2.serve.app import build_fastapi_app
 from rb2.serve.identity import Principal, get_principal
 from rb2.connections import connections
@@ -97,7 +97,7 @@ def test_a_grantee_cannot_download_a_blob_from_a_conversation_they_were_not_gran
     share_client.post("/agui", json=_run("shared"), headers=_bearer("alice", tenant))
     share_client.post("/agui", json=_run("private"), headers=_bearer("alice", tenant))
 
-    ref = RedbBlobStore(db_conn).put(b"other conversation's artifact", "text/plain", tenant_id=tenant)
+    ref = RecordBlobStore(db_conn).put(b"other conversation's artifact", "text/plain", tenant_id=tenant)
     with db_conn.write_sync("core") as txn:
         record_blob_refs(txn, tenant, "private", [ref], link=True)
     blob_id = ref.removeprefix("blob://")
@@ -300,7 +300,7 @@ async def test_org_links_can_be_disabled_without_removing_individual_grants(shar
     share_client.post("/agui", json=_run("configured"), headers=_bearer("alice", tenant))
     store = ConversationShareStore(db_conn)
     store.upsert_org_link(tenant, "configured", "alice", Permission.WRITE)
-    ref = RedbBlobStore(db_conn).put(b"private", "text/plain", tenant_id=tenant)
+    ref = RecordBlobStore(db_conn).put(b"private", "text/plain", tenant_id=tenant)
     with db_conn.write_sync("core") as txn:
         record_blob_refs(txn, tenant, "configured", [ref], link=True)
     # The option travels inside the extension object: handing it over leaves nothing on the app.

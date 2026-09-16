@@ -28,16 +28,13 @@ export RAGBITS_HOME={{config_root}}/.ragbits
 # keeps the browser's origin equal to the agent's own (`rb2.config.validate_return_to`).
 mkdir -p "$RAGBITS_HOME"
 config="$RAGBITS_HOME/config.toml"
-[[ -f "$config" ]] || printf '[server]\nbind = "127.0.0.1"\nport = 8000\n\n[provider]\nkind = "local"\n\n[aggregate]\nenabled = true\n' > "$config"
+[[ -f "$config" ]] || printf '[server]\nbind = "127.0.0.1"\nport = 8000\n\n[provider]\nkind = "local"\n\n[storage]\nbackend = "sqlite"\n' > "$config"
 grep -q '^public_url' "$config" || sed -i '0,/^.server.$/s@^.server.$@[server]\npublic_url = "http://localhost:8000"@' "$config"
 
-# The per-user usage column in the console's Access tab is a fold over the aggregate, and the
-# launcher only hands an agent RAGBITS_AGGREGATE_URL/TOKEN when the aggregate is on — with it off,
-# the app keeps every turn local and the launcher has nothing to fold, so the column reads empty
-# rather than zero. On by default here: a dev loop where usage never appears teaches the wrong
-# thing about whether it works.
-grep -q '^\[aggregate\]' "$config" || printf '\n[aggregate]\nenabled = true\n' >> "$config"
-sed -i 's@^enabled = false@enabled = true@' "$config"
+# The record store is the project host's and the console reads it through the host (ADR 0127), so
+# the dev loop needs a host-owned backend for the analytics, conversation and Access tabs to answer
+# at all. sqlite is the one-file local shape.
+grep -q '^\[storage\]' "$config" || printf '\n[storage]\nbackend = "sqlite"\n' >> "$config"
 '''
 
 [tasks.server]
@@ -104,6 +101,15 @@ run = "uv run pytest -q"
 [tasks."test:unit"]
 description = "Run fast unit/contract tests"
 run = "uv run pytest tests/test_core_isolation.py tests/test_annotations_optional.py tests/test_serve_extensions.py -q"
+
+[tasks."test:migration"]
+description = "Run the standalone migration tooling's tests (migration/ — outside the wheel, not part of `test`)"
+run = "uv run pytest migration/tests -q"
+
+[tasks.migration]
+description = "Run the one-off migration tool (migration/ragbits_migration): scan, manifest, reconcile, import, verify, upgrade, runs"
+dir = "migration"
+run = "uv run python -m ragbits_migration"
 
 [tasks."test:frontend"]
 description = "Typecheck, test, and build every web-channel app, then the library build of every package and extension web surface and its consumer smoke check (channels/web)"

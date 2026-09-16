@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ragbits.dev/contract/execution-provider/v3/defs.schema.json",
+  "title": "Shared definitions for execution-provider contract version 3",
+  "$defs": {
+    "dns_label": { "type": "string", "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$" },
+    "mode": { "type": "string", "enum": ["pooled", "conversation", "user"] },
+    "runtime_status": { "type": "string", "enum": ["pending", "starting", "ready", "draining", "terminating", "failed"] },
+    "instance_status": { "type": "string", "enum": ["pending", "starting", "ready", "failed", "terminating"] },
+    "generation": { "type": "integer", "minimum": 1 },
+    "env": { "type": "object", "additionalProperties": { "type": "string" } },
+    "runtime": {
+      "type": "object",
+      "required": ["runtime_id", "member", "endpoint", "ready", "status"],
+      "properties": {
+        "runtime_id": { "type": "string", "minLength": 1 },
+        "member": { "type": "integer", "minimum": 0 },
+        "endpoint": { "type": ["string", "null"], "format": "uri" },
+        "ready": { "type": "boolean" },
+        "status": { "$ref": "#/$defs/runtime_status" }
+      }
+    },
+    "scope_status": {
+      "type": "object",
+      "required": ["scope_id", "revision_id", "mode", "generation", "status", "ready", "runtimes"],
+      "properties": {
+        "scope_id": { "type": "string", "minLength": 1 },
+        "revision_id": { "$ref": "#/$defs/dns_label" },
+        "mode": { "$ref": "#/$defs/mode" },
+        "generation": { "$ref": "#/$defs/generation" },
+        "created": { "type": "boolean" },
+        "status": { "$ref": "#/$defs/runtime_status" },
+        "ready": { "type": "boolean" },
+        "runtimes": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/runtime" } },
+        "started_at": { "type": "string", "format": "date-time" },
+        "last_transition_at": { "type": "string", "format": "date-time" }
+      }
+    }
+  }
+}

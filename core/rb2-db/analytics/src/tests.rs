@@ -328,3 +328,97 @@ fn bridge_annotation_dates_accept_naive_utc_and_preserve_aware_offsets() {
         assert_eq!(result[0]["dim_seen_count"], json!(3));
     }
 }
+
+/// The frozen Python reference, through this module's own storage seam.
+///
+/// `fixtures/scan.json` was captured from the Python calculation before it was removed, and is the
+/// compatibility contract: `tests/test_analytics_shared.py` supplies its rows through a real redb
+/// snapshot, and this supplies them through a [`Reader`] that hands out one row per page, so the
+/// cursor and the retained-row limits are exercised rather than assumed. Every fact, summary,
+/// total, coverage figure and pulse output is compared.
+///
+/// Only the fields the calculation deliberately adds beyond the Python reference are removed before
+/// comparing: `actor_user_id` on a turn (asserted first, so its absence would not pass silently)
+/// and `tenant_id` on a pulse `recent` row.
+#[test]
+fn the_calculation_matches_the_frozen_python_reference() {
+    use std::collections::BTreeMap as Map;
+
+    /// The fixture's rows in key order, one row per page.
+    struct FixtureRows {
+        tables: Map<String, Vec<RowRead>>,
+    }
+    impl Reader for FixtureRows {
+        fn read_page(&self, table: &str, after: Option<&[Value]>, _limit: usize) -> Result<Page> {
+            let rows = match self.tables.get(table) {
+                Some(rows) => rows,
+                None => return Ok(Page { rows: Vec::new(), next: None }),
+            };
+            let start = match after {
+                None => 0,
+                Some(key) => rows
+                    .iter()
+                    .position(|row| compare_keys(&row.key, key) == std::cmp::Ordering::Greater)
+                    .unwrap_or(rows.len()),
+            };
+            let Some(row) = rows.get(start) else {
+                return Ok(Page { rows: Vec::new(), next: None });
+            };
+            Ok(Page { rows: vec![row.clone()], next: Some(row.key.clone()) })
+        }
+    }
+
+    let fixture: Value = serde_json::from_str(include_str!("../fixtures/scan.json")).unwrap();
+    let mut tables: Map<String, Vec<RowRead>> = Map::new();
+    for (table, rows) in fixture["rows"].as_object().unwrap() {
+        let mut read: Vec<RowRead> = rows
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| RowRead {
+                key: row["key"].as_array().unwrap().clone(),
+                value: row["value"].clone(),
+            })
+            .collect();
+        // Key order is what a store hands back, and what the merge scan relies on.
+        read.sort_by(|left, right| compare_keys(&left.key, &right.key));
+        tables.insert(table.clone(), read);
+    }
+    let reader = FixtureRows { tables };
+    let now =
+        DateTime::parse_from_rfc3339(fixture["now"].as_str().unwrap()).unwrap().with_timezone(&Utc);
+
+    for case in fixture["cases"].as_array().unwrap() {
+        let limit = case["limit"].as_u64().unwrap() as usize;
+        let result =
+            scan(&reader, ScanOptions { limit, page_size: 1, ..Default::default() }).unwrap();
+
+        let mut facts = facts_payload(&result, limit);
+        for turn in facts["turns"].as_array_mut().unwrap() {
+            assert_eq!(turn["actor_user_id"], json!("user-1"));
+            turn.as_object_mut().unwrap().remove("actor_user_id");
+        }
+        assert_eq!(facts, case["facts"], "facts at limit {limit}");
+
+        let mut pulse = pulse_payload(&result, now);
+        for recent in pulse["recent"].as_array_mut().unwrap() {
+            recent.as_object_mut().unwrap().remove("tenant_id");
+        }
+        assert_eq!(pulse, case["pulse"], "pulse at limit {limit}");
+    }
+}
+
+/// Keys pack as `ragbits_db.keys` packs them: a tuple compared part by part, and a part is a string
+/// or an integer.
+fn compare_keys(left: &[Value], right: &[Value]) -> std::cmp::Ordering {
+    for (a, b) in left.iter().zip(right) {
+        let ordering = match (a.as_i64(), b.as_i64()) {
+            (Some(a), Some(b)) => a.cmp(&b),
+            _ => a.as_str().unwrap_or_default().cmp(b.as_str().unwrap_or_default()),
+        };
+        if ordering != std::cmp::Ordering::Equal {
+            return ordering;
+        }
+    }
+    left.len().cmp(&right.len())
+}

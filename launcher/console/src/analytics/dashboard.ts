@@ -552,7 +552,7 @@ const live: {
     defaults: Panel[]
     /** Saved panels whose table this load does not have: hidden, and stored back on save. */
     dormant: SavedPanelLayout[]
-    /** `"aggregate"` when some source says the launcher holds transcripts rows can open. */
+    /** `"host"` when some source says its answering side holds transcripts rows can open. */
     conversationReader: string | undefined
     /** The loaded sources that can import panels an older page saved. */
     importers: NonNullable<SourceLoad['importPanels']>[]

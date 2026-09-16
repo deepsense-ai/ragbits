@@ -1,8 +1,18 @@
 """The launcher-only project analytics routes.
 
-It intentionally ignores end-user identity and reads every tenant in this project's database. That
+It intentionally ignores end-user identity and reads every tenant in this project's record. That
 scope is safe only behind :data:`~rb2.analytics.access.require_launcher_read`, which admits nothing
 the launcher did not sign for this instance.
+
+**Who reads these.** Not the operator console: under
+`ADR 0127 <../../../docs/adr/0127-the-host-owns-persistence-and-a-conversation-session-scopes-the-runtime.md>`_
+the console's facts and pulse are answered by the project's *host* over ``/api/host/analytics/*``
+(:mod:`rb2.host.console_reads`), which reads the record where it is written, covers every runtime
+of the project, and answers while nothing is serving traffic. What stays here is the project's own
+analytics surface — the same calculation, in the project's own process — and the
+``features.analytics`` announcement the console still discovers a project's analytics by. The history
+browser that lived beside them is gone: the launcher relay that was its only caller went with the
+aggregate, and ``/api/host/inspect/tables`` answers it now.
 
 **One scan, one response.** Conversations, turns, calls, events and annotations are read from one
 snapshot. Costs, tokens, messages and duration are calculated once at turn grain, then folded to
@@ -36,7 +46,6 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from rb2.serve.launcher import launcher_only
 
 from .access import require_launcher_read
-from .browser import browser_router
 from .conversations import label_column
 from .dataset_router import dataset_router
 from .datasets import Dataset, LayoutImport
@@ -154,9 +163,9 @@ def build_router(
 ) -> APIRouter:
     """The analytics routes this configuration enables — and only those.
 
-    ``native`` is the conversation read model (facts, pulse, the history browser); ``datasets`` the
-    application's own (:mod:`.dataset_router`). The query generator serves whichever tables the
-    page has loaded, so it exists whenever either does.
+    ``native`` is the conversation read model (facts and pulse); ``datasets`` the application's own
+    (:mod:`.dataset_router`). The query generator serves whichever tables the page has loaded, so it
+    exists whenever either does.
     """
     router = APIRouter()
     router.include_router(dataset_router(datasets, layout_import))
@@ -167,7 +176,6 @@ def build_router(
 
     if not native:
         return router
-    router.include_router(browser_router())
 
     @router.get("/api/analytics/facts", dependencies=[Depends(require_launcher_read)])
     async def api_analytics_facts(

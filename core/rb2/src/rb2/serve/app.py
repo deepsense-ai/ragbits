@@ -48,7 +48,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from rb2.db import Database
 
-from rb2.config import base_url
+from rb2.config import ConfigError, StorageConfig, base_url
 from rb2.core.adapter import AgentAdapter
 from rb2.core.config import allowed_origins, base_url_is_local, cors_origins_defaulted
 from rb2.core.epilogue import DEFAULT_EPILOGUE_BUDGET_S, EpilogueProducer
@@ -62,12 +62,14 @@ from rb2.core.runtime import AgentRuntime, InvalidConversationTitle
 from rb2.history.memory_journal import PayloadCipher
 
 from .configuration import ApplicationConfig
+from .console_reads import console_reads_router
 from .identity import (
     get_principal,
 )
 from .launcher import INSTANCE_ENV
 from .lifecycle import ApplicationLifecycle
 from .mounts import Mount, attach_mounts
+from .observability import observability_router
 from .routes import api_endpoints, route_key
 
 if TYPE_CHECKING:
@@ -76,6 +78,45 @@ if TYPE_CHECKING:
 logger = logging.getLogger("serve")
 
 _BLOB_ID_SHAPE = re.compile(r"[0-9a-f]{64}")  # a bare sha256 hexdigest (see blobs.make_ref)
+
+
+def _configure_observability() -> None:
+    """Tell the host's metrics what this process is, and subscribe them to the record store.
+
+    The execution mode and the record backend are the two axes a cutover is compared along, so
+    they are read once here and attached to the series rather than sampled per call. A
+    configuration that cannot be parsed leaves the defaults (``unknown``) in place: an
+    unattributed metric is a smaller problem than a boot that fails over a label.
+    """
+    from rb2.config import ExecutionPolicy
+    from rb2.host.observability import configure_metrics, install_store_health, install_store_observer
+
+    try:
+        mode = ExecutionPolicy.from_env(os.environ).mode
+    except ConfigError:
+        mode = "unknown"
+    try:
+        backend = StorageConfig.from_env(os.environ).backend
+    except ConfigError:
+        backend = "unknown"
+    configure_metrics(mode=mode, backend=backend)
+    install_store_observer()
+    install_store_health()
+
+
+def _host_authority() -> bool:
+    """Whether this process owns the record — ``[storage] authority = host`` (ADR 0127).
+
+    Read from the environment rather than from an argument because it is a deployment fact, not an
+    application choice: the same ``create_app()`` call serves both authorities, and which one it is
+    under is decided by whoever started it. A configuration this cannot parse is not this
+    function's to refuse — ``open_database`` refuses it, with the message that explains it — so
+    it answers "not the authority" and the legacy surface stays selectable.
+    """
+    try:
+        return StorageConfig.from_env(os.environ).authority == "host"
+    except ConfigError:
+        return False
 
 
 def _registered_routes(app: FastAPI) -> set[tuple[str, str]]:
@@ -301,6 +342,19 @@ def build_fastapi_app(
     for _ext in resolved_extensions.values():
         for _router in _ext.routers:
             app.include_router(_router)
+
+    # The host's console-read surface (ADR 0127, T12), served only where this process *is* the
+    # record authority. Under the legacy instance authority the console still reads the launcher's
+    # aggregate copy, and mounting these routes there would offer an answer this process is not
+    # the source of.
+    if _host_authority():
+        app.include_router(console_reads_router())
+        # The operational surface beside it (T20): metrics, readiness and the baseline snapshot,
+        # plus the two subscriptions that let the record store's own events reach them. Mounted
+        # under the same condition for the same reason — under the legacy authority these numbers
+        # would describe a store this process is not the source of.
+        app.include_router(observability_router())
+        _configure_observability()
 
     # --- history endpoints ---------------------------------------------------------------------
 

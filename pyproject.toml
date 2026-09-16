@@ -150,6 +150,11 @@ layers = [
     "rb2.ui_build | rb2.conform | rb2.history_cli | rb2.demo",
     "rb2.web",
     "rb2.serve",
+    # The host's own surfaces (ADR 0127): the runtime-facing conversation-session service
+    # and the console read API. Above core and history because they are served over them,
+    # below serve because serve mounts them — and never the other way round, which is what
+    # keeps a capability from reaching a route an end user authenticates against.
+    "rb2.host",
     "rb2.core",
     "rb2.history",
     # Deployment-wide settings every layer reads (env, tenancy defaults, this server's origin).

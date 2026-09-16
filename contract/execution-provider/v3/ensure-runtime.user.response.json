@@ -1,0 +1,12 @@
+{
+  "scope_id": "travel--stable--user--3b7a9d0e",
+  "revision_id": "stable",
+  "mode": "user",
+  "generation": 2,
+  "created": false,
+  "status": "ready",
+  "ready": true,
+  "runtimes": [
+    { "runtime_id": "travel--stable--user--3b7a9d0e-g2-0", "member": 0, "endpoint": "http://travel-stable-user-3b7a9d0e-g2-0.travel-runtimes.ragbits.svc.cluster.local:8000", "ready": true, "status": "ready" }
+  ]
+}

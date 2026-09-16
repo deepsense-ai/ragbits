@@ -1,0 +1,13 @@
+{
+  "public_key": "pilbmloqPucZFcKv2Y43qkL4XDKz-CAG3xfsI0W-yW0",
+  "token": "ragbits1.eyJhdWQiOiJob3N0IiwiZXhwIjoxNzAwMDAwMDAwLCJnZW5lcmF0aW9uIjoxLCJydW50aW1lIjoidHJhdmVsLS1jYW5hcnktLWNvbnZlcnNhdGlvbi0tOWMxZTRkMmYiLCJzY29wZSI6InJ1bnRpbWUiLCJzdWIiOiJ0cmF2ZWwifQ.b_g-iEB0AxU1cMyfGDwPVboEQL1YJ2qJj0VCvcJzmStr0Ab0SedFQzulFFBpgw3sKo7mh5DFxEJy3I3W2ATaBA",
+  "claims": {
+    "aud": "host",
+    "exp": 1700000000,
+    "generation": 1,
+    "runtime": "travel--canary--conversation--9c1e4d2f",
+    "scope": "runtime",
+    "sub": "travel"
+  },
+  "note": "A real token under a throwaway key whose seed is sha256('ragbits agent-image v2 runtime-token fixture (throwaway key)'). exp is long past: the fixture exercises the signature and the claims; the clock is checked separately."
+}

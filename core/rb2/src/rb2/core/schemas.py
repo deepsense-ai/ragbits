@@ -14,6 +14,7 @@ from typing import Any
 from rb2.db import Schema
 
 from rb2.core.extension import discover_extensions, extension_distribution
+from rb2.history.host_schema import HOST, HOST_OWNER, HOST_SCHEMA
 from rb2.db import Database, apply_schemas
 
 #: The owner of an extension's module id when no installed distribution declares its entry point
@@ -27,7 +28,10 @@ def installed_schemas(extensions: Mapping[str, Any] | None = None) -> dict[str, 
     installed extension that declares one — ``auth`` among them, discovered rather than named.
     ``extensions`` defaults to entry-point discovery, so the CLI sees the same modules the server
     it migrates did."""
-    schemas: dict[str, Schema] = {"core": CORE_SCHEMA}
+    # The host's own tables (ADR 0127: runs, commits, revocations, assigned revisions, the canary
+    # salt) are additive and ride the same boot step, so a legacy instance and a host open the
+    # same table set and a file moved between them needs no migration.
+    schemas: dict[str, Schema] = {"core": CORE_SCHEMA, HOST.module_id: HOST_SCHEMA}
     for ext in (extensions if extensions is not None else discover_extensions()).values():
         if getattr(ext, "schema", None) is not None:
             schemas[ext.id] = ext.schema
@@ -42,7 +46,7 @@ def schema_owners(extensions: Mapping[str, Any] | None = None) -> dict[str, str]
     was in-wheel-adjacent; discovery answers ``rb2-auth`` for it now, which is the same string,
     so no stamped database sees its owner change."""
     # `core` stays named: it is the ragbits wheel's own module and declares no entry point.
-    owners = {"core": "rb2"}
+    owners = {"core": "ragbits", HOST.module_id: HOST_OWNER}
     for ext in (extensions if extensions is not None else discover_extensions()).values():
         if getattr(ext, "schema", None) is not None:
             owners[ext.id] = extension_distribution(ext.id) or UNPACKAGED_OWNER

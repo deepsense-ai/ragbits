@@ -16,7 +16,11 @@ from __future__ import annotations
 
 import logging
 import os
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, replace
 from ipaddress import ip_address
+from pathlib import Path
+from typing import Literal
 from urllib.parse import urlparse
 
 from dotenv import load_dotenv
@@ -299,3 +303,449 @@ def event_log_redaction_enabled() -> bool:
     """Whether credentials are redacted out of the persisted AG-UI event log
     (``RAGBITS_EVENT_LOG_REDACTION=off`` to disable). Never touches agent memory — ADR 0057."""
     return _enabled("RAGBITS_EVENT_LOG_REDACTION")
+
+
+# --- Host storage and execution policy (migration plan T04) ------------------------------------
+#
+# The two tables the storage / runtime migration adds to a deployment's configuration, as the
+# design records them (`analysis/storage-runtime-migration.html`, "Proposed configuration"):
+#
+#     [storage]   backend = "postgres" | "sqlite" | "redb"     (+ authority, path, DSN, budget)
+#     [execution] mode = "pooled" | "conversation" | "user"    (+ idle timeout, budgets)
+#
+# Python reads them from the environment; the launcher reads the same tables from `config.toml`
+# (`launcher/ragbits/src/config.rs`) and sends a revision's `execution` to its provider
+# (`contract/execution-provider/v3.md`). Both sides refuse the same combinations, so a
+# deployment fails at the first process to boot rather than at the first turn.
+#
+# `redb` and `authority = "instance"` are the legacy mode — one embedded file per instance with
+# optional aggregate replication — and stay selectable until the plan's T31 retires them. What is
+# refused today is *mixing* the two worlds in one deployment: authoritative host storage with the
+# legacy replication switched on, a host role on the legacy backend, or a redb file offered to the
+# SQLite backend as if it could be converted in place.
+
+StorageBackend = Literal["redb", "sqlite", "postgres"]
+StorageAuthority = Literal["instance", "host"]
+ExecutionMode = Literal["pooled", "conversation", "user"]
+
+STORAGE_BACKENDS: tuple[StorageBackend, ...] = ("redb", "sqlite", "postgres")
+STORAGE_AUTHORITIES: tuple[StorageAuthority, ...] = ("instance", "host")
+EXECUTION_MODES: tuple[ExecutionMode, ...] = ("pooled", "conversation", "user")
+DEDICATED_MODES: frozenset[str] = frozenset({"conversation", "user"})
+
+#: The design's defaults: pooled execution, a 15-minute idle timeout for a dedicated runtime.
+DEFAULT_EXECUTION_MODE: ExecutionMode = "pooled"
+DEFAULT_IDLE_TIMEOUT_S = 900
+DEFAULT_POOL_SIZE = 1
+#: The host's connection budget against PostgreSQL when the deployment states none. A local
+#: default only: a non-local deployment must state its own (`StorageConfig.validate`).
+DEFAULT_DB_POOL_SIZE = 8
+DEFAULT_DB_POOL_TIMEOUT_S = 30.0
+
+ENV_DB_BACKEND = "RAGBITS_DB_BACKEND"
+ENV_DB_PATH = "RAGBITS_DB_PATH"
+ENV_STATE_DIR = "RAGBITS_STATE_DIR"
+#: The PostgreSQL DSN. `RAGBITS_DB_DSN` is the name the migration settles on; `RAGBITS_POSTGRES_DSN` is
+#: what HostApp deployments set today and keeps working. Setting both to different values is refused.
+ENV_DB_DSN = "RAGBITS_DB_DSN"
+ENV_POSTGRES_DSN = "RAGBITS_POSTGRES_DSN"
+ENV_POSTGRES_SCHEMA = "RAGBITS_POSTGRES_SCHEMA"
+ENV_DB_POOL_SIZE = "RAGBITS_DB_POOL_SIZE"
+ENV_DB_POOL_TIMEOUT_S = "RAGBITS_DB_POOL_TIMEOUT_S"
+ENV_STORAGE_AUTHORITY = "RAGBITS_STORAGE_AUTHORITY"
+ENV_AGGREGATE_URL = "RAGBITS_AGGREGATE_URL"
+ENV_EXECUTION_MODE = "RAGBITS_EXECUTION_MODE"
+ENV_EXECUTION_IDLE_TIMEOUT_S = "RAGBITS_EXECUTION_IDLE_TIMEOUT_S"
+ENV_EXECUTION_POOL_SIZE = "RAGBITS_EXECUTION_POOL_SIZE"
+ENV_EXECUTION_MAX_RUNTIMES = "RAGBITS_EXECUTION_MAX_RUNTIMES"
+ENV_EXECUTION_MAX_ACTIVE_TURNS = "RAGBITS_EXECUTION_MAX_ACTIVE_TURNS"
+
+DB_FILENAMES: Mapping[str, str] = {"redb": "ragbits.redb", "sqlite": "ragbits.sqlite"}
+
+#: The first bytes of each engine's file. A redb file begins with ``redb`` and a SQLite file with
+#: its sixteen-byte header string; anything else non-empty is neither.
+_REDB_MAGIC = b"redb"
+_SQLITE_MAGIC = b"SQLite format 3\x00"
+
+
+class ConfigError(ValueError):
+    """Configuration that cannot work, refused before anything is opened. A ``ValueError`` so the
+    callers that already catch one keep doing so."""
+
+
+class UnsupportedExecutionMode(ConfigError):
+    """An execution mode the active provider does not advertise."""
+
+
+def sniff_file_engine(path: Path) -> Literal["redb", "sqlite", "empty", "unknown"] | None:
+    """Which engine wrote the file at ``path``: ``None`` when there is no file, ``"empty"`` for a
+    zero-length one (either engine will initialise it), ``"unknown"`` for bytes neither wrote."""
+    try:
+        with open(path, "rb") as handle:
+            head = handle.read(16)
+    except FileNotFoundError:
+        return None
+    except IsADirectoryError:
+        return "unknown"
+    if not head:
+        return "empty"
+    if head.startswith(_SQLITE_MAGIC):
+        return "sqlite"
+    if head.startswith(_REDB_MAGIC):
+        return "redb"
+    return "unknown"
+
+
+def _positive_int(env: Mapping[str, str], name: str, default: int | None) -> int | None:
+    raw = env.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        raise ConfigError(f"{name}={raw!r} is not an integer") from None
+    if value < 1:
+        raise ConfigError(f"{name}={raw!r} must be at least 1")
+    return value
+
+
+def _positive_float(env: Mapping[str, str], name: str, default: float) -> float:
+    raw = env.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = float(raw)
+    except ValueError:
+        raise ConfigError(f"{name}={raw!r} is not a number") from None
+    if value <= 0:
+        raise ConfigError(f"{name}={raw!r} must be positive")
+    return value
+
+
+@dataclass(frozen=True)
+class StorageConfig:
+    """The record store a process opens, and who is allowed to be its authority.
+
+    ``backend`` is the engine. ``authority`` is which process owns the truth: ``host`` — the store
+    is authoritative, runtimes reach it only through the host, nothing replicates — or ``instance``
+    — version 1's per-instance file with optional aggregate replication. ``path`` is the file for a
+    file backend, ``dsn``/``schema`` the PostgreSQL target, ``pool_size``/``pool_timeout_s`` the
+    host's connection budget. ``max_owners`` is how many host processes may open the store at
+    once: one for a file, unbounded for PostgreSQL. ``legacy_replication`` records whether the
+    legacy aggregate pair is present in the environment, which is what the mixing rule is about.
+    """
+
+    backend: StorageBackend
+    authority: StorageAuthority
+    path: Path | None = None
+    dsn: str | None = None
+    schema: str = "ragbits"
+    pool_size: int = DEFAULT_DB_POOL_SIZE
+    pool_timeout_s: float = DEFAULT_DB_POOL_TIMEOUT_S
+    pool_size_explicit: bool = False
+    legacy_replication: bool = False
+
+    @property
+    def max_owners(self) -> int | None:
+        """How many host processes may hold this store open: one for a file, no bound for PostgreSQL."""
+        return None if self.backend == "postgres" else 1
+
+    @property
+    def is_file(self) -> bool:
+        return self.backend in ("redb", "sqlite")
+
+    @property
+    def is_legacy(self) -> bool:
+        return self.authority == "instance"
+
+    @classmethod
+    def from_env(cls, env: Mapping[str, str] | None = None, *, path: str | Path | None = None) -> StorageConfig:
+        """Read the ``[storage]`` table from the environment. ``path`` is an explicit file (a CLI
+        argument, a test) that outranks ``RAGBITS_DB_PATH``. Pure: nothing is opened, ``.env`` is not
+        loaded — :func:`storage_config` does that."""
+        env = os.environ if env is None else env
+        backend = env.get(ENV_DB_BACKEND, "").strip().lower() or "redb"
+        if backend not in STORAGE_BACKENDS:
+            raise ConfigError(
+                f"{ENV_DB_BACKEND}={backend!r} is not a backend; expected one of {', '.join(STORAGE_BACKENDS)}"
+            )
+        raw_authority = env.get(ENV_STORAGE_AUTHORITY, "").strip().lower()
+        if raw_authority and raw_authority not in STORAGE_AUTHORITIES:
+            raise ConfigError(
+                f"{ENV_STORAGE_AUTHORITY}={raw_authority!r} is not an authority; "
+                f"expected one of {', '.join(STORAGE_AUTHORITIES)}"
+            )
+        authority = raw_authority or ("instance" if backend == "redb" else "host")
+
+        dsn = configured(env.get(ENV_DB_DSN, "").strip() or None)
+        legacy_dsn = configured(env.get(ENV_POSTGRES_DSN, "").strip() or None)
+        if dsn and legacy_dsn and dsn != legacy_dsn:
+            raise ConfigError(f"{ENV_DB_DSN} and {ENV_POSTGRES_DSN} are both set and disagree; set one")
+        dsn = dsn or legacy_dsn
+        dsn_named = bool(env.get(ENV_DB_DSN, "").strip() or env.get(ENV_POSTGRES_DSN, "").strip())
+        if dsn_named and dsn is None:
+            raise ConfigError(f"the PostgreSQL DSN is the {_PLACEHOLDER} placeholder; set a real {ENV_DB_DSN}")
+
+        schema = env.get(ENV_POSTGRES_SCHEMA, "").strip() or "ragbits"
+        explicit_path = (
+            Path(path) if path is not None else (Path(env[ENV_DB_PATH]) if env.get(ENV_DB_PATH, "").strip() else None)
+        )
+        file_path: Path | None = None
+        if backend in DB_FILENAMES:
+            if explicit_path is not None:
+                file_path = explicit_path
+            elif state_dir := env.get(ENV_STATE_DIR, "").strip():
+                file_path = Path(state_dir) / DB_FILENAMES[backend]
+            else:
+                file_path = Path.cwd() / ".ragbits" / DB_FILENAMES[backend]
+        elif explicit_path is not None:
+            file_path = explicit_path  # refused by validate(): a path is not a PostgreSQL target
+
+        pool_raw = env.get(ENV_DB_POOL_SIZE, "").strip()
+        pool_size = _positive_int(env, ENV_DB_POOL_SIZE, DEFAULT_DB_POOL_SIZE)
+        assert pool_size is not None
+        return cls(
+            backend=backend,  # type: ignore[arg-type]
+            authority=authority,  # type: ignore[arg-type]
+            path=file_path,
+            dsn=dsn,
+            schema=schema,
+            pool_size=pool_size,
+            pool_timeout_s=_positive_float(env, ENV_DB_POOL_TIMEOUT_S, DEFAULT_DB_POOL_TIMEOUT_S),
+            pool_size_explicit=bool(pool_raw),
+            legacy_replication=bool(env.get(ENV_AGGREGATE_URL, "").strip()),
+        )
+
+    def validate(
+        self, *, role: str | None = None, require_budgets: bool = False, host_replicas: int | None = None
+    ) -> StorageConfig:
+        """Refuse the combinations that cannot work, and return ``self`` so a call chains.
+
+        ``role`` is the process's agent-image role when known (``host`` may not run the legacy
+        backend or authority; ``agent`` may not have storage at all). ``require_budgets`` makes an
+        unstated PostgreSQL connection budget an error — a non-local deployment must say how many
+        connections one host may hold. ``host_replicas`` is how many host processes the deployment
+        runs, when known: a file store admits one.
+        """
+        b, a = self.backend, self.authority
+        if role == "agent":
+            raise ConfigError(
+                "an agent runtime has no storage configuration; it reaches conversation state through its host"
+            )
+        if b == "redb":
+            if a == "host":
+                raise ConfigError(
+                    f"{ENV_DB_BACKEND}=redb is the legacy per-instance store and cannot be the host authority; "
+                    f"use {ENV_DB_BACKEND}=sqlite for one local host or postgres for a shared deployment"
+                )
+            if role == "host":
+                raise ConfigError(
+                    f"a host process cannot run {ENV_DB_BACKEND}=redb; the host authority is sqlite or postgres"
+                )
+            if self.dsn is not None or self.schema != "ragbits":
+                raise ConfigError(f"PostgreSQL configuration requires {ENV_DB_BACKEND}=postgres")
+        if b == "sqlite":
+            if a == "instance":
+                raise ConfigError(
+                    f"{ENV_DB_BACKEND}=sqlite is a host-owned store and cannot run as "
+                    f"{ENV_STORAGE_AUTHORITY}=instance; "
+                    "the legacy per-instance backend is redb"
+                )
+            if self.dsn is not None or self.schema != "ragbits":
+                raise ConfigError(f"PostgreSQL configuration requires {ENV_DB_BACKEND}=postgres")
+        if b == "postgres":
+            if self.path is not None:
+                raise ConfigError(
+                    f"{ENV_DB_BACKEND}=postgres cannot be combined with a database file path ({ENV_DB_PATH})"
+                )
+            if self.dsn is None:
+                raise ConfigError(f"{ENV_DB_BACKEND}=postgres requires {ENV_DB_DSN} (or the legacy {ENV_POSTGRES_DSN})")
+            if require_budgets and not self.pool_size_explicit:
+                raise ConfigError(
+                    f"a non-local deployment must state its host connection budget: set {ENV_DB_POOL_SIZE} "
+                    f"(the local default is {DEFAULT_DB_POOL_SIZE})"
+                )
+        if a == "host" and self.legacy_replication:
+            raise ConfigError(
+                f"{ENV_STORAGE_AUTHORITY}=host makes the record store authoritative; "
+                "it cannot be combined with the legacy "
+                f"aggregate replication ({ENV_AGGREGATE_URL}) in one deployment — unset one of them"
+            )
+        if a == "instance" and role == "host":
+            raise ConfigError(
+                f"a host process is the storage authority; {ENV_STORAGE_AUTHORITY}=instance is the legacy mode"
+            )
+        if self.is_file and host_replicas is not None and host_replicas > self.max_owners:  # type: ignore[operator]
+            raise ConfigError(
+                f"{ENV_DB_BACKEND}={b} admits one host owner; the deployment runs {host_replicas} host replicas — "
+                "use postgres for more than one host"
+            )
+        if self.is_file:
+            assert self.path is not None
+            engine = sniff_file_engine(self.path)
+            if engine not in (None, "empty", b):
+                if engine == "unknown":
+                    raise ConfigError(f"{self.path} exists and is not a {b} database; refusing to overwrite it")
+                raise ConfigError(
+                    f"{self.path} is an existing {engine} file offered to the {b} backend; "
+                    "ragbits never converts a store "
+                    "in place — import it with the migration tooling into a new file, and point the backend at that"
+                )
+        return self
+
+    def describe(self) -> dict[str, object]:
+        """What ``/health`` may say about storage: the engine and the authority, never a path or a DSN."""
+        return {"backend": self.backend, "authority": self.authority}
+
+
+def storage_config(
+    *, path: str | Path | None = None, role: str | None = None, require_budgets: bool | None = None
+) -> StorageConfig:
+    """The validated ``[storage]`` table of this process: ``.env`` loaded, environment read,
+    :meth:`StorageConfig.validate` applied. ``require_budgets`` defaults to "this is not a
+    laptop" (:func:`base_url_is_local`), so a deployment must state its connection budget and a
+    developer need not."""
+    load_env()
+    if require_budgets is None:
+        require_budgets = not base_url_is_local()
+    return StorageConfig.from_env(os.environ, path=path).validate(role=role, require_budgets=require_budgets)
+
+
+@dataclass(frozen=True)
+class ExecutionPolicy:
+    """How one agent definition's turns are placed: the ``[execution]`` table.
+
+    ``mode`` is the isolation unit — ``pooled`` (a shared long-lived pool, the default),
+    ``conversation`` (one runtime per project, tenant and conversation) or ``user`` (one per
+    project, tenant and authenticated user). ``idle_timeout_s`` is how long a dedicated runtime
+    may sit with no turn running before it is drained; it starts when the last turn finishes and
+    never while one runs. ``pool_size`` is the pool's width and is meaningful only for ``pooled``.
+    ``max_runtimes`` and ``max_active_turns`` are the deployment's budgets — runtimes per
+    revision, concurrent turns per runtime — and a non-local deployment must state both.
+    """
+
+    mode: ExecutionMode = DEFAULT_EXECUTION_MODE
+    idle_timeout_s: int = DEFAULT_IDLE_TIMEOUT_S
+    pool_size: int = DEFAULT_POOL_SIZE
+    max_runtimes: int | None = None
+    max_active_turns: int | None = None
+
+    @property
+    def is_dedicated(self) -> bool:
+        return self.mode in DEDICATED_MODES
+
+    @property
+    def requires_authenticated_principal(self) -> bool:
+        """``user`` mode keys a runtime by the authenticated user, so it needs one: the no-auth
+        development principal is one shared ``dev`` and a cookie is never an identity."""
+        return self.mode == "user"
+
+    @classmethod
+    def from_env(cls, env: Mapping[str, str] | None = None) -> ExecutionPolicy:
+        env = os.environ if env is None else env
+        mode = env.get(ENV_EXECUTION_MODE, "").strip().lower() or DEFAULT_EXECUTION_MODE
+        if mode not in EXECUTION_MODES:
+            raise UnsupportedExecutionMode(
+                f"{ENV_EXECUTION_MODE}={mode!r} is not an execution mode; expected one of {', '.join(EXECUTION_MODES)}"
+            )
+        idle = _positive_int(env, ENV_EXECUTION_IDLE_TIMEOUT_S, DEFAULT_IDLE_TIMEOUT_S)
+        pool = _positive_int(env, ENV_EXECUTION_POOL_SIZE, DEFAULT_POOL_SIZE)
+        assert idle is not None and pool is not None
+        return cls(
+            mode=mode,  # type: ignore[arg-type]
+            idle_timeout_s=idle,
+            pool_size=pool,
+            max_runtimes=_positive_int(env, ENV_EXECUTION_MAX_RUNTIMES, None),
+            max_active_turns=_positive_int(env, ENV_EXECUTION_MAX_ACTIVE_TURNS, None),
+        )
+
+    def merge(self, overrides: Mapping[str, object] | ExecutionPolicy | None) -> ExecutionPolicy:
+        """This policy with an agent definition's overrides applied — the per-agent ``[execution]``
+        over the deployment's. Unknown keys are refused so a misspelt budget cannot vanish."""
+        if overrides is None:
+            return self
+        if isinstance(overrides, ExecutionPolicy):
+            return overrides
+        unknown = sorted(set(overrides) - {"mode", "idle_timeout_s", "pool_size", "max_runtimes", "max_active_turns"})
+        if unknown:
+            raise ConfigError(f"unknown execution policy field(s): {', '.join(unknown)}")
+        return replace(self, **overrides)  # type: ignore[arg-type]
+
+    def validate(
+        self,
+        *,
+        supported_modes: Iterable[str] | None = None,
+        authenticated_principal: bool | None = None,
+        require_budgets: bool = False,
+    ) -> ExecutionPolicy:
+        """Refuse a policy that cannot be honoured, and return ``self`` so a call chains.
+
+        ``supported_modes`` is what the active provider advertises (``capabilities.modes``);
+        ``authenticated_principal`` whether the identity provider yields a stable authenticated
+        principal (``False`` for the no-auth development provider); ``require_budgets`` whether
+        ``max_runtimes`` and ``max_active_turns`` must be stated.
+        """
+        if self.mode not in EXECUTION_MODES:
+            raise UnsupportedExecutionMode(
+                f"{self.mode!r} is not an execution mode; expected one of {', '.join(EXECUTION_MODES)}"
+            )
+        if supported_modes is not None and self.mode not in set(supported_modes):
+            raise UnsupportedExecutionMode(
+                f"execution mode {self.mode!r} is not supported by the active execution provider "
+                f"(it advertises {sorted(set(supported_modes))}); a provider must reject a mode it cannot honour"
+            )
+        for name, value in (("idle_timeout_s", self.idle_timeout_s), ("pool_size", self.pool_size)):
+            if not isinstance(value, int) or isinstance(value, bool) or value < 1:
+                raise ConfigError(f"execution policy {name} must be an integer of at least 1, got {value!r}")
+        for name, value in (("max_runtimes", self.max_runtimes), ("max_active_turns", self.max_active_turns)):
+            if value is not None and (not isinstance(value, int) or isinstance(value, bool) or value < 1):
+                raise ConfigError(f"execution policy {name} must be an integer of at least 1 or unset, got {value!r}")
+        if self.is_dedicated and self.pool_size != DEFAULT_POOL_SIZE:
+            raise ConfigError(f"pool_size applies to pooled execution only; mode is {self.mode!r}")
+        if self.requires_authenticated_principal and authenticated_principal is False:
+            raise ConfigError(
+                "execution mode 'user' keys a runtime by the authenticated user and requires an identity provider that "
+                "yields a stable authenticated principal; the no-auth development provider does not"
+            )
+        if require_budgets and (self.max_runtimes is None or self.max_active_turns is None):
+            raise ConfigError(
+                "a non-local deployment must state its execution budgets: set "
+                f"{ENV_EXECUTION_MAX_RUNTIMES} and {ENV_EXECUTION_MAX_ACTIVE_TURNS} "
+                "(or the agent's max_runtimes / max_active_turns)"
+            )
+        return self
+
+    def as_spec(self) -> dict[str, object]:
+        """The ``execution`` object of a provider contract version 3 revision."""
+        spec: dict[str, object] = {"mode": self.mode, "idle_timeout_s": self.idle_timeout_s}
+        if self.mode == "pooled":
+            spec["pool_size"] = self.pool_size
+        if self.max_runtimes is not None:
+            spec["max_runtimes"] = self.max_runtimes
+        if self.max_active_turns is not None:
+            spec["max_active_turns"] = self.max_active_turns
+        return spec
+
+
+def execution_policy(
+    overrides: Mapping[str, object] | ExecutionPolicy | None = None,
+    *,
+    supported_modes: Iterable[str] | None = None,
+    authenticated_principal: bool | None = None,
+    require_budgets: bool | None = None,
+) -> ExecutionPolicy:
+    """The validated execution policy for one agent definition: the deployment's ``[execution]``
+    from the environment, the agent's ``overrides`` over it, then :meth:`ExecutionPolicy.validate`.
+    ``require_budgets`` defaults to "this is not a laptop" (:func:`base_url_is_local`)."""
+    load_env()
+    if require_budgets is None:
+        require_budgets = not base_url_is_local()
+    return (
+        ExecutionPolicy.from_env(os.environ)
+        .merge(overrides)
+        .validate(
+            supported_modes=supported_modes,
+            authenticated_principal=authenticated_principal,
+            require_budgets=require_budgets,
+        )
+    )

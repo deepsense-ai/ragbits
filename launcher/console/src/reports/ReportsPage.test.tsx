@@ -294,13 +294,13 @@ describe("the page", () => {
           ok: false,
           json: async () => ({}),
           text: async () =>
-            "no aggregate: this launcher keeps no copy of a project’s reports",
+            "shop: the project’s host is not answering",
         }),
       ),
     );
 
     render(<ReportsPage openConversation={() => {}} />);
 
-    expect(await screen.findByText(/no aggregate/)).toBeInTheDocument();
+    expect(await screen.findByText(/host is not answering/)).toBeInTheDocument();
   });
 });

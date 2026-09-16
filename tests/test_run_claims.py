@@ -111,6 +111,35 @@ db.close()
     assert result.stdout.strip() == "acquired"
 
 
+def test_sqlite_second_host_process_is_refused_while_the_owner_runs(db):
+    """A local SQLite file has one trusted host owner: another host process cannot even open it,
+    so there is nothing to race admission against across processes."""
+    from rb2.db.sqlite import SqliteBackend
+
+    if not isinstance(db._native, SqliteBackend):
+        pytest.skip("SQLite single-owner file")
+    worker = """
+import sys
+from rb2.db import Database, DatabaseLockedError
+try:
+    Database.open_sqlite(sys.argv[1])
+except DatabaseLockedError:
+    print('locked')
+else:
+    print('acquired')
+"""
+    claim = db.try_claim_conversation("tenant", "conversation")
+    assert claim is not None
+    try:
+        result = subprocess.run(
+            [sys.executable, "-c", worker, str(db.path)], capture_output=True, text=True, timeout=15
+        )
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.strip() == "locked"
+    finally:
+        claim.close()
+
+
 async def test_cancelled_admission_releases_late_claim(db, monkeypatch):
     import threading
 

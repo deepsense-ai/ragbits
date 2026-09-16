@@ -149,17 +149,17 @@ export function stateNotice(state: string, removed?: RemovalRecord): StateNotice
  * Whether a row the analytics side produced can be opened, and as what.
  *
  * Two conditions, both about honesty rather than taste. The answer has to have come from the
- * launcher's own copy (`source === 'aggregate'`): when the launcher relayed to a running instance
- * it holds no transcript, and a link would lead to a refusal. And the row has to name its tenant:
- * the read model is cross-tenant, so an id without one addresses nothing — better no link than a
- * link that opens somebody else's conversation of the same name.
+ * project's host (`source === 'host'`), which is the side that holds the transcript; a payload from
+ * anything else names a conversation nothing here can open. And the row has to name its tenant: the
+ * read model is cross-tenant, so an id without one addresses nothing — better no link than a link
+ * that opens somebody else's conversation of the same name.
  */
 export function openableConversation(
     agent: string,
     row: Record<string, unknown>,
     source: string | undefined
 ): ConversationTarget | null {
-    if (source !== 'aggregate') return null
+    if (source !== 'host') return null
     const tenantId = row.tenant_id
     const conversationId = row.conversation_id
     // Strings, not merely present: a pivot that groups conversations aggregates the id column into

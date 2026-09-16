@@ -469,12 +469,12 @@ pub async fn agent_details(State(state): State<AppState>, Path(name): Path<Strin
 /// Who can use this project, and what they have used — the Access tab's one request.
 ///
 /// The launcher is the only place this join can happen: identity is the project's own record, behind
-/// its launcher-only directory route, while usage is the aggregate's fold over every instance's turns
-/// (ADR 0031). Neither side grows a copy of the other's fields; they meet here, on `user_id`.
+/// its launcher-only directory route, while usage is the host's fold over the project's own record
+/// (ADR 0127). Neither side grows a copy of the other's fields; they meet here, on `user_id`.
 ///
 /// Two asymmetries are reported rather than smoothed over. A directory row with no usage has
-/// `usage: null` — the user signed in and has done nothing yet, or the project replicates nothing;
-/// either way it is not zero. And a *usage* row with no directory row is still listed, flagged
+/// `usage: null` — the user signed in and has done nothing yet, or the project's record could not
+/// be read; either way it is not zero. And a *usage* row with no directory row is still listed, flagged
 /// `in_directory: false`: someone driving turns without an auth row — an embed token, or the
 /// no-auth development principal — is exactly who an operator needs to see, and dropping them would
 /// make this tab's spend disagree with the project's own.
@@ -517,8 +517,8 @@ pub async fn agent_users(
         Err(response) => return *response,
     };
 
-    let usage = users_from_aggregate(&state, &name).await;
-    let users = join_directory_to_usage(rows, usage.as_ref());
+    let usage = user_usage(&state, &name).await;
+    let users = join_directory_to_usage(rows, usage.payload.as_ref());
     Json(serde_json::json!({
         "users": users,
         "directory": {
@@ -537,38 +537,25 @@ pub async fn agent_users(
         },
         // What the usage column covers, so the tab states its scope instead of implying one.
         "usage": {
-            "available": usage.is_some(),
-            "source": usage.as_ref().and_then(|u| u.get("source")).cloned(),
-            "exact": usage.as_ref().and_then(|u| u.get("exact")).cloned(),
-            "window": usage.as_ref().and_then(|u| u.get("window")).cloned(),
-            "unattributed": usage.as_ref().and_then(|u| u.get("unattributed")).cloned(),
+            "available": usage.payload.is_some(),
+            // Why the column is blank when it is blank: an operator reading blanks would
+            // otherwise take them for "nobody has spent anything" (T13).
+            "reason": usage.reason,
+            "source": usage.payload.as_ref().and_then(|u| u.get("source")).cloned(),
+            "exact": usage.payload.as_ref().and_then(|u| u.get("exact")).cloned(),
+            "window": usage.payload.as_ref().and_then(|u| u.get("window")).cloned(),
+            "unattributed": usage.payload.as_ref().and_then(|u| u.get("unattributed")).cloned(),
         },
     }))
     .into_response()
 }
 
-/// Per-user usage from the aggregate, or `None` when there is none to be had — no aggregate
-/// configured, or a project it has never heard from. Absence is a normal answer and must degrade the
-/// usage column rather than fail the listing: the directory is what makes the tab actionable.
-async fn users_from_aggregate(state: &AppState, name: &str) -> Option<serde_json::Value> {
-    let store = state.aggregate.clone()?;
-    let project = name.to_string();
-    let folded = tokio::task::spawn_blocking(move || {
-        if !crate::analytics::knows_project(store.as_ref(), &project) {
-            return None;
-        }
-        crate::analytics::scan(store.as_ref(), &project, crate::analytics::DEFAULT_LIMIT)
-            .ok()
-            .map(|result| crate::analytics::users_payload(&result, chrono::Utc::now()))
-    })
-    .await;
-    match folded {
-        Ok(payload) => payload,
-        Err(err) => {
-            tracing::warn!(project = name, "per-user usage fold failed: {err}");
-            None
-        }
-    }
+/// Per-user usage from the project's host, or an explained absence.
+///
+/// Absence is a normal answer and must degrade the usage column rather than fail the listing: the
+/// directory is what makes the tab actionable.
+async fn user_usage(state: &AppState, name: &str) -> crate::console_source::Usage {
+    crate::console_source::analytics_users(state, name).await
 }
 
 /// Join per-user usage onto the directory rows, keeping both asymmetries visible.
@@ -622,12 +609,7 @@ fn join_directory_to_usage(
     out
 }
 
-/// The project's analytics read model.
-///
-/// With an aggregate on (ADR 0031), the answer comes from the launcher's own record of the
-/// project — every instance's turns, not the one that happens to answer, and a stopped project
-/// still has analytics — computed in process by `crate::analytics`. Without one, or for a project
-/// the aggregate has never heard from, the call is relayed to a healthy instance as before.
+/// The project's analytics read model, folded by the project's host over its own record (ADR 0127).
 ///
 /// The console reads it here rather than through `/{project}/api/analytics/...`, which is a public
 /// proxy path: the proxy serves it to anyone who can reach the launcher, while everything under
@@ -642,27 +624,11 @@ pub async fn agent_analytics_facts(
     Path(name): Path<String>,
     RawQuery(query): RawQuery,
 ) -> Response {
-    let limit = match crate::analytics::parse_limit(query.as_deref()) {
+    let limit = match crate::console_source::parse_limit(query.as_deref()) {
         Ok(limit) => limit,
         Err(err) => return (StatusCode::UNPROCESSABLE_ENTITY, format!("{err}\n")).into_response(),
     };
-    if let Some(answer) =
-        analytics_from_aggregate(&state, &name, limit, crate::analytics::facts_payload).await
-    {
-        return answer;
-    }
-    let path =
-        format!("/api/analytics/facts{}", query.map(|q| format!("?{q}")).unwrap_or_default());
-    relay_to_project(
-        &state,
-        RelayTarget { project: &name, instance: None },
-        Method::GET,
-        &path,
-        None,
-        Scope::Analytics,
-        SCAN_TIMEOUT,
-    )
-    .await
+    crate::console_source::analytics_facts(&state, &name, limit).await
 }
 
 /// The rollup behind the console's project cards — same read model, same source rules as
@@ -671,25 +637,7 @@ pub async fn agent_analytics_pulse(
     State(state): State<AppState>,
     Path(name): Path<String>,
 ) -> Response {
-    let now = chrono::Utc::now();
-    let fold = move |result: &crate::analytics::ScanResult, _limit: usize| {
-        crate::analytics::pulse_payload(result, now)
-    };
-    if let Some(answer) =
-        analytics_from_aggregate(&state, &name, crate::analytics::DEFAULT_LIMIT, fold).await
-    {
-        return answer;
-    }
-    relay_to_project(
-        &state,
-        RelayTarget { project: &name, instance: None },
-        Method::GET,
-        "/api/analytics/pulse",
-        None,
-        Scope::Analytics,
-        SCAN_TIMEOUT,
-    )
-    .await
+    crate::console_source::analytics_pulse(&state, &name).await
 }
 
 /// The application datasets a project declared (`ragbits_analytics.dataset_router`): descriptors only
@@ -697,8 +645,8 @@ pub async fn agent_analytics_pulse(
 ///
 /// Discovery is an operator surface like the rest of `/ragbits/api/`: the project announces only that
 /// the route exists in its public config, and answers the schemas to a call the launcher signs with
-/// the same analytics scope as the native facts. No aggregate path: datasets are the application's
-/// own providers, so only a running instance can describe or answer them.
+/// the same analytics scope as the facts. Never read from the record: datasets are the
+/// application's own providers, so only a running instance can describe or answer them.
 pub async fn agent_analytics_datasets(
     State(state): State<AppState>,
     Path(name): Path<String>,
@@ -807,48 +755,9 @@ pub async fn agent_analytics_dataset_query(
     .await
 }
 
-/// Answer an analytics call from the aggregate, or `None` when it cannot: no aggregate configured,
-/// or a project whose tables the aggregate has never seen — each the relay's case, not an error.
-/// The scan is blocking work on the record; it runs off the runtime.
-async fn analytics_from_aggregate<F>(
-    state: &AppState,
-    name: &str,
-    limit: usize,
-    fold: F,
-) -> Option<Response>
-where
-    F: FnOnce(&crate::analytics::ScanResult, usize) -> serde_json::Value + Send + 'static,
-{
-    let store = state.aggregate.clone()?;
-    if !state.config.read().await.projects.contains_key(name) {
-        return Some((StatusCode::NOT_FOUND, "unknown project\n").into_response());
-    }
-    let project = name.to_string();
-    let outcome = tokio::task::spawn_blocking(move || {
-        if !crate::analytics::knows_project(store.as_ref(), &project) {
-            return Ok(None);
-        }
-        crate::analytics::scan(store.as_ref(), &project, limit)
-            .map(|result| Some(fold(&result, limit)))
-    })
-    .await;
-    match outcome {
-        Ok(Ok(Some(payload))) => Some(Json(payload).into_response()),
-        Ok(Ok(None)) => None,
-        Ok(Err(err)) => {
-            tracing::error!(project = name, "analytics over the aggregate failed: {err:#}");
-            Some((StatusCode::SERVICE_UNAVAILABLE, "analytics scan failed\n").into_response())
-        }
-        Err(err) => {
-            tracing::error!(project = name, "analytics scan task failed: {err}");
-            Some((StatusCode::SERVICE_UNAVAILABLE, "analytics scan failed\n").into_response())
-        }
-    }
-}
-
 /// `?tenant_id=&conversation_id=` — which conversation of a project to read.
 ///
-/// Both ride in the query string rather than the path. The aggregate is cross-tenant, so a
+/// Both ride in the query string rather than the path. A host's reads are cross-tenant, so a
 /// conversation id names nothing without its tenant; and an id is whatever the client sent as its
 /// thread id (#236), which a path segment cannot carry once it contains a slash.
 #[derive(Debug, serde::Deserialize)]
@@ -857,115 +766,43 @@ pub struct ConversationQuery {
     pub conversation_id: String,
 }
 
-/// What a conversation read came to. Three answers, because they mean different things to an
-/// operator: the launcher keeps no copy of this project, there is no such conversation, or here
-/// it is.
-enum ConversationAnswer {
-    NotReplicated,
-    Unknown,
-    Found(serde_json::Value),
-}
-
-/// One conversation's transcript, read from the launcher's own copy — the console's reader.
+/// One conversation's transcript, read from the project's host — the console's reader.
 ///
-/// **No fallback to the instance.** Where analytics relays to a running project when the aggregate
-/// cannot answer, this does not: relaying would need a launcher scope for conversation reads that
-/// does not exist, and inventing one here would decide, in a route, the access question the record
-/// has not settled (#173). Without a replicated copy the answer is a plain `503`, so the feature
-/// is either available on a deployment or visibly absent — never quietly different.
+/// **No second reader.** A transcript the host cannot answer for is a status and a sentence, never
+/// a relay to the project's own routes: that would need a launcher scope for conversation reads
+/// that does not exist, and inventing one here would decide, in a route, the access question the
+/// record has not settled (#173).
 pub async fn agent_conversation(
     State(state): State<AppState>,
     Path(name): Path<String>,
     Query(target): Query<ConversationQuery>,
 ) -> Response {
-    let Some(store) = state.aggregate.clone() else {
-        return (
-            StatusCode::SERVICE_UNAVAILABLE,
-            "no aggregate: this launcher keeps no copy of a project's conversations\n",
-        )
-            .into_response();
-    };
-    if !readable_project(&state, &store, &name).await {
-        return (StatusCode::NOT_FOUND, "unknown project\n").into_response();
-    }
-    let project = name.clone();
-    // Reading the record is blocking work, as the analytics scan is; it runs off the runtime.
-    let outcome = tokio::task::spawn_blocking(move || {
-        if !crate::analytics::knows_project(store.as_ref(), &project) {
-            return Ok(ConversationAnswer::NotReplicated);
-        }
-        crate::conversation::read(
-            store.as_ref(),
-            &project,
-            &target.tenant_id,
-            &target.conversation_id,
-        )
-        .map(|found| match found {
-            Some(payload) => ConversationAnswer::Found(payload),
-            None => ConversationAnswer::Unknown,
-        })
-    })
-    .await;
-    match outcome {
-        Ok(Ok(ConversationAnswer::Found(payload))) => Json(payload).into_response(),
-        Ok(Ok(ConversationAnswer::Unknown)) => {
-            (StatusCode::NOT_FOUND, "no such conversation\n").into_response()
-        }
-        Ok(Ok(ConversationAnswer::NotReplicated)) => {
-            (StatusCode::SERVICE_UNAVAILABLE, "this project has not replicated to the aggregate\n")
-                .into_response()
-        }
-        Ok(Err(err)) => {
-            tracing::error!(
-                project = name,
-                "reading a conversation from the aggregate failed: {err:#}"
-            );
-            (StatusCode::SERVICE_UNAVAILABLE, "conversation read failed\n").into_response()
-        }
-        Err(err) => {
-            tracing::error!(project = name, "conversation read task failed: {err}");
-            (StatusCode::SERVICE_UNAVAILABLE, "conversation read failed\n").into_response()
-        }
-    }
+    crate::console_source::conversation(&state, &name, &target.tenant_id, &target.conversation_id)
+        .await
 }
 
-/// Every project the record holds something for, and whether the launcher still has it registered.
+/// Every project of this launcher whose conversations the operator may read.
 ///
-/// The console's own project list is the registry, which is the set of projects that *run*. This is
-/// the set the record can answer for, and the two differ in the case that matters: a deleted
-/// registration takes the project away, not what its users said. Enumerating only the registry
-/// would strand those conversations with no way to name them.
-pub async fn aggregate_projects(
+/// A host holds its own project's record behind its own process, so the readable set *is* the
+/// registry: an unregistered project is not merely unlisted, it is unreachable. That is narrower
+/// than the launcher-side replica this replaced, which kept a deleted registration's conversations
+/// nameable; a retention route over the host is the answer if a deployment needs them back.
+pub async fn console_projects(
     State(state): State<AppState>,
     Extension(principal): Extension<AdminPrincipal>,
 ) -> Response {
-    let Some(store) = state.aggregate.clone() else {
-        return (StatusCode::SERVICE_UNAVAILABLE, "no aggregate: this launcher keeps no copy\n")
-            .into_response();
-    };
-    let known = match tokio::task::spawn_blocking(move || store.projects()).await {
-        Ok(Ok(projects)) => projects,
-        Ok(Err(err)) => {
-            tracing::error!("listing the aggregate's projects failed: {err:#}");
-            return (StatusCode::SERVICE_UNAVAILABLE, "project listing failed\n").into_response();
-        }
-        Err(err) => {
-            tracing::error!("project listing task failed: {err}");
-            return (StatusCode::SERVICE_UNAVAILABLE, "project listing failed\n").into_response();
-        }
-    };
-    let registered = state.config.read().await.projects.clone();
-    let rows: Vec<serde_json::Value> = known
-        .into_iter()
+    let registered: Vec<String> = state
+        .config
+        .read()
+        .await
+        .projects
+        .keys()
         .filter(|name| {
             principal.permissions.allows(crate::admin_permissions::CONVERSATIONS_READ, Some(name))
         })
-        .map(|name| {
-            let is_registered = registered.contains_key(&name);
-            serde_json::json!({"name": name, "registered": is_registered})
-        })
+        .cloned()
         .collect();
-    Json(serde_json::json!({"projects": rows})).into_response()
+    crate::console_source::projects(registered)
 }
 
 /// `?search=&from=&to=&from_hour=&to_hour=&tz=&offset=&limit=` — which conversations, which page.
@@ -1000,17 +837,6 @@ pub async fn agent_conversations(
     Path(name): Path<String>,
     Query(query): Query<ConversationsQuery>,
 ) -> Response {
-    let Some(store) = state.aggregate.clone() else {
-        return (
-            StatusCode::SERVICE_UNAVAILABLE,
-            "no aggregate: this launcher keeps no copy of a project's conversations\n",
-        )
-            .into_response();
-    };
-    if !readable_project(&state, &store, &name).await {
-        return (StatusCode::NOT_FOUND, "unknown project\n").into_response();
-    }
-    let project = name.clone();
     let listing = crate::conversation::ListQuery {
         search: query.search,
         from: query.from,
@@ -1021,41 +847,7 @@ pub async fn agent_conversations(
         offset: query.offset,
         limit: if query.limit == 0 { crate::conversation::PAGE_DEFAULT } else { query.limit },
     };
-    let outcome = tokio::task::spawn_blocking(move || {
-        crate::conversation::list(store.as_ref(), &project, &listing)
-    })
-    .await;
-    match outcome {
-        Ok(Ok(payload)) => Json(payload).into_response(),
-        Ok(Err(err)) => {
-            tracing::error!(project = name, "listing conversations failed: {err:#}");
-            (StatusCode::SERVICE_UNAVAILABLE, "conversation listing failed\n").into_response()
-        }
-        Err(err) => {
-            tracing::error!(project = name, "conversation listing task failed: {err}");
-            (StatusCode::SERVICE_UNAVAILABLE, "conversation listing failed\n").into_response()
-        }
-    }
-}
-
-/// Whether this launcher can answer *reads of the record* for `name`: it is registered, or the
-/// record holds something under it. The second half is what keeps a deleted project's
-/// conversations readable. Distinct from [`known_project`], which guards the layout file and stays
-/// registry-only on purpose — a read reaches what exists, a write must name something registered.
-async fn readable_project(
-    state: &AppState,
-    store: &std::sync::Arc<dyn crate::aggregate::AggregateStore>,
-    name: &str,
-) -> bool {
-    if state.config.read().await.projects.contains_key(name) {
-        return true;
-    }
-    let store = store.clone();
-    let project = name.to_string();
-    matches!(
-        tokio::task::spawn_blocking(move || store.projects()).await,
-        Ok(Ok(projects)) if projects.iter().any(|known| known == &project)
-    )
+    crate::console_source::conversations(&state, &name, &listing).await
 }
 
 /// What the console's Reports tab asks for: which kinds, which window, which page.
@@ -1081,25 +873,19 @@ pub struct ReportsQuery {
     pub limit: usize,
 }
 
-/// What users reported, across every project the record holds — newest first, filtered and paged
-/// by the launcher.
+/// What users reported, across every project of this launcher — newest first, filtered and paged
+/// here.
 ///
-/// Read from the launcher's copy for the same reason the transcript is: `rb2-bugreports` has no
-/// read route at all, and a report about a project that has since been stopped — or unregistered —
-/// is exactly the one somebody needs to look at. It answers for the *record's* projects rather
-/// than the registry's, which is why this is not an `/ragbits/api/agents` route.
-pub async fn aggregate_reports(
+/// Read through the host rather than the project's own routes for the same reason the transcript
+/// is: `rb2-bugreports` has no read route at all, and a report about a project that has since
+/// been stopped is exactly the one somebody needs to look at. Each host answers for its own record;
+/// the launcher is the only side that can merge and page across them, which is why this is one
+/// route rather than one per project.
+pub async fn console_reports(
     State(state): State<AppState>,
     Extension(principal): Extension<AdminPrincipal>,
     Query(query): Query<ReportsQuery>,
 ) -> Response {
-    let Some(store) = state.aggregate.clone() else {
-        return (
-            StatusCode::SERVICE_UNAVAILABLE,
-            "no aggregate: this launcher keeps no copy of a project's reports\n",
-        )
-            .into_response();
-    };
     let request = crate::reports::ReportQuery {
         kinds: query.kinds.map(|list| {
             list.split(',').filter(|kind| !kind.is_empty()).map(str::to_string).collect()
@@ -1112,104 +898,53 @@ pub async fn aggregate_reports(
         offset: query.offset,
         limit: query.limit,
     };
-    let outcome = tokio::task::spawn_blocking(move || {
-        let projects: Vec<_> = store
-            .projects()?
-            .into_iter()
-            .filter(|name| {
-                principal
-                    .permissions
-                    .allows(crate::admin_permissions::CONVERSATIONS_READ, Some(name))
-            })
-            .collect();
-        anyhow::Ok(crate::reports::list_all(store.as_ref(), &projects, &request))
-    })
-    .await;
-    match outcome {
-        Ok(Ok(payload)) => Json(payload).into_response(),
-        Ok(Err(err)) => {
-            tracing::error!("listing the record's projects for reports failed: {err:#}");
-            (StatusCode::SERVICE_UNAVAILABLE, "reports read failed\n").into_response()
-        }
-        Err(err) => {
-            tracing::error!("reports read task failed: {err}");
-            (StatusCode::SERVICE_UNAVAILABLE, "reports read failed\n").into_response()
-        }
-    }
+    // Every registered project the operator may read.
+    let projects: Vec<String> = state
+        .config
+        .read()
+        .await
+        .projects
+        .keys()
+        .filter(|name| {
+            principal.permissions.allows(crate::admin_permissions::CONVERSATIONS_READ, Some(name))
+        })
+        .cloned()
+        .collect();
+    crate::console_source::reports(&state, &projects, &request).await
 }
 
-/// One blob of one conversation, from the launcher's copy of the bytes — an attachment or an
-/// artifact in a transcript an operator is reading.
+/// One blob of one conversation, read through the project's host — an attachment or an artifact in
+/// a transcript an operator is reading.
 ///
 /// The scope is a path, not a query, because the timeline resolves a stored `/blobs/<sha>` by
 /// concatenating it onto the asset base the payload handed it; see `conversation::asset_base` for
 /// why its two segments are encoded.
 ///
-/// **The link rule holds here.** A blob is served only where the conversation's record carries a
-/// server-written *link* to it, never on a mere mention — the same rule the agent applies, and the
-/// reason a digest quoted in someone's prompt does not become a way to read their file.
+/// **The link rule holds here**, and it is the host that holds it: a blob is served only where the
+/// conversation's record carries a server-written *link* to it, never on a mere mention — the same
+/// rule the agent applies, and the reason a digest quoted in someone's prompt does not become a way
+/// to read their file.
 pub async fn agent_conversation_blob(
     State(state): State<AppState>,
     Path((name, tenant, conversation, reference)): Path<(String, String, String, String)>,
 ) -> Response {
-    let (Some(store), Some(blobs)) = (state.aggregate.clone(), state.aggregate_blobs.clone())
-    else {
-        return (
-            StatusCode::SERVICE_UNAVAILABLE,
-            "no aggregate: this launcher keeps no copy of a project's blobs\n",
-        )
-            .into_response();
-    };
-    let (Some(tenant), Some(conversation)) = (
+    let (Some(scope_tenant), Some(scope_conversation)) = (
         crate::conversation::decode_scope(&tenant),
         crate::conversation::decode_scope(&conversation),
     ) else {
         return (StatusCode::BAD_REQUEST, "malformed asset scope\n").into_response();
     };
-    let Some(digest) = crate::aggregate::blobs::digest_of(&reference) else {
+    let Some(scope_digest) = crate::conversation::digest_of(&reference) else {
         return (StatusCode::BAD_REQUEST, "expected a 64-hex sha256 digest\n").into_response();
     };
-    if !readable_project(&state, &store, &name).await {
-        return (StatusCode::NOT_FOUND, "unknown project\n").into_response();
-    }
-    let project = name.clone();
-    let outcome = tokio::task::spawn_blocking(move || {
-        if !crate::conversation::blob_is_linked(
-            store.as_ref(),
-            &project,
-            &tenant,
-            &conversation,
-            &digest,
-        )? {
-            return Ok(None);
-        }
-        blobs.get(&project, &tenant, &digest)
-    })
-    .await;
-    match outcome {
-        Ok(Ok(Some(blob))) => (
-            StatusCode::OK,
-            [
-                (axum::http::header::CONTENT_TYPE, blob.media_type),
-                (axum::http::header::CACHE_CONTROL, "private, immutable".to_string()),
-            ],
-            blob.bytes,
-        )
-            .into_response(),
-        // A blob this conversation never linked and a blob whose bytes are gone answer alike: the
-        // reader learns nothing about a digest they were not shown.
-        Ok(Ok(None)) => {
-            (StatusCode::NOT_FOUND, "no such blob for this conversation\n").into_response()
-        }
-        Ok(Err(err)) => {
-            tracing::error!(project = name, "reading a conversation blob failed: {err:#}");
-            (StatusCode::SERVICE_UNAVAILABLE, "blob read failed\n").into_response()
-        }
-        Err(err) => {
-            tracing::error!(project = name, "conversation blob task failed: {err}");
-            (StatusCode::SERVICE_UNAVAILABLE, "blob read failed\n").into_response()
-        }
-    }
+    crate::console_source::conversation_blob(
+        &state,
+        &name,
+        &scope_tenant,
+        &scope_conversation,
+        &scope_digest,
+    )
+    .await
 }
 
 /// Pre-provision a user on the project's directory, before they have ever signed in.
@@ -2293,8 +2028,8 @@ mod join_tests {
         }
     }
 
-    /// With no aggregate the tab still lists who may use the project — every row simply has unknown
-    /// usage, which is a different statement from "nobody has used it".
+    /// With the host unreachable the tab still lists who may use the project — every row simply
+    /// has unknown usage, which is a different statement from "nobody has used it".
     #[test]
     fn the_directory_still_lists_when_there_is_no_usage_at_all() {
         let joined = join_directory_to_usage(
@@ -4816,48 +4551,7 @@ pub async fn agent_analytics_table(
     if !state.config.read().await.projects.contains_key(&name) {
         return (StatusCode::NOT_FOUND, "unknown project\n").into_response();
     }
-    if let Some(store) = state.aggregate.clone() {
-        let project = name.clone();
-        let requested = table.clone();
-        let outcome = tokio::task::spawn_blocking(move || {
-            if !crate::analytics::knows_project(store.as_ref(), &project) { return Ok(None); }
-            let physical = if requested == "tool_calls" { "agui_events" } else { &requested };
-            let mut page = store.read_range(&project, "core", physical, &[], after.as_deref(), limit)?;
-            if requested == "tool_calls" {
-                page.rows.retain(|row| row.value["event_type"] == "TOOL_CALL_START");
-            }
-            Ok::<_, anyhow::Error>(Some(serde_json::json!({"source": "aggregate", "table": requested, "rows": page.rows, "next": page.next})))
-        }).await;
-        match outcome {
-            Ok(Ok(Some(body))) => return Json(body).into_response(),
-            Ok(Ok(None)) => {}
-            _ => {
-                return (StatusCode::SERVICE_UNAVAILABLE, "history table unavailable\n")
-                    .into_response()
-            }
-        }
-    }
-    let path = {
-        let mut relay_url = reqwest::Url::parse("http://localhost/").expect("literal URL");
-        {
-            let mut params = relay_url.query_pairs_mut();
-            params.append_pair("limit", &limit.to_string());
-            if let Some(after) = query.after {
-                params.append_pair("after", &after);
-            }
-        }
-        format!("/api/analytics/tables/{table}?{}", relay_url.query().unwrap_or_default())
-    };
-    relay_to_project(
-        &state,
-        RelayTarget { project: &name, instance: None },
-        Method::GET,
-        &path,
-        None,
-        Scope::Analytics,
-        SCAN_TIMEOUT,
-    )
-    .await
+    crate::console_source::browse_table(&state, &name, &table, after.as_deref(), limit).await
 }
 
 #[cfg(test)]

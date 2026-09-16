@@ -1,0 +1,6 @@
+{
+  "accepted": false,
+  "code": "stale_generation",
+  "message": "scope travel--canary--conversation--9c1e4d2f is at generation 2; this runtime is generation 1 and must exit",
+  "current_generation": 2
+}

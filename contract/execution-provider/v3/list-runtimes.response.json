@@ -1,0 +1,38 @@
+{
+  "runtimes": [
+    {
+      "scope_id": "travel--stable--pooled--72b14e01",
+      "revision_id": "stable",
+      "mode": "pooled",
+      "generation": 4,
+      "status": "ready",
+      "ready": true,
+      "runtimes": [
+        { "runtime_id": "travel--stable--pooled--72b14e01-g4-0", "member": 0, "endpoint": "http://127.0.0.1:8201", "ready": true, "status": "ready" },
+        { "runtime_id": "travel--stable--pooled--72b14e01-g4-1", "member": 1, "endpoint": "http://127.0.0.1:8202", "ready": true, "status": "ready" }
+      ]
+    },
+    {
+      "scope_id": "travel--canary--conversation--9c1e4d2f",
+      "revision_id": "canary",
+      "mode": "conversation",
+      "generation": 1,
+      "status": "draining",
+      "ready": false,
+      "runtimes": [
+        { "runtime_id": "travel--canary--conversation--9c1e4d2f-g1-0", "member": 0, "endpoint": "http://travel-canary-conversation-9c1e4d2f-g1-0.travel-runtimes.ragbits.svc.cluster.local:8000", "ready": false, "status": "draining" }
+      ]
+    },
+    {
+      "scope_id": "travel--stable--user--3b7a9d0e",
+      "revision_id": "stable",
+      "mode": "user",
+      "generation": 2,
+      "status": "failed",
+      "ready": false,
+      "runtimes": [
+        { "runtime_id": "travel--stable--user--3b7a9d0e-g2-0", "member": 0, "endpoint": null, "ready": false, "status": "failed" }
+      ]
+    }
+  ]
+}

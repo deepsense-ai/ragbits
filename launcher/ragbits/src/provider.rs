@@ -25,6 +25,7 @@ use crate::provider::remote::RemoteProvider;
 use crate::routing::Instance;
 
 pub mod contract;
+pub mod contract_v3;
 pub mod local;
 pub mod remote;
 

@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ragbits.dev/contract/execution-provider/v3/versions.schema.json",
+  "type": "object",
+  "required": ["contract", "current", "supported", "retired", "path_prefix", "fixture_dir", "history", "mismatch_message", "unsupported_message"],
+  "properties": {
+    "contract": { "type": "string" },
+    "current": { "type": "integer", "minimum": 1 },
+    "supported": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "minItems": 1, "uniqueItems": true },
+    "retired": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "uniqueItems": true },
+    "path_prefix": { "type": "string", "pattern": "^/v[0-9]+$" },
+    "fixture_dir": { "type": "string", "pattern": "^v[0-9]+$" },
+    "history": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["version", "document", "path_prefix", "fixture_dir"],
+        "properties": {
+          "version": { "type": "integer", "minimum": 1 },
+          "document": { "type": "string", "pattern": "^v[0-9]+\\.md$" },
+          "path_prefix": { "type": "string", "pattern": "^/v[0-9]+$" },
+          "fixture_dir": { "type": "string", "pattern": "^v[0-9]+$" },
+          "note": { "type": "string" }
+        }
+      }
+    },
+    "mismatch_message": { "type": "string" },
+    "unsupported_message": { "type": "string" }
+  }
+}

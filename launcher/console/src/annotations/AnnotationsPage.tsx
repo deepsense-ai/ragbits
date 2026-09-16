@@ -692,7 +692,7 @@ function DimensionForm({ project, panel, stored, taken, declared, busy, onCancel
  *
  * The reason this exists at all: whatever is typed above reaches a model on **every turn of every
  * conversation** once saved, and until now the only way to find out whether it worked was to save it
- * and read the aggregate the next day. One click here answers the prompt, the label set, the model
+ * and read the analytics the next day. One click here answers the prompt, the label set, the model
  * and the project's credentials at once — and it is the only way to learn that this project cannot
  * reach a model at all without waiting for a real conversation to fail quietly.
  *

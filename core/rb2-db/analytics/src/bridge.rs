@@ -115,11 +115,29 @@ pub fn calculate(operation: &str, data: Value) -> Result<Value> {
                 });
             }
             let mut out = pulse_payload(&result, moment(&data, "now")?);
-            out.as_object_mut().unwrap().remove("source");
             for row in out["recent"].as_array_mut().unwrap() {
                 row.as_object_mut().unwrap().remove("tenant_id");
             }
             out
+        }
+        // The Access tab's per-user usage over host records: conversation rows for ownership and
+        // turn fact rows for attribution (ADR 0127 §2; T12).
+        "users" => {
+            let mut result = ScanResult::empty();
+            result.truncated = data["stats"]["truncated"].as_bool().unwrap_or(false);
+            result.summary_complete = data["stats"]["summary_complete"].as_bool().unwrap_or(true);
+            for conversation in data["conversations"]
+                .as_array()
+                .ok_or_else(|| anyhow!("conversations must be an array"))?
+            {
+                result.conversations.push((conversation.clone(), BTreeMap::new()));
+            }
+            for turn in data["turns"].as_array().ok_or_else(|| anyhow!("turns must be an array"))? {
+                // A turn without a readable timestamp cannot be windowed; `users_payload` skips
+                // it, so it is passed through rather than refused here.
+                result.turns.push(turn.clone());
+            }
+            users_payload(&result, moment(&data, "now")?)
         }
         "project_add" | "project_finish" => {
             let mut totals = ProjectTotals::default();

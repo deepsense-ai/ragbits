@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ragbits.dev/contract/execution-provider/v3/get-capabilities.response.schema.json",
+  "type": "object",
+  "required": ["storage", "secrets", "scaling", "revisions", "modes", "isolation", "max_runtimes"],
+  "properties": {
+    "storage": { "type": "boolean" },
+    "secrets": { "type": "boolean" },
+    "scaling": { "type": "boolean" },
+    "revisions": { "type": "boolean" },
+    "modes": { "type": "array", "minItems": 1, "uniqueItems": true, "contains": { "const": "pooled" }, "items": { "$ref": "defs.schema.json#/$defs/mode" } },
+    "isolation": { "type": "string", "enum": ["process", "container"] },
+    "max_runtimes": { "type": ["integer", "null"], "minimum": 1 }
+  }
+}

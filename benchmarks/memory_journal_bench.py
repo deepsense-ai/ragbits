@@ -149,7 +149,7 @@ def measure_db(rows: list[dict], checkpoint_every: int, repeat: int) -> None:
     generation, one commit per turn — reproduced here inline since the serve layer no longer has
     that path). Around each write loop, the database-file growth is the shape's on-disk bill.
     """
-    from rb2.history.blobs import RedbBlobStore
+    from rb2.history.blobs import RecordBlobStore
     from rb2.history.db import open_database
     from rb2.history.memory_journal import MemoryJournalStore
     from rb2.history.tables import BLOBS, CORE, MEMORY_JOURNAL
@@ -157,7 +157,7 @@ def measure_db(rows: list[dict], checkpoint_every: int, repeat: int) -> None:
     db = open_database()
     tenant = "bench-memory-journal"
     journal = MemoryJournalStore(db)
-    blobs = RedbBlobStore(db)
+    blobs = RecordBlobStore(db)
     for row in rows:
         conversation = f"bench-{row['sdk']}-{row['turns']}"
 

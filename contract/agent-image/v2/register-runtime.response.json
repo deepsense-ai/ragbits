@@ -1,0 +1,8 @@
+{
+  "accepted": true,
+  "runtime_id": "travel--canary--conversation--9c1e4d2f-g1-0",
+  "generation": 1,
+  "host_instance": "travel--canary-0",
+  "dispatch_url": "/ragbits/runtime/dispatch",
+  "heartbeat_interval_s": 10
+}

@@ -29,9 +29,9 @@ use tracing::{info, warn};
 use crate::brand;
 use crate::config::{ProjectRecord, RemoteProviderConfig};
 use crate::provider::contract::{
-    self, Capabilities, ErrorEnvelope, InstanceList, ProjectStatus, ProviderInfo,
-    RegistrationSchema, RevisionSpec,
+    self, Capabilities, InstanceList, ProjectStatus, ProviderInfo, RegistrationSchema, RevisionSpec,
 };
+use crate::provider::contract_v3;
 use crate::provider::{ProjectState, Timeouts};
 use crate::routing::Instance;
 use crate::upstream::{probe_health, Upstream};
@@ -55,6 +55,8 @@ pub struct ProviderError {
     pub code: String,
     pub message: String,
     pub field: Option<String>,
+    /// Present on a version 3 `stale_generation` refusal: the generation the scope is at.
+    pub current_generation: Option<u64>,
 }
 
 impl std::fmt::Display for ProviderError {
@@ -78,8 +80,6 @@ pub struct RemoteProvider {
     /// Dials the instances the provider reports, for `/health` probes.
     agents: crate::proxy::HttpClient,
     identity: Arc<crate::identity::LauncherIdentity>,
-    /// Set when the aggregate is on: every revision's env names it and carries a project token.
-    aggregate: Option<crate::aggregate::AggregateHandoff>,
     project_config: crate::project_config::ProjectHandoff,
     server_port: u16,
     public_url: Option<String>,
@@ -105,7 +105,6 @@ impl RemoteProvider {
         agents: crate::proxy::HttpClient,
         server_port: u16,
         identity: Arc<crate::identity::LauncherIdentity>,
-        aggregate: Option<crate::aggregate::AggregateHandoff>,
         project_config: crate::project_config::ProjectHandoff,
         public_url: Option<String>,
     ) -> Result<Arc<Self>> {
@@ -134,7 +133,6 @@ impl RemoteProvider {
             control,
             agents,
             identity,
-            aggregate,
             project_config,
             server_port,
             public_url,
@@ -221,11 +219,6 @@ impl RemoteProvider {
         let mut env: BTreeMap<String, String> = record.env.clone();
         env.insert(brand::ENV_LAUNCHER.to_string(), "1".to_string());
         env.insert(brand::ENV_LAUNCHER_PUBLIC_KEY.to_string(), self.identity.public_key());
-        if let Some(aggregate) = &self.aggregate {
-            for (key, value) in aggregate.env_for(name) {
-                env.insert(key.to_string(), value);
-            }
-        }
         for (key, value) in self.project_config.env_for(name) {
             env.insert(key.to_string(), value);
         }
@@ -384,6 +377,97 @@ impl RemoteProvider {
         Ok(true)
     }
 
+    // ---- Contract version 3: the scoped-runtime calls (`contract_v3`), consumed by
+    // `crate::scheduler`. Served under `/v3/` by a provider that has moved to version 3 while
+    // still answering the project calls above under `/v1/` (the contract's rollout order). Errors
+    // are `ProviderError`s; the scheduler sorts them by code.
+
+    /// `ensure_runtime`: `PUT .../runtimes/{scope_id}` with the scope's desired state.
+    pub async fn ensure_runtime(
+        &self,
+        project: &str,
+        scope_id: &str,
+        request: &contract_v3::EnsureRuntimeRequest,
+    ) -> Result<contract_v3::ScopeStatus> {
+        let path =
+            format!("{}/projects/{project}/runtimes/{scope_id}", contract_v3::RUNTIME_CALLS_PREFIX);
+        match self.send(Method::PUT, &path, Some(request)).await? {
+            Some(status) => Ok(status),
+            None => bail!("PUT {path}: the provider answered with no body"),
+        }
+    }
+
+    /// `get_capabilities` as version 3 answers it — the scheduler's mode discovery. Separate from
+    /// the cached version 2 answer this launcher settles at boot: a provider may serve both
+    /// versions during a rollout, and only the version 3 document lists `modes`.
+    pub async fn capabilities_v3(&self) -> Result<contract_v3::Capabilities> {
+        self.get::<contract_v3::Capabilities>(&format!(
+            "{}/capabilities",
+            contract_v3::RUNTIME_CALLS_PREFIX
+        ))
+        .await
+        .with_context(|| {
+            format!(
+                "reading contract version {} capabilities from {}",
+                contract_v3::RUNTIME_CALLS_VERSION,
+                self.base
+            )
+        })
+    }
+
+    /// `inspect_runtime`: the scope as the provider has it; `not_found` once it is gone.
+    pub async fn inspect_runtime(
+        &self,
+        project: &str,
+        scope_id: &str,
+    ) -> Result<contract_v3::ScopeStatus> {
+        self.get(&format!(
+            "{}/projects/{project}/runtimes/{scope_id}",
+            contract_v3::RUNTIME_CALLS_PREFIX
+        ))
+        .await
+    }
+
+    /// `list_runtimes`: every scope of the project, the reconciliation input.
+    pub async fn list_runtimes(&self, project: &str) -> Result<contract_v3::RuntimeList> {
+        self.get(&format!("{}/projects/{project}/runtimes", contract_v3::RUNTIME_CALLS_PREFIX))
+            .await
+    }
+
+    /// `drain_runtime`: `202` with the deadline; `202` again for a scope already draining or gone.
+    pub async fn drain_runtime(
+        &self,
+        project: &str,
+        scope_id: &str,
+        request: contract_v3::DrainRequest,
+    ) -> Result<contract_v3::DrainResponse> {
+        let path = format!(
+            "{}/projects/{project}/runtimes/{scope_id}/drain",
+            contract_v3::RUNTIME_CALLS_PREFIX
+        );
+        match self.send(Method::POST, &path, Some(&request)).await? {
+            Some(response) => Ok(response),
+            None => bail!("POST {path}: the provider answered with no body"),
+        }
+    }
+
+    /// `terminate_runtime`: immediate, `204` for a scope already gone; the optional generation
+    /// is the guard against a scheduler that has since been replaced.
+    pub async fn terminate_runtime(
+        &self,
+        project: &str,
+        scope_id: &str,
+        generation: Option<u64>,
+    ) -> Result<()> {
+        let mut path =
+            format!("{}/projects/{project}/runtimes/{scope_id}", contract_v3::RUNTIME_CALLS_PREFIX);
+        if let Some(generation) = generation {
+            path.push_str(&format!("?generation={generation}"));
+        }
+        self.send::<()>(Method::DELETE, &path, None::<&()>).await?;
+        Ok(())
+    }
+
     async fn get<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<T> {
         match self.send::<T>(Method::GET, path, None::<&()>).await? {
             Some(value) => Ok(value),
@@ -420,18 +504,21 @@ impl RemoteProvider {
         let status = response.status();
         let bytes = response.into_body().collect().await?.to_bytes();
         if !status.is_success() {
-            let error = match serde_json::from_slice::<ErrorEnvelope>(&bytes) {
+            // The version 3 envelope is version 2's plus one optional field, so it parses both.
+            let error = match serde_json::from_slice::<contract_v3::ErrorEnvelope>(&bytes) {
                 Ok(envelope) => ProviderError {
                     status,
                     code: envelope.error.code,
                     message: envelope.error.message,
                     field: envelope.error.field,
+                    current_generation: envelope.error.current_generation,
                 },
                 Err(_) => ProviderError {
                     status,
                     code: "internal".to_string(),
                     message: String::from_utf8_lossy(&bytes).trim().to_string(),
                     field: None,
+                    current_generation: None,
                 },
             };
             return Err(anyhow::Error::new(error).context(format!("{method} {path}")));

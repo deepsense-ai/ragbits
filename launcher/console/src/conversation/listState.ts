@@ -48,7 +48,7 @@ export interface ConversationListing {
 export const PAGE_SIZE = 50;
 
 export function projectsEndpoint(): string {
-  return "/ragbits/api/aggregate/projects";
+  return "/ragbits/api/console/projects";
 }
 
 /**
@@ -93,8 +93,8 @@ export function pageSummary(listing: ConversationListing): string {
  * would be a claim this list did not check, and the one conversation it got wrong would be the one
  * an operator opened to find blank.
  *
- * An erased conversation is one of the rows that stays: its gravestone travels to the aggregate
- * with the erase command (ADR 0063), so the row is here, marked, holding nothing.
+ * An erased conversation is one of the rows that stays: the erase command leaves a gravestone in
+ * the record (ADR 0063), so the row is here, marked, holding nothing.
  */
 export function contentLabel(content: string): string {
   switch (content) {

@@ -67,7 +67,7 @@ const listing = (overrides: Partial<AccessListing> = {}): AccessListing => ({
     },
     usage: {
         available: true,
-        source: 'aggregate',
+        source: 'host',
         exact: true,
         window: { days: 30, bucket_days: 1, start: '2026-07-15T00:00:00+00:00', end: '2026-08-14T00:00:00+00:00' },
         unattributed: null,
@@ -232,7 +232,7 @@ describe('AccessPage', () => {
         render(<AccessPage project="classify" />)
 
         // Both the panel's explanation and the metric tile's subtitle say so.
-        expect(await screen.findByText(/aggregate holds no record of it/i)).toBeInTheDocument()
+        expect(await screen.findByText(/its host could not answer/i)).toBeInTheDocument()
         expect(screen.getByText('no usage data available')).toBeInTheDocument()
         // Telling the operator to install what they already have is the bug this replaces.
         expect(screen.queryByText(/covers the last/i)).not.toBeInTheDocument()
@@ -264,7 +264,7 @@ describe('AccessPage', () => {
         )
         render(<AccessPage project="classify" />)
 
-        expect(await screen.findByText(/aggregate holds no record of it/i)).toBeInTheDocument()
+        expect(await screen.findByText(/its host could not answer/i)).toBeInTheDocument()
     })
 
     it('says when the directory was capped rather than implying a complete listing', async () => {

@@ -1,7 +1,6 @@
 /**
- * The native conversation read model as an analytics source: the four fact tables
- * `rb2-analytics` computes (`/api/analytics/facts`), relayed or answered from the launcher's
- * aggregate, with the panels the page has always shipped for them.
+ * The native conversation read model as an analytics source: the four fact tables the project's host
+ * computes over its own record, with the panels the page has always shipped for them.
  *
  * Its table names — `conversations`, `turns`, `annotations`, `subagents` — are the ones every saved
  * layout already holds, and its panel ids are unchanged, so existing layouts restore exactly.
@@ -20,8 +19,8 @@ export const NATIVE_TABLE_TITLES: Record<NativeTable, string> = {
 }
 
 export interface FactsPayload {
-    /** `source` is `"aggregate"` only when the launcher answered from its own copy; a relayed
-     *  answer omits it, and the launcher then holds no transcript to open. */
+    /** `"host"` when the project's host answered, which is what says a transcript can be opened
+     *  from a row. */
     scope: { all_tenants: true; agents: string[]; limit: number; source?: string }
     stats: {
         total_conversations: number | null

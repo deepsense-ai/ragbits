@@ -1,0 +1,8 @@
+{
+  "revision_id": "stable",
+  "generation": 4,
+  "scope": { "mode": "pooled", "key": "stable" },
+  "host_endpoint": "http://127.0.0.1:8101",
+  "credential": "ragbits1.eyJhdWQiOiJob3N0Iiwic2NvcGUiOiJydW50aW1lIiwic3ViIjoidHJhdmVsIiwicnVudGltZSI6InRyYXZlbC0tc3RhYmxlLS1wb29sZWQtLTcyYjE0ZTAxLWc0IiwiZ2VuZXJhdGlvbiI6NCwiZXhwIjoxNzAwMDAwMDAwfQ.PLACEHOLDER",
+  "agent_env": { "AGENT_FEATURE_FLAGS": "beta" }
+}

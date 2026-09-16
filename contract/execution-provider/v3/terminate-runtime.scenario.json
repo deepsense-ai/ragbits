@@ -1,0 +1,9 @@
+{
+  "description": "DELETE is idempotent and generation-guarded. Removing a scope that is already gone answers 204; removing with an older generation than the one running is refused.",
+  "steps": [
+    { "call": "terminate_runtime", "query": { "generation": 1 }, "expect": { "status_code": 204 } },
+    { "call": "terminate_runtime", "query": { "generation": 1 }, "expect": { "status_code": 204 } },
+    { "call": "inspect_runtime", "expect": { "status_code": 404, "error_code": "not_found" } },
+    { "call": "terminate_runtime", "query": {}, "expect": { "status_code": 204 } }
+  ]
+}

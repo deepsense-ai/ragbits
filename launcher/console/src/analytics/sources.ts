@@ -69,7 +69,7 @@ export interface SourceLoad {
     summary: string | null
     /** The summary describes something the reader must not miss: truncation, a failure. */
     warn: boolean
-    /** `"aggregate"` when the launcher holds a transcript copy to open rows into. */
+    /** `"host"` when the answering side holds the transcript rows can be opened into. */
     conversationReader?: string
     /** Panels saved by an older page this source can bring into the current layout. */
     importPanels?: () => Promise<{ table: string; title: string; config: Record<string, unknown> }[] | null>

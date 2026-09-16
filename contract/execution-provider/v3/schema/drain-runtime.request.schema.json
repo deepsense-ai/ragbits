@@ -1,0 +1,10 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ragbits.dev/contract/execution-provider/v3/drain-runtime.request.schema.json",
+  "type": "object",
+  "required": ["generation", "deadline_s"],
+  "properties": {
+    "generation": { "$ref": "defs.schema.json#/$defs/generation" },
+    "deadline_s": { "type": "integer", "minimum": 1 }
+  }
+}

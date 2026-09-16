@@ -1,0 +1,13 @@
+{
+  "scope_id": "travel--canary--conversation--9c1e4d2f",
+  "revision_id": "canary",
+  "mode": "conversation",
+  "generation": 1,
+  "status": "ready",
+  "ready": true,
+  "runtimes": [
+    { "runtime_id": "travel--canary--conversation--9c1e4d2f-g1-0", "member": 0, "endpoint": "http://127.0.0.1:8203", "ready": true, "status": "ready" }
+  ],
+  "started_at": "2026-09-16T10:15:02Z",
+  "last_transition_at": "2026-09-16T10:15:09Z"
+}

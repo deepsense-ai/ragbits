@@ -1,0 +1,35 @@
+{
+  "project_id": "travel",
+  "base_url": "http://127.0.0.1:8000/travel/",
+  "revisions": [
+    {
+      "revision_id": "stable",
+      "host": { "replicas": 1 },
+      "execution": {
+        "mode": "pooled",
+        "pool_size": 2,
+        "idle_timeout_s": 900,
+        "max_runtimes": 8,
+        "max_active_turns": 4
+      },
+      "env": { "LOG_LEVEL": "info" },
+      "host_env": { "RAGBITS_DB_BACKEND": "sqlite", "RAGBITS_DB_PATH": "/home/dev/agents/travel/.ragbits/ragbits.sqlite" },
+      "agent_env": { "AGENT_FEATURE_FLAGS": "beta" },
+      "config": {
+        "path": "/home/dev/agents/travel",
+        "command": ["uv", "run", "server.py"],
+        "env_file": ".env"
+      }
+    },
+    {
+      "revision_id": "canary",
+      "host": { "replicas": 1 },
+      "execution": { "mode": "conversation", "idle_timeout_s": 300, "max_runtimes": 4, "max_active_turns": 1 },
+      "env": { "LOG_LEVEL": "debug" },
+      "config": {
+        "path": "/home/dev/agents/travel-next",
+        "command": ["uv", "run", "server.py"]
+      }
+    }
+  ]
+}

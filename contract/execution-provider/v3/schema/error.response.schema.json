@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ragbits.dev/contract/execution-provider/v3/error.response.schema.json",
+  "type": "object",
+  "required": ["error"],
+  "properties": {
+    "error": {
+      "type": "object",
+      "required": ["code", "message"],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": ["invalid_spec", "unsupported_field", "unsupported_mode", "stale_generation", "capacity_exhausted", "not_found", "conflict", "unauthenticated", "forbidden", "internal"]
+        },
+        "message": { "type": "string", "minLength": 1 },
+        "provider": { "type": "string" },
+        "field": { "type": "string", "pattern": "^(/([^/~]|~0|~1)*)*$" },
+        "current_generation": { "type": "integer", "minimum": 1 }
+      }
+    }
+  }
+}

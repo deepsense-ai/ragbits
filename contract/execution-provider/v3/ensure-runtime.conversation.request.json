@@ -1,0 +1,8 @@
+{
+  "revision_id": "canary",
+  "generation": 1,
+  "scope": { "mode": "conversation", "key": "9c1e4d2f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d" },
+  "host_endpoint": "http://travel-canary-0.travel-canary.ragbits.svc.cluster.local:8000",
+  "credential": "ragbits1.eyJhdWQiOiJob3N0Iiwic2NvcGUiOiJydW50aW1lIiwic3ViIjoidHJhdmVsIn0.PLACEHOLDER",
+  "agent_env": {}
+}

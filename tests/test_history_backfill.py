@@ -23,6 +23,7 @@ from rb2.history.backfill import (
     OutboxSink,
     backfill,
 )
+from rb2.history.host_schema import HOST_SCHEMA
 from rb2.history.replication import pending
 from rb2.history.tables import (
     AGUI_EVENTS,
@@ -349,7 +350,7 @@ def test_installed_schemas_is_core_plus_whatever_declares_one():
 
     ext_schema = Schema(version=1, tables=[TableSpec("t", key=("k",))])
     schemas = installed_schemas({"x": Ext("x", ext_schema), "y": Ext("y", None)})
-    assert schemas == {"core": CORE_SCHEMA, "x": ext_schema}
+    assert schemas == {"core": CORE_SCHEMA, "host": HOST_SCHEMA, "x": ext_schema}
 
     # Entry-point discovery is the default: core always, and auth because rb2-auth is installed
     # in this workspace — through the same door as every other extension, not a special case.

@@ -11,7 +11,7 @@ from rb2.core.extension import Extension, ExtensionRoster
 from rb2.core.principal import Principal
 from rb2.core.runtime import MAX_TITLE_LENGTH, AgentRuntime, InvalidConversationTitle
 from rb2.core.store import AguiStore, Permission
-from rb2.history.blobs import RedbBlobStore, record_blob_refs
+from rb2.history.blobs import RecordBlobStore, record_blob_refs
 from rb2.history.memory_journal import MemoryJournalStore
 from rb2.history.replication import install
 from rb2.history.tables import (
@@ -230,7 +230,7 @@ async def test_hook_failure_rolls_back_core_shares_and_replication_together(conv
 
 async def test_erase_replaces_pending_envelopes_and_preserves_shared_blob_bytes(conversation_db):
     install(conversation_db)
-    blobs = RedbBlobStore(conversation_db)
+    blobs = RecordBlobStore(conversation_db)
     shared = blobs.put(b"shared", "text/plain", tenant_id="tenant")
     private = blobs.put(b"private", "text/plain", tenant_id="tenant")
     _seed(conversation_db, refs=[shared, private])

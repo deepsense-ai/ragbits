@@ -52,9 +52,9 @@ from rb2.shares.store import erase_tenant as erase_shares_tenant
 
 def _seed(db, tenant: str, cid: str, *, blob: bytes | None = None) -> str | None:
     """One turn: events + usage + a journal entry, optionally a linked attachment blob."""
-    from rb2.history.blobs import RedbBlobStore
+    from rb2.history.blobs import RecordBlobStore
 
-    ref = RedbBlobStore(db).put(blob, "image/png", tenant_id=tenant) if blob is not None else None
+    ref = RecordBlobStore(db).put(blob, "image/png", tenant_id=tenant) if blob is not None else None
     store = AguiStore(db, sdk="pydantic_ai")
     with store.turn(tenant, cid, owner_user_id="alice") as txn:
         store.append_events(tenant, cid, 0, "r-0", [{"type": "RUN_STARTED"}, {"type": "RUN_FINISHED"}])

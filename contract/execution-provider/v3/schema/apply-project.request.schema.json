@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ragbits.dev/contract/execution-provider/v3/apply-project.request.schema.json",
+  "type": "object",
+  "required": ["project_id", "base_url", "revisions"],
+  "properties": {
+    "project_id": { "$ref": "defs.schema.json#/$defs/dns_label" },
+    "base_url": { "type": "string", "format": "uri" },
+    "revisions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["revision_id", "host", "execution", "env", "config"],
+        "properties": {
+          "revision_id": { "$ref": "defs.schema.json#/$defs/dns_label" },
+          "host": {
+            "type": "object",
+            "required": ["replicas"],
+            "properties": { "replicas": { "type": "integer", "minimum": 1 } }
+          },
+          "execution": {
+            "type": "object",
+            "required": ["mode"],
+            "properties": {
+              "mode": { "$ref": "defs.schema.json#/$defs/mode" },
+              "pool_size": { "type": "integer", "minimum": 1 },
+              "idle_timeout_s": { "type": "integer", "minimum": 1 },
+              "max_runtimes": { "type": "integer", "minimum": 1 },
+              "max_active_turns": { "type": "integer", "minimum": 1 }
+            }
+          },
+          "env": { "$ref": "defs.schema.json#/$defs/env" },
+          "host_env": { "$ref": "defs.schema.json#/$defs/env" },
+          "agent_env": { "$ref": "defs.schema.json#/$defs/env" },
+          "config": { "type": "object" }
+        }
+      }
+    }
+  }
+}

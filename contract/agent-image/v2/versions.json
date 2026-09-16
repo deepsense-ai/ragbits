@@ -1,0 +1,14 @@
+{
+  "contract": "agent-image",
+  "current": 2,
+  "supported": [1, 2],
+  "retired": [],
+  "fixture_dir": "v2",
+  "history": [
+    { "version": 1, "document": "v1.md", "fixture_dir": "v1", "note": "one process per instance owning an embedded database; optional aggregate replication" },
+    { "version": 2, "document": "v2.md", "fixture_dir": "v2", "note": "host and agent roles; runtimes reach storage only through the host; database env allowlisted to hosts" }
+  ],
+  "mismatch_message": "image at {base_url} reports agent-image contract version {reported}; this {caller} requires version {expected}",
+  "unsupported_message": "agent-image contract version {version} is not supported by this build (supported: {supported})",
+  "retirement": "version 1 stays supported until the migration plan's T31 accepts the new authority; a version 1 image is run as a standalone (host and agent in one process) and never as a scoped runtime"
+}

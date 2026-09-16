@@ -11,9 +11,8 @@ which words, which other directories each speaks for, and how the contexts touch
 
 - [Conversation](./core/CONTEXT.md): the turn record and everything derived from it — runs, wire
   events, the two histories, agent memory, blobs, adapters, retention, erasure
-- [Serving & Ops](./launcher/CONTEXT.md): the launcher, execution providers, deployment, the
-  served instance's operational face, and replication at both ends — the instance writes the
-  outbox, the launcher hosts the aggregate
+- [Serving & Ops](./launcher/CONTEXT.md): the launcher, execution providers, deployment, runtime
+  scheduling, and the served instance's operational face
 - [Identity](./identity/CONTEXT.md): who a request is for and what it may reach — principals,
   identity providers, tenants, owners, shares — and the launcher-side administrator, subject and
   revocation
@@ -33,11 +32,11 @@ agent editing one of these paths reads the context named here.
 | Context | Home | Also covers |
 | --- | --- | --- |
 | Conversation | `core/` | `channels/web/packages/agui`, `channels/web/packages/agui-react` (the fold, timeline items, scenarios); `extensions/rb2-adapters-*` |
-| Serving & Ops | `launcher/` | `core/rb2/src/rb2/history/{replication,drain,lease,eviction,backfill}.py`, `core/rb2/src/rb2/serve/launcher.py`; `infra/`, `docker/`, `contract/` |
+| Serving & Ops | `launcher/` | `core/rb2/src/rb2/serve/launcher.py`; `infra/`, `docker/`, `contract/` |
 | Identity | `identity/` | `core/rb2/src/rb2/core/{identity,principal}.py`, `core/rb2/src/rb2/serve/{identity,shares}.py`; `launcher/ragbits/src/{admin_auth,identity,revocation}.rs` |
 | Extensions | `extensions/` | `core/rb2/src/rb2/core/{extension,capability,hooks,registration,epilogue}.py` |
 | Channels | `channels/` | `core/rb2/src/rb2/core/channel.py`, `core/rb2/src/rb2/web/` |
-| Analytics | `analytics/` | `launcher/ragbits/src/{analytics,analytics_layout}.rs` (the aggregate analytics reader); `launcher/console/src/analytics` |
+| Analytics | `analytics/` | `core/rb2-db/analytics` (the shared calculation); `launcher/ragbits/src/analytics_layout.rs`; `launcher/console/src/analytics` |
 
 Identity and Analytics are *contexts*, not packages: `rb2-auth`, `rb2-analytics` and
 `rb2-annotations` are extensions by packaging and contexts by vocabulary. Adapters live under
@@ -55,20 +54,18 @@ Identity and Analytics are *contexts*, not packages: `rb2-auth`, `rb2-analytics`
   write; the tenant comes only from the principal.
 - **Identity → Serving & Ops**: the administrator gates the launcher API; the user directory is
   read through the launcher by the console.
-- **Conversation → Serving & Ops**: the instance writes the replication outbox, the launcher hosts
-  the aggregate; the envelope is the shared type.
 - **Analytics → Conversation**: writes annotations inside the turn transaction (through
   `rb2-annotations`); reads turns, usage and messages in-process from the embedded history.
-- **Analytics ← Serving & Ops**: the launcher's analytics reader answers the same questions from the
-  aggregate; launcher-supervised access to it comes from Identity.
+- **Analytics ← Serving & Ops**: the console asks the launcher, which asks the project's host
+  (ADR 0127); launcher-supervised access to it comes from Identity.
 
 ## One word, two contexts
 
 - **Agent** changes meaning across the Conversation / Serving & Ops line, on purpose. In
   Conversation an agent is the registration name an adapter answers to (`init_agent`, the roster
   unit, what a conversation is pinned to). In Serving & Ops an agent is the unit the launcher
-  registers, runs and routes — one URL prefix, one database file per instance. One launcher agent
-  may register several Conversation agents.
+  registers, runs and routes — one URL prefix, one host-owned record. One launcher agent may
+  register several Conversation agents.
 - **Role** has two owners: Identity's role is a project-local label an administrator assigns to a
   user; Analytics' role is a label's relationship to its dimension on a fact row. Each context's
   `_Avoid_` names the other. Identity's *console role* is a third and is never bare — it is a set
@@ -83,5 +80,5 @@ Identity and Analytics are *contexts*, not packages: `rb2-auth`, `rb2-analytics`
   provider* is the LLM vendor behind an SDK for one call (Conversation). The launcher's
   administrator seam is the fifth thing that would be called one and is not: it is the
   `AdminAuthPlugin`, and the word for what it asserts is *subject*.
-- **Gravestone** (Conversation, the instance's `deleted` status) and **tombstone** (Serving & Ops,
-  the aggregate's refusal row) are the two halves of one erasure.
+- **Gravestone** is Conversation's and is never bare: the `deleted` status an erase leaves on the
+  conversation row so the erasure is visible rather than a silent absence.

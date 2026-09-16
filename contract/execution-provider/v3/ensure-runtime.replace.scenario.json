@@ -1,0 +1,11 @@
+{
+  "description": "A newer generation replaces a scope: the old runtime is drained and terminated by the provider, the new one is started, and any late call carrying the old generation is refused as stale.",
+  "scope_id": "travel--stable--user--3b7a9d0e",
+  "steps": [
+    { "call": "ensure_runtime", "request": { "revision_id": "stable", "generation": 2, "scope": { "mode": "user", "key": "3b7a9d0e1f2c4b5a6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c" }, "host_endpoint": "http://127.0.0.1:8101", "credential": "ragbits1.a.PLACEHOLDER", "agent_env": {} }, "expect": { "status_code": 200, "generation": 2, "created": false } },
+    { "call": "ensure_runtime", "request": { "revision_id": "stable", "generation": 3, "scope": { "mode": "user", "key": "3b7a9d0e1f2c4b5a6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c" }, "host_endpoint": "http://127.0.0.1:8101", "credential": "ragbits1.b.PLACEHOLDER", "agent_env": {} }, "expect": { "status_code": 200, "generation": 3, "created": true } },
+    { "call": "ensure_runtime", "request": { "revision_id": "stable", "generation": 2, "scope": { "mode": "user", "key": "3b7a9d0e1f2c4b5a6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c" }, "host_endpoint": "http://127.0.0.1:8101", "credential": "ragbits1.a.PLACEHOLDER", "agent_env": {} }, "expect": { "status_code": 409, "error_code": "stale_generation" } },
+    { "call": "terminate_runtime", "query": { "generation": 2 }, "expect": { "status_code": 409, "error_code": "stale_generation" } },
+    { "call": "inspect_runtime", "expect": { "status_code": 200, "generation": 3 } }
+  ]
+}

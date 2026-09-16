@@ -1,0 +1,9 @@
+{
+  "error": {
+    "code": "stale_generation",
+    "message": "scope `travel--stable--user--3b7a9d0e` is at generation 3; the request carries generation 2",
+    "provider": "kubernetes",
+    "field": "/generation",
+    "current_generation": 3
+  }
+}
