@@ -173,7 +173,7 @@ An application adds its own tables with `app.use(analytics(datasets=[...]))`: ty
 plus in-process providers, served through two launcher-signed operations
 (`GET /api/analytics/datasets`, `POST /api/analytics/datasets/{id}/query`) and rendered by the same
 console page. `native=False` serves only the datasets. See
-[Application analytics datasets](../../docs/features/analytics/application-datasets.md) and
+[Application analytics datasets](../../docs/how-to/analytics/show_your_own_datasets.md) and
 [`examples/analytics_datasets`](../../examples/analytics_datasets/README.md).
 
 ## Public calculation inputs

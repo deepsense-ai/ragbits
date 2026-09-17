@@ -16,4 +16,4 @@ uv run examples/workflow_ops/server.py
 
 The routes answer only launcher-signed tokens, so reach them through a launcher: start one with
 `mise run server`, register this directory as a project, and open **Workflows** in the console.
-See [Configurable workflows](../../docs/features/workflows/configurable-workflows.md).
+See [Configurable workflows](../../docs/how-to/console/expose_workflows.md).

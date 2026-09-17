@@ -133,16 +133,16 @@ Then open <http://localhost:5173> and type a message — try keywords like *imag
 | `extensions/ragbits-{feedback,bugreports,connections,settings,otel}/`, `identity/rb2-auth/`, `analytics/ragbits-{analytics,annotations}/` | Installable serve extensions, one directory per bounded context — `rb2-auth` (Google OAuth2 sign-in) among them, not beside them: core owns the identity *seam* (`ragbits.identity`) and depends on no auth package ([ADR 0039](docs/adr/0039-identity-is-a-core-seam-with-a-three-valued-provider-chain.md)). UI-shipping ones carry their frontend plugin under `src/*/ui/`. |
 | `channels/web/` | The web channel: the AG-UI-native frontend workspace ([channels/web/README.md](channels/web/README.md)). |
 | `examples/` | Runnable agents: the travel agent on three SDKs, classification demos, a multi-agent concierge. |
-| `docs/features/` | **User documentation** — one page per shipped capability slice ([docs/features/README.md](docs/features/README.md)). |
+| `docs/how-to/`, `docs/tutorials/` | **User documentation** — one how-to guide per task, grouped by topic, and the tutorials ([docs/README.md](docs/README.md)). |
 | `docs/concepts/`, `docs/adr/` | **Design record** — the constitution, one concept page per area, and the decision record ([docs/README.md](docs/README.md)). |
 | `CONTEXT-MAP.md`, `*/CONTEXT.md` | **Vocabulary** — the six bounded contexts and one glossary per context, next to its code. |
 | `docs/*.html` | The hand-written stakeholder site (`mise run docs`, `mise run docs:deploy`). |
 
 ## Documentation
 
-- **[docs/features/README.md](docs/features/README.md)** — the documentation index: serving agents, the
-  launcher, extensions & plugins, embedding the widget, history, sharing, auth, connections,
-  observability, annotations.
+- **[docs/README.md](docs/README.md)** — the documentation index: the how-to guides by topic (serving
+  agents, the launcher, extensions, the frontend, auth, connections, history, files, sharing,
+  observability, analytics, the console) and the tutorials.
 - **[docs/concepts/](docs/README.md)** — how ragbits is shaped and why: the constitution, one
   document per area as built (the turn record and the AG-UI wire, extensions and channels, the
   launcher, storage and replication, identity, analytics) and where next.

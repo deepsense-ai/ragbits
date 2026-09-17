@@ -59,7 +59,7 @@ button. Redirect URIs are built from `BASE_URL`, so they follow wherever the app
 `{BASE_URL}/api/connections/callback` for every tool connection. Under the launcher that prefix is
 the agent's own (`http://localhost:8000/<name>/…`), and a `.env` change needs the **launcher**
 restarted, not just the agent. See
-[Browser authentication](../../docs/features/authentication-and-isolation/browser-authentication.md)
+[Browser authentication](../../docs/how-to/auth/sign_users_in.md)
 and [ADR 0049](../../docs/adr/0049-sign-in-providers-are-a-registry-and-identities-are-provider-scoped.md).
 
 ## `agent.py`

@@ -26,4 +26,4 @@ The row is the record; deliveries are outlets it is handed to afterwards, in ord
 best-effort and none retried. A delivery sees the conversation's transcript only with the filer's
 consent. The entry point configures none. See
 [ADR 0115](../../docs/adr/0115-a-filed-report-is-handed-to-configured-deliveries-after-the-row.md)
-and [Bug reports](../../docs/features/feedback-and-reporting/bug-reports.md).
+and [Bug reports](../../docs/how-to/extensions/accept_bug_reports.md).

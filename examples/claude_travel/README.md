@@ -34,7 +34,7 @@ to the server's embedded database), so this example only exists in its `ragbits`
 ## Skills
 
 Four house procedures, written as files rather than paragraphs bolted onto `SYSTEM_PROMPT`
-([Skills](../../docs/features/extensions/skills.md)). They live in
+([Skills](../../docs/how-to/extensions/add_skills.md)). They live in
 [`../_shared/skills/`](../_shared/skills/), beside the connected tool classes and shared with
 [`../pydantic_travel/`](../pydantic_travel/README.md) for the same reason: a house procedure is a
 property of the travel desk, not of the SDK serving it.
@@ -96,7 +96,7 @@ button. Redirect URIs are built from `BASE_URL`, so they follow wherever the app
 `{BASE_URL}/api/connections/callback` for every tool connection. Under the launcher that prefix is
 the agent's own (`http://localhost:8000/<name>/…`), and a `.env` change needs the **launcher**
 restarted, not just the agent. See
-[Browser authentication](../../docs/features/authentication-and-isolation/browser-authentication.md)
+[Browser authentication](../../docs/how-to/auth/sign_users_in.md)
 and [ADR 0049](../../docs/adr/0049-sign-in-providers-are-a-registry-and-identities-are-provider-scoped.md).
 
 ## `server.py`

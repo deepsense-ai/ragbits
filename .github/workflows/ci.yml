@@ -25,7 +25,7 @@ jobs:
         run: uv python install 3.10
 
       - name: Install dependencies
-        run: uv sync --group dev
+        run: uv sync --group dev --group docs
 
       - name: Ruff lint
         run: uv run ruff check .
@@ -35,6 +35,11 @@ jobs:
 
       - name: Docs references (links, ADR mentions)
         run: python3 bin/check_docs_refs.py
+
+      # Same command as `mise run docs:build`: a warning (broken link, page missing from the nav,
+      # unresolved API cross-reference) fails the build.
+      - name: Docs site (strict build)
+        run: uv run mkdocs build --strict
 
   test:
     runs-on: ubuntu-latest

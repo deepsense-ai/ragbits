@@ -60,3 +60,4 @@ Thumbs.db
 core/rb2-db/python/rb2/db/*.so
 core/rb2-db/python/rb2/db/*.pyd
 infra/docker/agent/wheels/
+site/

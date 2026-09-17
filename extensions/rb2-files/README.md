@@ -39,5 +39,5 @@ on the wire as a `files.generated` custom event once the turn commits, and liste
 Bytes live behind `rb2.core.files.FileStorage` — the framework's file-storage seam. Without a
 `storage=` the extension keeps them in its own table on the embedded database.
 
-See [Generated files](../../docs/features/files-and-multimodal/generated-files.md) and
+See [Generated files](../../docs/how-to/files/deliver_generated_files.md) and
 [ADR 0116](../../docs/adr/0116-generated-files-are-owned-and-ride-the-file-storage-seam.md).

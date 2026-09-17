@@ -86,7 +86,7 @@ _Avoid_: dashboard (bare), view, workspace
 An application's own table on the Analytics page, declared in code by a namespaced id
 (`shop.orders`), a version, typed columns with optional roles and accepted filters, domain
 metrics, default panels and limits, and answered by its provider
-([feature page](../docs/features/analytics/application-datasets.md)).
+([feature page](../docs/how-to/analytics/show_your_own_datasets.md)).
 _Avoid_: business table, custom table, report
 
 **Dataset descriptor**:

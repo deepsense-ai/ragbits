@@ -49,7 +49,7 @@ The design record is plain markdown next to the code — no CLI, no identity not
   direction that is recorded but not decided.
 - **`docs/adr/`** — the decision record, indexed by bounded context in `docs/adr/README.md`
   (which also maps every old noboard id).
-- **`docs/features/`** — user documentation; **`docs/*.html`** — the hand-written stakeholder site.
+- **`docs/how-to/`**, **`docs/tutorials/`** — user documentation; **`docs/*.html`** — the hand-written stakeholder site.
 
 Rules:
 
@@ -64,4 +64,10 @@ Rules:
 - **`mise run docs:check`** (`bin/check_docs_refs.py`, also run in CI) fails on a relative markdown
   link that resolves to nothing, an `ADR NNNN` mention with no record behind it, or a leftover
   reference in the retired `@nb` notation. Run it before opening a PR that touches docs or comments.
+- **`mise run docs:build`** (`mkdocs build --strict`, also run in CI) renders `docs/` as a site. A new
+  page under `concepts/`, `features/` or `api_reference/` goes into `mkdocs.yml`'s `nav`; a link that
+  leaves `docs/` is a GitHub URL.
+- **`tests/test_docs_snippets.py`** executes every Python block on the site's Home page and in the
+  tutorials and builds its app through `RagbitsApp.fastapi()`; a sample that stops matching the code fails
+  the unit suite.
 - Follow-up work is a GitHub issue, not a document in the tree.

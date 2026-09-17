@@ -61,6 +61,6 @@ Cancelling stops future simulation work and preserves completed exchanges. It ca
 undo effects of a custom callback. A real test target must use test credentials and
 sandboxed or side-effect-free tools.
 
-See [Agent simulations](../../docs/features/simulations/agent-simulations.md) for the
+See [Agent simulations](../../docs/how-to/console/run_agent_simulations.md) for the
 console API, authorization, and v1 limitations, and the
 [extension README](../../extensions/rb2-simulations/README.md) for callback registration.

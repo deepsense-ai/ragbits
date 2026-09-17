@@ -239,6 +239,14 @@ run = "python3 bin/check_docs_refs.py"
 description = "Serve the stakeholder site (the six hand-written pages in docs/)"
 run = "python -m http.server 8200 --directory docs"
 
+[tasks."docs:build"]
+description = "Build the generated documentation site into site/ (mkdocs, strict: a warning fails)"
+run = "uv run --group docs mkdocs build --strict"
+
+[tasks."docs:serve"]
+description = "Serve the generated documentation site with live reload on :8300"
+run = "uv run --group docs mkdocs serve --dev-addr 127.0.0.1:8300"
+
 [tasks."langfuse:up"]
 description = "Start the self-hosted Langfuse stack (OTLP backend for rb2-otel); UI on :3000"
 # --env-file: the compose file lives under docker/, so compose would otherwise look for docker/.env

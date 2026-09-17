@@ -24,4 +24,4 @@ its tools with `permitted_tools(scopes_of(ctx), tools, {"hubspot__search": "tool
 The `permissions:admin` scope is always declared and is what the `/api/permissions` admin routes
 require. Role mappings and user assignments are edited from the launcher console's per-project
 **Scopes & permissions** page (ADR 0107); the chat plugin renders nothing. See
-`docs/features/authentication-and-isolation/scopes-and-permissions.md`.
+`docs/how-to/auth/gate_routes_and_tools_on_scopes.md`.

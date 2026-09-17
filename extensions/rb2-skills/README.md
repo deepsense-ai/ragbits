@@ -57,8 +57,8 @@ feature page for the full list of what is not applied.
 
 ## Where the rest is
 
-- [Skills](../../docs/features/extensions/skills.md) — the feature page: the format, invocation
+- [Skills](../../docs/how-to/extensions/add_skills.md) — the feature page: the format, invocation
   modes, the API, converting saved questions.
-- [File storage](../../docs/features/files-and-multimodal/file-storage.md) — where bundle bytes go.
+- [File storage](../../docs/how-to/files/store_a_features_bytes.md) — where bundle bytes go.
 - `python -m rb2.skills.saved_questions --help` — the saved-question converter
   ([ADR 0106](../../docs/adr/0106-a-saved-question-becomes-a-user-only-skill.md)).

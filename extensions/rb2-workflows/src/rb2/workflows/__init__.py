@@ -13,7 +13,7 @@ Workflows page reads, through the launcher's authenticated relay::
         configs=MyConfigStore(db), history=MyRunHistory(db),
     ))
 
-See ``docs/features/workflows/configurable-workflows.md``.
+See ``docs/how-to/console/expose_workflows.md``.
 """
 
 from __future__ import annotations
