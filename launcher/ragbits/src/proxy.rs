@@ -117,6 +117,19 @@ pub async fn proxy_to_agent(
         None => (agent, rest),
     };
 
+    // `/ragbits/*` is the launcher's own namespace — the console, its API, the deployment probes.
+    // A path under it that no launcher route claimed is a launcher 404 and nothing else. Proxied,
+    // it answered a console API call with the root project's chat HTML (`Unexpected token '<'` in
+    // the console) or, when that project was down, with `unknown agent` — both of which read as a
+    // fault in the project rather than as the missing route it is. The one deployment where the
+    // segment is genuinely an agent's — a project actually named `ragbits` — still proxies.
+    let path = request.uri().path();
+    if (path == "/ragbits" || path.starts_with("/ragbits/"))
+        && !state.config.read().await.projects.contains_key("ragbits")
+    {
+        return (StatusCode::NOT_FOUND, format!("no launcher route at {path}\n")).into_response();
+    }
+
     // Clone the record out of the read lock: the proxied request (an SSE stream, a blob
     // download) can live for minutes, and must not hold the registry locked for its duration.
     let Some(record) = state.config.read().await.projects.get(&agent).cloned() else {
@@ -366,6 +379,30 @@ mod tests {
     /// and handed a cohort cookie; replaying the cookie lands on the same instance every time;
     /// and when that instance dies, the same cookie fails over to the surviving replica instead
     /// of surfacing a 502.
+    /// A console API path no launcher route claimed is the launcher's own 404 — not the root
+    /// project's chat page, and not `unknown agent`. That mix-up is what made a stale console
+    /// bundle look like a broken project.
+    #[tokio::test]
+    async fn a_launcher_path_is_never_handed_to_an_agent() {
+        let state = state_with(Config::default()).await;
+        let request = Request::builder()
+            .method("GET")
+            .uri("/ragbits/api/aggregate/projects")
+            .body(Body::empty())
+            .unwrap();
+        let params = Path(vec![
+            ("agent".to_string(), "ragbits".to_string()),
+            ("rest".into(), "api/aggregate/projects".into()),
+        ]);
+        let response = proxy_to_agent(State(state.clone()), params, request).await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(
+            String::from_utf8_lossy(&body),
+            "no launcher route at /ragbits/api/aggregate/projects\n"
+        );
+    }
+
     #[tokio::test]
     async fn a_cohort_sticks_to_its_instance_and_fails_over_when_it_dies() {
         let (port_a, task_a) = backend("A").await;
