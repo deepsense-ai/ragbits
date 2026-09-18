@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from ragbits.agents.tool import Tool
 from rb2.core.capability import Placement, current_capabilities
+from rb2.core.tools import ToolSpec
 
 
 def build_tools() -> list[Tool]:
@@ -27,10 +28,7 @@ def build_tools() -> list[Tool]:
     every tool into one namespace keyed by name and raises ``AgentToolDuplicateError`` on a
     collision, so two producers exposing e.g. ``list_events`` would otherwise take down the turn.
     """
-    return [
-        Tool(name=spec.name, description=spec.description, parameters=spec.parameters, on_tool_call=spec.handler)
-        for spec in current_capabilities().tools
-    ]
+    return [to_tool(spec) for spec in current_capabilities().tools]
 
 
 def connected_tools() -> list[Tool]:
@@ -56,3 +54,8 @@ def build_context(placement: Placement | None = None) -> str:
     if placement is not None:
         return capability.render(placement)
     return "\n\n".join(text for text in (capability.render("system"), capability.render("turn")) if text)
+
+
+def to_tool(spec: ToolSpec) -> Tool:
+    """Render an application or capability spec without re-deriving its contract."""
+    return Tool(name=spec.name, description=spec.description, parameters=spec.parameters, on_tool_call=spec.handler)

@@ -49,6 +49,8 @@ _PUBLIC: dict[str, str] = {
     "Capability": "rb2.core.capability",
     "ContextBlock": "rb2.core.capability",
     "ToolSpec": "rb2.core.tools",
+    "ToolDescriptor": "rb2.core.tools",
+    "ToolDefinition": "rb2.core.tool_definition",
     "Epilogue": "rb2.core.epilogue",
     "EpilogueProducer": "rb2.core.epilogue",
     "annotations_card": "rb2.core.epilogue",

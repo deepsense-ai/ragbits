@@ -35,7 +35,7 @@ import inspect
 import logging
 import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Literal, get_args, get_origin, get_type_hints
 
 from rb2.config import tool_result_screen_enabled
@@ -64,7 +64,8 @@ class UnsupportedAnnotation(TypeError):
 class ToolDescriptor:
     """What a tool *is*, derived from the class alone — no credential, so no handler yet.
 
-    ``name`` is the **qualified** name every SDK shows the model (``{qualifier}__{method_name}``,
+    For connection-class discovery, ``name`` is the **qualified** name every SDK shows the model
+    (``{qualifier}__{method_name}``,
     the qualifier being the producer's own key — a connection id, an extension id). It is qualified
     here, in core, rather than at each edge: method names are unique only *within* a tool class, and
     an adapter that flattens two producers into one namespace either collides silently (OpenAI: the
@@ -85,10 +86,14 @@ class ToolDescriptor:
     ignore it, adapters that require an explicit one (Claude) read it.
     """
 
+    # Explicit application definitions may keep an existing unique wire name. Their
+    # producer owns collision checks, just as connection producers own qualifiers.
     name: str
     method_name: str
     description: str
     parameters: dict[str, Any]
+    output_schema: dict[str, Any] | None = field(default=None, kw_only=True)
+    """Successful return schema, when declared; None means unspecified, not JSON null."""
 
 
 @dataclass(frozen=True)
@@ -398,6 +403,7 @@ def bind(tool: ToolDescriptor, instance: Any) -> ToolSpec:
         method_name=tool.method_name,
         description=tool.description,
         parameters=tool.parameters,
+        output_schema=tool.output_schema,
         handler=guarded(bound, tool_name=tool.name),
         raw_handler=bound,
     )
