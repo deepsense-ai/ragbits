@@ -221,3 +221,42 @@ CUSTOM event rather than vanishing. The gaps are all in the app shell around the
 - **An `MCPServerStdio` respawns per turn.** A v1 `Agent` is not turn-safe, so the class adapter
   builds a fresh one each turn and its MCP servers come with it. Correct, not cheap — build the
   agent in an agent function if you need a longer-lived server.
+
+
+## Retaining application authentication
+
+`SessionAuth` hosts existing Ragbits authentication backends as Ragbits's `auth` extension:
+
+```python
+from rb2.adapters.ragbits.auth import SessionAuth, User
+
+class ApplicationUser(User):
+    department: str | None = None
+
+session_auth = SessionAuth(
+    backend,
+    identity=identity,  # async require_user(request) -> ApplicationUser | None
+    user_model=ApplicationUser,
+    frontend_url="https://chat.example.com",
+    secure_cookie=True,
+    after_login=lambda destination: destination,
+)
+app.use(session_auth.extension())
+```
+
+Supply the application's identity contribution separately. Do not disable `auth` or
+mount duplicate auth routes: this configured extension replaces native `rb2-auth`.
+`backend.session_store` must implement async `issue_oauth_state(provider, state,
+destination)` and `consume_oauth_state(provider, state)` (returning an object with
+`destination`, or `None`); consumption must be atomic and one-use, with expiry.
+The application's session store must round-trip its custom user fields.
+
+Configure each `OAuth2Provider` with `user_factory=your_mapper` to map provider responses
+to that user model. The adapter exports the compatible provider and user types. Profile
+responses expose only user id, username, email and full name, regardless of model extensions.
+
+For explicit local fixtures, `DevelopmentPasswordBackend` accepts a login username,
+password and mapped `user`, plus the store, frontend URL and production flag. It refuses
+nonlocal deployments and requests. Its `development_identity` session marker must be
+rejected by the application identity provider outside development mode. It does not
+provide upstream credentials or prove ownership of a mapped Google account.
