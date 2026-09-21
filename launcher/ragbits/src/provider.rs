@@ -119,24 +119,6 @@ impl Provider {
         }
     }
 
-    /// Turn a registration request into a registry record.
-    ///
-    /// The launcher's half is checked by `config::validate_spec`. The provider's half is validated
-    /// against the schema the provider itself publishes, and then interpreted by the provider alone —
-    /// so adding an environment never adds a field to this binary's vocabulary.
-    pub fn resolve(
-        &self,
-        registry: &Config,
-        spec: crate::config::ProjectSpec,
-    ) -> Result<(String, ProjectRecord)> {
-        crate::config::validate_spec(registry, &spec)?;
-        contract::check_against(&self.registration_schema().config_schema, &spec.config)?;
-        match self {
-            Self::Local(_) => LocalProvider::resolve(registry, spec),
-            Self::Remote(_) => RemoteProvider::resolve(spec),
-        }
-    }
-
     /// Refuse a registry record this provider cannot honour, naming the provider and the field.
     ///
     /// Never accepted-and-ignored: dropping a resource limit locally would be harmless, but
@@ -241,17 +223,6 @@ impl Provider {
         match self {
             Self::Local(local) => local.stop(name, record).await,
             Self::Remote(remote) => remote.stop(name, record).await,
-        }
-    }
-
-    /// The project is leaving the registry: end its instances. Locally that is `stop` — the files
-    /// and state directories stay, unregistering is not deleting data. Remotely it is
-    /// `delete_project`, which the contract defines as the only removal there is, storage
-    /// included; a project absent from the registry is otherwise never an instruction to delete.
-    pub async fn remove(&self, name: &str, record: &ProjectRecord) -> Result<bool> {
-        match self {
-            Self::Local(local) => local.stop(name, record).await,
-            Self::Remote(remote) => remote.remove(name).await,
         }
     }
 

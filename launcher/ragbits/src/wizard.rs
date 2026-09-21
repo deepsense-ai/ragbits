@@ -1,5 +1,5 @@
-//! The first-run / `ragbits new` wizard: create a new agent (scaffold + skills + register +
-//! coding-agent hand-off) or register an existing one. Terminal-based on purpose — the end state
+//! The first-run / `ragbits new` wizard: create a new agent (scaffold + skills + configure +
+//! coding-agent hand-off). Terminal-based on purpose — the end state
 //! is handing the user to an interactive coding-agent session, which is a terminal program.
 
 use std::path::PathBuf;
@@ -13,33 +13,15 @@ use crate::{brand, coding_agent, scaffold};
 
 pub async fn run() -> Result<()> {
     println!("Welcome to {} — let's get an agent running.\n", brand::BRAND_DISPLAY);
-    let choice = Select::new(
-        "What would you like to do?",
-        vec!["Create a new agent", "Register an existing agent"],
-    )
-    .prompt()?;
-    match choice {
-        "Create a new agent" => create_new().await,
-        _ => register_existing().await,
-    }
+    create_new().await
 }
 
 pub async fn create_new() -> Result<()> {
     let name = Text::new("Agent name:")
-        .with_help_message("lowercase letters, digits, dashes — it becomes the URL segment")
+        .with_help_message("lowercase letters, digits, dashes — the stable project identity")
         .prompt()?;
     config::validate_name(&name)?;
-    let mut cfg = config::load()?;
-    // Registered projects, not just declarations: `up` withdraws a consumed declaration from the
-    // file, so checking `cfg.projects` alone would miss everything a running launcher (or the
-    // registry it left behind) knows, hand its name or port out again, and the next boot would
-    // refuse the clash with nothing but a warning in its log.
-    let known = crate::cli::known(&cfg).await?.projects;
-    config::validate_project_names(known.keys().chain(std::iter::once(&name)))?;
-    if known.contains_key(&name) {
-        bail!("agent {name:?} is already registered");
-    }
-
+    let mut cfg = config::Config::default();
     let default_dir = std::env::current_dir()?.join(&name);
     let dir_raw = Text::new("Project directory:")
         .with_default(&default_dir.display().to_string())
@@ -89,14 +71,14 @@ pub async fn create_new() -> Result<()> {
         .status()
         .context("running uv sync — is uv installed?")?;
     if !status.success() {
-        bail!("uv sync failed in {} — fix and re-run `{} add`", dir.display(), brand::BRAND);
+        bail!(
+            "uv sync failed in {} — fix and run `{} up` from the project directory",
+            dir.display(),
+            brand::BRAND
+        );
     }
 
-    let port = {
-        let mut view = cfg.clone();
-        view.projects = known;
-        config::allocate_port(&view)?
-    };
+    let port = config::FIRST_PROJECT_PORT;
     cfg.projects.insert(
         name.clone(),
         ProjectRecord {
@@ -105,7 +87,7 @@ pub async fn create_new() -> Result<()> {
             framework: framework.to_string(),
             command: vec!["uv".into(), "run".into(), "server.py".into()],
             port,
-            socket: Some(config::agent_socket_path(&name)?),
+            socket: None,
             autostart: true,
             env_file: Some(".env".into()),
             env: Default::default(),
@@ -113,8 +95,12 @@ pub async fn create_new() -> Result<()> {
             revisions: Vec::new(),
         },
     );
-    config::save(&cfg)?;
-    println!("registered {name:?} on port {port}");
+    let home = dir.join(".ragbits");
+    config::create_private_dir(&home)?;
+    let config_path = home.join("config.toml");
+    std::fs::write(&config_path, toml::to_string_pretty(&cfg)?)?;
+    config::restrict_to_owner(&config_path)?;
+    println!("configured {name:?} on port {port}");
     println!("next: copy .env.example to .env and add your model key");
 
     if let Some(tool) = tool {
@@ -131,89 +117,21 @@ pub async fn create_new() -> Result<()> {
         }
     }
     println!(
-        "\nserve it: {} up   (chat at http://127.0.0.1:{}/{name}/)",
+        "\nfrom the project directory, run {} up   (chat at http://127.0.0.1:{}/)",
         brand::BRAND,
         cfg.server.port
     );
     Ok(())
 }
 
-pub async fn register_existing() -> Result<()> {
-    let dir_raw = Text::new("Agent project directory:").prompt()?;
-    let dir = PathBuf::from(&dir_raw)
-        .canonicalize()
-        .with_context(|| format!("{dir_raw} does not exist"))?;
-    register_at(dir).await
-}
-
-/// Register a known directory (the home menu's "set up this project" path — no dir prompt).
-pub async fn register_at(dir: PathBuf) -> Result<()> {
-    // The underscore swap exists to make a directory name URL- and DNS-safe, but for a directory
-    // whose name begins or ends with `_` it produces the one hyphen placement `validate_name`
-    // refuses — so trim, because a suggested default must always be accepted as offered.
-    let default_name = dir
-        .file_name()
-        .map(|name| {
-            name.to_string_lossy().to_lowercase().replace('_', "-").trim_matches('-').to_string()
-        })
-        .unwrap_or_default();
-    let name = Text::new("Register as:").with_default(&default_name).prompt()?;
-
-    let framework = match config::sniff_framework(&dir) {
-        Some(framework) => framework,
-        None => {
-            let display = Select::new(
-                "Framework (couldn't sniff it):",
-                scaffold::FRAMEWORKS.iter().map(|(_, d, _)| *d).collect(),
-            )
-            .prompt()?;
-            scaffold::FRAMEWORKS
-                .iter()
-                .find(|(_, d, _)| *d == display)
-                .map(|(id, _, _)| id.to_string())
-                .expect("selected from the same list")
-        }
-    };
-    let command = Text::new("Start command:").with_default("uv run server.py").prompt()?;
-
-    // The prompts above are the local provider's fields by hand, not rendered from its registration
-    // schema: this flow also picks a framework from `scaffold::FRAMEWORKS` and hands off to a coding
-    // agent, neither of which a schema can express. It is a local-development path, and it says so.
-    crate::cli::add(crate::cli::AddArgs {
-        name,
-        spec: None,
-        set: vec![
-            format!("path={}", dir.display()),
-            format!("framework={framework}"),
-            format!("command={}", serde_json::to_string(&command_words(&command))?),
-        ],
-        autostart: true,
-        domain: None,
-        env: Vec::new(),
-    })
-    .await
-}
-
-/// The start command as the spec wants it — a list of words, not one string.
-fn command_words(raw: &str) -> Vec<String> {
-    raw.split_whitespace().map(str::to_string).collect()
-}
-
-/// Non-interactive scaffold+register (`ragbits new --name x --framework pydantic_ai`): the same
+/// Non-interactive scaffold+configure (`ragbits new --name x --framework pydantic_ai`): the same
 /// deterministic path the wizard takes, minus the prompts and the coding-agent hand-off.
 pub async fn create_scripted(name: &str, framework: &str, dir: Option<PathBuf>) -> Result<()> {
     config::validate_name(name)?;
     if !scaffold::FRAMEWORKS.iter().any(|(id, _, _)| *id == framework) {
         bail!("unknown framework {framework:?}");
     }
-    let mut cfg = config::load()?;
-    // Same rule as `create_new`: duplicates and ports are judged against everything known — the
-    // registry and unconsumed declarations — not the declarations file alone.
-    let known = crate::cli::known(&cfg).await?.projects;
-    config::validate_project_names(known.keys().chain(std::iter::once(&name.to_string())))?;
-    if known.contains_key(name) {
-        bail!("agent {name:?} is already registered");
-    }
+    let mut cfg = config::Config::default();
     let dir = match dir {
         Some(dir) => dir,
         None => std::env::current_dir()?.join(name),
@@ -232,11 +150,7 @@ pub async fn create_scripted(name: &str, framework: &str, dir: Option<PathBuf>) 
     if !status.success() {
         bail!("uv sync failed in {}", dir.display());
     }
-    let port = {
-        let mut view = cfg.clone();
-        view.projects = known;
-        config::allocate_port(&view)?
-    };
+    let port = config::FIRST_PROJECT_PORT;
     cfg.projects.insert(
         name.to_string(),
         ProjectRecord {
@@ -245,7 +159,7 @@ pub async fn create_scripted(name: &str, framework: &str, dir: Option<PathBuf>) 
             framework: framework.to_string(),
             command: vec!["uv".into(), "run".into(), "server.py".into()],
             port,
-            socket: Some(config::agent_socket_path(name)?),
+            socket: None,
             autostart: true,
             env_file: Some(".env".into()),
             env: Default::default(),
@@ -253,7 +167,11 @@ pub async fn create_scripted(name: &str, framework: &str, dir: Option<PathBuf>) 
             revisions: Vec::new(),
         },
     );
-    config::save(&cfg)?;
-    println!("scaffolded {} and registered {name:?} on port {port}", dir.display());
+    let home = dir.join(".ragbits");
+    config::create_private_dir(&home)?;
+    let config_path = home.join("config.toml");
+    std::fs::write(&config_path, toml::to_string_pretty(&cfg)?)?;
+    config::restrict_to_owner(&config_path)?;
+    println!("scaffolded {} and configured {name:?} on port {port}", dir.display());
     Ok(())
 }

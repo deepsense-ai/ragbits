@@ -922,6 +922,29 @@ mod gate {
         );
     }
 
+    #[tokio::test]
+    async fn project_registration_and_removal_are_not_routes() {
+        let state = state();
+        let session = settled_account(&state, "root@corp", "admin");
+        for (method, path) in [("POST", "/ragbits/api/agents"), ("DELETE", "/ragbits/api/agents/x")] {
+            let mut request = Request::builder()
+                .method(method)
+                .uri(path)
+                .header("cookie", format!("{}={session}", admin_accounts::SESSION_COOKIE))
+                .body(Body::empty())
+                .unwrap();
+            request
+                .extensions_mut()
+                .insert(ConnectInfo(std::net::SocketAddr::from(([127, 0, 0, 1], 4444))));
+            let response = crate::server::admin_routes(&state)
+                .with_state(state.clone())
+                .oneshot(request)
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
+        }
+    }
+
     // --- the permission gates ------------------------------------------------------------------
 
     #[tokio::test]
@@ -1166,6 +1189,10 @@ mod gate {
     #[tokio::test]
     async fn production_transcript_routes_and_collections_enforce_project_scope() {
         let state = state();
+        state.config.write().await.projects.insert(
+            "visible".into(),
+            serde_json::from_value(serde_json::json!({"path": "/tmp/visible"})).unwrap(),
+        );
         settled_account(&state, "root@corp", "admin");
         let session = settled_account(&state, "reader@corp", "empty");
         admin_accounts::update_account(

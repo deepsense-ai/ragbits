@@ -1,6 +1,5 @@
-//! CLI subcommands. `start`/`stop` act through the running server's admin API (the server owns
-//! the process handles); `list`/`logs` work directly off the registry and log files so they are
-//! useful whether or not `up` is running.
+//! CLI operations for the configured project. `start`/`stop` call the running launcher;
+//! `status` and `logs` also work when it is stopped.
 
 use std::io::{Seek, SeekFrom};
 use std::path::PathBuf;
@@ -10,10 +9,10 @@ use clap::{Args, Parser, Subcommand};
 
 use crate::config::{self, agent_log_path};
 use crate::remote::{self, Remote, RemoteClient};
-use crate::{agent_image, brand, proxy};
+use crate::{brand, proxy};
 
 #[derive(Parser)]
-#[command(name = brand::BRAND, version, about = "Register, supervise, and proxy AG-UI agent servers")]
+#[command(name = brand::BRAND, version, about = "Run one project and its operator console")]
 pub struct Cli {
     #[command(subcommand)]
     pub command: Option<Command>,
@@ -21,17 +20,17 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 pub enum Command {
-    /// Start the launcher server and every autostart project (default when configured).
+    /// Start the launcher and its configured project.
     Up {
         /// Detach and run in the background (stop with `down`; logs land in the state dir).
         #[arg(short, long)]
         daemon: bool,
     },
-    /// Stop a daemonized launcher server (and every project it supervises).
+    /// Stop the background launcher and its project.
     Down,
-    /// Print what this deployment's execution provider accepts in a registration spec.
+    /// Print the execution provider's configuration schema.
     Schema,
-    /// Interactive wizard: create a new agent or register an existing one.
+    /// Interactive wizard: scaffold a new project with its own configuration.
     New {
         /// Non-interactive: agent name (requires --framework; skips the wizard).
         #[arg(long)]
@@ -59,20 +58,8 @@ pub enum Command {
         #[arg(long)]
         tool: Option<String>,
     },
-    /// Register a project (an existing project directory).
-    Add(AddArgs),
-    /// Submit a project to the running server: register it there and start it immediately.
-    Submit(SubmitArgs),
-    /// Registered projects and their live state.
-    #[command(alias = "ps")]
-    List {
-        #[command(flatten)]
-        remote: RemoteArg,
-    },
-    /// Remove a project from the registry (does not touch its files).
-    #[command(alias = "delete")]
-    Remove {
-        name: String,
+    /// Show the configured project's live status.
+    Status {
         #[command(flatten)]
         remote: RemoteArg,
     },
@@ -157,119 +144,6 @@ impl RemoteArg {
             Some(value) => Some(Some(value)),
         };
         remote::resolve(cfg, flag)
-    }
-}
-
-#[derive(Args)]
-pub struct AddArgs {
-    #[arg(long)]
-    pub name: String,
-    /// Spec file holding the provider's half of the registration (`.json` or `.toml`). What a
-    /// deployment accepts is the provider's to say — `ragbits schema` prints it.
-    #[arg(long, short = 'f', value_name = "FILE")]
-    pub spec: Option<PathBuf>,
-    /// One field of the provider's half, repeatable and merged over --spec:
-    /// `--set path=. --set resources.cpu=500m`. A value that parses as JSON is taken as JSON,
-    /// anything else as a string.
-    #[arg(long = "set", value_name = "KEY=VALUE")]
-    pub set: Vec<String>,
-    #[arg(long, default_value_t = true)]
-    pub autostart: bool,
-    /// Domain of its own (e.g. support.acme.com); default is the launcher path route /<name>/.
-    #[arg(long)]
-    pub domain: Option<String>,
-    /// Environment variable for the project, repeatable: --env KEY=VALUE. Applied over whatever env
-    /// source the provider has of its own; the launcher's own variables cannot be set this way.
-    #[arg(long = "env", value_name = "KEY=VALUE")]
-    pub env: Vec<String>,
-}
-
-/// Set one dotted path in the provider's half: `resources.cpu=500m` becomes
-/// `{"resources": {"cpu": "500m"}}`. Values that parse as JSON keep their type, so `port=8100` is a
-/// number and `command=["uv","run","x.py"]` is an array — which is what makes a flat flag able to
-/// describe a nested spec at all.
-fn apply_set(target: &mut serde_json::Value, assignment: &str) -> Result<()> {
-    let (path, raw) = assignment
-        .split_once('=')
-        .with_context(|| format!("--set {assignment:?} is not KEY=VALUE"))?;
-    let value =
-        serde_json::from_str(raw).unwrap_or_else(|_| serde_json::Value::String(raw.to_string()));
-    let mut node = target;
-    let mut keys = path.split('.').peekable();
-    while let Some(key) = keys.next() {
-        if !node.is_object() {
-            *node = serde_json::json!({});
-        }
-        let map = node.as_object_mut().expect("just made it an object");
-        if keys.peek().is_none() {
-            map.insert(key.to_string(), value);
-            return Ok(());
-        }
-        node = map.entry(key.to_string()).or_insert_with(|| serde_json::json!({}));
-    }
-    bail!("--set {assignment:?} has an empty key")
-}
-
-/// Read a spec file. The format follows the extension, because guessing between JSON and TOML by
-/// content produces confusing errors for a file that is simply malformed.
-fn read_spec(path: &std::path::Path) -> Result<serde_json::Value> {
-    let raw = std::fs::read_to_string(path)
-        .with_context(|| format!("reading the spec {}", path.display()))?;
-    match path.extension().and_then(|ext| ext.to_str()) {
-        Some("json") => serde_json::from_str(&raw)
-            .with_context(|| format!("parsing {} as JSON", path.display())),
-        Some("toml") => {
-            toml::from_str(&raw).with_context(|| format!("parsing {} as TOML", path.display()))
-        }
-        _ => bail!("{}: a spec file must end in .json or .toml", path.display()),
-    }
-}
-
-#[derive(Args)]
-pub struct SubmitArgs {
-    #[command(flatten)]
-    pub add: AddArgs,
-    /// Register with the server but don't start the agent.
-    #[arg(long)]
-    pub no_start: bool,
-    #[command(flatten)]
-    pub remote: RemoteArg,
-    /// Register an image built elsewhere (a CI pipeline, your own Dockerfile) instead of building
-    /// one here: `source = {kind: "image", ref}` in the provider's half (ADR 0028). A tag is
-    /// accepted; the launcher's provider resolves and records only its digest. Only with --remote.
-    #[arg(long, value_name = "REF", requires = "remote")]
-    pub image: Option<String>,
-    /// Project root to build the image from (with --remote, without --image). The reference
-    /// Dockerfile the binary carries is used unless this directory has a `Dockerfile` of its own.
-    #[arg(long, value_name = "DIR", default_value = ".", conflicts_with = "image")]
-    pub path: PathBuf,
-    /// Skip the conformance gate: register the built image without running `ragbits-conform`.
-    #[arg(long, conflicts_with = "image")]
-    pub no_conform: bool,
-}
-
-impl AddArgs {
-    fn into_spec(self) -> Result<config::ProjectSpec> {
-        let mut config = match &self.spec {
-            Some(path) => read_spec(path)?,
-            None => serde_json::json!({}),
-        };
-        for assignment in &self.set {
-            apply_set(&mut config, assignment)?;
-        }
-        let mut env = std::collections::BTreeMap::new();
-        for pair in self.env {
-            let (key, value) =
-                pair.split_once('=').with_context(|| format!("--env {pair:?} is not KEY=VALUE"))?;
-            env.insert(key.to_string(), value.to_string());
-        }
-        Ok(config::ProjectSpec {
-            name: self.name,
-            autostart: self.autostart,
-            domain: self.domain,
-            env,
-            config,
-        })
     }
 }
 
@@ -363,275 +237,11 @@ fn sign_in_hint() -> String {
 /// What the CLI can see of the launcher's projects.
 pub struct Known {
     pub projects: std::collections::BTreeMap<String, config::ProjectRecord>,
-    /// Names actually in the registry. The rest are declarations in `config.toml` that no launcher
-    /// has imported yet — real, but not registered until the next `up`.
-    pub registered: std::collections::BTreeSet<String>,
 }
 
-/// Read the project map from the running launcher's API, or from the registry when none answers.
-///
-/// Declarations the registry does not hold yet are included, because the next `up` will register them
-/// and hiding them would make `list` look like the declaration had been lost.
+/// Configuration is authoritative even when the launcher is stopped.
 pub async fn known(cfg: &config::Config) -> Result<Known> {
-    if let Some((status, bytes)) =
-        admin_call(cfg, hyper::Method::GET, "/ragbits/api/registry", None).await?
-    {
-        if !status.is_success() {
-            bail!("the launcher answered {status} for the registry");
-        }
-        let mut projects: std::collections::BTreeMap<String, config::ProjectRecord> =
-            serde_json::from_slice(&bytes).context("parsing the registry")?;
-        let registered = projects.keys().cloned().collect();
-        // Same rule as the offline branch below: a declaration the launcher has not consumed yet
-        // (the wizard writes one even while a launcher runs) is still a known project.
-        for (name, record) in &cfg.projects {
-            projects.entry(name.clone()).or_insert_with(|| record.clone());
-        }
-        return Ok(Known { projects, registered });
-    }
-    let mut projects = match crate::registry::Registry::open_existing()? {
-        Some(registry) => registry.list()?,
-        // Nothing has ever run here, so every declaration is still just a declaration.
-        None => std::collections::BTreeMap::new(),
-    };
-    let registered: std::collections::BTreeSet<String> = projects.keys().cloned().collect();
-    for (name, record) in &cfg.projects {
-        projects.entry(name.clone()).or_insert_with(|| record.clone());
-    }
-    Ok(Known { projects, registered })
-}
-
-pub async fn add(args: AddArgs) -> Result<()> {
-    let mut cfg = config::load()?;
-    let spec = args.into_spec()?;
-
-    // A running launcher owns the registry, so registration goes through it — which is also what
-    // makes the project run now instead of at the next boot.
-    let mut body = serde_json::to_value(&spec)?;
-    body["start"] = serde_json::Value::Bool(true);
-    if let Some((status, bytes)) =
-        admin_call(&cfg, hyper::Method::POST, "/ragbits/api/agents", Some(body)).await?
-    {
-        if !status.is_success() {
-            bail!(
-                "add: the launcher answered {status}: {}",
-                String::from_utf8_lossy(&bytes).trim_end()
-            );
-        }
-        let answer: serde_json::Value = serde_json::from_slice(&bytes)?;
-        println!(
-            "registered {} ({}, {}) — chat at {}",
-            answer["name"].as_str().unwrap_or("?"),
-            answer["upstream"].as_str().unwrap_or("?"),
-            answer["state"].as_str().unwrap_or("unknown"),
-            answer["chat_url"].as_str().unwrap_or("?"),
-        );
-        return Ok(());
-    }
-
-    // Nothing answered, so write the declaration `config.toml` exists for; the next `up` registers
-    // it. Resolved against the registry as well as the declaration, so a name or a port already
-    // taken by a registered project is refused here rather than at boot.
-    let known = known(&cfg).await?;
-    let mut against = cfg.clone();
-    against.projects = known.projects;
-    // No launcher means the local provider: the only registration schema reachable without one is the
-    // one compiled into this binary, and a project a remote provider runs is not on this machine to
-    // resolve anyway.
-    use crate::provider::local::LocalProvider;
-    config::validate_spec(&against, &spec)?;
-    crate::provider::contract::check_against(
-        &LocalProvider::registration_schema().config_schema,
-        &spec.config,
-    )?;
-    let (name, record) = LocalProvider::resolve(&against, spec)?;
-    let upstream = record.upstream();
-    cfg.projects.insert(name.clone(), record);
-    config::save(&cfg)?;
-    println!("declared {name:?} on {upstream} — `{} up` registers and serves it", brand::BRAND);
-    Ok(())
-}
-
-/// Submit an agent to the running server (`POST /ragbits/api/agents`): the server registers it in
-/// its live registry, persists the registry file, and starts it — no restart, which is the whole
-/// point of running the launcher as a daemon.
-pub async fn submit(args: SubmitArgs) -> Result<()> {
-    use http_body_util::BodyExt;
-
-    let cfg = config::load()?;
-    let remote = args.remote.resolve(&cfg)?;
-    let name = args.add.name.clone();
-    let mut spec = args.add.into_spec()?;
-    if let Some(reference) = &args.image {
-        // Over whatever --spec/--set said: the flag *is* the source.
-        spec.config["source"] = serde_json::json!({ "kind": "image", "ref": reference });
-    }
-    let mut body = serde_json::to_value(spec)?;
-    body["start"] = serde_json::Value::Bool(!args.no_start);
-    if let Some(remote) = remote {
-        let build = args.image.is_none().then_some(BuildArgs {
-            path: args.path,
-            name,
-            conform: !args.no_conform,
-        });
-        return submit_remote(remote, body, build).await;
-    }
-    if args.image.is_some() {
-        bail!(
-            "--image only applies with --remote: a local launcher runs the project from its path"
-        );
-    }
-    let client = proxy::http_client();
-    let uri: hyper::Uri =
-        format!("http://127.0.0.1:{}/ragbits/api/agents", cfg.server.port).parse()?;
-    crate::deployment::require(cfg.server.port).await?;
-    let request = local_session_header(
-        hyper::Request::builder().method(hyper::Method::POST).uri(uri),
-        cfg.server.port,
-    )?
-    .header(hyper::header::CONTENT_TYPE, "application/json")
-    .body(axum::body::Body::from(serde_json::to_vec(&body)?))?;
-    let response = client.request(request).await.with_context(|| {
-        format!(
-            "launcher server unreachable on port {} — run `{} up -d` first",
-            cfg.server.port,
-            brand::BRAND
-        )
-    })?;
-    let status = response.status();
-    let bytes = response.into_body().collect().await?.to_bytes();
-    if !status.is_success() {
-        if status == hyper::StatusCode::UNAUTHORIZED {
-            bail!("{}", sign_in_hint());
-        }
-        bail!("submit: server answered {status}: {}", String::from_utf8_lossy(&bytes).trim_end());
-    }
-    let answer: serde_json::Value =
-        serde_json::from_slice(&bytes).context("parsing the server's answer")?;
-    println!(
-        "submitted {} ({}, {}) — chat at {}",
-        answer["name"].as_str().unwrap_or("?"),
-        answer["upstream"].as_str().unwrap_or("?"),
-        answer["state"].as_str().unwrap_or("unknown"),
-        answer["chat_url"].as_str().unwrap_or("?"),
-    );
-    Ok(())
-}
-
-/// What `submit_remote` builds when no `--image` was given.
-struct BuildArgs {
-    path: PathBuf,
-    name: String,
-    conform: bool,
-}
-
-/// `ragbits submit --remote`: against a remote launcher the project is an image (ADR 0028). Without
-/// `--image`, build it here from the embedded Dockerfile and wheelhouse, push it to the registry
-/// the launcher's provider names, and register the digest; with `--image`, register that
-/// reference and build nothing. Either way the registration is the same route through the edge.
-async fn submit_remote(
-    remote: Remote,
-    mut body: serde_json::Value,
-    build: Option<BuildArgs>,
-) -> Result<()> {
-    let client = RemoteClient::open(remote)?;
-    if let Some(build) = build {
-        let info = client.get("/ragbits/api/provider").await?;
-        if !info.status.is_success() {
-            bail!("{}: {}: {}", client.remote.name, info.status, info.text());
-        }
-        let info = info.json()?;
-        let Some(registry) = info["registry"].as_str().filter(|r| !r.is_empty()) else {
-            bail!(
-                "{}'s provider ({}) names no registry to push to — `ragbits submit --remote` \
-                 builds and pushes an image, which needs one; pass --image to register an image \
-                 some other registry already holds",
-                client.remote.name,
-                info["provider"].as_str().unwrap_or("?")
-            );
-        };
-        let reference = agent_image::build_and_push(agent_image::BuildRequest {
-            project: &build.path,
-            registry,
-            name: &build.name,
-            conform: build.conform,
-        })
-        .await?;
-        body["config"]["source"] = serde_json::json!({ "kind": "image", "ref": reference });
-    }
-    let answer = client.post_json("/ragbits/api/agents", &body).await?;
-    if !answer.status.is_success() {
-        bail!("submit to {}: {}: {}", client.remote.name, answer.status, answer.text());
-    }
-    let answer = answer.json()?;
-    println!(
-        "submitted {} to {} ({}, {}) — chat at {}",
-        answer["name"].as_str().unwrap_or("?"),
-        client.remote.name,
-        answer["upstream"].as_str().unwrap_or("?"),
-        answer["state"].as_str().unwrap_or("unknown"),
-        answer["chat_url"].as_str().unwrap_or("?"),
-    );
-    Ok(())
-}
-
-pub async fn remove(name: &str, remote: &RemoteArg) -> Result<()> {
-    let mut cfg = config::load()?;
-    if let Some(remote) = remote.resolve(&cfg)? {
-        let client = RemoteClient::open(remote)?;
-        let answer = client.delete(&format!("/ragbits/api/agents/{name}")).await?;
-        if answer.status == reqwest::StatusCode::NOT_FOUND {
-            bail!("no project named {name:?} on {}", client.remote.name);
-        }
-        if !answer.status.is_success() {
-            bail!("remove on {}: {}: {}", client.remote.name, answer.status, answer.text());
-        }
-        println!("removed {name:?} from {}", client.remote.name);
-        return Ok(());
-    }
-    if let Some((status, bytes)) =
-        admin_call(&cfg, hyper::Method::DELETE, &format!("/ragbits/api/agents/{name}"), None).await?
-    {
-        if status == hyper::StatusCode::NOT_FOUND {
-            bail!("no project named {name:?}");
-        }
-        if !status.is_success() {
-            bail!(
-                "remove: the launcher answered {status}: {}",
-                String::from_utf8_lossy(&bytes).trim_end()
-            );
-        }
-        println!("removed {name:?} from the registry (files untouched)");
-        return Ok(());
-    }
-
-    // No launcher, so only the declaration can be withdrawn here. A project the launcher already
-    // registered stays registered: absence from a declaration never unregisters anything
-    // (ADR 0026), and reporting a removal that did not happen would be worse than refusing.
-    let declared = cfg.projects.remove(name).is_some();
-    let registered = match crate::registry::Registry::open_existing()? {
-        Some(registry) => registry.list()?.contains_key(name),
-        None => false,
-    };
-    match (declared, registered) {
-        (false, false) => bail!("no project named {name:?}"),
-        (false, true) => bail!(
-            "{name:?} is registered, not declared — start the launcher and remove it there, so it \
-             is stopped as well"
-        ),
-        (true, true) => {
-            config::save(&cfg)?;
-            println!(
-                "withdrew the declaration for {name:?}; it stays registered until removed with \
-                 the launcher running"
-            );
-        }
-        (true, false) => {
-            config::save(&cfg)?;
-            println!("withdrew the declaration for {name:?} (files untouched)");
-        }
-    }
-    Ok(())
+    Ok(Known { projects: cfg.projects.clone() })
 }
 
 pub async fn list(remote: &RemoteArg) -> Result<()> {
@@ -641,7 +251,7 @@ pub async fn list(remote: &RemoteArg) -> Result<()> {
     }
     let known = known(&cfg).await?;
     if known.projects.is_empty() {
-        println!("no projects registered — `{} add --name <n> --path <dir>`", brand::BRAND);
+        println!("no project configured — add [project] to the {} configuration", brand::BRAND);
         return Ok(());
     }
     // Only the deployment can attest to process ownership. An unrelated listener on a
@@ -655,24 +265,6 @@ pub async fn list(remote: &RemoteArg) -> Result<()> {
     };
     println!("{:<20} {:<15} {:<6} {:<9} {:<40} path", "NAME", "FRAMEWORK", "PORT", "STATE", "URL");
     for (name, record) in &known.projects {
-        if !known.registered.contains(name) {
-            // Declared in config.toml and not registered yet — no instance exists to probe.
-            println!(
-                "{:<20} {:<15} {:<6} {:<9} {:<40} {}",
-                name,
-                record.framework,
-                record.port,
-                "declared",
-                config::chat_url_at(
-                    name,
-                    record,
-                    cfg.server.port,
-                    cfg.server.public_url.as_deref()
-                ),
-                record.path.display()
-            );
-            continue;
-        }
         let state = live["agents"]
             .as_array()
             .and_then(|agents| {
@@ -1212,31 +804,11 @@ fn print_subjects(subjects: Vec<String>) -> Result<()> {
 mod tests {
     use super::*;
 
-    /// A flat flag has to be able to describe a nested spec, or the provider's half could only ever
-    /// be one level deep — which `resources: {cpu}` and `secrets: [{name, ref}]` already are not.
     #[test]
-    fn set_builds_nested_json_and_keeps_types() {
-        let mut config = serde_json::json!({});
-        for assignment in [
-            "path=examples/travel",
-            "port=8100",
-            "uds=true",
-            r#"command=["uv","run","server.py"]"#,
-            "resources.cpu=500m",
-            "resources.memory=2Gi",
-        ] {
-            apply_set(&mut config, assignment).unwrap();
+    fn registration_commands_are_not_available() {
+        for command in ["add", "submit", "remove", "list"] {
+            assert!(Cli::try_parse_from(["ragbits", command]).is_err());
         }
-        assert_eq!(
-            config,
-            serde_json::json!({
-                "path": "examples/travel",
-                "port": 8100,
-                "uds": true,
-                "command": ["uv", "run", "server.py"],
-                "resources": { "cpu": "500m", "memory": "2Gi" },
-            })
-        );
-        assert!(apply_set(&mut config, "nokeyvalue").is_err());
+        assert!(Cli::try_parse_from(["ragbits", "status"]).is_ok());
     }
 }

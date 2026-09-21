@@ -190,27 +190,6 @@ impl RemoteProvider {
         self.timeouts
     }
 
-    /// Turn a registration into a registry record: the launcher's half into the record's own
-    /// fields, the provider's half stored verbatim under `config` for `apply_project` to forward.
-    /// Nothing here touches this machine — no path to canonicalize, no port to allocate — which is
-    /// the whole difference from the local provider's `resolve`.
-    pub fn resolve(spec: crate::config::ProjectSpec) -> Result<(String, ProjectRecord)> {
-        let record = ProjectRecord {
-            path: Default::default(),
-            framework: String::new(),
-            command: Vec::new(),
-            port: 0,
-            socket: None,
-            autostart: spec.autostart,
-            env_file: None,
-            env: spec.env,
-            domain: spec.domain,
-            revisions: Vec::new(),
-            config: spec.config,
-        };
-        Ok((spec.name, record))
-    }
-
     /// The `apply_project` body for a registry record: the implicit single revision or each
     /// declared one, the registry's `env` plus the two per-launcher facts a project needs to
     /// recognize its launcher, and the provider half — the revision's own when it has one, else
@@ -370,13 +349,6 @@ impl RemoteProvider {
 
     /// `delete_project`: the project leaves the launcher's registry, so its workloads and their
     /// storage go too. `204` for a project the provider never had counts as done.
-    pub async fn remove(&self, name: &str) -> Result<bool> {
-        self.send::<()>(Method::DELETE, &format!("/v1/projects/{name}"), None::<&()>)
-            .await
-            .with_context(|| format!("deleting project {name:?} at the execution provider"))?;
-        Ok(true)
-    }
-
     // ---- Contract version 3: the scoped-runtime calls (`contract_v3`), consumed by
     // `crate::scheduler`. Served under `/v3/` by a provider that has moved to version 3 while
     // still answering the project calls above under `/v1/` (the contract's rollout order). Errors

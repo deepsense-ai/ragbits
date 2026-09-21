@@ -14,33 +14,20 @@ Configuration and state are project-local by default. The optional `extensions/r
 independent server addresses and centrally manages them through authenticated remote APIs.
 _Avoid_: server, orchestrator, control plane, daemon (bare)
 
-**Agent**:
-The unit the launcher registers, runs and routes: one registration, one URL prefix, one host-owned
-record. Conversation's *agent* — a registered name inside it — is a different word.
-_Avoid_: project, app, service, endpoint, workload
+**Project configuration**:
+The single `[project]` table in the launcher's configuration file. Read on every start, never
+consumed or copied into durable operator state. It names the project, its command, environment
+file and provider settings. The project's stable name still scopes its history and permissions.
+_Avoid_: registration, declaration, submission, project registry
 
 **Agent image**:
-An OCI image that satisfies the agent-image contract — the agent's code, dependencies, built
-frontend and HTTP server, with no launcher inside.
-_Avoid_: project image, build
+An OCI image containing the project's code, dependencies, frontend and HTTP server.
+_Avoid_: registration image
 
-**Registration**:
-The launcher's record of one agent, created by a submission and held in the registry.
-_Avoid_: declaration, deploy, install
-
-**Declaration**:
-An `[agents.<name>]` table in `config.toml`, create-only: consumed and withdrawn at `up`, never
-overwriting a registration, its absence never deleting one.
-_Avoid_: config entry, registration
-
-**Submission**:
-What `ragbits add` and `ragbits submit` send — the JSON spec an agent is registered from.
-_Avoid_: push, build request, deploy
-
-**Registry**:
-The launcher's durable record of registered agents — spec, revisions, ports and env — in
-`registry.redb`.
-_Avoid_: image registry, database, config
+**Operator state store**:
+The existing `state/registry.redb` database holds accounts, sessions, signing keys and runtime
+metadata. Historical project rows are ignored; retaining the file preserves operator identity.
+_Avoid_: project registry
 
 **Image registry**:
 The OCI registry an agent image is pushed to and pulled from.
@@ -83,8 +70,7 @@ _Avoid_: remote execution provider, remote server
 **Console**:
 The launcher's operator UI — one project's standing, analytics, conversations, reports and
 workflows, its configuration, and the launcher's own users and roles — served by the launcher and
-gated by the administrator. It is about one project at a time: the root project, else the only one,
-else the operator's pick (ADR 0108).
+gated by the administrator. It presents the one configured project (ADR 0130).
 _Avoid_: admin panel, dashboard (Analytics' word for a layout), admin UI, fleet view
 
 **Signed token**:

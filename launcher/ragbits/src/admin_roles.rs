@@ -551,8 +551,6 @@ pub fn built_in_roles(now: &str) -> Vec<RoleRow> {
         p::WORKFLOWS_RUN,
         p::SIMULATIONS_READ,
         p::SIMULATIONS_RUN,
-        p::PROJECTS_REGISTER,
-        p::PROJECTS_DELETE,
         p::CONSOLE_USERS_READ,
         p::CONSOLE_USERS_MANAGE,
         p::CONSOLE_ROLES_MANAGE,
@@ -974,12 +972,10 @@ mod tests {
         assert!(manager.allows(p::PROJECTS_OPERATE, None));
         assert!(manager.allows(p::PROJECT_USERS_MANAGE, None));
         assert!(!manager.allows(p::CONSOLE_USERS_MANAGE, None));
-        assert!(!manager.allows(p::PROJECTS_REGISTER, None));
         // Admin also governs.
         for id in p::GOVERNING {
             assert!(admin.allows(id, None));
         }
-        assert!(admin.allows(p::PROJECTS_REGISTER, None) && admin.allows(p::PROJECTS_DELETE, None));
         // Simulations spend a project's model budget, so like workflows they start at admin.
         assert!(admin.allows(p::SIMULATIONS_READ, None) && admin.allows(p::SIMULATIONS_RUN, None));
         assert!(!manager.allows(p::SIMULATIONS_READ, None));

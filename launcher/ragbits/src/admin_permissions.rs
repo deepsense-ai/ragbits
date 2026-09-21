@@ -40,8 +40,6 @@ pub const SIMULATIONS_READ: &str = "simulations.read";
 pub const SIMULATIONS_RUN: &str = "simulations.run";
 pub const PROJECTS_READ: &str = "projects.read";
 pub const PROJECTS_OPERATE: &str = "projects.operate";
-pub const PROJECTS_REGISTER: &str = "projects.register";
-pub const PROJECTS_DELETE: &str = "projects.delete";
 pub const LOGS_READ: &str = "logs.read";
 pub const CONVERSATIONS_READ: &str = "conversations.read";
 pub const ANALYTICS_QUERY: &str = "analytics.query";
@@ -118,22 +116,6 @@ pub const CATALOGUE: &[PermissionInfo] = &[
         label: "Start and stop projects",
         scopable: true,
         help: "Start or stop a project's server.",
-    },
-    PermissionInfo {
-        id: PROJECTS_REGISTER,
-        group: "Projects",
-        label: "Register projects",
-        // Named plainly because it is the sharpest permission here: a registration is code that
-        // runs in the cluster (ADR 0028).
-        help: "Submit a new project. Registering runs that project's code on this launcher.",
-        scopable: false,
-    },
-    PermissionInfo {
-        id: PROJECTS_DELETE,
-        group: "Projects",
-        label: "Delete projects",
-        help: "Remove a project from the registry.",
-        scopable: false,
     },
     PermissionInfo {
         id: LOGS_READ,

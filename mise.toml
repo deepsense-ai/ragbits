@@ -153,9 +153,8 @@ uv build --wheel --package rb2-annotations --out-dir "$wheels"
 """
 
 [tasks."ragbits:build"]
-description = "Build the ragbits launcher binary with the agent-image wheelhouse embedded (RAGBITS_WHEELHOUSE)"
-depends = ["ragbits:wheelhouse"]
-run = "RAGBITS_WHEELHOUSE={{config_root}}/target/wheelhouse cargo build --release -p ragbits"
+description = "Build the single-project ragbits launcher binary"
+run = "cargo build --release -p ragbits"
 
 [tasks."ragbits:dev"]
 description = "Run the launcher with repo-local config/state (RAGBITS_HOME=.ragbits)"

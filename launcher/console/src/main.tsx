@@ -248,7 +248,7 @@ function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(
         if (route==='conversations') return <ConversationsPage preferred={project} openConversation={openConversation}/>
         if (route==='conversation' && conversation) return <ConversationPage target={conversation} backLabel={BACK_LABEL[cameFrom]} onBack={()=>navigate(undefined,cameFrom)}/>
         if (route==='plugins') return <Plugins plugins={plugins} project={project}/>
-        if (!project) return <main><div className="empty"><b>No projects registered</b><code>ragbits new</code></div></main>
+        if (!project) return <main><div className="empty"><b>No project configured</b><code>Configure [project] and restart Ragbits</code></div></main>
         if (route==='simulations') return <SimulationsPage project={project} permissions={held}/>
         if (route==='annotations') return seeAnnotations ? <AnnotationsPage project={project} held={held}/> : <main><p className="error">Annotation access is required to configure a project's dimensions.</p></main>
         if (route==='scopes') return seeScopes ? <ScopesPage project={project} held={held}/> : <main><p className="error">Project scope access is required to read a project's scopes and permissions.</p></main>

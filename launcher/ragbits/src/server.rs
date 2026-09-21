@@ -1,4 +1,4 @@
-//! The launcher server: admin surface + reverse proxy, supervising registered agents.
+//! The launcher server: operator console + reverse proxy for one configured project.
 
 use std::sync::Arc;
 
@@ -13,21 +13,15 @@ use crate::config::Config;
 use crate::provider::local::LocalProvider;
 use crate::provider::{InstanceView, Provider, REFRESH_INTERVAL};
 
-/// The largest registration body `POST /ragbits/api/agents` reads: a JSON spec, never a build
-/// context (ADR 0028).
-const SUBMIT_BODY_LIMIT: usize = 2 * 1024 * 1024;
 use crate::proxy::{self, HttpClient};
 use crate::registry::Registry;
 use crate::{admin, brand};
 
 #[derive(Clone)]
 pub struct AppState {
-    /// Server settings, plus the live project map hydrated from [`AppState::registry`] at boot.
-    /// Submissions through the admin API mutate it, so it is not a boot-time snapshot; handlers take
-    /// a short read lock and clone what they need.
+    /// Server settings and the configured project. Operational handlers share this snapshot.
     pub config: Arc<RwLock<Config>>,
-    /// Durable home of the project map. Every mutation writes here as well, so a registration made
-    /// at runtime survives a restart — which `config.toml` cannot promise (ADR 0026).
+    /// Durable operator accounts, sessions, signing keys and runtime metadata.
     pub registry: Arc<Registry>,
     /// The port this server bound at boot — fixed for the process lifetime, so it lives outside
     /// the lock.
@@ -89,55 +83,17 @@ pub async fn up(mut config: Config) -> Result<()> {
         format!("binding {bind}:{server_port} (is another {} running?)", brand::BRAND)
     })?;
 
-    // `config.toml` declares what should exist; the registry records what does. Declared projects
-    // the registry does not know yet are registered here — which is both the chart's declarative
-    // path and the migration for a deployment whose projects have only ever lived in the file.
+    // Only operator/session state is durable here. Project settings always come from the file.
+    anyhow::ensure!(
+        config.projects.len() == 1,
+        "configure one [project] before running ragbits up; saved registrations are no longer used"
+    );
     let registry = Arc::new(Registry::open()?);
-    crate::config::validate_project_names(config.projects.keys().chain(registry.list()?.keys()))?;
-    let import = registry.import_declared(&config.projects)?;
-    if !import.registered.is_empty() {
-        info!(projects = ?import.registered, "registered from the declaration in config.toml");
-    }
-    for (name, reason) in &import.refused {
-        warn!(project = %name, "declaration not applied: {reason}");
-    }
-
-    // A declaration that has done its job is withdrawn from the file, so what stays there is what
-    // still wants attention. A chart that reseeds `config.toml` puts them back on the next pod
-    // start, where they settle silently against the registrations they already produced.
-    let consumed: std::collections::BTreeSet<&String> = import.consumed().collect();
-    if !consumed.is_empty() {
-        let mut file = config.clone();
-        file.projects.retain(|name, _| !consumed.contains(name));
-        crate::config::save(&file)?;
-    }
-
-    config.projects = registry.list()?;
-    if let Ok(root) = std::env::var("RAGBITS_ROOT_PROJECT") {
-        anyhow::ensure!(
-            config.projects.contains_key(&root),
-            "root project {root:?} is not registered"
-        );
-    }
-    // Re-validated against the registry, not just the declaration: a record written by an earlier
-    // launcher has not been through the checks above, and `validate_ports` is newer than the first
-    // registries this code will meet.
-    crate::config::validate_revisions(&config)?;
-    crate::config::validate_env(&config)?;
+    let root = config.projects.keys().next().unwrap().clone();
+    std::env::set_var("RAGBITS_ROOT_PROJECT", &root);
     crate::config::validate_ports(&config)?;
-    // The `[storage]` / `[execution]` tables (migration plan T04): refused here against what the
-    // file says; re-checked against the provider's advertised modes once `get_capabilities` has
-    // answered (contract/execution-provider/v3.md, mode discovery).
     crate::config::validate_storage_execution(&config, None)?;
-
-    // Every revision replica gets a persisted port before anything spawns or routes — the same
-    // "no silent reallocation" rule as the project's own port, now persisted where the registry
-    // lives rather than in the declaration.
-    if crate::config::ensure_revision_ports(&mut config)? {
-        for (name, record) in &config.projects {
-            registry.put(name, record)?;
-        }
-    }
+    crate::config::ensure_revision_ports(&mut config)?;
     if !config.server.bind.is_loopback() {
         if config.server.admin_auth.is_none() {
             anyhow::bail!("a non-loopback server.bind requires server.admin_auth");
@@ -224,9 +180,7 @@ pub async fn up(mut config: Config) -> Result<()> {
             .await?,
         ),
     });
-    // Every registered project has to be one the active provider can actually run — checked here
-    // rather than as a surprise from the environment when an instance is created. Boot is the only
-    // gate it needs: registration writes no revisions, so it cannot produce a record that fails.
+    // Refuse unsupported configuration before starting the project.
     for (name, record) in &config.projects {
         provider.check_supported(name, record)?;
     }
@@ -499,14 +453,8 @@ pub(crate) fn admin_routes(state: &AppState) -> Router<AppState> {
     };
     use axum::handler::Handler;
     Router::new()
-        // Listing is a read, filtered to the projects the caller may read; registering is code
-        // that runs in the cluster (ADR 0028), and is launcher-wide.
-        .route(
-            "/ragbits/api/agents",
-            get(admin::list_agents.layer(need(perm::PROJECTS_READ)))
-                .post(admin::submit_agent.layer(need(perm::PROJECTS_REGISTER)))
-                .layer(axum::extract::DefaultBodyLimit::max(SUBMIT_BODY_LIMIT)),
-        )
+        // Read-only project status; project configuration is changed in the file.
+        .route("/ragbits/api/agents", get(admin::list_agents.layer(need(perm::PROJECTS_READ))))
         .route("/ragbits/api/overview", get(admin::overview).layer(need(perm::PROJECTS_READ)))
         // The provider's own capabilities and registration schema — no project named, and what the
         // console needs before it can offer registration at all.
@@ -515,8 +463,7 @@ pub(crate) fn admin_routes(state: &AppState) -> Router<AppState> {
         .route("/ragbits/api/plugins", get(admin::plugins).layer(need(perm::PROJECTS_READ)))
         .route(
             "/ragbits/api/agents/{name}",
-            get(admin::agent_details.layer(need(perm::PROJECTS_READ)))
-                .delete(admin::remove_agent.layer(need(perm::PROJECTS_DELETE))),
+            get(admin::agent_details.layer(need(perm::PROJECTS_READ))),
         )
         .route(
             "/ragbits/api/agents/{name}/start",

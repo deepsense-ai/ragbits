@@ -1528,7 +1528,7 @@ mod tests {
         assert!(permissions.allows(crate::admin_permissions::PROJECTS_OPERATE, None));
         assert!(permissions.allows(crate::admin_permissions::PROJECT_USERS_MANAGE, None));
         assert!(!permissions.allows(crate::admin_permissions::CONSOLE_USERS_MANAGE, None));
-        assert!(!permissions.allows(crate::admin_permissions::PROJECTS_REGISTER, None));
+        assert!(!permissions.allows(crate::admin_permissions::CONSOLE_ROLES_MANAGE, None));
     }
 
     /// The property the whole role model hangs off: the launcher can never be left with nobody

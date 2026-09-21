@@ -149,6 +149,17 @@ extra:
 
 nav:
   - Ragbits: index.md
+  - Feature overviews:
+      - "Overview": features/index.md
+      - "Serving agents": features/serving-agents.md
+      - "Conversation history and sharing": features/conversation-history.md
+      - "Chat UI": features/chat-ui.md
+      - "Connected tools": features/connected-tools.md
+      - "Extensions and personalization": features/extensions.md
+      - "Files and artifacts": features/files.md
+      - "Identity and access": features/identity.md
+      - "Quality and analytics": features/quality-and-analytics.md
+      - "Running and operating agents": features/operations.md
   - Tutorials:
       - "Getting started": tutorials/getting-started.md
       - "One agent on three SDKs": tutorials/multi-sdk-agent.md

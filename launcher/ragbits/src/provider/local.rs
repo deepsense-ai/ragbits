@@ -31,34 +31,6 @@ use crate::upstream::probe_health;
 
 const SIGKILL_GRACE: Duration = Duration::from_secs(5);
 
-/// The local provider's half of a registration, exactly as its published schema describes it
-/// (`contract/execution-provider/v1/get-registration-schema.local.response.json`). Every field here
-/// names something only a machine that runs the project itself can mean — which is why none of them
-/// appear in the launcher's own vocabulary.
-///
-/// Unknown fields are already refused by the schema, checked before this is deserialized, so serde
-/// ignores them rather than producing a second, worse-worded error for the same mistake.
-#[derive(Debug, serde::Deserialize)]
-pub struct Registration {
-    pub path: std::path::PathBuf,
-    #[serde(default)]
-    pub framework: Option<String>,
-    #[serde(default)]
-    pub command: Option<Vec<String>>,
-    #[serde(default)]
-    pub port: Option<u16>,
-    #[serde(default)]
-    pub socket: Option<std::path::PathBuf>,
-    #[serde(default = "default_uds")]
-    pub uds: bool,
-    #[serde(default)]
-    pub env_file: Option<String>,
-}
-
-fn default_uds() -> bool {
-    true
-}
-
 pub struct LocalProvider {
     children: Mutex<HashMap<String, Child>>,
     client: crate::proxy::HttpClient,
@@ -98,78 +70,6 @@ impl LocalProvider {
             .expect("the published local registration schema parses")
         });
         SCHEMA.clone()
-    }
-
-    /// Turn this provider's half of a registration into a registry record.
-    ///
-    /// Everything here is knowledge only the local provider has: a directory it can canonicalize on
-    /// this filesystem, a `server.py` it can look for, a framework it can sniff from the project's
-    /// `pyproject.toml`, and a loopback port it allocates and then never reallocates. None of it is
-    /// meaningful for a provider whose instances are not processes on this machine — which is exactly
-    /// why it moved behind the seam (ADR 0026, and see #258 for the port half).
-    pub fn resolve(
-        registry: &crate::config::Config,
-        spec: crate::config::ProjectSpec,
-    ) -> Result<(String, ProjectRecord)> {
-        let config: Registration = serde_json::from_value(spec.config)
-            .context("reading the local provider's half of the registration")?;
-
-        let path = config
-            .path
-            .canonicalize()
-            .with_context(|| format!("project path {} does not exist", config.path.display()))?;
-        if !path.join("server.py").exists() && config.command.is_none() {
-            bail!(
-                "{} has no server.py — pass a command if the project starts differently",
-                path.display()
-            );
-        }
-        let framework = match config.framework {
-            Some(framework) => framework,
-            None => crate::config::sniff_framework(&path).with_context(|| {
-                format!(
-                    "cannot sniff the framework from {}/pyproject.toml — pass a framework",
-                    path.display()
-                )
-            })?,
-        };
-        let port = match config.port {
-            Some(port) => {
-                if let Some((other, _)) = registry.projects.iter().find(|(_, record)| {
-                    crate::config::reserved_ports(record).any(|taken| taken == port)
-                }) {
-                    bail!("port {port} is already reserved by project {other:?}");
-                }
-                port
-            }
-            None => crate::config::allocate_port(registry)?,
-        };
-        let socket = match (config.socket, config.uds) {
-            (Some(path), _) => Some(path),
-            (None, true) => Some(crate::config::agent_socket_path(&spec.name)?),
-            (None, false) => None,
-        };
-        if let Some(path) = &socket {
-            crate::config::validate_socket_path(path)?;
-        }
-        let record = ProjectRecord {
-            config: serde_json::Value::Null,
-            path,
-            framework,
-            command: config.command.unwrap_or_else(crate::config::default_command),
-            port,
-            socket,
-            autostart: spec.autostart,
-            env_file: config.env_file,
-            env: spec.env,
-            domain: spec.domain,
-            // Registration always creates the implicit single revision. Declaring more currently
-            // means removing the project and re-registering it: the registry's import is
-            // create-only, so a config.toml edit to a registered project is refused, and no API
-            // edits a registered record yet.
-            revisions: Vec::new(),
-        };
-        Ok((spec.name, record))
     }
 
     pub fn new(
@@ -575,29 +475,7 @@ fn read_env_file(path: &std::path::Path) -> Result<Vec<(String, String)>> {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn registrations_default_to_isolated_sockets_and_allow_explicit_tcp() {
-        let default: super::Registration =
-            serde_json::from_value(serde_json::json!({"path": "."})).unwrap();
-        assert!(default.uds);
-        let tcp: super::Registration =
-            serde_json::from_value(serde_json::json!({"path": ".", "uds": false})).unwrap();
-        assert!(!tcp.uds);
-    }
-
     use super::*;
-    use crate::config::{Config, ProjectSpec};
-
-    fn spec(name: &str, config: serde_json::Value) -> ProjectSpec {
-        ProjectSpec {
-            name: name.into(),
-            autostart: true,
-            domain: None,
-            env: Default::default(),
-            config,
-        }
-    }
-
     /// The provider's own schema is what refuses a field, not the launcher's argument parser — which
     /// is the whole point of the spec taking one opaque half.
     #[test]
@@ -646,48 +524,5 @@ mod tests {
         assert_eq!(pairs["BASE_URL"], "https://front.example.com/travel/");
         assert_eq!(pairs["RAGBITS_STATE_DIR"], "/srv/travel");
         assert_eq!(pairs["OPENAI_API_KEY"], "sk-x");
-    }
-
-    /// Resolution refuses a pinned port another project already reserves, rather than leaving the
-    /// collision for the next boot to refuse.
-    #[test]
-    fn resolving_onto_a_taken_port_is_refused() {
-        let dir = tempfile::tempdir().unwrap();
-        let project = dir.path().join("travel");
-        std::fs::create_dir(&project).unwrap();
-        std::fs::write(project.join("server.py"), "").unwrap();
-
-        let mut registry = Config::default();
-        registry.projects.insert(
-            "first".into(),
-            LocalProvider::resolve(
-                &Config::default(),
-                spec(
-                    "first",
-                    serde_json::json!({
-                        "path": project.to_str().unwrap(),
-                        "framework": "pydantic_ai",
-                        "port": 8101,
-                    }),
-                ),
-            )
-            .unwrap()
-            .1,
-        );
-
-        let err = LocalProvider::resolve(
-            &registry,
-            spec(
-                "second",
-                serde_json::json!({
-                    "path": project.to_str().unwrap(),
-                    "framework": "pydantic_ai",
-                    "port": 8101,
-                }),
-            ),
-        )
-        .unwrap_err()
-        .to_string();
-        assert!(err.contains("8101") && err.contains("first"), "{err}");
     }
 }

@@ -1,6 +1,6 @@
-//! Launcher configuration: the project registry in `config.toml`, plus the state dir for logs.
+//! Launcher configuration: one project in `config.toml`, plus the state dir for logs.
 //!
-//! A registry row is a **project** — the directory the launcher runs as a whole — not an *agent*,
+//! The configured **project** is the directory the launcher runs as a whole, not an *agent*,
 //! which is a definition inside one (`launcher/CONTEXT.md`).
 //!
 //! Each deployment owns one project. Configuration and runtime state default to the project
@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use crate::brand;
 
 pub const DEFAULT_SERVER_PORT: u16 = 8000;
-/// Project ports are allocated sequentially from here at registration time.
+/// Default local upstream port.
 pub const FIRST_PROJECT_PORT: u16 = 8101;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -44,12 +44,46 @@ pub struct Config {
     /// (`contract/execution-provider/v3.md`). Absent means pooled, one worker, no budgets.
     #[serde(default, skip_serializing_if = "is_default")]
     pub execution: ExecutionConfig,
-    /// Keyed by project name (also the reverse-proxy route segment).
-    ///
-    /// `alias = "agents"` keeps every `config.toml` written before the rename parsing unchanged;
-    /// the launcher writes `projects` back, so a file it rewrites migrates itself on first save.
-    #[serde(default, alias = "agents")]
+    /// The deployment's one project, read from configuration on every start.
+    #[serde(
+        default,
+        rename = "project",
+        with = "single_project",
+        skip_serializing_if = "std::collections::BTreeMap::is_empty"
+    )]
     pub projects: std::collections::BTreeMap<String, ProjectRecord>,
+}
+
+mod single_project {
+    use super::*;
+    use serde::{Deserializer, Serializer};
+    use std::collections::BTreeMap;
+
+    #[derive(Serialize, Deserialize)]
+    struct Project {
+        name: String,
+        #[serde(flatten)]
+        record: ProjectRecord,
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<BTreeMap<String, ProjectRecord>, D::Error> {
+        let project = Project::deserialize(deserializer)?;
+        validate_name(&project.name).map_err(serde::de::Error::custom)?;
+        Ok(BTreeMap::from([(project.name, project.record)]))
+    }
+
+    pub fn serialize<S: Serializer>(
+        projects: &BTreeMap<String, ProjectRecord>,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        if projects.len() != 1 {
+            return Err(serde::ser::Error::custom("configure exactly one [project]"));
+        }
+        let (name, record) = projects.first_key_value().unwrap();
+        Project { name: name.clone(), record: record.clone() }.serialize(serializer)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -802,41 +836,6 @@ fn default_true() -> bool {
     true
 }
 
-/// A registration request: the launcher's own fields, plus the active provider's half.
-///
-/// One shape for both entry points — `ragbits add` and `POST /ragbits/api/agents` — so they cannot drift
-/// in how defaults are filled. `config` is where every environment-shaped field lives; the launcher
-/// passes it through without reading it, which is what keeps one environment's vocabulary out of this
-/// binary (`contract/execution-provider/v1.md`).
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ProjectSpec {
-    pub name: String,
-    #[serde(default = "default_true")]
-    pub autostart: bool,
-    /// Optional domain of its own; unset means the launcher's path route `/{name}/`. A bare host
-    /// becomes an `https://` origin (see [`chat_url_at`]); write a scheme to say otherwise.
-    #[serde(default)]
-    pub domain: Option<String>,
-    #[serde(default)]
-    pub env: std::collections::BTreeMap<String, String>,
-    /// Shaped by the active provider's `get_registration_schema()` and interpreted only by it.
-    #[serde(default)]
-    pub config: serde_json::Value,
-}
-
-/// The launcher's own checks on a registration, before the provider is handed its half: a usable
-/// name, no environment variable the launcher owns, and nothing registered under that name yet.
-pub fn validate_spec(registry: &Config, spec: &ProjectSpec) -> Result<()> {
-    validate_name(&spec.name)?;
-    validate_project_names(registry.projects.keys().chain(std::iter::once(&spec.name)))?;
-    crate::provider::contract::reject_reserved_env(&spec.env)?;
-    crate::provider::contract::reject_addressing_env(&spec.env)?;
-    if registry.projects.contains_key(&spec.name) {
-        bail!("project {:?} is already registered", spec.name);
-    }
-    Ok(())
-}
-
 /// The address users chat with an agent at: its own domain when configured, otherwise the
 /// launcher's path route — never the upstream port, which is an internal detail.
 pub fn chat_url_at(
@@ -1020,7 +1019,11 @@ pub fn validate_project_names<'a>(names: impl IntoIterator<Item = &'a String>) -
 }
 
 pub fn config_path() -> Result<PathBuf> {
-    Ok(home_dir()?.join("config.toml"))
+    match std::env::var_os("RAGBITS_CONFIG") {
+        Some(path) if path.is_empty() => bail!("RAGBITS_CONFIG must not be empty"),
+        Some(path) => Ok(std::env::current_dir()?.join(path)),
+        None => Ok(home_dir()?.join("config.toml")),
+    }
 }
 
 /// Where per-agent logs land (`state/agents/<name>.log` under the home).
@@ -1042,12 +1045,6 @@ pub fn analytics_layouts_path() -> Result<PathBuf> {
 }
 
 /// Default unix socket for an agent (`state/agents/<name>.sock` under the home).
-pub fn agent_socket_path(name: &str) -> Result<PathBuf> {
-    Ok(home_dir()?.join("state").join("agents").join(format!("{name}.sock")))
-}
-
-/// Refuse unusable socket paths at registration time, not with an obscure bind error at spawn.
-/// The kernel's `sun_path` tops out around 108 bytes; stay under it with margin.
 pub fn validate_socket_path(path: &Path) -> Result<()> {
     if !path.is_absolute() {
         bail!(
@@ -1090,12 +1087,19 @@ fn refuse_context_store(raw: &str) -> Result<()> {
 }
 
 pub fn load() -> Result<Config> {
-    let path = config_path()?;
+    load_at(&config_path()?)
+}
+
+fn load_at(path: &Path) -> Result<Config> {
     if !path.exists() {
         return Ok(Config::default());
     }
     let raw = fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
-    let config: Config =
+    let table: toml::Table = toml::from_str(&raw)?;
+    if table.contains_key("projects") || table.contains_key("agents") {
+        bail!("replace [projects.<name>] / [agents.<name>] with [project] and name = \"<name>\"; project registration is no longer supported");
+    }
+    let mut config: Config =
         toml::from_str(&raw).with_context(|| format!("parsing {}", path.display()))?;
     refuse_context_store(&raw).with_context(|| format!("parsing {}", path.display()))?;
     if !config.server.bind.is_loopback() {
@@ -1111,6 +1115,21 @@ pub fn load() -> Result<Config> {
     }
     if let ProviderConfig::Remote(remote) = &config.provider {
         remote.validate()?;
+    }
+    if matches!(config.provider, ProviderConfig::Local) {
+        let base = path.parent().context("config file has no parent")?;
+        for record in config.projects.values_mut() {
+            record.path =
+                base.join(&record.path).canonicalize().context("resolving project.path")?;
+            if let Some(socket) = &record.socket {
+                let socket = record.path.join(socket);
+                validate_socket_path(&socket)?;
+                record.socket = Some(socket);
+            }
+            if record.port == 0 {
+                record.port = FIRST_PROJECT_PORT;
+            }
+        }
     }
     validate_project_names(config.projects.keys())?;
     validate_revisions(&config)?;
@@ -1215,19 +1234,6 @@ pub fn ensure_revision_ports(config: &mut Config) -> Result<bool> {
     Ok(changed)
 }
 
-pub fn save(config: &Config) -> Result<()> {
-    validate_project_names(config.projects.keys())?;
-    let path = config_path()?;
-    if let Some(parent) = path.parent() {
-        create_private_dir(parent)?;
-    }
-    let raw = toml::to_string_pretty(config)?;
-    fs::write(&path, raw).with_context(|| format!("writing {}", path.display()))?;
-    // Declarations carry `env`, which legitimately holds credentials the project needs.
-    restrict_to_owner(&path).with_context(|| format!("restricting {}", path.display()))?;
-    Ok(())
-}
-
 /// Next free agent port: one past the highest registered (including every revision replica
 /// port), probed for bindability.
 /// Every TCP port a record reserves: the project's own, plus one per revision replica. The same set
@@ -1327,7 +1333,7 @@ mod tests {
             "[storage]\nbackend = \"sqlite\"",
             "[execution]\nmode = \"pooled\"\npool_size = 3\nmax_runtimes = 10\nmax_active_turns = 4\n\
              [execution.projects.travel]\nmode = \"conversation\"\nidle_timeout_s = 120",
-            "[projects.travel]\npath = \"/tmp/x\"",
+            "[project]\nname = \"travel\"\npath = \"/tmp/x\"",
         );
         let travel = config.execution.resolve("travel");
         assert_eq!(
@@ -1414,7 +1420,7 @@ mod tests {
         let config = deployment(
             "[storage]\nbackend = \"sqlite\"",
             "",
-            "[projects.travel]\npath = \"/tmp/x\"\n[[projects.travel.revisions]]\nid = \"stable\"\nreplicas = 2",
+            "[project]\nname = \"travel\"\npath = \"/tmp/x\"\n[[project.revisions]]\nid = \"stable\"\nreplicas = 2",
         );
         let err = validate_storage_execution(&config, None).unwrap_err().to_string();
         assert!(err.contains("one host owner"), "{err}");
@@ -1547,15 +1553,38 @@ mod tests {
         assert!(super::validate_project_names(std::iter::empty()).is_ok());
         let mut config = super::Config::default();
         config.projects.insert(one.clone(), record_on_port(8101, None));
-        let spec: super::ProjectSpec =
-            serde_json::from_value(serde_json::json!({"name": two})).unwrap();
-        assert!(super::validate_spec(&config, &spec)
-            .unwrap_err()
-            .to_string()
-            .contains("only one project"));
     }
 
     use super::*;
+
+    #[test]
+    fn configuration_is_reread_without_consuming_or_persisting_the_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        for auth in ["disabled", "google"] {
+            let raw = format!("[project]\nname = \"hostapp\"\npath = \".\"\nsocket = \"app.sock\"\n[project.env]\nAUTH = \"{auth}\"\n");
+            std::fs::write(&path, &raw).unwrap();
+            let config = load_at(&path).unwrap();
+            assert_eq!(config.projects["hostapp"].env["AUTH"], auth);
+            assert_eq!(config.projects["hostapp"].path, dir.path());
+            assert_eq!(config.projects["hostapp"].socket, Some(dir.path().join("app.sock")));
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), raw);
+        }
+        assert!(!dir.path().join("state/registry.redb").exists());
+    }
+
+    #[test]
+    fn legacy_project_tables_require_explicit_migration() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        for table in ["projects.hostapp", "agents.hostapp"] {
+            std::fs::write(&path, format!("[{table}]\npath = \".\"\n")).unwrap();
+            assert!(load_at(&path)
+                .unwrap_err()
+                .to_string()
+                .contains("registration is no longer supported"));
+        }
+    }
 
     /// Two projects reserving one port is the collision nothing else catches: the second server
     /// exits unable to bind, and the launcher's probe reaches the first one's process instead.
@@ -1744,18 +1773,19 @@ mod tests {
     #[test]
     fn a_revisions_config_parses_with_weights_and_ports() {
         let raw = r#"
-            [agents.travel]
+            [project]
+            name = "travel"
             path = "/tmp/x"
             framework = "pydantic_ai"
             port = 8101
 
-            [[agents.travel.revisions]]
+            [[project.revisions]]
             id = "stable"
             weight = 9
             replicas = 2
             ports = [8201, 8202]
 
-            [[agents.travel.revisions]]
+            [[project.revisions]]
             id = "canary"
             path = "/tmp/x-canary"
         "#;
@@ -1824,13 +1854,12 @@ mod tests {
         assert_eq!(config.projects["travel"].revisions[0].ports, ports);
     }
 
-    /// Every `config.toml` on disk — including the one the Helm chart renders — still says
-    /// `[agents.*]`, so the alias is what keeps existing deployments booting; writing `projects`
-    /// back is what migrates them.
+    /// One project table preserves its stable name and settings.
     #[test]
-    fn a_pre_rename_config_still_parses_and_is_written_back_renamed() {
+    fn a_single_project_round_trips() {
         let raw = r#"
-            [agents.travel]
+            [project]
+            name = "travel"
             path = "/tmp/x"
             framework = "pydantic_ai"
             port = 8101
@@ -1839,7 +1868,7 @@ mod tests {
         assert_eq!(config.projects["travel"].port, 8101);
 
         let written = toml::to_string_pretty(&config).unwrap();
-        assert!(written.contains("[projects.travel]"), "expected the new key in:\n{written}");
+        assert!(written.contains("[project]"), "expected the new key in:\n{written}");
         assert!(!written.contains("[agents."), "old key survived in:\n{written}");
     }
 
