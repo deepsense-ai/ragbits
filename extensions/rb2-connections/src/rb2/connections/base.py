@@ -190,6 +190,20 @@ class Validatable(Protocol):
         ...
 
 
+def connection_scope(connection_id: str) -> str:
+    """The scope gating one declared connection (ADR 0143): ``connections:{id}``.
+
+    Derived from the connection's own id rather than configured beside it: ADR 0074 chose an
+    enumerable string over a predicate precisely so a console could offer the name, and two
+    spellings of one name is how a console comes to offer a tick that gates nothing.
+
+    Spelled here rather than imported from ``rb2.permissions``: this package must not depend on
+    that one, and the shared vocabulary between them is :mod:`rb2.core.scopes`, which declares the
+    id rule and deliberately not the namespaces.
+    """
+    return f"connections:{connection_id}"
+
+
 @dataclass(frozen=True)
 class ConnectionSpec:
     """A connection an app declares via the catalog's ``add(...)``.
@@ -203,15 +217,20 @@ class ConnectionSpec:
     purely so the boot check can tell that apart from a connection nobody consumes at all — the
     two look identical from here, and the second is a Connect button that cannot do anything.
 
-    ``required_role`` is an administrator's gate in front of the user's own consent
-    (ADR 0074):
-    the connection exists for everyone, but only a caller whose ``Principal.roles`` contains this
-    name may authorize it or have its tools built. ``None`` — the default — is the behaviour every
+    ``required_scope`` is an administrator's gate in front of the user's own consent (ADR 0074, as
+    amended by ADR 0143): the connection exists for everyone, but only a caller holding that scope
+    may authorize it or have its tools built. ``None`` — the default — is the behaviour every
     connection had before: available to anyone signed in.
 
-    It names a **role**, never a group: the role is what this project's own administrator assigned,
-    the group is whatever the identity provider says, and only the first is safe to gate on
-    (ADR 0073).
+    It is **derived** from the connection's own id (:func:`connection_scope`) rather than spelled
+    beside it, so the name the gate reads and the name the console offers cannot drift apart. ADR
+    0074 named a *role* here, which made the connection's id double as a job title in the access
+    panel; a scope is what it always was — the name of a gate in code, which an operator composes
+    roles out of rather than types.
+
+    It names a **scope**, never a group: a scope is resolved from what this project's own
+    administrator granted (ADR 0103), a group is whatever the identity provider says, and only the
+    first is safe to gate on (ADR 0073).
     """
 
     id: str
@@ -219,7 +238,7 @@ class ConnectionSpec:
     resolver: CredentialResolver
     description: str | None = field(default=None)
     credential_only: bool = field(default=False)
-    required_role: str | None = field(default=None)
+    required_scope: str | None = field(default=None)
 
 
 class ConnectionCatalog(Protocol):

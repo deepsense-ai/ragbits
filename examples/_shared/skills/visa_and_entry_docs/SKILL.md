@@ -1,5 +1,7 @@
 ---
 description: When the trip crosses a border — passport validity, visas, ESTA/ETA, transit and what the traveller must carry. Read this before saying anything about entry requirements.
+metadata:
+  restricted: true
 ---
 
 ## Answering an entry-requirements question

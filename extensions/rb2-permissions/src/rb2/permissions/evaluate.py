@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Any
 from rb2.core.capability import Capability, CapabilityProvider
 from rb2.core.principal import Principal
 from rb2.core.runtime import AgentRuntime
+from rb2.core.scopes import scopes_of as core_scopes_of
 from rb2.core.tools import ToolSpec
 from rb2.ext.identity import scopes_of as core_scopes_of
 
@@ -58,6 +59,31 @@ class PermissionEvaluator:
 
     async def has_scope(self, principal: Principal, scope: str) -> bool:
         return scope in await self.scopes_for(principal)
+
+
+class DeclaredScopeSource:
+    """This extension as core's :class:`rb2.core.scopes.ScopeSource` — the request-path answer.
+
+    Bound to the declarations rather than to a database, because the database is the app's and
+    arrives per call: core hands over the one it is serving the request with, which is also what
+    keeps this honest under a test that swaps the database between requests.
+
+    Nothing is cached here for the reason nothing is cached anywhere in this extension: a scope is
+    evaluated against the store on every request, so an administrator's change is in force from the
+    very next one.
+    """
+
+    def __init__(self, hooks: Any) -> None:
+        # The hooks object, not the declarations it holds: `configure` replaces `declared` after
+        # this is built, and reading through the holder is what makes a registration made in the
+        # app's main file reach a source resolved at boot.
+        self._hooks = hooks
+
+    async def scopes_for(self, principal: Principal, db: Database) -> frozenset[str]:
+        declared = getattr(self._hooks, "declared", None)
+        if not isinstance(declared, Declarations):
+            declared = Declarations.build()
+        return await PermissionEvaluator(db, declared).scopes_for(principal)
 
 
 def declarations_of(app: Any) -> Declarations:
@@ -119,12 +145,13 @@ def scopes_of(ctx: Any) -> frozenset[str] | None:
     """The scopes the turn hook published for this turn, or ``None`` when it did not run — the
     extension is not in this agent's roster, or the read failed. ``None`` and "no scopes" are kept
     apart on purpose: a caller that wants to fail closed treats both as empty, one that wants to
-    fall back to its own read can tell the difference."""
-    slot = getattr(ctx, "extras", {}).get(EXTENSION_ID)
-    scopes = slot.get("scopes") if isinstance(slot, dict) else None
-    if not isinstance(scopes, list):
-        return None
-    return frozenset(s for s in scopes if isinstance(s, str))
+    fall back to its own read can tell the difference.
+
+    The read itself is core's (:func:`rb2.core.scopes.scopes_of`), because an extension that may
+    not import this package still has to be able to make it — this is the same function under the
+    name this extension's own callers already use.
+    """
+    return core_scopes_of(ctx)
 
 
 def permitted_tools(

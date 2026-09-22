@@ -29,6 +29,7 @@ import sys
 from pathlib import Path
 
 import rb2
+import rb2.permissions
 import uvicorn
 from rb2.adapters.claude import ClaudeAgentAdapter
 from rb2.auth import auth
@@ -85,7 +86,7 @@ if GOOGLE_CONFIGURED:
     conns = connections()
     conns.add(
         "google-calendar",
-        required_role="google-calendar",
+        restricted=True,
         display_name="Google Calendar",
         description="Let the assistant add and cancel calendar events for your trips.",
         resolver=OAuth2Resolver(
@@ -97,7 +98,7 @@ if GOOGLE_CONFIGURED:
     conns.tools("google-calendar")(GoogleCalendarTools)
     conns.add(
         "google-gmail",
-        required_role="google-gmail",
+        restricted=True,
         display_name="Gmail",
         description="Let the assistant find your booking confirmations and draft trip emails for you.",
         resolver=OAuth2Resolver(
@@ -116,7 +117,7 @@ if GOOGLE_CONFIGURED:
     conns.tools("google-gmail")(GmailTools)
     conns.add(
         "google-drive",
-        required_role="google-drive",
+        restricted=True,
         display_name="Google Drive",
         description="Let the assistant save your itineraries and trip notes as documents in Drive.",
         resolver=OAuth2Resolver(
@@ -148,12 +149,9 @@ else:
 # a real OIDC issuer when OIDC_* is set, and local username/password. Each provider's redirect_uri
 # is built from BASE_URL there, so this example's callback URLs match the other two exactly.
 #
-# Installed last, and that ordering is the point: the role vocabulary an administrator picks from is
-# `AUTH_ROLES` *plus* every role a declared connection gates on. Assembled here, from the catalog
-# that already names them, so adding a gated connection does not also mean remembering to type its
-# role into a second place — and so `_validated_roles` cannot reject the very role the connection
-# needs.
-app.use(auth(sign_in_providers([*declared_roles(), *(conns.required_roles() if conns else [])])))
+# Sign-in: who the caller is. What they may *reach* is the scope catalog registered below — two
+# questions, two extensions, and this one no longer carries a vocabulary for the other (ADR 0143).
+app.use(auth(sign_in_providers(declared_roles())))
 
 # The house procedures this agent follows, kept as files rather than pasted into SYSTEM_PROMPT.
 # Shared with the other travel examples the same way the connected tool classes above are: one
@@ -161,7 +159,16 @@ app.use(auth(sign_in_providers([*declared_roles(), *(conns.required_roles() if c
 # the prompt; the model calls `skills__read_skill` for a body on the turns where it decided the
 # procedure applies, so the prompt does not grow by a procedure per skill (ADR 0075). Adding a skill
 # is a new directory and no code.
-app.use(skills(Path(__file__).resolve().parent.parent / "_shared" / "skills"))
+procedures = skills(Path(__file__).resolve().parent.parent / "_shared" / "skills")
+app.use(procedures)
+
+# What an operator may grant, and therefore what a role can be built out of: every gated connection
+# and every restricted procedure, each naming the scope it derives from its own id (ADR 0143).
+# Assembled here, from the catalogs that already name them, so adding a gated connection does not
+# also mean typing its name into a second place — and so a role builder cannot offer a tick no gate
+# reads. Composed by the app rather than discovered: an extension reaching into another's catalog
+# would be a dependency the packaging refuses, and two method calls are the smaller thing.
+rb2.permissions.register(app, scopes=[*(conns.scopes() if conns else []), *procedures.scopes()])
 
 # The class adapter carries the model + prompt; the connection tools reach it through the turn's
 # capability set (the runtime resolves them, the adapter attaches them as an in-process MCP server).

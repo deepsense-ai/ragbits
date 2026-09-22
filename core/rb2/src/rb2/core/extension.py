@@ -65,6 +65,7 @@ if TYPE_CHECKING:
 
     from .access import AccessPolicy
     from .identity import IdentityContribution
+    from .scopes import ScopeSource
 
 logger = logging.getLogger("serve")
 
@@ -157,6 +158,18 @@ class Extension:
     #: :func:`~rb2.core.access.resolve_access`) — the same rule, for the same reason, as
     #: :attr:`identity`.
     access: Callable[[], AccessPolicy] | None = None
+    #: How this extension decides what a caller may reach: a zero-argument factory returning a
+    #: :class:`rb2.core.scopes.ScopeSource`. ``None`` — the usual case — means the extension has
+    #: nothing to say about scopes, and every gate reading them withholds (fail closed).
+    #:
+    #: **Core space** (ADR 0020, ADR 0103): the answer serves a route of any extension and the
+    #: per-turn capability filter alike, which is why it is a slot rather than an import — a
+    #: connection or a skill knows it is gated without knowing who decides.
+    #:
+    #: **At most one installed extension may set this** (see
+    #: :func:`~rb2.core.scopes.resolve_scopes`) — the same rule, for the same reason, as
+    #: :attr:`identity`.
+    scope_source: Callable[[], ScopeSource] | None = None
     #: The surface this extension lets users talk through (ADR 0034) — at most one per
     #: extension, identified by the extension's own id. ``None`` for a feature that is not a
     #: channel (most of them).

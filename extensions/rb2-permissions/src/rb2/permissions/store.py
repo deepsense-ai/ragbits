@@ -24,12 +24,12 @@ applies.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
 from rb2.core.principal import Principal
+from rb2.core.scopes import SCOPE_ID_MAX_CHARS, SCOPE_ID_PATTERN
 from rb2.history.tables import now_utc
 from rb2.ext.record import now_utc
 
@@ -50,8 +50,13 @@ ADMIN_ROLE = "admin"
 
 #: What a scope id may look like: a lower-case dotted-or-colon-qualified name (``reports:read``,
 #: ``tools.hubspot``). Strict, because an id is a JSON key, a row key and a word in the panel.
-SCOPE_ID_RE = re.compile(r"[a-z][a-z0-9_.-]*(:[a-z0-9_.-]+)*\Z")
-SCOPE_ID_MAX_CHARS = 64
+#:
+#: The rule itself lives in :mod:`rb2.core.scopes`, and is re-exported here under the names this
+#: extension has always used. It has to be readable by an extension that *derives* an id from its
+#: own vocabulary — a gated connection, a restricted skill — and those may not import this package
+#: (ADR 0074's deferred seam, built as ADR 0143); a second copy of the pattern is how the catalog
+#: comes to refuse an id the deriving code was happy with.
+SCOPE_ID_RE = SCOPE_ID_PATTERN
 SCOPE_DESCRIPTION_MAX_CHARS = 500
 #: A role name is rb2-auth's (at most 64 characters, non-empty); a user id is whatever the
 #: identity provider minted, bounded only so a row key cannot be abused.

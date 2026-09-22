@@ -34,6 +34,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from collections.abc import Collection
 from html import escape as html_escape
 from typing import Any
 from urllib.parse import urlparse
@@ -42,6 +43,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 from rb2.config import allowed_origins, validate_return_to
+from rb2.core.scopes import held_scopes
 from rb2.serve.identity import Principal, get_principal, no_auth_installed
 
 from .base import BundleConnectable, Connectable, ConnectionSpec, GrantRefused
@@ -128,7 +130,7 @@ class ConnectionStatus(BaseModel):
     # API key). Without this the widget cannot tell, and renders a Connect/Disconnect button that the
     # API then refuses.
     connectable: bool
-    # Whether an administrator has granted this caller the connection's ``required_role``. Always
+    # Whether an administrator has granted this caller the connection's ``required_scope``. Always
     # true for an ungated connection. False means Connect would 403, so the panel renders the reason
     # instead of a button — a user who clicks and gets refused learns nothing about who to ask.
     authorized: bool
@@ -207,6 +209,10 @@ async def list_connections(request: Request, principal: Principal = Depends(get_
 
     specs = list(catalog.values())
     connected = await asyncio.gather(*(_connected(spec) for spec in specs))
+    # One read for the whole listing rather than one per connection: the answer is a property of
+    # the caller, not of any connection, and a page listing eight of them would otherwise evaluate
+    # the same scopes eight times.
+    held = await held_scopes(request.app, principal)
     statuses = [
         ConnectionStatus(
             id=spec.id,
@@ -214,24 +220,27 @@ async def list_connections(request: Request, principal: Principal = Depends(get_
             description=spec.description,
             connected=is_connected,
             connectable=isinstance(spec.resolver, Connectable),
-            authorized=authorized_for(spec, principal.roles),
+            authorized=authorized_for(spec, held),
         )
         for spec, is_connected in zip(specs, connected, strict=True)
     ]
     pending = [spec for spec, status in zip(specs, statuses, strict=True) if not status.connected]
-    return ConnectionsListResponse(connections=statuses, connect_all=list(_bundle_of(pending, principal)))
+    return ConnectionsListResponse(connections=statuses, connect_all=list(_bundle_of(pending, principal, held)))
 
 
-def _bundle_of(pending: list[ConnectionSpec], principal: Principal) -> dict[str, ConnectionSpec]:
+def _bundle_of(
+    pending: list[ConnectionSpec], principal: Principal, held: Collection[str] | None
+) -> dict[str, ConnectionSpec]:
     """The connections one merged consent covers for this caller, or ``{}`` when it would not earn
     its button.
 
-    Of the connections passed (the not-yet-connected ones), those the caller is authorized for and
-    whose resolver is ``BundleConnectable`` are grouped by bundle key and by grant key; the largest
-    group is the answer if it has at least two members, else nothing. Two members is the floor
-    because a "Connect all" over one connection is that connection's Connect with a vaguer label —
-    and it must not be reachable, because the merged callback tolerates partial consent where the
-    single one refuses it. Ties are broken by catalog order, which is what the panel shows.
+    Of the connections passed (the not-yet-connected ones), those the caller holds the scope for
+    (**held** is that caller's scopes, read once by the caller of this function) and whose resolver
+    is ``BundleConnectable`` are grouped by bundle key and by grant key; the largest group is the
+    answer if it has at least two members, else nothing. Two members is the floor because a
+    "Connect all" over one connection is that connection's Connect with a vaguer label — and it must
+    not be reachable, because the merged callback tolerates partial consent where the single one
+    refuses it. Ties are broken by catalog order, which is what the panel shows.
 
     A resolver whose key cannot be computed (an unconfigured client) is left out rather than
     failing the list: its own authorize route already answers 503 for it. ``_scope_key`` is not
@@ -239,7 +248,7 @@ def _bundle_of(pending: list[ConnectionSpec], principal: Principal) -> dict[str,
     """
     groups: dict[tuple[str, str], dict[str, ConnectionSpec]] = {}
     for spec in pending:
-        if not isinstance(spec.resolver, BundleConnectable) or not authorized_for(spec, principal.roles):
+        if not isinstance(spec.resolver, BundleConnectable) or not authorized_for(spec, held):
             continue
         try:
             bundle_key = spec.resolver.bundle_key()
@@ -262,14 +271,14 @@ async def authorize_connection(
     spec = _connection_or_404(request, connection_id)
     if not isinstance(spec.resolver, Connectable):
         raise HTTPException(status_code=404, detail=f"Connection {connection_id!r} has no interactive authorize flow")
-    if not authorized_for(spec, principal.roles):
+    if not authorized_for(spec, await held_scopes(request.app, principal)):
         # 403, and before the provider is touched. Letting an ungranted caller through would walk
         # them across a real consent screen at the third party, store a real grant, and unlock
         # nothing — the same "every visible signal reports success and the agent gains nothing"
         # failure that `_warn_if_nothing_consumes` exists to prevent at boot.
         raise HTTPException(
             status_code=403,
-            detail=f"Connection {connection_id!r} requires the {spec.required_role!r} role — ask an administrator.",
+            detail=f"Connection {connection_id!r} requires the {spec.required_scope!r} scope — ask an administrator.",
         )
     scope_key = _scope_key(spec, principal)
     store = ConnectionGrantStore(request.app.state.db, tenant_id=principal.tenant_key)
@@ -299,14 +308,15 @@ async def authorize_all_connections(
 
     The set is computed here from the caller's real state, never taken from the request: the list
     route's ``connect_all`` is a preview of this answer, and a stale panel (a connection completed in
-    another tab, a role revoked since) simply gets 409 rather than a screen for something it may not
+    another tab, a scope revoked since) simply gets 409 rather than a screen for something it may not
     have. The state row records the whole set, so the callback knows which grants to write.
     """
     catalog = _catalog(request)
     store = ConnectionGrantStore(request.app.state.db, tenant_id=principal.tenant_key)
     connected = await list_connections(request, principal)
     pending_ids = {status.id for status in connected.connections if not status.connected}
-    members = _bundle_of([spec for spec in catalog.values() if spec.id in pending_ids], principal)
+    held = await held_scopes(request.app, principal)
+    members = _bundle_of([spec for spec in catalog.values() if spec.id in pending_ids], principal, held)
     if not members:
         raise HTTPException(status_code=409, detail="There is nothing to connect all at once")
     first = next(iter(members.values()))
@@ -485,7 +495,7 @@ async def disconnect_connection(
     ``authorize`` does: a connection with no consent flow has no grant to forget either, and the same
     question ("is this connection interactive?") must not get two different answers.
 
-    Deliberately **not** gated on ``required_role`` (ADR 0074), unlike ``authorize``. The two are not
+    Deliberately **not** gated on ``required_scope`` (ADR 0074), unlike ``authorize``. The two are not
     symmetric: the role decides whether an administrator lets this person *use* the connection, and
     withdrawing your own third-party credential is not a use of it. Gating this would strand a user
     whose role was revoked with a live grant at the provider and no way to take it back — the

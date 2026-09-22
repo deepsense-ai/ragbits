@@ -56,6 +56,7 @@ from rb2.db import Database
 
 from .evaluate import (
     REGISTRY_ATTR,
+    DeclaredScopeSource,
     PermissionEvaluator,
     ScopedCapability,
     declarations_of,
@@ -151,6 +152,12 @@ def extension(*, declarations: Declarations | None = None) -> Extension:
     from .router import console_router, router
 
     hooks = _PermissionHooks()
+    # A catalog handed to the factory is in force from here, not from `configure`: an app built by
+    # `build_fastapi_app` (a test, an embedding host) never calls that hook, and a catalog that only
+    # landed sometimes made every grant against it read as a scope outside the catalog — held by
+    # nobody, for a reason nothing said out loud.
+    if declarations is not None:
+        hooks.declared = declarations
 
     def _configure(app: Any) -> None:
         registered = getattr(app, REGISTRY_ATTR, None)
@@ -168,6 +175,11 @@ def extension(*, declarations: Declarations | None = None) -> Extension:
     return Extension(
         id=EXTENSION_ID,
         schema=SCHEMA,
+        # Who answers "what may this caller reach" for a route (ADR 0103, ADR 0143). The per-turn
+        # half is the hook above; this is the same rule for code that holds a request rather than a
+        # turn — a gated connection's Connect button, which must refuse before the third party is
+        # touched rather than after the grant is stored.
+        scope_source=lambda: DeclaredScopeSource(hooks),
         on_tenant_erase=erase_tenant,
         routers=[router, console_router],
         hooks=hooks,
@@ -182,6 +194,7 @@ __all__ = [
     "ADMIN_SCOPE",
     "EXTENSION_ID",
     "Declarations",
+    "DeclaredScopeSource",
     "LockoutError",
     "PermissionEvaluator",
     "PermissionStore",

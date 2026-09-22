@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import warnings
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -53,6 +54,7 @@ from typing import TYPE_CHECKING, Any
 from rb2.core.capability import Capability
 from rb2.core.extension import Extension
 from rb2.core.registration import user_context_from
+from rb2.core.scopes import valid_scope_id
 from rb2.web.surface import WebSurface
 
 if TYPE_CHECKING:
@@ -68,6 +70,7 @@ from .base import (
     CredentialResolver,
     GrantRefused,
     Validatable,
+    connection_scope,
 )
 from .oauth2 import GOOGLE, NormalizedToken, OAuth2ProviderConfig, OAuth2Resolver
 from .static_key import StaticApiKeyResolver
@@ -138,6 +141,7 @@ class ConnectionsExtension(Extension):
         resolver: CredentialResolver,
         description: str | None = None,
         credential_only: bool = False,
+        restricted: bool = False,
         required_role: str | None = None,
     ) -> ConnectionsExtension:
         """Declare an optional capability a signed-in user (or their tenant) can opt into later
@@ -157,21 +161,44 @@ class ConnectionsExtension(Extension):
         :func:`connection_credential` instead of registering tools — otherwise :meth:`_configure`
         warns at boot that connecting this does nothing, which is the whole point of that check.
 
-        ``required_role`` puts an administrator's decision in front of the user's own (ADR 0074):
-        only a caller whose ``Principal.roles`` carries that name may authorize the connection or
-        have its tools built. Omit it and the connection behaves as every connection did before —
-        offered to anyone signed in. The name must be one the project *declares*, or no
-        administrator will be able to assign it (see :meth:`required_roles`).
+        ``restricted=True`` puts an administrator's decision in front of the user's own (ADR 0074,
+        as amended by ADR 0143): the connection gates on the scope ``connections:{connection_id}``,
+        and only a caller holding it may authorize the connection or have its tools built. Leave it
+        off and the connection behaves as every connection did before — offered to anyone signed in.
+        The scope is *derived* from the id rather than spelled beside it, so the name the gate reads
+        and the name an operator grants cannot drift apart; hand :meth:`scopes` to
+        ``rb2.permissions.register(app, scopes=...)`` and the scope is one a role can be built out
+        of.
+
+        ``required_role`` is the deprecated spelling ADR 0074 shipped. Any value is treated as
+        ``restricted=True``: every use of it in practice named the connection's own id, which is
+        exactly what the derived scope now is.
         """
+        if required_role is not None:
+            warnings.warn(
+                "connections.add(required_role=...) is deprecated — pass restricted=True instead; "
+                "the scope is derived from the connection id (ADR 0143).",
+                DeprecationWarning,
+                stacklevel=2,
+            )
         if connection_id in self._specs:
             raise ValueError(f"connection {connection_id!r} is already declared")
+        # Checked here, at the call that chose the id, rather than wherever the derived scope is
+        # first used. The catalog would refuse a malformed one three frames deep in somebody else's
+        # boot, naming a string this call site never typed — and an app that never wires
+        # :meth:`scopes` into `register(...)` would not fail at all: it would gate forever on a
+        # scope no role could ever contain.
+        if not valid_scope_id(connection_scope(connection_id)):
+            raise ValueError(
+                f"connection id {connection_id!r} cannot name a scope: use lower-case letters, digits, '_', '-' and '.'"
+            )
         self._specs[connection_id] = ConnectionSpec(
             id=connection_id,
             display_name=display_name,
             description=description,
             resolver=resolver,
             credential_only=credential_only,
-            required_role=required_role,
+            required_scope=(connection_scope(connection_id) if restricted or required_role is not None else None),
         )
         return self
 
@@ -198,21 +225,45 @@ class ConnectionsExtension(Extension):
     def connections(self) -> dict[str, ConnectionSpec]:
         return dict(self._specs)
 
-    def required_roles(self) -> list[str]:
-        """Every role some declared connection gates on, sorted and deduplicated.
+    def scopes(self) -> list[tuple[str, str]]:
+        """Every scope a declared connection gates on, as ``(id, description)`` pairs.
 
         The names live in the ``add(...)`` calls and nowhere else; this is how an app hands them to
-        whatever assembles its role vocabulary, so that adding a gated connection does not also mean
-        remembering to type its role into a second place::
+        the scope catalog, so that adding a gated connection does not also mean remembering to type
+        its name into a second place::
 
-            app.use(auth(sign_in_providers(), roles=[*declared_roles(), *conns.required_roles()]))
+            rb2.permissions.register(app, scopes=[*conns.scopes(), *procedures.scopes()])
 
-        Composed by the *app* rather than discovered by the identity extension, deliberately and for
-        now: an extension contributing to the role vocabulary would be a new Extensions -> Identity
-        relationship, and inventing one as a side effect of this feature is a bigger decision than
-        this feature. An app naming both halves is explicit and costs one line.
+        The description is the connection's own display name and blurb, because those are already
+        the best available answer to "what does granting this give someone?" and an operator
+        building a role should not be reading ids.
+
+        Composed by the *app* rather than discovered by the permissions extension, deliberately:
+        an extension reaching into another's catalog would be a dependency the packaging refuses,
+        and one explicit line in the app is the smaller thing. The shared vocabulary that lets the
+        two name the same scope without depending on each other is :mod:`rb2.core.scopes`.
         """
-        return sorted({spec.required_role for spec in self._specs.values() if spec.required_role})
+        return [
+            (spec.required_scope, spec.description or f"Use the {spec.display_name} connection")
+            for spec in sorted(self._specs.values(), key=lambda spec: spec.id)
+            if spec.required_scope is not None
+        ]
+
+    def required_roles(self) -> list[str]:
+        """Deprecated (ADR 0143): the gated connections' ids, which is what the old role names were.
+
+        Kept one release so an app that still *calls* it keeps starting, and nothing more — there is
+        nowhere to pass the result any more. The gate reads ``connections:google-drive``, so an id
+        from here would gate nothing even if it could still be handed over. Use :meth:`scopes` with
+        ``rb2.permissions.register(app, scopes=...)``.
+        """
+        warnings.warn(
+            "ConnectionsExtension.required_roles() is deprecated — use scopes() with "
+            "rb2.permissions.register(app, scopes=...) (ADR 0143).",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return sorted(spec.id for spec in self._specs.values() if spec.required_scope is not None)
 
     def connection_tool_classes(self) -> dict[str, type]:
         return dict(self._tool_classes)
@@ -358,6 +409,7 @@ __all__ = [
     "UnsupportedAnnotation",
     "Validatable",
     "authorized_for",
+    "connection_scope",
     "connection_credential",
     "connections",
     "describe_tools",

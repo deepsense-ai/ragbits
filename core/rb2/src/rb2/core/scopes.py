@@ -1,0 +1,145 @@
+"""The scope seam: what a caller may reach, asked without core — or any other extension — knowing
+how it is decided.
+
+A **scope** is the unit an application gates on (ADR 0103): a name and a description in a catalog
+the application declares, held by a principal through the roles and grants an administrator gave
+them. `rb2-permissions` owns that model — the catalog, the role mappings, the grants, the deny
+rule and the store behind them — and nothing here reimplements any of it.
+
+What lives here is the **shape** the extensions meet in, and nothing else:
+
+- :data:`TURN_SLOT` and :func:`scopes_of` — where a turn's scopes are published, and how a
+  capability provider reads them.
+- :class:`ScopeSource` and :func:`held_scopes` — how a *route* asks the same question of the
+  request it is serving.
+- :func:`valid_scope_id` — the one spelling rule, so an extension deriving a scope id from its own
+  vocabulary derives one the catalog will accept.
+
+It exists because ADR 0074 deferred exactly this and ADR 0103 built the half it was waiting for.
+A connection knows it is gated and a skill knows it is restricted, but neither may import the
+identity or permissions extension — an extension reaching into another's vocabulary is a
+dependency the packaging refuses (``lint-imports``), and the alternative, each of them keeping its
+own copy of the slot key and the id rule, is how two spellings of one name come to be. So core
+declares the seam and stays inert: nothing here decides who may reach what.
+
+**At most one installed extension fills it**, exactly as :attr:`~rb2.core.extension.Extension.identity`
+works and for the same reason — two answers to "what does this caller hold" is not a precedence
+problem to solve but a boot error to refuse.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
+
+if TYPE_CHECKING:
+    from rb2.db import Database
+
+    from .principal import Principal
+
+logger = logging.getLogger("serve")
+
+__all__ = [
+    "SCOPE_ID_MAX_CHARS",
+    "SCOPE_ID_PATTERN",
+    "ScopeSource",
+    "TURN_SLOT",
+    "held_scopes",
+    "resolve_scopes",
+    "scopes_of",
+    "valid_scope_id",
+]
+
+#: Where the scopes of the turn being served are published: ``ctx.extras[TURN_SLOT]``, a mapping
+#: carrying at least ``{"scopes": [...]}``. Spelled here rather than in each reader, because the
+#: writer and every reader have to agree and a slot nobody can mistype is the point of a constant.
+#: It is the permissions extension's own id, which is what makes the two ends agree by construction.
+TURN_SLOT = "permissions"
+
+#: What a scope id may look like: a lower-case name, optionally qualified (``reports:read``,
+#: ``connections:google-calendar``). The rule the catalog enforces, published here so an extension
+#: deriving an id from a connection's or a skill's own name can refuse a bad one **where it was
+#: chosen** rather than three frames deep in somebody else's boot.
+SCOPE_ID_PATTERN = re.compile(r"[a-z][a-z0-9_.-]*(:[a-z0-9_.-]+)*\Z")
+SCOPE_ID_MAX_CHARS = 64
+
+
+def valid_scope_id(candidate: object) -> bool:
+    """Whether ``candidate`` is a well-formed scope id."""
+    return (
+        isinstance(candidate, str)
+        and 0 < len(candidate) <= SCOPE_ID_MAX_CHARS
+        and SCOPE_ID_PATTERN.fullmatch(candidate) is not None
+    )
+
+
+def scopes_of(ctx: Any) -> frozenset[str] | None:
+    """The scopes published for this turn, or ``None`` when nothing published any.
+
+    ``None`` and *no scopes* are kept apart deliberately: ``None`` means the question was never
+    answered — the permissions extension is not installed, or this agent's roster skipped it, or
+    its read failed — while an empty set means it was answered and this caller holds nothing.
+
+    A gate must treat both as "holds nothing" and withhold. The distinction is for whoever wants to
+    *say* which happened: "you have not been granted this" and "this deployment cannot tell who has
+    been granted anything" are different sentences to put in front of an operator.
+    """
+    slot = getattr(ctx, "extras", {}).get(TURN_SLOT)
+    scopes = slot.get("scopes") if isinstance(slot, dict) else None
+    if not isinstance(scopes, list):
+        return None
+    return frozenset(scope for scope in scopes if isinstance(scope, str))
+
+
+@runtime_checkable
+class ScopeSource(Protocol):
+    """What an extension contributes when it decides scopes: one question, asked per request.
+
+    Deliberately not a store, a catalog or a rule — only the answer. Whatever caching, combining
+    or refusing goes into it is the contributing extension's business, and core neither knows nor
+    can influence it.
+    """
+
+    async def scopes_for(self, principal: Principal, db: Database) -> frozenset[str]:
+        """Every scope ``principal`` holds right now, read against ``db``."""
+        ...
+
+
+def resolve_scopes(extensions: Any) -> Any:
+    """The one scope source among these extensions, or ``None`` when none contributes.
+
+    Two contributors is a boot error rather than a precedence scheme, the same rule
+    :func:`rb2.core.extension.resolve_identity` states: two answers to "what does this caller
+    hold" would make authorization depend on which extension happened to load first.
+    """
+    contributors = [(name, ext) for name, ext in extensions.items() if getattr(ext, "scope_source", None) is not None]
+    if not contributors:
+        return None
+    if len(contributors) > 1:
+        named = ", ".join(sorted(name for name, _ in contributors))
+        raise ValueError(f"more than one installed extension decides scopes: {named}")
+    return contributors[0][1].scope_source()
+
+
+async def held_scopes(app: Any, principal: Principal | None) -> frozenset[str] | None:
+    """What ``principal`` holds, asked of whatever extension answers for this app.
+
+    ``None`` when nothing does — the same three-valued reading :func:`scopes_of` documents, on the
+    request path. An unidentified caller holds nothing and is answered with the empty set rather
+    than ``None``: the question *was* answerable, and the answer is that nobody was asking.
+
+    A source that raises is reported as ``None`` rather than allowed to escape: a gate reading it
+    withholds, which is the fail-closed direction, and a route that would otherwise 500 keeps
+    serving the parts of its answer that do not depend on a scope.
+    """
+    source = getattr(app.state, "scope_source", None)
+    if source is None:
+        return None
+    if principal is None:
+        return frozenset()
+    try:
+        return await source.scopes_for(principal, app.state.db)
+    except Exception:  # pragma: no cover - defensive; the source logs its own failures
+        logger.exception("the scope source could not answer — this caller is treated as holding none")
+        return None

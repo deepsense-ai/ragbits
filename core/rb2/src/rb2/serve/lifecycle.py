@@ -25,6 +25,7 @@ from rb2.core.extension import Extension, ServerContext
 from rb2.core.extension import Extension
 from rb2.core.runtime import DRAIN_COMMIT_WAIT_S, AgentRuntime, cancel_inflight_runs
 from rb2.core.runtime import AgentRuntime, cancel_inflight_runs
+from rb2.db import Database, apply_schemas
 from rb2.history import replication
 from rb2.history.config import (
     aggregate_target,
@@ -345,6 +346,11 @@ class ApplicationLifecycle:
         # Compatibility alias for routes and extensions using app.state.
         app.state.erase_usage = self.config.erase_usage
         app.state.extensions = self.config.extensions
+        # Who answers "what may this caller reach" for a *route* (ADR 0103). The per-turn half
+        # travels on `ctx.extras` and needs no state; a route holds a request and nothing else, so
+        # the one contributor is published here. `None` — nobody installed — is the fail-closed
+        # answer every gate reads as "holds nothing".
+        app.state.scope_source = resolve_scopes(self.config.extensions)
         app.state.replication_drain = None
 
     def _release_database(self, database: Database, app: FastAPI) -> None:

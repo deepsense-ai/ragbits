@@ -13,6 +13,7 @@ through, so a bundle that loads from disk is a bundle that imports, and vice ver
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -37,6 +38,21 @@ MAX_DESCRIPTION_CHARS = MAX_LISTING_CHARS
 _MAX_SKILL_FILE_BYTES = MAX_BODY_BYTES + MAX_LISTING_CHARS * 4 + 16 * 1024
 
 
+def skill_scope(skill_name: str) -> str:
+    """The scope gating one restricted shipped skill (ADR 0143): ``skills:{name}``.
+
+    Derived from the skill's own name — its identity, which is the directory name — so the name the
+    gate reads and the name an operator grants cannot drift apart. Every name
+    :data:`~rb2.skills.bundle.NAME_RE` admits makes a valid scope id, which is what lets this be
+    derived rather than declared.
+
+    Spelled here rather than imported from ``rb2.permissions``: this package must not depend on
+    that one. The shared vocabulary between them is :mod:`rb2.core.scopes`, which declares the id
+    rule and deliberately not the namespaces.
+    """
+    return f"skills:{skill_name}"
+
+
 @dataclass(frozen=True)
 class Skill:
     """One loaded shipped skill: the parsed bundle, and where it came from."""
@@ -56,6 +72,13 @@ class Skill:
     @property
     def body(self) -> str:
         return self.bundle.body
+
+    @property
+    def restricted(self) -> bool:
+        """Declared by ``metadata: {restricted: true}`` (ADR 0143): offered — and readable — only to
+        a caller holding ``skills:{name}``. Every other skill is offered to anyone the agent already
+        serves, which is what every skill was before."""
+        return self.bundle.manifest.restricted
 
 
 def parse_skill(text: str, *, name: str, source: Path) -> Skill:
@@ -82,6 +105,28 @@ class SkillSet:
     @property
     def names(self) -> tuple[str, ...]:
         return tuple(skill.name for skill in self.skills)
+
+    @property
+    def restricted(self) -> tuple[Skill, ...]:
+        """The skills this set gates, in load order — what the app declares to the scope catalog."""
+        return tuple(skill for skill in self.skills if skill.restricted)
+
+    def permitted(self, scopes: Collection[str] | None) -> SkillSet:
+        """The subset this caller may see — every open skill, plus the restricted ones they hold.
+
+        Answers ``self`` unchanged when nothing is restricted, which is the overwhelmingly common
+        case and the one that must cost nothing: this runs in series before the first token of every
+        turn.
+
+        ``None`` — nobody answered, because no extension decides scopes here — sees the open skills
+        alone, which is the fail-closed direction and matches what the connections gate does with the
+        same answer.
+        """
+        if not any(skill.restricted for skill in self.skills):
+            return self
+        held = frozenset(scopes or ())
+        allowed = tuple(skill for skill in self.skills if not skill.restricted or skill_scope(skill.name) in held)
+        return SkillSet(root=self.root, skills=allowed, errors=self.errors)
 
     def __bool__(self) -> bool:
         return bool(self.skills)
@@ -164,4 +209,13 @@ def load_skills(root: Path | None) -> SkillSet:
     return SkillSet(root=root, skills=tuple(skills), errors=tuple(errors))
 
 
-__all__ = ["MAX_BODY_BYTES", "MAX_DESCRIPTION_CHARS", "Skill", "SkillError", "SkillSet", "load_skills", "parse_skill"]
+__all__ = [
+    "MAX_BODY_BYTES",
+    "MAX_DESCRIPTION_CHARS",
+    "Skill",
+    "SkillError",
+    "SkillSet",
+    "load_skills",
+    "parse_skill",
+    "skill_scope",
+]

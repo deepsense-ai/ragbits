@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING
 
 from rb2.adapters.pi.connected_tools import EXTENSION_PATH
 from rb2.core.files import FileStorage
+from rb2.core.scopes import scopes_of
 from rb2.core.tools import ToolDescriptor, bind, describe_tools
 
 from .catalog import ResolvedSkill, SkillCatalog
@@ -185,17 +186,34 @@ class SkillsCapability:
         return self._read_tool
 
     async def catalog_for(self, ctx: TurnContext, db: Database) -> SkillCatalog:
-        """This turn's snapshot: shipped plus the caller's personal skills, read once."""
+        """This turn's snapshot: the shipped skills this caller may see, plus their own, read once.
+
+        A restricted shipped skill (ADR 0143) is offered only to a caller holding ``skills:{name}``.
+        The menu and the read tool are built from the same filtered catalog, because a gate applied
+        to one but not the other is a restricted procedure the model can still fetch by guessing its
+        name. Personal skills are the caller's own and are never gated — an import is not a grant
+        anybody made.
+
+        The scopes come off the turn (:func:`rb2.core.scopes.scopes_of`), published by whichever
+        extension decides them, and never off ``groups``, for the reason ADR 0073 records.
+        """
+        shipped = self._shipped.permitted(scopes_of(ctx))
+        if len(shipped.skills) != len(self._shipped.skills):
+            logger.debug(
+                "[skills] serving %d of %d shipped skills: the rest are restricted and this caller holds none of them",
+                len(shipped.skills),
+                len(self._shipped.skills),
+            )
         principal = ctx.principal
         if principal is None or not principal.user_id:
-            return SkillCatalog.build(self._shipped)
+            return SkillCatalog.build(shipped)
         service = SkillService(db, self._files_for(db))
         try:
             personal = await service.list(principal.tenant_key, principal.user_id)
         except Exception:
             logger.exception("[skills] could not read personal skills — this turn sees the shipped set only")
-            return SkillCatalog.build(self._shipped)
-        return SkillCatalog.build(self._shipped, personal, read_personal_file=service.read_file)
+            return SkillCatalog.build(shipped)
+        return SkillCatalog.build(shipped, personal, read_personal_file=service.read_file)
 
     async def for_turn(self, ctx: TurnContext, db: Database) -> Capability:
         catalog = await self.catalog_for(ctx, db)

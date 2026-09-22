@@ -256,6 +256,31 @@ class SkillManifest:
         return value
 
     @property
+    def restricted(self) -> bool:
+        """Whether this skill is offered only to a caller holding its scope (ADR 0143).
+
+        Spelled ``metadata: {restricted: true}`` rather than as a top-level key: the format's field
+        table is closed (:data:`KNOWN_FIELDS`) and belongs to the format's authors, while
+        ``metadata`` is the map it leaves a deployment for its own markers — the same place an
+        imported question already records its ``source``. A bundle carrying it stays a valid bundle
+        everywhere else, which is the property that matters for something that imports and exports.
+
+        Anything but a boolean is refused rather than guessed at: the failure mode of guessing is a
+        procedure served to everyone that was meant to be gated.
+        """
+        value = self.metadata.get("restricted")
+        if value is None:
+            return False
+        if isinstance(value, bool):
+            return value
+        text = str(value).strip().lower()
+        if text in _TRUE:
+            return True
+        if text in _FALSE:
+            return False
+        raise SkillError(f"frontmatter `metadata.restricted` must be true or false, got {value!r}")
+
+    @property
     def license(self) -> str | None:
         return self._string("license")
 
@@ -513,7 +538,7 @@ def parse_bundle(name: str, files: Mapping[str, bytes], *, source: str | None = 
             validate_key(path)
         except FileStorageError as exc:
             raise SkillError(f"{label}: bundle file {path!r} cannot be stored ({exc})") from exc
-        if not isinstance(files[path], (bytes, bytearray)):
+        if not isinstance(files[path], bytes | bytearray):
             raise SkillError(f"{label}: bundle file {path!r} must be bytes")
         others[path] = bytes(files[path])
 
@@ -575,6 +600,9 @@ def parse_bundle(name: str, files: Mapping[str, bytes], *, source: str | None = 
             "paths",
             "metadata",
             "background",
+            # Deployment-side, not the format's (ADR 0143) — read here for the reason the rest are:
+            # a malformed marker must be refused at boot, and never mid-turn by the gate reading it.
+            "restricted",
         ):
             getattr(manifest, reader)
     except SkillError as exc:

@@ -129,6 +129,14 @@ connection; a narrowed screen connects the members it covers and names the rest.
 _Avoid_: bulk connect, all-scopes login, incremental authorization (the provider feature this
 deliberately does not use)
 
+**Restricted**:
+Declared by `restricted=True` on a connection, or `metadata: {restricted: true}` in a skill's
+`SKILL.md`: the thing is offered only to a caller holding the scope it derives from its own id
+(`connections:{id}`, `skills:{name}`), and to nobody at all where no extension decides scopes
+([ADR 0143](../docs/adr/0143-a-connection-or-a-skill-gates-on-a-scope-it-derives.md)). The app
+unions those scopes into the catalog it registers.
+_Avoid_: private, gated on a role, required_role (the retired spelling), hidden
+
 ### feedback
 
 **Rating**:

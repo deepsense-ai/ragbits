@@ -17,6 +17,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
+from rb2.core.scopes import held_scopes
 from rb2.serve.identity import Principal, get_principal
 
 from .bundle import FORMAT_VERSION, MAX_BODY_BYTES, MAX_BUNDLE_BYTES, MAX_BUNDLE_FILES, SkillError
@@ -111,7 +112,11 @@ async def _catalog(request: Request, principal: Principal) -> tuple[SkillCatalog
     service = _service(request)
     user_id = _identified(principal)
     records = await service.list(principal.tenant_key, user_id)
-    catalog = SkillCatalog.build(_extension(request).skill_set, records, read_personal_file=service.read_file)
+    # The same gate the turn applies (ADR 0143): a restricted shipped skill this caller does not
+    # hold is not listed, read or exported here either. A name and a description on a settings page
+    # is the procedure's existence leaking past the gate that hides it from the model.
+    shipped = _extension(request).skill_set.permitted(await held_scopes(request.app, principal))
+    catalog = SkillCatalog.build(shipped, records, read_personal_file=service.read_file)
     return catalog, {record.name: record for record in records}
 
 
@@ -151,11 +156,11 @@ async def api_get_skill(
 
 
 def _jsonable(value: Any) -> Any:
-    if isinstance(value, (str, int, float, bool)) or value is None:
+    if isinstance(value, str | int | float | bool) or value is None:
         return value
     if isinstance(value, dict):
         return {str(k): _jsonable(v) for k, v in value.items()}
-    if isinstance(value, (list, tuple)):
+    if isinstance(value, list | tuple):
         return [_jsonable(v) for v in value]
     return str(value)
 

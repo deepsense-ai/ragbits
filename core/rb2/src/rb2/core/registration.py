@@ -40,6 +40,7 @@ from ag_ui.core import RunAgentInput
 
 from .adapter import AgentAdapter, TurnContext
 from .extension import ExtensionRoster, RestPlacement, roster_from
+from .scopes import scopes_of
 
 AgentFunction = Callable[..., AsyncIterator[Any]]
 
@@ -71,6 +72,12 @@ class UserContext:
     groups: list[str] = field(default_factory=list)
     #: Administrator-assigned, project-local — the half of the identity a gate may trust.
     roles: list[str] = field(default_factory=list)
+    #: What those roles and this user's own grants actually let them reach, as the permissions
+    #: extension resolved it for this turn (ADR 0103). A gate reads this: ``roles`` is the
+    #: operator's vocabulary and says nothing on its own, while a scope is the name of a gate in
+    #: code. Empty when nothing published any — an agent without the extension in its roster, and
+    #: the reason a gate reading it withholds rather than allows (ADR 0143).
+    scopes: list[str] = field(default_factory=list)
     forwarded_props: dict[str, Any] = field(default_factory=dict)
 
 
@@ -255,6 +262,9 @@ def user_context_from(ctx: TurnContext) -> UserContext:
         email=principal.email if principal else None,
         groups=list(principal.groups) if principal else [],
         roles=list(principal.roles) if principal else [],
+        # Off the turn's own slot rather than the principal: a scope is resolved per turn by the
+        # extension that owns the catalog, and core only carries the answer to whoever gates on it.
+        scopes=sorted(scopes_of(ctx) or ()),
         forwarded_props=forwarded,
     )
 

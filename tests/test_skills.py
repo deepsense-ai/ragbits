@@ -24,6 +24,7 @@ from rb2.core.capability import (
     set_turn_capabilities,
 )
 from rb2.core.principal import Principal
+from rb2.core.scopes import TURN_SLOT
 from rb2.skills import (
     BLOCK_KIND,
     EXTENSION_ID,
@@ -59,13 +60,19 @@ def two_skills(root: Path) -> Path:
     return root
 
 
-def turn_context(user_text: str | None = None, *, principal: Principal | None = None) -> TurnContext:
+def turn_context(
+    user_text: str | None = None, *, principal: Principal | None = None, scopes: list[str] | None = None
+) -> TurnContext:
     run_input = RunAgentInput(
         thread_id="t", run_id="r", messages=[], tools=[], context=[], state=None, forwarded_props=None
     )
-    return TurnContext(
-        tenant_id="t", conversation_id="c", run_input=run_input, user_text=user_text, principal=principal
-    )
+    ctx = TurnContext(tenant_id="t", conversation_id="c", run_input=run_input, user_text=user_text, principal=principal)
+    # What the permissions extension's hook publishes for a turn (ADR 0103). Left alone, nothing
+    # published any — the state an agent whose roster skips that extension is in, and the one a
+    # restricted skill has to fail closed against.
+    if scopes is not None:
+        ctx.extras[TURN_SLOT] = {"scopes": scopes}
+    return ctx
 
 
 def capability_for(root: Path) -> SkillsCapability:
@@ -439,6 +446,80 @@ async def test_each_turn_gets_its_own_tool_list(tmp_path: Path) -> None:
     assert first.tools is not second.tools
     first.tools.clear()
     assert len(second.tools) == 2
+
+
+# --- restricted skills: the per-turn gate (ADR 0143) --------------------------------------------
+
+
+def gated_skills(root: Path) -> Path:
+    """One restricted procedure and one open one, so every assertion below shows the gate acting on
+    exactly the skill that declares a scope and leaving its neighbour alone."""
+    write_skill(root, "refund_policy", skill_text())
+    write_skill(
+        root,
+        "booking_change",
+        "---\ndescription: Moving a booked trip.\nmetadata:\n  restricted: true\n---\n\nConfirm the fare rules.\n",
+    )
+    return root
+
+
+def test_a_restricted_skill_declares_a_scope_and_an_open_one_does_not(tmp_path: Path) -> None:
+    """Derived from the skill's own name, so the name the gate reads and the name an operator grants
+    cannot drift apart — and only the restricted one appears, because a scope that gates nothing is
+    a tick an operator would read as conferring access it does not confer."""
+    installed = skills(gated_skills(tmp_path / "skills"))
+
+    assert installed.scopes() == [("skills:booking_change", "Moving a booked trip.")]
+    assert [skill.name for skill in installed.skill_set.restricted] == ["booking_change"]
+
+
+async def test_a_restricted_skill_is_neither_listed_nor_readable_without_the_scope(tmp_path: Path) -> None:
+    """Both halves, because gating one and not the other leaves a procedure the model can still
+    fetch by guessing its name: the menu is what it is told exists, the tool is what it can read."""
+    capability = await capability_for(gated_skills(tmp_path / "skills")).for_turn(turn_context(scopes=[]), None)
+
+    assert "refund_policy" in capability.render("system")
+    assert "booking_change" not in capability.render("system")
+
+    read = next(spec for spec in capability.tools if spec.name == READ_TOOL)
+    assert "no skill named" in (await read.handler(name="booking_change")).lower()
+
+
+async def test_holding_the_scope_brings_the_skill_back(tmp_path: Path) -> None:
+    capability = await capability_for(gated_skills(tmp_path / "skills")).for_turn(
+        turn_context(scopes=["skills:booking_change"]), None
+    )
+
+    assert "booking_change" in capability.render("system")
+    read = next(spec for spec in capability.tools if spec.name == READ_TOOL)
+    assert "Confirm the fare rules." in await read.handler(name="booking_change")
+
+
+async def test_a_turn_nobody_published_scopes_for_sees_only_the_open_skills(tmp_path: Path) -> None:
+    """The roster case, and the fail-closed direction: an agent that does not run the permissions
+    extension publishes nothing, and a restricted procedure must be withheld rather than served to
+    everyone because its gate had no input."""
+    capability = await capability_for(gated_skills(tmp_path / "skills")).for_turn(turn_context(), None)
+
+    assert "refund_policy" in capability.render("system")
+    assert "booking_change" not in capability.render("system")
+
+
+async def test_an_open_set_is_not_rebuilt_per_turn(tmp_path: Path) -> None:
+    """The cost of the gate for the overwhelming majority of projects, which is none: a set with
+    nothing restricted answers the same object rather than filtering itself before every turn."""
+    loaded = load_skills(two_skills(tmp_path / "skills"))
+
+    assert loaded.permitted(None) is loaded
+    assert loaded.permitted(["skills:whatever"]) is loaded
+
+
+def test_a_restricted_marker_that_is_not_a_boolean_is_refused(tmp_path: Path) -> None:
+    """The failure mode of guessing is a procedure served to everyone that was meant to be gated."""
+    root = tmp_path / "skills"
+    write_skill(root, "booking_change", "---\ndescription: d.\nmetadata:\n  restricted: maybe\n---\n\nBody.\n")
+
+    assert any("restricted" in error for error in load_skills(root).errors)
 
 
 # --- the extension: what installing it does, and what it refuses to boot with -------------------

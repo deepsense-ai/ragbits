@@ -1,5 +1,7 @@
 ---
 description: When the user wants to move, shorten, extend or cancel a trip that is already booked — what to confirm before promising anything.
+metadata:
+  restricted: true
 ---
 
 ## Changing a booked trip

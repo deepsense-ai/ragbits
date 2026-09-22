@@ -59,7 +59,7 @@ from .bundle import (
 from .capability import BLOCK_KIND, INVOKED_BLOCK_KIND, InvokedSkill, SkillMenu, SkillsCapability
 from .catalog import ResolvedSkill, SkillCatalog
 from .config import skills_dir, skills_files_dir
-from .loader import MAX_DESCRIPTION_CHARS, Skill, SkillSet, load_skills
+from .loader import MAX_DESCRIPTION_CHARS, Skill, SkillSet, load_skills, skill_scope
 from .service import MAX_PERSONAL_SKILLS, LimitReached, SkillService
 from .store import EXTENSION_ID, SCHEMA, SkillRecord, SkillStore, on_tenant_erase
 
@@ -99,6 +99,7 @@ __all__ = [
     "load_skills",
     "parse_bundle",
     "read_zip",
+    "skill_scope",
     "skills",
     "write_zip",
 ]
@@ -125,6 +126,20 @@ class SkillsExtension(Extension):
     skill_set: SkillSet = field(default_factory=SkillSet)
     files_for: FilesFactory = _default_files
 
+    def scopes(self) -> list[tuple[str, str]]:
+        """Every scope a restricted shipped skill gates on, as ``(id, description)`` pairs.
+
+        Handed to the scope catalog by the app, the way a connection catalog's is::
+
+            rb2.permissions.register(app, scopes=[*conns.scopes(), *procedures.scopes()])
+
+        The skill's own description is the description, because it is already written to say when
+        the procedure applies — which is exactly what an operator deciding whether to grant it
+        needs to read. Only restricted skills appear: a scope that gates nothing is a tick an
+        operator would read as conferring access it does not confer.
+        """
+        return [(skill_scope(skill.name), skill.description) for skill in self.skill_set.restricted]
+
     def service_for(self, db: Database) -> SkillService:
         """The one validation-and-update service (decision 4), over this app's database and files."""
         return SkillService(db, self.files_for(db))
@@ -138,11 +153,13 @@ class SkillsExtension(Extension):
         if self.skill_set.errors:
             raise ValueError("invalid skills:\n  - " + "\n  - ".join(self.skill_set.errors))
         if self.skill_set:
+            restricted = [skill.name for skill in self.skill_set.restricted]
             logger.info(
-                "[skills] loaded %d shipped skill(s) from %s: %s",
+                "[skills] loaded %d shipped skill(s) from %s: %s%s",
                 len(self.skill_set.skills),
                 self.skill_set.root,
                 ", ".join(self.skill_set.names),
+                f" (restricted: {', '.join(restricted)})" if restricted else "",
             )
             for skill in self.skill_set.skills:
                 for item in skill.bundle.unavailable:

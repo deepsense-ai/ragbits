@@ -103,7 +103,7 @@ if GOOGLE_CONFIGURED:
     conns = connections()
     conns.add(
         "google-calendar",
-        required_role="google-calendar",
+        restricted=True,
         display_name="Google Calendar",
         description="Let the assistant add and cancel calendar events for your trips.",
         resolver=OAuth2Resolver(
@@ -115,7 +115,7 @@ if GOOGLE_CONFIGURED:
     conns.tools("google-calendar")(GoogleCalendarTools)
     conns.add(
         "google-gmail",
-        required_role="google-gmail",
+        restricted=True,
         display_name="Gmail",
         description="Let the assistant find your booking confirmations and draft trip emails for you.",
         resolver=OAuth2Resolver(
@@ -134,7 +134,7 @@ if GOOGLE_CONFIGURED:
     conns.tools("google-gmail")(GmailTools)
     conns.add(
         "google-drive",
-        required_role="google-drive",
+        restricted=True,
         display_name="Google Drive",
         description="Let the assistant save your itineraries and trip notes as documents in Drive.",
         resolver=OAuth2Resolver(
@@ -159,13 +159,9 @@ else:
         flush=True,
     )
 
-# Installed last, and that ordering is the point: the role vocabulary an administrator picks from is
-# `AUTH_ROLES` *plus* every role a declared connection gates on. Assembled here, from the catalog
-# that already names them, so adding a gated connection does not also mean remembering to type its
-# role into a second place — and so `_validated_roles` cannot reject the very role the connection
-# needs. A connections catalog contributing to the identity vocabulary by itself would be a new
-# Extensions -> Identity relationship; one line in the app is the smaller thing.
-app.use(auth(sign_in_providers([*declared_roles(), *(conns.required_roles() if conns else [])])))
+# Sign-in: who the caller is. What they may *reach* is the scope catalog registered below — two
+# questions, two extensions, and this one no longer carries a vocabulary for the other (ADR 0143).
+app.use(auth(sign_in_providers(declared_roles())))
 
 
 # The house procedures this agent follows, kept as files rather than pasted into `agent.py`'s
@@ -174,7 +170,16 @@ app.use(auth(sign_in_providers([*declared_roles(), *(conns.required_roles() if c
 # reach the prompt; the model calls `skills__read_skill` for a body on the turns where it decided the
 # procedure applies, so the prompt does not grow by a procedure per skill (ADR 0075). Adding a skill
 # is a new directory and no code.
-app.use(skills(Path(__file__).resolve().parent.parent / "_shared" / "skills"))
+procedures = skills(Path(__file__).resolve().parent.parent / "_shared" / "skills")
+app.use(procedures)
+
+# What an operator may grant, and therefore what a role can be built out of: every gated connection
+# and every restricted procedure, each naming the scope it derives from its own id (ADR 0143).
+# Assembled here, from the catalogs that already name them, so adding a gated connection does not
+# also mean typing its name into a second place — and so a role builder cannot offer a tick no gate
+# reads. Composed by the app rather than discovered: an extension reaching into another's catalog
+# would be a dependency the packaging refuses, and two method calls are the smaller thing.
+rb2.permissions.register(app, scopes=[*(conns.scopes() if conns else []), *procedures.scopes()])
 
 
 class Preferences(BaseModel):
