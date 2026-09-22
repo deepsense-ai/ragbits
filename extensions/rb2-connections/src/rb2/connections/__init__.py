@@ -60,6 +60,7 @@ if TYPE_CHECKING:
     from rb2.ext import TurnContext
 
 from .base import (
+    BundleConnectable,
     Connectable,
     ConnectionCatalog,
     ConnectionGrant,
@@ -143,8 +144,8 @@ class ConnectionsExtension(Extension):
         from the widget.
 
         ``resolver`` is what actually knows how to get a credential for this connection — an
-        :class:`OAuth2Resolver` for an interactive, incremental-authorization capability (e.g.
-        Google Calendar: extra scopes on the same identity, never a second login), a
+        :class:`OAuth2Resolver` for an interactive capability the user consents to (e.g.
+        Google Calendar: that connection's scopes on the same identity, never a second login), a
         :class:`StaticApiKeyResolver` for a project-level secret with no per-user consent at all,
         or any other class implementing :class:`CredentialResolver`. Until a resolver reports a
         usable credential, the capability is simply absent.
@@ -337,6 +338,7 @@ def extension() -> Extension:
 
 __all__ = [
     "GOOGLE",
+    "BundleConnectable",
     "Connectable",
     "ConnectedTool",
     "ConnectionCatalog",

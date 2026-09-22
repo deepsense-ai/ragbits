@@ -121,6 +121,24 @@ describe('ConnectionsClient', () => {
         ])
     })
 
+    it('listing reads connect_all and defaults it to [] on a server without it', async () => {
+        mockFetchOnce({ connections: [{ id: 'a' }, { id: 'b' }], connect_all: ['a', 'b', 7] })
+        const client = new ConnectionsClient({ baseUrl: 'http://api' })
+        expect((await client.listing()).connectAll).toEqual(['a', 'b'])
+
+        mockFetchOnce({ connections: [{ id: 'a' }] })
+        expect((await client.listing()).connectAll).toEqual([])
+    })
+
+    it('authorizeAllUrl asks the merged route and passes return_to', async () => {
+        const fetchMock = mockFetchOnce({ authorize_url: 'https://accounts.google/all' })
+        const client = new ConnectionsClient({ baseUrl: 'http://api' })
+        expect(await client.authorizeAllUrl('http://host/page')).toBe('https://accounts.google/all')
+        const called = fetchMock.mock.calls[0][0] as string
+        expect(called).toContain('/api/connections/authorize-all?')
+        expect(called).toContain(`return_to=${encodeURIComponent('http://host/page')}`)
+    })
+
     it('authorizeUrl returns the server-provided URL and passes return_to', async () => {
         const fetchMock = mockFetchOnce({ authorize_url: 'https://accounts.google/x' })
         const client = new ConnectionsClient({ baseUrl: 'http://api' })

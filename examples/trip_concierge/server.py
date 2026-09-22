@@ -109,9 +109,9 @@ app = rb2.create_app()
 GOOGLE_CONFIGURED = bool(google_client_id() and google_client_secret())
 
 if GOOGLE_CONFIGURED:
-    # An optional capability the user opts into from the widget: connecting it grants the extra
-    # Google Calendar scope on the same account (incremental authorization) and unlocks
-    # GoogleCalendarTools for this user's turns. Until then the agent simply has no calendar tools.
+    # An optional capability the user opts into from the widget: connecting it grants the Google
+    # Calendar scope — that one and no other — and unlocks GoogleCalendarTools for this user's
+    # turns. Until then the agent simply has no calendar tools.
     conns = connections()
     conns.add(
         "google-calendar",

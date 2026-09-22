@@ -51,9 +51,9 @@ from sign_in import sign_in_providers  # noqa: E402  # ty: ignore[unresolved-imp
 app = rb2.create_app()
 
 # Identical to the Pydantic example: three optional capabilities the user opts into from the
-# widget, one Connect button each. Connecting one grants that extra Google scope on the same
-# account (incremental authorization) and unlocks its tool class for this user's turns; until
-# then the agent simply has no calendar, mail or document tools. All three run on the *same*
+# widget, one Connect button each. Connecting one grants that connection's Google scopes — those
+# and no others — and unlocks its tool class for this user's turns; until then the agent simply
+# has no calendar, mail or document tools. All three run on the *same*
 # Google OAuth2 client and share the one callback route (/api/connections/callback), so a
 # further Google connection needs no second client and no second redirect URI registered.
 # They stay three connections rather than one carrying every scope because a grant is stored

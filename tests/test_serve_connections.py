@@ -15,6 +15,7 @@ import types
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Literal, get_type_hints
+from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
@@ -792,7 +793,9 @@ def test_authorize_forces_consent_only_without_refresh_token(conn_client, db_con
     assert first.status_code == 200
     url = first.json()["authorize_url"]
     assert "access_type=offline" in url
-    assert "include_granted_scopes=true" in url
+    # Never incremental: Google would fold every scope this client was ever granted — by the other
+    # connections, or by another app on the same client — into a Calendar consent screen.
+    assert "include_granted_scopes" not in url
     assert "prompt=consent" in url  # no prior grant
     assert "calendar.events" in url
 
@@ -908,7 +911,7 @@ def test_a_partial_grant_is_refused_and_names_the_missing_scope(conn_client, db_
 
 
 def test_a_superset_grant_still_connects(conn_client, db_conn, conn_user):
-    """`include_granted_scopes=true` returns previously-granted scopes too — a superset is normal."""
+    """A provider may report more than was asked for — a superset is accepted, not drift."""
     callback = _callback_with_granted_scope(
         conn_client,
         conn_user,
@@ -1072,6 +1075,148 @@ def test_disconnect_non_connectable_connection_404(monkeypatch, tenant, db_conn,
     with TestClient(app) as client:
         resp = client.request("DELETE", "/api/connections/static-tool", headers=_bearer(conn_user))
     assert resp.status_code == 404
+
+
+# --- one consent for several connections (BundleConnectable) ------------------------------------
+
+
+_CALENDAR_SCOPE = "https://www.googleapis.com/auth/calendar.events"
+_GMAIL_SCOPES = ["https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/gmail.compose"]
+_DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file"
+
+
+@pytest.fixture
+def bundle_client(monkeypatch, tenant, db_conn):
+    """The travel examples' shape: three Google connections on one client, plus a fourth gated on a
+    role the embed principal never holds and a fifth with no consent flow at all."""
+    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
+    monkeypatch.setenv("EMBED_SIGNING_SECRET", _EMBED_SECRET)
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "test-client-id")
+    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "test-client-secret")
+    monkeypatch.setenv("BASE_URL", "http://localhost:8100")
+    monkeypatch.setenv("AGUI_ALLOWED_ORIGINS", "http://localhost:5173")
+    monkeypatch.delenv("RAGBITS_AUTH_DISABLED", raising=False)
+    ext = connections_catalog()
+    ext.add("google-calendar", display_name="Google Calendar", resolver=_resolver([_CALENDAR_SCOPE]))
+    ext.add("google-gmail", display_name="Gmail", resolver=_resolver(_GMAIL_SCOPES))
+    ext.add("google-drive", display_name="Google Drive", resolver=_resolver([_DRIVE_SCOPE]))
+    ext.add("google-admin", display_name="Admin", resolver=_resolver(["admin"]), required_role="admins")
+    ext.add("catalog", display_name="Catalog", resolver=StaticApiKeyResolver(env_var="CATALOG_KEY"))
+    app = build_fastapi_app(
+        adapters={}, db=db_conn, extensions=_with_identity({"web": web_extension(), "connections": ext})
+    )
+    with TestClient(app) as client:
+        yield client
+
+
+def _merged_callback(bundle_client, conn_user, scope: str | None, *, error: str | None = None):
+    """authorize-all -> callback, with the token endpoint reporting ``scope`` (None = omitted)."""
+    payload = {"access_token": "merged-access", "refresh_token": "merged-refresh", "expires_in": 3600}
+    if scope is not None:
+        payload["scope"] = scope
+    with respx.mock(assert_all_called=False) as respx_mock:
+        respx_mock.post("https://oauth2.googleapis.com/token").mock(return_value=httpx.Response(200, json=payload))
+        authorize = bundle_client.get(
+            "/api/connections/authorize-all", params={"return_to": "http://localhost:5173/"}, headers=_bearer(conn_user)
+        )
+        assert authorize.status_code == 200
+        state = authorize.json()["state"]
+        query = f"error={error}&state={state}" if error else f"code=fake-code&state={state}"
+        return bundle_client.get(f"/api/connections/callback?{query}")
+
+
+def _connected_ids(bundle_client, conn_user) -> set[str]:
+    listing = bundle_client.get("/api/connections", headers=_bearer(conn_user)).json()
+    return {row["id"] for row in listing["connections"] if row["connected"]}
+
+
+def test_connect_all_names_the_bundleable_pending_connections_and_nothing_else(bundle_client, conn_user):
+    """The gated one (no role) and the static one (no consent flow) are not in a merged consent."""
+    listing = bundle_client.get("/api/connections", headers=_bearer(conn_user)).json()
+    assert listing["connect_all"] == ["google-calendar", "google-gmail", "google-drive"]
+
+
+def test_connect_all_is_empty_when_only_one_connection_is_left(bundle_client, db_conn, conn_user):
+    """One pending connection is its own Connect; a merged flow over it would only relax the
+    partial-consent rule for no gain."""
+    _seed_grant(db_conn, conn_user, "google-calendar", scopes=[_CALENDAR_SCOPE])
+    _seed_grant(db_conn, conn_user, "google-gmail", scopes=_GMAIL_SCOPES)
+    listing = bundle_client.get("/api/connections", headers=_bearer(conn_user)).json()
+    assert listing["connect_all"] == []
+    assert bundle_client.get("/api/connections/authorize-all", headers=_bearer(conn_user)).status_code == 409
+
+
+def test_authorize_all_asks_for_the_union_of_scopes_with_consent_forced(bundle_client, db_conn, conn_user):
+    response = bundle_client.get("/api/connections/authorize-all", headers=_bearer(conn_user))
+    assert response.status_code == 200
+    params = parse_qs(urlsplit(response.json()["authorize_url"]).query)
+    assert params["scope"] == [" ".join([_CALENDAR_SCOPE, *_GMAIL_SCOPES, _DRIVE_SCOPE])]  # not the gated one's
+    assert params["prompt"] == ["consent"]
+    assert "include_granted_scopes" not in params
+    with db_conn.read() as view:
+        row = view.get(OAUTH_STATES, (response.json()["state"],))
+    assert row["connection_ids"] == ["google-calendar", "google-gmail", "google-drive"]
+    assert row["connection_id"] == "google-calendar"
+
+
+def test_authorize_all_requires_auth(bundle_client):
+    assert bundle_client.get("/api/connections/authorize-all").status_code == 401
+
+
+def test_a_merged_consent_stores_one_grant_per_connection(bundle_client, db_conn, conn_user):
+    callback = _merged_callback(bundle_client, conn_user, " ".join([_CALENDAR_SCOPE, *_GMAIL_SCOPES, _DRIVE_SCOPE]))
+
+    assert "window.close()" in callback.text
+    assert '"connectionId": "*"' in callback.text
+    assert _connected_ids(bundle_client, conn_user) == {"google-calendar", "google-gmail", "google-drive"}
+    store = ConnectionGrantStore(db_conn)
+    for connection_id in ("google-calendar", "google-gmail", "google-drive"):
+        grant = asyncio.run(store.get_grant(_scope_of(conn_user, conn_user), connection_id))
+        assert grant is not None
+        assert grant.credential_data["refresh_token"] == "merged-refresh"
+    # Each is now an ordinary connection: disconnecting one leaves the others alone.
+    assert bundle_client.delete("/api/connections/google-gmail", headers=_bearer(conn_user)).status_code == 200
+    assert _connected_ids(bundle_client, conn_user) == {"google-calendar", "google-drive"}
+
+
+def test_a_merged_consent_the_user_narrowed_connects_what_it_covers(bundle_client, conn_user):
+    """Gmail unticked on the merged screen: Calendar and Drive connect, Gmail is named and stays
+    disconnected with its own Connect — not refused wholesale as a single narrowed consent is."""
+    callback = _merged_callback(bundle_client, conn_user, f"{_CALENDAR_SCOPE} {_DRIVE_SCOPE}")
+
+    assert "window.close()" not in callback.text  # stays open: the note is the only place this is said
+    assert "Gmail" in callback.text
+    assert '"ok": true' in callback.text  # the panel still refetches
+    assert _connected_ids(bundle_client, conn_user) == {"google-calendar", "google-drive"}
+    listing = bundle_client.get("/api/connections", headers=_bearer(conn_user)).json()
+    assert listing["connect_all"] == []  # one left; its own Connect is the route now
+
+
+def test_a_merged_consent_declined_connects_nothing(bundle_client, conn_user):
+    callback = _merged_callback(bundle_client, conn_user, None, error="access_denied")
+
+    assert '"ok": false' in callback.text
+    assert _connected_ids(bundle_client, conn_user) == set()
+
+
+def test_a_merged_consent_on_a_provider_reporting_no_scopes_connects_every_member(bundle_client, conn_user):
+    """The single flow's rule, applied per member: unreported is "cannot tell", not "granted nothing"."""
+    _merged_callback(bundle_client, conn_user, None)
+    assert _connected_ids(bundle_client, conn_user) == {"google-calendar", "google-gmail", "google-drive"}
+
+
+def test_a_bundle_refuses_a_member_it_cannot_merge_with(google_creds):
+    """A different client under the same key is a bug in the grouping, not a degradation."""
+    google = _resolver(["a"])
+    other = OAuth2Resolver(provider=GOOGLE, scopes=["b"], client_id="another-client", client_secret="s")
+    assert google.bundle_key() != other.bundle_key()
+    with pytest.raises(TypeError):
+        asyncio.run(google.begin_bundle_authorize(members={"a": google, "b": other}, scope_key="k", store=None))
+
+
+def test_a_state_row_minted_before_merged_consents_reads_as_one_connection():
+    pending = PendingAuthorization(scope_key="k", connection_id="google-calendar", tenant_id=None, return_to=None)
+    assert pending.connection_ids == ("google-calendar",)
 
 
 # --- the Pydantic edge (per-turn tool assembly) ----------------------------------------
@@ -1906,8 +2051,7 @@ async def test_a_grant_whose_scopes_are_not_a_list_still_resolves(db_conn, conn_
 
 
 async def test_a_grant_covering_more_than_is_declared_still_resolves(db_conn, conn_user, google_creds):
-    """A superset is the normal case, not drift: `include_granted_scopes=true` returns
-    previously-granted scopes too."""
+    """A superset is accepted, not drift: a provider may report more than was asked for."""
     await ConnectionGrantStore(db_conn).upsert_grant(
         scope_key=_scope_of(conn_user),
         connection_id="google-calendar",

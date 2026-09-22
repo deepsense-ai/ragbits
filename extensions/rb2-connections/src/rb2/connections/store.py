@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -47,11 +48,13 @@ CONNECTIONS_MODULE = ModuleHandle(EXTENSION_ID)
 # which resolves a row's scope from its own `tenant`/`tenant_id` field; it is None for a grant
 # written by a caller that has no tenant.
 GRANTS = CONNECTIONS_MODULE.table("grants", key=("scope_key", "connection_id"))
-# -> {scope_key, connection_id, tenant_id, return_to, expires_at}
+# -> {scope_key, connection_id, connection_ids, tenant_id, return_to, expires_at}
 # Short-lived CSRF state for a connection's step-up authorize/callback round trip. The flow is
-# initiated by an *already-authenticated* caller, so the state binds scope_key, connection_id and
-# the caller's tenant at mint time; the callback then trusts the state row for who and what — never
-# a client-supplied query param. The tenant is on the row for the same reason as the rest: the
+# initiated by an *already-authenticated* caller, so the state binds scope_key, the connection(s)
+# and the caller's tenant at mint time; the callback then trusts the state row for who and what —
+# never a client-supplied query param. `connection_ids` is the whole list a merged consent was
+# minted for (`BundleConnectable`); `connection_id` stays its first entry so a row reads the same
+# way whichever flow wrote it. The tenant is on the row for the same reason as the rest: the
 # callback route has no principal, and the grant it writes has to name its scope (ADR 0033).
 # Consumed exactly once (`consume_oauth_state` deletes on read), otherwise expired after
 # `_STATE_TTL_MINUTES` and swept by `cleanup_expired`. A single-use nonce,
@@ -148,6 +151,14 @@ class PendingAuthorization:
     connection_id: str
     tenant_id: str | None
     return_to: str | None
+    #: Every connection the round trip was minted for — ``(connection_id,)`` for an ordinary
+    #: Connect, the whole group for a merged consent. Always non-empty and always led by
+    #: ``connection_id``, so a caller that only knows the singular field is never lied to.
+    connection_ids: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not self.connection_ids:
+            object.__setattr__(self, "connection_ids", (self.connection_id,))
 
 
 class ConnectionGrantStore:
@@ -220,8 +231,23 @@ class ConnectionGrantStore:
 
     # --- OAuth2 pending states — stored in the database so they survive a restart -------------
 
-    async def save_oauth_state(self, state: str, *, scope_key: str, connection_id: str, return_to: str | None) -> None:
-        """Mint the single-use CSRF state, carrying this store's tenant to the callback."""
+    async def save_oauth_state(
+        self,
+        state: str,
+        *,
+        scope_key: str,
+        connection_id: str,
+        return_to: str | None,
+        connection_ids: Sequence[str] | None = None,
+    ) -> None:
+        """Mint the single-use CSRF state, carrying this store's tenant to the callback.
+
+        ``connection_ids`` names every connection a merged consent covers; it must be led by
+        ``connection_id``, so the row's two fields can never disagree about what the round trip is for.
+        """
+        ids = list(connection_ids) if connection_ids else [connection_id]
+        if ids[0] != connection_id:
+            raise ValueError("connection_ids must start with connection_id")
         await self.db.awrite(
             lambda txn: txn.put(
                 OAUTH_STATES,
@@ -229,6 +255,7 @@ class ConnectionGrantStore:
                 {
                     "scope_key": scope_key,
                     "connection_id": connection_id,
+                    "connection_ids": ids,
                     "tenant_id": self.tenant_id,
                     "return_to": return_to,
                     "expires_at": _now() + timedelta(minutes=_STATE_TTL_MINUTES),
@@ -312,6 +339,8 @@ class ConnectionGrantStore:
             # it did before.
             tenant_id=row.get("tenant_id"),
             return_to=row.get("return_to"),
+            # Absent on a row minted before merged consents existed: one connection, the singular.
+            connection_ids=tuple(row.get("connection_ids") or (row["connection_id"],)),
         )
 
     @staticmethod

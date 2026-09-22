@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import logging
 import secrets
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
@@ -24,7 +24,7 @@ from urllib.parse import urlencode
 import httpx
 from rb2.config import base_url
 
-from .base import ConnectionGrant, GrantRefused
+from .base import BundleConnectable, ConnectionGrant, GrantRefused
 from .config import google_client_id, google_client_secret
 from .store import ConnectionGrantStore
 
@@ -198,8 +198,18 @@ class OAuth2Resolver:
         """``prompt=consent`` is forced only when there is no usable refresh token yet (no prior
         grant, a grant missing one, one we can no longer read, or one that no longer covers the
         declared scopes) — otherwise the provider decides, avoiding a needless consent screen on
-        reconnect. ``access_type=offline``/``include_granted_scopes=true`` are Google params;
-        harmless no-ops for providers that ignore unknown query params.
+        reconnect. ``access_type=offline`` is a Google param; a harmless no-op for providers that
+        ignore unknown query params.
+
+        **Only this connection's scopes are requested — never ``include_granted_scopes=true``.**
+        Google's incremental authorization folds every scope the user ever granted *this OAuth
+        client* into the new grant, and the consent screen lists the union. One client is routinely
+        shared — by the three connections here, by the login, and by any other application an
+        operator registered on it — so a user connecting Calendar was shown, and re-approved, Drive,
+        Gmail and whatever a sibling app had asked for, which is the opposite of what a
+        per-capability Connect button promises. Without it the screen names this connection's scopes
+        and nothing else, and the stored token reaches no further than the panel says it does; the
+        other connections keep their own grants, stored per ``connection_id``, untouched.
 
         **A scope-short grant must force consent**, and that is not the same question as "is there a
         refresh token". :meth:`resolve` answers ``None`` for such a grant so the panel reads
@@ -219,15 +229,17 @@ class OAuth2Resolver:
             or bool(self._missing_scopes(existing.credential_data.get("scopes")))
         )
 
+        return self._authorize_url(client_id, scopes=self._scopes, force_consent=force_consent)
+
+    def _authorize_url(self, client_id: str, *, scopes: list[str], force_consent: bool) -> tuple[str, str]:
         state = secrets.token_urlsafe(32)
         params = {
             "client_id": client_id,
             "redirect_uri": self._redirect(),
             "response_type": "code",
-            "scope": " ".join(self._scopes),
+            "scope": " ".join(scopes),
             "state": state,
             "access_type": "offline",
-            "include_granted_scopes": "true",
         }
         if force_consent:
             params["prompt"] = "consent"
@@ -259,6 +271,13 @@ class OAuth2Resolver:
         if token is None:
             return False
         self._require_granted_scopes(token, connection_id, scope_key)
+        await self._store_consented(token, scope_key=scope_key, connection_id=connection_id, store=store)
+        return True
+
+    async def _store_consented(
+        self, token: NormalizedToken, *, scope_key: str, connection_id: str, store: ConnectionGrantStore
+    ) -> None:
+        """Write the grant a consent screen just produced, over whatever this connection held."""
         # A provider only returns a refresh token when it re-prompts for consent, which
         # `begin_authorize` deliberately avoids once one is already stored (Google omits it on every
         # subsequent grant). Keep the stored one rather than nulling it out, or reconnecting would
@@ -288,7 +307,101 @@ class OAuth2Resolver:
             expires_at=expires_at,
         )
         logger.info("Connection %s granted for %s", connection_id, scope_key)
-        return True
+
+    # --- BundleConnectable ---------------------------------------------------------------------
+
+    def bundle_key(self) -> str:
+        """Same provider, same client, same kind of scope key: one authorization server that will
+        take one request for the union of scopes and answer with one token, stored under one key.
+        Anything else is a different consent screen, whatever the provider's name."""
+        client_id, _ = self._credentials()
+        return f"oauth2:{self._provider.name}:{client_id}:{self._scope_kind}"
+
+    def _bundle_members(self, members: Mapping[str, BundleConnectable]) -> dict[str, OAuth2Resolver]:
+        """``members`` narrowed to what this resolver can merge with, or a ``TypeError``.
+
+        The router groups by :meth:`bundle_key`, so a mismatch here is a bug in whoever built the
+        group, not a runtime condition to degrade around — and a consent screen that silently
+        dropped a member would report a connection the user never approved.
+        """
+        key = self.bundle_key()
+        narrowed: dict[str, OAuth2Resolver] = {}
+        for connection_id, resolver in members.items():
+            if not isinstance(resolver, OAuth2Resolver) or resolver.bundle_key() != key:
+                raise TypeError(f"connection {connection_id!r} cannot share a consent screen with {key}")
+            narrowed[connection_id] = resolver
+        return narrowed
+
+    async def begin_bundle_authorize(
+        self,
+        *,
+        members: Mapping[str, BundleConnectable],
+        scope_key: str,
+        store: ConnectionGrantStore,
+    ) -> tuple[str, str]:
+        """One authorize URL for the union of every member's scopes, in member order.
+
+        Consent is always forced. A bundle is asked for when several connections are *not* yet
+        connected, so there is no refresh token to spare the user a screen for; and the one token
+        that comes back is stored once per member, each of which needs the refresh token only a
+        consent screen returns.
+        """
+        client_id, _ = self._credentials()
+        scopes: list[str] = []
+        for resolver in self._bundle_members(members).values():
+            scopes.extend(scope for scope in resolver._scopes if scope not in scopes)
+        return self._authorize_url(client_id, scopes=scopes, force_consent=True)
+
+    async def handle_bundle_callback(
+        self,
+        *,
+        code: str | None,
+        error: str | None,
+        members: Mapping[str, BundleConnectable],
+        scope_key: str,
+        store: ConnectionGrantStore,
+    ) -> dict[str, bool]:
+        """Exchange the one code, then store the token as a grant for each member it covers.
+
+        Partial consent is **per member, not refused** — the opposite of :meth:`handle_callback`,
+        deliberately. A single connection whose screen was narrowed cannot work, so refusing it is
+        the only honest answer; a merged screen where the user unticked Gmail still fully covers
+        Calendar and Drive, and refusing all three because one was declined would punish exactly
+        the choice the screen offered. The members the token covers connect; the rest are reported
+        ``False`` and keep their own Connect button, which asks for their scopes alone.
+
+        Every member's grant carries the same refresh token, and at the provider that token spans
+        the union of scopes. Disconnecting one member forgets its row — the framework then builds
+        none of its tools — but does not narrow the token the others hold; that is the local-only
+        disconnect the single flow already has, one token wider.
+        """
+        narrowed = self._bundle_members(members)
+        if error or not code:
+            logger.info("OAuth2 bundle callback declined/failed for %s: %s", scope_key, error)
+            return dict.fromkeys(narrowed, False)
+        client_id, client_secret = self._credentials()
+        token = await self._request_token(
+            {
+                "client_id": client_id,
+                "client_secret": client_secret,
+                "grant_type": "authorization_code",
+                "code": code,
+                "redirect_uri": self._redirect(),
+            }
+        )
+        if token is None:
+            return dict.fromkeys(narrowed, False)
+        granted: dict[str, bool] = {}
+        for connection_id, resolver in narrowed.items():
+            if missing := resolver._missing_scopes(token.scopes):
+                logger.info(
+                    "Connection %s left out of a merged consent for %s: missing %s", connection_id, scope_key, missing
+                )
+                granted[connection_id] = False
+                continue
+            await resolver._store_consented(token, scope_key=scope_key, connection_id=connection_id, store=store)
+            granted[connection_id] = True
+        return granted
 
     def _missing_scopes(self, granted: Any) -> list[str]:
         """Declared scopes ``granted`` does not cover — the one rule all three scope checks share.
@@ -298,8 +411,8 @@ class OAuth2Resolver:
         "")``), and a grant row written before this package stored scopes has no ``scopes`` key —
         reading either as "granted nothing" would disconnect every working connection on a provider
         that does not echo scopes, and every legacy row, which is a far worse failure than the one
-        being guarded. A *superset* is fine and expected: ``include_granted_scopes=true`` returns
-        previously-granted scopes too.
+        being guarded. A *superset* is accepted: a provider may report more than was asked for (a
+        scope implied by another, or one granted earlier on the same client), and more is not less.
 
         Takes ``Any`` rather than a sequence type on purpose. One side of this is
         ``grant.credential_data``, which is whatever JSON the row holds, and a bare ``str`` satisfies

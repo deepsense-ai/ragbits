@@ -13,8 +13,14 @@
  * against — and closes; we also poll `popup.closed` as a fallback for the "user just closed it"
  * case, and refetch on window focus. Styling follows the library contract: semantic
  * `agui-connections-*` classes, all visuals in styles/base.css.
+ *
+ * "Connect all" is the same flow over the server's `connectAll` set: one popup, one consent screen
+ * covering every connection it names, and a result keyed on `CONNECT_ALL_ID` instead of a
+ * connection. The server decides when the set exists (two or more it can merge); the panel only
+ * shows the button when it does, so it never offers a consent the server would refuse.
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { CONNECT_ALL_ID } from '@ragbits/agui'
 import type { ConnectionStatus, ConnectionsClient } from '@ragbits/agui'
 import { Icon } from './Icon'
 
@@ -43,6 +49,7 @@ const CONNECTING_PAGE =
 
 export function ConnectionsPanel({ client, refreshKey }: ConnectionsPanelProps) {
     const [connections, setConnections] = useState<ConnectionStatus[]>([])
+    const [connectAll, setConnectAll] = useState<string[]>([])
     const [error, setError] = useState<string | null>(null)
     const [pending, setPending] = useState<string | null>(null)
     // Sharing the bar with the conversation list means competing for its height; folding the
@@ -55,10 +62,11 @@ export function ConnectionsPanel({ client, refreshKey }: ConnectionsPanelProps) 
     const refetch = useCallback(() => {
         let cancelled = false
         client
-            .list()
-            .then((rows) => {
+            .listing()
+            .then(({ connections: rows, connectAll: mergeable }) => {
                 if (!cancelled) {
                     setConnections(rows)
+                    setConnectAll(mergeable)
                     setError(null)
                 }
             })
@@ -136,7 +144,10 @@ export function ConnectionsPanel({ client, refreshKey }: ConnectionsPanelProps) 
 
             let authorizeUrl: string
             try {
-                authorizeUrl = await client.authorizeUrl(id, window.location.href)
+                authorizeUrl =
+                    id === CONNECT_ALL_ID
+                        ? await client.authorizeAllUrl(window.location.href)
+                        : await client.authorizeUrl(id, window.location.href)
             } catch (err: unknown) {
                 popup.close()
                 cleanup()
@@ -187,6 +198,21 @@ export function ConnectionsPanel({ client, refreshKey }: ConnectionsPanelProps) 
                         <p className="agui-connections-empty">
                             No connections available.
                         </p>
+                    )}
+                    {connectAll.length > 0 && (
+                        /* One consent screen for everything still to connect. Only offered when the
+                           server says the set exists, and named by count so the user knows how many
+                           permissions one approval is about to cover. */
+                        <button
+                            type="button"
+                            className="agui-connections-all"
+                            disabled={pending !== null}
+                            onClick={() => void connect(CONNECT_ALL_ID)}
+                        >
+                            {pending === CONNECT_ALL_ID
+                                ? 'connecting…'
+                                : `Connect all (${connectAll.length})`}
+                        </button>
                     )}
                     <ul className="agui-connections-list">
                         {connections.map((connection) => (

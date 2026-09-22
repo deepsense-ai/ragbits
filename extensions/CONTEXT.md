@@ -122,6 +122,13 @@ A connection with no consent round trip — a static key the operator configured
 model without a connect flow.
 _Avoid_: static connection, unauthenticated
 
+**Merged consent**:
+One consent round trip covering several connections that share a provider and a client (the
+panel's *Connect all*), stored as one grant per connection so each is thereafter an ordinary
+connection; a narrowed screen connects the members it covers and names the rest.
+_Avoid_: bulk connect, all-scopes login, incremental authorization (the provider feature this
+deliberately does not use)
+
 ### feedback
 
 **Rating**:

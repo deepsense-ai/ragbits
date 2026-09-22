@@ -34,14 +34,20 @@ function fakePopup() {
     }
 }
 
+/** The panel reads `listing()`; every fake answers it with these rows and this connect-all set. */
+function listingOf(connections: ConnectionStatus[], connectAll: string[] = []) {
+    return vi.fn().mockResolvedValue({ connections, connectAll })
+}
+
 /** A ConnectionsClient stand-in whose authorizeUrl we resolve by hand, to control the await. */
-function fakeClient(authorize: Promise<string>) {
-    const list = vi.fn().mockResolvedValue([CONNECTION])
+function fakeClient(authorize: Promise<string>, connectAll: string[] = []) {
+    const list = listingOf([CONNECTION], connectAll)
     return {
         client: {
             origin: API_ORIGIN,
-            list,
+            listing: list,
             authorizeUrl: vi.fn().mockReturnValue(authorize),
+            authorizeAllUrl: vi.fn().mockReturnValue(authorize),
             disconnect: vi.fn(),
         } as unknown as ConnectionsClient,
         list,
@@ -179,10 +185,10 @@ describe('ConnectionsPanel non-connectable connections', () => {
     it('renders a label, not a button, when there is no consent flow to run', async () => {
         // A connection authenticated by server-side configuration (a static API key) has no authorize
         // or disconnect route — both 404. Rendering a button would offer an action the API refuses.
-        const list = vi.fn().mockResolvedValue([
+        const list = listingOf([
             { ...CONNECTION, id: 'maps', displayName: 'Maps', connected: true, connectable: false },
         ])
-        const client = { origin: API_ORIGIN, list, authorizeUrl: vi.fn(), disconnect: vi.fn() } as unknown as ConnectionsClient
+        const client = { origin: API_ORIGIN, listing: list, authorizeUrl: vi.fn(), disconnect: vi.fn() } as unknown as ConnectionsClient
 
         render(<ConnectionsPanel client={client} />)
 
@@ -202,7 +208,7 @@ describe('ConnectionsPanel unauthorized connections', () => {
         // to ask a person, and the row has to say so.
         const client = {
             origin: API_ORIGIN,
-            list: vi.fn().mockResolvedValue([{ ...CONNECTION, authorized: false }]),
+            listing: listingOf([{ ...CONNECTION, authorized: false }]),
             authorizeUrl: vi.fn(),
             disconnect: vi.fn(),
         } as unknown as ConnectionsClient
@@ -211,5 +217,54 @@ describe('ConnectionsPanel unauthorized connections', () => {
 
         expect(await screen.findByText('Not available')).toBeInTheDocument()
         expect(screen.queryByRole('button', { name: 'Connect' })).toBeNull()
+    })
+})
+
+describe('ConnectionsPanel connect all', () => {
+    const GMAIL: ConnectionStatus = { ...CONNECTION, id: 'google-gmail', displayName: 'Gmail' }
+
+    it('offers one button for the set the server names, and none when it names nothing', async () => {
+        const { client } = fakeClient(Promise.resolve('https://example.test/auth'))
+        const { unmount } = render(<ConnectionsPanel client={client} />)
+        await screen.findByRole('button', { name: 'Connect' })
+        expect(screen.queryByRole('button', { name: /^Connect all/ })).toBeNull()
+        unmount()
+
+        const listing = listingOf([CONNECTION, GMAIL], ['google-calendar', 'google-gmail'])
+        const withSet = { ...client, listing } as unknown as ConnectionsClient
+        render(<ConnectionsPanel client={withSet} />)
+        expect(await screen.findByRole('button', { name: 'Connect all (2)' })).toBeInTheDocument()
+    })
+
+    it('runs the merged flow through the popup and refetches on its result', async () => {
+        const popup = fakePopup()
+        vi.stubGlobal('open', vi.fn().mockReturnValue(popup))
+        const listing = listingOf([CONNECTION, GMAIL], ['google-calendar', 'google-gmail'])
+        const authorizeAllUrl = vi.fn().mockResolvedValue('https://example.test/auth-all')
+        const client = {
+            origin: API_ORIGIN,
+            listing,
+            authorizeUrl: vi.fn(),
+            authorizeAllUrl,
+            disconnect: vi.fn(),
+        } as unknown as ConnectionsClient
+
+        render(<ConnectionsPanel client={client} />)
+        fireEvent.click(await screen.findByRole('button', { name: 'Connect all (2)' }))
+
+        await waitFor(() => expect(popup.location.href).toBe('https://example.test/auth-all'))
+        expect(authorizeAllUrl).toHaveBeenCalledOnce()
+        expect(client.authorizeUrl).not.toHaveBeenCalled()
+
+        // The callback page keys a merged result on "*", not on any one connection.
+        const event = new MessageEvent('message', {
+            data: { type: 'ragbits:connection-result', connectionId: '*', ok: true },
+            origin: API_ORIGIN,
+        })
+        Object.defineProperty(event, 'source', { value: popup })
+        window.dispatchEvent(event)
+
+        await waitFor(() => expect(listing).toHaveBeenCalledTimes(2))
+        vi.unstubAllGlobals()
     })
 })

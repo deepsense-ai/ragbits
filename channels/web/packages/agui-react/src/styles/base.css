@@ -1681,6 +1681,30 @@
 .agui-connections-action[data-connected] {
     color: var(--agui-ink-faint);
 }
+/* One consent for every connection still to connect: a full-width action above the list, so it
+   reads as "instead of the buttons below", not as one more of them. */
+.agui-connections-all {
+    display: block;
+    width: 100%;
+    margin: 0 0 0.375rem;
+    border: 1px solid var(--agui-line);
+    border-radius: var(--agui-radius);
+    background: var(--agui-surface);
+    padding: 0.375rem 0.625rem;
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--agui-ink-muted);
+    cursor: pointer;
+}
+.agui-connections-all:hover:not(:disabled) {
+    border-color: var(--agui-accent);
+    color: var(--agui-accent);
+}
+.agui-connections-all:disabled {
+    opacity: 0.6;
+    cursor: default;
+}
 /* A connection with no consent flow (server-side configuration): a label, not an action. */
 .agui-connections-status {
     flex-shrink: 0;

@@ -66,8 +66,8 @@ app = rb2.create_app()
 # whole of using it is the one `app.use(auth(...))` line below.
 
 # Three optional capabilities the user opts into from the widget, one Connect button each:
-# connecting one grants the extra Google scope on the same account (incremental authorization) and
-# unlocks that connection's tool class for this user's turns. Until then the agent simply has no
+# connecting one grants that connection's Google scopes — those and no others — and unlocks that
+# connection's tool class for this user's turns. Until then the agent simply has no
 # calendar, mail or document tools. OAuth2Resolver is the reusable, provider-agnostic piece — a
 # future Slack (or any other OAuth2 provider) connection would be a second OAuth2ProviderConfig plus
 # another OAuth2Resolver(...), no other framework code changes.

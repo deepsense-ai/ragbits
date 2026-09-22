@@ -5,8 +5,10 @@
  * Calendar), granting extra OAuth scopes on the same identity. Wraps the three
  * endpoints the unified AG-UI server exposes:
  *
- *   GET    /api/connections                 → each declared connection + whether this user has it
+ *   GET    /api/connections                 → each declared connection + whether this user has it,
+ *                                              and which ones a single "Connect all" would cover
  *   GET    /api/connections/{id}/authorize  → a Google authorize URL to open (in a popup)
+ *   GET    /api/connections/authorize-all   → one authorize URL covering every connection above
  *   DELETE /api/connections/{id}            → forget a grant
  *
  * The connection *catalog* (names/descriptions) also rides `/api/config`, so the
@@ -34,6 +36,21 @@ export interface ConnectionStatus {
      */
     authorized: boolean
 }
+
+/** Everything `GET /api/connections` says about this user. */
+export interface ConnectionsListing {
+    connections: ConnectionStatus[]
+    /**
+     * The connections one merged consent would cover: those this user could still connect whose
+     * consent screens can be shared (the same provider and client). Empty when fewer than two
+     * qualify — a single connection's own Connect is already the whole flow — so the panel offers
+     * "Connect all" exactly when the server would honour it.
+     */
+    connectAll: string[]
+}
+
+/** The `connectionId` a merged consent's popup result carries; never a real connection's id. */
+export const CONNECT_ALL_ID = '*'
 
 interface ConnectionStatusRow {
     id?: string
@@ -71,6 +88,11 @@ export class ConnectionsClient {
 
     /** Every declared connection with this user's connected/disconnected status. */
     async list(): Promise<ConnectionStatus[]> {
+        return (await this.listing()).connections
+    }
+
+    /** `list()` plus which connections a single "Connect all" would cover. */
+    async listing(): Promise<ConnectionsListing> {
         const response = await fetch(`${this.baseUrl}/api/connections`, {
             credentials: 'include',
             headers: this.headers,
@@ -80,8 +102,9 @@ export class ConnectionsClient {
         }
         const payload = (await response.json()) as {
             connections?: ConnectionStatusRow[]
+            connect_all?: unknown
         }
-        return (payload.connections ?? []).map((row) => ({
+        const connections = (payload.connections ?? []).map((row) => ({
             id: row.id ?? '',
             displayName: row.display_name ?? (row.id ?? ''),
             description: row.description ?? null,
@@ -89,6 +112,11 @@ export class ConnectionsClient {
             connectable: row.connectable !== false,
             authorized: row.authorized !== false,
         }))
+        // A server predating the field offers no merged consent — the same as an empty list.
+        const connectAll = Array.isArray(payload.connect_all)
+            ? payload.connect_all.filter((id): id is string => typeof id === 'string')
+            : []
+        return { connections, connectAll }
     }
 
     /** The Google authorize URL to open for connecting `connectionId`. */
@@ -96,22 +124,37 @@ export class ConnectionsClient {
         connectionId: string,
         returnTo?: string
     ): Promise<string> {
+        return this.fetchAuthorizeUrl(
+            `/api/connections/${encodeURIComponent(connectionId)}/authorize`,
+            connectionId,
+            returnTo
+        )
+    }
+
+    /** One authorize URL for every connection the listing's `connectAll` names. */
+    async authorizeAllUrl(returnTo?: string): Promise<string> {
+        return this.fetchAuthorizeUrl('/api/connections/authorize-all', 'all', returnTo)
+    }
+
+    private async fetchAuthorizeUrl(
+        path: string,
+        label: string,
+        returnTo?: string
+    ): Promise<string> {
         const query =
             returnTo !== undefined
                 ? `?return_to=${encodeURIComponent(returnTo)}`
                 : ''
-        const response = await fetch(
-            `${this.baseUrl}/api/connections/${encodeURIComponent(connectionId)}/authorize${query}`,
-            { credentials: 'include', headers: this.headers }
-        )
+        const response = await fetch(`${this.baseUrl}${path}${query}`, {
+            credentials: 'include',
+            headers: this.headers,
+        })
         if (!response.ok) {
-            throw new Error(
-                `authorize ${connectionId} failed: HTTP ${response.status}`
-            )
+            throw new Error(`authorize ${label} failed: HTTP ${response.status}`)
         }
         const payload = (await response.json()) as { authorize_url?: string }
         if (typeof payload.authorize_url !== 'string') {
-            throw new Error(`authorize ${connectionId} returned no URL`)
+            throw new Error(`authorize ${label} returned no URL`)
         }
         return payload.authorize_url
     }

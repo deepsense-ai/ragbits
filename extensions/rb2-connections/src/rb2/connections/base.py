@@ -15,6 +15,7 @@ kind, registered by the app author, not hardcoded in core.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
@@ -121,6 +122,58 @@ class Connectable(Protocol):
     ) -> bool:
         """Exchange the code and persist the resulting grant via ``store`` itself — the
         ``credential_data`` shape is this resolver's own business. Returns whether it succeeded."""
+        ...
+
+
+@runtime_checkable
+class BundleConnectable(Protocol):
+    """Connectable resolvers whose consent screens can be merged into **one** round trip.
+
+    Three Google connections on one OAuth2 client are three consent screens for a user who wants
+    all three — and the first thing that user asks for is a button that does it once. That is a
+    property of the *provider*, not of the router: it exists only where several connections share
+    one authorization server and one client, so that one ``code`` can be exchanged for one token
+    covering every member's scopes. The protocol says which resolvers can be asked, and lets the
+    resolver run the merged flow itself; the router only groups by :meth:`bundle_key` and forwards.
+
+    Every member of a bundle answers the same ``bundle_key``, so any one of them can run the flow
+    for all: the router calls :meth:`begin_bundle_authorize` and :meth:`handle_bundle_callback` on
+    the first, passing the whole group as ``members`` (connection id → resolver). An
+    implementation must refuse a member it cannot merge with — a different provider or client
+    slipped in under the same key is a bug, not a degradation.
+
+    A merged consent is stored as one grant **per member**, so afterwards each connection is
+    exactly what a separate Connect would have produced: independently listed, independently
+    disconnected. Partial approval (a provider that lets the user untick scopes) is a legitimate
+    outcome, reported per member rather than refused wholesale — the members that were covered
+    connect, the rest keep their own Connect button.
+    """
+
+    def bundle_key(self) -> str:
+        """Which resolvers this one can share a consent screen with: equal keys, one screen."""
+        ...
+
+    async def begin_bundle_authorize(
+        self,
+        *,
+        members: Mapping[str, BundleConnectable],
+        scope_key: str,
+        store: ConnectionGrantStore,
+    ) -> tuple[str, str]:
+        """``(authorize_url, csrf_state)`` for one consent covering every member's scopes."""
+        ...
+
+    async def handle_bundle_callback(
+        self,
+        *,
+        code: str | None,
+        error: str | None,
+        members: Mapping[str, BundleConnectable],
+        scope_key: str,
+        store: ConnectionGrantStore,
+    ) -> dict[str, bool]:
+        """Exchange the one code, store a grant for every member the token covers, and say which
+        did (connection id → granted). A declined or failed exchange is ``False`` for every member."""
         ...
 
 

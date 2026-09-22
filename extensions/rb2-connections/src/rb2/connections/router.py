@@ -7,6 +7,10 @@ about Google, Slack, or any other provider — that lives in each connection's r
   principal — this is *not* login, the caller must already be signed in). 404s if the connection's
   resolver isn't ``Connectable`` (nothing to authorize). Returns the resolver's authorize URL for
   the frontend to open in a popup.
+* ``GET  /api/connections/authorize-all`` — begin **one** consent for every connection the caller
+  could still connect and whose resolvers can share a screen (``BundleConnectable``): the list
+  route reports that set as ``connect_all``, and this route recomputes it rather than trusting the
+  client's. 409 when there is nothing to merge.
 * ``GET  /api/connections/callback`` — the shared OAuth2 redirect target for every ``Connectable``
   connection. Deliberately *not* behind ``get_principal``: it's a top-level browser navigation
   inside the popup, so it trusts the CSRF *state* row (bound to ``scope_key``/``connection_id`` at
@@ -40,8 +44,8 @@ from pydantic import BaseModel
 from rb2.config import allowed_origins, validate_return_to
 from rb2.serve.identity import Principal, get_principal, no_auth_installed
 
-from .base import Connectable, ConnectionSpec, GrantRefused
-from .store import ConnectionGrantStore
+from .base import BundleConnectable, Connectable, ConnectionSpec, GrantRefused
+from .store import ConnectionGrantStore, PendingAuthorization
 from .tools import authorized_for
 
 logger = logging.getLogger(__name__)
@@ -132,6 +136,15 @@ class ConnectionStatus(BaseModel):
 
 class ConnectionsListResponse(BaseModel):
     connections: list[ConnectionStatus]
+    # The connections one "Connect all" consent would cover for this caller — every one they are
+    # authorized for, not yet connected, and able to share a screen with the others. Empty (no
+    # button) when fewer than two qualify: one connection's own Connect already is the whole flow.
+    connect_all: list[str] = []
+
+
+#: The ``connectionId`` a merged consent's popup result carries. Not a connection id — the catalog
+#: forbids nothing, so it is chosen to be nothing an app would name a connection.
+CONNECT_ALL_ID = "*"
 
 
 class ConnectionAuthorizeResponse(BaseModel):
@@ -194,19 +207,47 @@ async def list_connections(request: Request, principal: Principal = Depends(get_
 
     specs = list(catalog.values())
     connected = await asyncio.gather(*(_connected(spec) for spec in specs))
-    return ConnectionsListResponse(
-        connections=[
-            ConnectionStatus(
-                id=spec.id,
-                display_name=spec.display_name,
-                description=spec.description,
-                connected=is_connected,
-                connectable=isinstance(spec.resolver, Connectable),
-                authorized=authorized_for(spec, principal.roles),
-            )
-            for spec, is_connected in zip(specs, connected, strict=True)
-        ]
-    )
+    statuses = [
+        ConnectionStatus(
+            id=spec.id,
+            display_name=spec.display_name,
+            description=spec.description,
+            connected=is_connected,
+            connectable=isinstance(spec.resolver, Connectable),
+            authorized=authorized_for(spec, principal.roles),
+        )
+        for spec, is_connected in zip(specs, connected, strict=True)
+    ]
+    pending = [spec for spec, status in zip(specs, statuses, strict=True) if not status.connected]
+    return ConnectionsListResponse(connections=statuses, connect_all=list(_bundle_of(pending, principal)))
+
+
+def _bundle_of(pending: list[ConnectionSpec], principal: Principal) -> dict[str, ConnectionSpec]:
+    """The connections one merged consent covers for this caller, or ``{}`` when it would not earn
+    its button.
+
+    Of the connections passed (the not-yet-connected ones), those the caller is authorized for and
+    whose resolver is ``BundleConnectable`` are grouped by bundle key and by grant key; the largest
+    group is the answer if it has at least two members, else nothing. Two members is the floor
+    because a "Connect all" over one connection is that connection's Connect with a vaguer label —
+    and it must not be reachable, because the merged callback tolerates partial consent where the
+    single one refuses it. Ties are broken by catalog order, which is what the panel shows.
+
+    A resolver whose key cannot be computed (an unconfigured client) is left out rather than
+    failing the list: its own authorize route already answers 503 for it. ``_scope_key`` is not
+    guarded — the list route has already refused an unidentified caller for every connection.
+    """
+    groups: dict[tuple[str, str], dict[str, ConnectionSpec]] = {}
+    for spec in pending:
+        if not isinstance(spec.resolver, BundleConnectable) or not authorized_for(spec, principal.roles):
+            continue
+        try:
+            bundle_key = spec.resolver.bundle_key()
+        except RuntimeError:
+            continue
+        groups.setdefault((bundle_key, _scope_key(spec, principal)), {})[spec.id] = spec
+    largest = max(groups.values(), key=len, default={})
+    return largest if len(largest) >= 2 else {}  # noqa: PLR2004
 
 
 @router.get("/{connection_id}/authorize", response_model=ConnectionAuthorizeResponse)
@@ -248,6 +289,46 @@ async def authorize_connection(
     return ConnectionAuthorizeResponse(authorize_url=authorize_url, state=state)
 
 
+@router.get("/authorize-all", response_model=ConnectionAuthorizeResponse)
+async def authorize_all_connections(
+    request: Request,
+    return_to: str | None = None,
+    principal: Principal = Depends(get_principal),
+) -> ConnectionAuthorizeResponse:
+    """Begin one consent for every connection the signed-in caller could still connect at once.
+
+    The set is computed here from the caller's real state, never taken from the request: the list
+    route's ``connect_all`` is a preview of this answer, and a stale panel (a connection completed in
+    another tab, a role revoked since) simply gets 409 rather than a screen for something it may not
+    have. The state row records the whole set, so the callback knows which grants to write.
+    """
+    catalog = _catalog(request)
+    store = ConnectionGrantStore(request.app.state.db, tenant_id=principal.tenant_key)
+    connected = await list_connections(request, principal)
+    pending_ids = {status.id for status in connected.connections if not status.connected}
+    members = _bundle_of([spec for spec in catalog.values() if spec.id in pending_ids], principal)
+    if not members:
+        raise HTTPException(status_code=409, detail="There is nothing to connect all at once")
+    first = next(iter(members.values()))
+    scope_key = _scope_key(first, principal)
+    # `_bundle_of` admits nothing but BundleConnectable resolvers; the loop narrows the type it lost.
+    resolvers = {id_: spec.resolver for id_, spec in members.items() if isinstance(spec.resolver, BundleConnectable)}
+    leader = next(iter(resolvers.values()))
+    try:
+        authorize_url, state = await leader.begin_bundle_authorize(members=resolvers, scope_key=scope_key, store=store)
+    except Exception as exc:
+        logger.error("Connect-all authorize failed for %s: %s", sorted(members), exc)
+        raise HTTPException(status_code=503, detail="Connecting everything at once is not available") from exc
+    await store.save_oauth_state(
+        state,
+        scope_key=scope_key,
+        connection_id=first.id,
+        connection_ids=list(members),
+        return_to=validate_return_to(return_to),
+    )
+    return ConnectionAuthorizeResponse(authorize_url=authorize_url, state=state)
+
+
 @router.get("/callback")
 async def connection_callback(
     request: Request,
@@ -275,6 +356,7 @@ async def connection_callback(
     connection_id: str | None = None
     origin: str | None = None
     scope_key: str | None = None
+    consumed: PendingAuthorization | None = None
     try:
         # Tenant-less on purpose for the state read: this route has no principal, and the state row
         # is what says which tenant the round trip belongs to. The store that writes the grant is
@@ -309,6 +391,9 @@ async def connection_callback(
                 reason="This connection could not be linked to your account. Please sign in and try again.",
             )
 
+        if len(consumed.connection_ids) > 1:
+            return await _merged_callback(request, consumed, code=code, error=error, origin=origin, store=store)
+
         spec = _catalog(request).get(connection_id)
         if spec is None or not isinstance(spec.resolver, Connectable):
             # Connection was undeclared/reconfigured between authorize and callback.
@@ -334,12 +419,62 @@ async def connection_callback(
         # graceful page instead of a raw framework error — every anticipated failure above already
         # does; this is the catch-all for everything else.
         logger.exception("Connection callback failed unexpectedly (connection=%s)", connection_id)
+        # A merged flow's result is keyed on CONNECT_ALL_ID — the panel listens for that, not for
+        # the leader's id, and a failure mid-way may already have stored some members' grants, so
+        # the refetch it triggers is what shows them.
+        merged = consumed is not None and len(consumed.connection_ids) > 1
         return _popup_result_response(
-            connection_id=connection_id, ok=False, origin=origin, reason="Something went wrong on the server."
+            connection_id=CONNECT_ALL_ID if merged else connection_id,
+            ok=False,
+            origin=origin,
+            reason="Something went wrong on the server.",
         )
 
     reason = None if ok else "The connection was declined, or the provider rejected it. You can try again."
     return _popup_result_response(connection_id=connection_id, ok=ok, origin=origin, reason=reason)
+
+
+async def _merged_callback(
+    request: Request,
+    consumed: PendingAuthorization,
+    *,
+    code: str | None,
+    error: str | None,
+    origin: str | None,
+    store: ConnectionGrantStore,
+) -> HTMLResponse:
+    """The callback half of ``authorize-all``: one code, a grant per covered member.
+
+    Members that vanished from the catalog between authorize and callback are dropped from the
+    group rather than failing it — the same "no longer available" the single flow answers, applied
+    to one member. Success is *any* member connecting; the ones that did not are named, because a
+    partial consent is the user's own choice and the panel will show them a Connect button each.
+    """
+    catalog = _catalog(request)
+    members: dict[str, BundleConnectable] = {}
+    for connection_id in consumed.connection_ids:
+        spec = catalog.get(connection_id)
+        if spec is not None and isinstance(spec.resolver, BundleConnectable):
+            members[connection_id] = spec.resolver
+    if not members:
+        return _popup_result_response(
+            connection_id=CONNECT_ALL_ID,
+            ok=False,
+            origin=origin,
+            reason="These connections are no longer available on the server.",
+        )
+    leader = next(iter(members.values()))
+    granted = await leader.handle_bundle_callback(
+        code=code, error=error, members=members, scope_key=consumed.scope_key, store=store
+    )
+    left_out = [catalog[connection_id].display_name for connection_id, ok in granted.items() if not ok]
+    if not any(granted.values()):
+        reason = "The connections were declined, or the provider rejected them. You can try again."
+        return _popup_result_response(connection_id=CONNECT_ALL_ID, ok=False, origin=origin, reason=reason)
+    reason = None
+    if left_out:
+        reason = f"Not connected, because their permissions were not granted: {', '.join(left_out)}."
+    return _popup_result_response(connection_id=CONNECT_ALL_ID, ok=True, origin=origin, reason=reason)
 
 
 @router.delete("/{connection_id}")
@@ -416,6 +551,10 @@ def _popup_result_response(
     window that silently vanishes, leaving the panel to report "not connected" with no explanation —
     and the most common failure, an expired CSRF state (10 minutes; a slow consent screen is enough),
     is one the user can simply retry. The opener is still notified either way, so the panel refreshes.
+
+    A success *with* a ``reason`` — a merged consent the user narrowed, so some connections were
+    left out — also stays open: the note is the only place the user learns which ones, and a
+    window that closed on it would have said nothing.
     """
     if origin is not None:
         message = _script_literal(
@@ -424,8 +563,9 @@ def _popup_result_response(
         post = f"window.opener && window.opener.postMessage({message}, {_script_literal(origin)});"
     else:
         post = ""
-    close = "window.close();" if ok else ""
-    body = "<p>You can close this window.</p>" if ok else f"<p>{html_escape(reason or 'Connection failed.')}</p>"
+    close = "window.close();" if ok and reason is None else ""
+    text = reason or ("You can close this window." if ok else "Connection failed.")
+    body = f"<p>{html_escape(text)}</p>"
     html = (
         "<!doctype html><html><head><meta charset='utf-8'><title>Connecting…</title></head>"
         f"<body><script>{post}{close}</script>{body}</body></html>"
