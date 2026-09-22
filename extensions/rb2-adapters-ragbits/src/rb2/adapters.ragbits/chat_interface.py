@@ -1010,6 +1010,11 @@ def serve_chat_interface(
     customization = instance.ui_customization
     if customization is not None:
         title = customization.header.title if customization.header else None
+        if title:
+            # The chat header, not only the empty state. Left unset, `UIConfig.to_payload` derives a
+            # title from the name the launcher serves this agent under — which would overwrite the
+            # one the ported interface explicitly declared.
+            app.set_title(title)
         if title or customization.welcome_message:
             app.set_welcome(title=title, message=customization.welcome_message)
         if customization.starter_questions:

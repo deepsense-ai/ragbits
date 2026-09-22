@@ -8,7 +8,7 @@
  * renders a button whose every call fails, which reads as a broken app rather than a feature the
  * operator chose not to install.
  */
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ChatWidget } from '../src/ChatWidget'
 
@@ -67,7 +67,14 @@ function stubViewport() {
 const renderWidget = () =>
     render(<ChatWidget url={AGUI_URL} token="embed-token" variant="full" />)
 
-const shareButton = () => screen.queryByRole('button', { name: 'Share Tokyo trip' })
+/** Share sits in the row's actions menu; open it (when there is one) and look for the item. */
+const shareItem = () => {
+    const trigger = screen.queryByRole('button', { name: 'Actions for Tokyo trip' })
+    if (trigger && trigger.getAttribute('aria-expanded') !== 'true') {
+        fireEvent.click(trigger)
+    }
+    return screen.queryByRole('menuitem', { name: 'Share Tokyo trip' })
+}
 
 beforeEach(() => {
     vi.stubGlobal('localStorage', storage)
@@ -87,7 +94,7 @@ describe('the share button follows the shares extension', () => {
         renderWidget()
 
         await screen.findByText('Tokyo trip')
-        await waitFor(() => expect(shareButton()).toBeInTheDocument())
+        await waitFor(() => expect(shareItem()).toBeInTheDocument())
     })
 
     it('is absent when the server has no shares extension installed', async () => {
@@ -97,6 +104,6 @@ describe('the share button follows the shares extension', () => {
         // The row itself renders — this is a server that serves conversations and simply cannot
         // share them, so only the one affordance goes.
         await screen.findByText('Tokyo trip')
-        expect(shareButton()).not.toBeInTheDocument()
+        expect(shareItem()).not.toBeInTheDocument()
     })
 })

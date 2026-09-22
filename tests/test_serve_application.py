@@ -22,11 +22,34 @@ def test_setters_shape_the_config_payload():
         .set_themes(["ragbits", "ragbits-dark"], default="ragbits-dark")
     )
     assert app.ui.to_payload() == {
+        "title": None,
         "welcome": {"title": "Hi!", "message": "Ask away."},
         "conversation_starters": ["one", "two"],
         "themes": {"available": ["ragbits", "ragbits-dark"], "default": "ragbits-dark"},
         "supports_upload": False,
     }
+
+
+def test_the_served_name_is_the_apps_own_or_the_one_it_is_published_under(monkeypatch):
+    """One origin serves five agents behind the launcher, so the header has to be able to say
+    *which* one this is. Unset, the name is the launcher's path segment — read off ``BASE_URL``,
+    which the launcher already hands every agent, rather than out of a second setting that could
+    disagree with it. A server that owns its origin publishes no name and the frontend keeps its
+    own fallback."""
+    monkeypatch.setenv("BASE_URL", "http://localhost:8000/travel")
+    assert rb2.create_app().ui.to_payload()["title"] == "Travel project"
+
+    # Dressed for a header: separators become spaces and the name is capitalised.
+    monkeypatch.setenv("BASE_URL", "http://localhost:8000/trip-concierge")
+    assert rb2.create_app().ui.to_payload()["title"] == "Trip concierge project"
+
+    # An app that names itself outranks where it happens to be served — and is left exactly as it
+    # named itself, since a deployment that chose its own title has already decided how it reads.
+    assert rb2.create_app(title="Trip concierge").ui.to_payload()["title"] == "Trip concierge"
+    assert rb2.create_app().set_title("Trip concierge").ui.to_payload()["title"] == "Trip concierge"
+
+    monkeypatch.setenv("BASE_URL", "http://localhost:8100")
+    assert rb2.create_app().ui.to_payload()["title"] is None
 
 
 def test_set_uploads_flags_the_config_payload():

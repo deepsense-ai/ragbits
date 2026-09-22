@@ -347,8 +347,6 @@ impl RemoteProvider {
         )
     }
 
-    /// `delete_project`: the project leaves the launcher's registry, so its workloads and their
-    /// storage go too. `204` for a project the provider never had counts as done.
     // ---- Contract version 3: the scoped-runtime calls (`contract_v3`), consumed by
     // `crate::scheduler`. Served under `/v3/` by a provider that has moved to version 3 while
     // still answering the project calls above under `/v1/` (the contract's rollout order). Errors

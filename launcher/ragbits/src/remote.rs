@@ -20,8 +20,6 @@ use crate::{brand, config};
 pub const ENV_REMOTE: &str = "RAGBITS_REMOTE";
 /// Open launcher route serving the device-code parameters (`server.admin_auth.cli`).
 pub const CLI_AUTH_PATH: &str = "/ragbits/cli-auth";
-/// A remote that has not answered in this long is shown as unreachable, not waited for.
-pub const PROBE_TIMEOUT: Duration = Duration::from_millis(1500);
 
 /// A resolved remote: where to call and what to key credentials by.
 #[derive(Debug, Clone, PartialEq)]
@@ -473,43 +471,12 @@ impl RemoteClient {
         Ok(Self { remote, http: http()?, credential })
     }
 
-    /// The probe the home menu runs: `Ok(subject)`, or a one-line reason it cannot be used.
-    pub async fn probe(remote: Remote) -> std::result::Result<String, String> {
-        let Ok(Some(credential)) = credential_for(&remote) else {
-            return Err(format!("not logged in — `{} login {}`", brand::BRAND, remote.name));
-        };
-        let Ok(http) = http() else { return Err("HTTP client unavailable".into()) };
-        let client = Self { remote, http, credential };
-        match tokio::time::timeout(PROBE_TIMEOUT, client.get("/ragbits/api/me")).await {
-            Ok(Ok(answer)) if answer.status.is_success() => Ok(answer
-                .json()
-                .ok()
-                .and_then(|me| me["subject"].as_str().map(str::to_owned))
-                .or(client.credential.subject)
-                .unwrap_or_else(|| "?".into())),
-            Ok(Ok(answer)) if answer.status == reqwest::StatusCode::UNAUTHORIZED => {
-                Err(format!("session expired — `{} login {}`", brand::BRAND, client.remote.name))
-            }
-            Ok(Ok(answer)) => Err(format!("answered {}", answer.status)),
-            Ok(Err(_)) => Err(format!("unreachable at {}", client.remote.url)),
-            Err(_) => Err(format!("no answer within {} ms", PROBE_TIMEOUT.as_millis())),
-        }
-    }
-
     pub async fn get(&self, path: &str) -> Result<Answer> {
         self.send(path, |http, url| http.get(url)).await
     }
 
-    pub async fn post_json(&self, path: &str, body: &serde_json::Value) -> Result<Answer> {
-        self.send(path, |http, url| http.post(url).json(body)).await
-    }
-
     pub async fn post(&self, path: &str) -> Result<Answer> {
         self.send(path, |http, url| http.post(url)).await
-    }
-
-    pub async fn delete(&self, path: &str) -> Result<Answer> {
-        self.send(path, |http, url| http.delete(url)).await
     }
 
     /// `build` is called again for the replay after a refresh, so a request is constructed fresh

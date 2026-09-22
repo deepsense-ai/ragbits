@@ -22,15 +22,42 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { CONNECT_ALL_ID } from '@ragbits/agui'
 import type { ConnectionStatus, ConnectionsClient } from '@ragbits/agui'
+import { HoverTip, useHoverTip } from './HoverTip'
 import { Icon } from './Icon'
 
-/** What the row's dot says. `unconfigured` covers the two states the user cannot act on: a
- *  connection the operator never finished wiring up, and one an administrator has not granted them
- *  the role for. Neither is "disconnected", which would invite a click that goes nowhere. */
-function statusOf(connection: ConnectionStatus): 'connected' | 'disconnected' | 'unconfigured' {
+/** What the row's dot says. Three of these are states the user cannot act on, and they are kept
+ *  apart because the person who can fix them differs: `unauthorized` needs an administrator to
+ *  grant access, `unconfigured` needs the operator to finish wiring the connection up, and
+ *  `disconnected` needs nothing but a click. None of them is "disconnected", which would invite a
+ *  click that goes nowhere.
+ *
+ *  Derived from the `authorized` flag alone — every gated connection reports it the same way, so no
+ *  part of this panel knows which connections exist or what they are called. */
+function statusOf(
+    connection: ConnectionStatus
+): 'connected' | 'disconnected' | 'unauthorized' | 'unconfigured' {
     if (connection.connected) return 'connected'
-    if (!connection.authorized) return 'unconfigured'
+    if (!connection.authorized) return 'unauthorized'
     return connection.connectable ? 'disconnected' : 'unconfigured'
+}
+
+/** The tooltip on a Connect button this user may not use.
+ *
+ *  Deliberately says nothing about *which* connection or which role: `required_role` is not
+ *  published to the client at all (ADR 0074 — naming it would tell any visitor how a deployment
+ *  carves up its access), so the panel can only report that access is missing. One string for every
+ *  connection, gated or not, which is what keeps a newly declared gated connection from needing a
+ *  line of UI of its own. */
+const NO_ACCESS_HINT = 'Access not granted'
+
+/** The text a row's hover tip carries.
+ *
+ *  A refused connection explains the refusal; every other one describes what it is for. One slot,
+ *  because the refusal is the more useful of the two — a user who cannot use a connection is not
+ *  helped by being told what it would have done. */
+function hintFor(connection: ConnectionStatus): string | null {
+    if (!connection.authorized) return NO_ACCESS_HINT
+    return connection.description
 }
 
 export interface ConnectionsPanelProps {
@@ -57,28 +84,39 @@ export function ConnectionsPanel({ client, refreshKey }: ConnectionsPanelProps) 
     // itself is already an explicit open/close, and a second remembered state confuses which one
     // is hiding the panel.
     const [collapsed, setCollapsed] = useState(false)
+    // The hover tip a row opens beside itself — one mechanism, shared with the sidebar.
+    const { tip, bind: bindTip, close: closeTip } = useHoverTip()
     const cleanupRef = useRef<(() => void) | null>(null)
 
-    const refetch = useCallback(() => {
-        let cancelled = false
-        client
-            .listing()
-            .then(({ connections: rows, connectAll: mergeable }) => {
-                if (!cancelled) {
-                    setConnections(rows)
-                    setConnectAll(mergeable)
-                    setError(null)
-                }
-            })
-            .catch((err: unknown) => {
-                if (!cancelled) {
-                    setError(err instanceof Error ? err.message : String(err))
-                }
-            })
-        return () => {
-            cancelled = true
-        }
-    }, [client])
+    /** Re-read the listing. `keepError` refreshes the rows *without* clearing the message on screen
+     *  — a refused Connect wants both halves: the reason it was refused, and a corrected row that
+     *  stops offering the button. Clearing on success is right everywhere else, where a list that
+     *  loads is itself the evidence the previous failure is over. */
+    const refetch = useCallback(
+        ({ keepError = false }: { keepError?: boolean } = {}) => {
+            let cancelled = false
+            client
+                .listing()
+                .then(({ connections: rows, connectAll: mergeable }) => {
+                    if (!cancelled) {
+                        setConnections(rows)
+                        setConnectAll(mergeable)
+                        if (!keepError) setError(null)
+                    }
+                })
+                .catch((err: unknown) => {
+                    if (!cancelled) {
+                        setError(
+                            err instanceof Error ? err.message : String(err)
+                        )
+                    }
+                })
+            return () => {
+                cancelled = true
+            }
+        },
+        [client]
+    )
 
     useEffect(() => refetch(), [refetch, refreshKey])
 
@@ -152,6 +190,12 @@ export function ConnectionsPanel({ client, refreshKey }: ConnectionsPanelProps) 
                 popup.close()
                 cleanup()
                 setError(err instanceof Error ? err.message : String(err))
+                // The row this button was drawn from may simply be out of date: the panel fetches
+                // once, and a role revoked (or an account disabled) since then leaves a Connect
+                // button on screen that the server now refuses. Refetching turns the stale row into
+                // the "Not available" the list already knows how to render, so a second click
+                // cannot repeat the first one's failure.
+                refetch({ keepError: true })
                 return
             }
             if (popup.closed) return // closed while we were fetching; the poll cleans up
@@ -178,7 +222,12 @@ export function ConnectionsPanel({ client, refreshKey }: ConnectionsPanelProps) 
                 type="button"
                 className="agui-connections-header"
                 aria-expanded={!collapsed}
-                onClick={() => setCollapsed((current) => !current)}
+                onClick={() => {
+                    // Collapsing unmounts every row, and a tip pinned beside one of them would
+                    // outlive the list it was explaining.
+                    closeTip()
+                    setCollapsed((current) => !current)
+                }}
             >
                 <span
                     className="agui-connections-chevron"
@@ -219,6 +268,7 @@ export function ConnectionsPanel({ client, refreshKey }: ConnectionsPanelProps) 
                             <li
                                 key={connection.id}
                                 className="agui-connections-item"
+                                {...bindTip(hintFor(connection))}
                             >
                                 {/* Status at a glance, before the label is even read: live,
                                     available but not linked, or declared-but-unconfigured. */}
@@ -227,26 +277,52 @@ export function ConnectionsPanel({ client, refreshKey }: ConnectionsPanelProps) 
                                     data-state={statusOf(connection)}
                                     aria-hidden
                                 />
+                                {/* The name, and — where the control beside it refuses — the reason
+                                    in words. The description itself stays on the hover tip: it is
+                                    prose about a connection that works, wanted occasionally, and
+                                    revealing it inside the row grew the row under the cursor and
+                                    moved the button out from under the pointer mid-click.
+
+                                    "Not available" is a different kind of fact. It says why the
+                                    button next to it looks dead, so it cannot be something only a
+                                    pointer that hovers can find — a reader tapping the red button
+                                    got no answer at all. */}
                                 <div className="agui-connections-item-text">
                                     <span className="agui-connections-item-title">
                                         {connection.displayName}
                                     </span>
-                                    {connection.description && (
+                                    {!connection.authorized && (
                                         <span className="agui-connections-item-desc">
-                                            {connection.description}
+                                            Not available
                                         </span>
                                     )}
                                 </div>
                                 {!connection.authorized ? (
                                     /* An administrator has not granted this user the connection's
-                                       role, so Connect would 403. Say that, rather than render a
-                                       button whose refusal the user has no way to interpret — the
-                                       fix is a person, not a retry. Checked before `connectable`:
-                                       an unauthorized caller has no business being told whether the
-                                       connection is interactive. */
-                                    <span className="agui-connections-status">
-                                        Not available
-                                    </span>
+                                       role, so `authorize` would 403. The button keeps its shape
+                                       and its place in the row — a column of buttons stays a column
+                                       — but is red, refuses the click, and explains itself on
+                                       hover. Checked before `connectable`: an unauthorized caller
+                                       has no business being told whether the connection is
+                                       interactive.
+
+                                       `aria-disabled` rather than `disabled`: a disabled button
+                                       leaves the tab order and, in several browsers, fires none of
+                                       the mouse events a `title` tooltip needs — so the one
+                                       explanation on offer would be unreachable by keyboard and
+                                       unreliable by mouse, for exactly the people who need it. */
+                                    <button
+                                        type="button"
+                                        className="agui-connections-action"
+                                        data-refused
+                                        aria-disabled="true"
+                                        aria-label={`Connect — ${NO_ACCESS_HINT}`}
+                                        onClick={(event) =>
+                                            event.preventDefault()
+                                        }
+                                    >
+                                        Connect
+                                    </button>
                                 ) : connection.connectable ? (
                                     <button
                                         type="button"
@@ -288,6 +364,7 @@ export function ConnectionsPanel({ client, refreshKey }: ConnectionsPanelProps) 
                     </ul>
                 </>
             )}
+            <HoverTip tip={tip} />
         </nav>
     )
 }

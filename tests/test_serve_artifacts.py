@@ -176,17 +176,32 @@ def test_reject_attachments_applies_the_applications_limits():
 
 
 def test_reject_attachments_applies_the_applications_total_cap():
-    # Each test part carries five bytes, which the gate estimates from its 8-character base64 as 6
-    # (padding counts — the estimate errs high, never low).
-    limits = UploadLimits(max_bytes=5, max_total_bytes=6)
+    # Each test part carries five bytes, and the gate measures exactly five: its 8-character base64
+    # ends in one `=`, which the size read off the length has to discount.
+    limits = UploadLimits(max_bytes=4, max_total_bytes=10)
 
     rejection = reject_attachments(_parts(("image", "image/png")), limits)
     assert rejection is not None and rejection[1] == "attachment_too_large"
 
-    limits = UploadLimits(max_bytes=6, max_total_bytes=6)
+    limits = UploadLimits(max_bytes=5, max_total_bytes=5)
     assert reject_attachments(_parts(("image", "image/png")), limits) is None
     rejection = reject_attachments(_parts(("image", "image/png"), ("image", "image/png")), limits)
     assert rejection is not None and rejection[1] == "attachments_too_large"
+
+
+def test_a_file_of_exactly_the_published_cap_is_admitted():
+    """The composer checks `File.size` against the `max_bytes` the server publishes, so the gate has
+    to measure the same number: base64 pads to a multiple of three bytes, and reading the size off
+    the length alone refused a file the browser had just admitted at the limit — for every length
+    that is not a multiple of three, with both prefixed and bare payloads."""
+    for size in (2, 3, 4, 5, 3000, 3001, 3002):
+        raw = base64.b64encode(b"x" * size).decode()
+        for value in (raw, f"data:application/octet-stream;base64,{raw}"):
+            part = {"type": "document", "source": {"type": "data", "value": value, "mimeType": "text/plain"}}
+            parts = attachment_parts(_run_input([_user([part])]))
+            assert reject_attachments(parts, UploadLimits(max_bytes=size, max_total_bytes=size)) is None, size
+            refusal = reject_attachments(parts, UploadLimits(max_bytes=size - 1, max_total_bytes=size))
+            assert refusal is not None and refusal[1] == "attachment_too_large", size
 
 
 def test_upload_limits_default_to_cores_caps_and_validate():

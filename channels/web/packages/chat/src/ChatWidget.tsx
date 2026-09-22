@@ -69,6 +69,8 @@ import { HistoryPanel } from './components/HistoryPanel'
 import { TurnNotice, useTurnNotice } from './components/TurnNotice'
 import { SignInGate } from './components/SignInGate'
 import { useConversationController } from './useConversationController'
+import { RAIL_MAX_PX, RAIL_MIN_PX, useRailWidth } from './useRailWidth'
+import { safeStorage } from './safeStorage'
 
 export type ChatWidgetVariant = 'full' | 'embedded'
 
@@ -169,6 +171,7 @@ export interface ChatWidgetProps {
 }
 
 const SIDEBAR_PREF_KEY = 'agui.sidebar'
+const THEME_PREF_KEY = 'agui.theme'
 
 /** Where the rail stops fitting beside the conversation. The single definition of the breakpoint:
  *  the widget gates the rail's *mount* on it rather than letting CSS hide a mounted column, so a
@@ -179,25 +182,6 @@ const RAIL_MIN_WIDTH = '(min-width: 1024px)'
  *  (the search plugin's trigger). Below it the `headerCenter` slot is not mounted, so a plugin
  *  falls back to its workspace entry — the rail foot or the overflow menu. */
 const HEADER_CENTER_MIN_WIDTH = '(min-width: 640px)'
-
-/** `localStorage` throws (`SecurityError`) inside a sandboxed iframe without `allow-same-origin`;
- *  a preference read/write must degrade to "no preference" rather than crash the widget on mount. */
-const safeStorage = {
-    get(key: string): string | null {
-        try {
-            return localStorage.getItem(key)
-        } catch {
-            return null
-        }
-    },
-    set(key: string, value: string): void {
-        try {
-            localStorage.setItem(key, value)
-        } catch {
-            /* sandboxed / storage disabled — preferences just don't persist */
-        }
-    },
-}
 
 // ConversationSidebar's rename button is opt-in via callback presence (same convention as
 // onDeleted/onNew) — nothing in ChatWidget today needs to react to a rename (no per-conversation
@@ -272,9 +256,37 @@ function ChatWidgetSession({
     })
     const controller = owner?.controller
     const [uiConfig, setUiConfig] = useState<UiConfig>(EMPTY_UI_CONFIG)
-    // Until /api/config lands its `defaultTheme`, render in the product look rather than the
-    // console one — otherwise every load flashes a different palette for a frame.
-    const [theme, setTheme] = useState(forcedTheme ?? 'deepsense')
+    // A theme the reader picked outlives the reload that follows it. Persisted only by the full
+    // variant and only when the host has not forced one, for the reason the sidebar preference
+    // below gives: an embedded popup writing a shared key would repaint the standalone app.
+    const remembersTheme = variant === 'full' && !forcedTheme
+    // Until /api/config lands its `defaultTheme`, render the remembered pick, else the product look
+    // rather than the console one — otherwise every load flashes a different palette for a frame.
+    const [theme, setTheme] = useState(
+        () =>
+            forcedTheme ??
+            (remembersTheme ? safeStorage.get(THEME_PREF_KEY) : null) ??
+            'deepsense'
+    )
+    // Whether the theme on screen is the reader's choice rather than a default. Starts true when a
+    // stored pick was restored above, which is what stops the server's `defaultTheme` — arriving a
+    // moment later — from overwriting it. A ref, not state: the config effect reads it after an
+    // await, where a value captured at render time would be the one from before the click.
+    const picked = useRef(remembersTheme && safeStorage.get(THEME_PREF_KEY) !== null)
+    const themeRef = useRef(theme)
+
+    /** Switch themes. `remember` marks it as the reader's own pick, which is what gets stored. */
+    const applyTheme = useCallback(
+        (next: string, remember: boolean) => {
+            themeRef.current = next
+            setTheme(next)
+            picked.current = remember
+            if (!remembersTheme) return
+            if (remember) safeStorage.set(THEME_PREF_KEY, next)
+            else safeStorage.remove(THEME_PREF_KEY)
+        },
+        [remembersTheme]
+    )
     // Until /api/config resolves, we don't yet know whether the full variant should be
     // auth-gated — hold a loading state rather than risk flashing the unauthenticated chat chrome.
     const [configReady, setConfigReady] = useState(false)
@@ -282,7 +294,7 @@ function ChatWidgetSession({
     const themes = uiConfig.themes.length ? uiConfig.themes : FALLBACK_THEMES
     const cycleTheme = () => {
         const index = themes.indexOf(theme)
-        setTheme(themes[(index + 1) % themes.length])
+        applyTheme(themes[(index + 1) % themes.length], true)
     }
 
     // The server decides the UI shell: welcome copy, starters, themes, enabled plugins.
@@ -299,8 +311,21 @@ function ChatWidgetSession({
                     controller.setPlugins(activeChatPlugins(config.plugins, hostPlugins))
                     setUiConfig(config)
                     setConfigReady(true)
-                    if (!forcedTheme && config.defaultTheme) {
-                        setTheme(config.defaultTheme)
+                    if (!forcedTheme) {
+                        // The server's default applies to a reader who has not chosen — and to one
+                        // whose stored choice this deployment no longer offers, which would
+                        // otherwise leave them on a theme whose stylesheet is gone. Forgetting it
+                        // is part of that: a dead preference must not outlive the answer.
+                        const offered = config.themes.length
+                            ? config.themes
+                            : FALLBACK_THEMES
+                        const stale =
+                            picked.current && !offered.includes(themeRef.current)
+                        if ((!picked.current || stale) && config.defaultTheme) {
+                            applyTheme(config.defaultTheme, false)
+                        } else if (stale) {
+                            applyTheme(offered[0], false)
+                        }
                     }
                 })
                 .catch((error: unknown) => {
@@ -326,13 +351,23 @@ function ChatWidgetSession({
             cancelled = true
             if (retryTimer) clearTimeout(retryTimer)
         }
-    }, [baseUrl, forcedTheme, controller, hostPlugins])
+    }, [baseUrl, forcedTheme, controller, hostPlugins, applyTheme])
 
     // The conversations panel is opt-in. Only the full variant persists the preference —
     // it belongs to the standalone app's sidebar; an embedded popup toggling a shared key
     // would pop the full app's sidebar open on its next mount.
+    //
+    // ...and only at a width where that preference means what it says. Below the breakpoint the
+    // history is a panel that *replaces* the conversation rather than a column beside it, so honouring
+    // a stored "sidebar open" there would open a narrow window onto the conversation list instead of
+    // the conversation. Read here rather than in `Chat` so the seed can see it; `Chat` takes it as a
+    // prop, keeping one call and one definition of the breakpoint.
+    const wideEnoughForRail = useMediaQuery(RAIL_MIN_WIDTH)
     const [showHistory, setShowHistory] = useState(
-        () => variant === 'full' && safeStorage.get(SIDEBAR_PREF_KEY) === '1'
+        () =>
+            variant === 'full' &&
+            wideEnoughForRail &&
+            safeStorage.get(SIDEBAR_PREF_KEY) === '1'
     )
     const toggleHistory = () =>
         setShowHistory((open) => {
@@ -450,6 +485,7 @@ function ChatWidgetSession({
             variant={variant}
             title={title}
             subtitle={subtitle}
+            serverTitle={uiConfig.title}
             showHeader={showHeader}
             onClose={onClose}
             className={className}
@@ -461,6 +497,7 @@ function ChatWidgetSession({
             onReloadConversation={controller.reload}
             showHistory={showHistory}
             onToggleHistory={toggleHistory}
+            wideEnoughForRail={wideEnoughForRail}
             theme={theme}
             onCycleTheme={
                 (themeSwitcher ?? variant === 'full') && themes.length > 1
@@ -504,6 +541,7 @@ function Chat({
     variant,
     title,
     subtitle,
+    serverTitle,
     showHeader,
     onClose,
     className,
@@ -515,6 +553,7 @@ function Chat({
     onReloadConversation,
     showHistory,
     onToggleHistory,
+    wideEnoughForRail,
     theme,
     onCycleTheme,
     feedbackContribution,
@@ -550,6 +589,9 @@ function Chat({
     variant: ChatWidgetVariant
     title?: string
     subtitle?: string
+    /** What the server calls this deployment (`/api/config`'s `ui.title`) — the agent's own name.
+     *  Used when the host passed no `title` of its own. */
+    serverTitle: string | null
     showHeader: boolean
     onClose?: () => void
     className: string
@@ -564,6 +606,9 @@ function Chat({
     onReloadConversation: (conversationId: string) => Promise<boolean>
     showHistory: boolean
     onToggleHistory?: () => void
+    /** Whether the rail fits beside the conversation — the session reads it, so the stored
+     *  preference and this agree. */
+    wideEnoughForRail: boolean
     theme: string
     onCycleTheme?: () => void
     /** The plugin-contributed per-message feedback seam; undefined → no thumbs render. */
@@ -600,17 +645,23 @@ function Chat({
     // A host override wins; otherwise the caps the server publishes (ADR 0102), or none.
     const composerLimits = uploadLimits !== undefined ? uploadLimits : uiConfig.uploadLimits
     const compact = variant === 'embedded'
-    // Gates the rail's mount, not just its visibility: a rail hidden with `display: none` still
-    // mounts the plugin sections inside it, and a mounted connections panel fetches
-    // `/api/connections` — an authenticated round-trip for a column a phone will never show.
-    const wideEnoughForRail = useMediaQuery(RAIL_MIN_WIDTH)
+    // Which of the two history surfaces this width and variant get. The rail is a column beside the
+    // conversation; the panel replaces it. Named once so no branch below has to re-derive it — the
+    // full variant on a narrow window used to match neither, and had no way to reach its
+    // conversations at all.
+    const historyAsPanel = compact || !wideEnoughForRail
     // The rail is mounted (not merely visible) under exactly these conditions; the header's
     // brand, compose button and overflow menu all key off the same fact.
-    const railOpen = showHistory && !compact && wideEnoughForRail
+    const railOpen = showHistory && !historyAsPanel
     // The header's centre slot exists only where the full header has room for it: never in the
     // compact (embedded) header, and not on a phone-width full app.
     const wideEnoughForHeaderCenter = useMediaQuery(HEADER_CENTER_MIN_WIDTH)
     const headerCenterMounted = showHeader && !compact && wideEnoughForHeaderCenter
+    const {
+        width: railWidth,
+        resizing: railResizing,
+        handleProps: railHandleProps,
+    } = useRailWidth()
 
     // Watched here rather than inside the banner: the compact variant swaps the whole timeline out
     // for the history panel, and a divergence must not be forgotten just because the user glanced
@@ -783,6 +834,15 @@ function Chat({
 
     const column = compact ? 'w-full px-4' : 'mx-auto w-full max-w-3xl px-4 sm:px-6'
 
+    // What the header calls this deployment. The host's `title` wins; else the name the server
+    // publishes itself under, which under the launcher is the project's own. `ragbits / ag-ui
+    // console` is the fallback *pair* — an empty subtitle rather than `undefined` when a server
+    // name is in force, because Header's own default is the console half, and a deployment with a
+    // name of its own is not the protocol console.
+    const headerTitle = title ?? serverTitle ?? undefined
+    const headerSubtitle =
+        title === undefined && serverTitle !== null ? (subtitle ?? '') : subtitle
+
     // Deleting the open conversation resets to a fresh chat — its server-side record is
     // gone, so the store must not linger. Shared by the full aside and the compact panel.
     const handleDeleted = (id: string) => {
@@ -857,7 +917,11 @@ function Chat({
                 Visibility is CSS, not a `hidden` utility — `.agui-rail` sets `display` from
                 unlayered CSS, which outranks Tailwind's layered utilities. */}
             {railOpen && (
-                <aside className="agui-rail" aria-label="Sidebar">
+                <aside
+                    className="agui-rail"
+                    aria-label="Sidebar"
+                    style={{ width: railWidth }}
+                >
                     {/* The brand lives here while the rail is up (the header names the
                         conversation instead), with the one primary action under it. */}
                     <div className="agui-rail-brand">
@@ -896,14 +960,28 @@ function Chat({
                         <p className="agui-eyebrow agui-rail-foot-title">Workspace</p>
                         <div ref={setSidebarSlot} className="agui-rail-slot" />
                     </div>
+                    {/* The seam itself is the control: drag it, or focus it and use the arrow
+                        keys / Home / End. Double-click restores the default width. */}
+                    <div
+                        className="agui-rail-handle"
+                        role="separator"
+                        aria-orientation="vertical"
+                        aria-label="Resize sidebar"
+                        aria-valuenow={railWidth}
+                        aria-valuemin={RAIL_MIN_PX}
+                        aria-valuemax={RAIL_MAX_PX}
+                        tabIndex={0}
+                        data-resizing={railResizing || undefined}
+                        {...railHandleProps}
+                    />
                 </aside>
             )}
 
             <div className="flex h-full min-w-0 flex-1 flex-col">
                 {showHeader && (
                     <Header
-                        title={title}
-                        subtitle={subtitle}
+                        title={headerTitle}
+                        subtitle={headerSubtitle}
                         compact={compact}
                         brandInRail={railOpen}
                         threadId={threadId}
@@ -916,19 +994,18 @@ function Chat({
                                 ? undefined
                                 : () => {
                                       onNewConversation()
-                                      // The compact panel replaces the conversation area — starting
-                                      // a new chat from the header must land you in it, not leave
+                                      // The panel replaces the conversation area — starting a
+                                      // new chat from the header must land you in it, not leave
                                       // the list up.
-                                      if (compact && showHistory) onToggleHistory?.()
+                                      if (historyAsPanel && showHistory) onToggleHistory?.()
                                   }
                         }
                         historyOpen={showHistory}
-                        // Offered only where it does something: the compact variant swaps the
-                        // whole timeline for its history panel at any width, the full variant
-                        // needs room for the rail beside the conversation.
-                        onToggleHistory={
-                            compact || wideEnoughForRail ? onToggleHistory : undefined
-                        }
+                        // Always offered now: wide, it opens the rail beside the conversation;
+                        // narrow, the panel in place of it. It used to be withheld wherever the rail
+                        // did not fit, which left a narrow full-variant window with no route to its
+                        // conversations at all.
+                        onToggleHistory={onToggleHistory}
                         theme={theme}
                         onCycleTheme={onCycleTheme}
                         onClose={onClose}
@@ -939,7 +1016,7 @@ function Chat({
                     />
                 )}
 
-                {compact && showHistory ? (
+                {showHistory && historyAsPanel ? (
                     <HistoryPanel
                         client={historyClient}
                         activeId={threadId}

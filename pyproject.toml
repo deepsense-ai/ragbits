@@ -115,6 +115,10 @@ ignore = []
 
 [tool.ruff.format]
 quote-style = "double"
+# ruff formats the python fences in markdown too. This page's fences are `--8<--` snippet
+# directives (pymdownx.snippets), not python: formatting turns them into `--8 < --"..."` and the
+# site build then embeds nothing.
+exclude = ["docs/tutorials/trip-concierge.md"]
 
 # ---- import-linter (ADR 0037) ----
 # The core/serve boundary is a module split inside the one `rb2` wheel, so packaging cannot

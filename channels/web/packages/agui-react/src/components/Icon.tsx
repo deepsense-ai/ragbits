@@ -147,6 +147,14 @@ const PATHS = {
             <path d="M12 2v13" />
         </>
     ),
+    /** The row's actions menu — one trigger standing in for share/rename/delete. */
+    ellipsis: (
+        <>
+            <circle cx="5" cy="12" r="1.4" fill="currentColor" stroke="none" />
+            <circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none" />
+            <circle cx="19" cy="12" r="1.4" fill="currentColor" stroke="none" />
+        </>
+    ),
     pencil: (
         <>
             <path d="M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5z" />

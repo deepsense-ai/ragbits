@@ -1094,7 +1094,7 @@ fn load_at(path: &Path) -> Result<Config> {
     if !path.exists() {
         return Ok(Config::default());
     }
-    let raw = fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
+    let raw = fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
     let table: toml::Table = toml::from_str(&raw)?;
     if table.contains_key("projects") || table.contains_key("agents") {
         bail!("replace [projects.<name>] / [agents.<name>] with [project] and name = \"<name>\"; project registration is no longer supported");

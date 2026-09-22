@@ -51,6 +51,26 @@ if TYPE_CHECKING:
     from .feature_plan import FeaturePlan
 
 
+def display_name(registered: str | None) -> str | None:
+    """A registered name as a header should read it: ``trip-concierge`` → ``Trip concierge project``.
+
+    Applied only to the name an agent is *published under*, never to a title an app set for itself:
+    a deployment that named itself has already decided how it wants to be read, and appending to
+    that would be second-guessing it.
+
+    Note for the vocabulary (``launcher/CONTEXT.md``): the glossary's word for a registered
+    deployment is **agent**, and lists "project" under its _Avoid_ line. The header says "project"
+    at the maintainer's request — user-facing copy, deliberately chosen — and this is the one place
+    to change it if the glossary should win.
+    """
+    if not registered:
+        return None
+    words = registered.replace("_", " ").replace("-", " ").strip()
+    if not words:
+        return None
+    return f"{words[0].upper()}{words[1:]} project"
+
+
 @dataclass
 class UIConfig:
     """What the frontend renders around the conversation — served verbatim as ``/api/config.ui``.
@@ -65,6 +85,11 @@ class UIConfig:
     validates it beyond ``default_theme`` being one of ``themes``.
     """
 
+    #: What the chat header calls this deployment. Left unset, the frontend shows the name the
+    #: launcher publishes the agent under (``rb2.config.served_as``) — the project's own name,
+    #: which is what a reader needs when one origin serves five of them. Set it to override that
+    #: with a display name of the app's choosing.
+    title: str | None = None
     welcome_title: str | None = None
     welcome_message: str | None = None
     conversation_starters: list[str] = field(default_factory=list)
@@ -75,7 +100,12 @@ class UIConfig:
     upload_limits: UploadLimits | None = None
 
     def to_payload(self) -> dict[str, Any]:
+        from rb2.config import served_as
+
         payload = {
+            # Resolved here rather than at construction: the launcher sets `BASE_URL` in the
+            # environment the app is *served* in, which an app built at import time cannot read.
+            "title": self.title or display_name(served_as()),
             "welcome": {"title": self.welcome_title, "message": self.welcome_message},
             "conversation_starters": list(self.conversation_starters),
             "themes": {"available": list(self.themes), "default": self.default_theme},
@@ -196,6 +226,12 @@ class RagbitsApp:
         return dict(self._registry)
 
     # --- UI configuration ------------------------------------------------------------------
+
+    def set_title(self, title: str | None) -> RagbitsApp:
+        """What the chat header calls this deployment. Unset, it is the name the launcher serves
+        this agent under — set it only to show something other than that."""
+        self.ui.title = title
+        return self
 
     def set_welcome(self, title: str | None = None, message: str | None = None) -> RagbitsApp:
         """The empty-state header the frontend shows before the first message."""
@@ -449,6 +485,7 @@ class RagbitsApp:
 
 def create_app(
     *,
+    title: str | None = None,
     welcome_title: str | None = None,
     welcome_message: str | None = None,
     conversation_starters: list[str] | None = None,
@@ -457,6 +494,8 @@ def create_app(
 ) -> RagbitsApp:
     """Build a :class:`RagbitsApp`. Everything is also settable later via the ``set_*`` methods."""
     app = RagbitsApp()
+    if title is not None:
+        app.set_title(title)
     if welcome_title is not None or welcome_message is not None:
         app.set_welcome(title=welcome_title, message=welcome_message)
     if conversation_starters is not None:

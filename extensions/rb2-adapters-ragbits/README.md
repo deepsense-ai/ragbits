@@ -230,8 +230,10 @@ CUSTOM event rather than vanishing. The gaps are all in the app shell around the
 ```python
 from rb2.adapters.ragbits.auth import SessionAuth, User
 
+
 class ApplicationUser(User):
     department: str | None = None
+
 
 session_auth = SessionAuth(
     backend,

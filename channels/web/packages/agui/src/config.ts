@@ -11,6 +11,9 @@
  */
 
 export interface UiConfig {
+    /** What the chat header calls this deployment — the name the agent is served under, unless the
+     *  app set its own. `null` on a server that publishes none, and the header keeps its default. */
+    title: string | null
     welcome: { title: string | null; message: string | null }
     /** Prompt chips under the welcome message; empty → keep the app's own defaults. */
     conversationStarters: string[]
@@ -78,6 +81,7 @@ export interface AuthProvider {
 }
 
 export const EMPTY_UI_CONFIG: UiConfig = {
+    title: null,
     welcome: { title: null, message: null },
     conversationStarters: [],
     themes: [],
@@ -197,6 +201,7 @@ export async function fetchUiConfig(
     }
     const payload = (await response.json()) as {
         ui?: {
+            title?: unknown
             welcome?: { title?: unknown; message?: unknown }
             conversation_starters?: unknown
             themes?: { available?: unknown; default?: unknown }
@@ -236,6 +241,7 @@ export async function fetchUiConfig(
             uploadLimits,
         }
     return {
+        title: typeof ui.title === 'string' && ui.title ? ui.title : null,
         welcome: {
             title:
                 typeof ui.welcome?.title === 'string'

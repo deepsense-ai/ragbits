@@ -161,4 +161,45 @@ describe('ConnectionsClient', () => {
         const client = new ConnectionsClient({ baseUrl: 'http://api' })
         await expect(client.list()).rejects.toThrow(/HTTP 500/)
     })
+
+    /** A refusal the user can act on says *which* thing is missing. Reporting only the status made
+     *  a missing role and a disabled account the same sentence — both 403, neither actionable. */
+    it('surfaces the server detail on a refusal instead of the bare status', async () => {
+        mockFetchOnce(
+            {
+                detail:
+                    "Connection 'google-calendar' requires the 'google-calendar' role — ask an administrator.",
+            },
+            false
+        )
+        const client = new ConnectionsClient({ baseUrl: 'http://api' })
+        await expect(client.authorizeUrl('google-calendar')).rejects.toThrow(
+            /requires the 'google-calendar' role/
+        )
+    })
+
+    /** A refusal from something that is not the app — a proxy, a gateway, the launcher — carries no
+     *  JSON `detail`, and must still produce a usable message rather than an unhandled parse error. */
+    it('falls back to the status when the refusal carries no usable detail', async () => {
+        const fetchMock = vi.fn().mockResolvedValue({
+            ok: false,
+            status: 403,
+            json: async () => {
+                throw new Error('not JSON')
+            },
+        })
+        vi.stubGlobal('fetch', fetchMock)
+        const client = new ConnectionsClient({ baseUrl: 'http://api' })
+        await expect(client.authorizeUrl('google-calendar')).rejects.toThrow(
+            /authorize google-calendar failed: HTTP 403/
+        )
+    })
+
+    it('ignores a non-string detail rather than rendering an object', async () => {
+        mockFetchOnce({ detail: { code: 42 } }, false)
+        const client = new ConnectionsClient({ baseUrl: 'http://api' })
+        await expect(client.disconnect('google-calendar')).rejects.toThrow(
+            /disconnect google-calendar failed: HTTP 500/
+        )
+    })
 })

@@ -107,8 +107,9 @@ describe('HistoryPanel — the panel closes only after the conversation actually
     it('deleting keeps the panel open — clearing several chats in a row is the common case', async () => {
         const { props } = renderPanel()
         await screen.findByText('Tokyo trip')
-        fireEvent.click(screen.getByRole('button', { name: 'Delete Tokyo trip' }))
-        fireEvent.click(screen.getByRole('button', { name: /confirm deleting/i }))
+        fireEvent.click(screen.getByRole('button', { name: 'Actions for Tokyo trip' }))
+        fireEvent.click(screen.getByRole('menuitem', { name: 'Delete Tokyo trip' }))
+        fireEvent.click(screen.getByRole('menuitem', { name: /confirm deleting/i }))
         await waitFor(() => expect(props.onDeleted).toHaveBeenCalledWith('c1'))
         expect(props.onDone).not.toHaveBeenCalled()
     })
@@ -122,7 +123,8 @@ describe('HistoryPanel — the panel closes only after the conversation actually
         const { props } = renderPanel({ client, onRenamed })
 
         await screen.findByText('Tokyo trip')
-        fireEvent.click(screen.getByRole('button', { name: 'Rename Tokyo trip' }))
+        fireEvent.click(screen.getByRole('button', { name: 'Actions for Tokyo trip' }))
+        fireEvent.click(screen.getByRole('menuitem', { name: 'Rename Tokyo trip' }))
         fireEvent.change(screen.getByRole('textbox'), {
             target: { value: 'Osaka trip' },
         })
@@ -133,11 +135,42 @@ describe('HistoryPanel — the panel closes only after the conversation actually
         expect(screen.getByText('Osaka trip')).toBeInTheDocument()
     })
 
-    it('carries the touch-first presentation contract class (delete visible without hover)', async () => {
+    it('carries the touch-first presentation contract class (actions visible without hover)', async () => {
         const { view } = renderPanel()
         await screen.findByText('Tokyo trip')
-        // base.css keys always-visible delete on this class:
-        // .agui-history-panel .agui-sidebar-delete { opacity: 1 }
+        // base.css keys the always-visible actions trigger on this class:
+        // .agui-history-panel .agui-sidebar-menu-button { opacity: 1 }
         expect(view.container.querySelector('.agui-history-panel')).not.toBeNull()
+    })
+
+    it('writes on a shared row who shared it and whether it can be replied to', async () => {
+        // The regression this panel is the reason for. It renders the rail's list full-width on a
+        // touch device, and the subtitle had moved into a hover tip — so the one surface with room
+        // to print it and no way to hover was the surface that lost it.
+        const shared = {
+            conversationId: 'c2',
+            title: 'Alice’s plan',
+            sdk: 'stub',
+            status: 'active',
+            createdAt: null,
+            updatedAt: null,
+            owned: false,
+            sharedBy: 'alice',
+            permission: 'write',
+            unseen: false,
+        }
+        const client = {
+            list: async () => [shared],
+            load: async () => [],
+            delete: vi.fn(async () => undefined),
+        } as unknown as HistoryClient
+
+        renderPanel({ client })
+
+        expect(
+            await screen.findByText('shared by alice · you can reply')
+        ).toBeInTheDocument()
+        // Nothing was hovered, and nothing needed to be.
+        expect(screen.queryByRole('tooltip')).toBeNull()
     })
 })

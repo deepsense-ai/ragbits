@@ -1148,9 +1148,11 @@
  * ------------------------------------------------------------------------- */
 
 .agui-rail {
+    position: relative;
     display: flex;
     flex-direction: column;
     flex-shrink: 0;
+    /* The default; a consumer that lets the reader drag the seam overrides it inline. */
     width: 16rem;
     height: 100%;
     min-height: 0;
@@ -1162,6 +1164,41 @@
 .agui-rail {
     --agui-rail-gutter: 0.75rem;
     --agui-rail-inset: 0.5rem;
+}
+/* The draggable seam. It straddles the 1px border (a 7px target for a 1px line) and sits *over*
+   the conversation rather than inside the rail, so widening the grab area never shifts the
+   layout. Invisible until pointed at or focused: the seam the reader sees stays the border. */
+.agui-rail-handle {
+    position: absolute;
+    top: 0;
+    right: -3px;
+    z-index: 1;
+    width: 7px;
+    height: 100%;
+    cursor: col-resize;
+    touch-action: none; /* the browser must not steal the drag for panning */
+    background: transparent;
+}
+.agui-rail-handle::after {
+    content: '';
+    position: absolute;
+    inset: 0 3px;
+    background: var(--agui-accent);
+    opacity: 0;
+    transition: opacity 120ms ease;
+}
+.agui-rail-handle:hover::after,
+.agui-rail-handle:focus-visible::after,
+.agui-rail-handle[data-resizing]::after {
+    opacity: 1;
+}
+.agui-rail-handle:focus-visible {
+    outline: none; /* the bar above is the focus indicator */
+}
+@media (prefers-reduced-motion: reduce) {
+    .agui-rail-handle::after {
+        transition: none;
+    }
 }
 .agui-rail-main {
     flex: 1 1 auto;
@@ -1426,18 +1463,65 @@
     white-space: nowrap;
     min-width: 0;
 }
+/* The owner's mark: this conversation has left their hands. Faint and ahead of the title, so it
+   reads as a property of the row rather than a control — who exactly holds it is on hover. */
+.agui-sidebar-shared-mark {
+    margin-right: 0.375rem;
+    color: var(--agui-ink-faint);
+    vertical-align: -0.05em;
+}
+.agui-sidebar-shared-mark .agui-icon {
+    font-size: 0.75rem;
+}
 .agui-sidebar-item-date {
     flex-shrink: 0;
     font-family: var(--agui-font-mono);
     font-size: 10px;
     color: var(--agui-ink-faint);
 }
+/* A shared row's "shared by Alice · you can reply" — the same slot an owned row gives its date, but
+   allowed to shrink and ellipsize where the date is not. That it never gave any width back is why
+   this text moved to a hover tip in the first place; it can be on the row without doing that. */
+.agui-sidebar-item-subtitle {
+    flex-shrink: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--agui-font-mono);
+    font-size: 10px;
+    color: var(--agui-ink-faint);
+}
+/* Hidden *visually* in the rail, not removed: 16rem belongs to the conversation's name, but the text
+   is still part of the row's accessible name, and the hover tip standing in for it is a
+   `role="tooltip"` node nothing announces. `display: none` would have taken it from both at once. */
+.agui-rail .agui-sidebar-item-subtitle {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+}
+/* ...and it is painted again where there is no hover to reveal it with — a tablet wide enough for
+   the rail still has no pointer that can hover. The argument `.agui-sidebar-menu-button` makes
+   below, applied to the thing the tip was carrying. */
+@media (hover: none) {
+    .agui-rail .agui-sidebar-item-subtitle {
+        position: static;
+        width: auto;
+        height: auto;
+        margin: 0;
+        clip-path: none;
+    }
+}
 .agui-sidebar-row {
     display: flex;
     align-items: center;
     gap: 0.25rem;
-    /* A grid item refuses to shrink below its content by default — without this a long
-       title widens the row past the sidebar and pushes the delete action out of view. */
+    /* A flex item refuses to shrink below its content by default — without this a long
+       title widens the row past the sidebar and pushes the actions trigger out of view. */
     min-width: 0;
 }
 .agui-sidebar-row .agui-sidebar-item {
@@ -1455,72 +1539,115 @@
     font-size: 13px;
     color: var(--agui-ink);
 }
-.agui-sidebar-share,
-.agui-sidebar-rename,
-.agui-sidebar-delete {
+/* Row actions live behind one trigger: three glyphs in the row left a conversation title with
+   almost no width to be read in, and the actions are rare next to picking a conversation. */
+.agui-sidebar-actions {
+    position: relative;
+    flex-shrink: 0;
+}
+.agui-sidebar-menu-button {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    flex-shrink: 0;
     border: none;
     border-radius: var(--agui-radius);
     background: none;
     padding: 0.25rem 0.375rem;
     font-family: inherit;
-    font-size: 12px;
     line-height: 1;
     color: var(--agui-ink-faint);
     cursor: pointer;
     opacity: 0;
 }
-/* Row actions carry a glyph, not a label — smaller than the button-bar default. */
-.agui-sidebar-share .agui-icon,
-.agui-sidebar-rename .agui-icon,
-.agui-sidebar-delete .agui-icon {
+.agui-sidebar-menu-button .agui-icon {
     font-size: 0.875rem;
 }
-.agui-sidebar-row:hover .agui-sidebar-share,
-.agui-sidebar-share:focus-visible,
-.agui-sidebar-row:hover .agui-sidebar-rename,
-.agui-sidebar-rename:focus-visible,
-.agui-sidebar-row:hover .agui-sidebar-delete,
-.agui-sidebar-delete:focus-visible,
-.agui-sidebar-delete[data-confirming] {
+.agui-sidebar-row:hover .agui-sidebar-menu-button,
+.agui-sidebar-menu-button:focus-visible,
+.agui-sidebar-menu-button[data-open] {
     opacity: 1;
 }
-/* Hover-reveal assumes a pointer that can hover. Touch input has none — the actions must be
+/* Hover-reveal assumes a pointer that can hover. Touch input has none — the trigger must be
    visible up front, both globally (phones on the full app) and inside the embedded history
    panel, which is touch-first by nature (popups, widgets). */
 @media (hover: none) {
-    .agui-sidebar-share,
-    .agui-sidebar-rename,
-    .agui-sidebar-delete {
+    .agui-sidebar-menu-button {
         opacity: 1;
     }
 }
-.agui-history-panel .agui-sidebar-share,
-.agui-history-panel .agui-sidebar-rename,
-.agui-history-panel .agui-sidebar-delete {
+.agui-history-panel .agui-sidebar-menu-button {
     opacity: 1;
 }
-.agui-sidebar-share:hover,
-.agui-sidebar-rename:hover,
-.agui-sidebar-delete:hover {
+.agui-sidebar-menu-button:hover,
+.agui-sidebar-menu-button[data-open] {
     color: var(--agui-ink);
     background: color-mix(in srgb, var(--agui-line) 45%, transparent);
 }
-/* `--agui-danger` was never a token in this system (the alert hue is `--agui-alert`), so this
-   silently used the hardcoded fallback and ignored the theme. */
-.agui-sidebar-delete[data-confirming] {
+/* Pinned to the viewport, not to the row: the component portals it onto document.body and sets
+   `top`/`bottom`/`right` from the trigger's rect. Laid out inside the row it was clipped by the
+   list's own `overflow-y: auto` box — with one conversation in the list, the menu became something
+   you had to scroll to reach. Right-aligned to the trigger, so it opens inward over the
+   conversation rather than off the left edge of the window. */
+.agui-sidebar-menu {
+    position: fixed;
+    z-index: 60;
+    display: flex;
+    flex-direction: column;
+    min-width: 9rem;
+    border: 1px solid var(--agui-line);
+    border-radius: var(--agui-radius);
+    background: var(--agui-surface);
+    padding: 0.25rem;
+    box-shadow: 0 8px 24px rgb(0 0 0 / 0.16);
+}
+.agui-sidebar-menu-item {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    width: 100%;
+    border: none;
+    border-radius: var(--agui-radius);
+    background: none;
+    padding: 0.375rem 0.5rem;
+    font-family: inherit;
+    font-size: 13px;
+    line-height: 1;
+    text-align: left;
+    white-space: nowrap;
+    color: var(--agui-ink);
+    cursor: pointer;
+}
+.agui-sidebar-menu-item .agui-icon {
+    font-size: 0.875rem;
+    color: var(--agui-ink-faint);
+}
+.agui-sidebar-menu-item:hover,
+.agui-sidebar-menu-item:focus-visible {
+    outline: none;
+    background: color-mix(in srgb, var(--agui-line) 45%, transparent);
+}
+/* `--agui-danger` was never a token in this system (the alert hue is `--agui-alert`), so the
+   old rule silently used a hardcoded fallback and ignored the theme. */
+.agui-sidebar-menu-danger:hover,
+.agui-sidebar-menu-danger:focus-visible,
+.agui-sidebar-menu-danger[data-confirming] {
     color: var(--agui-alert);
+}
+.agui-sidebar-menu-danger:hover .agui-icon,
+.agui-sidebar-menu-danger[data-confirming] .agui-icon {
+    color: inherit;
+}
+.agui-sidebar-menu-danger[data-confirming] {
     font-weight: 500;
 }
 /* The "shared with you" section header, set off from the owned list above it. */
+/* A row-and-a-half of air above the header: "shared with you" starts a second list, and at
+   0.75rem it read as one more row of the list above it. */
 .agui-sidebar-section {
     display: flex;
     align-items: center;
     gap: 0.375rem;
-    margin: 0.75rem 0 0.25rem;
+    margin: 2.25rem 0 0.25rem;
     padding: 0 var(--agui-rail-inset, 0);
 }
 /* How many shares are addressed to this person and still unopened (ADR 0017). Sits on the
@@ -1623,6 +1750,9 @@
     gap: 0.5rem;
     border-radius: var(--agui-radius);
     padding: 0.375rem 0.375rem;
+    /* A flex item's default floor is its content, so a long connection name would widen the row
+       past the 16rem rail and push the action button out of view instead of ellipsing. */
+    min-width: 0;
 }
 .agui-connections-item:hover {
     background: color-mix(in srgb, var(--agui-ink) 5%, transparent);
@@ -1640,11 +1770,36 @@
 .agui-connections-dot[data-state='unconfigured'] {
     background: var(--agui-warning);
 }
+/* Not a warning: nothing is wrong with the deployment, this connection is simply not this user's
+   to use. Muted rather than amber, so an operator scanning the panel is not sent looking for a
+   misconfiguration that isn't there. */
+.agui-connections-dot[data-state='unauthorized'] {
+    background: var(--agui-ink-faint);
+}
 .agui-connections-item-text {
     display: flex;
     flex-direction: column;
     gap: 0.125rem;
     min-width: 0;
+}
+/* The hover tip a rail row opens beside itself (HoverTip): the connections panel's description, the
+   sidebar's "shared by". Fixed and portalled to the body, positioned in JS from the row's rect, so
+   it opens beside the rail instead of inside the row — nothing reflows, and the button stays exactly
+   where the cursor was heading. `pointer-events: none` is load-bearing: without it the tip sits
+   between the pointer and the row, takes the hover, and the thing flickers itself away. */
+.agui-hover-tip {
+    position: fixed;
+    z-index: 60;
+    transform: translateY(-50%);
+    max-width: 15rem;
+    border-radius: var(--agui-radius);
+    background: color-mix(in srgb, var(--agui-ink) 88%, transparent);
+    padding: 0.3rem 0.5rem;
+    font-family: var(--agui-font-sans);
+    font-size: 11px;
+    line-height: 1.35;
+    color: var(--agui-surface);
+    pointer-events: none;
 }
 .agui-connections-item-title {
     overflow: hidden;
@@ -1653,7 +1808,12 @@
     font-size: 13px;
     font-weight: 500;
 }
+/* Why the control beside it looks dead. Deliberately not on the hover tip with the description: a
+   reader who cannot hover still has to be told why a button refuses them. */
 .agui-connections-item-desc {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     font-size: 11px;
     color: var(--agui-ink-faint);
 }
@@ -1663,7 +1823,7 @@
     border: 1px solid var(--agui-line);
     border-radius: var(--agui-radius);
     background: var(--agui-surface);
-    padding: 0.25rem 0.625rem;
+    padding: 0.25rem 0.5rem;
     font-family: inherit;
     font-size: 12px;
     font-weight: 500;
@@ -1680,6 +1840,16 @@
 }
 .agui-connections-action[data-connected] {
     color: var(--agui-ink-faint);
+}
+/* Not this user's to connect. It keeps the size and position of a real Connect button so the
+   column still reads as one, and says the rest in colour and in its tooltip. Placed after the
+   generic `:hover` rule above, which it ties with on specificity and must win: without this the
+   button would light up accent-coloured on hover, promising a click that does nothing. */
+.agui-connections-action[data-refused],
+.agui-connections-action[data-refused]:hover {
+    border-color: color-mix(in srgb, var(--agui-alert) 45%, transparent);
+    color: var(--agui-alert);
+    cursor: not-allowed;
 }
 /* One consent for every connection still to connect: a full-width action above the list, so it
    reads as "instead of the buttons below", not as one more of them. */
@@ -1712,6 +1882,22 @@
     padding: 0.25rem 0.625rem;
     font-size: 12px;
     color: var(--agui-ink-faint);
+}
+/* One width for the whole right-hand column, so the rows line up however each one happens to be
+   labelled: "Connect", "Disconnect" and "connecting…" are three different string lengths for the
+   same control, and a column that reflows as a connection changes state reads as a glitch.
+   `border-box` because these sheets set no global reset — without it the padding is added *outside*
+   the min-width and the floor stops being a shared one. Declared once for both selectors rather
+   than twice with the same number, which is how the two would drift apart later. */
+.agui-connections-action,
+.agui-connections-status {
+    box-sizing: border-box;
+    /* Wide enough for the longest label this control ever carries ("connecting…"), and not a step
+       wider: the rail is 16rem, and every pixel spent here comes out of the connection's name
+       beside it. `border-box` because these sheets set no global reset — otherwise the padding
+       lands outside the floor and the column stops sharing one. */
+    min-width: 5.75rem;
+    text-align: center;
 }
 .agui-connections-empty,
 .agui-connections-error {

@@ -247,6 +247,104 @@ def test_list_shares_is_owner_scoped(db_conn, tenant):
     assert store.list_shares(tenant, "c1", owner_user_id="mallory") == []
 
 
+# --- owner-scoping is a question about the conversation, not about who granted -------------------
+#
+# Four methods used to ask `row["granted_by"] == owner_user_id` where the question is "is this
+# conversation yours". The two read the same today only because ownership is immutable and every
+# mint is `_owns`-gated, so `granted_by` cannot legitimately diverge — but the sidebar
+# (`reach_of`) scopes by the conversation, so any row that did diverge was counted there and hidden
+# here, and `delete_share` asking the same wrong question meant the owner could not revoke it
+# either. These seed such a row directly, which is the only way to make one.
+
+
+def _grant_from_someone_else(db_conn, tenant: str, conversation_id: str, grantee: str) -> None:
+    """A grant row whose ``granted_by`` is not the conversation's owner."""
+    store = ConversationShareStore(db_conn)
+    store.create_share(tenant, conversation_id, grantee, granted_by="alice")
+    with db_conn.write_sync("shares") as txn:
+        row = txn.get(CONVERSATION_SHARES, (tenant, conversation_id, grantee))
+        row["granted_by"] = "someone-else"
+        txn.put(CONVERSATION_SHARES, (tenant, conversation_id, grantee), row)
+
+
+def test_the_owner_sees_every_grant_on_their_conversation(db_conn, tenant):
+    store = ConversationShareStore(db_conn)
+    _make_conv(db_conn, tenant, "c1", owner="alice")
+    _grant_from_someone_else(db_conn, tenant, "c1", "bob")
+
+    listed = store.list_shares(tenant, "c1", owner_user_id="alice")
+
+    assert [g["grantee_user_id"] for g in listed] == ["bob"]
+    # ...and the panel agrees with the badge, which counts by conversation.
+    assert store.reach_of(tenant, ["c1"])["c1"]["people"] == len(listed)
+
+
+def test_the_owner_can_revoke_a_grant_they_did_not_make(db_conn, tenant):
+    """The dangerous half. A grant an owner can see and cannot remove is worse than one they never
+    saw: the panel offers a revoke that silently does nothing."""
+    store = ConversationShareStore(db_conn)
+    _make_conv(db_conn, tenant, "c1", owner="alice")
+    _grant_from_someone_else(db_conn, tenant, "c1", "bob")
+
+    assert store.delete_share(tenant, "c1", "bob", owner_user_id="alice") is True
+    assert store.list_shares(tenant, "c1", owner_user_id="alice") == []
+    assert store.reach_of(tenant, ["c1"]) == {}
+
+
+def test_the_owner_can_re_permission_a_grant_they_did_not_make(db_conn, tenant):
+    store = ConversationShareStore(db_conn)
+    _make_conv(db_conn, tenant, "c1", owner="alice")
+    _grant_from_someone_else(db_conn, tenant, "c1", "bob")
+
+    assert store.update_share_permission(tenant, "c1", "bob", "alice", Permission.WRITE) is True
+    assert store.list_shares(tenant, "c1", owner_user_id="alice")[0]["permission"] == "write"
+
+
+def test_the_owner_can_cancel_a_pending_invite_they_did_not_make(db_conn, tenant):
+    store = ConversationShareStore(db_conn)
+    _make_conv(db_conn, tenant, "c1", owner="alice")
+    store.upsert_pending_share(tenant, "c1", "new@example.test", granted_by="alice", permission=Permission.READ)
+    with db_conn.write_sync("shares") as txn:
+        row = txn.get(PENDING_SHARES, (tenant, "c1", "new@example.test"))
+        row["granted_by"] = "someone-else"
+        txn.put(PENDING_SHARES, (tenant, "c1", "new@example.test"), row)
+
+    assert store.delete_pending_share(tenant, "c1", "new@example.test", owner_user_id="alice") is True
+    assert store.list_pending_shares(tenant, "c1", owner_user_id="alice") == []
+
+
+def test_a_non_owner_still_reads_and_changes_nothing(db_conn, tenant):
+    """The scoping got stronger, not looser: everything a non-owner could not do, they still
+    cannot."""
+    store = ConversationShareStore(db_conn)
+    _make_conv(db_conn, tenant, "c1", owner="alice")
+    store.create_share(tenant, "c1", "bob", granted_by="alice")
+
+    assert store.list_shares(tenant, "c1", owner_user_id="mallory") == []
+    assert store.update_share_permission(tenant, "c1", "bob", "mallory", Permission.WRITE) is False
+    assert store.delete_share(tenant, "c1", "bob", owner_user_id="mallory") is False
+    # bob holds a grant on it, which is not ownership either.
+    assert store.list_shares(tenant, "c1", owner_user_id="bob") == []
+    assert store.delete_share(tenant, "c1", "bob", owner_user_id="bob") is False
+    assert [g["grantee_user_id"] for g in store.list_shares(tenant, "c1", owner_user_id="alice")] == ["bob"]
+
+
+def test_an_erased_conversations_grants_are_not_the_owners_to_read(db_conn, tenant):
+    """`_owns` rejects a gravestone; the `granted_by` match admitted one. Erasure sweeps these
+    tables, so this is about the window, not a leak that outlives it — but a deleted conversation
+    is not one whose shares anyone should still be listing."""
+    store = ConversationShareStore(db_conn)
+    _make_conv(db_conn, tenant, "c1", owner="alice")
+    store.create_share(tenant, "c1", "bob", granted_by="alice")
+    with db_conn.write_sync("core") as txn:
+        row = txn.get(CONVERSATIONS, (tenant, "c1"))
+        row["status"] = "deleted"
+        txn.put(CONVERSATIONS, (tenant, "c1"), row)
+
+    assert store.list_shares(tenant, "c1", owner_user_id="alice") == []
+    assert store.delete_share(tenant, "c1", "bob", owner_user_id="alice") is False
+
+
 # --- "shared with you": the union of grants and org links ---------------------------------------
 
 
@@ -292,6 +390,99 @@ def test_list_shared_with_collapses_a_double_reach_to_one_row(db_conn, tenant):
     # Once opened, the link row's NULL must not resurrect the badge.
     store.mark_share_seen(tenant, "c1", "bob")
     assert store.list_shared_with(tenant, "bob")[0]["seen_at"] is not None
+
+
+# --- reach: what the owner's sidebar is told ------------------------------------------------------
+#
+# One batch answer for a whole sidebar. It used to be four native reads per conversation — two
+# prefix scans and the two gets behind `_live_link` — over an unpaginated list, re-run on every
+# refresh; it is now three tenant-prefixed scans bucketed into dicts. These pin the answer, which
+# is the part that must not change.
+
+
+def test_reach_counts_grants_and_live_invites_and_names_an_open_link(db_conn, tenant):
+    store = ConversationShareStore(db_conn)
+    for conversation_id in ("granted", "invited", "linked", "both", "private"):
+        _make_conv(db_conn, tenant, conversation_id, owner="alice")
+    store.create_share(tenant, "granted", "bob", granted_by="alice")
+    store.upsert_pending_share(tenant, "invited", "new@example.test", granted_by="alice", permission=Permission.READ)
+    store.upsert_org_link(tenant, "linked", created_by="alice", permission=Permission.READ)
+    store.create_share(tenant, "both", "bob", granted_by="alice")
+    store.upsert_org_link(tenant, "both", created_by="alice", permission=Permission.READ)
+
+    reach = store.reach_of(tenant, ["granted", "invited", "linked", "both", "private"])
+
+    assert reach["granted"] == {"people": 1, "org_link": False}
+    assert reach["invited"] == {"people": 1, "org_link": False}
+    assert reach["linked"] == {"people": 0, "org_link": True}
+    assert reach["both"] == {"people": 1, "org_link": True}
+    # Absent, not zero: a conversation nobody else can reach carries no stamp at all.
+    assert "private" not in reach
+
+
+def test_reach_forgets_a_revoked_link_and_a_lapsed_invite(db_conn, tenant, monkeypatch):
+    import rb2.shares.store as store_module
+
+    store = ConversationShareStore(db_conn)
+    _make_conv(db_conn, tenant, "revoked", owner="alice")
+    _make_conv(db_conn, tenant, "lapsed", owner="alice")
+    link = store.upsert_org_link(tenant, "revoked", created_by="alice", permission=Permission.READ)
+    store.revoke_link(tenant, "revoked", link["token"], owner_user_id="alice")
+    monkeypatch.setattr(store_module, "pending_share_ttl_days", lambda: 0)
+    store.upsert_pending_share(tenant, "lapsed", "late@example.test", granted_by="alice", permission=Permission.READ)
+
+    assert store.reach_of(tenant, ["revoked", "lapsed"]) == {}
+
+
+def test_reach_reports_no_org_link_where_the_host_disabled_them(db_conn, tenant):
+    """A link pointer that survives on disk reaches nobody once `shares(org_links=False)` is in
+    force — `_live_link` answers None for it — so the owner's row must not read "link open"."""
+    _make_conv(db_conn, tenant, "linked", owner="alice")
+    ConversationShareStore(db_conn).upsert_org_link(tenant, "linked", created_by="alice", permission=Permission.READ)
+
+    assert ConversationShareStore(db_conn).reach_of(tenant, ["linked"])["linked"]["org_link"] is True
+    assert ConversationShareStore(db_conn, org_links=False).reach_of(tenant, ["linked"]) == {}
+
+
+def test_reach_answers_only_about_the_conversations_it_was_asked_about(db_conn, tenant):
+    """The scan is tenant-wide now, so what bounds the answer is the id set — this is the check
+    that a row belonging to someone else's conversation cannot ride along."""
+    store = ConversationShareStore(db_conn)
+    _make_conv(db_conn, tenant, "mine", owner="alice")
+    _make_conv(db_conn, tenant, "theirs", owner="bob")
+    store.create_share(tenant, "mine", "carol", granted_by="alice")
+    store.create_share(tenant, "theirs", "carol", granted_by="bob")
+
+    assert set(store.reach_of(tenant, ["mine"])) == {"mine"}
+    assert store.reach_of(tenant, []) == {}
+
+
+def test_reach_does_not_cross_a_tenant_boundary(db_conn, tenant, tenant2):
+    """Same conversation id in two tenants. The scans are prefixed by tenant, and a prefix that
+    bled would show up here and nowhere else."""
+    store = ConversationShareStore(db_conn)
+    _make_conv(db_conn, tenant, "c1", owner="alice")
+    _make_conv(db_conn, tenant2, "c1", owner="alice")
+    store.create_share(tenant2, "c1", "bob", granted_by="alice")
+
+    assert store.reach_of(tenant, ["c1"]) == {}
+    assert store.reach_of(tenant2, ["c1"])["c1"]["people"] == 1
+
+
+def test_reach_agrees_with_the_panel_it_sits_beside(db_conn, tenant):
+    """The badge and the owner's share panel are two reads of one fact, and a reader sees both at
+    once. Whatever changes, they change together."""
+    store = ConversationShareStore(db_conn)
+    _make_conv(db_conn, tenant, "c1", owner="alice")
+    store.create_share(tenant, "c1", "bob", granted_by="alice")
+    store.create_share(tenant, "c1", "carol", granted_by="alice")
+    store.upsert_pending_share(tenant, "c1", "new@example.test", granted_by="alice", permission=Permission.READ)
+
+    people = store.reach_of(tenant, ["c1"])["c1"]["people"]
+    panel = store.list_shares(tenant, "c1", owner_user_id="alice")
+    pending = store.list_pending_shares(tenant, "c1", owner_user_id="alice")
+
+    assert people == len(panel) + len(pending) == 3
 
 
 # --- the org link: the row IS the grant ----------------------------------------------------------

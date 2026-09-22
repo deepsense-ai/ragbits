@@ -72,12 +72,14 @@ space. Separate methods support models with different document and query encodin
 ```python
 from rb2.vector_store import TextRecord, TextSearchQuery, vector_store
 
+
 class MyEmbeddings:
     async def embed_documents(self, texts: list[str]) -> list[list[float]]:
         return await embedding_client.encode_documents(texts)
 
     async def embed_query(self, text: str) -> list[float]:
         return await embedding_client.encode_query(text)
+
 
 app.use(vector_store(embedding_strategy=MyEmbeddings()))
 # Also works with store=my_external_backend.

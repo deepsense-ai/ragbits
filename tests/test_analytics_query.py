@@ -1,10 +1,7 @@
 """Query plans stay within the supplied schema and cannot execute arbitrary code."""
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 from pydantic import ValidationError
-from rb2.analytics.access import require_launcher_read
 from rb2.analytics.query import QueryPlan, QueryRequest
 
 SCHEMAS = {"turns": {"agent": "string", "total_tokens": "integer"}}

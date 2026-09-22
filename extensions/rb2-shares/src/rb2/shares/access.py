@@ -143,6 +143,27 @@ class SharesHooks(TurnHooks):
         # Before listing, not after: a share invited by email lands the first time the recipient's
         # app loads, which is the whole point of never mailing them a link.
         await asyncio.to_thread(_claim_pending, db, principal)
+
+        # The owner's half: mark the rows that have left their hands. Core lists a conversation the
+        # same way whether or not anyone else can reach it, so without this an owner cannot tell a
+        # shared conversation from a private one — the sidebar is where they would look.
+        #
+        # `owned` means owned. Reading it off the flag core stamps rather than off "every row here
+        # so far" is what keeps this a fact about the rows instead of a fact about where this
+        # statement sits: whose reach a caller may see is not the sort of thing that should quietly
+        # change when a block moves, or when another extension's hook runs before this one and
+        # appends rows of its own.
+        owned = [row["conversation_id"] for row in payload.get("conversations", ()) if row.get("owned")]
+        if owned:
+            reach = await asyncio.to_thread(
+                ConversationShareStore(db, org_links=self.options.org_links).reach_of, principal.tenant_key, owned
+            )
+            for row in payload["conversations"]:
+                stamp = reach.get(row["conversation_id"]) if row.get("owned") else None
+                if stamp is not None:
+                    row["shared_with"] = stamp["people"]
+                    row["org_link"] = stamp["org_link"]
+
         shared = await asyncio.to_thread(
             ConversationShareStore(db, org_links=self.options.org_links).list_shared_with,
             principal.tenant_key,

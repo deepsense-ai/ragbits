@@ -63,6 +63,13 @@ export interface ConversationSummary {
     /** A share addressed to this caller personally that they have never opened — badge it as new.
      *  Always `false` for their own conversations and for ones merely reachable via the org link. */
     unseen: boolean
+    /** On the caller's OWN rows: how many people hold this conversation — grants plus invites not
+     *  yet claimed. `0` on a private one, and on every row shared *with* the caller (whose reach is
+     *  the owner's business, not theirs). */
+    sharedWith: number
+    /** On the caller's OWN rows: whether the org link is open, which reaches everyone in the tenant
+     *  who has the URL — a wider door than any count of people. */
+    orgLink: boolean
 }
 
 /** One person a conversation is shared with, as the owner's share panel needs them. */
@@ -157,6 +164,8 @@ interface ConversationRow {
     shared_by?: string | null
     permission?: string | null
     unseen?: boolean
+    shared_with?: number
+    org_link?: boolean
 }
 
 interface ReplayAttachment {
@@ -270,6 +279,9 @@ export class HistoryClient {
             sharedBy: row.shared_by ?? null,
             permission: toPermission(row.permission, row.owned ?? true),
             unseen: row.unseen ?? false,
+            // Absent on a private conversation, and on a server without the shares extension.
+            sharedWith: row.shared_with ?? 0,
+            orgLink: row.org_link ?? false,
         }))
     }
 

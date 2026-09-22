@@ -32,11 +32,15 @@ ready chat frontend. The ragbits launcher supervises it and reverse-proxies to i
 
 ## Serving features
 
-- UI config: `app.set_welcome(...)`, `app.set_conversation_starters([...])`,
-  `app.set_themes([...])`, `app.set_plugins([...])`, `app.set_uploads(True)`.
-- Optional features are separate packages ("serve extensions"): installing `rb2-feedback`
-  turns on message ratings, `rb2-bugreports` bug reports, `rb2-otel` observability — no code
-  needed. Parameterized ones register via `app.use(...)`.
+- UI config: `app.set_title(...)`, `app.set_welcome(...)`,
+  `app.set_conversation_starters([...])`, `app.set_themes([...])`, `app.set_uploads(True, ...)`,
+  `app.set_frontend(dist)`. That is the whole surface — anything else you want is a package, not
+  a setter.
+- Optional features are separate packages ("serve extensions"): `uv add rb2-feedback` turns on
+  message ratings, `rb2-bugreports` bug reports, `rb2-otel` observability — installing IS the
+  on-switch, with no code and no flag. This project's `pyproject.toml` already knows where to
+  resolve each of them from. Parameterized ones register via `app.use(...)`; turn one off with
+  `app.disable("<id>")`.
 - Produced files: `rb2.emit_artifact(name, data, media_type)` inside a tool streams a download
   card to the user. Ambient turn identity: `rb2.current_context()`.
 

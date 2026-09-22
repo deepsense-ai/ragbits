@@ -7,7 +7,7 @@
  * the plugin section land in their respective halves of it, and that the whole thing lives or dies
  * by the single header toggle.
  */
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { createPortal } from 'react-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ChatWidget } from '../src/ChatWidget'
@@ -147,10 +147,35 @@ describe('sidebar rail', () => {
         )
         expect(container.querySelector('.agui-rail')).toBeNull()
         expect(mounted).not.toHaveBeenCalled()
-        // And the toggle is withheld rather than shown doing nothing.
-        expect(
-            screen.queryByRole('button', { name: 'Toggle sidebar' })
-        ).not.toBeInTheDocument()
+    })
+
+    it('shows the conversation, not the list, when a stored preference meets a narrow window', async () => {
+        // `agui.sidebar` is set by `beforeEach`. At rail width it means "keep the column open"; here
+        // there is no column to keep, and honouring it would open a narrow window onto the
+        // conversation list instead of the conversation.
+        stubViewport(false)
+        const { container } = renderWidget()
+
+        await screen.findByRole('button', { name: 'Toggle sidebar' })
+        expect(container.querySelector('.agui-history-panel')).toBeNull()
+        expect(container.querySelector('.agui-rail')).toBeNull()
+    })
+
+    it('offers the history as a panel where the rail does not fit', async () => {
+        // The gap this closes: the toggle used to be withheld wherever the rail could not fit, and
+        // the panel branch was for the embedded variant only — so a narrow full-variant window had
+        // no route to its conversations at all.
+        stubViewport(false)
+        const { container } = renderWidget()
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Toggle sidebar' }))
+
+        expect(await screen.findByText('Tokyo trip')).toBeInTheDocument()
+        expect(container.querySelector('.agui-history-panel')).not.toBeNull()
+        // The panel replaces the conversation rather than standing beside it, and it carries no
+        // plugin slot — which is what makes it safe where the rail is not.
+        expect(container.querySelector('.agui-rail')).toBeNull()
+        expect(mounted).not.toHaveBeenCalled()
     })
 
     it('renders no rail at all in the embedded variant', async () => {

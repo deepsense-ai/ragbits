@@ -292,6 +292,11 @@ pub fn get(registry: &Registry, agent: &str) -> Result<AnnotationsDocument> {
 ///
 /// Without this a deleted project's taxonomy outlived it, and a project registered later under the
 /// same name inherited a stranger's prompts and revision from its first turn.
+///
+/// No caller since project registration became configuration (ADR 0130): a launcher serves one
+/// project and never deletes it. Kept, with its tests, as the table's forget path for whatever
+/// next needs one.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn remove(registry: &Registry, agent: &str) -> Result<bool> {
     let txn = registry.database().begin_write()?;
     let removed = {

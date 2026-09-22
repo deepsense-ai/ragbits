@@ -105,6 +105,23 @@ def cookie_path() -> str:
     return urlparse(base_url()).path.rstrip("/") or "/"
 
 
+def served_as() -> str | None:
+    """The name this agent is published under, or ``None`` for a server that owns its origin.
+
+    The launcher proxies every agent onto one origin (``…:8000/{agent}/``) and hands each one that
+    URL, so the last path segment of ``base_url()`` is the name an operator registered and a reader
+    sees in the address bar — the project's name, without a second thing to configure or a second
+    place for it to drift from. Read off ``base_url()`` exactly as :func:`cookie_path` is, and for
+    the same reason.
+
+    Not the instance id (``RAGBITS_INSTANCE_ID``): that is a supervisor key which equals the agent
+    name only for the implicit single revision, and names a revision or replica otherwise.
+    """
+    load_env()
+    segment = urlparse(base_url()).path.rstrip("/").rsplit("/", 1)[-1]
+    return segment or None
+
+
 def cookies_secure() -> bool:
     """Whether a session cookie should carry the ``Secure`` flag — derived from ``base_url()``'s
     scheme rather than hardcoded, since a browser silently never sends a ``Secure`` cookie back to a

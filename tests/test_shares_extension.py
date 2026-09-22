@@ -24,6 +24,7 @@ from rb2.history.blobs import RecordBlobStore, record_blob_refs
 from rb2.serve.app import build_fastapi_app
 from rb2.serve.identity import Principal, get_principal
 from rb2.connections import connections
+from rb2.shares import store as store_module
 from rb2.shares.store import (
     CONVERSATION_SHARES,
     PENDING_SHARES,
@@ -148,6 +149,89 @@ def test_the_shared_with_you_rows_are_appended_after_the_owned_rows(share_client
     assert rows[1]["permission"] == "write"
     assert rows[1]["shared_by"] == "alice"
     assert rows[1]["unseen"] is True
+
+
+def test_the_owner_sees_which_of_their_conversations_have_left_their_hands(share_client, db_conn, tenant):
+    """The owner's half of the split: core lists a conversation the same way whether or not anyone
+    else can reach it, so the extension stamps the reach onto their own rows. A pending invite
+    counts as a person — the invitee holds it the moment they sign in, and until then the owner
+    must not read the row as private."""
+    share_client.post("/agui", json=_run("private"), headers=_bearer("alice", tenant))
+    share_client.post("/agui", json=_run("granted"), headers=_bearer("alice", tenant))
+    share_client.post("/agui", json=_run("invited"), headers=_bearer("alice", tenant))
+    _grant(db_conn, tenant, conversation_id="granted")
+    ConversationShareStore(db_conn).upsert_pending_share(tenant, "invited", "carol@acme.com", "alice", Permission.READ)
+
+    rows = share_client.get("/api/conversations", headers=_bearer("alice", tenant)).json()["conversations"]
+    reach = {row["conversation_id"]: (row.get("shared_with"), row.get("org_link")) for row in rows}
+
+    # Absent, not zero, on a conversation nobody else can reach: the client defaults it.
+    assert reach["private"] == (None, None)
+    assert reach["granted"] == (1, False)
+    assert reach["invited"] == (1, False)
+
+
+def test_an_expired_invite_is_not_a_person_the_conversation_is_shared_with(share_client, db_conn, tenant, monkeypatch):
+    """The two reads of one fact had drifted: the owner's share panel hides an invite the claim
+    would no longer honour, while the sidebar's reach counted every pending row — so the same
+    conversation read as "shared with 1 person" beside a panel showing nobody pending."""
+    monkeypatch.setattr(store_module, "pending_share_ttl_days", lambda: 0)  # written already lapsed
+    share_client.post("/agui", json=_run("invited"), headers=_bearer("alice", tenant))
+    store = ConversationShareStore(db_conn)
+    store.upsert_pending_share(tenant, "invited", "carol@acme.com", "alice", Permission.READ)
+
+    rows = share_client.get("/api/conversations", headers=_bearer("alice", tenant)).json()["conversations"]
+    row = next(r for r in rows if r["conversation_id"] == "invited")
+
+    assert row.get("shared_with") is None  # nobody can reach it — the row is private again
+    assert store.list_pending_shares(tenant, "invited", "alice") == []  # and the panel agrees
+
+
+def test_a_conversations_reach_is_the_owners_alone_and_never_rides_a_shared_row(share_client, db_conn, tenant):
+    """A grantee learns nothing about who else holds the conversation — the stamp is applied to the
+    rows core listed as owned, and a shared row is appended after it."""
+    share_client.post("/agui", json=_run("hers"), headers=_bearer("alice", tenant))
+    _grant(db_conn, tenant, conversation_id="hers")
+
+    rows = share_client.get("/api/conversations", headers=_bearer("bob", tenant)).json()["conversations"]
+
+    assert [row["conversation_id"] for row in rows] == ["hers"]
+    assert rows[0]["owned"] is False
+    assert "shared_with" not in rows[0]
+
+
+async def test_reach_is_stamped_on_owned_rows_however_the_payload_was_assembled(db_conn, tenant):
+    """The test above proves the *effect* in the one arrangement core produces: owned rows first,
+    shared rows appended after the stamp runs. That left the scoping resting on statement order —
+    the list it stamped was "every row here so far", owner-only because of where the block sat, not
+    because of anything about the rows. Move the block, or let another extension's hook append rows
+    before this one runs, and other owners' reach lands on rows the caller merely holds.
+
+    So: hand the hook a payload that already contains a shared row, which is the arrangement that
+    order alone cannot survive. The rows are held by reference because the hook mutates in place and
+    appends a "shared with you" row for the same conversation — keying the result by id would read
+    the appended row and prove nothing.
+    """
+    from rb2.shares.access import SharesHooks
+
+    store = ConversationShareStore(db_conn)
+    agui = AguiStore(db_conn, sdk="stub")
+    agui.ensure_conversation(tenant, "hers", user_id="alice")
+    agui.ensure_conversation(tenant, "his", user_id="bob")
+    store.create_share(tenant, "hers", "bob", granted_by="alice")
+    store.create_share(tenant, "his", "carol", granted_by="bob")
+
+    alices_row = {"conversation_id": "hers", "owned": False, "shared_by": "alice"}
+    bobs_row = {"conversation_id": "his", "owned": True}
+    bob = Principal(user_id="bob", tenant_key=tenant, anonymous=False)
+
+    await SharesHooks().augment_conversation_list(bob, db_conn, {"conversations": [alices_row, bobs_row]})
+
+    # Alice's conversation is reachable by one person (bob) — but that is not bob's to be told.
+    assert "shared_with" not in alices_row
+    assert "org_link" not in alices_row
+    # ...while his own row still gets the stamp, which is what the block is for.
+    assert bobs_row["shared_with"] == 1
 
 
 def test_opening_a_shared_conversation_clears_the_new_share_badge(share_client, db_conn, tenant):

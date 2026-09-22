@@ -202,10 +202,81 @@ describe('ConnectionsPanel non-connectable connections', () => {
 })
 
 describe('ConnectionsPanel unauthorized connections', () => {
-    it('states that the connection is unavailable instead of offering a Connect button', async () => {
+    it('says on the row that a refused connection is not available', async () => {
+        // The refusal is why the control beside it looks dead, so it cannot be something only a
+        // pointer that hovers can find: a reader tapping the red button got no answer at all. The
+        // *description* stays on the tip — that is prose about a connection that works.
+        const client = {
+            origin: API_ORIGIN,
+            listing: listingOf([
+                {
+                    ...CONNECTION,
+                    authorized: false,
+                    description: 'Adds events to your calendar.',
+                },
+            ]),
+            authorizeUrl: vi.fn(),
+            disconnect: vi.fn(),
+        } as unknown as ConnectionsClient
+
+        render(<ConnectionsPanel client={client} />)
+
+        expect(await screen.findByText('Not available')).toBeInTheDocument()
+        expect(screen.queryByRole('tooltip')).toBeNull()
+    })
+
+    /** The description is written only while a row is hovered — writing it into the row is what used
+     *  to move the button out from under the cursor. */
+    it('shows the description in a hover tip, and nothing before the hover', async () => {
+        const client = {
+            origin: API_ORIGIN,
+            listing: listingOf([
+                { ...CONNECTION, description: 'Adds events to your calendar.' },
+            ]),
+            authorizeUrl: vi.fn(),
+            disconnect: vi.fn(),
+        } as unknown as ConnectionsClient
+
+        render(<ConnectionsPanel client={client} />)
+        const row = await screen.findByRole('listitem')
+
+        expect(screen.queryByRole('tooltip')).toBeNull()
+        fireEvent.mouseEnter(row)
+        expect(await screen.findByRole('tooltip')).toHaveTextContent(
+            'Adds events to your calendar.'
+        )
+        fireEvent.mouseLeave(row)
+        expect(screen.queryByRole('tooltip')).toBeNull()
+    })
+
+    it('shows the refusal instead of the description on an unauthorized row', async () => {
+        // One slot: a user who cannot use the connection is not helped by being told what it would
+        // have done for them.
+        const client = {
+            origin: API_ORIGIN,
+            listing: listingOf([
+                {
+                    ...CONNECTION,
+                    authorized: false,
+                    description: 'Adds events to your calendar.',
+                },
+            ]),
+            authorizeUrl: vi.fn(),
+            disconnect: vi.fn(),
+        } as unknown as ConnectionsClient
+
+        render(<ConnectionsPanel client={client} />)
+        fireEvent.mouseEnter(await screen.findByRole('listitem'))
+
+        const tip = await screen.findByRole('tooltip')
+        expect(tip).toHaveTextContent('Access not granted')
+        expect(tip).not.toHaveTextContent('Adds events to your calendar.')
+    })
+
+    it('refuses the Connect button and explains itself on hover', async () => {
         // An administrator has not granted this user the connection's role, so `authorize` would
-        // 403. A button whose refusal the user cannot interpret is worse than no button: the fix is
-        // to ask a person, and the row has to say so.
+        // 403. The button stays — a column of buttons stays a column — but must not act, and the
+        // only explanation on offer is its tooltip.
         const client = {
             origin: API_ORIGIN,
             listing: listingOf([{ ...CONNECTION, authorized: false }]),
@@ -215,8 +286,78 @@ describe('ConnectionsPanel unauthorized connections', () => {
 
         render(<ConnectionsPanel client={client} />)
 
-        expect(await screen.findByText('Not available')).toBeInTheDocument()
-        expect(screen.queryByRole('button', { name: 'Connect' })).toBeNull()
+        const button = await screen.findByRole('button', { name: /^Connect/ })
+        expect(button).toHaveAttribute('aria-disabled', 'true')
+        expect(button).toHaveAccessibleName('Connect — Access not granted')
+        expect(button).toHaveAttribute('data-refused')
+    })
+
+    /** `aria-disabled` marks it refused; only *not calling authorize* makes it so. */
+    it('does not call authorize when the refused button is clicked', async () => {
+        const client = {
+            origin: API_ORIGIN,
+            listing: listingOf([{ ...CONNECTION, authorized: false }]),
+            authorizeUrl: vi.fn(),
+            disconnect: vi.fn(),
+        } as unknown as ConnectionsClient
+        const open = vi.fn()
+        vi.stubGlobal('open', open)
+
+        render(<ConnectionsPanel client={client} />)
+        fireEvent.click(await screen.findByRole('button', { name: /^Connect/ }))
+
+        expect(client.authorizeUrl).not.toHaveBeenCalled()
+        expect(open).not.toHaveBeenCalled()
+        vi.unstubAllGlobals()
+    })
+
+    /** The same row for every connection: the panel reads one boolean and knows nothing about which
+     *  connections exist, so a newly declared gated connection needs no UI of its own. */
+    it('uses the one refused button for every unauthorized connection', async () => {
+        const client = {
+            origin: API_ORIGIN,
+            listing: listingOf([
+                { ...CONNECTION, id: 'google-gmail', displayName: 'Gmail', authorized: false },
+                {
+                    ...CONNECTION,
+                    id: 'some-other-tool',
+                    displayName: 'Some Other Tool',
+                    authorized: false,
+                },
+            ]),
+            authorizeUrl: vi.fn(),
+            disconnect: vi.fn(),
+        } as unknown as ConnectionsClient
+
+        render(<ConnectionsPanel client={client} />)
+
+        const buttons = await screen.findAllByRole('button', {
+            name: /^Connect/,
+        })
+        expect(buttons).toHaveLength(2)
+        for (const button of buttons) {
+            expect(button).toHaveAttribute('data-refused')
+        }
+    })
+
+    /** Being connected does not outrank the gate: a grant stored before the role was revoked must
+     *  not leave a live Disconnect button on a row the server now refuses. */
+    it('refuses even when a stored grant still reports connected', async () => {
+        const client = {
+            origin: API_ORIGIN,
+            listing: listingOf([
+                { ...CONNECTION, connected: true, authorized: false },
+            ]),
+            authorizeUrl: vi.fn(),
+            disconnect: vi.fn(),
+        } as unknown as ConnectionsClient
+
+        render(<ConnectionsPanel client={client} />)
+
+        expect(
+            await screen.findByRole('button', { name: /^Connect/ })
+        ).toHaveAttribute('aria-disabled', 'true')
+        expect(screen.queryByRole('button', { name: 'Disconnect' })).toBeNull()
     })
 })
 

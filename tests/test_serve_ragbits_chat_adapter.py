@@ -377,6 +377,9 @@ async def test_serve_chat_interface_registers_the_agent_and_mirrors_the_v1_ui_co
     assert app.ui.welcome_title == "Knowledge Desk"
     assert app.ui.welcome_message == "Ask me about the docs."
     assert app.ui.conversation_starters == ["What is ragbits?"]
+    # The chat header too, not only the empty state: unset, `UIConfig.to_payload` would derive a
+    # title from the name the launcher serves this agent under and overwrite the declared one.
+    assert app.ui.title == "Knowledge Desk"
 
 
 async def test_a_v1_history_persistence_strategy_is_staged_as_an_export():

@@ -1,6 +1,6 @@
 ---
 name: ragbits-serve
-description: The ragbits serving shell — RagbitsApp configuration surface (set_welcome, starters, themes, plugins, uploads, frontend), serve extensions (use/disable, installing feature packages), connections and connected tools, and how the launcher runs the server. Use when changing server.py or wiring features.
+description: The ragbits serving shell — RagbitsApp configuration surface (title, welcome, starters, themes, uploads, frontend), serve extensions (use/disable, installing feature packages), connections and connected tools, and how the launcher runs the server. Use when changing server.py or wiring features.
 ---
 
 # Configuring the serving shell
@@ -15,38 +15,55 @@ app = rb2.create_app()
 
 ## UI configuration
 
+- `app.set_title(title)` — what the chat header calls this deployment. Unset, it is the name the
+  launcher serves the agent under.
 - `app.set_welcome(title=..., message=...)` — empty-state header.
 - `app.set_conversation_starters([...])` — clickable prompt chips.
-- `app.set_themes([...], default=...)`, `app.set_plugins([...])` (frontend event plugins, e.g.
-  `plan_tool`), `app.set_uploads(True)` (attach button; files ride the user message).
+- `app.set_themes([...], default=...)` — the switcher's cycle order and the default.
+- `app.set_uploads(True, max_bytes=..., max_count=..., max_total_bytes=..., allowed_mime_types=[...])`
+  — the composer's attach button and the caps the server enforces on one message (ADR 0102);
+  files ride the trailing user message as native multimodal content (ADR 0011).
 - `app.set_frontend(dist_dir)` — serve a built chat UI same-origin.
+
+That is the whole setter surface. There is deliberately **no** `set_plugins`: which frontend
+plugins load is derived from the installed extensions that ship UI (ADR 0021).
 
 ## Serve extensions (features as packages)
 
 Optional features are separate distributions discovered at boot via the `rb2.extensions` entry
-point group. Installing the package IS the on-switch:
+point group. `uv add <name>` IS the on-switch — no code, no flag:
 
 - `rb2-feedback` — thumbs + reasons on messages; replay carries them.
 - `rb2-bugreports` — user-filed bug reports with a flood guard.
 - `rb2-otel` — OTel/Langfuse turn spans (set `OTEL_ENABLED`).
+
+A scaffolded project's `pyproject.toml` already carries a `[tool.uv.sources]` entry for every
+first-party distribution, so `uv add` resolves them from the checkout before they release.
 
 Parameterized features hand the app a config object: `app.use(some_feature(...))`. Turn one off
 with `app.disable("<id>")` or the `RAGBITS_DISABLE_EXTENSIONS` env (comma-separated ids).
 
 ## Connections (user-connected capabilities)
 
+Connections live in `rb2-connections` (`uv add rb2-connections`), not on the app:
+
 ```python
-app.add_connection(
+from rb2.connections import GOOGLE, OAuth2Resolver, connections
+
+
+class GoogleCalendarTools:
+    def __init__(self, access_token: str): ...
+    async def create_event(self, summary: str, date: str) -> str: ...
+
+
+conns = connections()
+conns.add(
     "google-calendar",
     display_name="Google Calendar",
     resolver=OAuth2Resolver(provider=GOOGLE, scopes=[...], scope_kind="user"),
 )
-
-
-@app.connection_tools("google-calendar")
-class GoogleCalendarTools:
-    def __init__(self, access_token: str): ...
-    async def create_event(self, summary: str, date: str) -> str: ...
+conns.tools("google-calendar")(GoogleCalendarTools)
+app.use(conns)
 ```
 
 Every public `async def` instance method becomes an agent tool once the user connects. Parameter

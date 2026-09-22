@@ -466,9 +466,7 @@ class Database:
         key = (tenant, conversation_id)
         with self._claims_guard:
             if key in self._claimed:
-                observe.emit(
-                    observe.CLAIM_ATTEMPT, outcome="busy", wait_s=time.monotonic() - started, backend="redb"
-                )
+                observe.emit(observe.CLAIM_ATTEMPT, outcome="busy", wait_s=time.monotonic() - started, backend="redb")
                 return None
             self._claimed.add(key)
 

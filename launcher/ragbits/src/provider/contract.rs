@@ -220,6 +220,10 @@ pub fn reject_addressing_env(env: &BTreeMap<String, String>) -> Result<()> {
 ///
 /// Every problem is reported at once, each with the path of the field it is about: someone who wrote a
 /// spec file wants the whole list, not one error per attempt.
+///
+/// No caller since `ragbits add`/`submit` went with project registration (ADR 0130); the local
+/// provider's tests still hold its schema to it.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn check_against(schema: &serde_json::Value, config: &serde_json::Value) -> Result<()> {
     let validator = jsonschema::validator_for(schema)
         .map_err(|err| anyhow::anyhow!("the provider publishes an invalid schema: {err}"))?;

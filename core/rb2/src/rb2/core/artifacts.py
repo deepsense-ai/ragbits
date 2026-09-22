@@ -241,10 +241,17 @@ def replayed_attachment_parts(run_input: RunAgentInput) -> list[Any]:
 
 
 def _estimated_bytes(value: str) -> int:
-    """Decoded size of a base64 ``data`` source, estimated from its length (no full decode)."""
+    """Decoded size of a base64 ``data`` source, read off its length (no full decode).
+
+    Exact, not an upper bound, and the padding is why: ``4 * ceil(n / 3)`` characters encode *n*
+    bytes, so the length alone rounds up to the next multiple of three. A file of exactly
+    ``max_bytes`` — the one size the composer's check and this gate are meant to agree on, because
+    ``ui.upload_limits`` publishes it (ADR 0102) — would then measure up to two bytes over: admitted
+    by the browser, refused here.
+    """
     if value.startswith("data:") and ";base64," in value:
         value = value.split(";base64,", 1)[1]
-    return (len(value) * 3) // 4
+    return (len(value) * 3) // 4 - value[-2:].count("=")
 
 
 def _decodes(value: str) -> bool:

@@ -21,6 +21,7 @@ it through ``share_links_by_conv`` rather than by a tenant prefix.
 from __future__ import annotations
 
 import secrets
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 
 # Share-specific, but still core's: `tests/test_history_config.py` pins it to
@@ -63,6 +64,21 @@ PENDING_SHARES = SHARES_MODULE.table("pending_shares", key=("tenant", "conversat
 PENDING_SHARES_BY_EMAIL = SHARES_MODULE.table(
     "pending_shares_by_email", key=("tenant", "email", "conversation_id"), replicate=False
 )
+
+
+def pending_is_live(row: dict, now: datetime) -> bool:
+    """Whether a pending-share row is still an invite anyone would honour.
+
+    A lapsed row is left on disk — the claim sweeps it, and only a write transaction may
+    (:meth:`ConversationShareStore.claim_pending_shares`) — so every *read* of the table has to
+    apply this itself. Spelled once because the reads have to agree: the owner's share panel hides
+    an expired invite while the sidebar counted it as a person, and the same conversation then read
+    as "shared with 1" in one place and unshared in the other. ``expires_at`` absent means a row
+    written before the TTL existed: no expiry, so still live.
+    """
+    expires = row.get("expires_at")
+    return expires is None or expires > now
+
 
 SCHEMA = Schema(
     version=1,
@@ -222,13 +238,13 @@ class ConversationShareStore:
         self, tenant_id: str, conversation_id: str, grantee_user_id: str, owner_user_id: str, permission: Permission
     ) -> bool:
         """Flip an existing grantee between read and write, owner-scoped. Returns ``True`` if a
-        grant was updated. Like :meth:`delete_share`, the ``granted_by`` match doubles as the
-        owner check, so a non-owner's request hits nothing. Deliberately does *not* create a
-        grant: changing the permission of someone who was never invited is a mistake, not an
-        invite."""
+        grant was updated. Deliberately does *not* create a grant: changing the permission of
+        someone who was never invited is a mistake, not an invite."""
         with self.db.write_sync(SHARES_MODULE.module_id, replicate=Context(tenant_id, conversation_id)) as txn:
+            if not self._owns(txn, tenant_id, conversation_id, owner_user_id):
+                return False
             row = txn.get(CONVERSATION_SHARES, (tenant_id, conversation_id, grantee_user_id))
-            if row is None or row.get("granted_by") != owner_user_id:
+            if row is None:
                 return False
             row["permission"] = permission.value
             self._put_grant(txn, tenant_id, conversation_id, grantee_user_id, row)
@@ -238,7 +254,11 @@ class ConversationShareStore:
         """Stamp a grant as seen the first time its grantee opens the conversation — this is what
         clears the "new share" badge. Only ever set once (``seen_at is None`` guard), so it
         records *first* contact rather than last, and a no-op for the owner or a link-only
-        reader, neither of whom has a grant row."""
+        reader, neither of whom has a grant row.
+
+        No owner check, deliberately: the *grantee* calls this about their own row, and the key
+        already scopes it to them — the same reason :meth:`claim_pending_shares` has none. Every
+        write an *owner* makes goes through :meth:`_owns`."""
         with self.db.write_sync(SHARES_MODULE.module_id, replicate=Context(tenant_id, conversation_id)) as txn:
             row = txn.get(CONVERSATION_SHARES, (tenant_id, conversation_id, grantee_user_id))
             if row is None or row.get("seen_at") is not None:
@@ -248,11 +268,12 @@ class ConversationShareStore:
 
     def delete_share(self, tenant_id: str, conversation_id: str, grantee_user_id: str, owner_user_id: str) -> bool:
         """Revoke a grantee's access, owner-scoped. Returns ``True`` if a grant was removed. Hard
-        delete — the grantee's next request 404s; there is no revoked-but-visible state. The
-        ``granted_by`` match doubles as the owner check, so a non-owner revoking hits nothing."""
+        delete — the grantee's next request 404s; there is no revoked-but-visible state."""
         with self.db.write_sync(SHARES_MODULE.module_id, replicate=Context(tenant_id, conversation_id)) as txn:
+            if not self._owns(txn, tenant_id, conversation_id, owner_user_id):
+                return False
             row = txn.get(CONVERSATION_SHARES, (tenant_id, conversation_id, grantee_user_id))
-            if row is None or row.get("granted_by") != owner_user_id:
+            if row is None:
                 return False
             self._delete_grant(txn, tenant_id, conversation_id, grantee_user_id)
             return True
@@ -308,11 +329,79 @@ class ConversationShareStore:
                 best = highest(best, parse_permission(live[1].get("permission")))
         return best
 
-    def list_shares(self, tenant_id: str, conversation_id: str, owner_user_id: str) -> list[dict]:
-        """The owner's "who can see this" read: one row per grantee. Owner-scoped — returns
-        nothing for a conversation the caller doesn't own, so a non-owner learns nothing about
-        its shares."""
+    def reach_of(self, tenant_id: str, conversation_ids: Sequence[str]) -> dict[str, dict]:
+        """For each conversation that anyone but its owner can reach: how many people hold it, and
+        whether its org link is open. Conversations nobody else can reach are absent from the map.
+
+        The owner's side of "shared with you": their sidebar marks the rows that have left their
+        hands, so a conversation they shared last week is not indistinguishable from a private one.
+        A **live pending** invite counts as a person — the invitee has been named and will hold it
+        the moment they sign in, and an owner who invited someone yesterday must not read the row
+        as unshared. A lapsed one does not: the claim would no longer honour it and the owner's own
+        share panel already hides it (:func:`pending_is_live`), so counting it here made one
+        conversation read as "shared with 1 person" beside a panel showing nobody.
+
+        **Three scans for the whole batch, not four reads per conversation.** Every table here is
+        keyed ``(tenant, conversation_id, …)``, so one tenant-prefixed scan answers for all of them
+        at once and the per-conversation work becomes a dict lookup. The loop this replaces cost
+        four native calls per id — two prefix scans and the two gets behind :meth:`_live_link` —
+        which for a sidebar of a few hundred conversations was over a thousand reads, re-run on
+        every list refresh, almost all of them returning nothing.
+
+        The trade is that this reads the tenant's share rows rather than only the caller's. That is
+        the right shape for its one caller, which passes a user's whole conversation list; it is the
+        wrong shape for a caller asking about a single conversation, and there is no such caller.
+        Anyone adding one should read that conversation's tables directly instead of asking here.
+        """
+        wanted = set(conversation_ids)
+        if not wanted:
+            return {}
+        now = now_utc()
+        people: dict[str, int] = {}
+        links: set[str] = set()
         with self.db.read() as view:
+            for key, _ in view.prefix(CONVERSATION_SHARES, tenant_id):
+                if key[1] in wanted:
+                    people[key[1]] = people.get(key[1], 0) + 1
+            for key, row in view.prefix(PENDING_SHARES, tenant_id):
+                if key[1] in wanted and pending_is_live(row, now):
+                    people[key[1]] = people.get(key[1], 0) + 1
+            # One get per conversation that actually has a live-link pointer, rather than per
+            # conversation asked about: `revoke_link` deletes the pointer, so a row here is already
+            # almost proof of a live link — but `_live_link`'s `revoked_at` check is what makes it
+            # proof, and it is not worth dropping to save a read on the few rows that reach it.
+            # Skipped outright where the host disabled org links (`SharingOptions.org_links`): a
+            # pointer that survives on disk reaches nobody then — `_live_link` answers None for it —
+            # and the owner's row must not say otherwise.
+            for key, pointer in view.prefix(SHARE_LINK_LIVE, tenant_id) if self.org_links else ():
+                if key[1] not in wanted:
+                    continue
+                link = view.get(SHARE_LINKS, (pointer["token"],))
+                if link is not None and link.get("revoked_at") is None:
+                    links.add(key[1])
+        # Iterated in the caller's order rather than the set's, so the map reads the way the sidebar
+        # does and two runs over the same data cannot come back differently ordered.
+        return {
+            conversation_id: {"people": people.get(conversation_id, 0), "org_link": conversation_id in links}
+            for conversation_id in conversation_ids
+            if people.get(conversation_id) or conversation_id in links
+        }
+
+    def list_shares(self, tenant_id: str, conversation_id: str, owner_user_id: str) -> list[dict]:
+        """The owner's "who can see this" read: one row per grantee. Owner-scoped through the
+        conversation, like :meth:`list_pending_shares` — a non-owner learns nothing about its
+        shares.
+
+        **Every** grant on the conversation, not only the ones this caller granted. Filtering on
+        ``granted_by`` reads as the same thing and is not: it answers "did you make this grant"
+        where the question is "is this yours to see", and the two part company for any row whose
+        ``granted_by`` is not the current owner. Such a row would be counted by the sidebar
+        (:meth:`reach_of`, which scopes by the conversation) and hidden here — a conversation
+        reading "shared with 1 person" beside a panel showing nobody, and a grant the owner cannot
+        revoke because :meth:`delete_share` asked the same wrong question."""
+        with self.db.read() as view:
+            if not self._owns(view, tenant_id, conversation_id, owner_user_id):
+                return []
             rows = [
                 {
                     "grantee_user_id": key[2],
@@ -321,7 +410,6 @@ class ConversationShareStore:
                     "created_at": row["created_at"],
                 }
                 for key, row in view.prefix(CONVERSATION_SHARES, tenant_id, conversation_id)
-                if row.get("granted_by") == owner_user_id
             ]
         rows.sort(key=lambda r: r["created_at"])
         return rows
@@ -486,18 +574,20 @@ class ConversationShareStore:
                     "created_at": row["created_at"],
                 }
                 for key, row in view.prefix(PENDING_SHARES, tenant_id, conversation_id)
-                if row.get("expires_at") is None or row["expires_at"] > now
+                if pending_is_live(row, now)
             ]
         rows.sort(key=lambda r: r["created_at"])
         return rows
 
     def delete_pending_share(self, tenant_id: str, conversation_id: str, email: str, owner_user_id: str) -> bool:
-        """Cancel a pending invite, owner-scoped via ``granted_by`` (the same trick
-        :meth:`delete_share` uses). Idempotent."""
+        """Cancel a pending invite, owner-scoped through the conversation like
+        :meth:`delete_share`. Idempotent."""
         normalized = email.strip().lower()
         with self.db.write_sync(SHARES_MODULE.module_id, replicate=Context(tenant_id, conversation_id)) as txn:
+            if not self._owns(txn, tenant_id, conversation_id, owner_user_id):
+                return False
             row = txn.get(PENDING_SHARES, (tenant_id, conversation_id, normalized))
-            if row is None or row.get("granted_by") != owner_user_id:
+            if row is None:
                 return False
             txn.delete(PENDING_SHARES, (tenant_id, conversation_id, normalized))
             txn.delete(PENDING_SHARES_BY_EMAIL, (tenant_id, normalized, conversation_id))
@@ -517,8 +607,7 @@ class ConversationShareStore:
             row = view.get(PENDING_SHARES, (tenant_id, conversation_id, normalized))
         if row is None:
             return Permission.NONE
-        expires = row.get("expires_at")
-        if expires is not None and expires <= now_utc():
+        if not pending_is_live(row, now_utc()):
             return Permission.NONE
         return parse_permission(row.get("permission"))
 
@@ -549,8 +638,7 @@ class ConversationShareStore:
                 txn.delete(PENDING_SHARES_BY_EMAIL, key)
                 if row is None:
                     continue
-                expires = row.get("expires_at")
-                if expires is not None and expires <= now:
+                if not pending_is_live(row, now):
                     continue
                 conv = txn.get(CONVERSATIONS, (tenant_id, conversation_id))
                 if conv is None or conv["status"] == "deleted" or conv.get("user_id") == user_id:
