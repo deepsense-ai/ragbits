@@ -60,7 +60,7 @@ logger = logging.getLogger("rb2.annotations")
 DEFAULT_CLASSIFY_TIMEOUT_S = 20.0
 
 #: The install that carries an LLM client, named in the one error an operator will actually see.
-_LLM_EXTRA = 'pip install "rb2-annotations[llm]"'
+_LLM_EXTRA = 'pip install "rb2-analytics[llm]"'
 
 _NAME = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 _LABEL = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")

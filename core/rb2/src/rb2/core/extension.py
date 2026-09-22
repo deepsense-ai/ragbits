@@ -42,7 +42,8 @@ run in the **agent's declared order** — each agent may pin an :class:`Extensio
 ``init_agent`` (ADR 0038); an agent that declares nothing gets every installed extension,
 alphabetically. An extension must not depend on running before another: the turn's phase
 boundaries (all ``before_turn``, then capabilities, the stream, ``in_commit``, ``after_commit``)
-are the guarantees.
+are the guarantees. Resource lifespans are the explicit exception: ``lifespan_after`` orders
+resource acquisition and reverse cleanup only (ADR 0137), without changing turn-hook order.
 """
 
 from __future__ import annotations
@@ -160,6 +161,9 @@ class Extension:
     #: extension, identified by the extension's own id. ``None`` for a feature that is not a
     #: channel (most of them).
     channel: Channel | None = None
+    #: Lifespans that must start before this one (ADR 0137). Dependencies must be enabled
+    #: extensions with lifespans. This affects resource ownership only, never turn-hook order.
+    lifespan_after: tuple[str, ...] = ()
 
 
 def normalize_extensions(extensions: Mapping[str, Extension]) -> dict[str, Extension]:

@@ -18,7 +18,7 @@ See ``docs/how-to/console/expose_workflows.md``.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable, Iterable
 from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Any
@@ -53,6 +53,7 @@ def workflows(
     configs: WorkflowConfigStore,
     history: WorkflowRunHistory,
     clock: Callable[[], datetime] | None = None,
+    source: Callable[[], Awaitable[Iterable[Workflow[Any, Any]]]] | None = None,
 ) -> Extension:
     """The workflows extension, configured — what a main file hands to ``RagbitsApp.use()``.
 
@@ -61,7 +62,7 @@ def workflows(
     The built :class:`WorkflowCatalog` is reachable as ``app.state.workflows`` for the
     application's own triggers.
     """
-    catalog = WorkflowCatalog(registrations, configs=configs, history=history, clock=clock)
+    catalog = WorkflowCatalog(registrations, configs=configs, history=history, clock=clock, source=source)
 
     @asynccontextmanager
     async def _lifespan(fastapi_app: Any):

@@ -18,6 +18,7 @@ import { SignInGate } from './console/SignInGate'
 import { UsersPage } from './users/UsersPage'
 import { RolesPage } from './roles/RolesPage'
 import { ScopesPage } from './scopes/ScopesPage'
+import { VectorStorePage } from './vectorStore/VectorStorePage'
 import { WorkflowsPage } from './workflows/WorkflowsPage'
 import { SimulationsPage } from './simulations/SimulationsPage'
 import { type ConsoleRole, type SessionInfo, allows } from './users/usersState'
@@ -31,8 +32,8 @@ const BASE = '/ragbits/admin'
  * picked in the sidebar when several are. `/projects/{name}/...` paths still resolve, so an old
  * bookmark lands on the same page with that project selected; new links carry no project segment.
  */
-export type Route = 'overview' | 'analytics' | 'conversations' | 'conversation' | 'reports' | 'workflows' | 'simulations' | 'access' | 'annotations' | 'scopes' | 'plugins' | 'users' | 'roles'
-const ROUTE_PATHS: Record<Route, string> = { overview: '/', analytics: '/analytics', conversations: '/conversations', conversation: '/conversation', reports: '/reports', workflows: '/workflows', simulations: '/simulations', access: '/access', annotations: '/annotations', scopes: '/scopes', plugins: '/plugins', users: '/users', roles: '/roles' }
+export type Route = 'overview' | 'analytics' | 'conversations' | 'conversation' | 'reports' | 'vector-store' | 'workflows' | 'simulations' | 'access' | 'annotations' | 'scopes' | 'plugins' | 'users' | 'roles'
+const ROUTE_PATHS: Record<Route, string> = { overview: '/', analytics: '/analytics', conversations: '/conversations', conversation: '/conversation', reports: '/reports', 'vector-store': '/vector-store', workflows: '/workflows', simulations: '/simulations', access: '/access', annotations: '/annotations', scopes: '/scopes', plugins: '/plugins', users: '/users', roles: '/roles' }
 const LEGACY: Record<string, Route> = { 'business-analytics': 'analytics', admins: 'users' }
 
 /** The route and, for a legacy `/projects/{name}` path, the project it names. */
@@ -73,7 +74,7 @@ const BaseChip = ({base}:{base:Base}) => base.kind==='stale' ? <span className="
 class HttpError extends Error { constructor(readonly status:number, message:string){ super(message) } }
 async function json<T>(url:string, init?:RequestInit):Promise<T> { const response=await fetch(url, init); if(!response.ok) throw new HttpError(response.status, (await response.text()).trim() || `${response.status}`); return response.json() }
 /** What the transcript's back button says, by the page it returns to. */
-const BACK_LABEL: Record<Route,string> = {overview:'Overview', analytics:'Analytics', conversations:'Conversations', conversation:'Back', reports:'Reports', workflows:'Workflows', simulations:'Simulations', access:'User access', annotations:'Annotation dimensions', scopes:'Scopes & permissions', plugins:'Plugins', users:'Users', roles:'Roles'}
+const BACK_LABEL: Record<Route,string> = {overview:'Overview', analytics:'Analytics', conversations:'Conversations', conversation:'Back', reports:'Reports', 'vector-store':'Vector store', workflows:'Workflows', simulations:'Simulations', access:'User access', annotations:'Annotation dimensions', scopes:'Scopes & permissions', plugins:'Plugins', users:'Users', roles:'Roles'}
 const displayTime = (seconds?:number) => seconds ? new Date(seconds * 1000).toLocaleString([], { dateStyle:'medium', timeStyle:'short' }) : 'No launcher activity recorded'
 
 /** A local project has a process on this host: a port or a socket. A remote one has no local transport — the provider it runs on is the honest label. */
@@ -224,6 +225,7 @@ function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(
             {route:'analytics',label:'Analytics',icon:'chart',show:true},
             {route:'conversations',label:'Conversations',icon:'chat',show:seeConversations},
             {route:'reports',label:'Reports',icon:'flag',show:seeConversations},
+            {route:'vector-store',label:'Vector store',icon:'flow',show:perm.allowsAnywhere(held,perm.VECTOR_STORE_READ)},
             {route:'workflows',label:'Workflows',icon:'flow',show:seeWorkflows},
             {route:'simulations',label:'Simulations',icon:'play',show:seeSimulations},
         ]},
@@ -240,6 +242,7 @@ function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(
     ]
     const active = (r:Route) => route===r || (r==='conversations' && route==='conversation')
     const page = () => {
+        if (route==='vector-store') return <VectorStorePage project={project} permissions={held}/>
         if (route==='workflows') return <WorkflowsPage projects={agents.map(a=>a.name)} project={project} permissions={held}/>
         if (['reports','conversations','conversation'].includes(route) && !seeConversations) return <main><p className="error">Conversation access is required to read conversations and reports.</p></main>
         if (route==='users') return seeUsers ? <UsersPage projects={agents.map(a=>a.name)} self={session?.subject} providers={session?.providers??[]}/> : <main><p className="error">Console user access is required to read users.</p></main>

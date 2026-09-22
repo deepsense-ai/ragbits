@@ -58,7 +58,7 @@ class MemoryHooks(TurnHooks):
 
     async def before_turn(self, ctx: Any, db: Database) -> None:
         scope = _scope(ctx)
-        if scope is None or not self.extension.enabled:
+        if scope is None or not self.extension.enabled or not self.extension.policy.allows_channel(ctx.channel_id):
             return
         tenant_id, user_id = scope
         service = self.extension.service_for(db)
@@ -85,7 +85,11 @@ class MemoryHooks(TurnHooks):
         prepared: PreparedMemory = stash["prepared"]
         service: MemoryService = stash["service"]
         turn = MemoryTurn(
-            tenant_id=scope[0], user_id=scope[1], conversation_id=ctx.conversation_id, user_text=ctx.user_text
+            tenant_id=scope[0],
+            user_id=scope[1],
+            conversation_id=ctx.conversation_id,
+            user_text=ctx.user_text,
+            channel_id=ctx.channel_id,
         )
         for saved in await service.remember(turn, prepared.entries):
             await emit(memory_saved_event(saved.memory_id, saved.content, saved.action))

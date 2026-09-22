@@ -13,7 +13,7 @@ import logging
 import signal
 import threading
 import time
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager
 from typing import Any, cast
 
@@ -126,6 +126,30 @@ def _cancel_inflight_runs_on_sigterm(loop: asyncio.AbstractEventLoop):
     return restore
 
 
+def ordered_lifespans(extensions: Mapping[str, Extension]) -> list[Extension]:
+    """Resolve resource dependencies, breaking independent ties by id (ADR 0137).
+
+    Validate before acquiring resources. Missing dependencies and cycles are composition errors;
+    hooks and all other extension parts retain their existing id order.
+    """
+    pending = {key: set(ext.lifespan_after) for key, ext in extensions.items() if ext.lifespan is not None}
+    for key, dependencies in pending.items():
+        missing = dependencies - pending.keys()
+        if missing:
+            raise ValueError(f"extension {key!r} requires unavailable lifespans: {', '.join(sorted(missing))}")
+    ordered: list[Extension] = []
+    while pending:
+        ready = sorted(key for key, dependencies in pending.items() if not dependencies)
+        if not ready:
+            raise ValueError(f"extension lifespan dependency cycle: {', '.join(sorted(pending))}")
+        for key in ready:
+            ordered.append(extensions[key])
+            del pending[key]
+        for dependencies in pending.values():
+            dependencies.difference_update(ready)
+    return ordered
+
+
 @asynccontextmanager
 async def _channel_tasks(runtime: AgentRuntime, extensions: dict[str, Extension]):
     """Run every channel's long-lived ``start(runtime)`` for the server's lifetime (a socket-mode
@@ -221,6 +245,7 @@ class ApplicationLifecycle:
 
     @asynccontextmanager
     async def lifespan(self, app: FastAPI):
+        lifespans = ordered_lifespans(self.config.extensions)
         if self._running:
             raise RuntimeError("this application's lifespan is already running")
         self._running = True
@@ -284,9 +309,8 @@ class ApplicationLifecycle:
                 resources.callback(_cancel_inflight_runs_on_sigterm(asyncio.get_running_loop()))
                 async with AsyncExitStack() as extensions:
                     try:
-                        for extension in self.config.extensions.values():
-                            if extension.lifespan is not None:
-                                await extensions.enter_async_context(extension.lifespan(app))
+                        for extension in lifespans:
+                            await extensions.enter_async_context(extension.lifespan(app))
                         # The application's mounts (ADR 0111), after the extensions they may
                         # depend on and in declaration order; the same stack unwinds them in
                         # reverse, before any extension and while the database is still open.
@@ -298,6 +322,7 @@ class ApplicationLifecycle:
                     finally:
                         # Also runs if an extension raises before yielding. Follow-up tasks may
                         # use extension-owned clients, so join them before unwinding extensions.
+                        await self.runtime.drain()
                         await self._finish_background(app.state.background_tasks)
         finally:
             self._running = False

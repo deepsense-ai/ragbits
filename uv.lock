@@ -19,7 +19,6 @@ members = [
     "rb2-adapters-pydantic",
     "rb2-adapters-ragbits",
     "rb2-analytics",
-    "rb2-annotations",
     "rb2-auth",
     "rb2-bugreports",
     "rb2-connections",
@@ -35,6 +34,7 @@ members = [
     "rb2-shares",
     "rb2-simulations",
     "rb2-skills",
+    "rb2-vector-store",
     "rb2-workflows",
 ]
 overrides = [{ name = "griffelib", marker = "sys_platform == 'never'" }]
@@ -3652,7 +3652,6 @@ dependencies = [
     { name = "rb2-adapters-pydantic" },
     { name = "rb2-adapters-ragbits" },
     { name = "rb2-analytics" },
-    { name = "rb2-annotations" },
     { name = "rb2-auth" },
     { name = "rb2-bugreports" },
     { name = "rb2-connections" },
@@ -3668,6 +3667,7 @@ dependencies = [
     { name = "rb2-shares" },
     { name = "rb2-simulations" },
     { name = "rb2-skills" },
+    { name = "rb2-vector-store" },
     { name = "rb2-workflows" },
 ]
 
@@ -3701,9 +3701,8 @@ requires-dist = [
     { name = "rb2-adapters-openai", editable = "extensions/rb2-adapters-openai" },
     { name = "rb2-adapters-pydantic", editable = "extensions/rb2-adapters-pydantic" },
     { name = "rb2-adapters-ragbits", editable = "extensions/rb2-adapters-ragbits" },
-    { name = "rb2-analytics", editable = "analytics/rb2-analytics" },
-    { name = "rb2-annotations", editable = "analytics/rb2-annotations" },
-    { name = "rb2-auth", editable = "identity/rb2-auth" },
+    { name = "rb2-analytics", editable = "extensions/rb2-analytics" },
+    { name = "rb2-auth", editable = "extensions/rb2-auth" },
     { name = "rb2-bugreports", editable = "extensions/rb2-bugreports" },
     { name = "rb2-connections", editable = "extensions/rb2-connections" },
     { name = "rb2-db", editable = "core/rb2-db" },
@@ -3718,6 +3717,7 @@ requires-dist = [
     { name = "rb2-shares", editable = "extensions/rb2-shares" },
     { name = "rb2-simulations", editable = "extensions/rb2-simulations" },
     { name = "rb2-skills", editable = "extensions/rb2-skills" },
+    { name = "rb2-vector-store", editable = "extensions/rb2-vector-store" },
     { name = "rb2-workflows", editable = "extensions/rb2-workflows" },
 ]
 
@@ -4212,7 +4212,7 @@ provides-extras = ["chat"]
 [[package]]
 name = "rb2-analytics"
 version = "0.1.0"
-source = { editable = "analytics/rb2-analytics" }
+source = { editable = "extensions/rb2-analytics" }
 dependencies = [
     { name = "fastapi" },
     { name = "pydantic" },
@@ -4224,43 +4224,25 @@ dependencies = [
 agent = [
     { name = "pydantic-ai-slim", extra = ["openai"] },
 ]
+llm = [
+    { name = "pydantic-ai-slim" },
+]
 
 [package.metadata]
 requires-dist = [
     { name = "fastapi", specifier = ">=0.115" },
     { name = "pydantic", specifier = ">=2" },
+    { name = "pydantic-ai-slim", marker = "extra == 'llm'", specifier = ">=2.1.0,<3" },
     { name = "pydantic-ai-slim", extras = ["openai"], marker = "extra == 'agent'", specifier = ">=2.1.0,<3" },
     { name = "rb2", editable = "core/rb2" },
     { name = "rb2-db", editable = "core/rb2-db" },
 ]
-provides-extras = ["agent"]
-
-[[package]]
-name = "rb2-annotations"
-version = "0.1.0"
-source = { editable = "analytics/rb2-annotations" }
-
-[package.optional-dependencies]
-llm = [
-    { name = "pydantic-ai-slim" },
-]
-serve = [
-    { name = "pydantic" },
-    { name = "rb2" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "pydantic", marker = "extra == 'serve'", specifier = ">=2" },
-    { name = "pydantic-ai-slim", marker = "extra == 'llm'", specifier = ">=2.1.0,<3" },
-    { name = "rb2", marker = "extra == 'serve'", editable = "core/rb2" },
-]
-provides-extras = ["serve", "llm"]
+provides-extras = ["llm", "agent"]
 
 [[package]]
 name = "rb2-auth"
 version = "0.1.0"
-source = { editable = "identity/rb2-auth" }
+source = { editable = "extensions/rb2-auth" }
 dependencies = [
     { name = "argon2-cffi" },
     { name = "fastapi" },
@@ -4536,6 +4518,25 @@ dependencies = [
 requires-dist = [
     { name = "pyyaml", specifier = ">=6" },
     { name = "rb2", editable = "core/rb2" },
+]
+
+[[package]]
+name = "rb2-vector-store"
+version = "0.1.0"
+source = { editable = "extensions/rb2-vector-store" }
+dependencies = [
+    { name = "fastapi" },
+    { name = "pydantic" },
+    { name = "rb2" },
+    { name = "rb2-db" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "fastapi", specifier = ">=0.115" },
+    { name = "pydantic", specifier = ">=2.7" },
+    { name = "rb2", editable = "core/rb2" },
+    { name = "rb2-db", editable = "core/rb2-db" },
 ]
 
 [[package]]

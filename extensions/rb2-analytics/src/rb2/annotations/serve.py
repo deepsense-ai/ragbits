@@ -1,8 +1,7 @@
 """Write-time annotation as a ragbits serve extension.
 
-This module is the ONE place the distribution touches ragbits itself; everything else in
-``rb2.annotations`` is a dependency-free contract another host can install alone. It is
-imported only from a ragbits app — which is exactly the situation where ``ragbits`` is present::
+The ``rb2-analytics`` distribution carries this extension and its read API. The
+``rb2.annotations`` contract module retains its standard-library-only implementation::
 
     from rb2.annotations import Annotator
     from rb2.annotations.serve import annotations

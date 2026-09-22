@@ -60,6 +60,7 @@ from .evaluate import (
     ScopedCapability,
     declarations_of,
     has_scope,
+    permissions_for,
     permissions_of,
     permitted_tools,
     require_scope,
@@ -104,7 +105,11 @@ def register(
     and order-independent, like ``rb2.settings.register``. Raises :class:`PermissionsError` at the
     call for a malformed id or a mapping naming an undeclared scope.
     """
-    setattr(app, REGISTRY_ATTR, Declarations.build(scopes, roles, role_names, tenants))
+    declared = Declarations.build(scopes, roles, role_names, tenants)
+    previous = getattr(app, REGISTRY_ATTR, None)
+    if previous is not None and previous != declared:
+        raise ValueError("Conflicting permissions declarations")
+    setattr(app, REGISTRY_ATTR, declared)
 
 
 class _PermissionHooks(TurnHooks):
@@ -131,15 +136,27 @@ class _PermissionHooks(TurnHooks):
         ctx.extras[EXTENSION_ID] = {"scopes": sorted(scopes), "roles": sorted(principal.roles)}
 
 
-def extension() -> Extension:
+def permissions(
+    *,
+    scopes: Iterable[tuple[str, str] | Scope | str] = (),
+    roles: Mapping[str, Iterable[str]] | None = None,
+    role_names: Iterable[str] = (),
+    tenants: Iterable[str] = (),
+) -> Extension:
+    """Return a configured scope catalog for ``app.use()``."""
+    return extension(declarations=Declarations.build(scopes, roles, role_names, tenants))
+
+
+def extension(*, declarations: Declarations | None = None) -> Extension:
     from .router import console_router, router
 
     hooks = _PermissionHooks()
 
     def _configure(app: Any) -> None:
-        declared = getattr(app, REGISTRY_ATTR, None)
-        if isinstance(declared, Declarations):
-            hooks.declared = declared
+        registered = getattr(app, REGISTRY_ATTR, None)
+        if declarations is not None and registered is not None and declarations != registered:
+            raise ValueError("Conflicting permissions factory and registration")
+        hooks.declared = declarations or registered or Declarations.build()
 
     def _config() -> dict:
         # Static and public (the endpoint is unauthenticated): the feature is on and this is the
@@ -175,6 +192,8 @@ __all__ = [
     "declarations_of",
     "extension",
     "has_scope",
+    "permissions",
+    "permissions_for",
     "permissions_of",
     "permitted_tools",
     "register",

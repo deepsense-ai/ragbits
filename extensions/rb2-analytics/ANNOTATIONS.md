@@ -1,8 +1,8 @@
-# rb2-annotations
+# Annotation contract
 
-The host-agnostic **write-time annotation contract**, installable on its own and importable as
-`rb2.annotations` (a PEP 420 namespace package alongside `rb2` core, the same shape as
-`rb2-otel`).
+The **write-time annotation contract** ships in `rb2-analytics` and remains importable as
+`rb2.annotations`. Its types and merge functions use only the standard library; the distribution
+also carries the analytics read API and optional LLM classification support.
 
 Write-time annotations attach **content-free labels** to a conversation as its turn persists —
 topic, language, sensitivity, resolved/unresolved, … — under two contracts:
@@ -12,7 +12,7 @@ topic, language, sensitivity, resolved/unresolved, … — under two contracts:
 - **Best-effort** — every classifier/render/store failure is logged and swallowed; a broken
   annotator can never fail a turn.
 
-This distribution ships only the *contract*, dependency-free (stdlib only):
+The contract module provides:
 
 - `Annotator` / `TurnText` / `AppliedAnnotation` — the dimension declaration and the transient text.
 - `ranked_labels` / `single_label` — payload renderers; `normalize_stored_annotations` — the stored

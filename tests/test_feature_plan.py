@@ -1,0 +1,80 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+import rb2
+from rb2.core.extension import Extension
+from rb2.web.surface import WebSurface
+
+
+def test_plan_explains_overrides_and_each_disable_source(monkeypatch) -> None:
+    app = rb2.create_app()
+    app.use(Extension(id="settings"))
+    app.disable("memory")
+    monkeypatch.setenv("RAGBITS_DISABLE_EXTENSIONS", "feedback")
+    plan = app.inspect_features()
+    settings = plan.explain("settings")
+    assert settings.installed and settings.overridden and settings.enabled and settings.configured
+    assert "app.use" in settings.sources
+    assert plan.explain("memory").enabled is False
+    assert "app.disable" in plan.explain("memory").sources
+    assert plan.explain("feedback").enabled is False
+    assert "RAGBITS_DISABLE_EXTENSIONS" in plan.explain("feedback").sources
+    assert all(feature.bundled is None for feature in plan.features)
+
+
+def test_bundle_does_not_enable_features(tmp_path: Path) -> None:
+    app = rb2.create_app()
+    app.disable("memory")
+    plan = app.inspect_features()
+    plugins = [feature.id for feature in plan.features if feature.ui_required] + ["memory", "future_feature"]
+    manifest = tmp_path / "ragbits-ui.json"
+    manifest.write_text(json.dumps({"plugins": plugins}))
+    verified = plan.validate_frontend(manifest)
+    assert verified.explain("memory").bundled is True
+    assert verified.explain("memory").enabled is False
+    assert verified.explain("future_feature").bundled is True
+    assert verified.explain("future_feature").installed is False
+    assert verified.explain("future_feature").enabled is False
+    assert plan.explain("memory").bundled is None
+
+
+@pytest.mark.parametrize(
+    "payload", [None, {}, {"plugins": "example"}, {"plugins": ["example", "example"]}, {"plugins": []}]
+)
+def test_invalid_or_missing_frontend_fails_before_database_start(tmp_path: Path, payload) -> None:
+    app = rb2.create_app().set_frontend(tmp_path)
+    (tmp_path / "index.html").write_text("<html></html>")
+    if payload is not None:
+        (tmp_path / "ragbits-ui.json").write_text(json.dumps(payload))
+    feature = Extension(id="example", surfaces={"web": WebSurface(tmp_path)})
+    opened = []
+
+    def factory():
+        opened.append(True)
+        raise AssertionError("database must not open")
+
+    with pytest.raises(ValueError, match="manifest"):
+        app.fastapi(extensions={"example": feature}, db_factory=factory)
+    assert not opened
+
+
+def test_host_plan_records_exact_extension_set() -> None:
+    app = rb2.create_app()
+    app.disable("settings")
+    host = app.fastapi(extensions={"settings": Extension(id="settings")})
+    decision = host.state.feature_plan.explain("settings")
+    assert decision.enabled
+    assert "build extensions: included" in decision.sources
+    assert "app.disable" not in decision.sources
+
+
+def test_incompatible_configuration_fails_during_inspection() -> None:
+    def configure(app):
+        raise ValueError("incompatible options")
+
+    app = rb2.create_app().use(Extension(id="example", configure=configure))
+    with pytest.raises(ValueError, match="incompatible"):
+        app.inspect_features()

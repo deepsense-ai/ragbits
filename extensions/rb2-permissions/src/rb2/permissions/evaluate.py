@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Any
 
 from rb2.core.capability import Capability, CapabilityProvider
 from rb2.core.principal import Principal
+from rb2.core.runtime import AgentRuntime
 from rb2.core.tools import ToolSpec
 from rb2.ext.identity import scopes_of as core_scopes_of
 
@@ -67,6 +68,16 @@ def declarations_of(app: Any) -> Declarations:
     hooks = getattr(extension, "hooks", None)
     declared = getattr(hooks, "declared", None)
     return declared if isinstance(declared, Declarations) else Declarations.build()
+
+
+def permissions_for(runtime: AgentRuntime) -> PermissionEvaluator:
+    """Bind the feature service to a live runtime without an HTTP app or state lookup."""
+    database = runtime.db
+    extension = runtime.extensions.get(EXTENSION_ID)
+    declared = getattr(extension.hooks, "declared", None) if extension is not None else None
+    if not isinstance(declared, Declarations):
+        raise RuntimeError("The runtime has no configured permissions feature")
+    return PermissionEvaluator(database, declared)
 
 
 def permissions_of(app: Any) -> PermissionEvaluator:

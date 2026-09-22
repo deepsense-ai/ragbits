@@ -4,8 +4,10 @@ Project analytics as a serve extension: four flat fact tables over records core 
 one HTTP route, and a drag-and-drop pivot dashboard the launcher serves. **Per project** — a scan covers
 a project's whole database, every agent it registers included.
 
-**No tables, no turn hooks, no write-time work.** Installing the distribution turns the feature on;
-until someone opens the panel it costs nothing.
+The distribution ships two independently configurable extension factories: `analytics` for
+reads and `annotations` for optional write-time classification. Annotation imports remain
+`rb2.annotations`; see [the contract](ANNOTATIONS.md). With no dimensions configured the
+annotation hooks are inert.
 
 ```bash
 python -m rb2.analytics --db /tmp/analytics.redb seed --conversations 400 --days 45

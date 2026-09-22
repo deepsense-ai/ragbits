@@ -1,13 +1,13 @@
 """Ragbits session-auth host for applications retaining Ragbits authentication backends."""
 
 import asyncio
+import logging
 from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager, suppress
 from typing import Any, Protocol, runtime_checkable
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
-from loguru import logger
 from ragbits.chat.auth.backends import MultiAuthenticationBackend, OAuth2AuthenticationBackend
 from ragbits.chat.auth.base import AuthenticationBackend
 from ragbits.chat.auth.oauth2_providers import OAuth2Provider, OAuth2Providers
@@ -18,6 +18,8 @@ from rb2.core.limits import FixedWindowLimit
 
 from .auth_destination import ReturnDestination
 from .development_auth import DevelopmentPasswordBackend
+
+logger = logging.getLogger(__name__)
 
 __all__ = ["OAuth2Provider", "OAuth2Providers", "SessionAuth", "User"]
 
@@ -50,7 +52,9 @@ class SessionAuth:
         secure_cookie: bool,
         after_login: Callable[[str], str] | None = None,
         user_model: type[User] = User,
+        oauth_states: OAuthStateStore | None = None,
     ) -> None:
+        self._oauth_states = oauth_states
         self._identity = identity
         self._backend = backend
         self._frontend = frontend_url.rstrip("/")
@@ -216,6 +220,8 @@ class SessionAuth:
         return backend
 
     def _states(self) -> OAuthStateStore:
+        if self._oauth_states is not None:
+            return self._oauth_states
         sessions = getattr(self._backend, "session_store", None)
         if not isinstance(sessions, OAuthStateStore):
             raise HTTPException(status_code=503, detail="OAuth state storage is unavailable")

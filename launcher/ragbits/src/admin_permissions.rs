@@ -33,6 +33,8 @@ pub struct PermissionInfo {
 // Route gates name these constants rather than string literals, so a typo is a compile error
 // instead of a route nobody can reach.
 
+pub const VECTOR_STORE_READ: &str = "vector_store.read";
+pub const VECTOR_STORE_MANAGE: &str = "vector_store.manage";
 pub const WORKFLOWS_READ: &str = "workflows.read";
 pub const WORKFLOWS_MANAGE: &str = "workflows.manage";
 pub const WORKFLOWS_RUN: &str = "workflows.run";
@@ -67,6 +69,20 @@ pub const GOVERNING: &[&str] = &[CONSOLE_USERS_MANAGE, CONSOLE_ROLES_MANAGE];
 
 /// The whole catalogue, in the order the role builder renders it.
 pub const CATALOGUE: &[PermissionInfo] = &[
+    PermissionInfo {
+        id: VECTOR_STORE_READ,
+        group: "Vector store",
+        label: "Read vector indexes",
+        help: "List indexes, browse records and search vectors in configured tenants.",
+        scopable: true,
+    },
+    PermissionInfo {
+        id: VECTOR_STORE_MANAGE,
+        group: "Vector store",
+        label: "Manage vector indexes",
+        help: "Create and delete indexes, store and delete vector records.",
+        scopable: true,
+    },
     PermissionInfo {
         id: WORKFLOWS_READ,
         group: "Workflows",

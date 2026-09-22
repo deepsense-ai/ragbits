@@ -37,7 +37,7 @@ use serde_json::Value;
 
 /// How long a fetched key set is used before it is refetched.
 ///
-/// Mirrors `DEFAULT_JWKS_TTL_S` in `identity/rb2-auth/src/rb2.auth/id_token.py`; a test on each
+/// Mirrors `DEFAULT_JWKS_TTL_S` in `extensions/rb2-auth/src/rb2/auth/id_token.py`; a test on each
 /// side names the other. A planned rotation publishes the new key beside the old one long before
 /// signing with it, so the TTL is for that case and the unknown-`kid` refetch is for the unplanned
 /// one.

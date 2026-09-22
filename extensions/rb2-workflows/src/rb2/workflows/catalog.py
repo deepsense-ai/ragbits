@@ -12,7 +12,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -88,6 +88,7 @@ class WorkflowCatalog:
         configs: WorkflowConfigStore,
         history: WorkflowRunHistory,
         clock: Callable[[], datetime] | None = None,
+        source: Callable[[], Awaitable[Iterable[Workflow[Any, Any]]]] | None = None,
     ) -> None:
         self._workflows: dict[str, Workflow[Any, Any]] = {}
         for workflow in registrations:
@@ -102,9 +103,24 @@ class WorkflowCatalog:
         ):
             if not isinstance(store, protocol):
                 raise TypeError(f"workflows({label}=...) must implement {protocol.__name__}, got {store!r}")
+        self._static = dict(self._workflows)
+        self._source = source
         self.configs = configs
         self.history = history
         self._clock = clock or (lambda: datetime.now(timezone.utc))
+
+    async def refresh(self) -> None:
+        """Atomically replace dynamic descriptors from the application's authoritative source."""
+        if self._source is None:
+            return
+        resolved = dict(self._static)
+        for workflow in await self._source():
+            if not isinstance(workflow, Workflow):
+                raise TypeError("workflow source must return Workflow registrations")
+            if workflow.id in resolved:
+                raise ValueError(f"workflow id {workflow.id!r} is registered twice")
+            resolved[workflow.id] = workflow
+        self._workflows = resolved
 
     # --- lookup ------------------------------------------------------------------------------
 
@@ -125,6 +141,7 @@ class WorkflowCatalog:
     # --- catalogue -----------------------------------------------------------------------------
 
     async def describe(self) -> list[dict[str, Any]]:
+        await self.refresh()
         now = self._clock()
         stored = await self.configs.all()
         recent = await self.history.started_since(now - timedelta(days=7))
@@ -192,10 +209,12 @@ class WorkflowCatalog:
     # --- configuration -------------------------------------------------------------------------
 
     async def config(self, workflow_id: str) -> dict[str, Any]:
+        await self.refresh()
         stored = await self._stored(self.workflow(workflow_id))
         return {"enabled": stored.enabled, "config": stored.config}
 
     async def save_config(self, workflow_id: str, config: Mapping[str, Any], enabled: bool | None) -> None:
+        await self.refresh()
         workflow = self.workflow(workflow_id)
         fixed = workflow.fixed_fields()
         clean = {key: value for key, value in config.items() if key not in fixed}
@@ -213,6 +232,7 @@ class WorkflowCatalog:
         )
 
     async def set_enabled(self, workflow_id: str, enabled: bool) -> None:
+        await self.refresh()
         workflow = self.workflow(workflow_id)
         current = await self._stored(workflow)
         await self.configs.put(workflow.id, StoredConfig(enabled=enabled, config=current.config))
@@ -222,6 +242,7 @@ class WorkflowCatalog:
     async def run(self, workflow_id: str, params: Mapping[str, Any], *, trigger: str = "manual") -> WorkflowRun:
         """Start one run. An inline run is finished when this returns; a background one is queued
         or running (or failed, when the adapter refused to start it)."""
+        await self.refresh()
         workflow = self.workflow(workflow_id)
         if workflow.params is None and trigger == "manual":
             raise WorkflowError(400, "This workflow cannot be run manually")
@@ -292,6 +313,7 @@ class WorkflowCatalog:
         return await self.history.advance(changed)
 
     async def _run(self, workflow_id: str, run_id: str) -> tuple[Workflow[Any, Any], WorkflowRun]:
+        await self.refresh()
         workflow = self.workflow(workflow_id)
         if not RUN_ID_RE.fullmatch(run_id):
             raise WorkflowError(404, "Unknown run")
@@ -330,6 +352,7 @@ class WorkflowCatalog:
         return await self.status(workflow_id, run_id)
 
     async def runs(self, workflow_id: str, limit: int) -> list[WorkflowRun]:
+        await self.refresh()
         workflow = self.workflow(workflow_id)
         if not 1 <= limit <= MAX_RUNS_LIMIT:
             raise WorkflowError(422, f"limit must be between 1 and {MAX_RUNS_LIMIT}")

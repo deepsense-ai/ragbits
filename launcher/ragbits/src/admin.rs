@@ -1145,7 +1145,13 @@ async fn relay_to_project(
             .into_response(),
         Err(response) => *response,
     };
-    if matches!(scope, Scope::SimulationsRead | Scope::SimulationsRun) {
+    if matches!(
+        scope,
+        Scope::SimulationsRead
+            | Scope::SimulationsRun
+            | Scope::VectorStoreRead
+            | Scope::VectorStoreManage
+    ) {
         response.headers_mut().insert(
             hyper::header::CACHE_CONTROL,
             hyper::header::HeaderValue::from_static("no-store"),
@@ -4551,4 +4557,218 @@ mod dataset_disconnect_tests {
             "caller disconnect did not close dataset upstream"
         );
     }
+}
+
+// Vector storage uses fixed routes, project permission gates and per-operation signed tokens.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VectorQuery {
+    tenant: String,
+    cursor: Option<String>,
+    limit: Option<u32>,
+}
+
+fn vector_path(query: &VectorQuery, suffix: &str, browse: bool) -> Result<String, StatusCode> {
+    if query.tenant.trim().is_empty()
+        || query.tenant.chars().count() > 200
+        || query.limit.is_some_and(|n| !(1..=100).contains(&n))
+        || query.cursor.as_ref().is_some_and(|s| s.is_empty() || s.len() > 2048)
+        || (!browse && (query.cursor.is_some() || query.limit.is_some()))
+    {
+        return Err(StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    let mut path =
+        format!("/api/console/vector-store{suffix}?tenant={}", path_segment(&query.tenant));
+    if let Some(cursor) = &query.cursor {
+        path.push_str(&format!("&cursor={}", path_segment(cursor)));
+    }
+    if let Some(limit) = query.limit {
+        path.push_str(&format!("&limit={limit}"));
+    }
+    Ok(path)
+}
+
+fn vector_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && id.as_bytes()[0].is_ascii_alphanumeric()
+        && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+}
+
+pub async fn vector_describe(State(state): State<AppState>, Path(name): Path<String>) -> Response {
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::GET,
+        "/api/console/vector-store",
+        None,
+        Scope::VectorStoreRead,
+        std::time::Duration::from_secs(30),
+    )
+    .await
+}
+
+pub async fn vector_indexes(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    Query(query): Query<VectorQuery>,
+) -> Response {
+    let path = match vector_path(&query, "/indexes", false) {
+        Ok(path) => path,
+        Err(status) => return status.into_response(),
+    };
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::GET,
+        &path,
+        None,
+        Scope::VectorStoreRead,
+        std::time::Duration::from_secs(30),
+    )
+    .await
+}
+
+pub async fn vector_create(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    Query(query): Query<VectorQuery>,
+    Json(body): Json<serde_json::Value>,
+) -> Response {
+    let path = match vector_path(&query, "/indexes", false) {
+        Ok(path) => path,
+        Err(status) => return status.into_response(),
+    };
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::POST,
+        &path,
+        Some(body),
+        Scope::VectorStoreManage,
+        std::time::Duration::from_secs(30),
+    )
+    .await
+}
+
+pub async fn vector_delete(
+    State(state): State<AppState>,
+    Path((name, id)): Path<(String, String)>,
+    Query(query): Query<VectorQuery>,
+) -> Response {
+    if !vector_id(&id) {
+        return StatusCode::UNPROCESSABLE_ENTITY.into_response();
+    }
+    let path = match vector_path(&query, &format!("/indexes/{id}"), false) {
+        Ok(path) => path,
+        Err(status) => return status.into_response(),
+    };
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::DELETE,
+        &path,
+        None,
+        Scope::VectorStoreManage,
+        std::time::Duration::from_secs(30),
+    )
+    .await
+}
+
+pub async fn vector_browse(
+    State(state): State<AppState>,
+    Path((name, id)): Path<(String, String)>,
+    Query(query): Query<VectorQuery>,
+) -> Response {
+    if !vector_id(&id) {
+        return StatusCode::UNPROCESSABLE_ENTITY.into_response();
+    }
+    let path = match vector_path(&query, &format!("/indexes/{id}/records"), true) {
+        Ok(path) => path,
+        Err(status) => return status.into_response(),
+    };
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::GET,
+        &path,
+        None,
+        Scope::VectorStoreRead,
+        std::time::Duration::from_secs(30),
+    )
+    .await
+}
+
+pub async fn vector_upsert(
+    State(state): State<AppState>,
+    Path((name, id)): Path<(String, String)>,
+    Query(query): Query<VectorQuery>,
+    Json(body): Json<serde_json::Value>,
+) -> Response {
+    if !vector_id(&id) {
+        return StatusCode::UNPROCESSABLE_ENTITY.into_response();
+    }
+    let path = match vector_path(&query, &format!("/indexes/{id}/records"), false) {
+        Ok(path) => path,
+        Err(status) => return status.into_response(),
+    };
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::PUT,
+        &path,
+        Some(body),
+        Scope::VectorStoreManage,
+        std::time::Duration::from_secs(30),
+    )
+    .await
+}
+
+pub async fn vector_delete_record(
+    State(state): State<AppState>,
+    Path((name, id, record)): Path<(String, String, String)>,
+    Query(query): Query<VectorQuery>,
+) -> Response {
+    if !vector_id(&id) || !vector_id(&record) {
+        return StatusCode::UNPROCESSABLE_ENTITY.into_response();
+    }
+    let path = match vector_path(&query, &format!("/indexes/{id}/records/{record}"), false) {
+        Ok(path) => path,
+        Err(status) => return status.into_response(),
+    };
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::DELETE,
+        &path,
+        None,
+        Scope::VectorStoreManage,
+        std::time::Duration::from_secs(30),
+    )
+    .await
+}
+
+pub async fn vector_search(
+    State(state): State<AppState>,
+    Path((name, id)): Path<(String, String)>,
+    Query(query): Query<VectorQuery>,
+    Json(body): Json<serde_json::Value>,
+) -> Response {
+    if !vector_id(&id) {
+        return StatusCode::UNPROCESSABLE_ENTITY.into_response();
+    }
+    let path = match vector_path(&query, &format!("/indexes/{id}/search"), false) {
+        Ok(path) => path,
+        Err(status) => return status.into_response(),
+    };
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::POST,
+        &path,
+        Some(body),
+        Scope::VectorStoreRead,
+        std::time::Duration::from_secs(30),
+    )
+    .await
 }

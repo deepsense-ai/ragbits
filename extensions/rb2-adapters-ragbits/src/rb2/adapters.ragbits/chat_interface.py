@@ -966,6 +966,7 @@ def serve_chat_interface(
     *,
     name: str = "chat",
     attachments_in_context: bool = False,
+    bridge_settings_and_feedback: bool = True,
 ) -> Any:
     """Register a v1 ``ChatInterface`` on a ragbits app and mirror its declarative UI config.
 
@@ -975,6 +976,9 @@ def serve_chat_interface(
     ``attachments_in_context`` says how uploads reach the interface (ADR 0101): appended to the
     history as an ``image_url``-shaped user message (the default, readable by any v1 app), or put on
     ``ChatContext.attachments`` in v1's browser shape for an app whose ``chat`` reads them there.
+
+    Set ``bridge_settings_and_feedback=False`` when the application supplies its own settings
+    and feedback factories. The default keeps the v1 form, rating configuration and rating sink.
 
     What carries over: ``ui_customization``'s welcome message, starter questions and header title;
     ``feedback_config`` and ``save_feedback``, bridged onto the ``rb2-feedback`` extension; and
@@ -992,8 +996,9 @@ def serve_chat_interface(
     adapter.history_persistence = instance.history_persistence
     instance.history_persistence = None
 
-    _bridge_feedback(app, instance)
-    _bridge_user_settings(app, instance)
+    if bridge_settings_and_feedback:
+        _bridge_feedback(app, instance)
+        _bridge_user_settings(app, instance)
     _warn_if_upload_handler_cannot_be_cancelled(instance)
 
     # v1 derives `supports_upload` from exactly this (`RagbitsAPI.config`), and ragbits's composer

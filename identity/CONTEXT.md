@@ -3,7 +3,7 @@
 Who a request is for and what it may reach: principals and identity providers, the tenant and
 owner boundaries, shares, embed tokens — and the launcher side, where an administrator is a
 subject the edge asserts. One context for both halves so the identity seam has a single home.
-Home of `identity/rb2-auth`; also speaks for `rb2.core.identity`, `rb2.core.principal`,
+Home of `extensions/rb2-auth`; also speaks for `rb2.core.identity`, `rb2.core.principal`,
 `rb2.serve.identity`, `rb2.serve.shares` and the launcher's `admin_auth`, `identity` and
 `revocation` modules.
 

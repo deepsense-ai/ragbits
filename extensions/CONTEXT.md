@@ -331,3 +331,15 @@ _Avoid_: runner, worker, handler, scheduler
 **Run handle**:
 A background executor's own reference to a run it started; stored with the run, never served.
 _Avoid_: job id, task id, run id (that is the feature's)
+
+### vector store
+
+**Vector index**:
+A tenant's named collection of vector records, with one fixed dimensionality and similarity
+metric, which an operator can browse and search.
+_Avoid_: conversation search, memory (for the index)
+
+**Vector record**:
+One identified vector with optional source text and metadata, replaced as a whole when the same
+ID is stored again within its index.
+_Avoid_: memory, conversation, embedding job

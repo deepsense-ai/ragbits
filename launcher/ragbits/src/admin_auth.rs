@@ -1804,6 +1804,89 @@ mod gate {
         }
     }
 
+    #[tokio::test]
+    async fn vector_routes_enforce_permissions_project_and_query_bounds() {
+        let state = state();
+        settled_account(&state, "root@corp", "admin");
+        scoped_role(
+            &state,
+            "vector-reader",
+            crate::admin_permissions::VECTOR_STORE_READ,
+            &["visible"],
+        );
+        scoped_role(
+            &state,
+            "vector-manager",
+            crate::admin_permissions::VECTOR_STORE_MANAGE,
+            &["visible"],
+        );
+        let reader = settled_account(&state, "reader@corp", "vector-reader");
+        let manager = settled_account(&state, "manager@corp", "vector-manager");
+        let base = "/ragbits/api/agents/visible/vector-store";
+        let index = format!("{base}/indexes?tenant=acme");
+        let records = format!("{base}/indexes/docs/records?tenant=acme");
+        let search = format!("{base}/indexes/docs/search?tenant=acme");
+        let delete = format!("{base}/indexes/docs?tenant=acme");
+        let record = format!("{base}/indexes/docs/records/one?tenant=acme");
+        let secret = "/ragbits/api/agents/secret/vector-store";
+        for (session, method, path, expected) in [
+            (&reader, "GET", base, StatusCode::NOT_FOUND),
+            (&reader, "GET", index.as_str(), StatusCode::NOT_FOUND),
+            (&reader, "GET", records.as_str(), StatusCode::NOT_FOUND),
+            (&reader, "POST", search.as_str(), StatusCode::NOT_FOUND),
+            (&reader, "GET", secret, StatusCode::FORBIDDEN),
+            (&reader, "POST", index.as_str(), StatusCode::FORBIDDEN),
+            (&reader, "PUT", records.as_str(), StatusCode::FORBIDDEN),
+            (&reader, "DELETE", delete.as_str(), StatusCode::FORBIDDEN),
+            (&reader, "DELETE", record.as_str(), StatusCode::FORBIDDEN),
+            (&manager, "GET", base, StatusCode::FORBIDDEN),
+            (&manager, "POST", search.as_str(), StatusCode::FORBIDDEN),
+            (&manager, "POST", index.as_str(), StatusCode::NOT_FOUND),
+            (&manager, "PUT", records.as_str(), StatusCode::NOT_FOUND),
+            (&manager, "DELETE", delete.as_str(), StatusCode::NOT_FOUND),
+            (&manager, "DELETE", record.as_str(), StatusCode::NOT_FOUND),
+        ] {
+            let mut request = Request::builder()
+                .method(method)
+                .uri(path)
+                .header("cookie", format!("{}={session}", admin_accounts::SESSION_COOKIE))
+                .header("content-type", "application/json")
+                .body(Body::from("{}"))
+                .unwrap();
+            request
+                .extensions_mut()
+                .insert(ConnectInfo(std::net::SocketAddr::from(([203, 0, 113, 9], 4444))));
+            let response = crate::server::admin_routes(&state)
+                .with_state(state.clone())
+                .oneshot(request)
+                .await
+                .unwrap();
+            assert_eq!(response.status(), expected, "{method} {path}");
+        }
+        for suffix in [
+            "/indexes?tenant=acme&limit=5",
+            "/indexes/docs/records?tenant=acme&limit=101",
+            "/indexes/docs/records?tenant=acme&limit=0",
+            "/indexes/a%2Fb/records?tenant=acme",
+            "/indexes/docs/records?tenant=",
+        ] {
+            let mut request = Request::builder()
+                .uri(format!("{base}{suffix}"))
+                .header("cookie", format!("{}={reader}", admin_accounts::SESSION_COOKIE))
+                .body(Body::empty())
+                .unwrap();
+            request
+                .extensions_mut()
+                .insert(ConnectInfo(std::net::SocketAddr::from(([203, 0, 113, 9], 4444))));
+            let response = crate::server::admin_routes(&state)
+                .with_state(state.clone())
+                .oneshot(request)
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY, "{suffix}");
+        }
+    }
+
     /// Simulations: every read passes `simulations.read`, starting and cancelling pass
     /// `simulations.run`, neither implies the other, and both are narrowed to the project in the
     /// path. A call that clears its gate and the launcher's shape checks reaches the relay, which

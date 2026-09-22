@@ -1,0 +1,18 @@
+[project]
+name = "rb2-vector-store"
+version = "0.1.0"
+description = "Vector indexes with local storage, replaceable backends and console inspection"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["rb2", "rb2-db", "fastapi>=0.115", "pydantic>=2.7"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/rb2.vector_store"]
+
+[tool.uv.sources]
+rb2 = { workspace = true }
+rb2-db = { workspace = true }

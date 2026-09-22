@@ -34,11 +34,11 @@ import contextlib
 import copy
 import logging
 import time
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from typing import Any
 
 from ag_ui.core import BaseEvent, RunAgentInput, RunErrorEvent
-from rb2.db import Database
+from rb2.db import Database, apply_schemas
 
 from rb2.history.blobs import RecordBlobStore
 from rb2.history.memory_journal import MemoryJournalStore, PayloadCipher
@@ -82,8 +82,9 @@ from .events import (
     new_id,
     user_message_event,
 )
-from .extension import Extension, ExtensionRoster
+from .extension import Extension, ExtensionRoster, resolve_identity
 from .hooks import TurnHooks
+from .identity import IdentityContribution, UserDirectory
 from .persistence import (
     PersistencePolicy,
     PersistencePolicyError,
@@ -93,6 +94,7 @@ from .persistence import (
 )
 from .principal import Principal
 from .registration import user_context_from
+from .schemas import installed_schemas, schema_owners
 from .session_store import RedbSessionStore, delete_sessions
 from .store import AguiStore, Permission, owned_by, redacted_events
 
@@ -358,6 +360,7 @@ class AgentRuntime:
         access: AccessPolicy | None = None,
         erase_usage: str = "tombstone",
         upload_limits: UploadLimits | None = None,
+        identity: IdentityContribution | None = None,
     ) -> None:
         if erase_usage not in ERASE_USAGE_MODES:
             raise ValueError(f"erase_usage must be one of {ERASE_USAGE_MODES}, got {erase_usage!r}")
@@ -400,6 +403,10 @@ class AgentRuntime:
         # against it minutes later — those two must never consult different policies.
         self.access: AccessPolicy = access or resolve_access(self.extensions)
         self.active_turns = _ActiveTurns()
+        self._owned_runs: set[asyncio.Task] = set()
+        self._closing = False
+        self._identity = identity if identity is not None else resolve_identity(self.extensions)
+        self._directory: UserDirectory | None = None
         if db is not None:
             self.open(db, adapters)
 
@@ -412,6 +419,9 @@ class AgentRuntime:
         call, once the server owns its database. ``adapters`` left ``None`` keeps whatever the
         constructor was given; a runtime with neither raises at the first turn, not silently.
         ``user_names`` replaces the directory lookup when it, too, needs the database."""
+        if self.is_open:
+            raise RuntimeError("AgentRuntime is already open")
+        self._closing = False
         self._db = db
         if adapters is not None:
             self._adapters = adapters
@@ -428,6 +438,91 @@ class AgentRuntime:
         """
         self._db = None
         self._adapters = None
+        self._directory = None
+
+    @property
+    def identity(self) -> IdentityContribution | None:
+        """The configured principal-resolution seam; HTTP request context stays with its caller."""
+        self.db
+        return self._identity
+
+    @property
+    def directory(self) -> UserDirectory | None:
+        """The current lifespan's user directory, constructed only when requested."""
+        database = self.db
+        if self._directory is None and self._identity is not None and self._identity.directory is not None:
+            self._directory = self._identity.directory(database)
+        return self._directory
+
+    @contextlib.asynccontextmanager
+    async def lifespan(
+        self, db_factory: Callable[[], Database], adapters: dict[str, AgentAdapter] | None = None
+    ) -> AsyncIterator[AgentRuntime]:
+        """Own a headless database, schemas, channels and turns without constructing an HTTP host.
+
+        The supplied factory opens at entry. HTTP extension lifespans, mounts and serving/replication
+        policy belong to the HTTP host and are not started by this core resource context.
+        """
+        if self.is_open:
+            raise RuntimeError("AgentRuntime is already open")
+        async with contextlib.AsyncExitStack() as resources:
+            database = db_factory()
+            resources.callback(database.close)
+            schema_task = asyncio.create_task(
+                asyncio.to_thread(
+                    apply_schemas, database, installed_schemas(self.extensions), schema_owners(self.extensions)
+                )
+            )
+            try:
+                await asyncio.shield(schema_task)
+            except asyncio.CancelledError:
+                while not schema_task.done():
+                    try:
+                        await asyncio.shield(schema_task)
+                    except asyncio.CancelledError:
+                        continue
+                schema_task.result()
+                raise
+            self.open(database, adapters)
+            resources.callback(self.close)
+            resources.push_async_callback(self.drain)
+            channels: list[asyncio.Task] = []
+            try:
+                for extension in self.extensions.values():
+                    if extension.channel is not None and extension.channel.start is not None:
+                        channels.append(
+                            asyncio.create_task(extension.channel.start(self), name=f"channel:{extension.id}")
+                        )
+                # Surface immediate startup failures before handing resources to a worker.
+                await asyncio.sleep(0)
+                for task in channels:
+                    if task.done():
+                        task.result()
+                yield self
+            finally:
+                for task in channels:
+                    task.cancel()
+                if channels:
+                    await asyncio.gather(*channels, return_exceptions=True)
+
+    async def drain(self) -> None:
+        """Refuse new turns, then cancel and join only this runtime's producers before closing."""
+        self._closing = True
+        tasks = tuple(self._owned_runs)
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            joined = asyncio.gather(*tasks, return_exceptions=True)
+            try:
+                await asyncio.shield(joined)
+            except asyncio.CancelledError:
+                while not joined.done():
+                    try:
+                        await asyncio.shield(joined)
+                    except asyncio.CancelledError:
+                        continue
+                joined.result()
+                raise
 
     @property
     def db(self) -> Database:
@@ -480,14 +575,34 @@ class AgentRuntime:
                 )
         return merge_capabilities(parts)
 
-    async def run_turn(self, principal: Principal, run_input: RunAgentInput, *, channel: str) -> TurnHandle:
-        """Authorize and start a turn, retaining database admission until its task finishes."""
+    async def run_turn(
+        self, principal: Principal, run_input: RunAgentInput, *, channel: str, adapter: AgentAdapter | None = None
+    ) -> TurnHandle:
+        """Authorize and start a turn, retaining admission until its task finishes.
+
+        A trusted channel may supply a turn-local adapter (ADR 0138). It is never added to
+        the public adapter registry; access checks, hooks, persistence and cancellation remain
+        the same. The registered agent name in forwarded properties still identifies the turn.
+        """
+        if adapter is not None:
+            forwarded = run_input.forwarded_props
+            if not isinstance(forwarded, dict) or forwarded.get("agent") != adapter.sdk:
+                raise ValueError("A turn-local adapter must match the requested agent name")
+        if self._closing:
+            raise RuntimeError("AgentRuntime is closing")
+        self.db
         if not run_input.thread_id:
             run_input = run_input.model_copy(update={"thread_id": new_id()})
-        return await self._start_turn(principal, run_input, channel=channel, claimed=False)
+        return await self._start_turn(principal, run_input, channel=channel, claimed=False, adapter=adapter)
 
     async def _start_turn(
-        self, principal: Principal, run_input: RunAgentInput, *, channel: str, claimed: bool
+        self,
+        principal: Principal,
+        run_input: RunAgentInput,
+        *,
+        channel: str,
+        claimed: bool,
+        adapter: AgentAdapter | None = None,
     ) -> TurnHandle:
         """Start one agent turn for ``principal`` and return its handle.
 
@@ -548,7 +663,9 @@ class AgentRuntime:
                 # Re-read and re-authorize after admission: the preceding run may have
                 # committed between the initial access check and acquiring the claim.
                 with db.claim_scope(claim):
-                    handle = await self._start_turn(principal, run_input, channel=channel, claimed=True)
+                    handle = await self._start_turn(
+                        principal, run_input, channel=channel, claimed=True, adapter=adapter
+                    )
             except BaseException:
                 claim.close()
                 raise
@@ -597,9 +714,12 @@ class AgentRuntime:
                 channel,
                 queue,
                 delivery,
+                adapter,
             )
         )
         handle._task = task
+        self._owned_runs.add(task)
+        task.add_done_callback(self._owned_runs.discard)
         _inflight_runs.add(task)
         task.add_done_callback(_inflight_runs.discard)
         return handle
@@ -615,6 +735,7 @@ class AgentRuntime:
         channel: str,
         queue: asyncio.Queue,
         delivery: _Delivery,
+        adapter: AgentAdapter | None = None,
     ) -> None:
         """Run one agent turn to completion and record it, pushing typed events onto ``queue``.
 
@@ -626,7 +747,6 @@ class AgentRuntime:
         """
         tenant_id = principal.tenant_key
         db = self.db
-        adapter: AgentAdapter | None = None
         ctx: TurnContext | None = None
         buffered: list[dict] = []
         user = None
@@ -640,7 +760,10 @@ class AgentRuntime:
             forwarded = payload.forwarded_props if isinstance(payload.forwarded_props, dict) else {}
             requested = forwarded.get("agent") or default_agent()
             sdk = row["sdk"] if row else str(requested)
-            adapter = self.adapters.get(sdk)
+            if adapter is not None and adapter.sdk != sdk:
+                await queue.put(RunErrorEvent(message="conversation adapter mismatch", code="adapter_mismatch"))
+                return
+            adapter = adapter or self.adapters.get(sdk)
             if adapter is None and row is None and not forwarded.get("agent") and self.adapters:
                 # No explicit selection and the env default isn't served here (e.g. a RagbitsApp
                 # with its own registry): the first registered agent is the default.

@@ -121,9 +121,8 @@ plugins:
             - extensions/rb2-workflows/src
             - extensions/rb2-simulations/src
             - extensions/rb2-otel/src
-            - identity/rb2-auth/src
-            - analytics/rb2-annotations/src
-            - analytics/rb2-analytics/src
+            - extensions/rb2-auth/src
+            - extensions/rb2-analytics/src
           options:
             docstring_style: google
             show_root_heading: true

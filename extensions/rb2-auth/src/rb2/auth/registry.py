@@ -38,7 +38,7 @@ from dataclasses import dataclass, field
 from typing import Literal, Protocol
 
 from rb2.core.limits import FixedWindowLimit
-from rb2.db import Database
+from rb2.ext.http import FixedWindowLimit
 
 from .backends import AuthConfig
 from .config import sign_in_starts_per_hour

@@ -151,6 +151,7 @@ class MemoryTurn:
     user_id: str
     conversation_id: str
     user_text: str
+    channel_id: str = "web"
 
 
 class MemoryRefused(Exception):

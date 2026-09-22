@@ -1,4 +1,4 @@
-"""``rb2-annotations`` is an optional dependency: the serve layer imports and runs without it.
+"""``rb2-analytics`` is an optional dependency: the serve layer imports and runs without it.
 
 Since the pivot the annotation *wiring* lives in the distribution itself
 (``rb2.annotations.serve`` — a serve extension the app enables with ``app.use(annotations(...))``),
@@ -11,7 +11,7 @@ declares no entry point, so there is nothing to discover — but it does mean th
 proved with discovery out of the way, which the explicit ``extensions={}`` below does.
 
 The absence is simulated in a subprocess with a real import-blocking finder — the honest proof,
-since the package IS installed in this workspace.
+since the module IS installed in this workspace.
 """
 
 from __future__ import annotations

@@ -237,6 +237,7 @@ session_auth = SessionAuth(
     backend,
     identity=identity,  # async require_user(request) -> ApplicationUser | None
     user_model=ApplicationUser,
+    oauth_states=oauth_state_store,  # optional; independent of browser session storage
     frontend_url="https://chat.example.com",
     secure_cookie=True,
     after_login=lambda destination: destination,

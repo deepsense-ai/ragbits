@@ -56,6 +56,7 @@ from rb2.core.extension import (
     Extension,
     ExtensionRoster,
 )
+from rb2.core.identity import IdentityContribution
 from rb2.core.persistence import PersistencePolicy
 from rb2.core.principal import Principal
 from rb2.core.runtime import AgentRuntime, InvalidConversationTitle
@@ -63,6 +64,7 @@ from rb2.history.memory_journal import PayloadCipher
 
 from .configuration import ApplicationConfig
 from .console_reads import console_reads_router
+from .feature_plan import FeaturePlan
 from .identity import (
     get_principal,
 )
@@ -279,6 +281,9 @@ def build_fastapi_app(
         classify_inline=classify_inline,
     )
     resolved_extensions = config.extensions
+    feature_plan = FeaturePlan.resolve(_application, resolved_extensions, exact=extensions is not None)
+    if _application is not None and _application._frontend_dir is not None:
+        feature_plan = feature_plan.validate_frontend(_application._frontend_dir / "ragbits-ui.json")
     no_auth = config.no_auth
     # The runtime (ADR 0034): the whole turn lifecycle and the reads over it. Constructed
     # here so the channels can mount against it; opened in the lifespan, once the server owns
@@ -288,6 +293,7 @@ def build_fastapi_app(
     # no feature distribution (ADR 0037, ADR 0039).
     runtime = AgentRuntime(
         extensions=resolved_extensions,
+        identity=IdentityContribution(config.identity_providers, config.user_directory),
         rosters=rosters,
         erase_usage=config.erase_usage,
         epilogue=epilogue or [],
@@ -301,6 +307,7 @@ def build_fastapi_app(
     lifecycle = ApplicationLifecycle(runtime, config, db=db, db_factory=db_factory, mounts=mounts or ())
     app = FastAPI(title="Unified AG-UI server", lifespan=lifecycle.lifespan)
     app.state.configuration = config
+    app.state.feature_plan = feature_plan
     app.state.lifecycle = lifecycle
     app.state.memory_cipher = memory_cipher
 

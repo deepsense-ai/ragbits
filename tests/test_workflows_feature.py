@@ -416,3 +416,42 @@ async def test_the_run_history_contract_check_accepts_the_reference_and_rejects_
 
     with pytest.raises(AssertionError, match="stale non-terminal write replaced a terminal run"):
         await verify_run_history(BlindHistory())
+
+
+@pytest.mark.asyncio
+async def test_dynamic_workflows_refresh_for_listing_and_execution():
+    current = []
+
+    async def source():
+        return list(current)
+
+    async def execute(context):
+        return RunResult(status="success", summary=context.workflow_id)
+
+    catalog = WorkflowCatalog([], configs=MemoryConfigStore(), history=MemoryRunHistory(), source=source)
+    assert await catalog.describe() == []
+    current.append(
+        Workflow(id="new-task", title="New task", executor=execute, params=ops.DigestParams, enabled_by_default=True)
+    )
+    assert [row["id"] for row in await catalog.describe()] == ["new-task"]
+    run = await catalog.run("new-task", {})
+    assert run.status == "success"
+    current.clear()
+    with pytest.raises(WorkflowError, match="Unknown workflow"):
+        await catalog.run("new-task", {})
+
+
+@pytest.mark.asyncio
+async def test_dynamic_workflows_cannot_replace_static_registrations():
+    async def execute(context):
+        return RunResult(status="success")
+
+    workflow = Workflow(id="fixed", title="Fixed", executor=execute)
+
+    async def source():
+        return [workflow]
+
+    catalog = WorkflowCatalog([workflow], configs=MemoryConfigStore(), history=MemoryRunHistory(), source=source)
+    with pytest.raises(ValueError, match="registered twice"):
+        await catalog.describe()
+    assert catalog.workflow("fixed") is workflow

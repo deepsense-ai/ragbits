@@ -388,5 +388,5 @@ def test_without_an_llm_client_the_message_names_the_install(monkeypatch, caplog
         built = build_all(document, default_model=MODEL)
 
     assert built == {}
-    assert "rb2-annotations[llm]" in caplog.text
+    assert "rb2-analytics[llm]" in caplog.text
     assert sum(record.levelname == "ERROR" for record in caplog.records) == 1, "one line, not one per dimension"

@@ -21,8 +21,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterable
 from contextlib import asynccontextmanager
+from copy import deepcopy
 from pathlib import Path
 from typing import Any, Literal, Protocol, get_args
 
@@ -204,13 +205,34 @@ def notify_sinks(app: Any, request: FeedbackRequest, principal: Any) -> None:
     task.add_done_callback(tracked.discard)
 
 
-def extension() -> Extension:
+def feedback(*, sinks: Iterable[FeedbackSink] = (), config: dict | None = None) -> Extension:
+    """Return configured ratings and downstream sinks for ``app.use()``."""
+    return extension(sinks=tuple(sinks), config=deepcopy(config))
+
+
+def extension(*, sinks: Iterable[FeedbackSink] = (), config: dict | None = None) -> Extension:
     from .router import router
 
-    registrations: dict[str, Any] = {"sinks": [], "config": {}}
+    configured_sinks = tuple(sinks)
+    configured = deepcopy(config or {})
+    registrations: dict[str, Any] = {"sinks": list(configured_sinks), "config": configured}
 
     def _configure(app: Any) -> None:
-        registrations.update(getattr(app, _REGISTRY_ATTR, None) or {})
+        registered = getattr(app, _REGISTRY_ATTR, None) or {"sinks": [], "config": {}}
+        legacy_config = registered["config"]
+        for key in configured.keys() & legacy_config.keys():
+            left, right = configured[key], legacy_config[key]
+            if isinstance(left, dict) and isinstance(right, dict):
+                conflict = any(left[field] != right[field] for field in left.keys() & right.keys())
+            else:
+                conflict = left != right
+            if conflict:
+                raise ValueError(f"Conflicting feedback factory and registration for {key!r}")
+        registrations["config"] = _merge_over(deepcopy(legacy_config), configured)
+        registrations["sinks"] = list(configured_sinks)
+        for sink in registered["sinks"]:
+            if sink not in registrations["sinks"]:
+                registrations["sinks"].append(sink)
 
     def _config() -> dict:
         return _merge_over(_defaults(), registrations["config"])
@@ -242,6 +264,7 @@ __all__ = [
     "FeedbackStore",
     "Rating",
     "extension",
+    "feedback",
     "notify_sinks",
     "register",
 ]

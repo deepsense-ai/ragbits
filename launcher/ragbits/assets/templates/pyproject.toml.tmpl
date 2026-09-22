@@ -15,6 +15,6 @@ package = false
 # Dev builds point at a ragbits checkout; swap for published versions once the packages release.
 [tool.uv.sources]
 ragbits = { path = "{{ragbits_repo}}/core/rb2", editable = true }
-rb2-auth = { path = "{{ragbits_repo}}/identity/rb2-auth", editable = true }
-rb2-annotations = { path = "{{ragbits_repo}}/analytics/rb2-annotations", editable = true }
+rb2-auth = { path = "{{ragbits_repo}}/extensions/rb2-auth", editable = true }
+rb2-analytics = { path = "{{ragbits_repo}}/extensions/rb2-analytics", editable = true }
 rb2-adapters-{{adapter_slug}} = { path = "{{ragbits_repo}}/extensions/rb2-adapters-{{adapter_slug}}", editable = true }

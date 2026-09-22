@@ -27,9 +27,14 @@ the HTTP layer (FastAPI) in through this package's ``__init__`` (ADR 0037).
 from __future__ import annotations
 
 import importlib
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ._brand import BRAND, BRAND_DISPLAY, EVENT_NAMESPACE
+
+if TYPE_CHECKING:
+    from .serve.application import RagbitsApp as RagbitsApp
+    from .serve.application import UIConfig as UIConfig
+    from .serve.application import create_app as create_app
 
 _PUBLIC: dict[str, str] = {
     # the application object and the server — rb2.serve

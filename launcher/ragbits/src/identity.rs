@@ -62,6 +62,8 @@ pub enum Scope {
     /// The project's analytics read model, which spans every tenant in its database.
     Analytics,
     AnalyticsQuery,
+    VectorStoreRead,
+    VectorStoreManage,
     WorkflowsRead,
     WorkflowsManage,
     WorkflowsRun,
@@ -108,6 +110,8 @@ impl Scope {
             Self::Admin => "admin",
             Self::Analytics => "analytics",
             Self::AnalyticsQuery => "analytics-query",
+            Self::VectorStoreRead => "vector-store-read",
+            Self::VectorStoreManage => "vector-store-manage",
             Self::WorkflowsRead => "workflows-read",
             Self::WorkflowsManage => "workflows-manage",
             Self::WorkflowsRun => "workflows-run",

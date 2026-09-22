@@ -512,6 +512,34 @@ pub(crate) fn admin_routes(state: &AppState) -> Router<AppState> {
             "/ragbits/api/agents/{name}/workflows/{id}/runs/{run}/cancel",
             axum::routing::post(admin::workflow_run_cancel.layer(need(perm::WORKFLOWS_RUN))),
         )
+        .route(
+            "/ragbits/api/agents/{name}/vector-store",
+            get(admin::vector_describe.layer(need(perm::VECTOR_STORE_READ))),
+        )
+        .route(
+            "/ragbits/api/agents/{name}/vector-store/indexes",
+            get(admin::vector_indexes.layer(need(perm::VECTOR_STORE_READ)))
+                .post(admin::vector_create.layer(need(perm::VECTOR_STORE_MANAGE))),
+        )
+        .route(
+            "/ragbits/api/agents/{name}/vector-store/indexes/{id}",
+            axum::routing::delete(admin::vector_delete.layer(need(perm::VECTOR_STORE_MANAGE))),
+        )
+        .route(
+            "/ragbits/api/agents/{name}/vector-store/indexes/{id}/records",
+            get(admin::vector_browse.layer(need(perm::VECTOR_STORE_READ)))
+                .put(admin::vector_upsert.layer(need(perm::VECTOR_STORE_MANAGE))),
+        )
+        .route(
+            "/ragbits/api/agents/{name}/vector-store/indexes/{id}/records/{record}",
+            axum::routing::delete(
+                admin::vector_delete_record.layer(need(perm::VECTOR_STORE_MANAGE)),
+            ),
+        )
+        .route(
+            "/ragbits/api/agents/{name}/vector-store/indexes/{id}/search",
+            post(admin::vector_search.layer(need(perm::VECTOR_STORE_READ))),
+        )
         // A project's simulations (`ragbits.simulations.v1`): five fixed relays, reads under
         // `simulations.read` and every mutation — starting and cancelling — under `simulations.run`.
         .route(

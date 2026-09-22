@@ -146,6 +146,10 @@ class MemoryPolicy:
     def __init__(self, extractor: MemoryExtractor | None = None) -> None:
         self._extractor = extractor
 
+    def allows_channel(self, channel_id: str) -> bool:
+        """Whether turns on this channel may read or extract memory (ADR 0138)."""
+        return True
+
     # --- 1. extract -------------------------------------------------------------------------------
 
     async def extract(self, turn: MemoryTurn, existing: Sequence[MemoryEntry]) -> list[MemoryCandidate]:

@@ -2,8 +2,8 @@
 
 The launcher-only read model and the labelling vocabulary it exists to count: annotations written
 in the turn transaction, and the facts, pulse and spend read back from the record — in the project's
-own process, or by its host for the console (ADR 0127). Home of `analytics/rb2-analytics` and
-`analytics/rb2-annotations`; also speaks for the shared calculation in `core/rb2-db/analytics`,
+own process, or by its host for the console (ADR 0127). Implementation in
+`extensions/rb2-analytics`; also speaks for the shared calculation in `core/rb2-db/analytics`,
 the launcher's `analytics_layout.rs` and the console's analytics page.
 
 ## Language

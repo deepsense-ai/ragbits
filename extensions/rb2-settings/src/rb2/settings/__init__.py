@@ -25,6 +25,7 @@ resent them each request, so the browser was their scope; per user is what repro
 from __future__ import annotations
 
 import logging
+from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
@@ -59,7 +60,10 @@ def register(app: Any, *, form: dict[str, Any] | None) -> None:
         return
     if not isinstance(form, dict):
         raise TypeError(f"settings form must be a JSON Schema object, got {type(form).__name__}")
-    setattr(app, _REGISTRY_ATTR, form)
+    previous = getattr(app, _REGISTRY_ATTR, None)
+    if previous is not None and previous != form:
+        raise ValueError("Conflicting settings forms")
+    setattr(app, _REGISTRY_ATTR, deepcopy(form))
 
 
 class _SettingsHooks(TurnHooks):
@@ -109,13 +113,23 @@ class _SettingsHooks(TurnHooks):
         ctx.extras[EXTENSION_ID] = {"values": {**salvage_values(self.form, stored), **forwarded}}
 
 
-def extension() -> Extension:
+def settings(*, form: dict[str, Any] | None) -> Extension:
+    """Return a configured settings feature for ``app.use()``."""
+    if form is not None and not isinstance(form, dict):
+        raise TypeError("settings form must be a JSON Schema object")
+    return extension(form=deepcopy(form))
+
+
+def extension(*, form: dict[str, Any] | None = None) -> Extension:
     from .router import router
 
     hooks = _SettingsHooks()
 
     def _configure(app: Any) -> None:
-        hooks.form = getattr(app, _REGISTRY_ATTR, None)
+        registered = getattr(app, _REGISTRY_ATTR, None)
+        if form is not None and registered is not None and form != registered:
+            raise ValueError("Conflicting settings factory and registration")
+        hooks.form = deepcopy(form if form is not None else registered)
         if hooks.form is not None and (skipped := unsupported_fields(hooks.form)):
             logger.warning(
                 "settings form declares field(s) this panel cannot render: %s — the panel lists "
@@ -149,4 +163,4 @@ def extension() -> Extension:
     )
 
 
-__all__ = ["EXTENSION_ID", "SettingsValidationError", "extension", "register"]
+__all__ = ["EXTENSION_ID", "SettingsValidationError", "extension", "register", "settings"]

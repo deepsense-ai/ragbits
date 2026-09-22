@@ -74,12 +74,12 @@ jobs:
         run: >-
           uv run pytest
           --cov=core/rb2/src
-          --cov=identity/rb2-auth/src
+          --cov=extensions/rb2-auth/src
           --cov=extensions/rb2-otel/src
           --cov=extensions/rb2-adapters-claude/src
           --cov=extensions/rb2-adapters-openai/src
           --cov=extensions/rb2-adapters-pydantic/src
-          --cov=analytics/rb2-annotations/src
+          --cov=extensions/rb2-analytics/src
           --cov=extensions/rb2-bugreports/src
           --cov=extensions/rb2-connections/src
           --cov=extensions/rb2-feedback/src
@@ -206,7 +206,7 @@ jobs:
           uv build --wheel --package ragbits --out-dir infra/docker/agent/wheels
           uv build --wheel --package rb2-auth --out-dir infra/docker/agent/wheels
           uv build --wheel --package rb2-db --out-dir infra/docker/agent/wheels
-          uv build --wheel --package rb2-annotations --out-dir infra/docker/agent/wheels
+          uv build --wheel --package rb2-analytics --out-dir infra/docker/agent/wheels
 
       # The image installs wheels, so only wheels ride the build context above — but these three are
       # published distributions and an unbuildable sdist would be found by whoever consumed one,

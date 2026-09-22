@@ -546,6 +546,8 @@ pub fn built_in_roles(now: &str) -> Vec<RoleRow> {
     ]));
     let mut admin = manager.clone();
     admin.extend(unscoped(&[
+        p::VECTOR_STORE_READ,
+        p::VECTOR_STORE_MANAGE,
         p::WORKFLOWS_READ,
         p::WORKFLOWS_MANAGE,
         p::WORKFLOWS_RUN,

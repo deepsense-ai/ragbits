@@ -38,8 +38,8 @@ agent editing one of these paths reads the context named here.
 | Channels | `channels/` | `core/rb2/src/rb2/core/channel.py`, `core/rb2/src/rb2/web/` |
 | Analytics | `analytics/` | `core/rb2-db/analytics` (the shared calculation); `launcher/ragbits/src/analytics_layout.rs`; `launcher/console/src/analytics` |
 
-Identity and Analytics are *contexts*, not packages: `rb2-auth`, `rb2-analytics` and
-`rb2-annotations` are extensions by packaging and contexts by vocabulary. Adapters live under
+Identity and Analytics are *contexts*, not packages: `rb2-auth` and `rb2-analytics`
+are distributions under `extensions/` and contexts by vocabulary. Adapters live under
 `extensions/` because they install the same way (entry points), but their words are Conversation's.
 
 ## Relationships
@@ -55,7 +55,7 @@ Identity and Analytics are *contexts*, not packages: `rb2-auth`, `rb2-analytics`
 - **Identity → Serving & Ops**: the administrator gates the launcher API; the user directory is
   read through the launcher by the console.
 - **Analytics → Conversation**: writes annotations inside the turn transaction (through
-  `rb2-annotations`); reads turns, usage and messages in-process from the embedded history.
+  `rb2-analytics`); reads turns, usage and messages in-process from the embedded history.
 - **Analytics ← Serving & Ops**: the console asks the launcher, which asks the project's host
   (ADR 0127); launcher-supervised access to it comes from Identity.
 

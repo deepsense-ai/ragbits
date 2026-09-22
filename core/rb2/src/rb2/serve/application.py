@@ -27,10 +27,10 @@ from __future__ import annotations
 
 import copy
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from rb2.core.artifacts import UploadLimits
 from rb2.core.epilogue import DEFAULT_EPILOGUE_BUDGET_S, EpilogueProducer
@@ -38,6 +38,17 @@ from rb2.core.extension import Extension, RestPlacement
 from rb2.core.registration import AgentFunction, AgentRegistration, build_adapters_for, register_agent, rosters_for
 
 from .mounts import LifespanFactory, Mount, MountRegistry, StaticSite
+
+if TYPE_CHECKING:
+    from fastapi import APIRouter, FastAPI
+    from rb2.db import Database
+
+    from rb2.core.adapter import AgentAdapter
+    from rb2.core.extension import ExtensionRoster
+    from rb2.core.persistence import PersistencePolicy
+    from rb2.history.memory_journal import PayloadCipher
+
+    from .feature_plan import FeaturePlan
 
 
 @dataclass
@@ -361,30 +372,69 @@ class RagbitsApp:
 
         return resolve_extensions(overrides=self._extension_overrides, disabled=self._disabled_extensions)
 
+    def inspect_features(self, frontend_manifest: str | Path | None = None) -> FeaturePlan:
+        """Resolve and validate features without opening resources; optionally verify their UI bundle."""
+        from .configuration import ApplicationConfig
+        from .feature_plan import FeaturePlan
+
+        config = ApplicationConfig.resolve(
+            application=self, extensions=None, adapters={}, erase_usage="tombstone", classify_inline=False
+        )
+        plan = FeaturePlan.resolve(self, config.extensions)
+        if frontend_manifest is not None:
+            plan = plan.validate_frontend(frontend_manifest)
+        return plan
+
     # --- serving ---------------------------------------------------------------------------
 
-    def fastapi(self, **overrides: Any) -> Any:
-        """The FastAPI app serving this application's agents and UI config.
+    def fastapi(
+        self,
+        *,
+        adapters: dict[str, AgentAdapter] | None = None,
+        db: Database | None = None,
+        erase_usage: Literal["tombstone", "delete"] = "tombstone",
+        memory_cipher: PayloadCipher | None = None,
+        epilogue: list[EpilogueProducer] | None = None,
+        classify_inline: bool | None = None,
+        epilogue_budget_s: float | None = None,
+        extensions: dict[str, Extension] | None = None,
+        extra_routers: list[tuple[APIRouter, str]] | None = None,
+        rosters: Mapping[str, ExtensionRoster] | None = None,
+        cors_origins: Sequence[str] | None = None,
+        db_factory: Callable[[], Database] | None = None,
+        persistence_policy: PersistencePolicy | None = None,
+        defer_title: bool = False,
+        mounts: Sequence[Mount] | None = None,
+    ) -> FastAPI:
+        """Build the HTTP host with explicit, statically checked options.
 
-        Sign-in is not configured here: it is a serve extension like any other, turned on by
-        installing ``rb2-auth`` and parameterized with ``app.use(auth(...))``.
+        Optional routers, mounts, rosters and epilogue settings default to this application's
+        declarations. An explicit empty collection replaces them. The database opens only at
+        lifespan entry; passing both an open database and a factory is rejected at build time.
+        Sign-in remains an identity extension configured through ``use()``.
         """
         from .app import build_fastapi_app
 
-        # An empty app is still an explicit registry. Never fall through to the deprecated
-        # process-global registrations (or build adapters the caller explicitly replaced).
-        if "adapters" not in overrides or overrides["adapters"] is None:
-            overrides["adapters"] = build_adapters_for(self._registry)
-        overrides.setdefault("rosters", rosters_for(self._registry))
-        if self._routers:
-            overrides.setdefault("extra_routers", list(self._routers))
-        if self._mounts.declared:
-            overrides.setdefault("mounts", self._mounts.resolve())
-        if self._epilogue:
-            overrides.setdefault("epilogue", self._epilogue)
-            overrides.setdefault("classify_inline", self._epilogue_classify_inline)
-            overrides.setdefault("epilogue_budget_s", self._epilogue_budget_s)
-        return build_fastapi_app(**overrides, _application=self)
+        if db is not None and db_factory is not None:
+            raise ValueError("Pass either db or db_factory, not both")
+        return build_fastapi_app(
+            adapters=build_adapters_for(self._registry) if adapters is None else adapters,
+            rosters=rosters_for(self._registry) if rosters is None else rosters,
+            db=db,
+            db_factory=db_factory,
+            erase_usage=erase_usage,
+            memory_cipher=memory_cipher,
+            extensions=extensions,
+            extra_routers=list(self._routers) if extra_routers is None else extra_routers,
+            mounts=self._mounts.resolve() if mounts is None else mounts,
+            epilogue=list(self._epilogue) if epilogue is None else epilogue,
+            classify_inline=self._epilogue_classify_inline if classify_inline is None else classify_inline,
+            epilogue_budget_s=self._epilogue_budget_s if epilogue_budget_s is None else epilogue_budget_s,
+            cors_origins=cors_origins,
+            persistence_policy=persistence_policy,
+            defer_title=defer_title,
+            _application=self,
+        )
 
     def run(self, host: str | None = None, port: int | None = None, uds: str | None = None) -> None:
         """Serve with uvicorn — the ``app.run()`` entry point. Binds a unix socket instead of
