@@ -1452,6 +1452,29 @@ def test_agui_rejects_an_undecodable_attachment_before_the_run(client, db_conn, 
     assert _run_and_load_events(db_conn, tenant, "conv-undecodable") == []
 
 
+def test_config_publishes_the_console_url_from_the_launcher_or_the_application(db_conn, tenant, monkeypatch):
+    """`ui.console_url` is the widget's *Admin console* link (ADR 0142): absent standalone, the
+    launcher's `RAGBITS_CONSOLE_URL` under one, and the application's own call over either."""
+    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
+    monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
+    monkeypatch.delenv("RAGBITS_CONSOLE_URL", raising=False)
+    silent = rb2.create_app().fastapi(adapters={"stub": StubAdapter()}, db=db_conn)
+    with TestClient(silent) as client:
+        assert "console_url" not in client.get("/api/config").json()["ui"]
+
+    monkeypatch.setenv("RAGBITS_CONSOLE_URL", "http://localhost:8000/ragbits/admin/")
+    supervised = rb2.create_app().fastapi(adapters={"stub": StubAdapter()}, db=db_conn)
+    with TestClient(supervised) as client:
+        assert client.get("/api/config").json()["ui"]["console_url"] == "http://localhost:8000/ragbits/admin/"
+
+    application = rb2.create_app().set_console_url("https://ops.example/console/")
+    app = application.fastapi(adapters={"stub": StubAdapter()}, db=db_conn)
+    with TestClient(app) as client:
+        assert client.get("/api/config").json()["ui"]["console_url"] == "https://ops.example/console/"
+
+    assert rb2.create_app().set_console_url("/x/").set_console_url(None).ui.console_url is None
+
+
 def test_agui_enforces_the_applications_upload_limits_and_publishes_them(db_conn, tenant, monkeypatch):
     """What `/api/config` tells the composer and what the gate refuses are one object (ADR 0102)."""
     monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)

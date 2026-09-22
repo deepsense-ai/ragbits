@@ -8,9 +8,7 @@
  * configured announces `{}`, and a panel whose routes 404 is worse than no panel.
  */
 import { useMemo, useState } from 'react'
-import { createPortal } from 'react-dom'
-import { Icon } from '@ragbits/agui-react'
-import type { ChatPlugin, ChatPluginUiContext } from '@ragbits/chat'
+import { WorkspaceItem, WorkspacePortal, type ChatPlugin, type ChatPluginUiContext } from '@ragbits/chat'
 import { createMemoryClient, parseMemoryConfig } from './api'
 import { MemoryPanel } from './MemoryPanel'
 import { MemorySavedNotice } from './MemorySavedNotice'
@@ -24,25 +22,18 @@ function MemoryUi({ ctx }: { ctx: ChatPluginUiContext }) {
     const [open, setOpen] = useState(false)
 
     if (!config) return null
-    // The rail while it is up, the header's overflow menu otherwise — reachable at every width.
-    const slot = ctx.slots.sidebar ?? ctx.slots.menu
     return (
         <>
-            {slot &&
-                createPortal(
-                    <button
-                        type="button"
-                        className="agui-button w-full justify-start"
-                        data-variant="light"
-                        onClick={() => setOpen(true)}
-                        title="Memory"
-                    >
-                        <Icon name="sparkles" />
-                        <span>Memory</span>
-                    </button>,
-                    slot
-                )}
-            {open && <MemoryPanel client={client} maxContentChars={config.maxContentChars} onClose={() => setOpen(false)} />}
+            <WorkspacePortal ctx={ctx}>
+                <WorkspaceItem icon="sparkles" label="Memory" testId="memory-workspace-item" onPress={() => setOpen(true)} />
+            </WorkspacePortal>
+            <MemoryPanel
+                client={client}
+                maxContentChars={config.maxContentChars}
+                shell={ctx.shell}
+                open={open}
+                onClose={() => setOpen(false)}
+            />
         </>
     )
 }

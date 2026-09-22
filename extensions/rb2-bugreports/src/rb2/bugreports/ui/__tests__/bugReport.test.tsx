@@ -215,7 +215,7 @@ describe('bugreports plugin', () => {
                 <Ui ctx={ctx} />
             </div>
         )
-        const opener = screen.getByRole('button', { name: 'Report a problem' })
+        const opener = screen.getByRole('button', { name: 'Report' })
         opener.focus()
         fireEvent.click(opener)
 
@@ -251,7 +251,7 @@ describe('bugreports plugin', () => {
             </div>
         )
         fireEvent.change(screen.getByLabelText('Memory filter'), { target: { value: 'kept' } })
-        fireEvent.click(screen.getByRole('button', { name: 'Report a problem' }))
+        fireEvent.click(screen.getByRole('button', { name: 'Report' }))
         fireEvent.change(describeIt(), { target: { value: 'half-written' } })
 
         fireEvent.keyDown(describeIt(), { key: 'Escape' })
@@ -265,7 +265,7 @@ describe('bugreports plugin', () => {
     it('a second drawer claim closes the report', () => {
         const ctx = context()
         render(<Ui ctx={ctx} />)
-        fireEvent.click(screen.getByRole('button', { name: 'Report a problem' }))
+        fireEvent.click(screen.getByRole('button', { name: 'Report' }))
         expect(screen.getByRole('dialog')).toBeInTheDocument()
         act(() => {
             ctx.shell.claim('drawer', 'skills.editor', () => {})
@@ -279,7 +279,7 @@ describe('bugreports plugin', () => {
         vi.stubGlobal('fetch', fetchMock)
         vi.spyOn(ctx.store, 'getState').mockReturnValue({ conversation: { threadId: 'c9', runId: 'r1' } } as ReturnType<ChatStore['getState']>)
         render(<Ui ctx={ctx} />)
-        fireEvent.click(screen.getByRole('button', { name: 'Report a problem' }))
+        fireEvent.click(screen.getByRole('button', { name: 'Report' }))
         fireEvent.change(describeIt(), { target: { value: 'broken' } })
         fireEvent.click(screen.getByRole('button', { name: 'Send report' }))
         expect(await screen.findByRole('status')).toHaveTextContent(/Thanks/)

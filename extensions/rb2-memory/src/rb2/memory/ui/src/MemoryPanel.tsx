@@ -1,12 +1,14 @@
 /**
- * MemoryPanel — the dialog behind the "Memory" workspace entry: what the assistant remembers
+ * MemoryPanel — the shell panel behind the "Memory" workspace entry: what the assistant remembers
  * about this user across conversations, with the user's own switch, an add form, per-entry edit,
  * priority and delete, and a confirmed wipe.
  *
- * The panel owns the *state* (the listing, optimistic edits, the error line); it draws nothing the
- * widget's shared button and form classes do not already provide.
+ * The panel owns the *state* (the listing, optimistic edits, the error line); the overlay, its
+ * title, Escape and focus are `ShellSurface`'s (ADR 0105), so it draws nothing the widget's shared
+ * shell, button and form classes do not already provide.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { ShellSurface, type ShellSurfaces } from '@ragbits/chat'
 import type { Memory, MemoryClient } from './api'
 import { MAX_PRIORITY, byPriority, toConfidence, toPriority } from './priority'
 
@@ -207,10 +209,15 @@ function MemoryCard({
 export function MemoryPanel({
     client,
     maxContentChars,
+    shell,
+    open,
     onClose,
 }: {
     client: MemoryClient
     maxContentChars: number
+    /** The widget's surface registry (`ctx.shell`), which arbitrates this panel against others. */
+    shell: ShellSurfaces
+    open: boolean
     onClose: () => void
 }) {
     const [memories, setMemories] = useState<Memory[]>([])
@@ -221,15 +228,26 @@ export function MemoryPanel({
     const [error, setError] = useState<string | null>(null)
     const [adding, setAdding] = useState(false)
     const [confirmingWipe, setConfirmingWipe] = useState(false)
-    const dialogRef = useRef<HTMLDivElement>(null)
 
+    // Listed afresh each time the panel opens — and never while it is shut, so a closed panel
+    // costs no request. Closing also drops the transient forms, the last error and the stale
+    // list, so reopening starts clean rather than flashing the previous visit under "Loading…".
     useEffect(() => {
+        if (!open) {
+            setAdding(false)
+            setConfirmingWipe(false)
+            setError(null)
+            setMemories([])
+            return
+        }
+        setLoading(true)
         const controller = new AbortController()
         client
             .list(controller.signal)
             .then((listing) => {
                 setMemories(listing.memories)
                 setEnabled(listing.enabled)
+                setError(null)
             })
             .catch((failure: unknown) => {
                 if (!controller.signal.aborted) setError(message(failure, 'Failed to load memories'))
@@ -238,15 +256,7 @@ export function MemoryPanel({
                 if (!controller.signal.aborted) setLoading(false)
             })
         return () => controller.abort()
-    }, [client])
-
-    useEffect(() => {
-        const onKey = (event: KeyboardEvent) => {
-            if (event.key === 'Escape') onClose()
-        }
-        document.addEventListener('keydown', onKey)
-        return () => document.removeEventListener('keydown', onKey)
-    }, [onClose])
+    }, [client, open])
 
     const attempt = useCallback(async (work: () => Promise<void>, fallback: string): Promise<boolean> => {
         try {
@@ -302,111 +312,98 @@ export function MemoryPanel({
             setConfirmingWipe(false)
         }, 'Failed to clear memories')
 
+    const footer = (
+        <div className="flex items-center justify-between gap-2">
+            {/* Names the count rather than asking "delete everything?": the list scrolls, so the
+                footer may be the only place the size of what is about to go is visible. */}
+            {confirmingWipe ? (
+                <span className="flex items-center gap-2 text-sm">
+                    <span>
+                        Forget all {memories.length} {memories.length === 1 ? 'memory' : 'memories'}?
+                    </span>
+                    <button type="button" className="agui-button" data-variant="solid" data-tone="danger" data-size="sm" onClick={wipe}>
+                        Delete all
+                    </button>
+                    <button type="button" className="agui-button" data-variant="light" data-size="sm" onClick={() => setConfirmingWipe(false)}>
+                        Cancel
+                    </button>
+                </span>
+            ) : (
+                <button
+                    type="button"
+                    className="agui-button"
+                    data-variant="light"
+                    data-tone="danger"
+                    data-size="sm"
+                    disabled={memories.length === 0}
+                    onClick={() => setConfirmingWipe(true)}
+                >
+                    Delete all
+                </button>
+            )}
+            <button type="button" className="agui-button" data-variant="solid" data-size="sm" disabled={adding} onClick={() => setAdding(true)}>
+                Add memory
+            </button>
+        </div>
+    )
+
     return (
-        <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-ink/30 p-4"
-            onClick={(event) => {
-                if (event.target === event.currentTarget) onClose()
-            }}
+        <ShellSurface
+            shell={shell}
+            kind="panel"
+            id="memory.panel"
+            open={open}
+            onClose={onClose}
+            title="Memory"
+            subtitle="What the assistant remembers about you across conversations."
+            footer={footer}
+            testId="memory-panel"
         >
-            <div
-                ref={dialogRef}
-                role="dialog"
-                aria-modal="true"
-                aria-labelledby="memory-panel-title"
-                className="flex max-h-[85dvh] w-full max-w-lg flex-col rounded-lg border border-line bg-paper shadow-lg"
-            >
-                <div className="flex items-start justify-between gap-3 border-b border-line px-5 py-4">
-                    <div>
-                        <h2 id="memory-panel-title" className="text-base font-semibold">
-                            Memory
-                        </h2>
-                        <p className="text-xs text-ink-muted">What the assistant remembers about you across conversations.</p>
-                    </div>
-                    <button type="button" className="agui-button" data-variant="light" data-size="sm" onClick={onClose} aria-label="Close">
-                        Close
-                    </button>
-                </div>
+            <div className="space-y-3">
+                <label className="flex items-center justify-between gap-3 rounded-md border border-line p-3 text-sm">
+                    <span>Use memory in conversations</span>
+                    <input
+                        type="checkbox"
+                        role="switch"
+                        aria-checked={enabled ?? true}
+                        checked={enabled ?? true}
+                        disabled={enabled === null}
+                        onChange={(event) => toggle(event.target.checked)}
+                        className="size-4 accent-accent"
+                    />
+                </label>
 
-                <div className="flex-1 space-y-3 overflow-y-auto px-5 py-4">
-                    <label className="flex items-center justify-between gap-3 rounded-md border border-line p-3 text-sm">
-                        <span>Use memory in conversations</span>
-                        <input
-                            type="checkbox"
-                            role="switch"
-                            aria-checked={enabled ?? true}
-                            checked={enabled ?? true}
-                            disabled={enabled === null}
-                            onChange={(event) => toggle(event.target.checked)}
-                            className="size-4 accent-accent"
-                        />
-                    </label>
-
-                    {error && (
-                        <p role="alert" className="text-sm text-alert">
-                            {error}
-                        </p>
-                    )}
-                    {loading && <p className="text-sm text-ink-muted">Loading…</p>}
-                    {!loading && memories.length === 0 && !adding && (
-                        <p className="text-sm text-ink-muted">Nothing remembered yet. Ask the assistant to remember something, or add it here.</p>
-                    )}
-                    {adding && (
-                        <MemoryForm
-                            initial=""
+                {error && (
+                    <p role="alert" className="text-sm text-alert">
+                        {error}
+                    </p>
+                )}
+                {loading && <p className="text-sm text-ink-muted">Loading…</p>}
+                {!loading && memories.length === 0 && !adding && (
+                    <p className="text-sm text-ink-muted">Nothing remembered yet. Ask the assistant to remember something, or add it here.</p>
+                )}
+                {adding && (
+                    <MemoryForm
+                        initial=""
+                        maxChars={maxContentChars}
+                        label="What should the assistant remember about you?"
+                        onSubmit={add}
+                        onCancel={() => setAdding(false)}
+                    />
+                )}
+                <div className="space-y-2">
+                    {ordered.map((memory) => (
+                        <MemoryCard
+                            key={memory.id}
+                            memory={memory}
                             maxChars={maxContentChars}
-                            label="What should the assistant remember about you?"
-                            onSubmit={add}
-                            onCancel={() => setAdding(false)}
+                            onEdit={edit}
+                            onDelete={remove}
+                            onPriority={setPriority}
                         />
-                    )}
-                    <div className="space-y-2">
-                        {ordered.map((memory) => (
-                            <MemoryCard
-                                key={memory.id}
-                                memory={memory}
-                                maxChars={maxContentChars}
-                                onEdit={edit}
-                                onDelete={remove}
-                                onPriority={setPriority}
-                            />
-                        ))}
-                    </div>
-                </div>
-
-                <div className="flex items-center justify-between gap-2 border-t border-line px-5 py-3">
-                    {/* Names the count rather than asking "delete everything?": the list scrolls, so the
-                        footer may be the only place the size of what is about to go is visible. */}
-                    {confirmingWipe ? (
-                        <span className="flex items-center gap-2 text-sm">
-                            <span>
-                                Forget all {memories.length} {memories.length === 1 ? 'memory' : 'memories'}?
-                            </span>
-                            <button type="button" className="agui-button" data-variant="solid" data-tone="danger" data-size="sm" onClick={wipe}>
-                                Delete all
-                            </button>
-                            <button type="button" className="agui-button" data-variant="light" data-size="sm" onClick={() => setConfirmingWipe(false)}>
-                                Cancel
-                            </button>
-                        </span>
-                    ) : (
-                        <button
-                            type="button"
-                            className="agui-button"
-                            data-variant="light"
-                            data-tone="danger"
-                            data-size="sm"
-                            disabled={memories.length === 0}
-                            onClick={() => setConfirmingWipe(true)}
-                        >
-                            Delete all
-                        </button>
-                    )}
-                    <button type="button" className="agui-button" data-variant="solid" data-size="sm" disabled={adding} onClick={() => setAdding(true)}>
-                        Add memory
-                    </button>
+                    ))}
                 </div>
             </div>
-        </div>
+        </ShellSurface>
     )
 }

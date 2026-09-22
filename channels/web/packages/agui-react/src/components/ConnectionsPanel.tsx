@@ -64,6 +64,14 @@ export interface ConnectionsPanelProps {
     client: ConnectionsClient
     /** Change to force a refetch (e.g. after opening the panel). */
     refreshKey?: string
+    /** Offer the fold-away header. Off when the list is the whole of a surface that already has
+     *  its own title and close (the chat widget's Connections panel), where a second heading
+     *  that hides the only content would be noise. Default on. */
+    collapsible?: boolean
+    /** A consent popup is open and this panel is listening for its result — the caller keeps the
+     *  panel mounted meanwhile, since unmounting it would drop the listener with the popup still
+     *  up and its outcome lost. */
+    onPendingChange?: (pending: boolean) => void
 }
 
 const RESULT_MESSAGE = 'ragbits:connection-result'
@@ -74,7 +82,7 @@ const CONNECTING_PAGE =
     '<!doctype html><meta charset="utf-8"><title>Connecting…</title>' +
     '<body style="font:14px system-ui;display:grid;place-items:center;height:90vh">Connecting…</body>'
 
-export function ConnectionsPanel({ client, refreshKey }: ConnectionsPanelProps) {
+export function ConnectionsPanel({ client, refreshKey, collapsible = true, onPendingChange }: ConnectionsPanelProps) {
     const [connections, setConnections] = useState<ConnectionStatus[]>([])
     const [connectAll, setConnectAll] = useState<string[]>([])
     const [error, setError] = useState<string | null>(null)
@@ -87,6 +95,7 @@ export function ConnectionsPanel({ client, refreshKey }: ConnectionsPanelProps) 
     // The hover tip a row opens beside itself — one mechanism, shared with the sidebar.
     const { tip, bind: bindTip, close: closeTip } = useHoverTip()
     const cleanupRef = useRef<(() => void) | null>(null)
+    useEffect(() => onPendingChange?.(pending !== null), [pending, onPendingChange])
 
     /** Re-read the listing. `keepError` refreshes the rows *without* clearing the message on screen
      *  — a refused Connect wants both halves: the reason it was refused, and a corrected row that
@@ -218,27 +227,29 @@ export function ConnectionsPanel({ client, refreshKey }: ConnectionsPanelProps) 
 
     return (
         <nav className="agui-connections" aria-label="Connections">
-            <button
-                type="button"
-                className="agui-connections-header"
-                aria-expanded={!collapsed}
-                onClick={() => {
-                    // Collapsing unmounts every row, and a tip pinned beside one of them would
-                    // outlive the list it was explaining.
-                    closeTip()
-                    setCollapsed((current) => !current)
-                }}
-            >
-                <span
-                    className="agui-connections-chevron"
-                    aria-hidden
-                    data-open={!collapsed || undefined}
+            {collapsible && (
+                <button
+                    type="button"
+                    className="agui-connections-header"
+                    aria-expanded={!collapsed}
+                    onClick={() => {
+                        // Collapsing unmounts every row, and a tip pinned beside one of them would
+                        // outlive the list it was explaining.
+                        closeTip()
+                        setCollapsed((current) => !current)
+                    }}
                 >
-                    <Icon name="chevron-right" />
-                </span>
-                <span className="agui-eyebrow">connections</span>
-            </button>
-            {!collapsed && (
+                    <span
+                        className="agui-connections-chevron"
+                        aria-hidden
+                        data-open={!collapsed || undefined}
+                    >
+                        <Icon name="chevron-right" />
+                    </span>
+                    <span className="agui-eyebrow">connections</span>
+                </button>
+            )}
+            {(!collapsible || !collapsed) && (
                 <>
                     {error !== null && (
                         <p className="agui-connections-error">{error}</p>

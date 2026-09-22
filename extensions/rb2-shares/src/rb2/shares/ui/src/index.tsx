@@ -10,10 +10,9 @@
  * dev escape hatch, where every share route answers 503.
  */
 import { useCallback, useMemo, useState } from 'react'
-import { createPortal } from 'react-dom'
 import { HistoryClient } from '@ragbits/agui'
-import { Icon, useChatSelector } from '@ragbits/agui-react'
-import type { ChatPlugin, ChatPluginUiContext } from '@ragbits/chat'
+import { useChatSelector } from '@ragbits/agui-react'
+import { HeaderAction, HeaderActionPortal, type ChatPlugin, type ChatPluginUiContext } from '@ragbits/chat'
 import { parseSharesConfig, type ShareApiConfig } from './api'
 import { ShareDialog } from './ShareDialog'
 
@@ -37,21 +36,10 @@ function SharesUi({ ctx }: { ctx: ChatPluginUiContext }) {
 
     return (
         <>
-            {ctx.slots.headerActions &&
-                createPortal(
-                    <button
-                        type="button"
-                        onClick={() => setOpen(true)}
-                        title="Share this conversation"
-                        aria-label="Share this conversation"
-                        className="agui-button"
-                        data-variant="light"
-                        data-icon-only
-                    >
-                        <Icon name="share" />
-                    </button>,
-                    ctx.slots.headerActions
-                )}
+            {/* A conversation action (ADR 0142): sharing is done to this conversation. */}
+            <HeaderActionPortal ctx={ctx}>
+                <HeaderAction icon="share" label="Share" testId="shares-header-action" onPress={() => setOpen(true)} />
+            </HeaderActionPortal>
             {open && (
                 <ShareDialog
                     client={client}

@@ -1,7 +1,13 @@
+import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ChatStore } from '@ragbits/agui'
+import { ShellSurfaces, type ChatPluginUiContext } from '@ragbits/chat'
 import plugin, { parsePermissionsConfig, PermissionsApiError, PermissionsClient } from '../src/index'
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+    cleanup()
+    vi.unstubAllGlobals()
+})
 
 describe('parsePermissionsConfig', () => {
     it('is off unless the server says enabled and names the admin scope', () => {
@@ -15,13 +21,62 @@ describe('parsePermissionsConfig', () => {
 })
 
 describe('the plugin', () => {
-    /** Administration moved to the launcher console (ADR 0107): the chat surface offers no
-     *  affordance for it, and a plugin without a `Ui` is how the widget is told so. */
-    it('registers the extension id and renders no shell UI', () => {
+    /** A plugin context the way the widget hands it: one workspace home mounted, the caller's
+     *  scopes already read (`ctx.scopes`). */
+    const context = (over: Partial<ChatPluginUiContext> = {}): { ctx: ChatPluginUiContext; home: HTMLElement } => {
+        const home = document.createElement('div')
+        document.body.appendChild(home)
+        const ctx: ChatPluginUiContext = {
+            apiUrl: 'https://agent.test',
+            variant: 'full',
+            store: new ChatStore({ url: 'https://agent.test/agui' }),
+            uiConfig: { consoleUrl: '/ragbits/admin/' } as unknown as ChatPluginUiContext['uiConfig'],
+            scopes: ['permissions:admin'],
+            featureConfig: { enabled: true, admin_scope: 'permissions:admin' },
+            readOnly: false,
+            sharedWithMe: false,
+            openedConversation: null,
+            slots: { headerActions: null, headerCenter: null, sidebar: home, menu: null, composerAbove: null },
+            setFeedback: () => {},
+            setSlashCommands: () => {},
+            onAuthError: vi.fn(),
+            shell: new ShellSurfaces(),
+            openConversation: vi.fn(async () => false),
+            ...over,
+        }
+        return { ctx, home }
+    }
+    const Ui = plugin.Ui!
+
+    /** Administration itself lives in the launcher console (ADR 0107): the chat surface folds
+     *  nothing and renders no event — the one thing it draws is the way there (ADR 0142). */
+    it('registers the extension id with no fold and no renderers', () => {
         expect(plugin.name).toBe('permissions')
-        expect(plugin.Ui).toBeUndefined()
         expect(plugin.events).toBeUndefined()
         expect(plugin.renderers).toBeUndefined()
+    })
+
+    it('offers the console as a workspace link to a caller holding the admin scope', () => {
+        const { ctx, home } = context()
+        render(<Ui ctx={ctx} />)
+        const link = screen.getByTestId('permissions-console-link')
+        expect(home.contains(link)).toBe(true)
+        // A relative console URL is the launcher's, so it resolves against the API origin.
+        expect(link).toHaveAttribute('href', 'https://agent.test/ragbits/admin/')
+        expect(link).toHaveTextContent('Admin console')
+    })
+
+    it('offers nothing to a caller without the scope, while the scopes are unknown, or with no console published', () => {
+        for (const over of [
+            { scopes: ['reports:read'] },
+            { scopes: null },
+            { uiConfig: { consoleUrl: null } as unknown as ChatPluginUiContext['uiConfig'] },
+        ] satisfies Partial<ChatPluginUiContext>[]) {
+            const { ctx } = context(over)
+            const view = render(<Ui ctx={ctx} />)
+            expect(screen.queryByTestId('permissions-console-link')).toBeNull()
+            view.unmount()
+        }
     })
 })
 

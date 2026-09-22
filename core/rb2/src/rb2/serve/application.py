@@ -26,6 +26,7 @@ extensions that ship UI; see ``rb2.core.extension``. The UI itself is the web ch
 from __future__ import annotations
 
 import copy
+import os
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -98,6 +99,10 @@ class UIConfig:
     uploads: bool = False
     # The application's attachment caps (ADR 0102); ``None`` publishes core's defaults.
     upload_limits: UploadLimits | None = None
+    # Where the deployment's admin console lives (ADR 0142). ``None`` defers to the launcher, which
+    # hands a supervised project its console's URL as ``RAGBITS_CONSOLE_URL``; with neither, nothing
+    # is published and the widget offers no console link.
+    console_url: str | None = None
 
     def to_payload(self) -> dict[str, Any]:
         from rb2.config import served_as
@@ -113,6 +118,8 @@ class UIConfig:
         }
         if self.uploads:
             payload["upload_limits"] = (self.upload_limits or UploadLimits()).to_payload()
+        if console_url := self.console_url or os.getenv("RAGBITS_CONSOLE_URL", "").strip():
+            payload["console_url"] = console_url
         return payload
 
 
@@ -252,6 +259,18 @@ class RagbitsApp:
         self.ui.default_theme = default if default is not None else themes[0]
         if self.ui.default_theme not in self.ui.themes:
             raise ValueError(f"default theme {self.ui.default_theme!r} is not in {self.ui.themes!r}")
+        return self
+
+    def set_console_url(self, url: str | None) -> RagbitsApp:
+        """Where the widget's *Admin console* workspace entry links (ADR 0142).
+
+        An override: a project the launcher supervises is handed its console's URL
+        (``RAGBITS_CONSOLE_URL``) and needs no call. Relative to the API origin or absolute; ``None``
+        restores the launcher's answer. The link is offered only to a signed-in user the
+        permissions extension reports as holding the admin scope — the console then signs them in
+        on its own terms.
+        """
+        self.ui.console_url = url or None
         return self
 
     def set_uploads(

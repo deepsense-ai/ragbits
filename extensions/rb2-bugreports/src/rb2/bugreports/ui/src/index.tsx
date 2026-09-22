@@ -5,10 +5,8 @@
  * by listing `bugreports` in `ui.plugins`.
  */
 import { useCallback, useMemo, useState } from 'react'
-import { createPortal } from 'react-dom'
-import { Icon } from '@ragbits/agui-react'
 import { HistoryClient } from '@ragbits/agui'
-import type { ChatPlugin, ChatPluginUiContext } from '@ragbits/chat'
+import { HeaderAction, HeaderActionPortal, type ChatPlugin, type ChatPluginUiContext } from '@ragbits/chat'
 import { BugReportDrawer, type BugReportDraft } from './BugReportModal'
 
 /** `features.bugreports` — the server owns the report-kind vocabulary (it validates it), the
@@ -88,22 +86,10 @@ function BugReportsUi({ ctx }: { ctx: ChatPluginUiContext }) {
     if (!config.enabled) return null
     return (
         <>
-            {ctx.slots.headerActions &&
-                createPortal(
-                    <button
-                        type="button"
-                        onClick={open}
-                        title="Report a problem"
-                        aria-label="Report a problem"
-                        className="agui-button"
-                        data-variant="light"
-                        data-tone="danger"
-                        data-icon-only
-                    >
-                        <Icon name="bug" />
-                    </button>,
-                    ctx.slots.headerActions
-                )}
+            {/* A conversation action (ADR 0142): the report is about this conversation. */}
+            <HeaderActionPortal ctx={ctx}>
+                <HeaderAction icon="bug" label="Report" tone="danger" testId="bugreports-header-action" onPress={open} />
+            </HeaderActionPortal>
             <BugReportDrawer
                 shell={ctx.shell}
                 draft={draft}

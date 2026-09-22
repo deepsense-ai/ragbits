@@ -58,6 +58,16 @@ impl LocalProvider {
     pub const CAPABILITIES: Capabilities =
         Capabilities { storage: false, secrets: false, scaling: true, revisions: true };
 
+    /// The console as a browser reaches it: the launcher's public URL when one is configured,
+    /// its loopback address otherwise, with the console's own path.
+    fn console_url(&self) -> String {
+        let origin = match self.public_url.as_deref() {
+            Some(origin) => origin.trim_end_matches('/').to_string(),
+            None => format!("http://127.0.0.1:{}", self.server_port),
+        };
+        format!("{origin}{}", brand::CONSOLE_PATH)
+    }
+
     /// The schema published for this provider in `contract/execution-provider/v1/`, served from
     /// those exact bytes: the specification and the implementation cannot disagree because they are
     /// the same file. Parsed once, and a test parses it too, so a malformed edit to the document
@@ -185,6 +195,11 @@ impl LocalProvider {
             // provider. Set before the env-file merge below (like the state dir and frontend dist)
             // so a project can still override it — a deployment behind a real domain does.
             .env("BASE_URL", chat_url.trim_end_matches('/'))
+            // The console beside it, for the widget's *Admin console* entry — the launcher's own
+            // path on the origin the browser reaches the launcher at, which is not necessarily
+            // the origin the project is served at (a project on its own domain). Overridable by
+            // the env file for the same reason BASE_URL is.
+            .env(brand::ENV_CONSOLE_URL, self.console_url())
             .stdout(Stdio::from(log.try_clone()?))
             .stderr(Stdio::from(log))
             .stdin(Stdio::null())

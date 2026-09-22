@@ -212,6 +212,35 @@ const PATHS = {
     stop: <rect x="6" y="6" width="12" height="12" rx="1.5" fill="currentColor" />,
     /** Disclosure. Rotated by CSS when the section it heads is open. */
     'chevron-right': <path d="m9 18 6-6-6-6" />,
+    /** A picker that opens a menu (the composer's model and reasoning pickers). */
+    'chevron-down': <path d="m6 9 6 6 6-6" />,
+    /** A pick that is the current one. */
+    check: <path d="m5 12 5 5L20 7" />,
+
+    /* The composer's turn controls (ADR 0142): which model, how hard it thinks. */
+    /** Model choice — a chip. */
+    cpu: (
+        <>
+            <rect x="5" y="5" width="14" height="14" rx="2" />
+            <rect x="9" y="9" width="6" height="6" />
+            <path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3" />
+        </>
+    ),
+    /** Reasoning effort — a gauge. */
+    gauge: (
+        <>
+            <path d="M4 15a8 8 0 1 1 16 0" />
+            <path d="m12 15 4-5" />
+            <circle cx="12" cy="15" r="1" fill="currentColor" />
+        </>
+    ),
+    /** Deep thinking — a brain-ish knot. */
+    brain: (
+        <>
+            <path d="M9.5 3a2.5 2.5 0 0 0-2.4 3.2A3 3 0 0 0 5 9a3 3 0 0 0 .5 5.6A3 3 0 0 0 9 19h1V3z" />
+            <path d="M14.5 3a2.5 2.5 0 0 1 2.4 3.2A3 3 0 0 1 19 9a3 3 0 0 1-.5 5.6A3 3 0 0 1 15 19h-1V3z" />
+        </>
+    ),
 
     /* Task / subagent status. One family, so a plan reads as a single column of marks rather than
        four unrelated symbols — which is what the `● ◐ ✕ ○` text glyphs looked like, and those also

@@ -1,6 +1,8 @@
-import { useEffect, useRef } from 'react'
+import { useRef } from 'react'
 import type { ConversationStatus } from '@ragbits/agui'
 import { Icon } from '@ragbits/agui-react'
+import { HeaderPlaceholders, WorkspacePlaceholders } from './Placeholders'
+import { useDismissableDetails } from './useDismissableDetails'
 
 const STATUS: Record<
     ConversationStatus | 'streaming',
@@ -104,8 +106,9 @@ export function Header({
                     />
                 )}
                 {/* Two clusters: the read-only state of the conversation, then the controls.
-                    Plugin header actions (export, usage, report) sit inline between them, so
-                    the row reads as one toolbar. */}
+                    Plugin conversation actions (share, report, files) sit inline between them, so
+                    the row reads as one toolbar; the widget's own session chrome — theme, sign-out —
+                    closes the row (ADR 0142). */}
                 <div className="agui-header-actions-cluster flex flex-1 basis-0 shrink-0 items-center justify-end gap-1">
                     <span className="agui-status mr-1 flex items-center gap-1.5 text-xs text-ink-muted">
                         <span
@@ -118,6 +121,9 @@ export function Header({
                         ref={actionsSlotRef}
                         className="agui-header-actions flex items-center gap-1"
                     />
+                    <div className="agui-header-actions flex items-center gap-1">
+                        <HeaderPlaceholders />
+                    </div>
                     {/* No responsive hiding here any more: the widget decides whether this does
                         anything at a given width and simply withholds the callback, so the
                         breakpoint has one definition (ChatWidget's RAIL_MIN_WIDTH). */}
@@ -199,29 +205,14 @@ export function Header({
 
 /**
  * The workspace overflow menu. A native `<details>` so it needs no state of its own, plus the
- * two behaviours a disclosure lacks and a menu needs: a click outside or Escape closes it. The
+ * two behaviours a disclosure lacks and a menu needs (`useDismissableDetails`). The
  * slot inside stays mounted while the menu is shut, so plugins keep their portals (and their
- * fetches) across open/close — only visibility changes.
+ * fetches) across open/close — only visibility changes. The panel is the rail foot's stand-in,
+ * so it holds the same list: the plugins' workspace slot, then the widget's own entries.
  */
 function OverflowMenu({ slotRef }: { slotRef: (el: HTMLElement | null) => void }) {
     const ref = useRef<HTMLDetailsElement>(null)
-    useEffect(() => {
-        const close = (event: MouseEvent | KeyboardEvent) => {
-            const el = ref.current
-            if (!el?.open) return
-            if (event instanceof KeyboardEvent) {
-                if (event.key === 'Escape') el.open = false
-                return
-            }
-            if (!el.contains(event.target as Node)) el.open = false
-        }
-        document.addEventListener('pointerdown', close)
-        document.addEventListener('keydown', close)
-        return () => {
-            document.removeEventListener('pointerdown', close)
-            document.removeEventListener('keydown', close)
-        }
-    }, [])
+    useDismissableDetails(ref)
     return (
         <details ref={ref} className="agui-menu relative">
             <summary
@@ -233,10 +224,10 @@ function OverflowMenu({ slotRef }: { slotRef: (el: HTMLElement | null) => void }
             >
                 <Icon name="more" />
             </summary>
-            <div
-                ref={slotRef}
-                className="agui-menu-panel absolute right-0 z-30 mt-2 flex max-h-[70dvh] w-64 flex-col items-stretch gap-0.5 overflow-y-auto rounded-agui-lg border border-line bg-paper p-1.5 shadow-lg"
-            />
+            <div className="agui-menu-panel absolute right-0 z-30 mt-2 flex max-h-[70dvh] w-64 flex-col items-stretch gap-0.5 overflow-y-auto rounded-agui-lg border border-line bg-paper p-1.5 shadow-lg">
+                <div ref={slotRef} className="agui-menu-slot" />
+                <WorkspacePlaceholders />
+            </div>
         </details>
     )
 }

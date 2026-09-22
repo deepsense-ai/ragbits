@@ -2,6 +2,10 @@ import { useCallback, useEffect, useId, useRef, useState, type DragEvent, type K
 import type { UploadLimits, UserAttachment } from '@ragbits/agui'
 import { Icon } from '@ragbits/agui-react'
 import type { SlashCommand } from '../plugins'
+import { useHasScope } from '../scopes'
+import { ComposerPicker, ComposerToggle, type PickerOption } from './ComposerPicker'
+import { PREVIEW_SCOPE } from './Placeholders'
+import { useToast } from './Toast'
 
 export type { UploadLimits }
 
@@ -10,6 +14,69 @@ const DEFAULT_UPLOAD_LIMITS: UploadLimits = {
     maxSizeBytes: 5 * 1024 * 1024,
     maxAttachments: 5,
     allowedMimeTypes: [],
+}
+
+/* PROTOTYPE — the turn controls (ADR 0142) drawn with stand-in choices, for callers holding the
+   preview scope. Nothing here reaches the send yet: the seam that carries a choice with the run
+   comes with the first real one. */
+type ModelChoice = 'opus' | 'sonnet' | 'gpt' | 'gemini'
+const MODELS: readonly PickerOption<ModelChoice>[] = [
+    { value: 'opus', label: 'Claude Opus 5', hint: 'Most capable' },
+    { value: 'sonnet', label: 'Claude Sonnet 5', hint: 'Fast and balanced' },
+    { value: 'gpt', label: 'GPT-5' },
+    { value: 'gemini', label: 'Gemini 3 Pro' },
+]
+type Reasoning = 'low' | 'medium' | 'high'
+const REASONING: readonly PickerOption<Reasoning>[] = [
+    { value: 'low', label: 'Low', hint: 'Quick answers' },
+    { value: 'medium', label: 'Medium', hint: 'The default' },
+    { value: 'high', label: 'High', hint: 'Thinks longer' },
+]
+const TURN_CONTROLS_SOON = 'Model and reasoning choices are not wired yet — coming soon'
+
+/** The stand-in turn controls: UI state only, plus a notice that the choice goes nowhere yet. */
+function TurnControls() {
+    const { notify } = useToast()
+    const [model, setModel] = useState<ModelChoice>('opus')
+    const [reasoning, setReasoning] = useState<Reasoning>('medium')
+    const [deepThinking, setDeepThinking] = useState(false)
+    return (
+        <>
+            <ComposerPicker
+                icon="cpu"
+                name="Model"
+                value={model}
+                options={MODELS}
+                testId="composer-model"
+                onChange={(next) => {
+                    setModel(next)
+                    notify(TURN_CONTROLS_SOON)
+                }}
+            />
+            <ComposerPicker
+                icon="gauge"
+                name="Reasoning"
+                value={reasoning}
+                options={REASONING}
+                align="end"
+                testId="composer-reasoning"
+                onChange={(next) => {
+                    setReasoning(next)
+                    notify(TURN_CONTROLS_SOON)
+                }}
+            />
+            <ComposerToggle
+                icon="brain"
+                label="Deep thinking"
+                pressed={deepThinking}
+                testId="composer-deep-thinking"
+                onToggle={() => {
+                    setDeepThinking((on) => !on)
+                    notify(TURN_CONTROLS_SOON)
+                }}
+            />
+        </>
+    )
 }
 
 /** Read a File into a raw base64 string (no `data:` prefix). */
@@ -99,6 +166,7 @@ export function Composer({
     const [reading, setReading] = useState(false)
     const readingRef = useRef(false)
     const canSend = !reading && (text.trim() !== '' || attachments.length > 0)
+    const preview = useHasScope(PREVIEW_SCOPE)
 
     // The slash menu: open while the message is still a command name and something matches, closed
     // by Escape until the text changes again. The highlight is an index into the current matches.
@@ -359,7 +427,7 @@ export function Composer({
                         }
                     }}
                 />
-                <div className="agui-composer-bar flex items-center gap-1.5">
+                <div className="agui-composer-bar flex flex-wrap items-center gap-1.5">
                     {allowUploads && (
                         <>
                             <input
@@ -386,17 +454,18 @@ export function Composer({
                             </button>
                         </>
                     )}
-                    <span className="flex-1" />
+                    {preview && <TurnControls />}
                 {/* One key in one place: send while idle, stop while streaming. The accessible
                     name carries the verb the glyph implies, so nothing is lost by dropping the
-                    visible label. */}
+                    visible label. `ml-auto` (not a spacer) keeps it at the row's end when the bar
+                    wraps: a spacer would stay on the first line and strand it at the left. */}
                 {streaming ? (
                     <button
                         type="button"
                         onClick={onStop}
                         aria-label="Stop"
                         title="Stop generating"
-                        className="agui-button"
+                        className="agui-button ml-auto"
                         data-variant="bordered"
                         data-tone="danger"
                         data-icon-only
@@ -409,7 +478,7 @@ export function Composer({
                         disabled={!canSend}
                         aria-label="Send"
                         title="Send"
-                        className="agui-button"
+                        className="agui-button ml-auto"
                         data-variant="solid"
                         data-icon-only
                     >

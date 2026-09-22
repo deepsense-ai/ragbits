@@ -29,6 +29,10 @@ export interface UiConfig {
      *  refuse the same files first. `null` when uploads are off or the payload is missing or
      *  malformed — the widget then offers no uploads rather than guessing limits. */
     uploadLimits: UploadLimits | null
+    /** Where the deployment's admin console lives (`ui.console_url`, ADR 0142) — relative to the
+     *  page (`/ragbits/admin/`) or absolute. `null` when the application published none; the widget
+     *  then offers no console link. */
+    consoleUrl: string | null
     /** Whether the server can sign anyone in at all — the full variant's sign-in gate checks this
      * before ever showing a "Sign in" screen (`authentication.enabled` at the top level of
      * `/api/config`, a sibling of `ui`, not nested under it). */
@@ -89,6 +93,7 @@ export const EMPTY_UI_CONFIG: UiConfig = {
     plugins: [],
     supportsUpload: false,
     uploadLimits: null,
+    consoleUrl: null,
     authEnabled: false,
     authTypes: [],
     authProviders: [],
@@ -208,6 +213,7 @@ export async function fetchUiConfig(
             plugins?: unknown
             supports_upload?: unknown
             upload_limits?: unknown
+            console_url?: unknown
         }
         supports_upload?: unknown
         authentication?: { enabled?: unknown; auth_types?: unknown; providers?: unknown }
@@ -261,6 +267,7 @@ export async function fetchUiConfig(
         plugins: stringList(ui.plugins),
         supportsUpload,
         uploadLimits,
+        consoleUrl: typeof ui.console_url === 'string' && ui.console_url !== '' ? ui.console_url : null,
         authEnabled,
         authTypes,
         authProviders,

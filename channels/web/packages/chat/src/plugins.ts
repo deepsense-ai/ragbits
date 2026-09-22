@@ -61,6 +61,11 @@ export interface ChatPluginUiContext {
     variant: 'full' | 'embedded'
     store: ChatStore
     uiConfig: UiConfig
+    /** The scopes the permissions extension reports for this caller (`/api/permissions/me`),
+     *  read once per session by the widget so no plugin asks twice. `null` while unknown — the
+     *  feature is off, nobody is signed in yet, or the read failed — which a gate reads as
+     *  "not held". */
+    scopes: readonly string[] | null
     /** This extension's `/api/config` `features[name]` payload; `undefined` = feature off. */
     featureConfig: unknown
     /** The open conversation may be read but not continued (a read-only share). */
@@ -69,14 +74,21 @@ export interface ChatPluginUiContext {
     sharedWithMe: boolean
     openedConversation: OpenedConversation | null
     /**
-     * Portal targets. `headerActions` sits in the header's button row.
+     * Portal targets — each is one of the homes of ADR 0142, and which one a control belongs
+     * in follows from what it acts on. `headerActions` is the header's button row, for a
+     * *conversation action*: something done to the open conversation from the outside (share,
+     * report, the generated files). `sidebar` / `menu` are the two homes of a *workspace entry*:
+     * something that acts on the person or the deployment, not on one conversation (skills,
+     * memory, settings, connections). The composer is the third home, for what shapes the next
+     * run; `composerAbove` is its notice strip.
      *
      * `sidebar` is a section at the FOOT of the widget's one sidebar rail, beneath the
-     * conversation list — render a plain element into it, not an `<aside>`. The rail owns the
-     * column, its border and its scrolling; a plugin that draws its own panel chrome produces a
-     * second bordered column beside the first, which is what this replaced.
+     * conversation list — render a plain element (a `WorkspaceItem`) into it, not an `<aside>` or
+     * a whole panel. The rail owns the column, its border and its scrolling; a plugin that draws
+     * its own panel chrome produces a second bordered column beside the first, which is what this
+     * replaced. A feature's view opens over the conversation through `ShellSurface`.
      *
-     * Both are null while the slot isn't mounted, and a portal into null renders nothing. That is
+     * Each is null while the slot isn't mounted, and a portal into null renders nothing. That is
      * the ordinary state for `sidebar`: the rail only exists in the full variant, at ≥1024px, and
      * while the user has it open — so mounting into it is also what scopes a plugin's fetches to
      * "the user can actually see this".

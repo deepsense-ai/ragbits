@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ShellSurfaces } from '@ragbits/chat'
 import type { Memory, MemoryClient } from '../src/api'
 import { parseMemoryConfig } from '../src/api'
 import { MemoryPanel } from '../src/MemoryPanel'
@@ -42,7 +43,7 @@ function fakeClient(memories: Memory[], enabled = true): MemoryClient {
 describe('MemoryPanel', () => {
     it('lists what the server holds, ordered by priority, with the switch as stored', async () => {
         const client = fakeClient([entry('a', 'Prefers tea', { confidence: 0.4 }), entry('b', 'Reviews PRs early')], false)
-        render(<MemoryPanel client={client} maxContentChars={280} onClose={() => {}} />)
+        render(<MemoryPanel client={client} maxContentChars={280} shell={new ShellSurfaces()} open onClose={() => {}} />)
 
         await screen.findByText('Reviews PRs early')
         const cards = screen.getAllByTestId(/memory-card-/)
@@ -52,7 +53,7 @@ describe('MemoryPanel', () => {
 
     it('adds an entry through the form and shows it first', async () => {
         const client = fakeClient([])
-        render(<MemoryPanel client={client} maxContentChars={280} onClose={() => {}} />)
+        render(<MemoryPanel client={client} maxContentChars={280} shell={new ShellSurfaces()} open onClose={() => {}} />)
         await screen.findByText(/Nothing remembered yet/)
 
         fireEvent.click(screen.getByRole('button', { name: 'Add memory' }))
@@ -66,7 +67,7 @@ describe('MemoryPanel', () => {
     it('deletes only after confirmation and rolls the switch back on failure', async () => {
         const client = fakeClient([entry('a', 'Prefers tea')])
         ;(client.setEnabled as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('nope'))
-        render(<MemoryPanel client={client} maxContentChars={280} onClose={() => {}} />)
+        render(<MemoryPanel client={client} maxContentChars={280} shell={new ShellSurfaces()} open onClose={() => {}} />)
         await screen.findByText('Prefers tea')
 
         fireEvent.click(screen.getByRole('button', { name: 'Delete memory' }))
@@ -82,7 +83,7 @@ describe('MemoryPanel', () => {
 
     it('wipes the corpus only after naming what goes', async () => {
         const client = fakeClient([entry('a', 'one'), entry('b', 'two')])
-        render(<MemoryPanel client={client} maxContentChars={280} onClose={() => {}} />)
+        render(<MemoryPanel client={client} maxContentChars={280} shell={new ShellSurfaces()} open onClose={() => {}} />)
         await screen.findByText('one')
 
         fireEvent.click(screen.getByRole('button', { name: 'Delete all' }))

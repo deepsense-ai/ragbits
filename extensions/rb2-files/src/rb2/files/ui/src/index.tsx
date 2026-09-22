@@ -3,18 +3,19 @@
  *
  * - **render-only** — a `custom['files.generated']` renderer gives the event a face in the timeline
  *   (the lowest-coupling path: no fold change, the event survives replay as a custom item);
- * - **shell** — a "Generated files" section at the foot of the sidebar rail listing what the open
- *   conversation produced, fetched from `GET /api/files` when a conversation is opened. Owner-only
- *   on the server, so a conversation shared *with* the caller lists nothing and the section hides.
+ * - **shell** — a *Files* conversation action in the header, counting what the open conversation
+ *   produced (fetched from `GET /api/files` when a conversation is opened) and opening the list
+ *   as a shell panel. The files are this conversation's, which is why the way in is a
+ *   conversation action and not a workspace entry (ADR 0142). Owner-only on the server, so a conversation
+ *   shared *with* the caller lists nothing and the action hides.
  *
  * Lives with the extension that owns the routes; `ragbits-ui build` compiles it into the bundle and
  * the server enables it by listing `files` in `ui.plugins`.
  */
 import { useEffect, useMemo, useState } from 'react'
-import { createPortal } from 'react-dom'
 import type { CustomItem } from '@ragbits/agui'
 import { useAssetBaseUrl, useAssetHeaders, useChatSelector } from '@ragbits/agui-react'
-import type { ChatPlugin, ChatPluginUiContext } from '@ragbits/chat'
+import { HeaderAction, HeaderActionPortal, ShellSurface, type ChatPlugin, type ChatPluginUiContext } from '@ragbits/chat'
 import { GENERATED_EVENT, listGeneratedFiles, parseGeneratedFile, type GeneratedFile } from './api'
 import { GeneratedFileCard } from './GeneratedFileCard'
 
@@ -37,6 +38,7 @@ function FilesUi({ ctx }: { ctx: ChatPluginUiContext }) {
     const config = useMemo(() => parseConfig(ctx.featureConfig), [ctx.featureConfig])
     const conversationId = useChatSelector(ctx.store, (state) => state.conversation.threadId)
     const [files, setFiles] = useState<GeneratedFile[]>([])
+    const [open, setOpen] = useState(false)
     const streaming = useChatSelector(ctx.store, (state) => state.connection === 'streaming')
 
     // Refetch when the conversation changes and when a turn finishes (a tool may have just
@@ -58,27 +60,57 @@ function FilesUi({ ctx }: { ctx: ChatPluginUiContext }) {
         return () => controller.abort()
     }, [config.enabled, conversationId, ctx.sharedWithMe, streaming, ctx.apiUrl, ctx.authHeaders, ctx.onAuthError])
 
+    // A different conversation is a different list: drop the old one (rather than showing it
+    // under the new conversation until the fetch lands) and close the panel.
     useEffect(() => {
-        if (!conversationId) setFiles([])
+        setFiles([])
+        setOpen(false)
     }, [conversationId])
 
-    if (!config.enabled || !ctx.slots.sidebar || files.length === 0 || ctx.sharedWithMe) return null
-    return createPortal(
-        <section aria-label="Generated files" className="agui-generated-files flex flex-col gap-2 p-3">
-            <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-faint">Generated files</h3>
-            {files
-                .slice()
-                .reverse()
-                .map((file) => (
-                    <GeneratedFileCard
-                        key={file.fileId}
-                        file={file}
-                        access={{ baseUrl: ctx.apiUrl, headers: ctx.authHeaders }}
-                        showPages={false}
+    const offered = config.enabled && files.length > 0 && !ctx.sharedWithMe
+    // The panel closes with the last file (a purge after a turn); `open` follows so it does not
+    // spring back the next time a file appears.
+    useEffect(() => {
+        if (!offered) setOpen(false)
+    }, [offered])
+    return (
+        <>
+            {offered && (
+                <HeaderActionPortal ctx={ctx}>
+                    <HeaderAction
+                        icon="download"
+                        label="Files"
+                        badge={files.length}
+                        testId="files-header-action"
+                        onPress={() => setOpen(true)}
                     />
-                ))}
-        </section>,
-        ctx.slots.sidebar
+                </HeaderActionPortal>
+            )}
+            <ShellSurface
+                shell={ctx.shell}
+                kind="panel"
+                id="files.panel"
+                open={offered && open}
+                onClose={() => setOpen(false)}
+                title="Generated files"
+                subtitle="What this conversation produced, newest first."
+                testId="files-panel"
+            >
+                <section aria-label="Generated files" className="agui-generated-files flex flex-col gap-2">
+                    {files
+                        .slice()
+                        .reverse()
+                        .map((file) => (
+                            <GeneratedFileCard
+                                key={file.fileId}
+                                file={file}
+                                access={{ baseUrl: ctx.apiUrl, headers: ctx.authHeaders }}
+                                showPages={false}
+                            />
+                        ))}
+                </section>
+            </ShellSurface>
+        </>
     )
 }
 

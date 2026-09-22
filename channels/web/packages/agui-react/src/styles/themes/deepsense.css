@@ -227,10 +227,6 @@
 .dark [data-agui-theme='deepsense'] .agui-sidebar-item[data-active] {
     background: var(--agui-surface-sunken);
 }
-/* The rail already has a "New conversation" button; the sidebar's own "+ New" would be a second. */
-[data-agui-theme='deepsense'] .agui-rail .agui-sidebar-new {
-    display: none;
-}
 
 /* Header actions carry a label next to the glyph; plugin buttons portal in as `.agui-button`. */
 [data-agui-theme='deepsense'] .agui-header-actions .agui-button {

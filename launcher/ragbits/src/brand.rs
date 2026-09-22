@@ -17,6 +17,12 @@ pub const ENV_LAUNCHER: &str = "RAGBITS_LAUNCHER";
 /// A built chat UI handed to the agent server: the serve layer mounts it at `/` when the app
 /// never called `set_frontend`, so the launcher's chat links answer with a UI, not a 404.
 pub const ENV_FRONTEND_DIST: &str = "RAGBITS_FRONTEND_DIST";
+/// Where this launcher's console is, as a browser reaches it — what the widget's *Admin console*
+/// workspace entry links to (`/api/config.ui.console_url`, ADR 0142). Set before the project's
+/// env file merges, so an application can still publish another URL or none.
+pub const ENV_CONSOLE_URL: &str = "RAGBITS_CONSOLE_URL";
+/// The console's mount, one segment the launcher owns; the trailing slash is the SPA's root.
+pub const CONSOLE_PATH: &str = "/ragbits/admin/";
 /// Per-agent state directory the launcher creates and exports before spawn; the serve layer
 /// puts its embedded database file (`ragbits.redb`) there.
 pub const ENV_AGENT_STATE_DIR: &str = "RAGBITS_STATE_DIR";

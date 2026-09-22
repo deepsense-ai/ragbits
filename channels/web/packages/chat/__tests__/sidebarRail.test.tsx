@@ -37,7 +37,10 @@ function stubFetch() {
         'fetch',
         vi.fn(async (input: RequestInfo | URL) => {
             const url = input.toString()
-            if (url.endsWith('/api/config')) return json({})
+            // The permissions feature on, and this caller holding the preview scope, so the
+            // widget's own workspace entries are shown (they are gated on it).
+            if (url.endsWith('/api/config')) return json({ features: { permissions: { enabled: true, admin_scope: 'permissions:admin' } } })
+            if (url.endsWith('/api/permissions/me')) return json({ scopes: ['ui:preview'], roles: [], admin: false })
             if (url.includes('/api/conversations')) {
                 return json({
                     conversations: [
@@ -192,6 +195,37 @@ describe('sidebar rail', () => {
         )
         expect(screen.queryByText('a plugin section')).not.toBeInTheDocument()
     })
+    describe('the three homes (ADR 0142)', () => {
+        it('keeps the session chrome — theme, sign-out — in the header, never in the rail foot', async () => {
+            const { container } = renderWidget()
+            await screen.findByText('a plugin section')
+
+            const theme = screen.getByRole('button', { name: /cycle theme/i })
+            expect(container.querySelector('.agui-header')).toContainElement(theme)
+            expect(container.querySelector('.agui-rail-foot')).not.toContainElement(theme)
+        })
+
+        it("lists the widget's own workspace entries after the plugins' in the rail foot", async () => {
+            const { container } = renderWidget()
+            const section = await screen.findByText('a plugin section')
+
+            const foot = container.querySelector('.agui-rail-foot')!
+            // Shown once the caller's scopes are read.
+            const tasks = await screen.findByTestId('placeholder-scheduled-tasks')
+            expect(foot).toContainElement(tasks)
+            // Plugins first, then the widget's own.
+            expect(section.compareDocumentPosition(tasks) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+        })
+
+        it('mirrors the workspace entries into the header overflow menu on a narrow viewport', async () => {
+            stubViewport(false)
+            const { container } = renderWidget()
+            const tasks = await screen.findByTestId('placeholder-scheduled-tasks')
+            expect(container.querySelector('.agui-menu-panel')).toContainElement(tasks)
+            expect(container.querySelector('.agui-rail')).toBeNull()
+        })
+    })
+
     describe('header centre slot', () => {
         /** Stands in for the search plugin: a trigger in the header's centre, a workspace entry
          *  where the widget mounts no centre slot. */

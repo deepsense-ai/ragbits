@@ -69,18 +69,20 @@ describe('SettingsModal', () => {
 
 describe('settings plugin', () => {
     const context = (): ChatPluginUiContext => {
-        const header = document.createElement('div')
-        document.body.appendChild(header)
+        // The entry is a workspace entry (ADR 0142): the rail foot here, never the header row.
+        const rail = document.createElement('div')
+        document.body.appendChild(rail)
         return {
             apiUrl: 'http://api.test',
             variant: 'embedded',
             store: new ChatStore({ url: 'http://api.test/agui' }),
             uiConfig: {} as ChatPluginUiContext['uiConfig'],
+            scopes: null,
             featureConfig: FORM,
             readOnly: false,
             sharedWithMe: false,
             openedConversation: null,
-            slots: { headerActions: header, headerCenter: null, sidebar: null, menu: null, composerAbove: null },
+            slots: { headerActions: null, headerCenter: null, sidebar: rail, menu: null, composerAbove: null },
             setFeedback: () => {},
             setSlashCommands: () => {},
             onAuthError: vi.fn(),

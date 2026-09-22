@@ -65,6 +65,10 @@ import { ConversationRouteBinding } from './components/ConversationRouteBinding'
 import { Composer, type UploadLimits } from './components/Composer'
 import { EmptyState } from './components/EmptyState'
 import { Header } from './components/Header'
+import { WorkspacePlaceholders } from './components/Placeholders'
+import { ToastProvider } from './components/Toast'
+import { ScopesLoader, ScopesProvider, type Scopes } from './scopes'
+import { featureEnabled } from './extension/features'
 import { HistoryPanel } from './components/HistoryPanel'
 import { TurnNotice, useTurnNotice } from './components/TurnNotice'
 import { SignInGate } from './components/SignInGate'
@@ -693,6 +697,11 @@ function Chat({
 
     // The context every active plugin's Ui gets (minus its per-plugin featureConfig, which
     // PluginUiHost slices off uiConfig.features).
+    // The caller's scopes (`/api/permissions/me`), read once the sign-in gate admits them and
+    // again after a session change; `null` until then, or when the permissions feature is off.
+    const [scopes, setScopes] = useState<Scopes>(null)
+    const permissionsOn = featureEnabled(uiConfig.features.permissions)
+
     const pluginCtx = useMemo<Omit<ChatPluginUiContext, 'featureConfig'>>(
         () => ({
             apiUrl,
@@ -700,6 +709,7 @@ function Chat({
             variant,
             store,
             uiConfig,
+            scopes,
             readOnly,
             sharedWithMe,
             openedConversation,
@@ -722,6 +732,7 @@ function Chat({
             variant,
             store,
             uiConfig,
+            scopes,
             readOnly,
             sharedWithMe,
             openedConversation,
@@ -750,6 +761,7 @@ function Chat({
     const [authNonce, setAuthNonce] = useState(0)
     const handleSessionChange = useCallback(() => {
         setSharing(null)
+        setScopes(null)
         onFeedbackContribution(undefined)
         onResetSession()
     }, [onResetSession, onFeedbackContribution])
@@ -903,7 +915,16 @@ function Chat({
     )
 
     const content = (
-        <>
+        <ScopesProvider value={scopes}>
+            {permissionsOn && (
+                <ScopesLoader
+                    apiUrl={apiUrl}
+                    authHeaders={authHeaders}
+                    onAuthError={onAuthErrorSignal}
+                    sessionKey={authNonce}
+                    onLoaded={setScopes}
+                />
+            )}
             <ConversationRouteBinding
                 store={store}
                 openedId={openedConversation?.id ?? null}
@@ -912,8 +933,8 @@ function Chat({
                 open={onOpenConversation}
                 newConversation={onNewConversation}
             />
-            {/* One bar, not two columns: conversations fill it and plugin sections (the
-                connections panel) pin to its foot, so a single toggle governs the whole thing.
+            {/* One bar, not two columns: conversations fill it and the workspace entries pin
+                to its foot, so a single toggle governs the whole thing.
                 Visibility is CSS, not a `hidden` utility — `.agui-rail` sets `display` from
                 unlayered CSS, which outranks Tailwind's layered utilities. */}
             {railOpen && (
@@ -947,18 +968,22 @@ function Chat({
                             activeId={threadId}
                             refreshKey={`${threadId ?? ''}:${streaming}`}
                             onSelect={onOpenConversation}
-                            onNew={onNewConversation}
+                            // The rail carries the one "New conversation" button above the list;
+                            // the sidebar's own "+ New" would be a second, whatever the theme.
                             onDeleted={handleDeleted}
                             onRenamed={noopOnRenamed}
                             onShare={onShare}
                         />
                     </div>
-                    {/* Plugins portal bare entries into the slot. The whole foot stays collapsed
-                        (`:has(:empty)`) until one does, so an app with no sidebar plugins shows
-                        no stray "Workspace" heading. */}
+                    {/* The workspace list (ADR 0142): the plugins' entries first, then the
+                        widget's own. The header's overflow menu mirrors it while the rail is
+                        down. */}
                     <div className="agui-rail-foot">
-                        <p className="agui-eyebrow agui-rail-foot-title">Workspace</p>
-                        <div ref={setSidebarSlot} className="agui-rail-slot" />
+                        <div className="agui-rail-workspace">
+                            <p className="agui-eyebrow agui-rail-foot-title">Workspace</p>
+                            <div ref={setSidebarSlot} className="agui-rail-slot" />
+                            <WorkspacePlaceholders />
+                        </div>
                     </div>
                     {/* The seam itself is the control: drag it, or focus it and use the arrow
                         keys / Home / End. Double-click restores the default width. */}
@@ -1148,7 +1173,7 @@ function Chat({
                     onClose={() => setSharing(null)}
                 />
             )}
-        </>
+        </ScopesProvider>
     )
 
     return (
@@ -1158,49 +1183,51 @@ function Chat({
                 variant === 'full' ? 'h-dvh' : 'h-full'
             } ${dark ? 'dark' : ''} ${className}`}
         >
-            {authGate ? (
-                <SignInGate
-                    key={authNonce}
-                    apiUrl={apiUrl}
-                    authTypes={uiConfig.authTypes}
-                    authProviders={uiConfig.authProviders}
-                    onSessionChange={handleSessionChange}
-                >
-                    {content}
-                </SignInGate>
-            ) : (
-                content
-            )}
-            {shareNotice && (
-                <div className="pointer-events-none absolute inset-x-0 top-0 z-30 flex justify-center p-3">
-                    <div
-                        role="alert"
-                        className="pointer-events-auto flex items-center gap-3 rounded-md border border-line bg-paper px-3 py-2 text-xs text-ink shadow-lg"
+            <ToastProvider>
+                {authGate ? (
+                    <SignInGate
+                        key={authNonce}
+                        apiUrl={apiUrl}
+                        authTypes={uiConfig.authTypes}
+                        authProviders={uiConfig.authProviders}
+                        onSessionChange={handleSessionChange}
                     >
-                        <span>{shareNotice}</span>
-                        <button
-                            type="button"
-                            onClick={onDismissShareNotice}
-                            aria-label="Dismiss"
-                            className="text-ink-muted hover:text-ink"
+                        {content}
+                    </SignInGate>
+                ) : (
+                    content
+                )}
+                {shareNotice && (
+                    <div className="pointer-events-none absolute inset-x-0 top-0 z-30 flex justify-center p-3">
+                        <div
+                            role="alert"
+                            className="pointer-events-auto flex items-center gap-3 rounded-md border border-line bg-paper px-3 py-2 text-xs text-ink shadow-lg"
                         >
-                            ✕
-                        </button>
+                            <span>{shareNotice}</span>
+                            <button
+                                type="button"
+                                onClick={onDismissShareNotice}
+                                aria-label="Dismiss"
+                                className="text-ink-muted hover:text-ink"
+                            >
+                                ✕
+                            </button>
+                        </div>
                     </div>
-                </div>
-            )}
-            {authExpired && (
-                // Persistent (not dismissible): the token is rejected, so the widget can't recover on
-                // its own — the host must re-mint + re-mount (see ChatWidgetProps.onAuthError).
-                <div className="pointer-events-none absolute inset-x-0 top-0 z-40 flex justify-center p-3">
-                    <div
-                        role="alert"
-                        className="pointer-events-auto rounded-md border border-line bg-paper px-3 py-2 text-xs text-ink shadow-lg"
-                    >
-                        Your session has expired. Refresh the page to continue.
+                )}
+                {authExpired && (
+                    // Persistent (not dismissible): the token is rejected, so the widget can't recover on
+                    // its own — the host must re-mint + re-mount (see ChatWidgetProps.onAuthError).
+                    <div className="pointer-events-none absolute inset-x-0 top-0 z-40 flex justify-center p-3">
+                        <div
+                            role="alert"
+                            className="pointer-events-auto rounded-md border border-line bg-paper px-3 py-2 text-xs text-ink shadow-lg"
+                        >
+                            Your session has expired. Refresh the page to continue.
+                        </div>
                     </div>
-                </div>
-            )}
+                )}
+            </ToastProvider>
         </div>
     )
 }

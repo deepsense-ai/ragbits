@@ -58,8 +58,21 @@ _Avoid_: overlay (bare), dialog (the ARIA role), side sheet, popover
 
 **Workspace entry**:
 A feature's row in the workspace list — the sidebar rail's foot while the rail is mounted, the
-header's overflow menu otherwise — the way into a panel, or a link out to a mounted site.
+header's overflow menu otherwise — the way into a panel, or a link out to a mounted site or the
+admin console. For what acts on the person or the deployment, never on one conversation (ADR
+0131); the widget's own entries follow the plugins' in both homes.
 _Avoid_: sidebar item, menu item, nav link
+
+**Conversation action**:
+A labelled button in the header's action row for what is done to the open conversation from the
+outside — share, report, its generated files (ADR 0142). Hidden or disabled where the
+conversation is read-only or someone else's.
+_Avoid_: header button, header action (the code name), toolbar item
+
+**Turn control**:
+A control in the composer bar that shapes the next run — attach, send / stop, the slash menu; in
+time effort, a planning mode, the model (ADR 0142). Its value travels with the send.
+_Avoid_: composer button, run option, setting (what applies to every conversation)
 
 **Library build**:
 The `dist/` a web-channel package or a web surface ships for a host outside `ragbits-ui build`: ESM

@@ -33,9 +33,12 @@ from pathlib import Path
 from typing import Any
 
 import rb2
+import rb2.permissions
+import rb2.settings
 
 # Runnable as a script: examples/pydantic_travel/ is sys.path[0], so `agent` imports as a sibling.
 from agent import FlightSearchDeps, flight_agent
+from pydantic import BaseModel, Field
 from pydantic_ai import AgentRunResultEvent
 from pydantic_ai.messages import AgentStreamEvent, ModelMessage
 from rb2.auth.config import declared_roles
@@ -174,6 +177,28 @@ app.use(auth(sign_in_providers([*declared_roles(), *(conns.required_roles() if c
 app.use(skills(Path(__file__).resolve().parent.parent / "_shared" / "skills"))
 
 
+class Preferences(BaseModel):
+    """The user's own settings — the form behind the widget's *Settings* workspace entry, stored per
+    user and handed to every turn as ``settings`` (the agent function's last argument)."""
+
+    tone: str = Field("concise", json_schema_extra={"enum": ["concise", "detailed"]})
+    home_airport: str = Field("", description="IATA code the searches start from, e.g. WAW")
+    cite_sources: bool = True
+
+
+rb2.settings.register(app, form=Preferences.model_json_schema())
+
+# What the widget shows only to some people. `ui:preview` gates the prototype controls (ADR 0142):
+# conferred by every declared role by default, and revocable per user from the console's
+# permissions page — a deny there hides them for that person alone.
+rb2.permissions.register(
+    app,
+    scopes=[("ui:preview", "See the widget's preview controls (usage, export, scheduled tasks, model choice)")],
+    roles={role: ["ui:preview"] for role in declared_roles()},
+    role_names=declared_roles(),
+)
+
+
 @app.agent(name="flight_search")
 async def flight_search(
     user_input: str,
@@ -220,6 +245,7 @@ app.set_conversation_starters(
     ]
 )
 app.set_themes(["deepsense", "deepsense-dark", "default"], default="ragbits")
+app.set_uploads(True)  # the composer's Attach — uploads ride the trailing user message (ADR 0011)
 
 
 if __name__ == "__main__":

@@ -10,7 +10,7 @@ import { ChatWidget } from '../src/ChatWidget'
 import { AuthedFetchError, apiBase, useAuthedFetch, useRequestScope } from '../src/extension/authedFetch'
 import { featureAvailability, featureEnabled, useFeature } from '../src/extension/features'
 import { ShellSurface, ShellSurfaces, useOpenSurface } from '../src/extension/surfaces'
-import { HeaderActionPortal, WorkspaceItem, WorkspacePortal, workspaceSlot } from '../src/extension/workspace'
+import { HeaderAction, HeaderActionPortal, WorkspaceItem, WorkspacePortal, workspaceSlot } from '../src/extension/workspace'
 import type { ChatPlugin, ChatPluginUiContext } from '../src/plugins'
 
 Element.prototype.scrollTo = () => {}
@@ -179,6 +179,23 @@ describe('workspace entries', () => {
         expect(onPress).toHaveBeenCalledTimes(1)
         expect(screen.queryByText('never')).toBeNull()
         rail.remove()
+    })
+
+    it('a conversation action lands in the header row, with its count after the label', () => {
+        const onPress = vi.fn()
+        const header = document.createElement('div')
+        document.body.append(header)
+        render(
+            <HeaderActionPortal ctx={slots({ headerActions: header })}>
+                <HeaderAction icon="download" label="Files" badge={3} onPress={onPress} />
+            </HeaderActionPortal>
+        )
+        const action = screen.getByRole('button', { name: /files/i })
+        expect(header.contains(action)).toBe(true)
+        expect(screen.getByText('3')).toHaveClass('agui-header-badge')
+        fireEvent.click(action)
+        expect(onPress).toHaveBeenCalledTimes(1)
+        header.remove()
     })
 })
 

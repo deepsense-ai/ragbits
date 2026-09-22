@@ -1,5 +1,8 @@
 /**
- * The settings extension's frontend plugin: the header gear button and its modal.
+ * The settings extension's frontend plugin: a *Settings* workspace entry and its modal.
+ *
+ * Settings apply to every conversation, so the entry is a workspace entry (the rail foot, or the
+ * header's overflow menu while the rail is down), not a conversation action (ADR 0142).
  *
  * Lives with the extension that owns the `/api/settings` routes; `ragbits-ui build` compiles it into
  * the app bundle, and the server enables it by listing `settings` in `ui.plugins`.
@@ -9,8 +12,7 @@
  * signal that this server has no settings to offer.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { createPortal } from 'react-dom'
-import type { ChatPlugin, ChatPluginUiContext } from '@ragbits/chat'
+import { WorkspaceItem, WorkspacePortal, type ChatPlugin, type ChatPluginUiContext } from '@ragbits/chat'
 import { parseSettingsConfig } from './schema'
 import { SettingsModal } from './SettingsModal'
 
@@ -101,19 +103,14 @@ function SettingsUi({ ctx }: { ctx: ChatPluginUiContext }) {
     if (!form) return null
     return (
         <>
-            {ctx.slots.headerActions &&
-                createPortal(
-                    <button
-                        type="button"
-                        onClick={() => setOpen(true)}
-                        title="Settings"
-                        aria-label="Settings"
-                        className="rounded-md border border-line bg-surface px-2.5 py-1 font-mono text-[11px] text-ink-muted hover:border-accent hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-                    >
-                        settings
-                    </button>,
-                    ctx.slots.headerActions
-                )}
+            <WorkspacePortal ctx={ctx}>
+                <WorkspaceItem
+                    icon="settings"
+                    label="Settings"
+                    testId="settings-workspace-item"
+                    onPress={() => setOpen(true)}
+                />
+            </WorkspacePortal>
             <SettingsModal
                 shell={ctx.shell}
                 open={open}

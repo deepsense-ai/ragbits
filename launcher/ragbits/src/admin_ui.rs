@@ -20,8 +20,8 @@ where
     S: Clone + Send + Sync + 'static,
 {
     Router::new()
-        .route(MOUNT, get(|| async { Redirect::permanent("/ragbits/admin/") }))
-        .route("/ragbits/admin/", get(|| async { asset_response(String::new()) }))
+        .route(MOUNT, get(|| async { Redirect::permanent(crate::brand::CONSOLE_PATH) }))
+        .route(crate::brand::CONSOLE_PATH, get(|| async { asset_response(String::new()) }))
         .route("/ragbits/admin/{*path}", get(asset))
         // The analytics dashboard used to be its own app at /ragbits/analytics; it is now the
         // console's analytics page, and old links keep working.
