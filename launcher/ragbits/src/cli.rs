@@ -75,9 +75,11 @@ pub enum Command {
         #[command(flatten)]
         remote: RemoteArg,
     },
-    /// Print (or follow) one project's log.
+    /// Browse logs in a terminal, or print them when piped.
     Logs {
         name: String,
+        #[command(flatten)]
+        browser: crate::log_browser::Options,
         #[arg(short, long)]
         follow: bool,
         #[arg(long, default_value_t = 200)]

@@ -21,6 +21,7 @@ mod deployment;
 mod host_reads;
 mod identity;
 mod metrics;
+mod log_browser;
 mod project_config;
 mod provider;
 mod proxy;
@@ -75,8 +76,13 @@ async fn main() -> Result<()> {
         Some(Command::Status { remote }) => cli::list(&remote).await,
         Some(Command::Start { name, remote }) => cli::server_action(&name, "start", &remote).await,
         Some(Command::Stop { name, remote }) => cli::server_action(&name, "stop", &remote).await,
-        Some(Command::Logs { name, follow, tail, remote }) => {
-            cli::logs(&name, follow, tail, &remote).await
+        Some(Command::Logs { name, follow, tail, remote, browser }) => {
+            if browser.enabled() {
+                log_browser::run(&name, tail, &remote, browser).await
+            } else {
+                browser.validate_plain()?;
+                cli::logs(&name, follow, tail, &remote).await
+            }
         }
         Some(Command::Login { local, subject, .. }) if local => cli::login_local(subject).await,
         Some(Command::Login { remote, .. }) => cli::login(remote.as_deref()).await,
