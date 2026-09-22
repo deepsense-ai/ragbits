@@ -33,6 +33,15 @@ jobs:
       - name: Ruff format check
         run: uv run ruff format --check .
 
+      # The other half of `mise run check`. These enforce the architectural boundaries the
+      # decision record rests on — the layers and the identity seam (ADR 0037, ADR 0039) — and
+      # a boundary that is only checked locally is a boundary that drifts on a pull request.
+      - name: Import boundaries (import-linter contracts)
+        run: uv run lint-imports
+
+      - name: Extension package boundaries
+        run: uv run python bin/check_extension_imports.py
+
       - name: Docs references (links, ADR mentions)
         run: python3 bin/check_docs_refs.py
 

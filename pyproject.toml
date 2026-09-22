@@ -247,6 +247,22 @@ forbidden_modules = [
     "rb2.vector_store",
 ]
 
+[[tool.importlinter.contracts]]
+# `rb2.core` describes and drives a turn; it never opens a socket itself. Network reach
+# belongs to the layers below and beside it — `rb2.history` holds the aggregate client
+# (`local_first`) and the drain's uploads, and the host holds its session client.
+#
+# `allow_indirect_imports` is what makes this contract core-only, and it is the point of it.
+# Without the flag import-linter follows the chain `rb2.core.store ->
+# rb2.history.local_first -> httpx` and fails, but that edge is one the layers contract
+# above deliberately permits: core is *allowed* to call down into history, which owns the
+# network. What must not happen is core reaching for httpx in its own files.
+name = "core does not reach the network"
+type = "forbidden"
+source_modules = ["rb2.core"]
+forbidden_modules = ["httpx"]
+allow_indirect_imports = true
+
 # ---- ty ----
 [tool.ty.environment]
 python-version = "3.10"

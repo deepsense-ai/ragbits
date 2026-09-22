@@ -345,33 +345,3 @@ def __getattr__(name: str) -> Any:
         stacklevel=2,
     )
     return replacement
-
-
-class GCSBlobStore:
-    """Deprecated compatibility placeholder; this class has never stored or retrieved bytes.
-
-    It remains importable for existing integrations, but is not a supported backend or a promise
-    about future bucket storage. Use the supported record-backed store or supply a BlobStore
-    implementation. Aggregate blob tiering has its own launcher-side seam.
-    """
-
-    def __init__(self, bucket: str, db: Database | None = None) -> None:
-        warnings.warn(
-            "GCSBlobStore is an unimplemented, deprecated placeholder; use a supported BlobStore implementation.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        self.bucket = bucket
-        self.db = db
-
-    def put(self, data: bytes, media_type: str, *, tenant_id: str) -> str:  # pragma: no cover - stub
-        raise NotImplementedError("GCSBlobStore is not implemented; use a supported BlobStore implementation.")
-
-    def get(self, ref: str, *, tenant_id: str) -> tuple[bytes, str]:  # pragma: no cover - stub
-        raise NotImplementedError
-
-    async def aput(self, data: bytes, media_type: str, *, tenant_id: str) -> str:  # pragma: no cover - stub
-        raise NotImplementedError
-
-    async def aget(self, ref: str, *, tenant_id: str) -> tuple[bytes, str]:  # pragma: no cover - stub
-        raise NotImplementedError
