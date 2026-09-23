@@ -32,8 +32,9 @@ function PermissionsUi({ ctx }: { ctx: ChatPluginUiContext }) {
 
     if (!config || !consoleUrl || !admin) return null
     // A relative `console_url` is relative to the launcher that serves the API, not to whatever
-    // page embeds the widget.
-    const href = new URL(consoleUrl, ctx.apiUrl).toString()
+    // page embeds the widget. `apiUrl` itself may be relative — a same-origin host hands the
+    // widget `''` — and a relative base is not a URL, so it is resolved against the page first.
+    const href = new URL(consoleUrl, new URL(ctx.apiUrl || '/', window.location.href)).toString()
     return (
         <WorkspacePortal ctx={ctx}>
             <WorkspaceItem icon="compass" label="Admin console" href={href} testId="permissions-console-link" />

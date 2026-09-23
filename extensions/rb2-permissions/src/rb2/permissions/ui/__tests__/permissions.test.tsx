@@ -66,6 +66,17 @@ describe('the plugin', () => {
         expect(link).toHaveTextContent('Admin console')
     })
 
+    it('resolves the console against the page when the host hands the widget a relative API URL', () => {
+        // A same-origin host passes `''` as `apiUrl`: a fine prefix for fetch, but not a URL to
+        // resolve against — the plugin must not crash the whole render over it.
+        const { ctx } = context({ apiUrl: '' })
+        render(<Ui ctx={ctx} />)
+        expect(screen.getByTestId('permissions-console-link')).toHaveAttribute(
+            'href',
+            new URL('/admin/', window.location.href).toString(),
+        )
+    })
+
     it('offers nothing to a caller without the scope, while the scopes are unknown, or with no console published', () => {
         for (const over of [
             { scopes: ['reports:read'] },
