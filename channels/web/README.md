@@ -10,7 +10,7 @@ An AG-UI-native React frontend: the UI renders protocol events directly — ther
 | --------------------- | --------------------- | -------------------------------------------------------------------------- |
 | `packages/agui`       | `@ragbits/agui`       | Framework-free protocol core: event types, SSE transport, the `foldLog` reducer, the batching `ChatStore`, and recorded fixtures. |
 | `packages/agui-react` | `@ragbits/agui-react` | Pure React components (timeline blocks + one card per event type), hooks, and the shared theme tokens. |
-| `apps/admin` | `admin` | React operator console served by the Rust launcher at `/ragbits/admin/`. |
+| `apps/admin` | `admin` | React operator console served by the Rust launcher at `/admin/`. |
 | `packages/chat`       | `@ragbits/chat`       | The complete chat experience as an embeddable widget: `ChatWidget` (full-page or embedded variant) and `ChatPopup` (messenger-style floating launcher). |
 | `apps/chat`           | `chat`                | The standalone chat app — `ChatWidget` in its full-page variant (dev server on :5173). |
 | `apps/embed-demo`     | `embed-demo`          | A fake host app showcasing the embedded variants: docked sidebar panel + messenger popup (dev server on :5175). |

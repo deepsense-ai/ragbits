@@ -7,10 +7,9 @@
 //! launcher is the OAuth2 client, so Cognito, Google and a corporate issuer are three entries in
 //! one list rather than three integrations.
 //!
-//! **A sign-in here never creates an account.** It authenticates an address; the console account
-//! must already exist and must name this provider. Otherwise turning on Google would make every
-//! Google account an administrator of this launcher — the same reasoning that makes a project's
-//! pre-created grant provider-scoped (ADR 0048), one layer up.
+//! Shared authentication (ADR 0144) can create application accounts without console permissions.
+//! Installation ownership requires a valid one-time setup capability; a verified address alone
+//! never grants administration. Legacy console-only sign-in still requires a provisioned account.
 //!
 //! The rules mirror `ragbits_auth.oidc`, deliberately, because they are the ones that make the
 //! discovered URLs trustworthy: the document's own `issuer` must be the one we asked about, every
@@ -79,6 +78,7 @@ pub struct Authorization {
 /// because the state proves only that some flow was started. It is not login-CSRF protection —
 /// that is the job of the state cookie the router mirrors.
 struct Pending {
+    application: bool,
     provider: String,
     verifier: String,
     /// Minted at `start`, sent to the issuer in the clear, and compared against the ID token's own.
@@ -88,7 +88,7 @@ struct Pending {
     started_at: Instant,
     /// Who began it, for the per-address cap. The *throttled* address — the forwarded hop behind a
     /// trusted edge, the TCP peer otherwise — so one edge is not one caller (the keying
-    /// `POST /ragbits/api/login` already uses).
+    /// `POST /api/login` already uses).
     address: IpAddr,
 }
 
@@ -119,6 +119,12 @@ pub struct PendingLogins {
 }
 
 impl PendingLogins {
+    pub fn for_application(&self, state: &str) {
+        if let Some(pending) = self.inner.lock().expect("pending-login lock").get_mut(state) {
+            pending.application = true;
+        }
+    }
+
     /// Store an in-flight authorization, or refuse it.
     ///
     /// Refusing the *newcomer* rather than evicting the oldest is deliberate: eviction handed a
@@ -288,17 +294,22 @@ pub struct ConsoleProvider {
 
 /// Who the issuer says signed in.
 pub struct ExternalIdentity {
+    pub access_token: Option<String>,
+    pub refresh_token: Option<String>,
+    pub expires_in: Option<u64>,
     /// The issuer's opaque id for this person — the key of `admin/identities` (ADR 0069).
     pub subject: String,
     pub email: String,
     pub email_verified: bool,
 }
 
-/// The one field of the token response this launcher reads. The `access_token` beside it is a
-/// bearer for the issuer's own APIs, which nothing here presents any more — so it is not even named,
-/// and cannot be stored or logged by accident.
+/// Provider tokens accompany the verified identity only for the private application hook.
+/// They are not part of the launcher session mapping or a browser response.
 #[derive(Deserialize)]
 struct TokenResponse {
+    access_token: Option<String>,
+    refresh_token: Option<String>,
+    expires_in: Option<u64>,
     /// The issuer's signed statement about who signed in — the identity (ADR 0072). OIDC Core
     /// §3.1.3.3 makes it REQUIRED, so a response without one is not an OIDC token response at all.
     id_token: Option<String>,
@@ -371,7 +382,7 @@ impl ConsoleProvider {
         let base = public_url
             .map(|url| url.trim_end_matches('/').to_owned())
             .unwrap_or_else(|| format!("http://127.0.0.1:{port}"));
-        format!("{base}/ragbits/api/callback/{}", self.config.name)
+        format!("{base}/api/auth/callback/{}", self.config.name)
     }
 
     /// Begin a sign-in: mint the state, a PKCE verifier and a nonce, and build the authorize URL.
@@ -413,6 +424,7 @@ impl ConsoleProvider {
             .put(
                 state,
                 Pending {
+                    application: false,
                     provider: self.config.name.clone(),
                     verifier,
                     nonce,
@@ -421,6 +433,11 @@ impl ConsoleProvider {
                 },
             )
             .map_err(StartError::Full)?;
+        let url = if self.config.issuer.trim_end_matches('/') == "https://accounts.google.com" {
+            format!("{url}&access_type=offline&prompt=consent")
+        } else {
+            url
+        };
         Ok(Authorization { url, state: mirrored })
     }
 
@@ -553,6 +570,9 @@ impl ConsoleProvider {
             )));
         }
         Ok(ExternalIdentity {
+            access_token: token.access_token,
+            refresh_token: token.refresh_token,
+            expires_in: token.expires_in,
             subject: claims.subject,
             // Anything but a clear yes is a no — but every spelling of yes issuers actually use
             // counts (`rb2.auth.providers.claim_is_true` is the reference): bool `true`, the
@@ -609,6 +629,7 @@ fn claim_is_true(value: &serde_json::Value) -> bool {
 /// caller's, and what the ID token has to carry. A struct rather than a tuple because a bare
 /// `(String, String)` of two same-typed secrets is one refactor away from being handed over swapped.
 pub struct ResumedFlow {
+    pub application: bool,
     pub verifier: String,
     pub nonce: String,
 }
@@ -697,7 +718,14 @@ impl ConsoleProviders {
     pub fn take_pending(&self, state: &str) -> Option<(&ConsoleProvider, ResumedFlow)> {
         let pending = self.pending.take(state)?;
         let provider = self.by_name(&pending.provider)?;
-        Some((provider, ResumedFlow { verifier: pending.verifier, nonce: pending.nonce }))
+        Some((
+            provider,
+            ResumedFlow {
+                application: pending.application,
+                verifier: pending.verifier,
+                nonce: pending.nonce,
+            },
+        ))
     }
 }
 
@@ -862,11 +890,11 @@ mod tests {
         let provider = ConsoleProvider::new(config("google"));
         assert_eq!(
             provider.redirect_uri(Some("https://ragbits.example.com/"), 8000),
-            "https://ragbits.example.com/ragbits/api/callback/google"
+            "https://ragbits.example.com/api/auth/callback/google"
         );
         assert_eq!(
             provider.redirect_uri(None, 8000),
-            "http://127.0.0.1:8000/ragbits/api/callback/google"
+            "http://127.0.0.1:8000/api/auth/callback/google"
         );
     }
 
@@ -876,6 +904,7 @@ mod tests {
 
     fn pending_from(address: IpAddr) -> Pending {
         Pending {
+            application: false,
             provider: "google".into(),
             verifier: "v".into(),
             nonce: "n".into(),
@@ -1034,8 +1063,8 @@ mod tests {
     fn a_query_value_is_percent_encoded() {
         assert_eq!(urlencode("openid email profile"), "openid%20email%20profile");
         assert_eq!(
-            urlencode("http://127.0.0.1:8000/ragbits/api/callback/google"),
-            "http%3A%2F%2F127.0.0.1%3A8000%2Frb2%2Fapi%2Fcallback%2Fgoogle"
+            urlencode("http://127.0.0.1:8000/api/auth/callback/google"),
+            "http%3A%2F%2F127.0.0.1%3A8000%2Fapi%2Fauth%2Fcallback%2Fgoogle"
         );
         assert_eq!(urlencode("safe-._~"), "safe-._~");
     }

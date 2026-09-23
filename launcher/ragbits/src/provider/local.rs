@@ -11,6 +11,13 @@
 //! spawns a child python — killing only the direct child would leak the actual server. Stop
 //! therefore signals the *group* (SIGTERM, then SIGKILL after a grace period), which also honours
 //! the constitution's cancellation rule: stopping a project tears down all of its work.
+//!
+//! Each group's id is also written to `state/agents/<instance>.pid`. A launcher that dies without
+//! running its teardown (SIGKILL, a crashed terminal) leaves the group alive and its socket
+//! connectable, and the next `up` used to refuse the socket as "occupied by another process". Now
+//! the next launcher reads the file, verifies the group is still that instance (its environment
+//! carries the instance id), and tears it down before spawning — per instance, so many agents
+//! under one launcher reclaim independently. A process the file does not name is still refused.
 
 use std::collections::HashMap;
 use std::fs;
@@ -24,7 +31,7 @@ use tokio::sync::Mutex;
 use tracing::{info, warn};
 
 use crate::brand;
-use crate::config::{agent_log_path, create_private_dir, ProjectRecord};
+use crate::config::{agent_log_path, agent_pid_path, create_private_dir, ProjectRecord};
 use crate::provider::contract::{Capabilities, RegistrationSchema};
 use crate::provider::{ProjectState, Timeouts};
 use crate::upstream::probe_health;
@@ -159,6 +166,7 @@ impl LocalProvider {
         let log = fs::OpenOptions::new().create(true).append(true).open(&log_path)?;
 
         let (program, args) = command.split_first().context("agent command must not be empty")?;
+        reclaim_orphan(&instance.id, &agent_pid_path(&instance.id)?).await?;
         if let Some(socket) = &record.socket {
             prepare_socket(socket).await?;
         }
@@ -248,6 +256,16 @@ impl LocalProvider {
         }
         // One process group per instance, so stop() can signal the whole `uv run ...` tree.
         cmd.process_group(0);
+        // Belt and braces on Linux: a launcher that dies without its teardown still takes the
+        // direct child down with it. The pid file above covers whatever survives (a grandchild
+        // whose parent did not forward the signal) on the next start.
+        #[cfg(target_os = "linux")]
+        unsafe {
+            cmd.pre_exec(|| {
+                libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+                Ok(())
+            });
+        }
 
         let child = cmd
             .spawn()
@@ -259,6 +277,11 @@ impl LocalProvider {
             upstream = %instance.upstream,
             "agent spawned"
         );
+        if let Some(pid) = child.id() {
+            let pid_path = agent_pid_path(&instance.id)?;
+            fs::write(&pid_path, pid.to_string())
+                .with_context(|| format!("writing {}", pid_path.display()))?;
+        }
         children.insert(instance.id.clone(), child);
         Ok(())
     }
@@ -300,6 +323,9 @@ impl LocalProvider {
             );
             signal_group(pid, libc::SIGKILL);
             let _ = child.wait().await;
+        }
+        if let Ok(pid_path) = agent_pid_path(id) {
+            let _ = fs::remove_file(pid_path);
         }
         info!(instance = id, "agent stopped");
         Ok(true)
@@ -437,6 +463,72 @@ fn signal_group(pid: u32, signal: i32) {
     }
 }
 
+/// Whether a process is still running. Signal 0 checks existence without delivering anything;
+/// a zombie still answers it but holds no socket or port, so on Linux it counts as gone.
+fn process_alive(pid: u32) -> bool {
+    if unsafe { libc::kill(pid as i32, 0) } != 0 {
+        return false;
+    }
+    match fs::read_to_string(format!("/proc/{pid}/stat")) {
+        // `pid (comm) state ...` — comm may contain spaces, so state follows the last ')'.
+        Ok(stat) => !matches!(
+            stat.rsplit_once(')').and_then(|(_, rest)| rest.trim_start().chars().next()),
+            Some('Z')
+        ),
+        Err(_) => true,
+    }
+}
+
+/// Whether `pid` is a process this launcher (or a predecessor) spawned for `id`: its environment
+/// names the instance. Pid reuse cannot fool this — an unrelated process does not carry the
+/// marker — and a process whose environment cannot be read is treated as not ours.
+fn process_belongs_to_instance(pid: u32, id: &str) -> bool {
+    let Ok(environ) = fs::read(format!("/proc/{pid}/environ")) else {
+        return false;
+    };
+    let marker = format!("{}={id}", brand::ENV_INSTANCE_ID);
+    environ.split(|b| *b == 0).any(|entry| entry == marker.as_bytes())
+}
+
+/// Tear down the process group a previous launcher left behind for this instance, if any. Reads
+/// the instance's pid file, checks the group leader is still that instance's process, and gives
+/// it the same SIGTERM-then-SIGKILL treatment as `stop_instance`. A file with no live owner is
+/// simply cleared.
+async fn reclaim_orphan(id: &str, pid_path: &std::path::Path) -> Result<()> {
+    let Ok(raw) = fs::read_to_string(pid_path) else {
+        return Ok(());
+    };
+    let pid: u32 = match raw.trim().parse() {
+        Ok(pid) => pid,
+        Err(_) => {
+            warn!(instance = id, path = %pid_path.display(), "ignoring unreadable pid file");
+            let _ = fs::remove_file(pid_path);
+            return Ok(());
+        }
+    };
+    if process_alive(pid) && process_belongs_to_instance(pid, id) {
+        warn!(instance = id, pid, "reclaiming a process group left by a previous launcher");
+        signal_group(pid, libc::SIGTERM);
+        let deadline = tokio::time::Instant::now() + SIGKILL_GRACE;
+        while process_alive(pid) && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        if process_alive(pid) {
+            warn!(instance = id, pid, "orphan ignored SIGTERM; escalating to SIGKILL");
+            signal_group(pid, libc::SIGKILL);
+            // Bounded: a killed leader whose parent never reaps it stays a zombie, and a zombie
+            // still answers signal 0. Its socket and port are free either way.
+            let deadline = tokio::time::Instant::now() + SIGKILL_GRACE;
+            while process_alive(pid) && tokio::time::Instant::now() < deadline {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }
+        info!(instance = id, pid, "orphaned agent stopped");
+    }
+    let _ = fs::remove_file(pid_path);
+    Ok(())
+}
+
 /// The built chat UI to hand agents that don't bundle their own: an explicit
 /// `RAGBITS_FRONTEND_DIST` on the launcher wins; otherwise the dev checkout's
 /// `channels/web/apps/chat/dist`. `None` (nothing built anywhere) hands down nothing —
@@ -461,7 +553,7 @@ fn default_frontend_dist() -> Option<std::path::PathBuf> {
 ///
 /// Refused rather than skipped. A person wrote the line, and an ignored one leaves them debugging
 /// an instance that comes up and never becomes ready — the failure this rule exists to prevent.
-fn read_env_file(path: &std::path::Path) -> Result<Vec<(String, String)>> {
+pub(crate) fn read_env_file(path: &std::path::Path) -> Result<Vec<(String, String)>> {
     let raw =
         fs::read_to_string(path).with_context(|| format!("reading env file {}", path.display()))?;
     let mut pairs = Vec::new();
@@ -490,6 +582,8 @@ fn read_env_file(path: &std::path::Path) -> Result<Vec<(String, String)>> {
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::process::ExitStatusExt;
+
     use super::*;
     /// The provider's own schema is what refuses a field, not the launcher's argument parser — which
     /// is the whole point of the spec taking one opaque half.
@@ -519,6 +613,39 @@ mod tests {
             assert!(err.contains(key), "{err}");
             assert!(err.contains("AGUI_HOST is"), "the refusal says what is still allowed: {err}");
         }
+    }
+
+    /// A pid file names a group only when that group's leader still carries the instance id in
+    /// its environment: a reused pid, or a process the launcher did not spawn, is never signalled.
+    #[tokio::test]
+    async fn a_reclaim_only_signals_the_group_the_pid_file_names_for_this_instance() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid_path = |id: &str| dir.path().join(format!("{id}.pid"));
+
+        let mut ours = Command::new("sleep")
+            .arg("60")
+            .env(brand::ENV_INSTANCE_ID, "ours")
+            .process_group(0)
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let mut theirs =
+            Command::new("sleep").arg("60").process_group(0).kill_on_drop(true).spawn().unwrap();
+        let ours_pid = ours.id().unwrap();
+        let theirs_pid = theirs.id().unwrap();
+        fs::write(pid_path("ours"), ours_pid.to_string()).unwrap();
+        fs::write(pid_path("theirs"), theirs_pid.to_string()).unwrap();
+
+        reclaim_orphan("ours", &pid_path("ours")).await.unwrap();
+        reclaim_orphan("theirs", &pid_path("theirs")).await.unwrap();
+
+        assert!(
+            ours.wait().await.unwrap().signal().is_some(),
+            "the instance's own group was torn down"
+        );
+        assert!(theirs.try_wait().unwrap().is_none(), "an unmarked process is left alone");
+        assert!(!pid_path("ours").exists());
+        assert!(!pid_path("theirs").exists(), "a stale file is cleared");
     }
 
     /// The other half: everything layer 1 leaves overridable still comes through, so the refusal

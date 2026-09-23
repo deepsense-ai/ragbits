@@ -204,11 +204,11 @@ fn open_under_forced_change(path: &str) -> bool {
     // `/revocations` included: the handlers gate on `LoopbackPeer` themselves, and without the
     // exemption a stored must-change CLI session turned `ragbits revoke` into a 409 — the
     // convenience credential disabling the break-glass path it must never outrank (ADR 0036).
-    matches!(path, "/ragbits/api/password" | "/ragbits/api/me" | "/ragbits/api/revocations")
+    matches!(path, "/api/password" | "/api/me" | "/api/revocations")
 }
 
 /// Refuse a cross-site browser call to the two state-changing routes that sit *outside*
-/// [`require_admin`] — `POST /ragbits/api/login` and `POST /ragbits/api/logout`.
+/// [`require_admin`] — `POST /api/login` and `POST /api/logout`.
 ///
 /// They are unauthenticated by necessity (they are how a caller becomes signed in, and stops
 /// being), which also put them outside the gate's own cross-site check. Both are still forgeable:
@@ -227,7 +227,7 @@ pub async fn refuse_cross_site(
     next.run(request).await
 }
 
-/// Protect the launcher UI and every `/ragbits/api/*` route.
+/// Protect the launcher UI and every `/api/*` route.
 pub async fn require_admin(
     State(state): State<AppState>,
     mut request: Request<Body>,
@@ -270,7 +270,7 @@ pub async fn require_admin(
                 return (
                     StatusCode::CONFLICT,
                     "this account's password must be changed before anything else — \
-                     POST /ragbits/api/password\n",
+                     POST /api/password\n",
                 )
                     .into_response();
             }
@@ -308,7 +308,7 @@ pub async fn require_admin(
     // needing no cookie — was about to reach a control ADR 0036 argues from "a shell on the host".
     // curl and the CLI send no such header and are unaffected.
     let from_browser = request.headers().contains_key("sec-fetch-site");
-    if loopback && !from_browser && request.uri().path() == "/ragbits/api/revocations" {
+    if loopback && !from_browser && request.uri().path() == "/api/revocations" {
         request.extensions_mut().insert(AdminPrincipal {
             subject: LOCAL_ADMIN.into(),
             display_name: "Local administrator".into(),
@@ -330,7 +330,7 @@ pub async fn require_admin(
     if loopback && state.admin_auth.is_none() {
         return (
             StatusCode::UNAUTHORIZED,
-            "sign in to administer this launcher (POST /ragbits/api/login)\n",
+            "sign in to administer this launcher (POST /api/login)\n",
         )
             .into_response();
     }
@@ -390,7 +390,7 @@ fn deny_revoked(state: &AppState, subject: &str) -> Option<Response> {
 ///
 /// Read from the matched route's own path parameters rather than by splitting the URI, so the
 /// answer is whatever axum bound and no percent-decoding is done twice. Both console shapes are
-/// covered: `/ragbits/api/agents/{name}/…` and `/ragbits/api/analytics/layouts/{project}/…`.
+/// covered: `/api/agents/{name}/…` and `/api/analytics/layouts/{project}/…`.
 fn project_of(params: &axum::extract::RawPathParams) -> Option<&str> {
     params.iter().find(|(key, _)| *key == "name" || *key == "project").map(|(_, value)| value)
 }
@@ -407,7 +407,7 @@ fn project_of(params: &axum::extract::RawPathParams) -> Option<&str> {
 ///
 /// - a route with a project in its path asks whether the principal holds `permission` **for that
 ///   project**, which is what makes a scoped grant mean anything;
-/// - a collection route — `GET /ragbits/api/agents`, the overview — asks only whether they hold it
+/// - a collection route — `GET /api/agents`, the overview — asks only whether they hold it
 ///   **somewhere**, and its handler then filters the answer down to what they may read
 ///   (`crate::admin::readable_projects`). Refusing the collection outright would lock someone
 ///   scoped to one project out of the console entirely, leaving them no way to reach the project
@@ -655,14 +655,14 @@ mod gate {
 
     fn app(state: AppState) -> Router {
         Router::new()
-            .route("/ragbits/api/me", get(|| async { "ok" }))
-            .route("/ragbits/api/password", get(|| async { "ok" }))
+            .route("/api/me", get(|| async { "ok" }))
+            .route("/api/password", get(|| async { "ok" }))
             .layer(axum::middleware::from_fn_with_state(state.clone(), super::require_admin))
             .with_state(state)
     }
 
     async fn call(state: AppState, peer: [u8; 4], headers: &[(&str, &str)]) -> StatusCode {
-        call_path(state, peer, headers, "/ragbits/api/me").await
+        call_path(state, peer, headers, "/api/me").await
     }
 
     async fn call_path(
@@ -729,21 +729,21 @@ mod gate {
 
     /// The console *shell* is served unauthenticated — it is the sign-in screen, and a browser
     /// with no session must be able to load it (`crate::server`'s `console_router`). What it
-    /// renders is not: every `/ragbits/api/*` byte is behind this gate.
+    /// renders is not: every `/api/*` byte is behind this gate.
     #[tokio::test]
     async fn the_console_shell_is_reachable_without_a_session_but_its_data_is_not() {
         let state = state();
         let app = Router::new()
-            .route("/ragbits/api/agents", get(|| async { "secret" }))
+            .route("/api/agents", get(|| async { "secret" }))
             .layer(axum::middleware::from_fn_with_state(state.clone(), super::require_admin))
-            .merge(Router::new().route("/ragbits/admin/", get(|| async { "<!doctype html>" })))
+            .merge(Router::new().route("/admin/", get(|| async { "<!doctype html>" })))
             .with_state(state);
 
-        let mut shell = Request::builder().uri("/ragbits/admin/").body(Body::empty()).unwrap();
+        let mut shell = Request::builder().uri("/admin/").body(Body::empty()).unwrap();
         shell.extensions_mut().insert(ConnectInfo(std::net::SocketAddr::from(([127, 0, 0, 1], 1))));
         assert_eq!(app.clone().oneshot(shell).await.unwrap().status(), StatusCode::OK);
 
-        let mut data = Request::builder().uri("/ragbits/api/agents").body(Body::empty()).unwrap();
+        let mut data = Request::builder().uri("/api/agents").body(Body::empty()).unwrap();
         data.extensions_mut().insert(ConnectInfo(std::net::SocketAddr::from(([127, 0, 0, 1], 1))));
         assert_eq!(app.oneshot(data).await.unwrap().status(), StatusCode::UNAUTHORIZED);
     }
@@ -820,7 +820,7 @@ mod gate {
 
         // Not loopback: over loopback the incomplete-bootstrap fallback would admit the request
         // anyway, and this test is about the cookie's own exemptions.
-        for path in ["/ragbits/api/me", "/ragbits/api/password"] {
+        for path in ["/api/me", "/api/password"] {
             assert_eq!(
                 call_path(state.clone(), [203, 0, 113, 9], &[("cookie", &cookie)], path).await,
                 StatusCode::OK
@@ -848,11 +848,11 @@ mod gate {
         let cookie = format!("{}={session}", admin_accounts::SESSION_COOKIE);
 
         let app = Router::new()
-            .route("/ragbits/api/overview", get(|| async { "ok" }))
+            .route("/api/overview", get(|| async { "ok" }))
             .layer(axum::middleware::from_fn_with_state(state.clone(), super::require_admin))
             .with_state(state);
         let mut request = Request::builder()
-            .uri("/ragbits/api/overview")
+            .uri("/api/overview")
             .header("cookie", &cookie)
             .body(Body::empty())
             .unwrap();
@@ -886,11 +886,11 @@ mod gate {
         let cookie = format!("{}={session}", admin_accounts::SESSION_COOKIE);
 
         let app = Router::new()
-            .route("/ragbits/api/overview", get(|| async { "ok" }))
+            .route("/api/overview", get(|| async { "ok" }))
             .layer(axum::middleware::from_fn_with_state(state.clone(), super::require_admin))
             .with_state(state);
         let mut request = Request::builder()
-            .uri("/ragbits/api/overview")
+            .uri("/api/overview")
             .header("cookie", &cookie)
             .body(Body::empty())
             .unwrap();
@@ -926,7 +926,7 @@ mod gate {
     async fn project_registration_and_removal_are_not_routes() {
         let state = state();
         let session = settled_account(&state, "root@corp", "admin");
-        for (method, path) in [("POST", "/ragbits/api/agents"), ("DELETE", "/ragbits/api/agents/x")] {
+        for (method, path) in [("POST", "/api/agents"), ("DELETE", "/api/agents/x")] {
             let mut request = Request::builder()
                 .method(method)
                 .uri(path)
@@ -955,11 +955,11 @@ mod gate {
             let subject = format!("{role:?}@corp");
             let session = settled_account(&state, &subject, role);
             for path in [
-                "/ragbits/api/agents/x/conversation",
-                "/ragbits/api/agents/x/conversations",
-                "/ragbits/api/console/projects",
-                "/ragbits/api/console/reports",
-                "/ragbits/api/agents/x/assets/t/c/blobs/ref",
+                "/api/agents/x/conversation",
+                "/api/agents/x/conversations",
+                "/api/console/projects",
+                "/api/console/reports",
+                "/api/agents/x/assets/t/c/blobs/ref",
             ] {
                 let mut request = Request::builder()
                     .uri(path)
@@ -990,7 +990,7 @@ mod gate {
         for method in ["GET", "PUT"] {
             let mut request = Request::builder()
                 .method(method)
-                .uri("/ragbits/api/agents/x/annotations")
+                .uri("/api/agents/x/annotations")
                 .header("cookie", format!("{}={session}", admin_accounts::SESSION_COOKIE))
                 .header("content-type", "application/json")
                 .body(Body::from(r#"{"revision":0,"dimensions":[]}"#))
@@ -1019,15 +1019,15 @@ mod gate {
         );
         let session = settled_account(&state, "reader@corp", "workflow-reader");
         for (method, path, expected) in [
-            ("GET", "/ragbits/api/agents/visible/workflows", StatusCode::NOT_FOUND),
-            ("GET", "/ragbits/api/agents/secret/workflows", StatusCode::FORBIDDEN),
-            ("GET", "/ragbits/api/agents/visible/workflows/job/config", StatusCode::NOT_FOUND),
-            ("PUT", "/ragbits/api/agents/visible/workflows/job/config", StatusCode::FORBIDDEN),
-            ("PUT", "/ragbits/api/agents/visible/workflows/job/enabled", StatusCode::FORBIDDEN),
-            ("POST", "/ragbits/api/agents/visible/workflows/job/run", StatusCode::FORBIDDEN),
-            ("GET", "/ragbits/api/agents/visible/analytics/tables/turns", StatusCode::FORBIDDEN),
-            ("POST", "/ragbits/api/agents/visible/analytics/query", StatusCode::FORBIDDEN),
-            ("GET", "/ragbits/api/agents/visible/analytics/datasets/imports", StatusCode::FORBIDDEN),
+            ("GET", "/api/agents/visible/workflows", StatusCode::NOT_FOUND),
+            ("GET", "/api/agents/secret/workflows", StatusCode::FORBIDDEN),
+            ("GET", "/api/agents/visible/workflows/job/config", StatusCode::NOT_FOUND),
+            ("PUT", "/api/agents/visible/workflows/job/config", StatusCode::FORBIDDEN),
+            ("PUT", "/api/agents/visible/workflows/job/enabled", StatusCode::FORBIDDEN),
+            ("POST", "/api/agents/visible/workflows/job/run", StatusCode::FORBIDDEN),
+            ("GET", "/api/agents/visible/analytics/tables/turns", StatusCode::FORBIDDEN),
+            ("POST", "/api/agents/visible/analytics/query", StatusCode::FORBIDDEN),
+            ("GET", "/api/agents/visible/analytics/datasets/imports", StatusCode::FORBIDDEN),
         ] {
             let mut request = Request::builder()
                 .method(method)
@@ -1069,57 +1069,42 @@ mod gate {
         );
         let analytics = settled_account(&state, "analyst@corp", "analytics-reader");
         let history = settled_account(&state, "historian@corp", "history-reader");
-        let query = "/ragbits/api/agents/visible/analytics/datasets/shop.orders/query";
+        let query = "/api/agents/visible/analytics/datasets/shop.orders/query";
         for (session, method, path, expected) in [
-            (
-                &analytics,
-                "GET",
-                "/ragbits/api/agents/visible/analytics/datasets",
-                StatusCode::NOT_FOUND,
-            ),
-            (
-                &analytics,
-                "GET",
-                "/ragbits/api/agents/secret/analytics/datasets",
-                StatusCode::FORBIDDEN,
-            ),
+            (&analytics, "GET", "/api/agents/visible/analytics/datasets", StatusCode::NOT_FOUND),
+            (&analytics, "GET", "/api/agents/secret/analytics/datasets", StatusCode::FORBIDDEN),
             (&analytics, "POST", query, StatusCode::FORBIDDEN),
-            (
-                &history,
-                "GET",
-                "/ragbits/api/agents/visible/analytics/datasets",
-                StatusCode::FORBIDDEN,
-            ),
+            (&history, "GET", "/api/agents/visible/analytics/datasets", StatusCode::FORBIDDEN),
             (&history, "POST", query, StatusCode::NOT_FOUND),
             (
                 &history,
                 "POST",
-                "/ragbits/api/agents/secret/analytics/datasets/shop.orders/query",
+                "/api/agents/secret/analytics/datasets/shop.orders/query",
                 StatusCode::FORBIDDEN,
             ),
             (
                 &history,
                 "POST",
-                "/ragbits/api/agents/visible/analytics/datasets/Shop.Orders/query",
+                "/api/agents/visible/analytics/datasets/Shop.Orders/query",
                 StatusCode::UNPROCESSABLE_ENTITY,
             ),
             // The saved-panel import is layout configuration, gated like discovery.
             (
                 &analytics,
                 "GET",
-                "/ragbits/api/agents/visible/analytics/datasets/imports",
+                "/api/agents/visible/analytics/datasets/imports",
                 StatusCode::NOT_FOUND,
             ),
             (
                 &analytics,
                 "GET",
-                "/ragbits/api/agents/secret/analytics/datasets/imports",
+                "/api/agents/secret/analytics/datasets/imports",
                 StatusCode::FORBIDDEN,
             ),
             (
                 &history,
                 "GET",
-                "/ragbits/api/agents/visible/analytics/datasets/imports",
+                "/api/agents/visible/analytics/datasets/imports",
                 StatusCode::FORBIDDEN,
             ),
         ] {
@@ -1158,14 +1143,14 @@ mod gate {
         );
         let session = settled_account(&state, "reader@corp", "scope-reader");
         for (method, path, expected) in [
-            ("GET", "/ragbits/api/agents/visible/permissions/tenants", StatusCode::NOT_FOUND),
-            ("GET", "/ragbits/api/agents/visible/permissions/scopes", StatusCode::NOT_FOUND),
-            ("GET", "/ragbits/api/agents/visible/permissions/roles", StatusCode::NOT_FOUND),
-            ("GET", "/ragbits/api/agents/visible/permissions/users?user_id=a", StatusCode::NOT_FOUND),
-            ("GET", "/ragbits/api/agents/secret/permissions/scopes", StatusCode::FORBIDDEN),
-            ("PUT", "/ragbits/api/agents/visible/permissions/roles", StatusCode::FORBIDDEN),
-            ("DELETE", "/ragbits/api/agents/visible/permissions/roles?role=x", StatusCode::FORBIDDEN),
-            ("PUT", "/ragbits/api/agents/visible/permissions/users", StatusCode::FORBIDDEN),
+            ("GET", "/api/agents/visible/permissions/tenants", StatusCode::NOT_FOUND),
+            ("GET", "/api/agents/visible/permissions/scopes", StatusCode::NOT_FOUND),
+            ("GET", "/api/agents/visible/permissions/roles", StatusCode::NOT_FOUND),
+            ("GET", "/api/agents/visible/permissions/users?user_id=a", StatusCode::NOT_FOUND),
+            ("GET", "/api/agents/secret/permissions/scopes", StatusCode::FORBIDDEN),
+            ("PUT", "/api/agents/visible/permissions/roles", StatusCode::FORBIDDEN),
+            ("DELETE", "/api/agents/visible/permissions/roles?role=x", StatusCode::FORBIDDEN),
+            ("PUT", "/api/agents/visible/permissions/users", StatusCode::FORBIDDEN),
         ] {
             let mut request = Request::builder()
                 .method(method)
@@ -1213,11 +1198,11 @@ mod gate {
         )
         .unwrap();
         for path in [
-            "/ragbits/api/agents/secret/conversation",
-            "/ragbits/api/agents/secret/conversations",
-            "/ragbits/api/agents/secret/assets/t/c/blobs/ref",
-            "/ragbits/api/console/projects",
-            "/ragbits/api/console/reports",
+            "/api/agents/secret/conversation",
+            "/api/agents/secret/conversations",
+            "/api/agents/secret/assets/t/c/blobs/ref",
+            "/api/console/projects",
+            "/api/console/reports",
         ] {
             let mut request = Request::builder()
                 .uri(path)
@@ -1253,10 +1238,10 @@ mod gate {
         };
         let ok = || get(|| async { "ok" });
         Router::new()
-            .route("/ragbits/api/overview", ok().layer(need(perm::PROJECTS_READ)))
-            .route("/ragbits/api/agents/{name}/logs", ok().layer(need(perm::LOGS_READ)))
-            .route("/ragbits/api/agents/{name}/start", ok().layer(need(perm::PROJECTS_OPERATE)))
-            .route("/ragbits/api/users", ok().layer(need(perm::CONSOLE_USERS_MANAGE)))
+            .route("/api/overview", ok().layer(need(perm::PROJECTS_READ)))
+            .route("/api/agents/{name}/logs", ok().layer(need(perm::LOGS_READ)))
+            .route("/api/agents/{name}/start", ok().layer(need(perm::PROJECTS_OPERATE)))
+            .route("/api/users", ok().layer(need(perm::CONSOLE_USERS_MANAGE)))
             .route_layer(axum::middleware::from_fn_with_state(state.clone(), super::require_admin))
             .with_state(state)
     }
@@ -1271,7 +1256,7 @@ mod gate {
         role_app(state).oneshot(request).await.unwrap().status()
     }
 
-    /// Give `subject` a set of overrides, the way `PUT /ragbits/api/users/overrides` does.
+    /// Give `subject` a set of overrides, the way `PUT /api/users/overrides` does.
     fn override_with(
         state: &AppState,
         subject: &str,
@@ -1310,12 +1295,12 @@ mod gate {
         settled_account(&state, "root@corp", "admin");
         let session = settled_account(&state, "eve@corp", "viewer");
 
-        assert_eq!(call_role(state.clone(), &session, "/ragbits/api/overview").await, StatusCode::OK);
+        assert_eq!(call_role(state.clone(), &session, "/api/overview").await, StatusCode::OK);
         assert_eq!(
-            call_role(state.clone(), &session, "/ragbits/api/agents/x/start").await,
+            call_role(state.clone(), &session, "/api/agents/x/start").await,
             StatusCode::FORBIDDEN
         );
-        assert_eq!(call_role(state, &session, "/ragbits/api/users").await, StatusCode::FORBIDDEN);
+        assert_eq!(call_role(state, &session, "/api/users").await, StatusCode::FORBIDDEN);
     }
 
     #[tokio::test]
@@ -1324,11 +1309,8 @@ mod gate {
         settled_account(&state, "root@corp", "admin");
         let session = settled_account(&state, "val@corp", "manager");
 
-        assert_eq!(
-            call_role(state.clone(), &session, "/ragbits/api/agents/x/start").await,
-            StatusCode::OK
-        );
-        assert_eq!(call_role(state, &session, "/ragbits/api/users").await, StatusCode::FORBIDDEN);
+        assert_eq!(call_role(state.clone(), &session, "/api/agents/x/start").await, StatusCode::OK);
+        assert_eq!(call_role(state, &session, "/api/users").await, StatusCode::FORBIDDEN);
     }
 
     #[tokio::test]
@@ -1336,7 +1318,7 @@ mod gate {
         let state = state();
         let session = settled_account(&state, "root@corp", "admin");
 
-        assert_eq!(call_role(state, &session, "/ragbits/api/users").await, StatusCode::OK);
+        assert_eq!(call_role(state, &session, "/api/users").await, StatusCode::OK);
     }
 
     /// What the whole feature is for: a permission narrowed to one project opens that project's
@@ -1354,7 +1336,7 @@ mod gate {
             vec![entry(Effect::Deny, crate::admin_permissions::LOGS_READ, None, None)],
         );
         assert_eq!(
-            call_role(state.clone(), &session, "/ragbits/api/agents/travel/logs").await,
+            call_role(state.clone(), &session, "/api/agents/travel/logs").await,
             StatusCode::FORBIDDEN
         );
 
@@ -1369,11 +1351,11 @@ mod gate {
             )],
         );
         assert_eq!(
-            call_role(state.clone(), &session, "/ragbits/api/agents/travel/logs").await,
+            call_role(state.clone(), &session, "/api/agents/travel/logs").await,
             StatusCode::OK
         );
         assert_eq!(
-            call_role(state, &session, "/ragbits/api/agents/trip-concierge/logs").await,
+            call_role(state, &session, "/api/agents/trip-concierge/logs").await,
             StatusCode::FORBIDDEN
         );
     }
@@ -1397,7 +1379,7 @@ mod gate {
             vec![entry(Effect::Allow, permission, Some(&["travel"]), Some(ahead))],
         );
         assert_eq!(
-            call_role(state.clone(), &session, "/ragbits/api/agents/travel/start").await,
+            call_role(state.clone(), &session, "/api/agents/travel/start").await,
             StatusCode::OK
         );
 
@@ -1409,7 +1391,7 @@ mod gate {
             vec![entry(Effect::Allow, permission, Some(&["travel"]), Some(behind))],
         );
         assert_eq!(
-            call_role(state, &session, "/ragbits/api/agents/travel/start").await,
+            call_role(state, &session, "/api/agents/travel/start").await,
             StatusCode::FORBIDDEN
         );
     }
@@ -1446,10 +1428,10 @@ mod gate {
         scoped_role(&state, "travel-only", crate::admin_permissions::PROJECTS_READ, &["travel"]);
         let session = settled_account(&state, "scout@corp", "travel-only");
 
-        assert_eq!(call_role(state.clone(), &session, "/ragbits/api/overview").await, StatusCode::OK);
+        assert_eq!(call_role(state.clone(), &session, "/api/overview").await, StatusCode::OK);
         // And the scope still bites on the routes that do name a project.
         assert_eq!(
-            call_role(state, &session, "/ragbits/api/agents/trip-concierge/logs").await,
+            call_role(state, &session, "/api/agents/trip-concierge/logs").await,
             StatusCode::FORBIDDEN
         );
     }
@@ -1471,7 +1453,7 @@ mod gate {
             ],
         );
         assert_eq!(
-            call_role(state, &session, "/ragbits/api/agents/travel/logs").await,
+            call_role(state, &session, "/api/agents/travel/logs").await,
             StatusCode::FORBIDDEN
         );
     }
@@ -1499,11 +1481,11 @@ mod gate {
         txn.commit().unwrap();
 
         assert_eq!(
-            call_role(state.clone(), &session, "/ragbits/api/overview").await,
+            call_role(state.clone(), &session, "/api/overview").await,
             StatusCode::FORBIDDEN
         );
         assert_eq!(
-            call_role(state, &session, "/ragbits/api/agents/travel/logs").await,
+            call_role(state, &session, "/api/agents/travel/logs").await,
             StatusCode::FORBIDDEN
         );
     }
@@ -1517,7 +1499,7 @@ mod gate {
         let session = settled_account(&state, "ada@corp", "admin");
         let cookie = format!("{}={session}", admin_accounts::SESSION_COOKIE);
         let app = Router::new()
-            .route("/ragbits/api/password", axum::routing::post(|| async { "ok" }))
+            .route("/api/password", axum::routing::post(|| async { "ok" }))
             .layer(axum::middleware::from_fn_with_state(state.clone(), super::require_admin))
             .with_state(state);
 
@@ -1527,7 +1509,7 @@ mod gate {
             async move {
                 let mut builder = Request::builder()
                     .method("POST")
-                    .uri("/ragbits/api/password")
+                    .uri("/api/password")
                     .header("cookie", &cookie);
                 for (name, value) in headers {
                     builder = builder.header(name, value);
@@ -1666,10 +1648,10 @@ mod gate {
         headers: &[(&str, &str)],
     ) -> StatusCode {
         let app = Router::new()
-            .route("/ragbits/api/revocations", get(crate::admin::revocations))
+            .route("/api/revocations", get(crate::admin::revocations))
             .layer(axum::middleware::from_fn_with_state(state.clone(), super::require_admin))
             .with_state(state);
-        let mut builder = Request::builder().uri("/ragbits/api/revocations");
+        let mut builder = Request::builder().uri("/api/revocations");
         for (name, value) in headers {
             builder = builder.header(*name, *value);
         }
@@ -1766,14 +1748,14 @@ mod gate {
         scoped_role(&state, "wf-runner", crate::admin_permissions::WORKFLOWS_RUN, &["visible"]);
         let reader = settled_account(&state, "reader@corp", "wf-reader");
         let runner = settled_account(&state, "runner@corp", "wf-runner");
-        let run = "/ragbits/api/agents/visible/workflows/job/runs/0123abcd";
-        let cancel = "/ragbits/api/agents/visible/workflows/job/runs/0123abcd/cancel";
+        let run = "/api/agents/visible/workflows/job/runs/0123abcd";
+        let cancel = "/api/agents/visible/workflows/job/runs/0123abcd/cancel";
         for (session, method, path, expected) in [
             (&reader, "GET", run, StatusCode::NOT_FOUND),
             (
                 &reader,
                 "GET",
-                "/ragbits/api/agents/secret/workflows/job/runs/0123abcd",
+                "/api/agents/secret/workflows/job/runs/0123abcd",
                 StatusCode::FORBIDDEN,
             ),
             (&reader, "POST", cancel, StatusCode::FORBIDDEN),
@@ -1782,7 +1764,7 @@ mod gate {
             (
                 &runner,
                 "POST",
-                "/ragbits/api/agents/visible/workflows/job/runs/a%2Fb/cancel",
+                "/api/agents/visible/workflows/job/runs/a%2Fb/cancel",
                 StatusCode::UNPROCESSABLE_ENTITY,
             ),
         ] {
@@ -1822,13 +1804,13 @@ mod gate {
         );
         let reader = settled_account(&state, "reader@corp", "vector-reader");
         let manager = settled_account(&state, "manager@corp", "vector-manager");
-        let base = "/ragbits/api/agents/visible/vector-store";
+        let base = "/api/agents/visible/vector-store";
         let index = format!("{base}/indexes?tenant=acme");
         let records = format!("{base}/indexes/docs/records?tenant=acme");
         let search = format!("{base}/indexes/docs/search?tenant=acme");
         let delete = format!("{base}/indexes/docs?tenant=acme");
         let record = format!("{base}/indexes/docs/records/one?tenant=acme");
-        let secret = "/ragbits/api/agents/secret/vector-store";
+        let secret = "/api/agents/secret/vector-store";
         for (session, method, path, expected) in [
             (&reader, "GET", base, StatusCode::NOT_FOUND),
             (&reader, "GET", index.as_str(), StatusCode::NOT_FOUND),
@@ -1900,11 +1882,10 @@ mod gate {
         let reader = settled_account(&state, "reader@corp", "sim-reader");
         let runner = settled_account(&state, "runner@corp", "sim-runner");
 
-        let base = "/ragbits/api/agents/visible/simulations";
-        let runs = "/ragbits/api/agents/visible/simulations/runs";
-        let run = "/ragbits/api/agents/visible/simulations/runs/0123456789abcdef0123456789abcdef";
-        let cancel =
-            "/ragbits/api/agents/visible/simulations/runs/0123456789abcdef0123456789abcdef/cancel";
+        let base = "/api/agents/visible/simulations";
+        let runs = "/api/agents/visible/simulations/runs";
+        let run = "/api/agents/visible/simulations/runs/0123456789abcdef0123456789abcdef";
+        let cancel = "/api/agents/visible/simulations/runs/0123456789abcdef0123456789abcdef/cancel";
         let body = serde_json::json!({
             "target_id": "echo",
             "scenario": {"name": "s", "persona": "p", "tasks": [{"goal": "g", "expected": "e"}]},
@@ -1922,12 +1903,12 @@ mod gate {
             "x".repeat(crate::admin::SIMULATION_BODY_LIMIT)
         );
 
-        let secret_base = "/ragbits/api/agents/secret/simulations";
-        let secret_runs = "/ragbits/api/agents/secret/simulations/runs";
+        let secret_base = "/api/agents/secret/simulations";
+        let secret_runs = "/api/agents/secret/simulations/runs";
         let limit = |value: &str| format!("{runs}?{value}");
         let (limit_20, limit_0, limit_101, url_query) =
             (limit("limit=20"), limit("limit=0"), limit("limit=101"), limit("url=http://x"));
-        let unrouted = "/ragbits/api/agents/visible/simulations/anything";
+        let unrouted = "/api/agents/visible/simulations/anything";
         let (body, with_key, too_many_turns, oversized) =
             (body.as_str(), with_key.as_str(), too_many_turns.as_str(), oversized.as_str());
         let (limit_20, limit_0, limit_101, url_query) =
@@ -1958,21 +1939,21 @@ mod gate {
             (
                 &runner,
                 "POST",
-                "/ragbits/api/agents/visible/simulations/runs/0123abcd/cancel",
+                "/api/agents/visible/simulations/runs/0123abcd/cancel",
                 "",
                 StatusCode::UNPROCESSABLE_ENTITY,
             ),
             (
                 &runner,
                 "POST",
-                "/ragbits/api/agents/visible/simulations/runs/a%2Fb/cancel",
+                "/api/agents/visible/simulations/runs/a%2Fb/cancel",
                 "",
                 StatusCode::UNPROCESSABLE_ENTITY,
             ),
             (
                 &reader,
                 "GET",
-                "/ragbits/api/agents/visible/simulations/runs/0123456789ABCDEF0123456789ABCDEF",
+                "/api/agents/visible/simulations/runs/0123456789ABCDEF0123456789ABCDEF",
                 "",
                 StatusCode::UNPROCESSABLE_ENTITY,
             ),

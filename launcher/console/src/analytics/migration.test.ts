@@ -172,7 +172,7 @@ describe('the application layout import', () => {
         const load = await datasetSource.load({ name: 'acme', native: true, datasets: true }, new AbortController().signal)
         expect(load?.importPanels).toBeTypeOf('function')
         expect(await load!.importPanels!()).toEqual([{ table: 'acme.calls', title: 'Old', config: { plugin: 'Y Bar' } }])
-        expect(urls.at(-1)).toBe('/deepsense/api/agents/acme/analytics/datasets/imports')
+        expect(urls.at(-1)).toBe('/api/agents/acme/analytics/datasets/imports')
         // The guide describes the loaded datasets in the application's own words.
         expect(describedDatasets().map((dataset) => dataset.title)).toEqual(['Turns', 'Model calls'])
         expect(describedDatasets()[0].columns[0]).toEqual({ name: 'at', title: 'at', description: 'When it was asked.' })

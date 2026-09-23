@@ -26,7 +26,7 @@ export RAGBITS_HOME="$PWD/.ragbits-simulation-lab"
 ```
 
 Open the console at the configured launcher port (default
-`http://localhost:8000/ragbits/admin/`) and select **Simulations**. Choose **Return policy ·
+`http://localhost:8000/admin/`) and select **Simulations**. Choose **Return policy ·
 offline fixture**, then enter the persona and two tasks from [scenario.json](scenario.json).
 Use a turn limit of at least two. The offline fixture completes this scenario in two
 turns with no provider calls. This checks the execution plumbing; it is not an LLM

@@ -27,7 +27,7 @@ export const channelDeps = ['react', 'react-dom', 'dompurify', 'marked']
 export default defineConfig({
     plugins: [react()],
     resolve: { alias: aguiAliases, dedupe: channelDeps },
-    base: '/deepsense/admin/',
+    base: '/admin/',
     build: {
         // Perspective's WASM modules and viewer element (the analytics page) need a modern
         // baseline — this is what upstream's own Vite example sets, and the default ('modules')
@@ -40,7 +40,7 @@ export default defineConfig({
     server: {
         proxy: {
             // The launcher's own API: which agents exist, their health, users, overview.
-            '/ragbits/api': launcher,
+            '/api': launcher,
             // `/{agent}/api/...` — the launcher's reverse proxy to each agent server, which is how
             // the analytics page reads a project's fact tables. A regex rather than a prefix
             // because the agent name is whatever it was registered as; excluding `@` and `.` keeps

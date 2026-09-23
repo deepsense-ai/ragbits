@@ -24,7 +24,7 @@ import { SimulationsPage } from './simulations/SimulationsPage'
 import { type ConsoleRole, type SessionInfo, allows } from './users/usersState'
 import * as perm from './permissions'
 
-const BASE = '/ragbits/admin'
+const BASE = '/admin'
 
 /**
  * The console is one project's console. Every route below is read against the current project —
@@ -196,12 +196,12 @@ function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(
     // A transcript is addressed by all three of (project, tenant, id): the launcher's record is
     // cross-tenant, so the id alone names nothing.
     const openConversation=(e:MouseEvent|undefined,target:ConversationTarget)=>{e?.preventDefault();if(!allows(me?.permissions??session?.permissions,perm.CONVERSATIONS_READ,target.agent)){setError('Conversation access is required to read conversations.');return}setCameFrom(route==='conversation'?cameFrom:route);history.pushState(null,'',conversationHref(target));setConversation(target);setRoute('conversation')}
-    const load=async()=>{try{const [a,o,m,p]=await Promise.all([json<{agents:Agent[]}>('/ragbits/api/agents'),json<Overview>('/ragbits/api/overview'),json<Me>('/ragbits/api/me'),json<{plugins:Plugin[]}>('/ragbits/api/plugins')]);setAgents(a.agents);setOverview(o);setMe(m);setPlugins(p.plugins);setError('')}catch(e){if(e instanceof HttpError&&(e.status===401||e.status===409||e.status===403)){onAuthLost();return}setError(String(e))}}
+    const load=async()=>{try{const [a,o,m,p]=await Promise.all([json<{agents:Agent[]}>('/api/agents'),json<Overview>('/api/overview'),json<Me>('/api/me'),json<{plugins:Plugin[]}>('/api/plugins')]);setAgents(a.agents);setOverview(o);setMe(m);setPlugins(p.plugins);setError('')}catch(e){if(e instanceof HttpError&&(e.status===401||e.status===409||e.status===403)){onAuthLost();return}setError(String(e))}}
     useEffect(()=>{load();const timer=setInterval(load,5000);return()=>clearInterval(timer)},[])
     // Real usage per project, on its own slow cadence — a pulse costs the project a scan.
     const pulses=usePulses(agents)
-    const loadDetail=useMemo(()=>async(name:string)=>json<Detail>(`/ragbits/api/agents/${encodeURIComponent(name)}`),[])
-    const action=async(name:string,verb:'start'|'stop')=>{setBusy(name+verb);try{await json(`/ragbits/api/agents/${encodeURIComponent(name)}/${verb}`,{method:'POST'});await load()}catch(e){setError(String(e))}finally{setBusy('')}}
+    const loadDetail=useMemo(()=>async(name:string)=>json<Detail>(`/api/agents/${encodeURIComponent(name)}`),[])
+    const action=async(name:string,verb:'start'|'stop')=>{setBusy(name+verb);try{await json(`/api/agents/${encodeURIComponent(name)}/${verb}`,{method:'POST'});await load()}catch(e){setError(String(e))}finally{setBusy('')}}
     const project=currentProject(agents, overview?.root_project, picked)
     useEffect(()=>{document.title=project?`${project} · Ragbits console`:'Ragbits console'},[project])
     const pick=(name:string)=>{setPicked(name);try{localStorage.setItem(PICK_KEY,name)}catch{/* a browser without storage forgets the pick on reload, which is only inconvenient */}}

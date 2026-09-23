@@ -171,7 +171,7 @@ impl Permissions {
 
     /// Whether `permission` is held for *some* project.
     ///
-    /// The question a collection route asks: `GET /ragbits/api/agents` has no project in its path,
+    /// The question a collection route asks: `GET /api/agents` has no project in its path,
     /// and refusing it to someone scoped to one project would lock them out of the console
     /// entirely. They pass the gate and the handler filters the answer with [`Self::allows`], so
     /// scope narrows what they see rather than whether they may look.

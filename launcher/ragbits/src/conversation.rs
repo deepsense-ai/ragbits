@@ -56,11 +56,7 @@ pub struct ListQuery {
 /// either may contain a slash. The encoding is for path safety only — it carries no authority. The
 /// route behind it is gated by `require_admin`, and the link rule behind each blob is the host's.
 pub fn asset_base(project: &str, tenant: &str, conversation_id: &str) -> String {
-    format!(
-        "/ragbits/api/agents/{project}/assets/{}/{}",
-        B64.encode(tenant),
-        B64.encode(conversation_id)
-    )
+    format!("/api/agents/{project}/assets/{}/{}", B64.encode(tenant), B64.encode(conversation_id))
 }
 
 /// Read back one segment of what [`asset_base`] encoded.
@@ -85,7 +81,7 @@ mod tests {
     #[test]
     fn an_asset_scope_survives_a_slash_in_either_segment() {
         let base = asset_base("shop", "acme/eu", "thread/7");
-        assert!(base.starts_with("/ragbits/api/agents/shop/assets/"));
+        assert!(base.starts_with("/api/agents/shop/assets/"));
         let segments: Vec<&str> = base.rsplit('/').take(2).collect();
         assert_eq!(decode_scope(segments[1]).unwrap(), "acme/eu");
         assert_eq!(decode_scope(segments[0]).unwrap(), "thread/7");

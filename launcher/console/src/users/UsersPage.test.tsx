@@ -71,12 +71,12 @@ const DIRECTORIES: Record<string, { providers: string[]; roles?: string[] }> = {
 }
 
 const answer = (url: string): unknown => {
-    if (url.startsWith('/ragbits/api/agents/')) {
+    if (url.startsWith('/api/agents/')) {
         return { directory: DIRECTORIES[decodeURIComponent(url.split('/')[4])] ?? { providers: [] } }
     }
-    if (url.startsWith('/ragbits/api/users')) return USERS
-    if (url === '/ragbits/api/roles') return ROLES
-    if (url === '/ragbits/api/permissions') return CATALOGUE
+    if (url.startsWith('/api/users')) return USERS
+    if (url === '/api/roles') return ROLES
+    if (url === '/api/permissions') return CATALOGUE
     return {}
 }
 
@@ -119,7 +119,7 @@ describe('the role picker', () => {
         fireEvent.click(within(listbox).getByRole('option', { name: /Administrator/ }))
         await waitFor(() => expect(sent).toHaveLength(1))
         expect(sent[0]).toMatchObject({
-            url: '/ragbits/api/users',
+            url: '/api/users',
             method: 'PATCH',
             body: { subject: 'scout@corp', role: 'admin' },
         })
@@ -161,7 +161,7 @@ describe('the overrides editor', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Save exceptions' }))
 
         await waitFor(() => expect(sent).toHaveLength(1))
-        expect(sent[0].url).toBe('/deepsense/api/users/overrides')
+        expect(sent[0].url).toBe('/api/users/overrides')
         expect(sent[0].method).toBe('PUT')
         expect(sent[0].body).toMatchObject({
             subject: 'scout@corp',
@@ -208,8 +208,8 @@ describe('the overrides editor', () => {
         })
         vi.stubGlobal('fetch', vi.fn(async (url: string) =>
             new Response(JSON.stringify(
-                url.startsWith('/ragbits/api/users') ? { admins: [account('root@corp'), lapsed], default_password_stands: false }
-                : url === '/ragbits/api/roles' ? ROLES : CATALOGUE), { status: 200 })))
+                url.startsWith('/api/users') ? { admins: [account('root@corp'), lapsed], default_password_stands: false }
+                : url === '/api/roles' ? ROLES : CATALOGUE), { status: 200 })))
         await expand('scout@corp')
         expect(screen.getByText('expired — grants nothing')).toBeTruthy()
     })

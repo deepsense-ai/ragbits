@@ -78,7 +78,7 @@ export function reportsEndpoint(
   if (range.to) query.set("to", range.to);
   if (range.fromHour) query.set("from_hour", range.fromHour);
   if (range.toHour) query.set("to_hour", range.toHour);
-  return `/ragbits/api/console/reports?${query}`;
+  return `/api/console/reports?${query}`;
 }
 
 /**

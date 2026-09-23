@@ -30,7 +30,7 @@ describe('the plugin', () => {
             apiUrl: 'https://agent.test',
             variant: 'full',
             store: new ChatStore({ url: 'https://agent.test/agui' }),
-            uiConfig: { consoleUrl: '/ragbits/admin/' } as unknown as ChatPluginUiContext['uiConfig'],
+            uiConfig: { consoleUrl: '/admin/' } as unknown as ChatPluginUiContext['uiConfig'],
             scopes: ['permissions:admin'],
             featureConfig: { enabled: true, admin_scope: 'permissions:admin' },
             readOnly: false,
@@ -62,7 +62,7 @@ describe('the plugin', () => {
         const link = screen.getByTestId('permissions-console-link')
         expect(home.contains(link)).toBe(true)
         // A relative console URL is the launcher's, so it resolves against the API origin.
-        expect(link).toHaveAttribute('href', 'https://agent.test/ragbits/admin/')
+        expect(link).toHaveAttribute('href', 'https://agent.test/admin/')
         expect(link).toHaveTextContent('Admin console')
     })
 

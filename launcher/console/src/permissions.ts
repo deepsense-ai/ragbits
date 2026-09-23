@@ -14,7 +14,7 @@
  * - **A grant narrowed to projects reaches those projects and nothing launcher-wide** — authority
  *   over one project is not authority over the launcher.
  *
- * The catalogue itself is *not* mirrored: it arrives from `GET /ragbits/api/permissions`, so a
+ * The catalogue itself is *not* mirrored: it arrives from `GET /api/permissions`, so a
  * permission added in Rust reaches the role builder without a second edit here, and the console
  * can never render a tick-box for something no route checks.
  */
@@ -22,7 +22,7 @@
 // The ids the console itself makes chrome decisions from — which nav items to render, which
 // buttons to offer. Only these few, and each is a compile-time constant so a typo is a type error
 // rather than a control that silently never appears. The *catalogue* is still server-driven: the
-// role builder renders whatever `GET /ragbits/api/permissions` returns, never this list.
+// role builder renders whatever `GET /api/permissions` returns, never this list.
 export const PROJECTS_OPERATE = 'projects.operate'
 export const CONVERSATIONS_READ = 'conversations.read'
 export const CONSOLE_USERS_READ = 'console.users.read'
@@ -56,13 +56,13 @@ export interface Override {
     granted_at?: string
 }
 
-/** What `GET /ragbits/api/me` and `/session` report, and what every offer decision reads. */
+/** What `GET /api/me` and `/session` report, and what every offer decision reads. */
 export interface Permissions {
     allow: Grant[]
     deny: Grant[]
 }
 
-/** One catalogue entry, as `GET /ragbits/api/permissions` serves it. */
+/** One catalogue entry, as `GET /api/permissions` serves it. */
 export interface PermissionInfo {
     id: string
     group: string

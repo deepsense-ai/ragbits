@@ -8,12 +8,12 @@
  * string at each call site — two spellings of a URL is how one of them ends up being the wrong one.
  */
 export function analyticsPath(project: string, resource: 'facts' | 'pulse'): string {
-    return `/ragbits/api/agents/${encodeURIComponent(project)}/analytics/${resource}`
+    return `/api/agents/${encodeURIComponent(project)}/analytics/${resource}`
 }
 
 /** Where the console discovers a project's application datasets — authenticated, like the facts. */
 export function datasetsPath(project: string): string {
-    return `/ragbits/api/agents/${encodeURIComponent(project)}/analytics/datasets`
+    return `/api/agents/${encodeURIComponent(project)}/analytics/datasets`
 }
 
 /** Where the console reads panels an application's earlier dashboard saved, mapped onto its datasets. */

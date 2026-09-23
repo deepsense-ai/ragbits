@@ -16,7 +16,7 @@ import { ensureEngine } from "../analytics/engine";
  * for the former; this page does not follow it.
  *
  * How it finds data: the launcher surfaces each running project's live `/api/config` under
- * `/ragbits/api/agents/{name}`. A project with `rb2-analytics` installed announces
+ * `/api/agents/{name}`. A project with `rb2-analytics` installed announces
  * `features.analytics.panel`, naming the route to read. So the dashboard discovers what it can chart
  * rather than being configured with it — install the extension in a project and the project appears
  * here.
@@ -357,7 +357,7 @@ function savedLayout(project: string): ParsedSavedLayout | null {
  * Kept by the launcher rather than the project (see `launcher/ragbits/src/analytics_layout.rs`): the
  * console is the launcher's surface, and the operator's identity is only known there.
  */
-const layoutsUrl = (project: string) => `/ragbits/api/analytics/layouts/${encodeURIComponent(project)}`
+const layoutsUrl = (project: string) => `/api/analytics/layouts/${encodeURIComponent(project)}`
 
 async function fetchStoredLayouts(
     project: string,
@@ -419,7 +419,7 @@ async function deleteStoredLayout(project: string, scope: 'personal' | 'main'): 
  * poll loop.
  */
 async function discover(): Promise<Source[]> {
-    const response = await fetch('/ragbits/api/agents')
+    const response = await fetch('/api/agents')
     if (!response.ok) {
         throw new Error(`the launcher did not list its agents (HTTP ${response.status})`)
     }
@@ -430,7 +430,7 @@ async function discover(): Promise<Source[]> {
         // A stopped project cannot answer, and asking only logs a failed proxy attempt.
         if (project.state !== 'healthy') continue
         try {
-            const detail = await fetch(`/ragbits/api/agents/${encodeURIComponent(project.name)}`)
+            const detail = await fetch(`/api/agents/${encodeURIComponent(project.name)}`)
             if (!detail.ok) continue
             const body = (await detail.json()) as {
                 live?: {
@@ -1361,7 +1361,7 @@ export function mountAnalytics(root: HTMLElement, options: AnalyticsOptions = {}
             try {
                 const schemas: Record<string, unknown> = {}
                 for (const [name, table] of Object.entries(tableSet)) schemas[name] = await table.schema()
-                const response = await fetch(`/ragbits/api/agents/${encodeURIComponent(project)}/analytics/query`, {
+                const response = await fetch(`/api/agents/${encodeURIComponent(project)}/analytics/query`, {
                     method: 'POST', signal: controller.signal,
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ question: question.value.trim(), schemas }),

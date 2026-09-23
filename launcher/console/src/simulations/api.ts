@@ -107,7 +107,7 @@ export interface SimulationsApi {
 
 /** The launcher's fixed simulation routes for one project. */
 export function simulationsApi(project: string): SimulationsApi {
-  const base = `/deepsense/api/agents/${encodeURIComponent(project)}/simulations`
+  const base = `/api/agents/${encodeURIComponent(project)}/simulations`
   async function request<T>(path: string, method: string, signal?: AbortSignal, body?: unknown): Promise<T> {
     const response = await fetch(base + path, {
       method,

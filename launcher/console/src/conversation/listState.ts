@@ -48,7 +48,7 @@ export interface ConversationListing {
 export const PAGE_SIZE = 50;
 
 export function projectsEndpoint(): string {
-  return "/ragbits/api/console/projects";
+  return "/api/console/projects";
 }
 
 /**
@@ -77,7 +77,7 @@ export function conversationsEndpoint(
   if (range.to) query.set("to", range.to);
   if (range.fromHour) query.set("from_hour", range.fromHour);
   if (range.toHour) query.set("to_hour", range.toHour);
-  return `/ragbits/api/agents/${encodeURIComponent(project)}/conversations?${query}`;
+  return `/api/agents/${encodeURIComponent(project)}/conversations?${query}`;
 }
 
 /** What the page footer says about where the operator is: "1–50 of 1,284", or nothing to say. */

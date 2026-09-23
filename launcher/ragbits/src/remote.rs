@@ -284,7 +284,7 @@ async fn discover(client: &reqwest::Client, issuer: &str) -> Result<Discovery> {
         .with_context(|| format!("parsing {url}"))
 }
 
-/// `ragbits login <remote>`: the OAuth device-code flow, then a `/ragbits/api/me` round trip so the
+/// `ragbits login <remote>`: the OAuth device-code flow, then a `/api/me` round trip so the
 /// token is proven against the edge before it is called a login.
 pub async fn login(remote: &Remote) -> Result<()> {
     let client = http()?;
@@ -362,7 +362,7 @@ pub async fn login(remote: &Remote) -> Result<()> {
     // edge then refuses (wrong audience, missing role), and that is better said now than at the
     // first `submit`.
     let me = client
-        .get(format!("{}/ragbits/api/me", remote.url))
+        .get(format!("{}/api/me", remote.url))
         .bearer_auth(&credential.access_token)
         .send()
         .await

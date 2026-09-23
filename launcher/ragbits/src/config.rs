@@ -110,6 +110,8 @@ pub struct ServerConfig {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ConsoleAuthConfig {
     #[serde(default)]
+    pub shared: Option<crate::shared_auth::Config>,
+    #[serde(default)]
     pub providers: Vec<ConsoleProviderConfig>,
 }
 
@@ -117,7 +119,7 @@ pub struct ConsoleAuthConfig {
 /// rest of the endpoints come from the issuer's discovery document (ADR 0050's rule, in Rust).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ConsoleProviderConfig {
-    /// One path-safe word; it is the `{provider}` in `/ragbits/api/login/{provider}`.
+    /// One path-safe word; it is the `{provider}` in `/api/auth/login/{provider}`.
     pub name: String,
     /// What the button says. Defaults to `name`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1029,6 +1031,12 @@ pub fn config_path() -> Result<PathBuf> {
 /// Where per-agent logs land (`state/agents/<name>.log` under the home).
 pub fn agent_log_path(name: &str) -> Result<PathBuf> {
     Ok(home_dir()?.join("state").join("agents").join(format!("{name}.log")))
+}
+
+/// Where the local provider records an instance's process group (`state/agents/<name>.pid`
+/// under the home), so the next launcher can reclaim a group an unclean exit left behind.
+pub fn agent_pid_path(name: &str) -> Result<PathBuf> {
+    Ok(home_dir()?.join("state").join("agents").join(format!("{name}.pid")))
 }
 
 /// Per-agent state directory (`state/agents/<name>/` under the home) — exported to the agent

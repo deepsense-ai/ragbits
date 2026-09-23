@@ -30,7 +30,7 @@ export interface UiConfig {
      *  malformed — the widget then offers no uploads rather than guessing limits. */
     uploadLimits: UploadLimits | null
     /** Where the deployment's admin console lives (`ui.console_url`, ADR 0142) — relative to the
-     *  page (`/ragbits/admin/`) or absolute. `null` when the application published none; the widget
+     *  page (`/admin/`) or absolute. `null` when the application published none; the widget
      *  then offers no console link. */
     consoleUrl: string | null
     /** Whether the server can sign anyone in at all — the full variant's sign-in gate checks this

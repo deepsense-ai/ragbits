@@ -1462,10 +1462,10 @@ def test_config_publishes_the_console_url_from_the_launcher_or_the_application(d
     with TestClient(silent) as client:
         assert "console_url" not in client.get("/api/config").json()["ui"]
 
-    monkeypatch.setenv("RAGBITS_CONSOLE_URL", "http://localhost:8000/ragbits/admin/")
+    monkeypatch.setenv("RAGBITS_CONSOLE_URL", "http://localhost:8000/admin/")
     supervised = rb2.create_app().fastapi(adapters={"stub": StubAdapter()}, db=db_conn)
     with TestClient(supervised) as client:
-        assert client.get("/api/config").json()["ui"]["console_url"] == "http://localhost:8000/ragbits/admin/"
+        assert client.get("/api/config").json()["ui"]["console_url"] == "http://localhost:8000/admin/"
 
     application = rb2.create_app().set_console_url("https://ops.example/console/")
     app = application.fastapi(adapters={"stub": StubAdapter()}, db=db_conn)

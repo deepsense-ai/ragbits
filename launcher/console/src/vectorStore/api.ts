@@ -16,7 +16,7 @@ export interface SearchHit { record: VectorRecord; score: number }
 export interface IndexListing { indexes: IndexInfo[]; index_count: number; record_count: number }
 
 export function vectorApi(project: string) {
-  const base = `/deepsense/api/agents/${encodeURIComponent(project)}/vector-store`
+  const base = `/api/agents/${encodeURIComponent(project)}/vector-store`
   return async function request<T>(path = '', method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {
     const response = await fetch(base + path, {
       method, signal,

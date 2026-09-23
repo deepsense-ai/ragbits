@@ -8,7 +8,7 @@
  *   because there is nothing left to ask the person for;
  * - otherwise the sign-in screen: a button per redirect provider the launcher runs (Cognito,
  *   Google, a corporate issuer) and a subject/password form, each rendered off what
- *   `/ragbits/api/session` says is on offer rather than off a flag.
+ *   `/api/session` says is on offer rather than off a flag.
  *
  * A connection is never a credential (ADR 0067): being on the launcher's own host earns no free
  * pass here, which is the whole point — before it, opening the console from the host let anyone
@@ -29,7 +29,7 @@ type GateState =
 
 async function readSession(): Promise<SessionInfo | 'unreachable'> {
     try {
-        const response = await fetch('/ragbits/api/session')
+        const response = await fetch('/api/session')
         if (!response.ok) return 'unreachable'
         return (await response.json()) as SessionInfo
     } catch {
@@ -40,7 +40,7 @@ async function readSession(): Promise<SessionInfo | 'unreachable'> {
 /** Whether the launcher admits this browser without a console session — bootstrap or edge. */
 async function admittedWithoutSession(): Promise<boolean> {
     try {
-        return (await fetch('/ragbits/api/me')).ok
+        return (await fetch('/api/me')).ok
     } catch {
         return false
     }
@@ -77,12 +77,12 @@ export function SignInGate({ children }: { children: (session: SessionInfo | nul
             setState({ kind: 'in', session })
             return
         }
-        const offersSomething = session.password_login || (session.providers ?? []).length > 0
+        const offersSomething = session.setup || session.password_login || (session.providers ?? []).length > 0
         setState(offersSomething ? { kind: 'login', session } : { kind: 'locked', session })
     }, [])
     useEffect(() => { check() }, [check])
     const signOut = useCallback(async () => {
-        try { await fetch('/ragbits/api/logout', { method: 'POST' }) } catch { /* the cookie is cleared server-side; a network failure leaves us signed in and the gate will say so */ }
+        try { await fetch('/api/logout', { method: 'POST' }) } catch { /* the cookie is cleared server-side; a network failure leaves us signed in and the gate will say so */ }
         check()
     }, [check])
 
@@ -113,7 +113,7 @@ export function SignInGate({ children }: { children: (session: SessionInfo | nul
                 <p className="gateNote">
                     {state.session.edge_configured
                         ? 'This launcher expects its authenticating edge to sign you in, and no identity arrived with your request.'
-                        : 'This launcher holds no console accounts and runs no sign-in provider, so there is nothing to sign in against.'}
+                        : 'Open the setup link printed when the application starts to create its owner account.'}
                 </p>
             </section>
         </div>
@@ -129,7 +129,7 @@ function SignIn({ session, error, onSignedIn }: { session: SessionInfo; error?: 
         event.preventDefault()
         setBusy(true); setFailure('')
         try {
-            const response = await fetch('/ragbits/api/login', {
+            const response = await fetch(session.setup ? '/api/setup' : '/api/login', {
                 method: 'POST',
                 headers: { 'content-type': 'application/json' },
                 body: JSON.stringify({ subject, password }),
@@ -172,13 +172,14 @@ function SignIn({ session, error, onSignedIn }: { session: SessionInfo; error?: 
         <div className="gate">
             <form className="gatePanel" onSubmit={submit}>
                 <GateBrand />
-                <h1>Sign in</h1>
+                <h1>{session.setup ? 'Create your owner account' : 'Sign in'}</h1>
+                {session.setup && <p className="gateNote">Connect your account to become the application owner.</p>}
                 {refusal && <p className="gateError" role="alert">{refusal}</p>}
                 {providers.length > 0 && <div className="gateProviders">
                     {providers.map((provider) => provider.configured ? (
                         // A plain navigation, not fetch: the launcher answers with a 302 to the
                         // issuer and the browser has to follow it.
-                        <a key={provider.name} className="btn gateProvider" href={`/ragbits/api/login/${encodeURIComponent(provider.name)}`} onClick={() => setBounced('')}>
+                        <a key={provider.name} className="btn gateProvider" href={`/api/auth/login/${encodeURIComponent(provider.name)}`} onClick={() => setBounced('')}>
                             Continue with {provider.display_name}
                         </a>
                     ) : (
@@ -189,8 +190,8 @@ function SignIn({ session, error, onSignedIn }: { session: SessionInfo; error?: 
                         </span>
                     ))}
                 </div>}
-                {providers.length > 0 && session.password_login && <p className="gateOr"><span>or</span></p>}
-                {!session.password_login ? null : <>
+                {providers.length > 0 && (session.password_login || session.setup) && <p className="gateOr"><span>or</span></p>}
+                {!(session.password_login || session.setup) ? null : <>
                 <label><span>Subject</span>
                     <input autoFocus autoComplete="username" value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="you@company.com" />
                 </label>
@@ -198,7 +199,7 @@ function SignIn({ session, error, onSignedIn }: { session: SessionInfo; error?: 
                     <input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
                 </label>
                 {failure && <p className="gateError" role="alert">{failure}</p>}
-                <button className="btn primary gatePrimary" disabled={busy || !subject || !password}>{busy ? 'Signing in…' : 'Sign in'}</button>
+                <button className="btn primary gatePrimary" disabled={busy || !subject || !password}>{busy ? 'Please wait…' : session.setup ? 'Create owner account' : 'Sign in'}</button>
                 </>}
             </form>
         </div>
@@ -220,7 +221,7 @@ function ChangePasswordForm({ subject, onDone, onSignOut }: { subject: string; o
         event.preventDefault()
         setBusy(true); setFailure('')
         try {
-            const response = await fetch('/ragbits/api/password', {
+            const response = await fetch('/api/password', {
                 method: 'POST',
                 headers: { 'content-type': 'application/json' },
                 body: JSON.stringify({ current_password: current, new_password: next }),

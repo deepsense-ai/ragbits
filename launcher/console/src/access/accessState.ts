@@ -2,7 +2,7 @@
  * The Access tab's read model and every decision it makes about ordering, matching and editing —
  * pure, so the parts that are easy to get quietly wrong are testable without a DOM or a server.
  *
- * The shapes mirror `GET /ragbits/api/agents/{project}/users`: the project's user directory joined to
+ * The shapes mirror `GET /api/agents/{project}/users`: the project's user directory joined to
  * per-user usage. Two of its honesty rules drive the code here. `usage: null` means *unknown* (the
  * project serves no usage, or this user has done nothing yet) and must never render as zero. And
  * `in_directory: false` marks someone analytics saw but auth never recorded — visible, because they

@@ -217,7 +217,7 @@ it('runs once and shows the result in the dialog', async () => {
   expect(await screen.findByText('Finished once')).toBeInTheDocument()
   expect(sent.filter((s) => s.method === 'POST')).toEqual([
     {
-      url: '/ragbits/api/agents/hostapp/workflows/demo/run',
+      url: '/api/agents/hostapp/workflows/demo/run',
       method: 'POST',
       body: { params: { text: 'hello' } },
     },
@@ -296,8 +296,8 @@ it('polls a background run and cancels it because the workflow advertises cancel
     screen.queryByRole('button', { name: 'Cancel run' }),
   ).not.toBeInTheDocument()
   expect(sent.filter((s) => s.method === 'POST').map((s) => s.url)).toEqual([
-    '/ragbits/api/agents/hostapp/workflows/reindex/run',
-    '/ragbits/api/agents/hostapp/workflows/reindex/runs/run1/cancel',
+    '/api/agents/hostapp/workflows/reindex/run',
+    '/api/agents/hostapp/workflows/reindex/runs/run1/cancel',
   ])
 })
 

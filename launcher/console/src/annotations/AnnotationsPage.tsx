@@ -144,7 +144,7 @@ export function AnnotationsPage({ project, held }: {
             // project is not running, which is why this is a second, separately-failing read: the
             // record is the launcher's and stays editable either way.
             const detail = await send<{ live?: { features?: { annotations?: { declared?: DeclaredDimension[] } } } }>(
-                `/ragbits/api/agents/${encodeURIComponent(project)}`,
+                `/api/agents/${encodeURIComponent(project)}`,
             )
             setDeclared(detail.live?.features?.annotations?.declared ?? 'not-running')
         } catch (e) { setDeclared(e instanceof HttpError && e.status === 403 ? 'forbidden' : 'not-running') }

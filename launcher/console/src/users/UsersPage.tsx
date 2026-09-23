@@ -88,7 +88,7 @@ async function send<T>(url: string, init: RequestInit): Promise<T> {
 async function projectDirectory(project: string): Promise<ProjectDirectory> {
     try {
         const listing = await send<{ directory?: { providers?: string[]; roles?: string[] } }>(
-            `/ragbits/api/agents/${encodeURIComponent(project)}/users`, { method: 'GET' })
+            `/api/agents/${encodeURIComponent(project)}/users`, { method: 'GET' })
         return {
             providers: listing.directory?.providers ?? [],
             roles: rolesOrDefault(listing.directory?.roles),
@@ -111,9 +111,9 @@ export function UsersPage({ projects, self, providers }: { projects: string[]; s
     const load = useCallback(async () => {
         try {
             const [users, roleListing, permissions] = await Promise.all([
-                send<UsersListing>('/ragbits/api/users', { method: 'GET' }),
-                send<RolesListing>('/ragbits/api/roles', { method: 'GET' }),
-                send<Catalogue>('/ragbits/api/permissions', { method: 'GET' }),
+                send<UsersListing>('/api/users', { method: 'GET' }),
+                send<RolesListing>('/api/roles', { method: 'GET' }),
+                send<Catalogue>('/api/permissions', { method: 'GET' }),
             ])
             setListing(users); setRoles(roleListing); setCatalogue(permissions); setError('')
         }
@@ -125,13 +125,13 @@ export function UsersPage({ projects, self, providers }: { projects: string[]; s
     // time and write it back after the await, so two quick deletes resurrected the first row.
     const patch = async (subject: string, change: Partial<Pick<ConsoleAccount, 'role' | 'disabled'>>) => {
         try {
-            const updated = await send<ConsoleAccount>('/ragbits/api/users', { method: 'PATCH', body: JSON.stringify({ subject, ...change }) })
+            const updated = await send<ConsoleAccount>('/api/users', { method: 'PATCH', body: JSON.stringify({ subject, ...change }) })
             setListing((current) => current && { ...current, admins: withAccount(current.admins, updated) })
         } catch (e) { setError(String(e)) }
     }
     const saveOverrides = async (subject: string, overrides: Override[]) => {
         try {
-            const updated = await send<ConsoleAccount>('/ragbits/api/users/overrides', { method: 'PUT', body: JSON.stringify({ subject, overrides }) })
+            const updated = await send<ConsoleAccount>('/api/users/overrides', { method: 'PUT', body: JSON.stringify({ subject, overrides }) })
             // The response omits an empty `overrides` (serde skips it), so the merge would keep the
             // stale list on the row that just had its last entry removed. Written explicitly.
             setListing((current) => current && {
@@ -144,7 +144,7 @@ export function UsersPage({ projects, self, providers }: { projects: string[]; s
     const remove = async (subject: string) => {
         if (!window.confirm(`Delete the console user ${subject}? Their live sessions end with it.`)) return
         try {
-            await send('/ragbits/api/users', { method: 'DELETE', body: JSON.stringify({ subject }) })
+            await send('/api/users', { method: 'DELETE', body: JSON.stringify({ subject }) })
             setListing((current) => current && { ...current, admins: current.admins.filter((a) => a.subject !== subject) })
         } catch (e) { setError(String(e)) }
     }
@@ -517,7 +517,7 @@ function ResetPassword({ subject, onDone, onError }: { subject: string; onDone: 
     const apply = async () => {
         setBusy(true)
         try {
-            await send('/ragbits/api/users/password', { method: 'PUT', body: JSON.stringify({ subject, password, must_change_password: true }) })
+            await send('/api/users/password', { method: 'PUT', body: JSON.stringify({ subject, password, must_change_password: true }) })
             setOpen(false); setPassword(''); onDone()
         } catch (e) { onError(String(e)) } finally { setBusy(false) }
     }
@@ -567,7 +567,7 @@ function CreateUser({ projects, roles, catalogue, signInProviders, onCreated, on
         setBusy(true)
         try {
             const created = await send<{ account: ConsoleAccount; projects: GrantOutcome[] }>(
-                '/ragbits/api/users', { method: 'POST', body: JSON.stringify(createUserBody(draft)) })
+                '/api/users', { method: 'POST', body: JSON.stringify(createUserBody(draft)) })
             onCreated(created.projects ?? [], created.account.subject)
             setDraft(emptyUserDraft(fallback))
         } catch (e) { onError(String(e)) } finally { setBusy(false) }

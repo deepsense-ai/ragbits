@@ -99,7 +99,7 @@ continue to implement only the vector-based `VectorStore` protocol.
 
 ## Console contract: `ragbits.vector-store.v1`
 
-The launcher's fixed relay prefix is `/ragbits/api/agents/{name}/vector-store`;
+The launcher's fixed relay prefix is `/api/agents/{name}/vector-store`;
 the extension prefix is `/api/console/vector-store`. Every operation except the descriptor requires
 `?tenant=<configured tenant>`. End-user sessions cannot open these routes. The launcher's project
 permission gate and the extension's audience-bound signed token check both apply.

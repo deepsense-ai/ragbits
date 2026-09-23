@@ -62,12 +62,12 @@ beforeEach(() => {
             }
             return new Response(JSON.stringify({ ...ROLES.roles[1], ...(body as object) }), { status: 200 })
         }
-        if (url === '/ragbits/api/users') {
+        if (url === '/api/users') {
             return new Response(JSON.stringify({
                 admins: [{ subject: 'ada@corp', role: 'admin' }, { subject: 'bo@corp', role: 'admin' }],
             }), { status: 200 })
         }
-        return new Response(JSON.stringify(url === '/ragbits/api/roles' ? held : CATALOGUE), { status: 200 })
+        return new Response(JSON.stringify(url === '/api/roles' ? held : CATALOGUE), { status: 200 })
     }))
     vi.stubGlobal('confirm', () => true)
 })
@@ -102,7 +102,7 @@ describe('editing a role', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Save role' }))
 
         await waitFor(() => expect(sent).toHaveLength(1))
-        expect(sent[0].url).toBe('/deepsense/api/roles/log-reader')
+        expect(sent[0].url).toBe('/api/roles/log-reader')
         expect(sent[0].method).toBe('PATCH')
         const body = sent[0].body as { grants: { permission: string }[] }
         expect(body.grants.map((g) => g.permission).sort()).toEqual(['logs.read', 'projects.read'])
@@ -126,7 +126,7 @@ describe('a role with more grants than a card shows', () => {
 
     it('caps the chips and offers the rest, so one big role does not stretch its row', async () => {
         vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(JSON.stringify(
-            url === '/ragbits/api/roles' ? { roles: [wide], in_use: {} } : CATALOGUE), { status: 200 })))
+            url === '/api/roles' ? { roles: [wide], in_use: {} } : CATALOGUE), { status: 200 })))
         render(<RolesPage projects={[]} mayEdit />)
         await waitFor(() => expect(screen.getByText('Wide role')).toBeTruthy())
 
@@ -149,7 +149,7 @@ describe('deleting a role', () => {
         fireEvent.click(within(confirm as HTMLElement).getByRole('button', { name: 'Delete' }))
 
         await waitFor(() => expect(sent).toHaveLength(1))
-        expect(sent[0]).toMatchObject({ url: '/ragbits/api/roles/log-reader', method: 'DELETE' })
+        expect(sent[0]).toMatchObject({ url: '/api/roles/log-reader', method: 'DELETE' })
         await waitFor(() => expect(screen.queryByText('Log reader')).toBeNull())
     })
 
@@ -173,12 +173,12 @@ describe('deleting a role', () => {
         await waitFor(() => expect(sent).toHaveLength(3))
         expect(sent.slice(0, 2).map((call) => [call.method, (call.body as { role: string }).role]))
             .toEqual([['PATCH', 'log-reader'], ['PATCH', 'log-reader']])
-        expect(sent[2]).toMatchObject({ url: '/ragbits/api/roles/admin', method: 'DELETE' })
+        expect(sent[2]).toMatchObject({ url: '/api/roles/admin', method: 'DELETE' })
     })
 
     it('refuses to strand the holders when it is the only role there is', async () => {
         vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(JSON.stringify(
-            url === '/ragbits/api/roles'
+            url === '/api/roles'
                 ? { roles: [ROLES.roles[0]], in_use: { admin: 2 } }
                 : CATALOGUE), { status: 200 })))
         render(<RolesPage projects={[]} mayEdit />)

@@ -9,9 +9,9 @@
 //!
 //! Each entry declares whether it is **scopable** — narrowable to named projects. That is a fact
 //! about the routes behind it, not a preference: `logs.read` gates
-//! `/ragbits/api/agents/{name}/logs`, whose project is in the path, while `console.users.manage`
+//! `/api/agents/{name}/logs`, whose project is in the path, while `console.users.manage`
 //! gates routes that have no project at all and could only ever be launcher-wide. The console
-//! reads this list from `GET /ragbits/api/permissions` rather than carrying its own copy, so a
+//! reads this list from `GET /api/permissions` rather than carrying its own copy, so a
 //! permission added here reaches the role builder without a second edit in TypeScript.
 
 /// One permission: the id stored in a role or an override, and what the console shows for it.

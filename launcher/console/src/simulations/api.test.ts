@@ -37,7 +37,7 @@ describe('simulationsApi', () => {
     const body = { target_id: 'echo', scenario: { name: 'S', persona: 'P', tasks: [{ goal: 'g', expected: 'e' }] }, max_turns: 3 }
     await api.start(body)
     await api.cancel(ID)
-    const base = '/deepsense/api/agents/my%20project/simulations'
+    const base = '/api/agents/my%20project/simulations'
     expect(sent).toEqual([
       { url: base, method: 'GET', body: undefined },
       { url: `${base}/runs?limit=20`, method: 'GET', body: undefined },

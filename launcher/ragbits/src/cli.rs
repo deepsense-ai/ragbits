@@ -11,6 +11,8 @@ use crate::config::{self, agent_log_path};
 use crate::remote::{self, Remote, RemoteClient};
 use crate::{brand, proxy};
 
+pub mod users;
+
 #[derive(Parser)]
 #[command(name = brand::BRAND, version, about = "Run one project and its operator console")]
 pub struct Cli {
@@ -20,6 +22,8 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 pub enum Command {
+    /// Fuzzy-search local launcher users and change their console role (including admin access).
+    Users,
     /// Start the launcher and its configured project.
     Up {
         /// Detach and run in the background (stop with `down`; logs land in the state dir).
@@ -90,7 +94,7 @@ pub enum Command {
     /// Log in to a launcher; the session lands in credentials.toml.
     ///
     /// With `--local`, signs in to the launcher on this host with a console account
-    /// (ADR 0067) — the same accounts the console at `/ragbits/admin` uses. Without it, runs the
+    /// (ADR 0067) — the same accounts the console at `/admin` uses. Without it, runs the
     /// remote launcher's OAuth device-code flow at its edge.
     Login {
         /// A `[remotes.<name>]` entry or a URL; default: $RAGBITS_REMOTE, then `default_remote`.
@@ -116,7 +120,7 @@ pub enum Command {
     /// device. Runs only against the launcher on this host.
     Revoke {
         /// The subject as the edge asserts it — what `ragbits login` printed, and what
-        /// `/ragbits/api/me` reports.
+        /// `/api/me` reports.
         subject: Option<String>,
         /// Let a previously revoked subject back in.
         #[arg(long)]
@@ -155,7 +159,7 @@ impl RemoteArg {
 /// the answer is the local provider's own schema — the only one reachable from this binary alone.
 pub async fn schema() -> Result<()> {
     let cfg = config::load()?;
-    let schema = match admin_call(&cfg, hyper::Method::GET, "/ragbits/api/provider", None).await? {
+    let schema = match admin_call(&cfg, hyper::Method::GET, "/api/provider", None).await? {
         Some((status, bytes)) if status.is_success() => {
             let answer: serde_json::Value = serde_json::from_slice(&bytes)?;
             answer["registration_schema"]["config_schema"].clone()
@@ -231,7 +235,7 @@ fn local_session_header(
 fn sign_in_hint() -> String {
     format!(
         "this launcher refused the call — sign in with `{} login --local` (the console at \
-         /ragbits/admin uses the same accounts)",
+         /admin uses the same accounts)",
         brand::BRAND
     )
 }
@@ -258,7 +262,7 @@ pub async fn list(remote: &RemoteArg) -> Result<()> {
     }
     // Only the deployment can attest to process ownership. An unrelated listener on a
     // stored port must not make a stopped project appear healthy in the CLI either.
-    let live = match admin_call(&cfg, hyper::Method::GET, "/ragbits/api/agents", None).await? {
+    let live = match admin_call(&cfg, hyper::Method::GET, "/api/agents", None).await? {
         Some((status, body)) if status.is_success() => {
             serde_json::from_slice::<serde_json::Value>(&body)?
         }
@@ -287,10 +291,10 @@ pub async fn list(remote: &RemoteArg) -> Result<()> {
     Ok(())
 }
 
-/// `ragbits list --remote`: what the launcher's own console sees (`GET /ragbits/api/agents`), with the
+/// `ragbits list --remote`: what the launcher's own console sees (`GET /api/agents`), with the
 /// state the provider reports — no health probes from here, the projects are not on this machine.
 pub async fn list_remote(client: RemoteClient) -> Result<()> {
-    let answer = client.get("/ragbits/api/agents").await?;
+    let answer = client.get("/api/agents").await?;
     if !answer.status.is_success() {
         bail!("{}: {}: {}", client.remote.name, answer.status, answer.text());
     }
@@ -318,7 +322,7 @@ pub async fn server_action(name: &str, action: &str, remote: &RemoteArg) -> Resu
     let cfg = config::load()?;
     if let Some(remote) = remote.resolve(&cfg)? {
         let client = RemoteClient::open(remote)?;
-        let answer = client.post(&format!("/ragbits/api/agents/{name}/{action}")).await?;
+        let answer = client.post(&format!("/api/agents/{name}/{action}")).await?;
         if answer.status == reqwest::StatusCode::NOT_FOUND {
             bail!("no project named {name:?} on {}", client.remote.name);
         }
@@ -335,7 +339,7 @@ pub async fn server_action(name: &str, action: &str, remote: &RemoteArg) -> Resu
     }
     let client = proxy::http_client();
     let uri: hyper::Uri =
-        format!("http://127.0.0.1:{}/ragbits/api/agents/{name}/{action}", cfg.server.port).parse()?;
+        format!("http://127.0.0.1:{}/api/agents/{name}/{action}", cfg.server.port).parse()?;
     crate::deployment::require(cfg.server.port).await?;
     let request = local_session_header(
         hyper::Request::builder().method(hyper::Method::POST).uri(uri),
@@ -417,7 +421,7 @@ pub async fn logs(name: &str, follow: bool, tail: usize, remote: &RemoteArg) -> 
 /// `tail` lines between two polls is abbreviated to its last `tail` lines.
 async fn logs_remote(client: RemoteClient, name: &str, follow: bool, tail: usize) -> Result<()> {
     async fn fetch(client: &RemoteClient, name: &str, n: usize) -> Result<Vec<String>> {
-        let answer = client.get(&format!("/ragbits/api/agents/{name}/logs?tail={n}")).await?;
+        let answer = client.get(&format!("/api/agents/{name}/logs?tail={n}")).await?;
         if answer.status == reqwest::StatusCode::NOT_FOUND {
             bail!("no project named {name:?} on {}", client.remote.name);
         }
@@ -472,7 +476,7 @@ pub async fn login_local(subject: Option<String>) -> Result<()> {
     };
 
     crate::deployment::require(port).await?;
-    let uri: hyper::Uri = format!("http://127.0.0.1:{port}/ragbits/api/login").parse()?;
+    let uri: hyper::Uri = format!("http://127.0.0.1:{port}/api/login").parse()?;
     let body = serde_json::json!({ "subject": subject, "password": password });
     let request = hyper::Request::builder()
         .method(hyper::Method::POST)
@@ -520,7 +524,7 @@ pub async fn login_local(subject: Option<String>) -> Result<()> {
     println!("signed in to the launcher on port {port} as {subject}");
     if answer["must_change_password"].as_bool().unwrap_or(false) {
         println!(
-            "this password was set for you — change it at http://127.0.0.1:{port}/ragbits/admin \
+            "this password was set for you — change it at http://127.0.0.1:{port}/admin \
              before anything else answers"
         );
     }
@@ -562,11 +566,11 @@ pub async fn logout_local() -> Result<()> {
     Ok(())
 }
 
-/// `POST /ragbits/api/logout` as the browser would send it: the session in the console's cookie.
+/// `POST /api/logout` as the browser would send it: the session in the console's cookie.
 /// Deliberately outside the admin gate, so a must-change or expired session still signs out.
 async fn end_local_session(port: u16, session: &str) -> Result<()> {
     crate::deployment::require(port).await?;
-    let uri: hyper::Uri = format!("http://127.0.0.1:{port}/ragbits/api/logout").parse()?;
+    let uri: hyper::Uri = format!("http://127.0.0.1:{port}/api/logout").parse()?;
     let request = hyper::Request::builder()
         .method(hyper::Method::POST)
         .uri(uri)
@@ -658,7 +662,7 @@ pub fn skills_install(path: Option<PathBuf>, tool: Option<&str>) -> Result<()> {
 pub async fn revoke(subject: Option<&str>, undo: bool, list: bool) -> Result<()> {
     let cfg = config::load()?;
     if list {
-        return match admin_call(&cfg, hyper::Method::GET, "/ragbits/api/revocations", None).await? {
+        return match admin_call(&cfg, hyper::Method::GET, "/api/revocations", None).await? {
             Some((status, body)) => print_revoked(status, &body),
             None => {
                 print_subjects(crate::revocation::denied(&open_registry()?)?.into_iter().collect())
@@ -674,7 +678,7 @@ pub async fn revoke(subject: Option<&str>, undo: bool, list: bool) -> Result<()>
         return match admin_call(
             &cfg,
             hyper::Method::DELETE,
-            "/ragbits/api/revocations",
+            "/api/revocations",
             Some(serde_json::json!({"subject": subject})),
         )
         .await?
@@ -689,7 +693,7 @@ pub async fn revoke(subject: Option<&str>, undo: bool, list: bool) -> Result<()>
     match admin_call(
         &cfg,
         hyper::Method::POST,
-        "/ragbits/api/revocations",
+        "/api/revocations",
         Some(serde_json::json!({"subject": subject})),
     )
     .await?

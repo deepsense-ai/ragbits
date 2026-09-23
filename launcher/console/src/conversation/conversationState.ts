@@ -35,7 +35,7 @@ export interface ConversationTarget {
     conversationId: string
 }
 
-export const CONVERSATION_ROUTE = '/ragbits/admin/conversation'
+export const CONVERSATION_ROUTE = '/admin/conversation'
 
 /**
  * The console URL for one conversation.
@@ -69,7 +69,7 @@ export function conversationEndpoint(target: ConversationTarget): string {
         tenant_id: target.tenantId,
         conversation_id: target.conversationId,
     })
-    return `/ragbits/api/agents/${encodeURIComponent(target.agent)}/conversation?${query}`
+    return `/api/agents/${encodeURIComponent(target.agent)}/conversation?${query}`
 }
 
 export interface StateNotice {

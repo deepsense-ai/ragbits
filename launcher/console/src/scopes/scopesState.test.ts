@@ -12,13 +12,13 @@ import {
 
 describe('permissionsUrl', () => {
     it('addresses the relay and keeps identifiers in the query, never a path segment', () => {
-        expect(permissionsUrl('travel', 'scopes')).toBe('/deepsense/api/agents/travel/permissions/scopes')
+        expect(permissionsUrl('travel', 'scopes')).toBe('/api/agents/travel/permissions/scopes')
         expect(permissionsUrl('a b', 'roles', { tenant: 'acme', role: 'x/y' })).toBe(
-            '/ragbits/api/agents/a%20b/permissions/roles?tenant=acme&role=x%2Fy',
+            '/api/agents/a%20b/permissions/roles?tenant=acme&role=x%2Fy',
         )
         // An unset parameter is left out rather than sent empty.
         expect(permissionsUrl('travel', 'users', { tenant: undefined, user_id: '' })).toBe(
-            '/ragbits/api/agents/travel/permissions/users',
+            '/api/agents/travel/permissions/users',
         )
     })
 })

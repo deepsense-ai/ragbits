@@ -40,4 +40,4 @@ under `clients/NAME`, including its own credentials. A long-running log command 
 finish it before registering or managing another server through the same hub home.
 
 This extension currently provides a central CLI, not a hosted web console. Individual deployment
-consoles remain available at their own `/ragbits/admin/` URLs.
+consoles remain available at their own `/admin/` URLs.

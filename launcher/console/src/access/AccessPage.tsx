@@ -2,7 +2,7 @@
  * Project user access: who can use this project, what they have used, and the controls that change it.
  *
  * One panel, two shells. `AccessPanel` owns the data and every control; `AccessPage` wraps it as a
- * linkable page at `/ragbits/admin/projects/{name}/access`, and the console's card menu renders the
+ * linkable page at `/admin/projects/{name}/access`, and the console's card menu renders the
  * same panel in a right-hand drawer (`compact`), which is the common case: an operator adjusting one
  * user should not lose the project list's scroll position and search to a navigation.
  *
@@ -128,7 +128,7 @@ async function sendCreate(url: string, draft: NewUserDraft): Promise<AccessWrite
     return JSON.parse(text) as AccessWrite
 }
 
-const usersUrl = (project: string) => `/ragbits/api/agents/${encodeURIComponent(project)}/users`
+const usersUrl = (project: string) => `/api/agents/${encodeURIComponent(project)}/users`
 
 /** A measure that is unknown rather than zero prints as a dash — the rule the payload encodes. */
 const measure = (usage: UserUsage | null | undefined, read: (usage: UserUsage) => number): string =>

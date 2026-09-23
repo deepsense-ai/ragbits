@@ -22,7 +22,7 @@ pub const ENV_FRONTEND_DIST: &str = "RAGBITS_FRONTEND_DIST";
 /// env file merges, so an application can still publish another URL or none.
 pub const ENV_CONSOLE_URL: &str = "RAGBITS_CONSOLE_URL";
 /// The console's mount, one segment the launcher owns; the trailing slash is the SPA's root.
-pub const CONSOLE_PATH: &str = "/ragbits/admin/";
+pub const CONSOLE_PATH: &str = "/admin/";
 /// Per-agent state directory the launcher creates and exports before spawn; the serve layer
 /// puts its embedded database file (`ragbits.redb`) there.
 pub const ENV_AGENT_STATE_DIR: &str = "RAGBITS_STATE_DIR";

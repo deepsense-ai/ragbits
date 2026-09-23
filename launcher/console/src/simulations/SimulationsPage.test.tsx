@@ -74,7 +74,7 @@ it('says the extension is not enabled rather than inventing data', async () => {
   render(<SimulationsPage project="travel" permissions={operator} />)
   expect(await screen.findByRole('heading', { name: 'Simulations are not enabled on this project' })).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: /Start run/ })).not.toBeInTheDocument()
-  expect(sent.map((s) => s.url)).toEqual(['/ragbits/api/agents/travel/simulations'])
+  expect(sent.map((s) => s.url)).toEqual(['/api/agents/travel/simulations'])
 })
 
 it('lets a read-only operator browse history and transcripts without run controls', async () => {
@@ -134,7 +134,7 @@ it('validates the draft, starts a run and polls it until it finishes', async () 
   fireEvent.click(screen.getByRole('button', { name: /Start run/ }))
   await waitFor(() => expect(sent.find((s) => s.method === 'POST')).toBeDefined())
   expect(sent.find((s) => s.method === 'POST')).toEqual({
-    url: '/ragbits/api/agents/travel/simulations/runs',
+    url: '/api/agents/travel/simulations/runs',
     method: 'POST',
     body: { target_id: 'travel-test', scenario: { name: 'Greeting', persona: 'Friendly', tasks: [{ goal: 'Say hello', expected: 'hello' }] }, max_turns: 3 },
   })
@@ -167,7 +167,7 @@ it('cancels an active run with run permission', async () => {
   const detail = await screen.findByRole('region', { name: /Refund request/ })
   fireEvent.click(within(detail).getByRole('button', { name: 'Cancel run' }))
   await waitFor(() => expect(within(detail).getByText('Cancelled')).toBeInTheDocument())
-  expect(sent.filter((s) => s.method === 'POST').map((s) => s.url)).toEqual([`/ragbits/api/agents/travel/simulations/runs/${RUN_ID}/cancel`])
+  expect(sent.filter((s) => s.method === 'POST').map((s) => s.url)).toEqual([`/api/agents/travel/simulations/runs/${RUN_ID}/cancel`])
   expect(within(detail).queryByRole('button', { name: 'Cancel run' })).not.toBeInTheDocument()
 })
 
@@ -231,8 +231,8 @@ it('stops polling at its bound and resumes on request', async () => {
 it('drops a slow answer from the previous project after switching', async () => {
   let release: (r: Response) => void = () => {}
   handler = (url) => {
-    if (url === '/ragbits/api/agents/travel/simulations') return new Promise<Response>((resolve) => (release = resolve))
-    if (url === '/ragbits/api/agents/shop/simulations') return json({ ...catalogue, targets: [{ id: 'shop-test', title: 'Shop test agent', description: '' }] })
+    if (url === '/api/agents/travel/simulations') return new Promise<Response>((resolve) => (release = resolve))
+    if (url === '/api/agents/shop/simulations') return json({ ...catalogue, targets: [{ id: 'shop-test', title: 'Shop test agent', description: '' }] })
     if (url.includes('/shop/simulations/runs?limit=20')) return json([])
     if (url.includes('/travel/simulations/runs?limit=20')) return json([finished])
   }

@@ -113,7 +113,7 @@ describe('ScopesPage', () => {
         fireEvent.click(within(form).getByRole('button', { name: 'Save mapping' }))
 
         await waitFor(() => expect(sent.find((call) => call.method === 'PUT')).toEqual({
-            url: '/ragbits/api/agents/travel/permissions/roles?tenant=acme',
+            url: '/api/agents/travel/permissions/roles?tenant=acme',
             method: 'PUT',
             body: { role: 'manager', scopes: ['reports:read'] },
         }))
@@ -124,7 +124,7 @@ describe('ScopesPage', () => {
         // A reset of the stored mapping names the role in the query, never a path segment.
         fireEvent.click(within(listing).getByRole('button', { name: 'Reset role manager' }))
         await waitFor(() => expect(sent.find((call) => call.method === 'DELETE')?.url).toBe(
-            '/ragbits/api/agents/travel/permissions/roles?tenant=acme&role=manager',
+            '/api/agents/travel/permissions/roles?tenant=acme&role=manager',
         ))
         await waitFor(() => expect(within(listing).queryByText('manager')).toBeNull())
     })

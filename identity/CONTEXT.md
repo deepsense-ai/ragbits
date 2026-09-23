@@ -223,9 +223,10 @@ _Avoid_: `local-admin` (as a credential), localhost user, loopback bypass (it is
 **Console user**:
 A person who can sign in to the launcher's console — subject (an address, save for the seeded
 `admin`), display name, one console role, any console overrides, optionally an argon2id
-credential — provisioned in the console, never self-registered, and signable-in by password or by
-any configured provider that verifies the address (ADR 0069). The same address may also exist
-inside projects; the *accounts* stay separate per plane, the sign-in methods link within each.
+credential — provisioned in the console or created through the single-use installation-owner setup link, and signable-in by password or by
+any configured provider that verifies the address (ADR 0069). With shared browser authentication (ADR 0144), the application and console use one launcher
+session. Ordinary application accounts can be registered by verified OIDC login but receive no
+console role. Python can map the launcher identity to an existing application account ID.
 The `Console` prefix is what keeps this apart from an agent's user: it is never bare. This names
 the *person*; the row they are stored as is an **Account** on the console plane, which is the
 word the storage records use.
@@ -274,3 +275,14 @@ _Avoid_: username, user id, account
 Denying an administrator subject on one launcher immediately, without waiting for the sign-in
 service — break-glass, loopback-only, undone with `ragbits revoke --undo`. Not a disabled user.
 _Avoid_: ban, disable, lockout, logout
+
+### Shared authentication
+
+**Installation owner**:
+The account created by consuming the fresh installation's one-time setup capability. It receives
+the initial administrator role; setup cannot be reopened by deleting account rows.
+
+**Application identity assertion**:
+A short-lived, instance-bound launcher signature carrying an admitted application identity and
+its application-session reference. Distinct from the launcher-only administration token; it
+never carries console permissions or provider tokens.

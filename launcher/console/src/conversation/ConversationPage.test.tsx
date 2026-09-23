@@ -33,7 +33,7 @@ function replay(state: string, turns: unknown[] = []) {
         permission: 'read',
         turns,
         content: { state },
-        asset_base: '/ragbits/api/agents/billing/assets/dGVuYW50/YzE',
+        asset_base: '/api/agents/billing/assets/dGVuYW50/YzE',
     }
 }
 

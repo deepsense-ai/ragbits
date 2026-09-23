@@ -12,7 +12,7 @@ use axum::routing::get;
 use axum::Router;
 use include_dir::{include_dir, Dir};
 
-const MOUNT: &str = "/ragbits/admin";
+const MOUNT: &str = "/admin";
 static DIST: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../console/dist");
 
 pub fn routes<S>() -> Router<S>
@@ -22,11 +22,11 @@ where
     Router::new()
         .route(MOUNT, get(|| async { Redirect::permanent(crate::brand::CONSOLE_PATH) }))
         .route(crate::brand::CONSOLE_PATH, get(|| async { asset_response(String::new()) }))
-        .route("/ragbits/admin/{*path}", get(asset))
+        .route("/admin/{*path}", get(asset))
         // The analytics dashboard used to be its own app at /ragbits/analytics; it is now the
         // console's analytics page, and old links keep working.
-        .route("/ragbits/analytics", get(|| async { Redirect::permanent("/ragbits/admin/analytics") }))
-        .route("/ragbits/analytics/", get(|| async { Redirect::permanent("/ragbits/admin/analytics") }))
+        .route("/ragbits/analytics", get(|| async { Redirect::permanent("/admin/analytics") }))
+        .route("/ragbits/analytics/", get(|| async { Redirect::permanent("/admin/analytics") }))
 }
 
 async fn asset(Path(path): Path<String>) -> Response {
@@ -50,7 +50,7 @@ fn asset_response(path: String) -> Response {
 }
 
 pub async fn home() -> Response {
-    Redirect::temporary("/ragbits/admin/").into_response()
+    Redirect::temporary("/admin/").into_response()
 }
 
 #[cfg(test)]
@@ -64,7 +64,7 @@ mod tests {
         for attribute in ["src=\"", "href=\""] {
             for part in html.split(attribute).skip(1) {
                 let url = part.split('"').next().unwrap();
-                if let Some(path) = url.strip_prefix("/ragbits/admin/") {
+                if let Some(path) = url.strip_prefix("/admin/") {
                     count += 1;
                     assert!(
                         DIST.get_file(path).is_some(),

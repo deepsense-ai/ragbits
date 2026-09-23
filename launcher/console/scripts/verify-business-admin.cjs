@@ -21,7 +21,7 @@ const nativeFacts = { scope:{all_tenants:true,agents:['hostapp'],limit:100},dime
  try { for(const width of [1440,390]) {
   const context=await browser.newContext({viewport:{width,height:1000}});const page=await context.newPage();const errors=[];const requests=[];let saveFails=true;
   page.on('pageerror',e=>errors.push(e.message));page.on('dialog',dialog=>dialog.accept());
-  await page.route('**/ragbits/api/**',async route=>{
+  await page.route('**/api/**',async route=>{
    const req=route.request(),url=new URL(req.url()),p=url.pathname,method=req.method();requests.push({path:p,method,body:req.postData()});let body={},status=200;
    if(p.endsWith('/session')) body={...me,authenticated:true,must_change_password:false,providers:[]};
    else if(p.endsWith('/me')) body=me;
@@ -45,7 +45,7 @@ const nativeFacts = { scope:{all_tenants:true,agents:['hostapp'],limit:100},dime
    else {status=404;body={detail:'No fixture for '+p};}
    await route.fulfill({status,contentType:'application/json',body:body===null?'':JSON.stringify(body)});
   });
-  await page.goto(origin+'/ragbits/admin/workflows');await page.getByRole('button',{name:'Configure Weekly summary',exact:true}).waitFor();
+  await page.goto(origin+'/admin/workflows');await page.getByRole('button',{name:'Configure Weekly summary',exact:true}).waitFor();
   await page.screenshot({path:path.join(output,`workflows-${width}.png`),fullPage:true});
   await page.getByRole('button',{name:'Configure Weekly summary',exact:true}).click();await page.getByLabel('Channel',{exact:true}).fill('edited');await page.getByRole('button',{name:'Save configuration',exact:true}).click();await page.getByRole('alert').waitFor();assert.equal(await page.getByLabel('Channel',{exact:true}).inputValue(),'edited');saveFails=false;
   await page.screenshot({path:path.join(output,`workflow-editor-${width}.png`),fullPage:true});
@@ -72,7 +72,7 @@ const nativeFacts = { scope:{all_tenants:true,agents:['hostapp'],limit:100},dime
   await page.getByRole('button',{name:'Next page',exact:true}).click();
   await page.getByText('Launcher aggregate · page 2 · 1 records',{exact:true}).waitFor();
   await page.screenshot({path:path.join(output,`unified-analytics-${width}.png`),fullPage:true});
-  await page.goto(origin+'/ragbits/admin/business-analytics');
+  await page.goto(origin+'/admin/business-analytics');
   await page.getByText('Ragbits conversations',{exact:true}).waitFor({timeout:30000});
   assert.deepEqual(errors,[]);assert.equal(requests.filter(r=>r.method==='POST'&&r.path.includes('/workflows/')).length,1);assert.ok(requests.filter(r=>r.method==='PUT'&&r.path.includes('/workflows/')).every(r=>!JSON.parse(r.body).config.fixed));const saved=requests.find(r=>r.method==='PUT'&&r.path.endsWith('/analytics/layouts/hostapp/personal'));assert.ok(saved);assert.ok(JSON.parse(saved.body).panels.some(p=>p.id==='app-turn-pivot'&&p.table==='app_turns'));assert.equal(requests.filter(r=>r.path.includes('business-analytics')).length,0);
   results.push({width,pageErrors:errors,manualRuns:1,configurationRecovery:true,unifiedAnalytics:true,queryPanel:true,historyPagination:true});await context.close();

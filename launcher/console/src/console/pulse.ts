@@ -102,7 +102,7 @@ export function usePulses(agents: { name: string; state: string }[]): Record<str
             return next
         })
         const read = async (name: string): Promise<PulseState> => {
-            const details = await fetch(`/ragbits/api/agents/${encodeURIComponent(name)}`)
+            const details = await fetch(`/api/agents/${encodeURIComponent(name)}`)
             if (!details.ok) return { kind: 'unavailable' }
             const endpoint = pulseEndpoint(((await details.json()) as { live?: unknown }).live)
             if (!endpoint) return { kind: 'no-analytics' }

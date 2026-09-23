@@ -74,7 +74,8 @@ pub const OIDC_STATE_COOKIE: &str = "ragbits_oidc_state";
 /// `crate::proxy` filters both directions against this list rather than against one name each, so
 /// a console cookie added later is defended by construction instead of by remembering to edit two
 /// filters — which is exactly how `OIDC_STATE_COOKIE` came to be forwarded.
-pub const CONSOLE_COOKIES: &[&str] = &[SESSION_COOKIE, OIDC_STATE_COOKIE];
+pub const CONSOLE_COOKIES: &[&str] =
+    &[SESSION_COOKIE, OIDC_STATE_COOKIE, SETUP_COOKIE, crate::shared_auth::COOKIE];
 
 /// Same lifetime as a project session (`rb2-auth`'s 24 hours): familiar to the operator, and no
 /// launcher session outlives the day it was minted on.
@@ -87,7 +88,9 @@ pub const SESSION_TTL_SECS: i64 = 60 * 60 * 24;
 /// The seeded bootstrap credential. Bounded, not permanent: seeded only into an empty table, only
 /// on a loopback bind, marked `must_change_password`, and a boot error off a non-loopback bind
 /// while it stands (`crate::server`).
+#[cfg(test)]
 pub const BOOTSTRAP_SUBJECT: &str = "admin";
+#[cfg(test)]
 pub const BOOTSTRAP_PASSWORD: &str = "admin";
 
 /// Password bounds, matching the project side (`ragbits_auth.credentials`): length-only on purpose —
@@ -166,7 +169,7 @@ struct Credential {
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SessionOrigin {
-    /// `POST /ragbits/api/login`, or the password change that replaces that session. The only origin
+    /// `POST /api/login`, or the password change that replaces that session. The only origin
     /// the forced change is held against.
     ///
     /// The default on purpose: a row written before this field existed carries no origin, and the
@@ -490,6 +493,7 @@ pub fn seeded_default_stands(registry: &Registry) -> Result<bool> {
 /// in at all. The seed is the way in, and it is bounded on three sides: only into an empty table,
 /// held to a forced change before any other route answers, and a boot error on a non-loopback
 /// bind while it still stands (`crate::server`). Returns whether it seeded.
+#[cfg(test)]
 pub fn seed_if_empty(registry: &Registry) -> Result<bool> {
     // A populated launcher pays nothing: the emptiness is checked with a read before any hashing
     // — ~100ms of argon2 on every boot bought nothing — and re-checked inside the write
@@ -768,6 +772,7 @@ fn delete_sessions_for_in(txn: &redb::WriteTransaction, subject: &str) -> Result
         .collect();
     for (id, expires_at_ms) in stale {
         sessions.remove(id.as_str())?;
+        crate::shared_auth::forget_in(txn, id.as_str())?;
         by_expiry.remove(expiry_key(expires_at_ms, &id).as_str())?;
     }
     Ok(())
@@ -1239,6 +1244,7 @@ pub fn new_session(registry: &Registry, subject: &str, origin: SessionOrigin) ->
 
 pub fn delete_session(registry: &Registry, session_id: &str) -> Result<()> {
     let txn = registry.database().begin_write()?;
+    crate::shared_auth::forget_in(&txn, session_id)?;
     {
         let mut sessions = txn.open_table(SESSIONS)?;
         // Owned before the index write: the removal's access guard borrows the table.
@@ -1289,7 +1295,15 @@ pub fn resolve_cookie(
     registry: &Registry,
     headers: &axum::http::HeaderMap,
 ) -> Result<SessionOutcome> {
-    let session_id = match cookie_value(headers, SESSION_COOKIE) {
+    let console = cookie_value(headers, SESSION_COOKIE);
+    let shared = cookie_value(headers, crate::shared_auth::COOKIE);
+    let selected = match (console, shared) {
+        (CookieLookup::Duplicate, _) | (_, CookieLookup::Duplicate) => CookieLookup::Duplicate,
+        (CookieLookup::One(a), CookieLookup::One(b)) if a != b => CookieLookup::Duplicate,
+        (_, CookieLookup::One(value)) | (CookieLookup::One(value), _) => CookieLookup::One(value),
+        _ => CookieLookup::Absent,
+    };
+    let session_id = match selected {
         CookieLookup::One(value) => value,
         CookieLookup::Absent => return Ok(SessionOutcome::Absent),
         // Two cookies of one name is forcing, not confusion — refused outright by the gate.
@@ -1356,6 +1370,7 @@ pub fn sweep_expired_sessions(registry: &Registry) -> Result<usize> {
             by_expiry.remove(key.as_str())?;
             if let Some((_, session_id)) = key.split_once('\t') {
                 sessions.remove(session_id)?;
+                crate::shared_auth::forget_in(&txn, session_id)?;
             }
         }
         expired.len()
@@ -1906,5 +1921,209 @@ mod tests {
         assert!(verify_password_blocking(&hash, "a fine password"));
         assert!(!verify_password_blocking(&hash, "a wrong password"));
         assert!(!verify_password_blocking("not a hash", "a fine password"));
+    }
+}
+
+// First installation ownership is claimed with a short-lived capability, never a default password.
+const OWNER_SETUP: TableDefinition<&str, &str> = TableDefinition::new("admin/owner_setup");
+pub const SETUP_COOKIE: &str = "ragbits_owner_setup";
+const SETUP_TTL_MS: u64 = 30 * 60 * 1000;
+
+fn setup_digest(token: &str) -> String {
+    use sha2::{Digest, Sha256};
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(token.as_bytes()))
+}
+
+/// Generate a new setup capability at startup, invalidating any previous unclaimed link.
+/// A durable completion marker prevents account deletion from reopening installation setup.
+pub fn owner_setup_token(registry: &Registry) -> Result<Option<String>> {
+    let txn = registry.database().begin_write()?;
+    let token = {
+        let accounts = txn.open_table(ACCOUNTS)?;
+        let mut setup = txn.open_table(OWNER_SETUP)?;
+        if accounts.iter()?.next().is_some() {
+            setup.insert("initialized", "true")?;
+            None
+        } else if setup.get("initialized")?.is_some() || setup.get("owner")?.is_some() {
+            None
+        } else {
+            let token =
+                base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>());
+            let value = serde_json::json!({
+                "digest": setup_digest(&token), "expires_at_ms": now_ms() + SETUP_TTL_MS,
+            })
+            .to_string();
+            setup.insert("pending", value.as_str())?;
+            Some(token)
+        }
+    };
+    txn.commit()?;
+    Ok(token)
+}
+
+fn valid_setup_record(record: &str, token: &str) -> bool {
+    if token.len() != 43 {
+        return false;
+    }
+    let Ok(record) = serde_json::from_str::<serde_json::Value>(record) else {
+        return false;
+    };
+    record["expires_at_ms"].as_u64().is_some_and(|expiry| expiry > now_ms())
+        && record["digest"].as_str() == Some(setup_digest(token).as_str())
+}
+
+pub fn owner_setup_valid(registry: &Registry, token: &str) -> Result<bool> {
+    let txn = registry.database().begin_read()?;
+    let setup = read_table!(txn, OWNER_SETUP, false);
+    if setup.get("initialized")?.is_some() || setup.get("owner")?.is_some() {
+        return Ok(false);
+    }
+    let valid = setup.get("pending")?.is_some_and(|row| valid_setup_record(row.value(), token));
+    Ok(valid)
+}
+
+/// Consume setup and create the owner in the same transaction. Concurrent completions have
+/// exactly one winner. An OIDC caller must have verified the provider identity before this call.
+pub fn claim_owner(
+    registry: &Registry,
+    token: &str,
+    subject: &str,
+    password_hash: Option<&str>,
+) -> Result<bool> {
+    let subject = valid_subject(subject)?;
+    if !address_shaped(&subject) {
+        bail!("the owner requires an email address");
+    }
+    let txn = registry.database().begin_write()?;
+    {
+        let mut setup = txn.open_table(OWNER_SETUP)?;
+        let valid = setup.get("pending")?.is_some_and(|row| valid_setup_record(row.value(), token));
+        let mut accounts = txn.open_table(ACCOUNTS)?;
+        if !valid
+            || setup.get("initialized")?.is_some()
+            || setup.get("owner")?.is_some()
+            || accounts.iter()?.next().is_some()
+        {
+            return Ok(false);
+        }
+        let now = now_rfc3339();
+        let account = Account {
+            subject: subject.clone(),
+            display_name: subject.clone(),
+            role: BOOTSTRAP_ROLE.into(),
+            identities: Vec::new(),
+            overrides: Vec::new(),
+            disabled: false,
+            created_at: now.clone(),
+            updated_at: now.clone(),
+        };
+        accounts.insert(subject.as_str(), serde_json::to_string(&account)?.as_str())?;
+        txn.open_table(ADDRESSES)?.insert(
+            subject.as_str(),
+            serde_json::json!({"subject": subject}).to_string().as_str(),
+        )?;
+        if let Some(hash) = password_hash {
+            let credential = Credential {
+                password_hash: hash.into(),
+                must_change_password: false,
+                seeded: false,
+                created_at: now,
+                password_changed_at: None,
+            };
+            txn.open_table(CREDENTIALS)?
+                .insert(subject.as_str(), serde_json::to_string(&credential)?.as_str())?;
+        }
+        setup.insert("owner", subject.as_str())?;
+        setup.insert("initialized", "true")?;
+        setup.remove("pending")?;
+    }
+    txn.commit()?;
+    Ok(true)
+}
+
+#[cfg(test)]
+mod owner_setup_tests {
+    use super::*;
+
+    #[test]
+    fn setup_is_rotated_and_consumed_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = Registry::open_at(dir.path().join("registry.redb")).unwrap();
+        let old = owner_setup_token(&registry).unwrap().unwrap();
+        let token = owner_setup_token(&registry).unwrap().unwrap();
+        assert!(!owner_setup_valid(&registry, &old).unwrap());
+        assert!(!claim_owner(&registry, &old, "owner@example.com", None).unwrap());
+        assert!(claim_owner(&registry, &token, "owner@example.com", None).unwrap());
+        assert!(!claim_owner(&registry, &token, "other@example.com", None).unwrap());
+        assert!(owner_setup_token(&registry).unwrap().is_none());
+        assert_eq!(
+            get_account(&registry, "owner@example.com").unwrap().unwrap().role,
+            BOOTSTRAP_ROLE
+        );
+    }
+
+    #[test]
+    fn expired_setup_cannot_create_an_owner() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = Registry::open_at(dir.path().join("registry.redb")).unwrap();
+        let token = owner_setup_token(&registry).unwrap().unwrap();
+        let txn = registry.database().begin_write().unwrap();
+        txn.open_table(OWNER_SETUP)
+            .unwrap()
+            .insert(
+                "pending",
+                serde_json::json!({"digest": setup_digest(&token), "expires_at_ms": 0})
+                    .to_string()
+                    .as_str(),
+            )
+            .unwrap();
+        txn.commit().unwrap();
+        assert!(!claim_owner(&registry, &token, "owner@example.com", None).unwrap());
+        assert!(!accounts_exist(&registry).unwrap());
+    }
+}
+
+#[cfg(test)]
+mod owner_security_tests {
+    use super::*;
+    use std::sync::{Arc, Barrier};
+
+    #[test]
+    fn concurrent_owner_claims_have_one_winner_and_cannot_reopen_setup() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = Arc::new(Registry::open_at(dir.path().join("registry.redb")).unwrap());
+        let token = owner_setup_token(&registry).unwrap().unwrap();
+        let gate = Arc::new(Barrier::new(2));
+        let attempts: Vec<_> = ["first@example.com", "second@example.com"]
+            .into_iter()
+            .map(|subject| {
+                let (registry, token, gate) = (registry.clone(), token.clone(), gate.clone());
+                std::thread::spawn(move || {
+                    gate.wait();
+                    claim_owner(&registry, &token, subject, None).unwrap()
+                })
+            })
+            .collect();
+        let winners =
+            attempts.into_iter().map(|attempt| usize::from(attempt.join().unwrap())).sum::<usize>();
+        assert_eq!(winners, 1);
+        let account = list_accounts(&registry).unwrap().pop().unwrap();
+        let txn = registry.database().begin_write().unwrap();
+        txn.open_table(ACCOUNTS).unwrap().remove(account.subject.as_str()).unwrap();
+        txn.commit().unwrap();
+        assert!(owner_setup_token(&registry).unwrap().is_none());
+        assert!(!owner_setup_valid(&registry, &token).unwrap());
+    }
+
+    #[test]
+    fn setup_stores_a_digest_instead_of_the_capability() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = Registry::open_at(dir.path().join("registry.redb")).unwrap();
+        let token = owner_setup_token(&registry).unwrap().unwrap();
+        let txn = registry.database().begin_read().unwrap();
+        let table = txn.open_table(OWNER_SETUP).unwrap();
+        let row = table.get("pending").unwrap().unwrap();
+        assert!(!row.value().contains(&token));
+        assert!(valid_setup_record(row.value(), &token));
     }
 }

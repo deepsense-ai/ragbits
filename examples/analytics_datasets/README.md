@@ -25,7 +25,7 @@ RAGBITS_HOME=/tmp/ragbits-shop ./target/debug/ragbits add --name shop --autostar
 RAGBITS_HOME=/tmp/ragbits-shop ./target/debug/ragbits up
 ```
 
-Open `http://127.0.0.1:8710/ragbits/admin/analytics`. Repeat with `support_desk.py`, another home and
+Open `http://127.0.0.1:8710/admin/analytics`. Repeat with `support_desk.py`, another home and
 other ports.
 
 ## Contract fixtures

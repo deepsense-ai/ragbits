@@ -100,7 +100,7 @@ def launcher_only(scope: str) -> Callable[[Request], None]:
     return dependency
 
 
-def require_launcher(request: Request, scope: str) -> None:
+def launcher_claims(request: Request, scope: str, *, header: str = HEADER) -> dict[str, Any]:
     """Admit only a call the launcher signed for *this* instance and this scope.
 
     Fail-closed at every step, the absent public key included: a project nobody launched has no
@@ -108,7 +108,7 @@ def require_launcher(request: Request, scope: str) -> None:
     """
     public_key = os.getenv(PUBLIC_KEY_ENV, "")
     instance = os.getenv(INSTANCE_ENV, "")
-    token = request.headers.get(HEADER, "")
+    token = request.headers.get(header, "")
     claims = _signed_claims(token, public_key) if public_key and instance and token else None
     if claims is None:
         raise HTTPException(status_code=401, detail=_DENIED)
@@ -122,3 +122,10 @@ def require_launcher(request: Request, scope: str) -> None:
     now = time.time()
     if expires + LEEWAY_SECONDS < now or expires - now > MAX_LIFETIME_SECONDS:
         raise HTTPException(status_code=401, detail=_DENIED)
+
+    return claims
+
+
+def require_launcher(request: Request, scope: str) -> None:
+    """Admit a request carrying a launcher signature for this instance and scope."""
+    launcher_claims(request, scope)

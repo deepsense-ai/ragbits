@@ -2,7 +2,7 @@
  * Roles: the console's role configurator (ADR 0067).
  *
  * An operator names a role and ticks the permissions it grants, narrowing any scopable one to
- * chosen projects. The tick-boxes are rendered from `GET /ragbits/api/permissions` — the launcher's
+ * chosen projects. The tick-boxes are rendered from `GET /api/permissions` — the launcher's
  * own catalogue — rather than from a list kept here, so the form can never offer a permission no
  * route checks, and a permission added in Rust appears without a second edit in TypeScript.
  *
@@ -69,8 +69,8 @@ export function RolesPage({ projects, mayEdit }: { projects: string[]; mayEdit: 
     const load = useCallback(async () => {
         try {
             const [roles, permissions] = await Promise.all([
-                send<RolesListing>('/ragbits/api/roles', { method: 'GET' }),
-                send<Catalogue>('/ragbits/api/permissions', { method: 'GET' }),
+                send<RolesListing>('/api/roles', { method: 'GET' }),
+                send<Catalogue>('/api/permissions', { method: 'GET' }),
             ])
             setListing(roles)
             setCatalogue(permissions)
@@ -97,17 +97,17 @@ export function RolesPage({ projects, mayEdit }: { projects: string[]; mayEdit: 
         try {
             if (holders > 0) {
                 const users = await send<{ admins: { subject: string; role: string }[] }>(
-                    '/ragbits/api/users', { method: 'GET' })
+                    '/api/users', { method: 'GET' })
                 const moving = users.admins.filter((account) => account.role === role.id)
                 for (const account of moving) {
-                    await send('/ragbits/api/users', {
+                    await send('/api/users', {
                         method: 'PATCH',
                         body: JSON.stringify({ subject: account.subject, role: moveTo }),
                     })
                 }
                 setNotice(`Moved ${moving.length} user${moving.length === 1 ? '' : 's'} to ${moveTo}.`)
             }
-            await send(`/ragbits/api/roles/${encodeURIComponent(role.id)}`, { method: 'DELETE' })
+            await send(`/api/roles/${encodeURIComponent(role.id)}`, { method: 'DELETE' })
             setListing((current) => current && {
                 ...current,
                 roles: current.roles.filter((candidate) => candidate.id !== role.id),
@@ -221,7 +221,7 @@ export function RolesPage({ projects, mayEdit }: { projects: string[]; mayEdit: 
                         taken={listing.roles.map((role) => role.id).filter((id) => id !== editing)}
                         onCancel={() => setEditing('')}
                         onError={setError}
-                        submit={(body) => send<Role>(`/ragbits/api/roles/${encodeURIComponent(editing)}`, { method: 'PATCH', body: JSON.stringify(body) })}
+                        submit={(body) => send<Role>(`/api/roles/${encodeURIComponent(editing)}`, { method: 'PATCH', body: JSON.stringify(body) })}
                         onSaved={(role) => saved(role, 'Saved')}
                     />
                     : editing === NEW
@@ -235,7 +235,7 @@ export function RolesPage({ projects, mayEdit }: { projects: string[]; mayEdit: 
                             taken={listing.roles.map((role) => role.id)}
                             onCancel={() => setEditing('')}
                             onError={setError}
-                            submit={(body) => send<Role>('/ragbits/api/roles', { method: 'POST', body: JSON.stringify(body) })}
+                            submit={(body) => send<Role>('/api/roles', { method: 'POST', body: JSON.stringify(body) })}
                             onSaved={(role) => saved(role, 'Created')}
                         />
                         : null

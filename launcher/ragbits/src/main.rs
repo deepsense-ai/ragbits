@@ -33,6 +33,7 @@ mod routing;
 mod scaffold;
 mod scheduler;
 mod server;
+mod shared_auth;
 mod skills;
 mod upstream;
 mod wizard;
@@ -59,6 +60,7 @@ async fn main() -> Result<()> {
         unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
     }
     match cli.command {
+        Some(Command::Users) => cli::users::run().await,
         None => server::up(config::load()?).await,
         Some(Command::Up { daemon: false }) => server::up(config::load()?).await,
         Some(Command::Up { daemon: true }) => daemon::up_detached(config::load()?).await,

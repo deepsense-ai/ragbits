@@ -128,7 +128,7 @@ export function validateRoleDraft(
     return errors
 }
 
-/** The `POST /ragbits/api/roles` or `PATCH /ragbits/api/roles/{id}` body for a draft. */
+/** The `POST /api/roles` or `PATCH /api/roles/{id}` body for a draft. */
 export function roleBody(draft: RoleDraft): Record<string, unknown> {
     return {
         id: draft.id.trim().toLowerCase(),

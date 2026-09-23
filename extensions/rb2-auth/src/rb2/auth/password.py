@@ -90,7 +90,7 @@ class PasswordAuthenticationBackend:
 
         if self.throttles.blocked(username=normalized, address=address):
             # Masked: this line lands in the agent's log, which the console serves to any
-            # authenticated role (`GET /ragbits/api/agents/{name}/logs` carries no role layer), so a
+            # authenticated role (`GET /api/agents/{name}/logs` carries no role layer), so a
             # full address here would make that log an enumerable user directory. The domain is
             # kept because it is what makes a throttle line useful.
             logger.warning("Local login throttled for %s", mask_email(normalized))

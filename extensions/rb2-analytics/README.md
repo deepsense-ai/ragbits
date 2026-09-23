@@ -98,13 +98,13 @@ endpoint with another interpretation of cost or tokens.
 
 This extension ships **no UI**. It contributes the data and the `features.analytics` announcement; the
 dashboard is the Analytics page of the operator console, `launcher/console`, served by the Rust
-launcher at **`/ragbits/admin/analytics`** (the old `/ragbits/analytics/` URL redirects there).
+launcher at **`/admin/analytics`** (the old `/ragbits/analytics/` URL redirects there).
 
 That split is deliberate. Analytics is an operator surface — you open it beside the launcher's
 dashboard, not from inside a conversation — so it is not a chat plugin. It also needs a pivot engine
 and a page of its own, which the launcher's hand-written admin HTML has no build step for.
 
-It reads its data through the launcher's own route (`/ragbits/api/agents/<name>/analytics/facts`), which
+It reads its data through the launcher's own route (`/api/agents/<name>/analytics/facts`), which
 authenticates the operator and signs the call onward, and discovers what it can chart from the
 launcher's registry: a project announcing `features.analytics.panel` is offered in the project
 picker. Install this extension in a project and the project shows up there — no configuration.
@@ -137,7 +137,7 @@ dashboard for other users; that would require backend persistence and authorizat
 
 For a future shared default, keep one versioned layout JSON document per project behind authenticated
 `GET`/`PUT` launcher endpoints, with writes restricted to an operator. The Rust launcher is the
-natural HTTP seam, and `/ragbits/api/*` is already behind its admin auth. Embedded redb on a persistent
+natural HTTP seam, and `/api/*` is already behind its admin auth. Embedded redb on a persistent
 volume is sufficient for one launcher instance; multiple GCP replicas need shared storage such as
 Cloud SQL or Firestore. Layout authorization does not replace the separate cross-tenant analytics
 access boundary in [ADR 0022](../../docs/adr/0022-analytics-is-one-cross-tenant-read-model-launcher-only.md).

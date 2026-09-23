@@ -3,7 +3,7 @@
  * quietly wrong (validation, the create body, the arithmetic the UI warns about) are testable
  * without a DOM or a server.
  *
- * The shapes mirror the launcher's own console-user API (`/ragbits/api/users`, ADR 0067). One rule
+ * The shapes mirror the launcher's own console-user API (`/api/users`, ADR 0067). One rule
  * drives the create body: the console user and any project grants are **two identities sharing an
  * address**, provisioned in one form and never linked — the project half is relayed verbatim to
  * each project's `POST /api/auth/admin/users`, where ADR 0048's pending grant is claimed at the
@@ -19,7 +19,7 @@ import {
 } from '../permissions'
 
 /**
- * A role id. Open, not a union: roles are rows an operator builds (`/ragbits/api/roles`), and a
+ * A role id. Open, not a union: roles are rows an operator builds (`/api/roles`), and a
  * closed set here would be the very thing this change removed from the launcher.
  */
 export type ConsoleRole = string
@@ -80,8 +80,9 @@ export const SIGNIN_REFUSALS: Record<string, string> = {
         'That sign-in is linked to one account but its email address belongs to another. An administrator has to sort out which is right before you can sign in.',
 }
 
-/** What `GET /ragbits/api/session` answers — the sign-in gate's whole input. */
+/** What `GET /api/session` answers — the sign-in gate's whole input. */
 export interface SessionInfo {
+    setup?: boolean
     authenticated: boolean
     /** Whether a subject/password form is offered. */
     password_login: boolean
@@ -231,7 +232,7 @@ export const shapeOf = (draft: NewUserDraft, project: string): GrantShape =>
     grantShape(draft.directories[project]?.providers)
 
 /**
- * The `POST /ragbits/api/users` body for a draft — the console account, and one entry per project.
+ * The `POST /api/users` body for a draft — the console account, and one entry per project.
  *
  * The two project shapes are genuinely different acts and the body says so, which is why this is
  * not one relayed shape with optional fields:

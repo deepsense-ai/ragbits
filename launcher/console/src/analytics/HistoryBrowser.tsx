@@ -36,7 +36,7 @@ export function HistoryBrowser({ open }: { open: boolean }) {
         const query = new URLSearchParams({ limit: '100' })
         const cursor = cursors[cursors.length - 1]
         if (cursor) query.set('after', JSON.stringify(cursor))
-        void fetch(`/ragbits/api/agents/${encodeURIComponent(project)}/analytics/tables/${table}?${query}`, { signal: controller.signal })
+        void fetch(`/api/agents/${encodeURIComponent(project)}/analytics/tables/${table}?${query}`, { signal: controller.signal })
             .then(async response => {
                 if (!response.ok) throw new Error(`Table unavailable (HTTP ${response.status})`)
                 return await response.json() as Page

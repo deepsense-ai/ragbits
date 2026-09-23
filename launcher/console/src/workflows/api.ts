@@ -37,7 +37,7 @@ export function describeRefusal(status: number, text: string): string {
 }
 
 export function workflowApi(project: string) {
-  const base = `/deepsense/api/agents/${encodeURIComponent(project)}/workflows`
+  const base = `/api/agents/${encodeURIComponent(project)}/workflows`
   return async function request<T>(
     path = '',
     method = 'GET',

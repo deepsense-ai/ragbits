@@ -103,6 +103,35 @@ fn strip_hop_by_hop(headers: &mut HeaderMap) {
     }
 }
 
+/// Console API namespaces stay local; the root project's remaining API routes are proxied.
+fn is_launcher_api(path: &str) -> bool {
+    const PREFIXES: &[&str] = &[
+        "/api/admins",
+        "/api/agents",
+        "/api/aggregate",
+        "/api/analytics/layouts",
+        "/api/console",
+        "/api/login",
+        "/api/logout",
+        "/api/me",
+        "/api/overview",
+        "/api/password",
+        "/api/permissions",
+        "/api/plugins",
+        "/api/provider",
+        "/api/registry",
+        "/api/revocations",
+        "/api/roles",
+        "/api/session",
+        "/api/setup",
+        "/api/users",
+    ];
+    path == "/api"
+        || PREFIXES.iter().any(|prefix| {
+            path == *prefix || path.strip_prefix(prefix).is_some_and(|rest| rest.starts_with('/'))
+        })
+}
+
 pub async fn proxy_to_agent(
     State(state): State<AppState>,
     Path(params): Path<Vec<(String, String)>>,
@@ -117,15 +146,17 @@ pub async fn proxy_to_agent(
         None => (agent, rest),
     };
 
-    // `/ragbits/*` is the launcher's own namespace — the console, its API, the deployment probes.
-    // A path under it that no launcher route claimed is a launcher 404 and nothing else. Proxied,
-    // it answered a console API call with the root project's chat HTML (`Unexpected token '<'` in
-    // the console) or, when that project was down, with `unknown agent` — both of which read as a
-    // fault in the project rather than as the missing route it is. The one deployment where the
-    // segment is genuinely an agent's — a project actually named `ragbits` — still proxies.
+    // Console namespaces must not fall through to the project's SPA. A root project also
+    // owns API routes (config, conversations, and application extensions), so `/api/*` as
+    // a whole cannot be reserved for the launcher. Explicit launcher routes take precedence.
     let path = request.uri().path();
-    if (path == "/ragbits" || path.starts_with("/ragbits/"))
-        && !state.config.read().await.projects.contains_key("ragbits")
+    let is_legacy_launcher_path = (path == "/ragbits" || path.starts_with("/ragbits/"))
+        && !state.config.read().await.projects.contains_key("ragbits");
+    if is_legacy_launcher_path
+        || is_launcher_api(path)
+        || (root_agent.is_none() && path.starts_with("/api/"))
+        || path == "/admin"
+        || path.starts_with("/admin/")
     {
         return (StatusCode::NOT_FOUND, format!("no launcher route at {path}\n")).into_response();
     }
@@ -170,7 +201,23 @@ pub async fn proxy_to_agent(
         Err(_) => return (StatusCode::BAD_REQUEST, "unroutable path\n").into_response(),
     };
 
+    let shared = crate::shared_auth::enabled(&state).await;
+    let application_identity = if shared {
+        match crate::shared_auth::current(&state, request.headers()) {
+            Ok(identity) => identity,
+            Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+        }
+    } else {
+        None
+    };
     let (mut parts, body) = request.into_parts();
+    parts.headers.remove(crate::shared_auth::ASSERTION);
+    if let Some(identity) = application_identity {
+        parts.headers.insert(
+            crate::shared_auth::ASSERTION,
+            state.identity.mint_user(&instance.id, &identity).parse().expect("signed assertion"),
+        );
+    }
     strip_hop_by_hop(&mut parts.headers);
     strip_console_session(&mut parts.headers);
     parts.headers.remove(hyper::header::HOST); // hyper sets the upstream host itself
@@ -375,6 +422,33 @@ mod tests {
         String::from_utf8_lossy(&bytes).into_owned()
     }
 
+    #[test]
+    fn root_project_api_routes_are_not_launcher_namespaces() {
+        for path in [
+            "/api/release-notes/latest",
+            "/api/config",
+            "/api/conversations",
+            "/api/tools",
+            "/api/user/preferences",
+            "/api/scheduled-tasks",
+            "/api/auth/config",
+            "/api/users-custom",
+        ] {
+            assert!(!is_launcher_api(path), "{path}");
+        }
+        for path in [
+            "/api",
+            "/api/aggregate/projects",
+            "/api/agents/missing",
+            "/api/console/missing",
+            "/api/users",
+            "/api/users/missing",
+            "/api/analytics/layouts/missing",
+        ] {
+            assert!(is_launcher_api(path), "{path}");
+        }
+    }
+
     /// The end-to-end contract of revisioned routing: a first request is assigned an instance
     /// and handed a cohort cookie; replaying the cookie lands on the same instance every time;
     /// and when that instance dies, the same cookie fails over to the surviving replica instead
@@ -387,7 +461,7 @@ mod tests {
         let state = state_with(Config::default()).await;
         let request = Request::builder()
             .method("GET")
-            .uri("/ragbits/api/aggregate/projects")
+            .uri("/api/aggregate/projects")
             .body(Body::empty())
             .unwrap();
         let params = Path(vec![
@@ -399,7 +473,7 @@ mod tests {
         let body = response.into_body().collect().await.unwrap().to_bytes();
         assert_eq!(
             String::from_utf8_lossy(&body),
-            "no launcher route at /ragbits/api/aggregate/projects\n"
+            "no launcher route at /api/aggregate/projects\n"
         );
     }
 
@@ -501,7 +575,7 @@ mod tests {
         let mut headers = HeaderMap::new();
         for cookie in [
             "ragbits_admin_session=planted; Path=/ragbits",
-            "ragbits_oidc_state=planted; Path=/ragbits/api/callback",
+            "ragbits_oidc_state=planted; Path=/api/auth/callback",
             "agent_own=fine; Path=/",
         ] {
             headers.append(hyper::header::SET_COOKIE, cookie.parse().unwrap());

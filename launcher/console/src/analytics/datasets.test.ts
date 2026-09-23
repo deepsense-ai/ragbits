@@ -67,7 +67,7 @@ describe('one console build renders both example applications', () => {
         expect(load!.summary).toContain('TRUNCATED')
         expect(load!.warn).toBe(true)
         // Discovery is the launcher's authenticated route, and a read posts the declared default limit.
-        expect(calls[0].url).toBe(`/deepsense/api/agents/${name.replace(' ', '%20')}/analytics/datasets`)
+        expect(calls[0].url).toBe(`/api/agents/${name.replace(' ', '%20')}/analytics/datasets`)
         expect(calls[1].init?.method).toBe('POST')
         expect(JSON.parse(String(calls[1].init?.body))).toEqual({ limit: descriptor.limits.default_rows })
     })

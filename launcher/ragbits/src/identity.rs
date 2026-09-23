@@ -57,6 +57,7 @@ const RUNTIME_TOKEN_LIFETIME: Duration = Duration::from_secs(5 * 60);
 /// token minted for one of them is not a credential for the rest.
 #[derive(Clone, Copy, Debug)]
 pub enum Scope {
+    AuthenticationHook,
     /// The project's user directory: read and amend who may use it.
     Admin,
     /// The project's analytics read model, which spans every tenant in its database.
@@ -107,6 +108,7 @@ pub enum Scope {
 impl Scope {
     fn as_str(self) -> &'static str {
         match self {
+            Self::AuthenticationHook => "authentication-hook",
             Self::Admin => "admin",
             Self::Analytics => "analytics",
             Self::AnalyticsQuery => "analytics-query",
@@ -254,6 +256,16 @@ impl LauncherIdentity {
             return None;
         }
         Some(payload.get("sub")?.as_str()?.to_owned())
+    }
+
+    pub fn mint_user(
+        &self,
+        audience: &str,
+        identity: &crate::shared_auth::ApplicationIdentity,
+    ) -> String {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+        self.sign_payload(&serde_json::json!({"aud": audience, "scope": "application-user",
+            "exp": (now + LIFETIME).as_secs(), "identity": identity}))
     }
 
     fn sign_payload(&self, payload: &serde_json::Value) -> String {

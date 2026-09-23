@@ -6,7 +6,7 @@
  * and tools on (ADR 0103) — and nothing to do with the console permissions a launcher role holds
  * (`../permissions.ts`, ADR 0067). The two never cross: the page is gated by launcher permissions,
  * and what it edits is a project's record, read and written through the launcher's signed relay
- * (`/ragbits/api/agents/{name}/permissions/*`), never the project's API directly.
+ * (`/api/agents/{name}/permissions/*`), never the project's API directly.
  *
  * The rule — a user holds `(scopes of every role) ∪ grants − denies`, within the catalog, and a
  * deny wins — is the project's, and the page repeats it in one line rather than re-deriving it.
@@ -59,7 +59,7 @@ export function permissionsUrl(
     const query = new URLSearchParams()
     for (const [key, value] of Object.entries(params)) if (value) query.set(key, value)
     const suffix = query.size ? `?${query}` : ''
-    return `/ragbits/api/agents/${encodeURIComponent(project)}/permissions/${resource}${suffix}`
+    return `/api/agents/${encodeURIComponent(project)}/permissions/${resource}${suffix}`
 }
 
 /** One checkbox's change: the scope joins or leaves the selection, order kept. */
