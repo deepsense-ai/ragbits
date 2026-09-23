@@ -73,6 +73,14 @@ workflows, its configuration, and the launcher's own users and roles — served 
 gated by the administrator. It presents the one configured project (ADR 0130).
 _Avoid_: admin panel, dashboard (Analytics' word for a layout), admin UI, fleet view
 
+**Triage status**:
+Where a filed report stands with the team — `new`, `accepted`, `in-progress`, `done` or `declined`.
+The launcher's own record beside its copy of the report
+([ADR 0146](../docs/adr/0146-report-triage-is-the-launchers-record-beside-the-projects-report.md)),
+moved by an operator holding `reports.triage`; a rated message has none, because a thumb is nothing
+to accept or decline.
+_Avoid_: report state, ticket status, workflow state
+
 **Signed token**:
 The short-lived, scoped, Ed25519-signed token every call the launcher makes into an agent
 carries; it answers "did this come from the launcher", never "who is asking".

@@ -284,3 +284,22 @@
   opacity: 0.45;
   cursor: not-allowed;
 }
+
+/* Where a report stands, and the control that moves it (ADR 0144). A closed set of five, rendered
+   as the queue is worked: three open states, then the two ways a report leaves it. */
+.reportStatus{display:inline-flex;align-items:center;border-radius:999px;padding:2px 9px;font-size:11px;font-weight:600;line-height:1.5;background:var(--line-soft);color:var(--ink-dim);white-space:nowrap}
+.reportStatus.new{background:var(--accent-soft);color:var(--accent-hover)}
+.reportStatus.accepted,.reportStatus\.in-progress{background:var(--warn-bg);color:var(--warn)}
+.reportStatus.done{background:var(--ok-bg);color:var(--ok)}
+.reportStatus.declined{background:var(--bad-bg);color:var(--bad)}
+.reportStatus.isNone{background:none;color:var(--ink-mute);font-weight:500}
+.reportTriage{display:grid;gap:10px;margin:14px 0 4px;padding-top:12px;border-top:1px solid var(--line-soft)}
+.reportTriageStates{display:flex;flex-wrap:wrap;gap:6px}
+.reportTriageStates button{border:1px solid var(--line);background:var(--surface);color:var(--ink-dim);border-radius:999px;padding:4px 12px;font-size:12px;font-weight:500;cursor:pointer;transition:.15s}
+.reportTriageStates button:hover:not(:disabled){border-color:var(--accent-line);color:var(--accent-hover)}
+.reportTriageStates button.isCurrent{background:var(--accent-soft);border-color:var(--accent-line);color:var(--accent-hover);font-weight:600}
+.reportTriageStates button:disabled{opacity:.55;cursor:progress}
+.reportTriageNote{display:grid;gap:5px;max-width:60ch}
+.reportTriageNote span{font:500 10px var(--font-mono);letter-spacing:1.3px;text-transform:uppercase;color:var(--ink-faint)}
+.reportTriageNote input{min-height:var(--ctl-h);border:1px solid var(--line);background:var(--surface);border-radius:var(--ctl-radius);padding:var(--ctl-pad);font-size:13px;color:inherit}
+.reportTriageWho{margin:0;font-size:11.5px;color:var(--ink-faint)}

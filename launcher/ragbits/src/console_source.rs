@@ -469,7 +469,14 @@ pub async fn reports(
         };
         answers.push((project.clone(), answer));
     }
-    Json(merge_reports(answers, query)).into_response()
+    // The launcher's own record over the projects' copies, in one read for the whole page (ADR
+    // 0146). A registry that cannot be read is not a reason to refuse the listing: the reports are
+    // the answer, and every row simply reads at the status its project stored.
+    let triage = crate::admin_report_triage::all(&state.registry).unwrap_or_else(|err| {
+        tracing::error!("reading the triage record failed: {err:#}");
+        Default::default()
+    });
+    Json(merge_reports(answers, &triage, query)).into_response()
 }
 
 /// Fold each host's answer into the one listing the Reports tab reads.
@@ -481,6 +488,7 @@ pub async fn reports(
 /// different answers to the operator's question.
 fn merge_reports(
     answers: Vec<(String, Result<Value, String>)>,
+    triage: &crate::admin_report_triage::TriageIndex,
     query: &crate::reports::ReportQuery,
 ) -> Value {
     let mut rows: Vec<Value> = Vec::new();
@@ -512,9 +520,12 @@ fn merge_reports(
         }
         for mut row in listed {
             // The project each row came from: the table shows it, an id is only unique within
-            // one, and a host does not know what this launcher calls it.
+            // one, and a host does not know what this launcher calls it. Triage joins here for the
+            // same reason — its key is (project, tenant, report), and this is the one place all
+            // three are in hand.
             if let Some(object) = row.as_object_mut() {
                 object.insert("project".to_string(), json!(project));
+                decorate_with_triage(object, &project, triage);
             }
             rows.push(row);
         }
@@ -537,6 +548,34 @@ fn merge_reports(
         "installed": installed,
         "source": "host",
     })
+}
+
+/// Put the launcher's own record over the project's copy of one row.
+///
+/// Only a filed report: a rating has no lifecycle to carry (ADR 0016). A report the project stored
+/// without a status still reads `new`, because the column is the extension's and a blank one would
+/// put the row outside the lifecycle the console filters by rather than at the start of it.
+fn decorate_with_triage(
+    row: &mut serde_json::Map<String, Value>,
+    project: &str,
+    triage: &crate::admin_report_triage::TriageIndex,
+) {
+    if row.get("source").and_then(Value::as_str) != Some("report") {
+        return;
+    }
+    if row.get("status").and_then(Value::as_str).unwrap_or("").is_empty() {
+        row.insert("status".to_string(), json!(crate::admin_report_triage::NEW));
+    }
+    // Owned before the insert below: a borrow of the map cannot outlive a write to it.
+    let tenant = row.get("tenant_id").and_then(Value::as_str).unwrap_or("").to_string();
+    let id = row.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+    let named = crate::admin_report_triage::ReportRef { project, tenant: &tenant, id: &id };
+    if let Some(moved) = triage.get(&named.key()) {
+        row.insert("status".to_string(), json!(moved.status));
+        if let Ok(value) = serde_json::to_value(moved) {
+            row.insert("triage".to_string(), value);
+        }
+    }
 }
 
 fn filed_at(row: &Value) -> &str {
@@ -916,6 +955,58 @@ mod tests {
         Ok(json!({"reports": reports, "total": total, "installed": installed}))
     }
 
+    /// The launcher's own record over the project's copy — the whole point of triage living here
+    /// (ADR 0146). The key is all three parts, so another project's row of the same id decorates
+    /// nothing: report ids are allocated per tenant and unique only within one project.
+    #[tokio::test]
+    async fn triage_decorates_the_report_it_names_and_no_other() {
+        let moved = |project: &str, tenant: &str, id: &str, status: &str| {
+            (
+                crate::admin_report_triage::ReportRef { project, tenant, id }.key(),
+                crate::admin_report_triage::Triage {
+                    status: status.to_string(),
+                    note: "on it".to_string(),
+                    updated_at: "2026-09-01T09:00:00Z".to_string(),
+                    updated_by: "ada@corp".to_string(),
+                },
+            )
+        };
+        let triage = crate::admin_report_triage::TriageIndex::from([
+            moved("shop", TENANT, "1", "accepted"),
+            moved("billing", TENANT, "2", "done"),
+        ]);
+
+        // Rows as a host serves them: a report names its tenant, and the key needs all three parts.
+        let of_tenant = |id: &str, at: &str| {
+            let mut row = filed(id, at);
+            row.as_object_mut().unwrap().insert("tenant_id".to_string(), json!(TENANT));
+            row
+        };
+        let merged = merge_reports(
+            vec![(
+                "shop".to_string(),
+                answered(
+                    vec![
+                        of_tenant("1", "2026-01-02T00:00:00Z"),
+                        of_tenant("2", "2026-01-01T00:00:00Z"),
+                    ],
+                    2,
+                    true,
+                ),
+            )],
+            &triage,
+            &crate::reports::ReportQuery::default(),
+        );
+
+        let rows = merged["reports"].as_array().unwrap();
+        assert_eq!(rows[0]["status"], json!("accepted"));
+        // Who moved it travels with it: a decision nobody is named for is one nobody can ask about.
+        assert_eq!(rows[0]["triage"]["updated_by"], json!("ada@corp"));
+        // Same report id, another project: not this row's.
+        assert_eq!(rows[1]["status"], json!("new"));
+        assert_eq!(rows[1]["triage"], Value::Null);
+    }
+
     #[tokio::test]
     async fn reports_merge_newest_first_across_every_project_asked() {
         let merged = merge_reports(
@@ -926,6 +1017,7 @@ mod tests {
                     answered(vec![filed("2", "2026-05-01T00:00:00Z")], 1, true),
                 ),
             ],
+            &Default::default(),
             &crate::reports::ReportQuery::default(),
         );
 
@@ -955,8 +1047,8 @@ mod tests {
             ]
         };
 
-        let first = merge_reports(answers(), &page(0));
-        let second = merge_reports(answers(), &page(1));
+        let first = merge_reports(answers(), &Default::default(), &page(0));
+        let second = merge_reports(answers(), &Default::default(), &page(1));
 
         assert_eq!(first["reports"].as_array().unwrap().len(), 1);
         assert_eq!(first["reports"][0]["id"], json!("2"));
@@ -975,6 +1067,7 @@ mod tests {
                 ("billing".to_string(), Err("the project's host is not answering".into())),
                 ("support".to_string(), answered(Vec::new(), 0, false)),
             ],
+            &Default::default(),
             &crate::reports::ReportQuery::default(),
         );
 
@@ -999,6 +1092,7 @@ mod tests {
                 "shop".to_string(),
                 answered(vec![filed("1", "2026-01-01T00:00:00Z")], 900, true),
             )],
+            &Default::default(),
             &crate::reports::ReportQuery::default(),
         );
 

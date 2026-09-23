@@ -932,6 +932,90 @@ pub async fn console_reports(
     crate::console_source::reports(&state, &projects, &request).await
 }
 
+#[derive(serde::Deserialize)]
+pub struct TriageBody {
+    /// The three parts that name one report, in the body rather than the path: a tenant id is
+    /// whatever an agent chose and a path segment cannot carry every one of them — the same reason
+    /// a transcript is addressed by query rather than by path.
+    pub project: String,
+    pub tenant_id: String,
+    pub report_id: String,
+    /// One of `admin_report_triage::STATUSES`.
+    pub status: String,
+    #[serde(default)]
+    pub note: String,
+}
+
+/// Move one filed report through the triage lifecycle.
+///
+/// The launcher's own record, never the project's (ADR 0146): what is written here decorates the
+/// copy the console is reading and touches nothing a project stores. So a stopped project's reports
+/// are still triageable — which is the point, since a report about a project somebody turned off is
+/// exactly the one that needs answering.
+///
+/// The permission is checked against the named project here rather than by the route's gate: the
+/// project is in the body, and the gate can only scope what it can read out of the path. The gate
+/// still runs, and answers "does this principal hold `reports.triage` anywhere at all".
+///
+/// **No existence check.** The launcher keeps no copy of a project's reports to check against — a
+/// report is the host's (ADR 0127) — and asking the host per click would put a scan behind a button
+/// an operator presses while reading the row it is about. A row naming a report nothing has is
+/// simply never joined onto anything: it decorates the listing or it decorates nothing.
+pub async fn set_report_triage(
+    State(state): State<AppState>,
+    Extension(principal): Extension<AdminPrincipal>,
+    Json(body): Json<TriageBody>,
+) -> Response {
+    if !principal.permissions.allows(crate::admin_permissions::REPORTS_TRIAGE, Some(&body.project))
+    {
+        return (
+            StatusCode::FORBIDDEN,
+            format!(
+                "this needs the \"reports.triage\" permission for {:?}, and {} does not hold it \
+                 there\n",
+                body.project, principal.subject
+            ),
+        )
+            .into_response();
+    }
+    // Keyed on the id the *listing* carries — the host renders a report's own integer key as a
+    // string — so a caller sending `"01"` cannot store a row under a key nothing ever joins back,
+    // which would be a write that reported success and stayed invisible.
+    let Ok(report_id) = body.report_id.parse::<i64>() else {
+        return (StatusCode::NOT_FOUND, "no such report\n").into_response();
+    };
+    let registry = state.registry.clone();
+    let subject = principal.subject.clone();
+    let now = crate::admin_accounts::now_rfc3339();
+    let written = write_off_runtime(move || {
+        crate::admin_report_triage::set(
+            &registry,
+            crate::admin_report_triage::ReportRef {
+                project: &body.project,
+                tenant: &body.tenant_id,
+                id: &report_id.to_string(),
+            },
+            &body.status,
+            &body.note,
+            &subject,
+            &now,
+        )
+    })
+    .await;
+    match written {
+        Ok(crate::admin_report_triage::SetOutcome::Saved(triage)) => Json(triage).into_response(),
+        Ok(crate::admin_report_triage::SetOutcome::Invalid(detail)) => {
+            (StatusCode::UNPROCESSABLE_ENTITY, Json(serde_json::json!({ "detail": detail })))
+                .into_response()
+        }
+        Err(err) => {
+            tracing::error!("writing a report's triage failed: {err:#}");
+            (StatusCode::INTERNAL_SERVER_ERROR, "could not save the triage status\n")
+                .into_response()
+        }
+    }
+}
+
 /// One blob of one conversation, read through the project's host — an attachment or an artifact in
 /// a transcript an operator is reading.
 ///

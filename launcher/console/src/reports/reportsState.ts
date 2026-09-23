@@ -19,7 +19,10 @@ export interface Report {
   tenant_id: string;
   /** `bug`, `feedback`, `thumbs-up`, `thumbs-down`. */
   kind: string | null;
-  /** The triage lifecycle — `new`, and nothing advances it yet. `null` for a rating. */
+  /**
+   * Where the report stands: the launcher's triage record where an operator has moved it, the
+   * project's own column where nobody has (ADR 0146). `null` for a rating, which has no lifecycle.
+   */
   status: string | null;
   description: string | null;
   category: string | null;
@@ -34,6 +37,53 @@ export interface Report {
   diagnostics: Record<string, unknown> | null;
   created_at: string | null;
   updated_at: string | null;
+  /** Present only once somebody has moved this report: who did it, when, and why. */
+  triage?: Triage | null;
+}
+
+/** One triage decision, as the launcher stores and serves it. */
+export interface Triage {
+  status: string;
+  note: string;
+  updated_at: string;
+  updated_by: string;
+}
+
+/** The five states a report moves through. The order is the launcher's `STATUSES`, which is the
+ *  order the queue is worked in: three open states, then the two ways a report leaves it. */
+export type Status = "new" | "accepted" | "in-progress" | "done" | "declined";
+
+export const STATUSES: { value: Status; label: string }[] = [
+  { value: "new", label: "new" },
+  { value: "accepted", label: "accepted" },
+  { value: "in-progress", label: "in progress" },
+  { value: "done", label: "done" },
+  { value: "declined", label: "declined" },
+];
+
+/** How a lifecycle value reads in the UI. An unknown one — a status written by a newer launcher —
+ *  is shown as it came rather than hidden, which is the honest way to say "not one of ours". */
+export function statusLabel(status: string | null): string {
+  return STATUSES.find((option) => option.value === status)?.label ?? status ?? "—";
+}
+
+/** Where a triage decision is written. The launcher's own record — never the project's (ADR 0146). */
+export const TRIAGE_ROUTE = "/ragbits/api/console/reports/triage";
+
+/** The body that moves one report. All three parts of its address travel, because a report id is
+ *  unique only within one tenant of one project. */
+export function triageBody(
+  report: ReportRow,
+  status: Status,
+  note: string,
+): Record<string, string> {
+  return {
+    project: report.project,
+    tenant_id: report.tenant_id,
+    report_id: report.id,
+    status,
+    note,
+  };
 }
 
 /** A report with the project it came from — the table's row. */

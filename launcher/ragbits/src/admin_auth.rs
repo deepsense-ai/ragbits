@@ -947,6 +947,40 @@ mod gate {
 
     // --- the permission gates ------------------------------------------------------------------
 
+    /// Triage is a write, and a separate permission from reading the reports: a role that may read
+    /// conversation history is not thereby a role that decides what the team accepted.
+    #[tokio::test]
+    async fn triaging_a_report_refuses_a_role_that_only_reads() {
+        let state = state();
+        settled_account(&state, "root@corp", "admin");
+        // `viewer` is a seeded role: it reads, and holds nothing that writes.
+        let session = settled_account(&state, "viewer@corp", "viewer");
+        let mut request = Request::builder()
+            .method(hyper::Method::PUT)
+            .uri("/ragbits/api/console/reports/triage")
+            .header("content-type", "application/json")
+            .header("cookie", format!("{}={session}", admin_accounts::SESSION_COOKIE))
+            .body(Body::from(
+                serde_json::json!({
+                    "project": "billing",
+                    "tenant_id": "acme.example",
+                    "report_id": "1",
+                    "status": "accepted",
+                })
+                .to_string(),
+            ))
+            .unwrap();
+        request
+            .extensions_mut()
+            .insert(ConnectInfo(std::net::SocketAddr::from(([203, 0, 113, 9], 4444))));
+        let response = crate::server::admin_routes(&state)
+            .with_state(state.clone())
+            .oneshot(request)
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
+
     /// The directory join behind a conversation's owner is `project_users.read`'s to give, and the
     /// conversation routes are gated on `conversations.read`. Whoever holds only the second gets
     /// the page — refusing it would be wrong, the transcripts are theirs to read — and gets it

@@ -543,6 +543,11 @@ pub fn built_in_roles(now: &str) -> Vec<RoleRow> {
         p::PROJECT_SCOPES_MANAGE,
         p::ANALYTICS_LAYOUTS_WRITE,
         p::ANNOTATIONS_MANAGE,
+        // Deciding what the team accepted is a manager's job, not a reader's: a Viewer reads what
+        // users filed, a Manager answers it. Seeding reaches new launchers only — the table is
+        // written once — so an existing deployment grants it from the Roles page rather than
+        // discovering that an upgrade widened somebody's access.
+        p::REPORTS_TRIAGE,
     ]));
     let mut admin = manager.clone();
     admin.extend(unscoped(&[

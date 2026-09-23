@@ -304,3 +304,95 @@ describe("the page", () => {
     expect(await screen.findByText(/host is not answering/)).toBeInTheDocument();
   });
 });
+
+describe("moving a report through triage", () => {
+  /** A fetch stub that serves the listing and records what the triage write was sent. */
+  function serveWithTriage(payload: unknown, answer?: { ok: boolean; body: unknown }) {
+    const writes: { url: string; body: unknown }[] = [];
+    const fetcher = vi.fn((url: string, init?: RequestInit) => {
+      if ((init?.method ?? "GET") === "PUT") {
+        writes.push({ url, body: JSON.parse(String(init?.body ?? "{}")) });
+        const settled = answer ?? {
+          ok: true,
+          body: {
+            status: "accepted",
+            note: "on it",
+            updated_at: "2026-09-01T09:00:00Z",
+            updated_by: "ada@corp",
+          },
+        };
+        return Promise.resolve({
+          ok: settled.ok,
+          json: async () => settled.body,
+          text: async () => JSON.stringify(settled.body),
+        });
+      }
+      return Promise.resolve({ ok: true, json: async () => payload, text: async () => "" });
+    });
+    return { fetcher, writes };
+  }
+
+  const openTheRow = async () =>
+    fireEvent.click(await screen.findByRole("button", { name: /policy that does not exist/ }));
+
+  it("sends all three parts of a report's address, since an id names one only within a tenant", async () => {
+    const { fetcher, writes } = serveWithTriage(listing([report()]));
+    vi.stubGlobal("fetch", fetcher);
+    render(<ReportsPage openConversation={() => {}} />);
+    await openTheRow();
+
+    fireEvent.change(screen.getByRole("textbox", { name: /note/i }), {
+      target: { value: "on it" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "accepted" }));
+
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0].url).toBe("/ragbits/api/console/reports/triage");
+    expect(writes[0].body).toEqual({
+      project: "billing",
+      tenant_id: "acme.example",
+      report_id: "1",
+      status: "accepted",
+      note: "on it",
+    });
+  });
+
+  it("shows the launcher's answer without refetching the whole merged page", async () => {
+    const { fetcher, writes } = serveWithTriage(listing([report()]));
+    vi.stubGlobal("fetch", fetcher);
+    render(<ReportsPage openConversation={() => {}} />);
+    await openTheRow();
+    fireEvent.click(screen.getByRole("button", { name: "accepted" }));
+
+    await waitFor(() => expect(writes).toHaveLength(1));
+    // The row now says where it got to and who moved it there, and nobody paid for a second scan.
+    expect(await screen.findByText(/Moved to/)).toHaveTextContent("Moved to accepted by ada@corp");
+    expect(fetcher.mock.calls.filter(([, init]) => (init as RequestInit)?.method === undefined)).toHaveLength(1);
+  });
+
+  it("says a refused move was refused, and leaves the row where it was", async () => {
+    const { fetcher } = serveWithTriage(listing([report()]), {
+      ok: false,
+      body: { detail: 'status "wontfix" is not one of: new, accepted, in-progress, done, declined' },
+    });
+    vi.stubGlobal("fetch", fetcher);
+    render(<ReportsPage openConversation={() => {}} />);
+    await openTheRow();
+    fireEvent.click(screen.getByRole("button", { name: "done" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(/is not one of/);
+  });
+
+  /** A thumb is a signal about an answer, not a piece of work anyone accepts or declines
+   *  (ADR 0016), so a rating is offered no lifecycle rather than one nobody can advance. */
+  it("offers no triage for a rating", async () => {
+    const { fetcher } = serveWithTriage(
+      listing([report({ source: "rating", kind: "thumbs-down", status: null, id: "c1/m1" })]),
+    );
+    vi.stubGlobal("fetch", fetcher);
+    render(<ReportsPage openConversation={() => {}} />);
+    await openTheRow();
+
+    expect(screen.queryByRole("group", { name: "Triage status" })).toBeNull();
+  });
+});

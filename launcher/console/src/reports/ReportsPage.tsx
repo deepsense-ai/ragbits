@@ -1,9 +1,10 @@
 /**
  * Reports: what users said went wrong, and what they liked, across every project.
  *
- * `rb2-bugreports` has shipped a `status` triage lifecycle and no screen to drive it since it was
- * written; this is the screen. It reads and does not write — moving a report to `triaged` means
- * writing to the agent that owns it, and the launcher's copy is a copy, not the source of truth.
+ * `rb2-bugreports` has shipped a `status` triage lifecycle and nothing has ever moved it; this is
+ * the screen that does. Where a report *got to* is the launcher's own record beside the project's
+ * copy of the report (ADR 0146): the report is the project's, the decision is the operator's, and a
+ * report about a stopped project is still triageable — which is the one that most needs answering.
  *
  * The launcher answers with one page of every project's reports at once, so the filters and the
  * paging are its business: narrowing a page after it arrives could only hide rows that were
@@ -13,7 +14,7 @@
  * checkbox is what they were asked, so the console honours it as an answer, even though what
  * actually authorizes the read is the operator's own role.
  */
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { pageSummary, timeAgo } from "../console/format";
 import { RangePicker } from "../console/RangePicker";
 import { EMPTY_RANGE, type TimeRange } from "../console/timeRange";
@@ -29,6 +30,12 @@ import {
   noLinkReason,
   reportOpensConversation,
   reportsEndpoint,
+  STATUSES,
+  type Status,
+  TRIAGE_ROUTE,
+  type Triage,
+  statusLabel,
+  triageBody,
   toggleKind,
 } from "./reportsState";
 import "./reports.css";
@@ -55,6 +62,41 @@ export function ReportsPage({
   // One read of the whole record: the launcher merges every project it holds — not every project
   // the launcher still runs, which is what made a deleted project's reports vanish along with its
   // registration — then filters and pages what it merged.
+  /** Triage the operator has just written, over the page they are looking at. The listing is a
+   *  merge of every project's scan, so refetching to see one word change would cost that scan and
+   *  lose their place; this holds the launcher's answer until the next load carries it anyway. */
+  const [moved, setMoved] = useState<Record<string, Triage>>({});
+  const [failedMove, setFailedMove] = useState("");
+
+  const triage = useCallback(
+    async (report: ReportRow, status: Status, note: string) => {
+      setFailedMove("");
+      try {
+        const response = await fetch(TRIAGE_ROUTE, {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(triageBody(report, status, note)),
+        });
+        const body = await response.text();
+        if (!response.ok) {
+          // The launcher refuses in JSON for what it can explain and plain text for the rest;
+          // both end up as the one line above the table.
+          let detail = body.trim();
+          try {
+            detail = (JSON.parse(body) as { detail?: string }).detail ?? detail;
+          } catch {
+            // Plain text already.
+          }
+          throw new Error(detail || `${response.status}`);
+        }
+        setMoved((old) => ({ ...old, [rowKey(report)]: JSON.parse(body) as Triage }));
+      } catch (error) {
+        setFailedMove((error as Error).message);
+      }
+    },
+    [],
+  );
+
   const url = reportsEndpoint(kinds, range, offset);
   useEffect(() => {
     let cancelled = false;
@@ -67,7 +109,11 @@ export function ReportsPage({
             (await response.text()).trim() || `${response.status}`,
           );
         const value = (await response.json()) as ReportsListing;
-        if (!cancelled) setLoad({ kind: "ok", value });
+        if (cancelled) return;
+        setLoad({ kind: "ok", value });
+        // The launcher's answer now carries whatever was written, so the overlay has served its
+        // purpose. Kept any longer it would outlive an edit made in another tab.
+        setMoved({});
       } catch (error) {
         if (!cancelled)
           setLoad({ kind: "failed", message: (error as Error).message });
@@ -139,6 +185,13 @@ export function ReportsPage({
         {load.kind === "failed" && (
           <p className="reportNotice">{load.message}</p>
         )}
+        {/* A refused write, beside the listing's own notices: the rows on screen are still the
+            answer to what the operator asked, and only the move failed. */}
+        {failedMove && (
+          <p className="reportNotice" role="alert">
+            Could not move that report: {failedMove}
+          </p>
+        )}
         {listing?.notices.map((notice) => (
           <p className="reportNotice" key={notice}>
             {notice}
@@ -164,6 +217,7 @@ export function ReportsPage({
               <tr>
                 <th>Filed</th>
                 <th>Kind</th>
+                <th>Status</th>
                 <th>Project</th>
                 <th>What they said</th>
               </tr>
@@ -178,6 +232,8 @@ export function ReportsPage({
                     setOpen(open === rowKey(report) ? "" : rowKey(report))
                   }
                   openConversation={openConversation}
+                  triage={moved[rowKey(report)] ?? report.triage ?? null}
+                  onTriage={triage}
                 />
               ))}
             </tbody>
@@ -227,6 +283,8 @@ function ReportLine({
   expanded,
   onToggle,
   openConversation,
+  triage,
+  onTriage,
 }: {
   report: ReportRow;
   expanded: boolean;
@@ -235,6 +293,9 @@ function ReportLine({
     e: React.MouseEvent | undefined,
     target: ConversationTarget,
   ) => void;
+  /** What an operator last wrote, if anyone has — the launcher's answer, or what it served. */
+  triage: Triage | null;
+  onTriage: (report: ReportRow, status: Status, note: string) => Promise<void>;
 }) {
   const target = conversationOf(report);
   const filed = report.created_at
@@ -249,6 +310,17 @@ function ReportLine({
             {report.kind ?? "—"}
           </span>
         </td>
+        <td>
+          {report.source === "report" ? (
+            <span className={`reportStatus ${triage?.status ?? report.status ?? "new"}`}>
+              {statusLabel(triage?.status ?? report.status)}
+            </span>
+          ) : (
+            // A thumb is a signal about an answer, not a piece of work anyone accepts or declines
+            // (ADR 0016), so the column is empty for one rather than inventing a lifecycle.
+            <span className="reportStatus isNone">—</span>
+          )}
+        </td>
         <td>{report.project}</td>
         <td>
           <button type="button" className="reportSummary" onClick={onToggle}>
@@ -258,7 +330,7 @@ function ReportLine({
       </tr>
       {expanded && (
         <tr className="reportDetail">
-          <td colSpan={4}>
+          <td colSpan={5}>
             <p className="reportText">{report.description}</p>
             <div className="reportFacts">
               <span>
@@ -291,6 +363,9 @@ function ReportLine({
                 </b>
               </span>
             </div>
+            {report.source === "report" && (
+              <TriageControl report={report} triage={triage} onTriage={onTriage} />
+            )}
             <Diagnostics diagnostics={report.diagnostics} />
           </td>
         </tr>
@@ -314,6 +389,72 @@ function runId(diagnostics: Record<string, unknown> | null): string {
  * which browser at which width, and the extension already limits this to an allowlisted shape with
  * the query string stripped, so nothing sensitive rides along.
  */
+/**
+ * Where this report got to, and the one control that moves it.
+ *
+ * A closed set of five, rendered as the queue is worked: three open states, then the two ways a
+ * report leaves it. Free text would make "in progress", "in-progress" and "wip" three statuses and
+ * the column unreadable exactly when the queue is long enough to matter.
+ *
+ * The note is optional and is sent with the status rather than on its own — one decision, one
+ * write. Who moved it last is shown beside it, because a decision nobody is named for is one
+ * nobody can ask about.
+ */
+function TriageControl({
+  report,
+  triage,
+  onTriage,
+}: {
+  report: ReportRow;
+  triage: Triage | null;
+  onTriage: (report: ReportRow, status: Status, note: string) => Promise<void>;
+}) {
+  const [note, setNote] = useState(triage?.note ?? "");
+  const [busy, setBusy] = useState("");
+  const current = triage?.status ?? report.status ?? "new";
+  const move = async (status: Status) => {
+    setBusy(status);
+    try {
+      await onTriage(report, status, note);
+    } finally {
+      setBusy("");
+    }
+  };
+  return (
+    <div className="reportTriage">
+      <div className="reportTriageStates" role="group" aria-label="Triage status">
+        {STATUSES.map((option) => (
+          <button
+            key={option.value}
+            type="button"
+            className={option.value === current ? "isCurrent" : ""}
+            aria-pressed={option.value === current}
+            disabled={!!busy}
+            onClick={() => void move(option.value)}
+          >
+            {busy === option.value ? "…" : option.label}
+          </button>
+        ))}
+      </div>
+      <label className="reportTriageNote">
+        <span>Note</span>
+        <input
+          type="text"
+          value={note}
+          placeholder="Why it is where it is — for whoever reads this next"
+          onChange={(event) => setNote(event.target.value)}
+        />
+      </label>
+      {triage && (
+        <p className="reportTriageWho">
+          Moved to <b>{statusLabel(triage.status)}</b> by {triage.updated_by}
+          {triage.updated_at ? ` ${timeAgo(triage.updated_at, new Date())}` : ""}.
+        </p>
+      )}
+    </div>
+  );
+}
+
 function Diagnostics({
   diagnostics,
 }: {

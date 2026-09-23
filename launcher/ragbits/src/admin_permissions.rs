@@ -44,6 +44,7 @@ pub const PROJECTS_READ: &str = "projects.read";
 pub const PROJECTS_OPERATE: &str = "projects.operate";
 pub const LOGS_READ: &str = "logs.read";
 pub const CONVERSATIONS_READ: &str = "conversations.read";
+pub const REPORTS_TRIAGE: &str = "reports.triage";
 pub const ANALYTICS_QUERY: &str = "analytics.query";
 pub const ANALYTICS_READ: &str = "analytics.read";
 pub const ANALYTICS_LAYOUTS_WRITE: &str = "analytics.layouts.write";
@@ -147,6 +148,18 @@ pub const CATALOGUE: &[PermissionInfo] = &[
         help: "Read conversation transcripts, attachments, reports, per-turn Analytics facts and \
                application analytics dataset rows for the permitted projects, including retained \
                records of deleted projects.",
+        scopable: true,
+    },
+    // Grouped with conversation history rather than given a group of its own: a report is read
+    // there, beside the conversation it is about, and a group holding one permission is a heading
+    // the role builder renders for nothing. `each_group_is_contiguous` is why it sits here.
+    PermissionInfo {
+        id: REPORTS_TRIAGE,
+        group: "Conversation history",
+        label: "Triage reports",
+        help: "Move a filed report through the triage lifecycle — accept it, mark it done or \
+               decline it — and leave a note saying why. Reading reports is part of reading \
+               conversation history; this is changing where one stands.",
         scopable: true,
     },
     PermissionInfo {

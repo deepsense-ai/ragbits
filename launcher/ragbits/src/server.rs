@@ -707,6 +707,14 @@ pub(crate) fn admin_routes(state: &AppState) -> Router<AppState> {
             "/api/console/reports",
             get(admin::console_reports).layer(need(perm::CONVERSATIONS_READ)),
         )
+        // Where a report stands with the team — the launcher's own record beside the project's copy
+        // (ADR 0146). One route rather than one per project: the report is named in the body, for
+        // the reason `admin::set_report_triage` gives, so the gate here asks only whether the
+        // principal may triage anywhere and the handler asks about the project they named.
+        .route(
+            "/ragbits/api/console/reports/triage",
+            axum::routing::put(admin::set_report_triage).layer(need(perm::REPORTS_TRIAGE)),
+        )
         // The asset base a conversation payload hands the timeline: `<base>/blobs/{digest}`.
         .route(
             "/api/agents/{name}/assets/{tenant}/{conversation}/blobs/{reference}",

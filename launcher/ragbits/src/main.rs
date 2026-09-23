@@ -5,6 +5,7 @@ mod admin_accounts;
 mod admin_annotations;
 mod admin_auth;
 mod admin_permissions;
+mod admin_report_triage;
 mod admin_roles;
 mod admin_ui;
 mod analytics_layout;
