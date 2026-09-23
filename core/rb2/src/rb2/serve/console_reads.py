@@ -270,8 +270,14 @@ def console_reads_router() -> APIRouter:
         offset: Annotated[int, Query(ge=0)] = 0,
         limit: Annotated[int, Query(ge=1, le=PAGE_MAX)] = PAGE_DEFAULT,
         tenant_id: str | None = None,
+        owners: bool = False,
     ) -> dict:
-        """The conversation index: filtered over the whole record, then cut to one page."""
+        """The conversation index: filtered over the whole record, then cut to one page.
+
+        ``owners=1`` asks for the directory's name beside each owner id. The *launcher* decides
+        whether to ask (ADR 0145): this token proves the call came from it, not which operator is
+        behind it, so the question "may this person be told who these people are" is answered where
+        that person's permissions are known. Left off, a row carries the id it always carried."""
         db = _database(request)
         query = ListQuery(
             search=search,
@@ -279,6 +285,7 @@ def console_reads_router() -> APIRouter:
             tenant_id=tenant_id,
             offset=offset,
             limit=limit,
+            owners=owners,
         )
         return await _read(lambda: list_conversations(db, query), what="the conversation index")
 
@@ -286,11 +293,19 @@ def console_reads_router() -> APIRouter:
         "/conversations/{tenant_id}/{conversation_id}",
         dependencies=[Depends(launcher_only(SCOPE_CONVERSATIONS))],
     )
-    async def host_read_conversation(request: Request, tenant_id: str, conversation_id: str) -> dict:
+    async def host_read_conversation(
+        request: Request, tenant_id: str, conversation_id: str, owners: bool = False
+    ) -> dict:
         """One transcript. An id the record has never seen 404s; an erased one answers with its
-        gravestone, because "erased" and "never existed" are different answers."""
+        gravestone, because "erased" and "never existed" are different answers.
+
+        ``owners`` on the same terms as the index above: a field one screen carries and the other
+        withholds is the same leak wearing one more click."""
         db = _database(request)
-        payload = await _read(lambda: read_conversation(db, tenant_id, conversation_id), what="the transcript read")
+        payload = await _read(
+            lambda: read_conversation(db, tenant_id, conversation_id, owners=owners),
+            what="the transcript read",
+        )
         if payload is None:
             raise HTTPException(status_code=404, detail="unknown conversation")
         return payload

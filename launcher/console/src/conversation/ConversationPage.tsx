@@ -21,6 +21,7 @@ import { AguiProvider, ConversationView } from '@ragbits/agui-react'
 // through a Vite alias (see vite.config.ts), which resolves paths, not export maps.
 import '@ragbits/agui-react/styles/base.css'
 import './conversation.css'
+import { ownerLabel } from './listState'
 import {
     type ConversationPayload,
     type ConversationTarget,
@@ -43,12 +44,14 @@ async function fetchConversation(target: ConversationTarget): Promise<Conversati
     return (await response.json()) as ConversationPayload
 }
 
-function Field({ label, value }: { label: string; value: string | null }) {
+function Field({ label, value, title }: { label: string; value: string | null; title?: string }) {
     if (!value) return null
     return (
         <span className="conversationField">
             <small>{label}</small>
-            <b>{value}</b>
+            {/* The id in the title where the label is a name: what an operator reads, and what they
+                paste into a query, are two different strings. */}
+            <b title={title}>{value}</b>
         </span>
     )
 }
@@ -116,7 +119,11 @@ export function ConversationPage({
                 <div className="conversationFacts">
                     <Field label="Conversation" value={conversationId} />
                     <Field label="Tenant" value={tenantId} />
-                    <Field label="Owner" value={payload?.user_id ?? null} />
+                    <Field
+                        label="Owner"
+                        value={payload ? ownerLabel(payload) : null}
+                        title={payload?.user_id ?? undefined}
+                    />
                     <Field label="SDK" value={payload?.sdk ?? null} />
                     <Field label="Started" value={when(payload?.created_at ?? null)} />
                     <Field label="Last activity" value={when(payload?.updated_at ?? null)} />

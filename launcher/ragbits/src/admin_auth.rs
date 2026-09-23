@@ -947,6 +947,40 @@ mod gate {
 
     // --- the permission gates ------------------------------------------------------------------
 
+    /// The directory join behind a conversation's owner is `project_users.read`'s to give, and the
+    /// conversation routes are gated on `conversations.read`. Whoever holds only the second gets
+    /// the page — refusing it would be wrong, the transcripts are theirs to read — and gets it
+    /// carrying the account ids it always carried, with no names beside them.
+    #[test]
+    fn naming_a_conversations_owner_is_the_directory_permissions_to_give() {
+        let reader = crate::admin_auth::AdminPrincipal {
+            subject: "reader@corp".into(),
+            display_name: "reader".into(),
+            role: "custom".into(),
+            // Built the way a real principal's is: a role of nothing, plus one grant.
+            permissions: crate::admin_roles::resolve(
+                None,
+                &[crate::admin_roles::Override {
+                    effect: crate::admin_roles::Effect::Allow,
+                    permission: crate::admin_permissions::CONVERSATIONS_READ.into(),
+                    projects: None,
+                    expires_at: None,
+                    note: None,
+                    granted_by: "root@corp".into(),
+                    granted_at: chrono::Utc::now().to_rfc3339(),
+                }],
+                chrono::Utc::now(),
+            ),
+        };
+        let operator = crate::admin_auth::AdminPrincipal {
+            permissions: crate::admin_roles::Permissions::all(),
+            ..reader.clone()
+        };
+
+        assert!(!crate::admin::may_name_owners(&reader, "travel"));
+        assert!(crate::admin::may_name_owners(&operator, "travel"));
+    }
+
     #[tokio::test]
     async fn transcript_routes_refuse_roles_without_permission_on_the_production_router() {
         let state = state();

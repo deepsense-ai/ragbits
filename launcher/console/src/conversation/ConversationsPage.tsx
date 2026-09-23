@@ -14,6 +14,8 @@ import { RangePicker } from '../console/RangePicker'
 import { EMPTY_RANGE, type TimeRange, rangeIsSet } from '../console/timeRange'
 import { type ConversationTarget } from './conversationState'
 import {
+    ownerHint,
+    ownerLabel,
     PAGE_SIZE,
     type ConversationListing,
     type ConversationRow,
@@ -280,7 +282,15 @@ function Row({
                 </button>
             </td>
             <td>{row.tenant_id}</td>
-            <td>{row.user_id ?? '—'}</td>
+            {/* The name where the directory knows one and the operator may be told, the id where
+                either is missing — see `ownerLabel`. The id stays in the title, because it is what
+                an operator pastes into a query when they need it. */}
+            <td title={row.user_id ?? ''}>
+                <span className="conversationOwner">
+                    <b>{ownerLabel(row)}</b>
+                    {ownerHint(row) && <small>{ownerHint(row)}</small>}
+                </span>
+            </td>
             <td>{label && <span className="reportKind">{label}</span>}</td>
         </tr>
     )

@@ -255,8 +255,9 @@ impl HostConsole {
         project: &str,
         tenant: &str,
         conversation_id: &str,
+        owners: bool,
     ) -> Response {
-        match self.reads(state).conversation(tenant, conversation_id).await {
+        match self.reads(state).conversation(tenant, conversation_id, owners).await {
             Ok(payload) => self.answer(crate::host_reads::stamp_project(project, payload)),
             Err(HostReadError::NotFound) => self.missing(state, project, "conversation").await,
             Err(err) => self.failure(project, "the transcript", err),
@@ -388,9 +389,10 @@ pub async fn conversation(
     project: &str,
     tenant: &str,
     conversation_id: &str,
+    owners: bool,
 ) -> Response {
     match HostConsole::open(state, project, READ_TIMEOUT).await {
-        Ok(host) => host.conversation(state, project, tenant, conversation_id).await,
+        Ok(host) => host.conversation(state, project, tenant, conversation_id, owners).await,
         Err(response) => *response,
     }
 }
@@ -668,7 +670,7 @@ mod tests {
         host.analytics_users(&state, PROJECT).await;
         host.browse_table(&state, PROJECT, "turns", None, 100).await;
         host.conversations(&state, PROJECT, &crate::conversation::ListQuery::default()).await;
-        host.conversation(&state, PROJECT, TENANT, "c1").await;
+        host.conversation(&state, PROJECT, TENANT, "c1", false).await;
         host.conversation_blob(&state, PROJECT, TENANT, "c1", "deadbeef").await;
         host.reports_page(&state, PROJECT, &crate::reports::ReportQuery::default()).await.unwrap();
 
@@ -750,7 +752,7 @@ mod tests {
             stub_host(|_| ok(json!({"tenant_id": TENANT, "conversation_id": "c1", "turns": []})))
                 .await;
 
-        let body = body_of(host.conversation(&state(), PROJECT, TENANT, "c1").await).await;
+        let body = body_of(host.conversation(&state(), PROJECT, TENANT, "c1", false).await).await;
 
         assert_eq!(body["agent"], json!(PROJECT));
         assert_eq!(
@@ -802,7 +804,7 @@ mod tests {
         })
         .await;
 
-        let response = host.conversation(&state(), PROJECT, TENANT, "gone").await;
+        let response = host.conversation(&state(), PROJECT, TENANT, "gone", false).await;
 
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
         assert_eq!(text_of(response).await, "no such conversation\n");
@@ -815,7 +817,7 @@ mod tests {
         // deployment is old.
         let (host, _) = stub_host(|_| refused(404, "Not Found")).await;
 
-        let response = host.conversation(&state(), PROJECT, TENANT, "c1").await;
+        let response = host.conversation(&state(), PROJECT, TENANT, "c1", false).await;
 
         assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
         assert!(text_of(response).await.contains("does not serve the host console read surface"));
@@ -1072,12 +1074,14 @@ mod tests {
             crate::admin::agent_analytics_pulse(State(state.clone()), Path(PROJECT.into())).await,
             crate::admin::agent_conversations(
                 State(state.clone()),
+                operator(),
                 Path(PROJECT.into()),
                 Query(Default::default()),
             )
             .await,
             crate::admin::agent_conversation(
                 State(state.clone()),
+                operator(),
                 Path(PROJECT.into()),
                 Query(
                     serde_json::from_value(json!({

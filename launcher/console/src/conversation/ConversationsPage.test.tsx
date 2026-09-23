@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ConversationsPage } from './ConversationsPage'
 import { EMPTY_RANGE } from '../console/timeRange'
 import {
+    ownerHint,
+    ownerLabel,
     type ConversationRow,
     contentLabel,
     conversationsEndpoint,
@@ -181,5 +183,30 @@ describe('the page', () => {
         })
         expect(screen.getByRole('button', { name: /older/ })).toBeEnabled()
         expect(screen.getByRole('button', { name: /newer/ })).toBeDisabled()
+    })
+})
+
+describe('naming a conversation\'s owner', () => {
+    /** An account id is opaque by construction (ADR 0071): `acct_2113d6…` under a column headed
+     *  "Owner" is the one thing about that person nobody can recognise. */
+    it('prefers the name, then the address, then the id it always carried', () => {
+        expect(ownerLabel(row({ user_id: 'acct_1', user_name: 'Ada Lovelace', user_email: 'ada@corp' }))).toBe(
+            'Ada Lovelace',
+        )
+        expect(ownerLabel(row({ user_id: 'acct_1', user_name: null, user_email: 'ada@corp' }))).toBe('ada@corp')
+        expect(ownerLabel(row({ user_id: 'acct_1', user_name: null, user_email: null }))).toBe('acct_1')
+    })
+
+    /** Absent fields are the state of an operator who may not read the directory, and of an id the
+     *  directory has no row for. Both keep the id — honest, not a placeholder. */
+    it('falls back to the id when nothing was resolved', () => {
+        expect(ownerLabel(row({ user_id: 'acct_1' }))).toBe('acct_1')
+        expect(ownerLabel(row({ user_id: null }))).toBe('—')
+    })
+
+    it('shows the address under the name, and never twice', () => {
+        expect(ownerHint(row({ user_id: 'a', user_name: 'Ada', user_email: 'ada@corp' }))).toBe('ada@corp')
+        // The address *is* the label here, so repeating it under itself would be noise.
+        expect(ownerHint(row({ user_id: 'a', user_name: null, user_email: 'ada@corp' }))).toBe('')
     })
 })

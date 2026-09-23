@@ -774,11 +774,28 @@ pub struct ConversationQuery {
 /// record has not settled (#173).
 pub async fn agent_conversation(
     State(state): State<AppState>,
+    Extension(principal): Extension<AdminPrincipal>,
     Path(name): Path<String>,
     Query(target): Query<ConversationQuery>,
 ) -> Response {
-    crate::console_source::conversation(&state, &name, &target.tenant_id, &target.conversation_id)
-        .await
+    crate::console_source::conversation(
+        &state,
+        &name,
+        &target.tenant_id,
+        &target.conversation_id,
+        may_name_owners(&principal, &name),
+    )
+    .await
+}
+
+/// Whether this caller may have the directory's names put beside the ids on a page.
+///
+/// The route is gated on `conversations.read`; the names come from the project's own directory,
+/// which is `project_users.read`'s to give (ADR 0145). Checked in the handler rather than by a
+/// second `need(...)` layer because holding only the first permission must still answer the page —
+/// with ids — rather than 403: the transcripts are theirs to read, and who the people are is not.
+pub(crate) fn may_name_owners(principal: &AdminPrincipal, project: &str) -> bool {
+    principal.permissions.allows(crate::admin_permissions::PROJECT_USERS_READ, Some(project))
 }
 
 /// Every project of this launcher whose conversations the operator may read.
@@ -834,6 +851,7 @@ pub struct ConversationsQuery {
 /// One project's conversations, newest activity first — the index behind the console's list.
 pub async fn agent_conversations(
     State(state): State<AppState>,
+    Extension(principal): Extension<AdminPrincipal>,
     Path(name): Path<String>,
     Query(query): Query<ConversationsQuery>,
 ) -> Response {
@@ -846,6 +864,7 @@ pub async fn agent_conversations(
         tz_offset_minutes: query.tz,
         offset: query.offset,
         limit: if query.limit == 0 { crate::conversation::PAGE_DEFAULT } else { query.limit },
+        owners: may_name_owners(&principal, &name),
     };
     crate::console_source::conversations(&state, &name, &listing).await
 }

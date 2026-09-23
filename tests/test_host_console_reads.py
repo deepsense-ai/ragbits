@@ -594,3 +594,85 @@ def test_a_server_with_no_open_store_says_so(launcher) -> None:
     app.state.db = None
     answer = TestClient(app).get("/api/host/conversations", headers=launcher.headers(routes.SCOPE_CONVERSATIONS))
     assert answer.status_code == 503
+
+
+# --- naming a conversation's owner (ADR 0145) ----------------------------------------------------
+
+
+def _with_directory(db: Database) -> None:
+    """The project's own access directory, as `rb2-auth` writes it.
+
+    Created by hand rather than through that extension: this module tests the host's reads, and the
+    table is discoverable by name in the store either way — which is the property the join relies on
+    (core never imports an extension distribution).
+    """
+    with db.write_sync() as txn:
+        txn.create_table(reads.DIRECTORY_TABLE)
+        txn.put(reads.DIRECTORY_TABLE, ("alice",), {"name": "Ada Lovelace", "email": "ada@corp.example"})
+        txn.put(reads.DIRECTORY_TABLE, ("nameless",), {"email": "nemo@corp.example"})
+
+
+def test_the_listing_names_its_owners_only_when_asked(db) -> None:
+    """Off by default and asked for per read, because whether the caller may be told who these
+    people are is the launcher's question to answer, not the host's: a signed token proves the call
+    came from the launcher, never which operator is behind it."""
+    _with_directory(db)
+
+    anonymous = reads.list_conversations(db, reads.ListQuery(limit=10))
+    assert all("user_name" not in row for row in anonymous["conversations"])
+    # The id is still there — the honest answer, not a blank.
+    assert any(row["user_id"] == "alice" for row in anonymous["conversations"])
+
+    named = reads.list_conversations(db, reads.ListQuery(limit=10, owners=True))
+    by_owner = {row["conversation_id"]: row for row in named["conversations"]}
+    mine = next(row for row in by_owner.values() if row["user_id"] == "alice")
+    assert mine["user_name"] == "Ada Lovelace"
+    assert mine["user_email"] == "ada@corp.example"
+
+
+def test_a_directory_row_with_no_name_is_not_given_one(db) -> None:
+    """A row may carry a name, an address, or neither. What to show when it carries nothing is the
+    console's decision — inventing one here would put a made-up name under a column an operator
+    reads as fact."""
+    _with_directory(db)
+    with db.write_sync() as txn:
+        txn.put(CONVERSATIONS, (TENANT, "c-nameless"), _conversation(user_id="nameless"))
+
+    named = reads.list_conversations(db, reads.ListQuery(limit=10, owners=True))
+    row = next(row for row in named["conversations"] if row["user_id"] == "nameless")
+
+    assert row["user_name"] is None
+    assert row["user_email"] == "nemo@corp.example"
+
+
+def test_an_owner_the_directory_does_not_know_keeps_the_bare_id(db) -> None:
+    """An embed token, the no-auth development principal, an account somebody removed: the
+    id is the only true thing known about them, so it is what the row carries."""
+    _with_directory(db)
+
+    named = reads.list_conversations(db, reads.ListQuery(limit=10, owners=True))
+    row = next(row for row in named["conversations"] if row["user_id"] == "bob")
+
+    assert "user_name" not in row
+
+
+def test_a_project_with_no_directory_still_lists_its_conversations(db) -> None:
+    """No sign-in extension installed, so there is no table to join. The listing is still the answer
+    to what was asked; it simply names nobody."""
+    named = reads.list_conversations(db, reads.ListQuery(limit=10, owners=True))
+
+    assert named["total"] == 4
+    assert all("user_name" not in row for row in named["conversations"])
+
+
+def test_the_transcript_names_its_owner_on_the_same_terms(db) -> None:
+    """A field the index carries and the transcript withholds is the same leak wearing one more
+    click — and a name on one screen and an id on the other is a person an operator cannot follow
+    between them."""
+    _with_directory(db)
+
+    withheld = reads.read_conversation(db, TENANT, "c1")
+    assert withheld is not None and "user_name" not in withheld
+
+    named = reads.read_conversation(db, TENANT, "c1", owners=True)
+    assert named is not None and named["user_name"] == "Ada Lovelace"

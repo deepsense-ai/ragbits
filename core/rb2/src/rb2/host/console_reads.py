@@ -120,6 +120,12 @@ STATE_ERASED = "erased"
 #: declared is discoverable by name in the store either way.
 BUG_REPORTS_TABLE = "bugreports/bug_reports"
 MESSAGE_FEEDBACK_TABLE = "feedback/message_feedback"
+
+#: The project's own access directory, read the same way and for the same reason: an account id is
+#: opaque by construction (ADR 0071), so a console showing `acct_2113d6…` under a column headed
+#: "Owner" is showing the one thing about that person nobody can recognise. Only ever read to put a
+#: name beside an id, and only when the caller asked (``owners``).
+DIRECTORY_TABLE = "auth/users"
 KIND_THUMBS_UP = "thumbs-up"
 KIND_THUMBS_DOWN = "thumbs-down"
 KIND_RATING = "rating"
@@ -198,6 +204,11 @@ class ListQuery:
     tenant_id: str | None = None
     offset: int = 0
     limit: int = PAGE_DEFAULT
+    #: Whether to put the directory's name beside each row's owner id. Off by default, and the
+    #: launcher turns it on only for a caller who may read the project's users: reading transcripts
+    #: and knowing who the people are is two different authorities (ADR 0145). Off, a row carries
+    #: the id it always carried, which is the honest answer rather than a blank.
+    owners: bool = False
 
 
 @dataclass(frozen=True)
@@ -230,11 +241,11 @@ def jsonable(value: Any) -> Any:
     """
     if isinstance(value, datetime):
         return value.isoformat()
-    if isinstance(value, (bytes, bytearray, memoryview)):
+    if isinstance(value, bytes | bytearray | memoryview):
         return {"binary_bytes": len(value)}
     if isinstance(value, dict):
         return {str(key): jsonable(item) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
+    if isinstance(value, list | tuple):
         return [jsonable(item) for item in value]
     return value
 
@@ -519,6 +530,33 @@ def _summary(tenant_id: str, conversation_id: str, row: dict) -> dict:
     }
 
 
+def _name_owners(view: ReadView, rows: Sequence[dict]) -> None:
+    """Put the directory's name and address beside each row's owner id, in place.
+
+    One point read per *distinct* owner on the page, not per row: a busy conversation list is
+    mostly a handful of people, and reading the whole directory to name three of them is the scan
+    this avoids. A project with no directory at all — no sign-in extension installed — names
+    nobody and says so by leaving every row exactly as it was.
+
+    Neither field is invented: a directory row may carry a name, an address, or neither, and what
+    to show when it carries nothing is the console's decision, not this one's.
+    """
+    if not _has_table(view, DIRECTORY_TABLE):
+        return
+    named: dict[str, dict] = {}
+    for row in rows:
+        user_id = row.get("user_id")
+        if not isinstance(user_id, str) or not user_id or user_id in named:
+            continue
+        account = view.get(DIRECTORY_TABLE, (user_id,))
+        named[user_id] = account if isinstance(account, dict) else {}
+    for row in rows:
+        account = named.get(row.get("user_id") or "")
+        if account:
+            row["user_name"] = account.get("name")
+            row["user_email"] = account.get("email")
+
+
 def _matches(summary: dict, row: dict, query: ListQuery) -> bool:
     if query.search:
         needle = query.search.lower()
@@ -556,6 +594,11 @@ def list_conversations(db: Database, query: ListQuery) -> dict:
     rows.sort(key=lambda item: (item[1] is None, item[1] or datetime.min.replace(tzinfo=timezone.utc)), reverse=True)
     total = len(rows)
     page = [summary for summary, _ in rows[query.offset : query.offset + limit]]
+    if query.owners and page:
+        # After the page is cut, never before: naming every row of a filtered record would be a
+        # directory read per conversation the operator is not going to see.
+        with db.read() as view:
+            _name_owners(view, page)
     return {
         "conversations": page,
         "total": total,
@@ -590,7 +633,7 @@ def fold_turns(event_rows: Sequence[dict]) -> list[dict]:
     return turns
 
 
-def read_conversation(db: Database, tenant_id: str, conversation_id: str) -> dict | None:
+def read_conversation(db: Database, tenant_id: str, conversation_id: str, *, owners: bool = False) -> dict | None:
     """One conversation's transcript as the console reads it, or ``None`` when the store holds no
     such row — an id the record has never seen is not an empty conversation.
 
@@ -598,6 +641,9 @@ def read_conversation(db: Database, tenant_id: str, conversation_id: str) -> dic
     is the conversation's stored annotation map, so a console that shows what a conversation was
     labelled needs no second lookup. ``agent`` and ``asset_base`` are the launcher's to add: the
     host does not know the project name it is registered under.
+
+    ``owners`` names the owner from the directory, on the same terms the listing does (ADR 0145):
+    a field the index carries and the transcript withholds is the same leak wearing one more click.
     """
 
     def read() -> dict | None:
@@ -617,7 +663,11 @@ def read_conversation(db: Database, tenant_id: str, conversation_id: str) -> dic
         }[(purged, not event_rows)]
         return _transcript(tenant_id, conversation_id, row, fold_turns(event_rows), state)
 
-    return _decoding(AGUI_EVENTS.full, read)
+    payload = _decoding(AGUI_EVENTS.full, read)
+    if payload is not None and owners:
+        with db.read() as view:
+            _name_owners(view, [payload])
+    return payload
 
 
 def _transcript(tenant_id: str, conversation_id: str, row: dict, turns: list[dict], state: str) -> dict:

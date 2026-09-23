@@ -93,3 +93,9 @@
 .conversationField select {
     min-width: 180px;
 }
+
+/* A conversation's owner, named where the directory knows one and the operator may be told
+   (ADR 0145): the name reads, the address sits under it, and the id is in the cell's title. */
+.conversationOwner{display:grid;gap:1px;min-width:0}
+.conversationOwner b{font-weight:500}
+.conversationOwner small{font-size:11px;color:var(--ink-faint);overflow:hidden;text-overflow:ellipsis}

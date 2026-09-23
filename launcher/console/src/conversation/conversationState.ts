@@ -17,6 +17,9 @@ export interface ConversationPayload {
     sdk: string | null
     status: string | null
     user_id: string | null
+    /** The person behind `user_id`, resolved by the project's host — see `listState.ownerLabel`. */
+    user_name?: string | null
+    user_email?: string | null
     created_at: string | null
     updated_at: string | null
     /** Always `false` here: an operator is never a conversation's owner. */

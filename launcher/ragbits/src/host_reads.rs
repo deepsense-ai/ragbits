@@ -178,8 +178,15 @@ impl<'a> HostReads<'a> {
     /// One conversation's transcript, or [`HostReadError::NotFound`] for an id the record has
     /// never seen. An *erased* conversation answers with its gravestone: the two are different
     /// answers, and collapsing them would hide what an operator erased.
-    pub async fn conversation(&self, tenant: &str, conversation_id: &str) -> Answer<Value> {
-        let route = path(&["conversations", tenant, conversation_id], &[]);
+    pub async fn conversation(
+        &self,
+        tenant: &str,
+        conversation_id: &str,
+        owners: bool,
+    ) -> Answer<Value> {
+        let named: Vec<(String, String)> =
+            if owners { vec![("owners".to_string(), "true".to_string())] } else { Vec::new() };
+        let route = path(&["conversations", tenant, conversation_id], &named);
         self.json(Scope::HostConversations, &route).await
     }
 
@@ -359,6 +366,9 @@ fn list_query(query: &crate::conversation::ListQuery) -> Vec<(String, String)> {
         &query.to_hour,
         query.tz_offset_minutes,
     );
+    if query.owners {
+        pairs.push(("owners".to_string(), "true".to_string()));
+    }
     pairs.push(("offset".to_string(), query.offset.to_string()));
     // The host clamps, but sending a zero would ask for a page of nothing: the launcher's own
     // "unset" is 0 and its meaning is the default page, so it is spelled out here.
@@ -452,12 +462,27 @@ mod tests {
             tz_offset_minutes: 120,
             offset: 50,
             limit: 0,
+            owners: false,
         };
         let pairs = list_query(&query);
         let names: Vec<&str> = pairs.iter().map(|(name, _)| name.as_str()).collect();
         assert_eq!(names, ["search", "from_day", "to_hour", "tz", "offset", "limit"]);
         // An unset limit is the default page, never a page of nothing.
         assert_eq!(pairs.last().unwrap().1, crate::conversation::PAGE_DEFAULT.to_string());
+    }
+
+    /// The launcher asks for names only when it has decided the operator may have them, so the
+    /// parameter is absent rather than false on the ordinary read (ADR 0145).
+    #[test]
+    fn a_listing_asks_for_owner_names_only_when_it_was_told_to() {
+        let plain = list_query(&crate::conversation::ListQuery::default());
+        assert!(!plain.iter().any(|(name, _)| name == "owners"));
+
+        let named = list_query(&crate::conversation::ListQuery {
+            owners: true,
+            ..crate::conversation::ListQuery::default()
+        });
+        assert!(named.iter().any(|(name, value)| name == "owners" && value == "true"));
     }
 
     #[test]

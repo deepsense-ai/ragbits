@@ -29,6 +29,12 @@ export interface ConversationRow {
   sdk: string | null;
   status: string | null;
   user_id: string | null;
+  /** The person behind `user_id`, as the project's host resolved it from its own directory. Either
+   *  may be absent: a directory row can carry a name, an address or neither, and an id with no row
+   *  at all — an embed token, the no-auth development principal — has both absent. Absent entirely
+   *  for an operator who may not read the directory, which is a permission and not a bug. */
+  user_name?: string | null;
+  user_email?: string | null;
   created_at: string | null;
   updated_at: string | null;
   /** What the record knows about its own transcript: `erased`, `purged`, or `readable` when it
@@ -140,4 +146,31 @@ export function initialProject(
   if (remembered && projects.some((project) => project.name === remembered))
     return remembered;
   return projects[0]?.name ?? "";
+}
+
+/**
+ * Who owns a conversation, as an operator would recognise them.
+ *
+ * An account id is opaque on purpose (ADR 0071) and unreadable by design: `acct_2113d6…` tells
+ * nobody anything. The name is what the directory knows, the address is the fallback everybody has,
+ * and the id is what is left when the launcher was not allowed to ask or the directory holds no row
+ * — which is honest, not a placeholder: it is the only true thing known about that owner.
+ */
+export function ownerLabel(row: {
+  user_id: string | null;
+  user_name?: string | null;
+  user_email?: string | null;
+}): string {
+  return row.user_name?.trim() || row.user_email?.trim() || row.user_id || "—";
+}
+
+/** The second line under the name: the address, where it is not already the label. */
+export function ownerHint(row: {
+  user_id: string | null;
+  user_name?: string | null;
+  user_email?: string | null;
+}): string {
+  const label = ownerLabel(row);
+  const email = row.user_email?.trim() ?? "";
+  return email && email !== label ? email : "";
 }

@@ -44,6 +44,14 @@ pub struct ListQuery {
     pub tz_offset_minutes: i64,
     pub offset: usize,
     pub limit: usize,
+    /// Whether to ask the host to name each row's owner from the project's directory.
+    ///
+    /// The launcher's question to answer, not the host's: a signed token proves a call came from
+    /// the launcher, never which operator is behind it, so "may this person be told who these
+    /// people are" is decided where that person's permissions are known (ADR 0145). It is
+    /// `project_users.read` — reading transcripts and reading the directory are two authorities,
+    /// and whoever holds only the first still gets the page, with the ids it always carried.
+    pub owners: bool,
 }
 
 /// The path the console hands the timeline as its asset base, so a stored `/blobs/<sha>` reference
