@@ -1100,6 +1100,39 @@ pub async fn update_agent_user(
     .await
 }
 
+/// Remove a user from a project's directory.
+///
+/// The launcher is a courier, as it is for every other directory write: the project owns its own
+/// record and decides what removing an account means (`ragbits_auth.router`'s `delete_admin_user` —
+/// the account, its addresses, its identities, its password and its live sessions). What the
+/// project deliberately does *not* touch is the conversations and turns that name the account:
+/// those are the record's, they outlive the account id (ADR 0071), and erasing them is a separate
+/// operation with its own contract (ADR 0063).
+///
+/// Like every relayed admin call this lands on **one** instance (`?instance=`, else whichever
+/// answers), for the reason `update_agent_user` records: a revisioned project runs several and they
+/// do not share a database (ADR 0025).
+pub async fn delete_agent_user(
+    State(state): State<AppState>,
+    Path((name, user_id)): Path<(String, String)>,
+    Query(target): Query<InstanceQuery>,
+) -> Response {
+    if !is_relayable_user_id(&user_id) {
+        return (StatusCode::UNPROCESSABLE_ENTITY, "invalid user id\n").into_response();
+    }
+    let path = format!("/api/auth/admin/users/{user_id}");
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: target.instance.as_deref() },
+        Method::DELETE,
+        &path,
+        None,
+        Scope::Admin,
+        DIRECTORY_TIMEOUT,
+    )
+    .await
+}
+
 /// Set a local user's password on a project that installs the `password` auth provider.
 ///
 /// The launcher is a courier here and nothing more: it does not parse the body, does not decide what

@@ -1015,6 +1015,31 @@ mod gate {
         assert!(crate::admin::may_name_owners(&operator, "travel"));
     }
 
+    /// Removing somebody from a project's directory is the sharpest of the directory writes, and
+    /// carries the same permission as the rest of them — never conversation access, which is what
+    /// a reader holds.
+    #[tokio::test]
+    async fn removing_a_project_user_refuses_a_role_that_only_reads() {
+        let state = state();
+        settled_account(&state, "root@corp", "admin");
+        let session = settled_account(&state, "viewer@corp", "viewer");
+        let mut request = Request::builder()
+            .method(hyper::Method::DELETE)
+            .uri("/api/agents/travel/users/acct_1")
+            .header("cookie", format!("{}={session}", admin_accounts::SESSION_COOKIE))
+            .body(Body::empty())
+            .unwrap();
+        request
+            .extensions_mut()
+            .insert(ConnectInfo(std::net::SocketAddr::from(([203, 0, 113, 9], 4444))));
+        let response = crate::server::admin_routes(&state)
+            .with_state(state.clone())
+            .oneshot(request)
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
+
     #[tokio::test]
     async fn transcript_routes_refuse_roles_without_permission_on_the_production_router() {
         let state = state();

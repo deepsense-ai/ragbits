@@ -13,7 +13,16 @@ from datetime import timedelta
 import pytest
 from rb2.auth import AUTH_SCHEMA, AuthSessionStore, Session, User
 from rb2.auth.session_store import AddressSuperseded, UnverifiedIdentity
-from rb2.auth.tables import IDENTITIES, OAUTH_STATES, SESSIONS, SESSIONS_BY_EXPIRY, USERS, now_utc
+from rb2.auth.tables import (
+    ADDRESSES,
+    CREDENTIALS,
+    IDENTITIES,
+    OAUTH_STATES,
+    SESSIONS,
+    SESSIONS_BY_EXPIRY,
+    USERS,
+    now_utc,
+)
 from rb2.db import Database, apply_schemas
 
 
@@ -995,3 +1004,48 @@ async def test_an_identity_and_an_address_naming_two_accounts_is_refused(store):
             email_verified=True,
         )
     assert await store.account_for_address("bo@corp.example") == await account_of(store, "bo@corp.example")
+
+
+# --- removing an account (ADR 0147) ---------------------------------------------------------------
+
+
+async def test_deleting_an_account_removes_every_way_it_could_be_used(db, store):
+    """ "This project no longer admits them" is the whole meaning of the write, so every row that
+    could still admit them has to go in the same transaction: the account, the addresses that name
+    it, the identities that prove it, the password, and every live session."""
+    resolved = await store.upsert_user(email="ada@example.com", name="Ada", email_verified=True)
+    user_id = resolved.user_id
+    await store.set_password("ada@example.com", username="ada", password_hash="x", must_change_password=False)
+    session = make_session("delete-me", user_id=user_id)
+    await store.create_session(session)
+
+    removed = await store.delete_user(user_id)
+
+    assert removed is not None and removed["user_id"] == user_id
+    assert await store.get_session("delete-me") is None
+    with db.read() as view:
+        assert view.get(USERS, (user_id,)) is None
+        assert view.get(CREDENTIALS, (user_id,)) is None
+        assert [key for key, row in view.prefix(ADDRESSES) if row.get("user_id") == user_id] == []
+        assert [key for key, row in view.prefix(IDENTITIES) if row.get("user_id") == user_id] == []
+        assert [key for key, row in view.prefix(SESSIONS) if row.get("user_id") == user_id] == []
+        # The by-expiry index goes with the session rather than being left pointing at nothing.
+        assert [key for key, _ in view.prefix(SESSIONS_BY_EXPIRY) if key[1] == "delete-me"] == []
+
+
+async def test_a_released_address_opens_a_new_account_after_a_deletion(store):
+    """Released, not held: the address is free, and the next verified sign-in under it opens an
+    account of its own. Deleting and re-inviting somebody is therefore not an undo — they come back
+    with a new id, and their old conversations stay under the old one (ADR 0071)."""
+    first = (await store.upsert_user(email="ada@example.com", name="Ada", email_verified=True)).user_id
+
+    await store.delete_user(first)
+    second = (await store.upsert_user(email="ada@example.com", name="Ada", email_verified=True)).user_id
+
+    assert second != first
+
+
+async def test_deleting_an_account_that_is_not_there_says_so(store):
+    """``None`` rather than a silent success, because the route answers it as a 404: an operator
+    clicking delete on a row somebody else already removed should be told, not reassured."""
+    assert await store.delete_user("acct_does_not_exist") is None

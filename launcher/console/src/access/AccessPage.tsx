@@ -222,6 +222,41 @@ export function AccessPanel({ project, compact = false }: { project: string; com
         [project]
     )
 
+    /**
+     * Remove a user from the project's directory.
+     *
+     * Not optimistic and behind a confirmation, unlike the toggles: this is the one write here that
+     * cannot be undone by clicking the same control again. What it removes is the *account* — their
+     * sign-in, the addresses that named it, the roles an operator granted; their conversations and
+     * spend stay in the record under an id that outlives the account (ADR 0147).
+     */
+    const remove = useCallback(
+        async (user: AccessUser) => {
+            const who = displayName(user)
+            if (
+                !window.confirm(
+                    `Remove ${who} from ${project}?\n\nTheir sign-in, addresses and roles here are deleted and every session ends. Conversations and spend stay in the record. Signing in again opens a new account.`
+                )
+            )
+                return
+            setBusy((old) => new Set(old).add(user.user_id))
+            try {
+                await readJson(`${usersUrl(project)}/${encodeURIComponent(user.user_id)}`, { method: 'DELETE' })
+                setListing((old) => (old ? { ...old, users: old.users.filter((row) => row.user_id !== user.user_id) } : old))
+                setError('')
+            } catch (cause) {
+                setError(String(cause instanceof Error ? cause.message : cause))
+            } finally {
+                setBusy((old) => {
+                    const next = new Set(old)
+                    next.delete(user.user_id)
+                    return next
+                })
+            }
+        },
+        [project]
+    )
+
     const write = useCallback(
         async (user: AccessUser, patch: { roles: string[]; disabled: boolean }) => {
             setError((await applyWrite(user, patch)) ?? '')
@@ -751,6 +786,7 @@ export function AccessPanel({ project, compact = false }: { project: string; com
                                                         editable={editable}
                                                         working={working}
                                                         onWrite={write}
+                                                        onRemove={remove}
                                                     />
                                                 </td>
                                             </tr>
@@ -832,12 +868,14 @@ function UserDetail({
     editable,
     working,
     onWrite,
+    onRemove,
 }: {
     user: AccessUser
     roleChoices: string[]
     editable: boolean
     working: boolean
     onWrite: (user: AccessUser, patch: { roles: string[]; disabled: boolean }) => void
+    onRemove: (user: AccessUser) => void
 }) {
     const usage = user.usage
     return (
@@ -857,6 +895,20 @@ function UserDetail({
                         ? 'Analytics saw this user but the project has no sign-in record for them.'
                         : 'No usage recorded for this user yet.'}
                 </p>
+            )}
+            {/* Offered only where there is a directory row to remove, and named as what it is.
+                Disabling is the reversible lever and stays the right answer for "stop this person
+                for now"; this one cannot be undone, so the copy says so before the click. */}
+            {editable && (
+                <div className="accessDetailRemove">
+                    <button className="is-danger" disabled={working} onClick={() => onRemove(user)}>
+                        Remove from this project
+                    </button>
+                    <span>
+                        Deletes their sign-in, addresses and roles here, and ends every session. What they did
+                        stays in the record. Disabling is the reversible alternative.
+                    </span>
+                </div>
             )}
         </div>
     )

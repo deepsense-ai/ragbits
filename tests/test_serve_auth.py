@@ -307,6 +307,30 @@ def test_project_user_admin_endpoint_is_launcher_only(app_client, launcher, db_c
         _cleanup_auth_rows(db_conn, auth_ids)
 
 
+def test_deleting_a_project_user_is_launcher_only(app_client, launcher, db_conn, auth_ids):
+    """The sharpest directory write carries the same gate as the rest of them (ADR 0147): a caller
+    with no launcher token is refused before the account is looked up, and the row is still there."""
+    store = AuthSessionStore(db_conn)
+    import asyncio
+
+    account = asyncio.run(store.upsert_user(email="gone@example.com", name="Gone")).user_id
+    auth_ids["user_id"] = account
+    try:
+        assert app_client.delete(f"/api/auth/admin/users/{account}").status_code == 401
+        assert asyncio.run(store.get_users_by_ids([account]))
+
+        removed = app_client.delete(f"/api/auth/admin/users/{account}", headers=launcher.headers(SCOPE_ADMIN))
+        assert removed.status_code == 200
+        assert removed.json()["user_id"] == account
+        assert not asyncio.run(store.get_users_by_ids([account]))
+
+        # Already gone: said so, rather than reported as another success.
+        again = app_client.delete(f"/api/auth/admin/users/{account}", headers=launcher.headers(SCOPE_ADMIN))
+        assert again.status_code == 404
+    finally:
+        _cleanup_auth_rows(db_conn, auth_ids)
+
+
 def test_a_launcher_token_is_refused_unless_every_claim_holds(app_client, launcher):
     """Each rejection below is a way the old shared secret could be defeated and this cannot.
 

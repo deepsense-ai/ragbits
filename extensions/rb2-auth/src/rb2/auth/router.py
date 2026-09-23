@@ -373,6 +373,27 @@ async def update_admin_user(user_id: str, body: AdminUserAccess, request: Reques
     return updated
 
 
+@router.delete("/admin/users/{user_id}", response_model=AdminUserResponse)
+async def delete_admin_user(user_id: str, request: Request) -> dict:
+    """Remove an account from this project's directory.
+
+    "This project no longer admits them": the account, its addresses, the identities that proved
+    it, the password and every live session. A revocation an operator can also express by disabling
+    the account — the difference is that a disabled account is still theirs to re-enable, while a
+    deleted one is gone and its addresses are free again (ADR 0147).
+
+    **Their history is not touched.** Conversations, turns and spend are the project's operational
+    record and name the account by an id that outlives it; erasing what somebody did is a separate
+    operation under its own contract (ADR 0063). Deleting from a user list must not imply it.
+    """
+    _require_launcher(request)
+    deleted = await AuthSessionStore(request.app.state.db).delete_user(user_id)
+    if deleted is None:
+        raise HTTPException(status_code=404, detail="Unknown user")
+    logger.info("Account '%s' deleted from the project directory", user_id)
+    return deleted
+
+
 @router.delete("/admin/addresses/{address}", status_code=200)
 async def release_admin_address(address: str, request: Request) -> dict:
     """Detach an address from the account holding it — the recycled-address answer (ADR 0071).

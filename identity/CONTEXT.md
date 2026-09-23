@@ -124,8 +124,17 @@ _Avoid_: certs, public key (there are several, and which one signed a token is t
 An agent's end user whose `disabled` bit an administrator set; refused on every request, on
 every identity provider. Not a revocation. The chat says "deactivated" to the person it happened
 to — the one place the plainer word wins over the field name — and points them at the IT team,
-because the reason is not a thing this system records.
-_Avoid_: revoked user, banned, locked out
+because the reason is not a thing this system records. Reversible, which is what separates it from a
+*removed account*.
+_Avoid_: revoked user, banned, locked out, deleted user
+
+**Removed account**:
+An account an operator deleted from a project's directory: the row, its addresses, its identities,
+its password and its live sessions go in one transaction, and the addresses are free again
+([ADR 0147](../docs/adr/0147-an-account-can-be-deleted-from-a-projects-directory.md)). What the
+account *did* stays, under an id that outlives it — erasing that is a different operation
+(ADR 0063). Not an undo: signing in again opens a new account with a new id.
+_Avoid_: disabled user (that one is reversible), erased user (that is the history), purge
 
 ### The boundary
 

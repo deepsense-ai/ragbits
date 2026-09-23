@@ -78,10 +78,15 @@ const listing = (overrides: Partial<AccessListing> = {}): AccessListing => ({
 /** Route fetch by method + path, so a test says what the server does rather than call-order. */
 function serve(handlers: {
     list?: () => Response | Promise<Response>
+    remove?: (url: string) => Response | Promise<Response>
     patch?: () => Response | Promise<Response>
     post?: (body: unknown) => Response | Promise<Response>
 }) {
     return vi.fn(async (url: string, init?: RequestInit) => {
+        if ((init?.method ?? 'GET') === 'DELETE') {
+            if (!handlers.remove) throw new Error(`unexpected DELETE ${url}`)
+            return handlers.remove(url)
+        }
         if ((init?.method ?? 'GET') === 'POST') {
             if (!handlers.post) throw new Error(`unexpected POST ${url}`)
             return handlers.post(JSON.parse(String(init?.body ?? '{}')))
@@ -625,5 +630,67 @@ describe('adding a local password account', () => {
         expect(within(form).queryByLabelText('Signs in with')).not.toBeInTheDocument()
         expect(within(form).getByLabelText('Email')).toBeInTheDocument()
         expect(within(form).queryByLabelText('Password')).not.toBeInTheDocument()
+    })
+})
+
+describe('removing a user', () => {
+    /** Disabling keeps the account and can be undone; removing is the other lever, and the one that
+     *  had no control at all — `rb2-auth` served no DELETE until ADR 0147. */
+    it('removes a user from the project once the operator confirms', async () => {
+        const removed: string[] = []
+        vi.stubGlobal(
+            'fetch',
+            serve({
+                list: () => ok(listing()),
+                remove: (url) => {
+                    removed.push(url)
+                    return ok({ user_id: 'ada', roles: [], disabled: false, in_directory: true })
+                },
+            })
+        )
+        vi.spyOn(window, 'confirm').mockReturnValue(true)
+        render(<AccessPage project="classify" />)
+
+        fireEvent.click(await screen.findByRole('button', { expanded: false, name: /^Ada Lovelace/ }))
+        fireEvent.click(await screen.findByRole('button', { name: 'Remove from this project' }))
+
+        await waitFor(() => expect(removed).toHaveLength(1))
+        expect(removed[0]).toBe('/api/agents/classify/users/ada')
+        // Gone from the table without a reload: the project answered, so the row is not theirs any more.
+        await waitFor(() => expect(screen.queryByText('Ada Lovelace')).toBeNull())
+    })
+
+    /** The one write here that cannot be undone by clicking the same control again, so it asks
+     *  first — and a refusal is a refusal, not a slower yes. */
+    it('sends nothing when the confirmation is declined', async () => {
+        const removed: string[] = []
+        vi.stubGlobal(
+            'fetch',
+            serve({
+                list: () => ok(listing()),
+                remove: (url) => {
+                    removed.push(url)
+                    return ok({})
+                },
+            })
+        )
+        vi.spyOn(window, 'confirm').mockReturnValue(false)
+        render(<AccessPage project="classify" />)
+
+        fireEvent.click(await screen.findByRole('button', { expanded: false, name: /^Ada Lovelace/ }))
+        fireEvent.click(await screen.findByRole('button', { name: 'Remove from this project' }))
+
+        expect(removed).toEqual([])
+        expect(screen.getByText('Ada Lovelace')).toBeInTheDocument()
+    })
+
+    /** A usage-only id has no directory row to delete, so the control is not drawn for one: every
+     *  other control on such a row is already withheld for the same reason. */
+    it('is not offered for an id the directory never recorded', async () => {
+        render(<AccessPage project="classify" />)
+
+        fireEvent.click(await screen.findByRole('button', { expanded: false, name: /^guest/ }))
+
+        expect(screen.queryByRole('button', { name: 'Remove from this project' })).toBeNull()
     })
 })

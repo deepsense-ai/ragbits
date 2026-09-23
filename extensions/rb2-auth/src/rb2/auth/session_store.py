@@ -355,6 +355,27 @@ class AuthSessionStore(SessionStore):
         """
         return await self.db.awrite(lambda txn: self._release_address_in(txn, address), AUTH.module_id)
 
+    async def delete_user(self, user_id: str) -> dict | None:
+        """Remove an account from this project's directory; answer the row that was removed.
+
+        What an operator means by "delete this user" is *this project no longer admits them*: the
+        account row, every address that named it, every identity that proved it, the password and
+        every live session go, so nothing they hold can sign in and nothing an operator granted
+        remains. ``None`` when there is no such account, which the route answers as a 404.
+
+        **Their history stays.** Conversations, turns and spend are the project's operational
+        record, not the account's property, and they name the account by an id that outlives it
+        (ADR 0071). Erasing what somebody did is a separate, deliberate operation with its own
+        contract (ADR 0063) — one that a button in a user list must not perform by implication.
+
+        **The addresses are released, not held.** An address whose account is gone is free, and the
+        next verified sign-in under it opens a *new* account: the same rule
+        :meth:`release_address` states, applied to every address at once. Deleting and re-inviting
+        somebody therefore gives them a new account id, and their old conversations stay under the
+        old one — which is the honest outcome, and the reason this is not an undo.
+        """
+        return await self.db.awrite(lambda txn: self._delete_user_in(txn, user_id), AUTH.module_id)
+
     # --- local password credentials ----------------------------------------------------------
 
     async def get_credential(self, user_id: str) -> Credential | None:
@@ -846,6 +867,41 @@ class AuthSessionStore(SessionStore):
             row,
             email_verified=AuthSessionStore._address_verified_in(txn, row.get("email")),
         )
+
+    @staticmethod
+    def _delete_user_in(txn: WriteView, user_id: str) -> dict | None:
+        """Every row that names ``user_id``, in one transaction.
+
+        One transaction because a half-deleted account is a worse state than either end of this: an
+        address freed while the account still holds it, or a session that outlives the account it
+        belongs to and resolves to a row that is gone.
+
+        The three sweeps are scans rather than index reads: none of these tables is keyed by
+        account, and the alternative — a per-account index — is three more index tables to keep
+        correct for a write an operator makes by hand. ``addresses`` and ``identities`` are bounded
+        by the directory the way :data:`DIRECTORY_LIMIT` describes; ``sessions`` is bounded only by
+        the sweep that collects expired rows, so this is the first place to want an index if a
+        deployment ever finds the scan expensive.
+        """
+        account = txn.get(USERS, (user_id,))
+        if account is None:
+            return None
+        # Collected before deleting, so nothing is removed out from under a scan of the same table.
+        addresses = [key for key, row in txn.prefix(ADDRESSES) if row.get("user_id") == user_id]
+        identities = [key for key, row in txn.prefix(IDENTITIES) if row.get("user_id") == user_id]
+        sessions = [key for key, row in txn.prefix(SESSIONS) if row.get("user_id") == user_id]
+        for key in addresses:
+            txn.delete(ADDRESSES, key)
+        for key in identities:
+            txn.delete(IDENTITIES, key)
+        for (session_id,) in sessions:
+            # Through the session's own deleter, so the by-expiry index cannot be left holding a row
+            # for a session that no longer exists.
+            AuthSessionStore._delete_session_in(txn, session_id)
+        txn.delete(CREDENTIALS, (user_id,))
+        txn.delete(USERS, (user_id,))
+        # `email_verified=False`: the addresses that could have proven it are gone with the account.
+        return _directory_row(user_id, account, email_verified=False)
 
     @staticmethod
     def _release_address_in(txn: WriteView, address: str) -> str | None:

@@ -678,7 +678,9 @@ pub(crate) fn admin_routes(state: &AppState) -> Router<AppState> {
         )
         .route(
             "/api/agents/{name}/users/{user_id}",
-            axum::routing::patch(admin::update_agent_user).layer(need(perm::PROJECT_USERS_MANAGE)),
+            axum::routing::patch(admin::update_agent_user)
+                .delete(admin::delete_agent_user)
+                .layer(need(perm::PROJECT_USERS_MANAGE)),
         )
         .route(
             "/api/agents/{name}/users/{user_id}/password",

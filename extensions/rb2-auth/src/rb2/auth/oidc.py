@@ -215,7 +215,7 @@ def issuer_tenant_key(name: str) -> Callable[[User], str]:
     return tenant_key
 
 
-class OidcSignInProgvider:
+class OidcSignInProvider:
     """An OpenID Connect issuer as a :class:`~rb2.auth.registry.RedirectProvider`.
 
     Delegates the code exchange, the tenant key and the session write to
