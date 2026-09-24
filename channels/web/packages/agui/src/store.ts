@@ -39,6 +39,48 @@ import type {
 export type ConnectionState = 'idle' | 'streaming'
 
 /**
+ * How far the turn in flight has got, for a UI that has to say what it is waiting for.
+ *
+ * `connection` answers "is a run open", which is what the composer needs and nothing more. It
+ * cannot distinguish the two waits a user actually sits through, and both are long enough to
+ * read as a frozen page:
+ *
+ *   - `waiting` — sent and accepted, nothing produced yet. Dominated by the model's time to
+ *     first token, so it is seconds on every turn and not something the client can shorten.
+ *   - `finishing` — the reply is complete (`RUN_FINISHED`) but the stream is still open while
+ *     the server commits the turn and runs its post-turn work. The conversation stays gated
+ *     for that window, so the composer must stay blocked — `finishing` is what lets the UI
+ *     say so instead of showing a Stop button for a reply that already finished.
+ */
+export type TurnPhase = 'idle' | 'waiting' | 'responding' | 'finishing'
+
+/** Entries that say a turn ended — the reply is whatever it is going to be. */
+const TERMINAL_ENTRIES = new Set(['RUN_FINISHED', 'RUN_ERROR', 'RUN_CANCELLED'])
+
+/**
+ * Entries that are turn bookkeeping rather than the agent producing something.
+ *
+ * A denylist, not an allowlist of output: an event type nobody has taught this rule about
+ * should end the wait early (the spinner clears a beat sooner than it might have) rather than
+ * leave it up forever over output the user can already see.
+ */
+const NON_OUTPUT_ENTRIES = new Set([
+    'RUN_STARTED',
+    'USER_MESSAGE',
+    'CONFIRMATION_RESPONSE',
+])
+
+/** The phase `entries` leave the turn in, or null when none of them say anything about it. */
+function phaseAfter(entries: readonly LogEntry[]): TurnPhase | null {
+    let phase: TurnPhase | null = null
+    for (const entry of entries) {
+        if (TERMINAL_ENTRIES.has(entry.type)) phase = 'finishing'
+        else if (!NON_OUTPUT_ENTRIES.has(entry.type)) phase = 'responding'
+    }
+    return phase
+}
+
+/**
  * A message the server refused, handed back to whoever can put it in front of the writer again.
  *
  * `taken` says whether the composer has actually accepted it. It is tracked here rather than
@@ -56,6 +98,8 @@ export interface ChatState {
     conversation: Conversation
     log: readonly LogEntry[]
     connection: ConnectionState
+    /** How far the turn in flight has got; `idle` whenever `connection` is. */
+    phase: TurnPhase
     /** The last refused message, or null when nothing is waiting to go back to the composer. */
     refusedDraft: RefusedDraft | null
 }
@@ -96,6 +140,7 @@ export class ChatStore {
     private log: LogEntry[] = []
     private conversation: Conversation = emptyConversation()
     private connection: ConnectionState = 'idle'
+    private phase: TurnPhase = 'idle'
     private snapshot: ChatState
 
     private buffer: LogEntry[] = []
@@ -190,6 +235,9 @@ export class ChatStore {
         if (entries.some((entry) => entry.type === 'RUN_STARTED')) {
             this.pendingSendId = null
         }
+        // Assigned, not published: both callers publish immediately after folding.
+        const phase = phaseAfter(entries)
+        if (phase !== null) this.phase = phase
         if (entries.some(isRefusal)) this.retractRefusedSend()
     }
 
@@ -337,6 +385,9 @@ export class ChatStore {
             forwardedProps,
             ...(resume ? { resume } : {}),
         }
+        // On the send, not on RUN_STARTED: the round trip is short but never zero, and a turn
+        // whose first ~100ms show nothing is exactly the gap this phase exists to cover.
+        this.phase = 'waiting'
         this.setConnection('streaming')
         const cancel = runAgent(
             this.config.url,
@@ -373,8 +424,12 @@ export class ChatStore {
     }
 
     private setConnection(connection: ConnectionState): void {
-        if (this.connection === connection) return
+        // No run open means no phase: going idle clears it here rather than at each of the three
+        // call sites that end a run (stop, the stream closing, dispose).
+        const phase = connection === 'idle' ? 'idle' : this.phase
+        if (this.connection === connection && this.phase === phase) return
         this.connection = connection
+        this.phase = phase
         this.publish()
     }
 
@@ -388,6 +443,7 @@ export class ChatStore {
             conversation: this.conversation,
             log: this.log.slice(),
             connection: this.connection,
+            phase: this.phase,
             refusedDraft: this.refusedDraft,
         }
     }

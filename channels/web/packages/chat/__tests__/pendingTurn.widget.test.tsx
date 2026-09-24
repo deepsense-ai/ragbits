@@ -1,0 +1,107 @@
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ChatWidget } from '../src/ChatWidget'
+import type { ChatPlugin, ChatPluginUiContext } from '../src/plugins'
+
+Element.prototype.scrollTo = () => {}
+
+/**
+ * The wiring the piece-by-piece tests cannot see: that the widget reads the turn phase off the
+ * store and hands it to the timeline and the composer. Three lines, and the kind that breaks
+ * without any unit test noticing.
+ */
+
+const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), {
+        status,
+        headers: { 'content-type': 'application/json' },
+    })
+
+function observePlugin() {
+    let current: ChatPluginUiContext
+    const plugin: ChatPlugin = {
+        name: 'observe',
+        Ui: ({ ctx }) => {
+            current = ctx
+            return null
+        },
+    }
+    return { plugins: [plugin], context: () => current }
+}
+
+/** An /agui response whose body stays open until the test pushes frames into it. */
+function openStream() {
+    let push!: (frame: string) => void
+    let close!: () => void
+    const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+            const encoder = new TextEncoder()
+            push = (frame) => controller.enqueue(encoder.encode(`data: ${frame}\n\n`))
+            close = () => controller.close()
+        },
+    })
+    const response = new Response(body, {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream' },
+    })
+    return { response, push, close }
+}
+
+afterEach(() => {
+    cleanup()
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+})
+
+describe('the widget shows what the turn is waiting for', () => {
+    it('walks the pending row through the turn and takes Stop away once the reply is done', async () => {
+        const stream = openStream()
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async (url: string) => {
+                if (url.endsWith('/api/config')) return json({})
+                if (url.includes('/agui')) return stream.response
+                return json({})
+            })
+        )
+        const observer = observePlugin()
+        render(<ChatWidget url="/agui" variant="embedded" plugins={observer.plugins} />)
+        await waitFor(() => expect(observer.context()).toBeDefined())
+        const store = observer.context().store
+
+        // Nothing in flight: no indicator at all.
+        expect(screen.queryByRole('status')).toBeNull()
+
+        await act(async () => {
+            store.sendMessage('hello')
+        })
+        // The wait the user complains about — visible from the send, not from the first token.
+        expect(await screen.findByRole('status')).toHaveTextContent(/working on it/i)
+        expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument()
+
+        await act(async () => {
+            stream.push(JSON.stringify({ type: 'RUN_STARTED', threadId: 'c1', runId: 'r1' }))
+            stream.push(JSON.stringify({ type: 'TEXT_MESSAGE_START', messageId: 'm1' }))
+            stream.push(
+                JSON.stringify({ type: 'TEXT_MESSAGE_CONTENT', messageId: 'm1', delta: 'hi' })
+            )
+        })
+        // Output is its own feedback: the indicator gets out of the way.
+        await waitFor(() => expect(screen.queryByRole('status')).toBeNull())
+        expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument()
+
+        await act(async () => {
+            stream.push(JSON.stringify({ type: 'TEXT_MESSAGE_END', messageId: 'm1' }))
+            stream.push(JSON.stringify({ type: 'RUN_FINISHED', threadId: 'c1', runId: 'r1' }))
+        })
+        // The reply is complete but the server still holds the conversation: say so, and stop
+        // offering to stop a reply that already finished.
+        expect(await screen.findByRole('status')).toHaveTextContent(/finishing up/i)
+        expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull()
+
+        await act(async () => {
+            stream.close()
+        })
+        await waitFor(() => expect(screen.queryByRole('status')).toBeNull())
+    })
+})

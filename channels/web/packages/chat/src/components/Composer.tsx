@@ -126,6 +126,7 @@ export function matchSlashCommands(commands: readonly SlashCommand[], text: stri
 
 export function Composer({
     streaming,
+    finishing = false,
     onSend,
     onStop,
     allowUploads = false,
@@ -137,6 +138,14 @@ export function Composer({
     slashCommands,
 }: {
     streaming: boolean
+    /**
+     * The reply is complete but the run is still open while the server commits the turn.
+     *
+     * Sending stays blocked — the conversation is still gated and the server would refuse —
+     * but the Stop key goes away: there is no reply left to stop, and stopping here would
+     * only abort the server's own bookkeeping for a turn the writer watched finish.
+     */
+    finishing?: boolean
     onSend: (text: string, attachments?: UserAttachment[]) => void
     onStop: () => void
     /** Whether the server allows uploading files to the agent (`supports_upload`). */
@@ -165,7 +174,8 @@ export function Composer({
 
     const [reading, setReading] = useState(false)
     const readingRef = useRef(false)
-    const canSend = !reading && (text.trim() !== '' || attachments.length > 0)
+    const canSend =
+        !reading && !streaming && (text.trim() !== '' || attachments.length > 0)
     const preview = useHasScope(PREVIEW_SCOPE)
 
     // The slash menu: open while the message is still a command name and something matches, closed
@@ -459,7 +469,7 @@ export function Composer({
                     name carries the verb the glyph implies, so nothing is lost by dropping the
                     visible label. `ml-auto` (not a spacer) keeps it at the row's end when the bar
                     wraps: a spacer would stay on the first line and strand it at the left. */}
-                {streaming ? (
+                {streaming && !finishing ? (
                     <button
                         type="button"
                         onClick={onStop}

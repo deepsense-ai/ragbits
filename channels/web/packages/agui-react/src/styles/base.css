@@ -252,11 +252,44 @@
     animation: agui-caret 1.1s steps(2, start) infinite;
 }
 
+/* The pending row: what the timeline shows while the agent has produced nothing to show.
+ * Three dots offset by a third of the cycle each, on the same 1.6s tick as every other live
+ * mark in the timeline, so the whole surface breathes at one rate. */
+.agui-pending {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin: 0;
+    padding: 0.5rem 0;
+    color: var(--agui-ink-faint);
+    font-size: 0.875rem;
+}
+
+.agui-pending-dots {
+    display: inline-flex;
+    gap: 0.25rem;
+}
+
+.agui-pending-dots > span {
+    width: 0.375rem;
+    height: 0.375rem;
+    border-radius: 9999px;
+    background: currentColor;
+    animation: agui-tick 1.6s ease-in-out infinite;
+}
+.agui-pending-dots > span:nth-child(2) {
+    animation-delay: 0.53s;
+}
+.agui-pending-dots > span:nth-child(3) {
+    animation-delay: 1.07s;
+}
+
 @media (prefers-reduced-motion: reduce) {
     .agui-caret,
     .agui-tick-live,
     .agui-spine-icon-live,
     .agui-chips,
+    .agui-pending-dots > span,
     .agui-tool[data-live] .agui-tool-name {
         animation: none !important;
     }

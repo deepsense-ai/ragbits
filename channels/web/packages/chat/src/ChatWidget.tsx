@@ -644,8 +644,14 @@ function Chat({
     const followups = useChatSelector(store, (s) => s.conversation.followups)
     const usage = useChatSelector(store, (s) => s.conversation.usage)
     const connection = useChatSelector(store, (s) => s.connection)
+    const phase = useChatSelector(store, (s) => s.phase)
 
     const streaming = connection === 'streaming'
+    // The reply is complete but the server still holds the turn (and the conversation gate)
+    // while it commits and runs its post-turn work. Sending is still refused, so the composer
+    // stays disabled — but there is nothing left to stop, and offering Stop for work the user
+    // never asked about reads as a run that will not end.
+    const finishing = phase === 'finishing'
     // A host override wins; otherwise the caps the server publishes (ADR 0102), or none.
     const composerLimits = uploadLimits !== undefined ? uploadLimits : uiConfig.uploadLimits
     const compact = variant === 'embedded'
@@ -898,6 +904,7 @@ function Chat({
                     )}
                     <Composer
                         streaming={streaming}
+                        finishing={finishing}
                         onSend={sendMessage}
                         onStop={() => store.stop()}
                         allowUploads={uiConfig.supportsUpload && composerLimits !== null}
@@ -1102,6 +1109,9 @@ function Chat({
                                             pendingRatings={
                                                 feedbackContribution?.pendingRatings
                                             }
+                                            // Someone else's conversation is a transcript, not a
+                                            // turn in flight: a read-only render never waits.
+                                            phase={readOnly ? undefined : phase}
                                         />
                                     </AguiProvider>
                                 </ChatPluginContext.Provider>

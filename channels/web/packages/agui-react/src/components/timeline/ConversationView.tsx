@@ -21,6 +21,7 @@ import type {
     CustomItem,
     MessageFeedback,
     TimelineItem,
+    TurnPhase,
 } from '@ragbits/agui'
 import { categoryOfEvent } from '@ragbits/agui'
 import type { FeedbackApi } from '../../feedback'
@@ -57,6 +58,49 @@ export interface ConversationViewProps {
     ratings?: ReadonlyMap<string, MessageFeedback>
     /** Message ids whose rating is mid-flight; their thumbs are disabled against double-clicks. */
     pendingRatings?: ReadonlySet<string>
+    /**
+     * How far the turn in flight has got, which decides whether a pending row trails the
+     * timeline. Omitted — every read-only render: replay, fixtures, the event browser — shows
+     * none, because a conversation nobody is adding to is never waiting for anything.
+     */
+    phase?: TurnPhase
+}
+
+/**
+ * What the timeline shows while the agent has produced nothing to show.
+ *
+ * Only the two silent phases get a row. `responding` deliberately gets none: the output is
+ * itself the feedback, and a spinner beside streaming text is noise. The wording separates the
+ * two waits because they mean different things to someone deciding whether to keep waiting —
+ * one is the answer being worked out, the other is an answer already on screen being filed.
+ */
+const PENDING_LABEL: Partial<Record<TurnPhase, string>> = {
+    waiting: 'Working on it…',
+    finishing: 'Finishing up…',
+}
+
+function PendingRow({ phase }: { phase: TurnPhase }) {
+    const label = PENDING_LABEL[phase]
+    if (label === undefined) return null
+    return (
+        <li className="agui-row">
+            <span aria-hidden className="agui-spine">
+                <SpineIcon category="lifecycle" live />
+            </span>
+            <div className="agui-row-body">
+                {/* `polite`, not `assertive`: this is reassurance, and it must not cut across a
+                    screen reader announcing the reply the moment it starts arriving. */}
+                <p className="agui-pending" role="status" aria-live="polite" data-phase={phase}>
+                    <span aria-hidden className="agui-pending-dots">
+                        <span />
+                        <span />
+                        <span />
+                    </span>
+                    {label}
+                </p>
+            </div>
+        </li>
+    )
 }
 
 const KIND_CATEGORY: Partial<Record<TimelineItem['kind'], string>> = {
@@ -236,6 +280,7 @@ export function ConversationView({
     feedback,
     ratings,
     pendingRatings,
+    phase,
 }: ConversationViewProps) {
     return (
         <ol className="agui-timeline">
@@ -258,6 +303,7 @@ export function ConversationView({
                     />
                 )
             })}
+            {phase !== undefined && <PendingRow phase={phase} />}
         </ol>
     )
 }
