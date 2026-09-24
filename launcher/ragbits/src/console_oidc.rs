@@ -695,6 +695,13 @@ impl ConsoleProviders {
         })
     }
 
+    /// Whether no redirect provider is configured. The launcher then claims no sign-in routes:
+    /// a project served at the root owns `/api/auth/*`, its own OAuth callback included. A
+    /// declared-but-blank provider counts: it is on the sign-in screen, so its routes are claimed.
+    pub fn is_empty(&self) -> bool {
+        self.providers.is_empty()
+    }
+
     pub fn by_name(&self, name: &str) -> Option<&ConsoleProvider> {
         self.providers.iter().find(|provider| provider.name() == name)
     }
@@ -857,6 +864,12 @@ mod tests {
         assert!(ConsoleProviders::build(&[config("corp/sso")]).is_err());
         assert!(ConsoleProviders::build(&[config("corp-sso")]).is_ok());
         assert!(ConsoleProviders::build(&[config("")]).is_err());
+    }
+
+    #[test]
+    fn a_registry_without_providers_is_empty_and_one_with_any_is_not() {
+        assert!(ConsoleProviders::build(&[]).unwrap().is_empty());
+        assert!(!ConsoleProviders::build(&[config("google")]).unwrap().is_empty());
     }
 
     /// A declared-but-blank provider is describable and refusable, never silently absent: an

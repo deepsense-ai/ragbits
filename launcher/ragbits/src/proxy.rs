@@ -432,6 +432,10 @@ mod tests {
             "/api/user/preferences",
             "/api/scheduled-tasks",
             "/api/auth/config",
+            // A root project's own OAuth flow; the launcher mounts these only with a console
+            // provider configured, so they must otherwise fall through to the project.
+            "/api/auth/login/google",
+            "/api/auth/callback/google",
             "/api/users-custom",
         ] {
             assert!(!is_launcher_api(path), "{path}");

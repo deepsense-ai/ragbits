@@ -374,9 +374,16 @@ pub async fn up(mut config: Config) -> Result<()> {
         .route("/ragbits/setup", get(admin::setup_link))
         // Redirect sign-in (ADR 0068): the browser is sent to the issuer and comes back here.
         // Outside the gate for the same reason the password login is — they are how a caller
-        // becomes authenticated.
-        .route("/api/auth/login/{provider}", get(admin::console_login))
-        .route("/api/auth/callback/{provider}", get(admin::console_callback))
+        // becomes authenticated. Claimed only while a redirect provider is configured: with none,
+        // a project served at the root keeps its own sign-in (ADR 0144), and its OAuth callback
+        // at this very path must reach it rather than be answered here.
+        .merge(if state.console_providers.is_empty() {
+            Router::new()
+        } else {
+            Router::new()
+                .route("/api/auth/login/{provider}", get(admin::console_login))
+                .route("/api/auth/callback/{provider}", get(admin::console_callback))
+        })
         .merge(console_router)
         .merge(admin_router)
         // What an instance reads back about its own project (`crate::project_config`): a
