@@ -279,8 +279,11 @@ export class ChatStore {
         // Cleared for the same reason `reset` clears them, and this is the load-bearing half: the
         // entries arriving are usually a *different* conversation, and a draft held from the last
         // one would be offered — and auto-taken into an empty composer — under someone else's
-        // transcript. Every open builds a fresh store today (`ChatWidget.openConversation`), so
-        // nothing observes this yet; that is exactly why it must not be left to the caller.
+        // transcript. Replaying always folds into a store built for it, so nothing observes this
+        // yet; that is exactly why it must not be left to the caller. (An open that finds the
+        // conversation still answering adopts that live store instead and never lands here —
+        // `ConversationController.liveConversation` — which is why "fresh store per open" is no
+        // longer the thing keeping this safe.)
         this.pendingSendId = null
         this.refusedDraft = null
         this.log = [...entries]

@@ -21,6 +21,43 @@ function replay(id: string, owned = true, permission: 'read' | 'write' = 'write'
     }
 }
 
+/** An `/agui` response whose body stays open until the test pushes frames into it. */
+function openStream() {
+    let push!: (event: unknown) => void
+    let close!: () => void
+    const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+            const encoder = new TextEncoder()
+            push = (event) => controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`))
+            close = () => controller.close()
+        },
+    })
+    const response = new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } })
+    return { response, push, close }
+}
+
+/** Every run started from here on, in call order, each with the signal it was started with —
+ *  `signal.aborted` is how a test asks whether the server would have seen a disconnect. */
+function captureRuns() {
+    const started: Array<ReturnType<typeof openStream> & { signal: AbortSignal }> = []
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+        const stream = openStream()
+        started.push({ ...stream, signal: init!.signal! })
+        return stream.response
+    }))
+    return started
+}
+
+/** Start a turn on `store` and let its RUN_STARTED fold, so the conversation has an id. */
+async function beginTurn(store: ChatStore, runs: ReturnType<typeof captureRuns>, threadId: string) {
+    const index = runs.length
+    store.sendMessage(`question for ${threadId}`)
+    await vi.waitFor(() => expect(runs).toHaveLength(index + 1))
+    runs[index].push({ type: 'RUN_STARTED', threadId, runId: `run-${threadId}` })
+    await vi.waitFor(() => expect(store.getState().conversation.threadId).toBe(threadId))
+    return runs[index]
+}
+
 const controllers: ConversationController[] = []
 function setup(shareAuth: 'sign-in' | 'expire' = 'expire') {
     const history = {
@@ -260,5 +297,111 @@ describe('store lifecycle and fold configuration', () => {
         expect(folding).toHaveBeenCalledTimes(1)
         expect(dispose).toHaveBeenCalledTimes(1)
         expect(dispose.mock.instances[0]).not.toBe(previous.store)
+    })
+})
+
+/**
+ * Navigating away from a conversation used to dispose its store, which aborts the run's fetch —
+ * and the server reads that disconnect as the writer's stop (ADR 0013), tearing the agent down and
+ * recording the turn `cancelled` with only the delivered prefix. Clicking another conversation
+ * therefore destroyed a reply rather than merely leaving it. These cover the retention that makes
+ * several conversations answerable at once.
+ */
+describe('conversations left mid-reply', () => {
+    it('keeps the run open, and says which conversation is still answering', async () => {
+        const { controller } = setup()
+        const runs = captureRuns()
+        const first = controller.getState().store
+        const run = await beginTurn(first, runs, 'alpha')
+
+        expect(await controller.open('beta')).toBe(true)
+
+        expect(controller.getState().store).not.toBe(first)
+        expect(run.signal.aborted).toBe(false)
+        expect(first.getState().connection).toBe('streaming')
+        expect(controller.getState().liveConversationIds).toEqual(['alpha'])
+    })
+
+    it('hands the live conversation straight back, rather than replaying a turn still in flight', async () => {
+        const { controller, history } = setup()
+        const runs = captureRuns()
+        const first = controller.getState().store
+        await beginTurn(first, runs, 'alpha')
+        await controller.open('beta')
+        history.load.mockClear()
+
+        expect(await controller.open('alpha')).toBe(true)
+
+        expect(controller.getState().store).toBe(first)
+        expect(first.getState().connection).toBe('streaming')
+        // The journal has no record of an unfinished turn, so a replay here would show the writer
+        // their own question with nothing under it.
+        expect(history.load).not.toHaveBeenCalled()
+        expect(controller.getState().liveConversationIds).toEqual([])
+    })
+
+    it('releases a conversation once it has finished answering off-screen', async () => {
+        const { controller } = setup()
+        const runs = captureRuns()
+        const first = controller.getState().store
+        const dispose = vi.spyOn(first, 'dispose')
+        const run = await beginTurn(first, runs, 'alpha')
+        await controller.open('beta')
+
+        run.push({ type: 'RUN_FINISHED', threadId: 'alpha', runId: 'run-alpha' })
+        run.close()
+
+        await vi.waitFor(() => expect(controller.getState().liveConversationIds).toEqual([]))
+        await vi.waitFor(() => expect(dispose).toHaveBeenCalledTimes(1))
+        expect(run.signal.aborted).toBe(false)
+    })
+
+    it('runs several conversations at once and reports them in the order they were left', async () => {
+        const { controller } = setup()
+        const runs = captureRuns()
+        const alpha = await beginTurn(controller.getState().store, runs, 'alpha')
+        await controller.open('beta')
+        const beta = await beginTurn(controller.getState().store, runs, 'beta')
+        controller.newConversation()
+        const gamma = await beginTurn(controller.getState().store, runs, 'gamma')
+
+        expect(controller.getState().liveConversationIds).toEqual(['alpha', 'beta'])
+        expect([alpha, beta, gamma].map((run) => run.signal.aborted)).toEqual([false, false, false])
+
+        expect(await controller.open('alpha')).toBe(true)
+        expect(controller.getState().liveConversationIds).toEqual(['beta', 'gamma'])
+    })
+
+    it('never disposes the conversation on screen when it is reopened', async () => {
+        const { controller } = setup()
+        const runs = captureRuns()
+        const first = controller.getState().store
+        const dispose = vi.spyOn(first, 'dispose')
+        const run = await beginTurn(first, runs, 'alpha')
+        await controller.open('beta')
+        await controller.open('alpha')
+
+        expect(await controller.reload('alpha')).toBe(true)
+
+        expect(controller.getState().store).toBe(first)
+        expect(dispose).not.toHaveBeenCalled()
+        expect(run.signal.aborted).toBe(false)
+    })
+
+    it.each([
+        ['disposal', (controller: ConversationController) => controller.dispose()],
+        ['a change of session', (controller: ConversationController) => controller.resetSession()],
+    ])('drops every live run on %s', async (_name, act) => {
+        const { controller } = setup()
+        const runs = captureRuns()
+        const alpha = await beginTurn(controller.getState().store, runs, 'alpha')
+        await controller.open('beta')
+        const beta = await beginTurn(controller.getState().store, runs, 'beta')
+        await controller.open('gamma')
+
+        act(controller)
+
+        expect(alpha.signal.aborted).toBe(true)
+        expect(beta.signal.aborted).toBe(true)
     })
 })

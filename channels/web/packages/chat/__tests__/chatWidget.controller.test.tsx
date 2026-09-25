@@ -29,6 +29,26 @@ function observePlugin() {
     return { plugins: [plugin], context: () => current }
 }
 
+/** A mounted widget with one turn in flight and the run's fetch still open — the state every
+ *  "what happens to a running reply when…" case starts from. */
+async function widgetWithRunInFlight() {
+    let runSignal: AbortSignal
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+        if (url.endsWith('/api/config')) return json({})
+        runSignal = init!.signal!
+        return new Promise<Response>((_, reject) => {
+            runSignal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
+        })
+    }))
+    const observer = observePlugin()
+    const { unmount } = render(<ChatWidget url="/agui" variant="embedded" plugins={observer.plugins} />)
+    await screen.findByLabelText('Message the agent')
+    const store = observer.context().store
+    act(() => store.sendMessage('in flight'))
+    await waitFor(() => expect(runSignal!).toBeDefined())
+    return { store, observer, unmount, signal: () => runSignal }
+}
+
 afterEach(() => {
     cleanup()
     vi.restoreAllMocks()
@@ -117,29 +137,26 @@ describe('widget controller lifecycle', () => {
         expect(first).toHaveBeenCalledTimes(1)
     })
 
-    it.each(['replace', 'unmount'] as const)('aborts a live run on %s', async (action) => {
-        let runSignal: AbortSignal
-        vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
-            if (url.endsWith('/api/config')) return json({})
-            runSignal = init!.signal!
-            return new Promise<Response>((_, reject) => {
-                runSignal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
-            })
-        }))
-        const observer = observePlugin()
-        const { unmount } = render(<ChatWidget url="/agui" variant="embedded" plugins={observer.plugins} />)
-        await screen.findByLabelText('Message the agent')
-        const oldStore = observer.context().store
-        act(() => oldStore.sendMessage('in flight'))
-        await waitFor(() => expect(runSignal!).toBeDefined())
-        if (action === 'replace') fireEvent.click(screen.getByRole('button', { name: /new chat/i }))
-        else unmount()
-        expect(runSignal!.aborted).toBe(true)
-        expect(oldStore.getState().connection).toBe('idle')
-        if (action === 'replace') {
-            expect(observer.context().store).not.toBe(oldStore)
-            expect(screen.queryByText('in flight')).not.toBeInTheDocument()
-        }
+    /** The widget is going away, so nothing will ever read the reply — the abort is the point. */
+    it('unmount aborts a live run', async () => {
+        const { store, signal, unmount } = await widgetWithRunInFlight()
+        unmount()
+        expect(signal().aborted).toBe(true)
+        expect(store.getState().connection).toBe('idle')
+    })
+
+    /**
+     * The turn survives being navigated away from. Aborting here would reach the server as the
+     * writer's stop (ADR 0013) and truncate a reply they only clicked away from, so New chat must
+     * leave the fetch running even though its conversation is no longer on screen.
+     */
+    it('New chat leaves the running turn alone and reports it as still live', async () => {
+        const { store, signal, observer } = await widgetWithRunInFlight()
+        fireEvent.click(screen.getByRole('button', { name: /new chat/i }))
+        expect(signal().aborted).toBe(false)
+        expect(store.getState().connection).toBe('streaming')
+        expect(observer.context().store).not.toBe(store)
+        expect(screen.queryByText('in flight')).not.toBeInTheDocument()
     })
 
     it('unmount aborts share resolution and prevents it from starting a replay', async () => {
