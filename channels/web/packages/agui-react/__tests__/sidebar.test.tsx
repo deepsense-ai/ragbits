@@ -663,3 +663,23 @@ describe('ConversationSidebar actions menu and the hover tip', () => {
         expect(screen.queryByRole('tooltip')).toBeNull()
     })
 })
+
+describe('ConversationSidebar answering mark', () => {
+    it('marks only the conversations the host reports as still answering', async () => {
+        const { rerender } = render(
+            <ConversationSidebar client={fakeClient()} onSelect={() => {}} />
+        )
+        await screen.findByText('Flights to Tokyo')
+        expect(screen.queryByLabelText('still answering')).toBeNull()
+
+        rerender(
+            <ConversationSidebar client={fakeClient()} onSelect={() => {}} busyIds={['c1']} />
+        )
+        expect(await screen.findByLabelText('still answering')).toBeInTheDocument()
+
+        rerender(
+            <ConversationSidebar client={fakeClient()} onSelect={() => {}} busyIds={['other']} />
+        )
+        expect(screen.queryByLabelText('still answering')).toBeNull()
+    })
+})

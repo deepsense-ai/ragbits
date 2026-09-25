@@ -470,7 +470,7 @@ function ChatWidgetSession({
     }
 
     const { state, historyClient, headers } = owner
-    const { store, openedConversation, readOnly, sharedWithMe, shareNotice, authExpired } = state
+    const { store, openedConversation, readOnly, sharedWithMe, shareNotice, authExpired, liveConversationIds } = state
 
     return (
         <Chat
@@ -515,6 +515,7 @@ function ChatWidgetSession({
             openedConversation={openedConversation}
             readOnly={readOnly}
             sharedWithMe={sharedWithMe}
+            liveConversationIds={liveConversationIds}
             // Two conditions, and both are the server's. Sharing needs real per-user auth (it's
             // 503'd under the dev escape hatch), and it needs the `rb2-shares` extension to be
             // installed at all — without it every share route 404s, so offering the affordance
@@ -565,6 +566,7 @@ function Chat({
     slashCommands,
     onSlashCommands,
     openedConversation,
+    liveConversationIds,
     readOnly,
     sharedWithMe,
     sharingEnabled,
@@ -624,6 +626,9 @@ function Chat({
     slashCommands?: readonly SlashCommand[]
     onSlashCommands: (commands: readonly SlashCommand[] | undefined) => void
     openedConversation: OpenedConversation | null
+    /** Conversations answering off-screen — marked in the rail so a writer who started several
+     *  can see which are still working. */
+    liveConversationIds: readonly string[]
     /** The open conversation may be read but not continued — no composer, no tool confirmations. */
     readOnly: boolean
     /** The open conversation belongs to someone else. Independent of `readOnly`: a write grantee can
@@ -974,6 +979,7 @@ function Chat({
                             client={historyClient}
                             activeId={threadId}
                             refreshKey={`${threadId ?? ''}:${streaming}`}
+                            busyIds={liveConversationIds}
                             onSelect={onOpenConversation}
                             // The rail carries the one "New conversation" button above the list;
                             // the sidebar's own "+ New" would be a second, whatever the theme.
@@ -1053,6 +1059,7 @@ function Chat({
                         client={historyClient}
                         activeId={threadId}
                         refreshKey={`${threadId ?? ''}:${streaming}`}
+                        busyIds={liveConversationIds}
                         onOpen={onOpenConversation}
                         onNew={onNewConversation}
                         onDeleted={handleDeleted}

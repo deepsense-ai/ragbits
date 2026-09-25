@@ -16,6 +16,7 @@ export function HistoryPanel({
     client,
     activeId,
     refreshKey,
+    busyIds,
     onOpen,
     onNew,
     onDeleted,
@@ -26,6 +27,8 @@ export function HistoryPanel({
     client: HistoryClient
     activeId: string | null
     refreshKey?: string
+    /** Conversations answering off-screen — passed straight through to the list. */
+    busyIds?: readonly string[]
     /** Loads the picked conversation; false means it failed or was superseded and keeps the panel open. */
     onOpen: (conversationId: string) => Promise<void | boolean> | void
     onNew: () => void
@@ -68,6 +71,7 @@ export function HistoryPanel({
                 client={client}
                 activeId={activeId}
                 refreshKey={refreshKey}
+                busyIds={busyIds}
                 onSelect={(id) => void handleSelect(id)}
                 onNew={() => {
                     onNew()

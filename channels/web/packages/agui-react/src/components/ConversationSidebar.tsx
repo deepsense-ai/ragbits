@@ -34,12 +34,23 @@ import {
     type HistoryClient,
 } from '@ragbits/agui'
 
+/** A row still answering, in the same register as the shared mark: a mark, not a word. The label
+ *  carries the fact for a reader who cannot see the animation. */
+const answeringMark = (
+    <span className="agui-sidebar-answering" aria-label="still answering" role="img">
+        &#9679;
+    </span>
+)
+
 export interface ConversationSidebarProps {
     client: HistoryClient
     /** The conversation currently open (threadId), if any. */
     activeId?: string | null
     /** Change to trigger a refetch (e.g. when a run finishes). */
     refreshKey?: string
+    /** Conversations answering right now somewhere other than the screen, marked so a writer who
+     *  started several can see which are still working. The host owns the set; the bar only shows it. */
+    busyIds?: readonly string[]
     onSelect: (conversationId: string) => void
     onNew?: () => void
     /**
@@ -107,6 +118,7 @@ export function ConversationSidebar({
     client,
     activeId,
     refreshKey,
+    busyIds,
     onSelect,
     onNew,
     onDeleted,
@@ -327,6 +339,8 @@ export function ConversationSidebar({
         return parts.length > 0 ? parts.join(' \u00b7 ') : null
     }
 
+    const busy = (id: string): boolean => busyIds?.includes(id) ?? false
+
     const renderOwnedRow = (conversation: ConversationSummary) => {
         const id = conversation.conversationId
         const label = conversation.title ?? id
@@ -379,6 +393,7 @@ export function ConversationSidebar({
                         title={id}
                     >
                         <span className="agui-sidebar-item-title">
+                            {busy(id) && answeringMark}
                             {reach !== null && (
                                 // A mark, not a word: the row's width belongs to the title, and
                                 // the fact behind it is one hover away like every other detail
@@ -546,6 +561,7 @@ export function ConversationSidebar({
                     title={conversation.conversationId}
                 >
                     <span className="agui-sidebar-item-title">
+                        {busy(conversation.conversationId) && answeringMark}
                         {conversation.unseen && (
                             // A dot rather than a count: the row IS the one thing that is new, so a
                             // number here would only ever read "1".

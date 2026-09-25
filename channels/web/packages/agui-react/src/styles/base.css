@@ -1642,6 +1642,23 @@
 .agui-sidebar-shared-mark .agui-icon {
     font-size: 0.75rem;
 }
+/* The answering mark: the same faint dot the unseen-share mark uses, but pulsing, because it says
+   something that is still happening rather than something that happened. Reduced motion keeps the
+   dot and drops the pulse — the mark, not the animation, is what carries the meaning. */
+.agui-sidebar-answering {
+    margin-right: 0.375rem;
+    font-size: 0.6rem;
+    color: var(--agui-accent, var(--agui-ink-faint));
+    vertical-align: 0.1em;
+    animation: agui-sidebar-answering-pulse 1.4s ease-in-out infinite;
+}
+@keyframes agui-sidebar-answering-pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.25; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .agui-sidebar-answering { animation: none; }
+}
 .agui-sidebar-item-date {
     flex-shrink: 0;
     font-family: var(--agui-font-mono);
