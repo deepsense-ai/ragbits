@@ -290,6 +290,7 @@ pub async fn list_agents(
             "owner": project_owner(&record.path),
             "chat_url": crate::config::chat_url_at(name, record, state.server_port, public_url.as_deref()),
             "chat_label": match &record.domain {
+                _ if std::env::var("RAGBITS_ROOT_PROJECT").as_deref() == Ok(name.as_str()) => "/".to_owned(),
                 Some(domain) => domain.clone(),
                 None => format!("/{name}/"),
             },
