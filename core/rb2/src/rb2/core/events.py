@@ -26,6 +26,8 @@ from ag_ui.core import (
 )
 
 USER_MESSAGE_EVENT = "ragbits.user_message"
+#: Log-only record of the interrupts a resume run answered — replay marks those cards decided.
+RESUME_DECISIONS_EVENT = "ragbits.resume_decisions"
 # Outbound produced file. AG-UI multimodal is input-only, so a file the agent hands back has no
 # native protocol shape — it earns a ``ragbits.*`` name (ADR 0001, ADR 0011), generalizing the
 # image-only ``ragbits.image`` precedent to any mime type.
@@ -273,6 +275,25 @@ class SubagentProgress:
         if detail is not None:
             patch.append({"op": "replace", "path": f"/subagents/{i}/detail", "value": detail})
         return ActivityDeltaEvent(message_id=self.message_id, activity_type=SUBAGENTS_ACTIVITY, patch=patch)
+
+
+def resume_decisions_event(run_input: RunAgentInput) -> CustomEvent | None:
+    """Log-only record of which interrupts a resume run answered, and how; None when it answers none.
+
+    The decision reaches the server only as the run's ``resume`` entries, which are not stored, so
+    without this a replayed conversation shows every answered interrupt as still pending. ``approved``
+    follows the adapters' reading: only a ``resolved`` entry whose payload says ``approved`` is one.
+    """
+    decisions = [
+        {
+            "interrupt_id": entry.interrupt_id,
+            "approved": entry.status == "resolved"
+            and isinstance(entry.payload, dict)
+            and bool(entry.payload.get("approved")),
+        }
+        for entry in run_input.resume or []
+    ]
+    return CustomEvent(name=RESUME_DECISIONS_EVENT, value={"decisions": decisions}) if decisions else None
 
 
 def is_resume(run_input: RunAgentInput) -> bool:

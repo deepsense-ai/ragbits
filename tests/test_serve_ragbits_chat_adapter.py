@@ -338,6 +338,34 @@ async def test_a_cancelled_turn_keeps_the_users_message_but_not_the_reply():
     assert [json.loads(entry) for entry in ctx.memory_outcome.entries] == [[{"role": "user", "content": "guide me"}]]
 
 
+class SettlesThenStalls(ChatInterface):
+    """Settles its state first, then blocks until the consumer cancels the turn."""
+
+    async def chat(self, message: str, history, context: ChatContext) -> AsyncGenerator:
+        yield self.create_state_update({"settled": True})
+        yield self.create_text_response("partial ")
+        await asyncio.Event().wait()
+
+
+async def test_a_cancelled_turn_keeps_the_state_the_interface_already_streamed():
+    """A resume that settles which confirmations it decided before running them must not have that
+    undone by a reload mid-reply, or a stale card could run an executed call again (ADR 0150)."""
+    ctx = _ctx(state={"settled": False}, text="book it")
+    adapter = RagbitsChatAdapter(interface=SettlesThenStalls())
+
+    async def consume() -> None:
+        async for _ in adapter.stream(ctx):
+            pass
+
+    task = asyncio.create_task(consume())
+    await asyncio.sleep(0.05)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert ctx.extras[EXTENSION_ID]["new_state"] == {"settled": True}
+
+
 async def test_a_turn_closed_at_a_yield_keeps_the_users_message_too():
     """The runtime's ``aclose()`` reaches the adapter as GeneratorExit at a yield, not as
     CancelledError at an await — both are the same stop."""

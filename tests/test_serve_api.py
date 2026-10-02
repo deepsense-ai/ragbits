@@ -326,6 +326,28 @@ def test_resume_still_records_the_turn_and_advances_memory(client):
     assert json.loads(adapter.seen_memory[1]) == [{"turn": 1}]  # ran on the first turn's memory
 
 
+def test_a_resume_records_what_it_answered_for_replay(client):
+    """A resume's decisions are stored log-only, first in its turn, so a reload shows the answered
+    interrupts as decided rather than pending again — and they are never streamed back."""
+    client.post("/agui", json=_run_payload("conv-resume-decided", "book two"))
+    resumed = _run_payload("conv-resume-decided", "book two", run_id="run-2")
+    resumed["resume"] = [
+        {"interruptId": "conf-1", "status": "resolved", "payload": {"approved": True}},
+        {"interruptId": "conf-2", "status": "cancelled"},
+    ]
+    response = client.post("/agui", json=resumed)
+
+    assert all(e.get("name") != "ragbits.resume_decisions" for e in _sse_events(response.text))
+    first = _replay(client, "conv-resume-decided").json()["turns"][1]["events"][0]
+    assert first["name"] == "ragbits.resume_decisions"
+    assert first["value"] == {
+        "decisions": [
+            {"interrupt_id": "conf-1", "approved": True},
+            {"interrupt_id": "conf-2", "approved": False},
+        ]
+    }
+
+
 def test_retry_after_cancelling_a_run_is_new_input(client):
     """Cancel-then-retry: the widget's stop() appends only a local RUN_CANCELLED entry (no
     message), so a retry re-posts with the user's message trailing and no `resume`. That is new

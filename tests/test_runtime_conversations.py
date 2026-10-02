@@ -312,3 +312,39 @@ async def test_erase_during_a_turn_refuses_late_persistence_and_releases_the_run
     assert later_events[-1].code == "turn_not_saved"
     assert later.done
     assert await runtime.read_conversation(ALICE, "conversation") is None
+
+
+async def test_a_replay_waits_for_a_turn_of_that_conversation_still_being_saved(conversation_db):
+    _seed(conversation_db)
+    runtime = AgentRuntime(conversation_db)
+    saving = asyncio.get_running_loop().create_future()
+    runtime._track_persist("conversation", saving)
+
+    reading = asyncio.create_task(runtime.read_conversation(ALICE, "conversation"))
+    await asyncio.sleep(0.05)
+    assert not reading.done()
+
+    saving.set_result(1)
+    assert (await reading)["conversation_id"] == "conversation"
+    assert "conversation" not in runtime._persisting
+
+
+async def test_a_replay_of_another_conversation_does_not_wait(conversation_db):
+    _seed(conversation_db)
+    runtime = AgentRuntime(conversation_db)
+    runtime._track_persist("elsewhere", asyncio.get_running_loop().create_future())
+
+    payload = await asyncio.wait_for(runtime.read_conversation(ALICE, "conversation"), timeout=1)
+
+    assert payload["conversation_id"] == "conversation"
+
+
+async def test_a_caller_who_may_not_read_the_conversation_does_not_wait_for_its_save(conversation_db):
+    """The wait is for a reader: anyone else gets the same immediate None as for an unknown id, so
+    the delay neither holds their request open nor tells them a save is in flight."""
+    _seed(conversation_db)
+    runtime = AgentRuntime(conversation_db)
+    runtime._track_persist("conversation", asyncio.get_running_loop().create_future())
+    mallory = Principal(user_id="mallory", tenant_key="tenant")
+
+    assert await asyncio.wait_for(runtime.read_conversation(mallory, "conversation"), timeout=1) is None

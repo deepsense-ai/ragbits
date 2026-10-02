@@ -657,6 +657,11 @@ class RagbitsChatAdapter:
                 # otherwise the model denies a message the user is looking at. Same rule as an
                 # empty reply in ``_finalize``.
                 _remember_interrupted(ctx, prior, history, message, chat_context)
+                # The state the interface already streamed stands. An application that settles its
+                # own bookkeeping first (which confirmations a resume decided, before running them)
+                # must not have that undone because the user stopped the reply.
+                if mapper.state is not None:
+                    ctx.extras.setdefault(EXTENSION_ID, {})["new_state"] = mapper.state
                 raise
             except Exception as exc:
                 if not self.autocompact or not is_context_limit_error(exc):

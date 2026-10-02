@@ -249,6 +249,71 @@ describe('foldLog', () => {
         expect(confirmation.args).toEqual({ path: 'x.csv' })
     })
 
+    describe('several confirmations across runs', () => {
+        const interrupt = (id: string) => ({
+            id,
+            reason: 'tool_confirmation',
+            metadata: { tool_name: 'create_event', tool_description: id, arguments: {} },
+        })
+        const finished = (...ids: string[]): LogEntry => ({
+            type: 'RUN_FINISHED',
+            outcome: { type: 'interrupt', interrupts: ids.map(interrupt) },
+        })
+        const decisions = (...pairs: [string, boolean][]): LogEntry => ({
+            type: 'CUSTOM',
+            name: 'ragbits.resume_decisions',
+            value: { decisions: pairs.map(([interrupt_id, approved]) => ({ interrupt_id, approved })) },
+        })
+        const cards = (log: LogEntry[]) =>
+            foldLog(log)
+                .items.filter((item): item is ConfirmationItem => item.kind === 'confirmation')
+                .map((item) => [item.confirmationId, item.decision])
+
+        it('updates a card a later run raises again instead of duplicating it', () => {
+            const log = [
+                finished('c1', 'c2', 'c3'),
+                { type: 'CONFIRMATION_RESPONSE', confirmationId: 'c1', confirmed: true } as LogEntry,
+                finished('c2', 'c3'),
+            ]
+            expect(cards(log)).toEqual([
+                ['c1', 'confirmed'],
+                ['c2', 'pending'],
+                ['c3', 'pending'],
+            ])
+        })
+
+        it('keeps a decided card decided when its id is raised again', () => {
+            const log = [
+                finished('c1'),
+                { type: 'CONFIRMATION_RESPONSE', confirmationId: 'c1', confirmed: false } as LogEntry,
+                finished('c1'),
+            ]
+            expect(cards(log)).toEqual([['c1', 'declined']])
+        })
+
+        it('replays stored resume decisions so answered cards stay answered after a reload', () => {
+            const log = [
+                finished('c1', 'c2', 'c3'),
+                decisions(['c1', true]),
+                finished('c2', 'c3'),
+                decisions(['c2', false]),
+                finished('c3'),
+            ]
+            expect(cards(log)).toEqual([
+                ['c1', 'confirmed'],
+                ['c2', 'declined'],
+                ['c3', 'pending'],
+            ])
+            expect(foldLog(log).status).toBe('awaiting-confirmation')
+        })
+
+        it('leaves awaiting-confirmation once stored decisions answer every card', () => {
+            const conv = foldLog([finished('c1', 'c2'), decisions(['c1', true], ['c2', true])])
+            expect(pendingConfirmations(conv)).toEqual([])
+            expect(conv.status).not.toBe('awaiting-confirmation')
+        })
+    })
+
     it('maps a RUN_FINISHED escalation interrupt to an escalation item', () => {
         const conv = foldLog([
             {

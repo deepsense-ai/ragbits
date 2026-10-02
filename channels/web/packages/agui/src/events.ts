@@ -402,6 +402,17 @@ export const RAGBITS_CUSTOM_NAMES = Object.values(
     RAGBITS_CUSTOM
 ) as RagbitsCustomName[]
 
+/**
+ * Log-only record of the interrupts a resume run answered, stored first in its turn and never
+ * streamed (ADR 0150). The run's `resume` input itself is not stored, so replay folds this to keep
+ * answered confirmation cards decided.
+ */
+export const RESUME_DECISIONS_EVENT = 'ragbits.resume_decisions'
+
+export interface ResumeDecisionsPayload {
+    decisions?: { interrupt_id: string; approved: boolean }[]
+}
+
 export interface ReferencePayload {
     title?: string
     content?: string

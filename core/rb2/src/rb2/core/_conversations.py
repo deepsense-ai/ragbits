@@ -55,17 +55,12 @@ async def list_conversations(db: Database, principal: Principal, *, hooks: Seque
     return payload
 
 
-async def read_conversation(
-    db: Database,
-    principal: Principal,
-    conversation_id: str,
-    *,
-    access: AccessPolicy,
-    hooks: Sequence[tuple[str, TurnHooks]],
-) -> dict | None:
-    tenant_id = principal.tenant_key
-    store = AguiStore(db)
-    row = await store.aget_conversation(tenant_id, conversation_id)
+async def _readable(
+    db: Database, principal: Principal, conversation_id: str, *, access: AccessPolicy
+) -> tuple[dict, bool, Permission] | None:
+    """The conversation row, whether ``principal`` owns it and what they may do — None when they
+    may not read it, which is indistinguishable from a conversation that does not exist."""
+    row = await AguiStore(db).aget_conversation(principal.tenant_key, conversation_id)
     if row is None:
         return None
     owned = owned_by(row["user_id"], principal.user_id, allow_null_owner=principal.anonymous)
@@ -75,9 +70,26 @@ async def read_conversation(
         permission = Permission.WRITE if owned else Permission.NONE
     else:
         permission = await asyncio.to_thread(access.permission, db, principal, conversation_id, is_owner=owned)
-    if not permission.can_read:
+    return (row, owned, permission) if permission.can_read else None
+
+
+async def can_read(db: Database, principal: Principal, conversation_id: str, *, access: AccessPolicy) -> bool:
+    """Whether ``principal`` may read the conversation — the gate ``read_conversation`` applies."""
+    return await _readable(db, principal, conversation_id, access=access) is not None
+
+
+async def read_conversation(
+    db: Database,
+    principal: Principal,
+    conversation_id: str,
+    *,
+    access: AccessPolicy,
+    hooks: Sequence[tuple[str, TurnHooks]],
+) -> dict | None:
+    if (readable := await _readable(db, principal, conversation_id, access=access)) is None:
         return None
-    event_rows = await store.aload_events(tenant_id, conversation_id)
+    row, owned, permission = readable
+    event_rows = await AguiStore(db).aload_events(principal.tenant_key, conversation_id)
 
     turns: list[dict] = []
     by_index: dict[int, dict] = {}

@@ -80,6 +80,7 @@ from .events import (
     is_resume,
     last_user_message,
     new_id,
+    resume_decisions_event,
     user_message_event,
 )
 from .extension import Extension, ExtensionRoster, resolve_identity
@@ -124,6 +125,10 @@ _inflight_runs: set[asyncio.Task] = set()
 #: to an extension id. Diagnostic only — the hook is never interrupted, because it is inside the
 #: turn's transaction and killing it mid-write is not a repair.
 IN_COMMIT_BUDGET_S = 0.25
+#: How long a replay waits for a turn of the same conversation that is still being saved. The save
+#: runs after the stream ends and includes the persistence policy (HostApp's redaction allows 60 s),
+#: so a reload right after a reply would otherwise read the conversation without that reply.
+REPLAY_PERSIST_WAIT_S = 75.0
 
 #: What a writer is told when the turn ran but could not be recorded (ADR 0056). A fixed literal:
 #: the exceptions behind it quote the conversation id, and a persist-path failure must never reach
@@ -404,6 +409,7 @@ class AgentRuntime:
         self.access: AccessPolicy = access or resolve_access(self.extensions)
         self.active_turns = _ActiveTurns()
         self._owned_runs: set[asyncio.Task] = set()
+        self._persisting: dict[str, set[asyncio.Future]] = {}
         self._closing = False
         self._identity = identity if identity is not None else resolve_identity(self.extensions)
         self._directory: UserDirectory | None = None
@@ -749,6 +755,7 @@ class AgentRuntime:
         db = self.db
         ctx: TurnContext | None = None
         buffered: list[dict] = []
+        log_only_count = 0  # the log-only records at the head of `buffered`, never streamed
         user = None
         error: Exception | None = None
         cancelled = False  # the run was torn down mid-stream — drives the recorded status
@@ -838,6 +845,11 @@ class AgentRuntime:
                     message, code = rejection
                     await queue.put(RunErrorEvent(message=message, code=code))
                     return
+                # What the resume answered is stored, log-only like the user message: replay needs it
+                # to show those interrupts as decided rather than pending again.
+                if (decisions := resume_decisions_event(payload)) is not None:
+                    buffered.append(event_to_wire(decisions))
+            log_only_count = len(buffered)
 
             if row is None:
                 # First contact: register the conversation before a single token streams, so a client
@@ -974,14 +986,13 @@ class AgentRuntime:
             usage["latency_ms"] = int((time.perf_counter() - started) * 1000)
 
             if cancelled:
-                # Record only the events the consumer actually took, plus the log-only user message
-                # (buffered first, so it precedes the stream events). Events still sitting in the
-                # bounded queue were produced but never delivered; persisting them would replay
-                # content past the user's visible stop point. The consumer has stopped by now (it
-                # cancelled us), so `delivery.count` is final and the delivered events are
-                # buffered[user:] in order — a single contiguous prefix.
-                user_event_count = 1 if user else 0
-                events_to_persist = buffered[: user_event_count + delivery.count]
+                # Record only the events the consumer actually took, plus the log-only records (the
+                # user message or a resume's decisions — buffered first, so they precede the stream).
+                # Events still sitting in the bounded queue were produced but never delivered;
+                # persisting them would replay content past the user's visible stop point. The
+                # consumer has stopped by now (it cancelled us), so `delivery.count` is final and the
+                # delivered events are buffered[log_only_count:] in order — a single contiguous prefix.
+                events_to_persist = buffered[: log_only_count + delivery.count]
             else:
                 events_to_persist = buffered
 
@@ -1042,6 +1053,7 @@ class AgentRuntime:
                 )
 
             persist = asyncio.ensure_future(prepare_and_persist())
+            self._track_persist(conversation_id, persist)
             try:
                 turn_index = await asyncio.shield(persist)
             except (ConversationErasedError, ConversationOwnershipError, PersistencePolicyError):
@@ -1184,6 +1196,18 @@ class AgentRuntime:
         """
         return await _conversations.list_conversations(self.db, principal, hooks=self.turn_hooks)
 
+    def _track_persist(self, conversation_id: str, persist: asyncio.Future) -> None:
+        """Remember a turn save in flight, so a replay of its conversation can wait for it."""
+        pending = self._persisting.setdefault(conversation_id, set())
+        pending.add(persist)
+
+        def _settled(done: asyncio.Future) -> None:
+            pending.discard(done)
+            if not pending and self._persisting.get(conversation_id) is pending:
+                del self._persisting[conversation_id]
+
+        persist.add_done_callback(_settled)
+
     async def read_conversation(self, principal: Principal, conversation_id: str) -> dict | None:
         """Turn-grouped replay: the stored AG-UI events, exactly as they went over the wire.
 
@@ -1195,7 +1219,17 @@ class AgentRuntime:
         as a wrong id. ``permission`` tells a channel how much to enable — ``write`` means the
         caller may reply, ``read`` transcript only — and ``owned`` still gates the owner-only
         affordances (rename, delete, ratings).
+
+        A turn of this conversation still being saved is waited for (up to
+        ``REPLAY_PERSIST_WAIT_S``): its reply has already reached the browser, and a replay read
+        in between would show the conversation without it. Only a caller who may read the
+        conversation waits — anyone else is answered at once, so the delay neither holds their
+        request open nor tells them a save is in flight.
         """
+        if pending := self._persisting.get(conversation_id):
+            if not await _conversations.can_read(self.db, principal, conversation_id, access=self.access):
+                return None
+            await asyncio.wait(set(pending), timeout=REPLAY_PERSIST_WAIT_S)
         return await _conversations.read_conversation(
             self.db, principal, conversation_id, access=self.access, hooks=self.turn_hooks
         )

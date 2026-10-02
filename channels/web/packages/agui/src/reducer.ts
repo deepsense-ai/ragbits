@@ -26,12 +26,13 @@ import type {
     ModelUsage,
     PlanTask,
     ReferencePayload,
+    ResumeDecisionsPayload,
     RunFinishedEvent,
     RunInterrupt,
     SubagentRow,
     UsagePayload,
 } from './events'
-import { RAGBITS_CUSTOM } from './events'
+import { RESUME_DECISIONS_EVENT, RAGBITS_CUSTOM } from './events'
 import { applyJsonPatch } from './jsonPatch'
 
 // ---------------------------------------------------------------------------
@@ -539,22 +540,8 @@ export function reduceEntry(
                 }
             )
 
-        case 'CONFIRMATION_RESPONSE': {
-            const next = patchItem<ConfirmationItem>(
-                conv,
-                confirmationKey(entry.confirmationId),
-                (item) => ({
-                    ...item,
-                    decision: entry.confirmed ? 'confirmed' : 'declined',
-                })
-            )
-            return {
-                ...next,
-                status: next.status === 'awaiting-confirmation' && !hasPendingConfirmation(next)
-                    ? 'idle'
-                    : next.status,
-            }
-        }
+        case 'CONFIRMATION_RESPONSE':
+            return decideConfirmation(conv, entry.confirmationId, entry.confirmed)
 
         case 'RUN_CANCELLED':
             return { ...finalizeStreaming(conv), status: 'idle' }
@@ -850,9 +837,11 @@ function applyInterrupt(
             summary: payload.summary ?? null,
         })
     }
-    // Any other interrupt is a tool-confirmation request.
+    // Any other interrupt is a tool-confirmation request. A later run may raise the same id
+    // again (an undecided call carried past a resume): that updates the one card, keeping any
+    // decision already made, rather than stacking a duplicate under the same key.
     const confirmationId = interrupt.id ?? interrupt.toolCallId ?? ''
-    return appendItem(conv, {
+    const raised: ConfirmationItem = {
         kind: 'confirmation',
         key: confirmationKey(confirmationId),
         confirmationId,
@@ -860,7 +849,32 @@ function applyInterrupt(
         description: String(meta.tool_description ?? interrupt.message ?? ''),
         args: (meta.arguments as Record<string, unknown>) ?? {},
         decision: 'pending',
-    })
+    }
+    return upsertItem<ConfirmationItem>(
+        conv,
+        raised.key,
+        () => raised,
+        (item) => ({ ...raised, decision: item.decision })
+    )
+}
+
+/** Mark one confirmation card answered; leave `awaiting-confirmation` once none is pending. */
+function decideConfirmation(
+    conv: Conversation,
+    confirmationId: string,
+    confirmed: boolean
+): Conversation {
+    const next = patchItem<ConfirmationItem>(
+        conv,
+        confirmationKey(confirmationId),
+        (item) => ({ ...item, decision: confirmed ? 'confirmed' : 'declined' })
+    )
+    return {
+        ...next,
+        status: next.status === 'awaiting-confirmation' && !hasPendingConfirmation(next)
+            ? 'idle'
+            : next.status,
+    }
 }
 
 function applyActivitySnapshot(
@@ -1045,6 +1059,15 @@ function applyCustom(conv: Conversation, event: CustomEvent): Conversation {
                 content: payload.content ?? '',
                 url: payload.url ?? null,
             })
+        }
+
+        case RESUME_DECISIONS_EVENT: {
+            const decisions = (value as ResumeDecisionsPayload).decisions ?? []
+            return decisions.reduce(
+                (next, decision) =>
+                    decideConfirmation(next, decision.interrupt_id, decision.approved),
+                conv
+            )
         }
 
         case RAGBITS_CUSTOM.usage: {

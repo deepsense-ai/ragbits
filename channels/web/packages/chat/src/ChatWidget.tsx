@@ -1104,8 +1104,10 @@ function Chat({
                                                 // A read-only (shared) conversation must not offer live
                                                 // tool-confirmation buttons — clicking would POST /agui
                                                 // against the owner's conversation (refused server-side).
+                                                // While a reply streams the store drops a click, so the
+                                                // buttons must not look live then either.
                                                 // Absent callback => ConfirmationBlock renders disabled.
-                                                readOnly
+                                                readOnly || streaming
                                                     ? undefined
                                                     : respondToConfirmation
                                             }
