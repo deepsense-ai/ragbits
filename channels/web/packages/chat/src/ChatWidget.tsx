@@ -73,6 +73,7 @@ import { HistoryPanel } from './components/HistoryPanel'
 import { TurnNotice, useTurnNotice } from './components/TurnNotice'
 import { SignInGate } from './components/SignInGate'
 import { useConversationController } from './useConversationController'
+import { useConversationRefresh } from './useConversationRefresh'
 import { RAIL_MAX_PX, RAIL_MIN_PX, useRailWidth } from './useRailWidth'
 import { safeStorage } from './safeStorage'
 
@@ -499,6 +500,7 @@ function ChatWidgetSession({
             conversationId={conversationId}
             onConversationChange={onConversationChange}
             onReloadConversation={controller.reload}
+            onRefreshConversation={controller.refresh}
             showHistory={showHistory}
             onToggleHistory={toggleHistory}
             wideEnoughForRail={wideEnoughForRail}
@@ -556,6 +558,7 @@ function Chat({
     conversationId,
     onConversationChange,
     onReloadConversation,
+    onRefreshConversation,
     showHistory,
     onToggleHistory,
     wideEnoughForRail,
@@ -610,6 +613,8 @@ function Chat({
     /** Re-read the open conversation from the server after a transport error; resolves whether it
      *  landed, so the prompt can stay up when the reload itself failed. */
     onReloadConversation: (conversationId: string) => Promise<boolean>
+    /** Fold a turn written elsewhere into the conversation on screen, keeping scroll and draft. */
+    onRefreshConversation: (conversationId: string) => Promise<boolean>
     showHistory: boolean
     onToggleHistory?: () => void
     /** Whether the rail fits beside the conversation — the session reads it, so the stored
@@ -657,6 +662,12 @@ function Chat({
     // stays disabled — but there is nothing left to stop, and offering Stop for work the user
     // never asked about reads as a run that will not end.
     const finishing = phase === 'finishing'
+    const refreshTick = useConversationRefresh({
+        client: historyClient,
+        threadId,
+        idle: !streaming && !finishing,
+        onRefresh: onRefreshConversation,
+    })
     // A host override wins; otherwise the caps the server publishes (ADR 0102), or none.
     const composerLimits = uploadLimits !== undefined ? uploadLimits : uiConfig.uploadLimits
     const compact = variant === 'embedded'
@@ -794,7 +805,14 @@ function Chat({
     }, [apiUrl, handleSessionChange, shell])
 
     // The widget scrolls its own container so it can live inside any box.
-    const scrollRef = useRef<HTMLDivElement>(null)
+    const scrollRef = useRef<HTMLDivElement | null>(null)
+    // The container mounts after the sign-in gate admits the reader and remounts when the history
+    // panel closes, so the scroll listener follows the element rather than the first render.
+    const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null)
+    const attachScroll = useCallback((el: HTMLDivElement | null) => {
+        scrollRef.current = el
+        setScrollEl(el)
+    }, [])
 
     // Follow the stream unless the reader scrolled up to inspect something;
     // while detached, count the blocks that arrive below the fold.
@@ -813,7 +831,7 @@ function Chat({
     }, [])
 
     useEffect(() => {
-        const el = scrollRef.current
+        const el = scrollEl
         if (!el) return
         const onScroll = () => {
             const nearBottom =
@@ -825,7 +843,7 @@ function Chat({
         }
         el.addEventListener('scroll', onScroll, { passive: true })
         return () => el.removeEventListener('scroll', onScroll)
-    }, [])
+    }, [scrollEl])
 
     useEffect(() => {
         itemCountRef.current = items.length
@@ -978,7 +996,7 @@ function Chat({
                         <ConversationSidebar
                             client={historyClient}
                             activeId={threadId}
-                            refreshKey={`${threadId ?? ''}:${streaming}`}
+                            refreshKey={`${threadId ?? ''}:${streaming}:${refreshTick}`}
                             busyIds={liveConversationIds}
                             onSelect={onOpenConversation}
                             // The rail carries the one "New conversation" button above the list;
@@ -1058,7 +1076,7 @@ function Chat({
                     <HistoryPanel
                         client={historyClient}
                         activeId={threadId}
-                        refreshKey={`${threadId ?? ''}:${streaming}`}
+                        refreshKey={`${threadId ?? ''}:${streaming}:${refreshTick}`}
                         busyIds={liveConversationIds}
                         onOpen={onOpenConversation}
                         onNew={onNewConversation}
@@ -1071,7 +1089,7 @@ function Chat({
                     <>
                 <div className="relative min-h-0 flex-1">
                     <div
-                        ref={scrollRef}
+                        ref={attachScroll}
                         className="h-full overflow-y-auto overscroll-contain"
                     >
                         <main
@@ -1137,11 +1155,12 @@ function Chat({
                                 data-variant="bordered"
                                 data-size="sm"
                                 data-floating
+                                data-round
+                                data-icon-only={newBlocks > 0 ? undefined : true}
+                                aria-label={newBlocks > 0 ? `Scroll to bottom, ${newBlocks} new` : 'Scroll to bottom'}
                             >
                                 <Icon name="arrow-down" />
-                                Scroll to bottom
-                                {newBlocks > 0 &&
-                                    ` · ${newBlocks} new block${newBlocks === 1 ? '' : 's'}`}
+                                {newBlocks > 0 && <span aria-hidden="true">{newBlocks} new</span>}
                             </button>
                         </div>
                     )}

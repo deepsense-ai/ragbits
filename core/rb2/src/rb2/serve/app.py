@@ -384,6 +384,19 @@ def build_fastapi_app(
             raise HTTPException(status_code=404, detail="unknown conversation")
         return payload
 
+    @app.get("/api/conversations/activity")
+    async def get_conversation_activity(
+        conversation_id: Annotated[str, Query(min_length=1)],
+        request: Request,
+        principal: Principal = Depends(get_principal),
+    ) -> dict:
+        """When one conversation last changed — see ``AgentRuntime.conversation_activity``. A single
+        row read, so a client can poll it; unreadable is a 404, same as ``replay``."""
+        payload = await request.app.state.runtime.conversation_activity(principal, conversation_id)
+        if payload is None:
+            raise HTTPException(status_code=404, detail="unknown conversation")
+        return payload
+
     # --- artifact download -----------------------------------------------------------------------
 
     @app.get("/blobs/{blob_id}")

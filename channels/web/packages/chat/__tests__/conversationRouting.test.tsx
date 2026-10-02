@@ -108,5 +108,8 @@ it('reports a server-assigned thread and accepts the host route echo without rep
     await waitFor(() => expect(onChange).toHaveBeenLastCalledWith('created'))
     view.rerender(<ChatWidget {...props} conversationId="created" />)
     expect(context!.store).toBe(store)
-    expect(fetcher).toHaveBeenCalledTimes(1)
+    // The activity poll is a single-row read that the open conversation takes as its baseline;
+    // what must not happen is a replay.
+    const calls = fetcher.mock.calls as unknown as [string][]
+    expect(calls.filter(([url]) => !String(url).includes('/api/conversations/activity'))).toHaveLength(1)
 })

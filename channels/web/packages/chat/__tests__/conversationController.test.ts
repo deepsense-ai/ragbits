@@ -405,3 +405,51 @@ describe('conversations left mid-reply', () => {
         expect(beta.signal.aborted).toBe(true)
     })
 })
+
+describe('ConversationController.refresh', () => {
+    it('folds a turn written elsewhere into the store already on screen', async () => {
+        const { controller, history } = setup()
+        await controller.open('c1')
+        const store = controller.getState().store
+        const later = replay('c1')
+        later.entries.push(
+            { type: 'RUN_STARTED', threadId: 'c1', runId: 'run-2' },
+            { type: 'USER_MESSAGE', id: 'message-2', content: 'from a scheduled task' },
+            { type: 'RUN_FINISHED', threadId: 'c1', runId: 'run-2' },
+        )
+        history.load.mockResolvedValueOnce(later)
+
+        expect(await controller.refresh('c1')).toBe(true)
+
+        expect(controller.getState().store).toBe(store)
+        expect(store.getState().conversation.items.length).toBeGreaterThan(1)
+    })
+
+    it('drops a replay that loaded while the conversation changed on screen', async () => {
+        const runs = captureRuns()
+        const { controller, history } = setup()
+        await controller.open('c1')
+        const load = deferred<ConversationReplay>()
+        history.load.mockReturnValueOnce(load.promise)
+
+        const refreshing = controller.refresh('c1')
+        const store = controller.getState().store
+        await beginTurn(store, runs, 'c1')
+        load.resolve(replay('c1'))
+
+        expect(await refreshing).toBe(false)
+        expect(store.getState().conversation.items.some((item) => JSON.stringify(item).includes('question for c1'))).toBe(true)
+    })
+
+    it('leaves other conversations and a running turn alone', async () => {
+        const runs = captureRuns()
+        const { controller, history } = setup()
+        await controller.open('c1')
+        history.load.mockClear()
+
+        expect(await controller.refresh('c2')).toBe(false)
+        await beginTurn(controller.getState().store, runs, 'c1')
+        expect(await controller.refresh('c1')).toBe(false)
+        expect(history.load).not.toHaveBeenCalled()
+    })
+})

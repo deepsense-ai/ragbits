@@ -78,6 +78,15 @@ async def can_read(db: Database, principal: Principal, conversation_id: str, *, 
     return await _readable(db, principal, conversation_id, access=access) is not None
 
 
+async def conversation_activity(
+    db: Database, principal: Principal, conversation_id: str, *, access: AccessPolicy
+) -> dict | None:
+    if (readable := await _readable(db, principal, conversation_id, access=access)) is None:
+        return None
+    row, _owned, _permission = readable
+    return {"conversation_id": row["conversation_id"], "updated_at": row["updated_at"].isoformat()}
+
+
 async def read_conversation(
     db: Database,
     principal: Principal,

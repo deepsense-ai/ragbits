@@ -285,6 +285,15 @@ export class HistoryClient {
         }))
     }
 
+    /** When one conversation last changed — a single row read, cheap enough to poll. */
+    async activity(conversationId: string, signal?: AbortSignal): Promise<{ updatedAt: string | null }> {
+        const payload = (await this.get(
+            withQuery('/api/conversations/activity', { conversation_id: conversationId }),
+            signal
+        )) as { updated_at?: string | null }
+        return { updatedAt: payload.updated_at ?? null }
+    }
+
     /** One conversation's replay: a foldable log, plus the ratings to re-light its thumbs. */
     async load(conversationId: string, signal?: AbortSignal): Promise<ConversationReplay> {
         const path = withQuery('/api/conversations/replay', {

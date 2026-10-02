@@ -426,6 +426,27 @@ def test_unknown_conversation_404s(client):
     assert _replay(client, "nope").status_code == 404
 
 
+def _activity(client, conversation_id: str):
+    return client.get("/api/conversations/activity", params={"conversation_id": conversation_id})
+
+
+def test_conversation_activity_moves_when_a_turn_lands(client):
+    client.post("/agui", json=_run_payload("conv-a", "hello"))
+    first = _activity(client, "conv-a").json()
+    assert first["conversation_id"] == "conv-a"
+
+    client.post("/agui", json=_run_payload("conv-a", "again", run_id="run-2"))
+    assert _activity(client, "conv-a").json()["updated_at"] > first["updated_at"]
+
+
+def test_conversation_activity_is_as_private_as_the_replay(client, monkeypatch):
+    assert _activity(client, "nope").status_code == 404
+    monkeypatch.setenv("RAGBITS_USER_ID", "alice")
+    client.post("/agui", json=_run_payload("conv-mine", "hello"))
+    monkeypatch.setenv("RAGBITS_USER_ID", "bob")
+    assert _activity(client, "conv-mine").status_code == 404
+
+
 def test_current_context_is_readable_from_inside_a_turn(db_conn, tenant, monkeypatch):
     """rb2.current_context(): a bring-your-own-agent tool has no argument carrying the turn's
     identity, so the app installs it ambiently around the adapter stream — any code the turn runs

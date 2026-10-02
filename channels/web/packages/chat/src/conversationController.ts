@@ -133,6 +133,37 @@ export class ConversationController {
     reload = async (id: string): Promise<boolean> =>
         (await this.navigate(id, false, 'This conversation could not be reloaded.')) === 'opened'
 
+    /**
+     * Fold the server's log of the conversation on screen into the store already showing it, so a
+     * turn written elsewhere appears without replacing the view: the reader keeps their scroll
+     * position and the composer keeps its draft. Does nothing while a turn is in flight here, and
+     * drops the replay if anything happened on screen while it was loading — it would be older
+     * than what the reader is looking at.
+     */
+    refresh = async (id: string): Promise<boolean> => {
+        const { store } = this.onScreen()
+        const quiet = () => {
+            const s = store.getState()
+            return (
+                s.connection !== 'streaming' &&
+                s.phase !== 'finishing' &&
+                (s.refusedDraft === null || s.refusedDraft.taken)
+            )
+        }
+        if (this.disposed || this.pending !== null || ConversationController.idOf(this.onScreen()) !== id || !quiet())
+            return false
+        const before = store.getState().conversation
+        try {
+            const replay = await this.config.history.load(id)
+            if (this.disposed || this.onScreen().store !== store || store.getState().conversation !== before)
+                return false
+            store.loadLog(replay.entries)
+            return true
+        } catch {
+            return false
+        }
+    }
+
     openShare = (token: string): Promise<OpenResult> =>
         this.navigate(token, true, 'This share link could not be opened.')
 

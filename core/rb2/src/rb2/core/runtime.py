@@ -1234,6 +1234,12 @@ class AgentRuntime:
             self.db, principal, conversation_id, access=self.access, hooks=self.turn_hooks
         )
 
+    async def conversation_activity(self, principal: Principal, conversation_id: str) -> dict | None:
+        """When a conversation last changed (``updated_at``), for a channel to notice a turn written
+        elsewhere without listing every conversation or replaying this one. Same reach as
+        :meth:`read_conversation`; anyone it would refuse reads ``None``."""
+        return await _conversations.conversation_activity(self.db, principal, conversation_id, access=self.access)
+
     async def rename_conversation(self, principal: Principal, conversation_id: str, title: str) -> dict | None:
         """Rename an owned conversation without changing its activity ordering.
 

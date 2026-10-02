@@ -416,6 +416,7 @@ shared `turns`/`llm_calls` tables, so `python -m rb2.history report` covers serv
 | `GET /api/config` | UI boot config (`conversation_history: true`) |
 | `GET /api/conversations` | tenant's conversations, latest activity first |
 | `GET /api/conversations/replay?conversation_id=…` | turn-grouped AG-UI event replay (`{turns: [{user, events}]}`) + the ratings on its messages |
+| `GET /api/conversations/activity?conversation_id=…` | when one conversation last changed (`{conversation_id, updated_at}`), cheap enough to poll; same reach as replay |
 | `PATCH /api/conversations` | rename one conversation (`{conversation_id, title}`) |
 | `DELETE /api/conversations?conversation_id=…` | erase one conversation completely |
 | `POST /api/feedback` | rate one assistant message; idempotent upsert. Sending `category`/`comment` writes them (null clears); omitting them keeps the note already stored |
