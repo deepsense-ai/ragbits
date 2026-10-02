@@ -227,6 +227,25 @@ A stored object's ref left behind when its record was removed inside a transacti
 cleanup pass to hand to the storage's async delete.
 _Avoid_: orphan, pending delete, garbage
 
+### onboarding
+
+**Tour**:
+The widget's guided walk over its controls, built when it starts from the ones on screen — found by
+their labels and the workspace entries' test ids (ADR 0149). Offered unprompted to a person whose *onboarding milestone*
+is unset; finishing or dismissing it sets the milestone.
+_Avoid_: onboarding (the extension, not the walk), walkthrough, joyride
+
+**Onboarding milestone**:
+That a person finished the tour — one row per `(tenant, user)`, kept by the server so it follows them
+across devices; the first time is the one kept.
+_Avoid_: user preferences, onboarding flag, completed (bare)
+
+**Release note**:
+One Markdown file per release in the directory the application declares; the newest is what *What's
+new* shows, and its file stem is the id a browser remembers as seen, per application. It opens by
+itself only for a browser that saw an older one; a note dated in the future waits for its day.
+_Avoid_: changelog, announcement, what's-new entry
+
 ### settings
 
 **Settings**:

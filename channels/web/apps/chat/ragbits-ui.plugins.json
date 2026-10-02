@@ -14,8 +14,16 @@
             "path": "../../../../extensions/rb2-feedback/src/rb2.feedback/ui"
         },
         {
+            "id": "files",
+            "path": "../../../../extensions/rb2-files/src/rb2.files/ui"
+        },
+        {
             "id": "memory",
             "path": "../../../../extensions/rb2-memory/src/rb2.memory/ui"
+        },
+        {
+            "id": "onboarding",
+            "path": "../../../../extensions/rb2-onboarding/src/rb2.onboarding/ui"
         },
         {
             "id": "permissions",
@@ -24,10 +32,6 @@
         {
             "id": "search",
             "path": "../../../../extensions/rb2-search/src/rb2.search/ui"
-        },
-        {
-            "id": "files",
-            "path": "../../../../extensions/rb2-files/src/rb2.files/ui"
         },
         {
             "id": "settings",

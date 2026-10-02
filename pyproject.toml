@@ -19,6 +19,7 @@ dependencies = [
     "rb2-feedback",
     "rb2-shares",
     "rb2-settings",
+    "rb2-onboarding",
     "rb2-skills",
     "rb2-bugreports",
     "rb2-permissions",
@@ -65,6 +66,7 @@ rb2-otel = { workspace = true }
 rb2-feedback = { workspace = true }
 rb2-shares = { workspace = true }
 rb2-settings = { workspace = true }
+rb2-onboarding = { workspace = true }
 rb2-skills = { workspace = true }
 rb2-bugreports = { workspace = true }
 rb2-permissions = { workspace = true }
@@ -146,6 +148,7 @@ root_packages = [
     "rb2.provider_kubernetes",
     "rb2.search",
     "rb2.settings",
+    "rb2.onboarding",
     "rb2.shares",
     "rb2.simulations",
     "rb2.skills",
@@ -206,6 +209,7 @@ forbidden_modules = [
     "rb2.provider_kubernetes",
     "rb2.search",
     "rb2.settings",
+    "rb2.onboarding",
     "rb2.shares",
     "rb2.simulations",
     "rb2.skills",
@@ -241,6 +245,7 @@ forbidden_modules = [
     "rb2.provider_kubernetes",
     "rb2.search",
     "rb2.settings",
+    "rb2.onboarding",
     "rb2.simulations",
     "rb2.skills",
     "rb2.workflows",

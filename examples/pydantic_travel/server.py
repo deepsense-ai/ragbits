@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Any
 
 import rb2
+import rb2.onboarding
 import rb2.permissions
 import rb2.settings
 
@@ -254,6 +255,9 @@ app.set_conversation_starters(
 )
 app.set_themes(["deepsense", "deepsense-dark", "default"], default="ragbits")
 app.set_uploads(True)  # the composer's Attach — uploads ride the trailing user message (ADR 0011)
+# First-run guidance (ADR 0149): the tour for a newcomer, and *What's new* — the newest note in this
+# directory, one Markdown file per release — for a reader coming back after a release.
+rb2.onboarding.register(app, tour=True, release_notes=Path(__file__).resolve().parent / "release_notes")
 
 
 if __name__ == "__main__":

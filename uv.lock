@@ -26,6 +26,7 @@ members = [
     "rb2-feedback",
     "rb2-files",
     "rb2-memory",
+    "rb2-onboarding",
     "rb2-otel",
     "rb2-permissions",
     "rb2-provider-kubernetes",
@@ -3659,6 +3660,7 @@ dependencies = [
     { name = "rb2-feedback" },
     { name = "rb2-files" },
     { name = "rb2-memory" },
+    { name = "rb2-onboarding" },
     { name = "rb2-otel" },
     { name = "rb2-permissions" },
     { name = "rb2-provider-kubernetes" },
@@ -3709,6 +3711,7 @@ requires-dist = [
     { name = "rb2-feedback", editable = "extensions/rb2-feedback" },
     { name = "rb2-files", editable = "extensions/rb2-files" },
     { name = "rb2-memory", editable = "extensions/rb2-memory" },
+    { name = "rb2-onboarding", editable = "extensions/rb2-onboarding" },
     { name = "rb2-otel", editable = "extensions/rb2-otel" },
     { name = "rb2-permissions", editable = "extensions/rb2-permissions" },
     { name = "rb2-provider-kubernetes", editable = "launcher/provider-kubernetes" },
@@ -4372,6 +4375,23 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "cryptography", specifier = ">=42" },
+    { name = "fastapi", specifier = ">=0.115" },
+    { name = "rb2", editable = "core/rb2" },
+    { name = "rb2-db", editable = "core/rb2-db" },
+]
+
+[[package]]
+name = "rb2-onboarding"
+version = "0.1.0"
+source = { editable = "extensions/rb2-onboarding" }
+dependencies = [
+    { name = "fastapi" },
+    { name = "rb2" },
+    { name = "rb2-db" },
+]
+
+[package.metadata]
+requires-dist = [
     { name = "fastapi", specifier = ">=0.115" },
     { name = "rb2", editable = "core/rb2" },
     { name = "rb2-db", editable = "core/rb2-db" },

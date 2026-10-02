@@ -27,11 +27,7 @@ export function HeaderPlaceholders() {
     )
 }
 
-const WORKSPACE = [
-    { icon: 'clock', label: 'Scheduled tasks', testId: 'placeholder-scheduled-tasks' },
-    { icon: 'flag', label: 'Take a tour', testId: 'placeholder-tour' },
-    { icon: 'megaphone', label: "What's new", testId: 'placeholder-whats-new' },
-] as const
+const WORKSPACE = [{ icon: 'clock', label: 'Scheduled tasks', testId: 'placeholder-scheduled-tasks' }] as const
 
 /** Workspace entries that do not depend on the open chat — rendered after the plugins' slot in the
  *  rail foot and in the header's overflow menu alike. */

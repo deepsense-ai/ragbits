@@ -14,3 +14,4 @@ export {
 } from './plugins'
 export * from './extension'
 export { useChatPluginContext } from './pluginContext'
+export { safeStorage } from './safeStorage'
