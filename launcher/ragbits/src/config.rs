@@ -178,6 +178,11 @@ impl Config {
 /// The environment variable a deployment injects the record-store DSN through, so the credential
 /// never lands in `config.toml` (`[storage] dsn` is the fallback for a development file).
 pub const ENV_STORAGE_DSN: &str = "RAGBITS_DB_DSN";
+/// The rest of `[storage]` as a project host reads it (`rb2.config.StorageConfig.from_env`).
+pub const ENV_STORAGE_BACKEND: &str = "RAGBITS_DB_BACKEND";
+pub const ENV_STORAGE_PATH: &str = "RAGBITS_DB_PATH";
+pub const ENV_STORAGE_SCHEMA: &str = "RAGBITS_POSTGRES_SCHEMA";
+pub const ENV_STORAGE_POOL_SIZE: &str = "RAGBITS_DB_POOL_SIZE";
 /// The default connection budget one host holds against PostgreSQL when the deployment states none.
 pub const DEFAULT_DB_POOL_SIZE: u32 = 8;
 /// The design's idle timeout for a dedicated runtime: fifteen minutes with no turn running.
@@ -261,16 +266,41 @@ impl StorageConfig {
         self.pool_size.unwrap_or(DEFAULT_DB_POOL_SIZE)
     }
 
-    /// The file a SQLite deployment opens: `path`, else `state/ragbits.sqlite` in the home.
+    /// The file a SQLite deployment opens: `path`, else `state/ragbits.sqlite` in the home. Always
+    /// absolute — a relative `path` is the launcher's working directory's, like `RAGBITS_HOME` — since
+    /// every project host is started in its own project directory and must open this same file.
     pub fn file_path(&self) -> Result<Option<PathBuf>> {
         let name = match self.backend() {
             StorageBackend::Postgres => return Ok(None),
             StorageBackend::Sqlite => "ragbits.sqlite",
         };
         Ok(Some(match &self.path {
-            Some(path) => path.clone(),
+            Some(path) => std::path::absolute(path)?,
             None => home_dir()?.join("state").join(name),
         }))
+    }
+
+    /// The environment a project host needs to open this deployment's record store (ADR 0127).
+    /// Without it a host falls back to the legacy per-instance redb file, which serves no
+    /// `/api/host/*` reads, and every console read of the project comes back unavailable.
+    pub fn host_env(&self) -> Result<Vec<(&'static str, String)>> {
+        let backend = self.backend();
+        let mut env = vec![(ENV_STORAGE_BACKEND, backend.as_str().to_owned())];
+        match backend {
+            StorageBackend::Sqlite => {
+                if let Some(path) = self.file_path()? {
+                    env.push((ENV_STORAGE_PATH, path.to_string_lossy().into_owned()));
+                }
+            }
+            StorageBackend::Postgres => {
+                env.push((ENV_STORAGE_DSN, self.resolved_dsn()?));
+                if let Some(schema) = &self.schema {
+                    env.push((ENV_STORAGE_SCHEMA, schema.clone()));
+                }
+                env.push((ENV_STORAGE_POOL_SIZE, self.pool_size().to_string()));
+            }
+        }
+        Ok(env)
     }
 }
 
@@ -1372,6 +1402,50 @@ mod tests {
         let err =
             toml::from_str::<Config>("[storage]\nbackend = \"mysql\"").unwrap_err().to_string();
         assert!(err.contains("mysql") || err.contains("unknown variant"), "{err}");
+    }
+
+    #[test]
+    fn a_host_is_handed_the_store_the_deployment_names() {
+        let storage = StorageConfig {
+            path: Some(PathBuf::from("/srv/ragbits/record.sqlite")),
+            ..StorageConfig::default()
+        };
+        assert_eq!(
+            storage.host_env().unwrap(),
+            vec![
+                (ENV_STORAGE_BACKEND, "sqlite".to_owned()),
+                (ENV_STORAGE_PATH, "/srv/ragbits/record.sqlite".to_owned()),
+            ]
+        );
+
+        let storage = StorageConfig {
+            backend: Some(StorageBackend::Postgres),
+            dsn: Some("postgresql://x".into()),
+            schema: Some("travel".into()),
+            pool_size: Some(16),
+            ..StorageConfig::default()
+        };
+        let env = storage.host_env().unwrap();
+        assert_eq!(env[0], (ENV_STORAGE_BACKEND, "postgres".to_owned()));
+        assert!(env.contains(&(ENV_STORAGE_SCHEMA, "travel".to_owned())));
+        assert!(env.contains(&(ENV_STORAGE_POOL_SIZE, "16".to_owned())));
+        assert!(env.iter().any(|(key, _)| *key == ENV_STORAGE_DSN));
+    }
+
+    /// A host runs in its own project directory, so a relative `[storage] path` handed over as
+    /// written would open a different file there than the one the deployment named.
+    #[test]
+    fn a_host_is_handed_an_absolute_store_path() {
+        let storage = StorageConfig {
+            path: Some(PathBuf::from("state/record.sqlite")),
+            ..StorageConfig::default()
+        };
+        let env = storage.host_env().unwrap();
+        let (_, path) = env.iter().find(|(key, _)| *key == ENV_STORAGE_PATH).unwrap();
+        assert_eq!(
+            PathBuf::from(path),
+            std::env::current_dir().unwrap().join("state/record.sqlite")
+        );
     }
 
     #[test]

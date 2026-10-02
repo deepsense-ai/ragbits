@@ -36,9 +36,9 @@ const HOP_BY_HOP: &[&str] = &[
     "upgrade",
 ];
 
-/// The console's cookies are launcher identity and must never cross into an agent. They are
-/// path-scoped so browsers no longer send them on agent routes at all — but a *legacy*
-/// root-scoped session cookie from before that scoping still would, and forwarding any of them
+/// The console's cookies are launcher identity and must never cross into an agent. The sessions
+/// are root-scoped and the setup cookie rides every `/api` request (ADR 0148), so browsers send
+/// them on agent routes too — a root project serves its own `/api/*` — and forwarding any of them
 /// would hand an agent backend a credential for the launcher's own admin surface: the session is
 /// a bearer, and the OIDC state is the only thing binding a sign-in to the browser that began it.
 /// Exactly those names are removed; the rest of the cookie header — an agent's own session, the
@@ -116,7 +116,6 @@ fn is_launcher_api(path: &str) -> bool {
         "/api/me",
         "/api/overview",
         "/api/password",
-        "/api/permissions",
         "/api/plugins",
         "/api/provider",
         "/api/registry",
@@ -126,7 +125,11 @@ fn is_launcher_api(path: &str) -> bool {
         "/api/setup",
         "/api/users",
     ];
-    path == "/api"
+    // Claimed as exact paths only: a root project's permissions extension serves
+    // `/api/permissions/{me,scopes,roles,users}` beneath the console's catalog read, and the
+    // widget's scope-gated controls stay shut when `/me` never reaches it.
+    const EXACT: &[&str] = &["/api", "/api/permissions"];
+    EXACT.contains(&path)
         || PREFIXES.iter().any(|prefix| {
             path == *prefix || path.strip_prefix(prefix).is_some_and(|rest| rest.starts_with('/'))
         })
@@ -374,6 +377,7 @@ mod tests {
                 identity.clone(),
             ),
             None,
+            Vec::new(),
         );
         for (name, record) in &config.projects {
             for instance in crate::routing::instances(name, record) {
@@ -437,11 +441,15 @@ mod tests {
             "/api/auth/login/google",
             "/api/auth/callback/google",
             "/api/users-custom",
+            // The permissions extension's own routes, under the console's exact catalog path.
+            "/api/permissions/me",
+            "/api/permissions/scopes",
         ] {
             assert!(!is_launcher_api(path), "{path}");
         }
         for path in [
             "/api",
+            "/api/permissions",
             "/api/aggregate/projects",
             "/api/agents/missing",
             "/api/console/missing",

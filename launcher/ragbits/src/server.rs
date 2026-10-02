@@ -189,6 +189,7 @@ pub async fn up(mut config: Config) -> Result<()> {
             identity.clone(),
             project_handoff.clone(),
             config.server.public_url.clone(),
+            config.storage.host_env()?,
         )),
         // Reached before the listener binds: a provider that is down or speaks another contract
         // version fails boot, the way a config that cannot work does.

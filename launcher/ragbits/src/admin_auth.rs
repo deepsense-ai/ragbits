@@ -597,6 +597,7 @@ mod gate {
                         identity.clone(),
                     ),
                     None,
+                    Vec::new(),
                 ),
             )),
             instances: crate::provider::InstanceView::default(),

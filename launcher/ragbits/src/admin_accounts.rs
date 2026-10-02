@@ -55,10 +55,10 @@ const ADDRESSES: TableDefinition<&str, &str> = TableDefinition::new("admin/addre
 const SESSIONS_BY_EXPIRY: TableDefinition<&str, &str> =
     TableDefinition::new("admin/sessions_by_expiry");
 
-/// The console session cookie, scoped `Path=/ragbits` — the console and its API both live there,
-/// and every agent lives beside them on the same origin, so a root-scoped cookie rode along on
-/// every agent request. The proxy strips it in both directions as well (`crate::proxy`): an agent
-/// can neither read the operator's session nor set one (ADR 0070).
+/// The console session cookie, root-scoped because the console's API (`/api`) and the routes it
+/// still calls under `/ragbits` share no narrower path (ADR 0148). Every agent lives beside them on the same origin, so the
+/// browser attaches it to agent requests too; the proxy strips it in both directions
+/// (`crate::proxy`): an agent can neither read the operator's session nor set one (ADR 0070).
 pub const SESSION_COOKIE: &str = "ragbits_admin_session";
 
 /// The one-flow cookie that mirrors an OIDC `state` into the browser that began the sign-in
@@ -1926,6 +1926,7 @@ mod tests {
 
 // First installation ownership is claimed with a short-lived capability, never a default password.
 const OWNER_SETUP: TableDefinition<&str, &str> = TableDefinition::new("admin/owner_setup");
+/// Scoped `Path=/api`, where every route that reads it lives (ADR 0148).
 pub const SETUP_COOKIE: &str = "ragbits_owner_setup";
 const SETUP_TTL_MS: u64 = 30 * 60 * 1000;
 

@@ -2022,26 +2022,25 @@ mod join_tests {
 // --- console accounts (`crate::admin_accounts`, proposed ADR 0067) -----------------------------
 
 /// The one Set-Cookie writer, so every path that issues or clears the session agrees on its
-/// attributes. `Path=/ragbits` scopes it to the console and its API (ADR 0070 — see below); the
-/// agent proxy strips it before forwarding (`crate::proxy`), so it never crosses into an agent.
-/// `Secure` follows the deployment's own statement of how browsers reach it (`server.public_url`).
+/// attributes. Root-scoped (ADR 0148): the console's API lives at `/api`, but it still reaches
+/// `/ragbits/api/console/reports/triage` and the gated `/ragbits/metrics`, and no narrower path covers
+/// both. The agent proxy strips it in both directions (`crate::proxy`), so it never crosses into an
+/// agent. `Secure` follows the deployment's own statement of how browsers
+/// reach it (`server.public_url`).
 fn session_cookie(value: &str, max_age_secs: i64, secure: bool) -> String {
     let secure = if secure { "; Secure" } else { "" };
-    // Path=/ragbits, not /: the console and its API both live under /ragbits, and every agent lives
-    // beside them on the same origin — a root-scoped cookie rode along on every agent request,
-    // which is one half of how an agent page could act as the operator (ADR 0070). The
-    // launcher's own home page at `/` is a redirect to /admin/ and needs no cookie.
     format!(
-        "{}={value}; HttpOnly; SameSite=Lax; Path=/ragbits; Max-Age={max_age_secs}{secure}",
+        "{}={value}; HttpOnly; SameSite=Lax; Path=/; Max-Age={max_age_secs}{secure}",
         admin_accounts::SESSION_COOKIE
     )
 }
 
-/// An expiry `Set-Cookie` for the pre-Path=/ragbits root-scoped session cookie.
-fn legacy_root_cookie_clear(secure: bool) -> String {
+/// An expiry `Set-Cookie` for the `Path=/ragbits` session cookie ADR 0070 issued, from when the
+/// console and its API lived under `/ragbits` (ADR 0148).
+fn legacy_ragbits_cookie_clear(secure: bool) -> String {
     let secure = if secure { "; Secure" } else { "" };
     format!(
-        "{}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0{secure}",
+        "{}=; HttpOnly; SameSite=Lax; Path=/ragbits; Max-Age=0{secure}",
         admin_accounts::SESSION_COOKIE
     )
 }
@@ -2075,20 +2074,21 @@ fn append_cookie(response: &mut Response, cookie: &str) {
     }
 }
 
-/// Append the session cookie and the legacy-root clear to a response — the one writer every path
+/// Append the session cookie and the legacy `/ragbits` clear to a response — the one writer every path
 /// that issues or clears a session uses (login, logout, and the OIDC callback).
 ///
 /// Appended, never set through axum's header-tuple form: that form REPLACES same-named headers, so
 /// the legacy clear would overwrite the session cookie — every login a logout. And the legacy clear
-/// must ride *every* issuance, or a browser holding a pre-Path=/ragbits cookie ends up with two
-/// `ragbits_admin_session` cookies and trips the duplicate-refusal 400 (ADR 0070).
+/// must ride *every* issuance, or a browser holding a `Path=/ragbits` cookie ends up with two
+/// `ragbits_admin_session` cookies on any `/ragbits` request and trips the duplicate-refusal 400
+/// (ADR 0070, ADR 0148).
 fn set_session_cookie(
     mut response: Response,
     value: &str,
     max_age_secs: i64,
     secure: bool,
 ) -> Response {
-    for cookie in [session_cookie(value, max_age_secs, secure), legacy_root_cookie_clear(secure)] {
+    for cookie in [session_cookie(value, max_age_secs, secure), legacy_ragbits_cookie_clear(secure)] {
         if let Ok(header) = hyper::header::HeaderValue::from_str(&cookie) {
             response.headers_mut().append(hyper::header::SET_COOKIE, header);
         }
@@ -3443,7 +3443,7 @@ pub async fn console_callback(
 
 #[cfg(test)]
 mod cookie_tests {
-    use super::{legacy_root_cookie_clear, set_session_cookie};
+    use super::{legacy_ragbits_cookie_clear, set_session_cookie};
     use crate::admin_accounts::SESSION_COOKIE;
     use axum::http::{header::SET_COOKIE, StatusCode};
     use axum::response::IntoResponse;
@@ -3690,9 +3690,9 @@ mod cookie_tests {
         assert_eq!(renamed.status(), StatusCode::OK, "and your own profile is still yours to edit");
     }
 
-    /// ADR 0070: every path that issues a session must also clear the pre-Path=/ragbits
-    /// cookie, or an upgraded browser carries two `ragbits_admin_session` cookies and trips the
-    /// duplicate-refusal 400 on its next request. `set_session_cookie` is the one writer, so this
+    /// ADR 0148: every path that issues a session must also clear the `Path=/ragbits` cookie
+    /// ADR 0070 issued, or an upgraded browser carries two `ragbits_admin_session` cookies and trips
+    /// the duplicate-refusal 400 on its next `/ragbits` request. `set_session_cookie` is the one writer, so this
     /// guards login, logout and the OIDC callback at once.
     #[test]
     fn every_session_issuance_also_clears_the_legacy_cookie() {
@@ -3707,22 +3707,45 @@ mod cookie_tests {
 
         assert_eq!(cookies.len(), 2, "session + legacy clear, appended not replaced");
         let session = cookies.iter().find(|c| c.contains("the-session")).unwrap();
-        assert!(session.contains("Path=/ragbits"), "the real cookie is scoped to /ragbits");
+        assert!(
+            session.contains("Path=/;"),
+            "the real cookie reaches /admin and /api, so it is root-scoped"
+        );
         assert!(session.contains("Secure"));
-        let legacy =
-            cookies.iter().find(|c| c.contains("Path=/;") || c.contains("Path=/ ")).unwrap();
+        let legacy = cookies.iter().find(|c| c.contains("Path=/ragbits;")).unwrap();
         assert!(
             legacy.contains(&format!("{SESSION_COOKIE}=;")),
-            "the legacy clear is an empty value at Path=/"
+            "the legacy clear is an empty value at Path=/ragbits"
         );
         assert!(legacy.contains("Max-Age=0"));
     }
 
+    /// ADR 0148: the setup link is opened at `/ragbits/setup`, but every route that reads its cookie is
+    /// under `/api` — scoped anywhere else, the browser never sends it back and the first owner
+    /// can never be created.
+    #[tokio::test]
+    async fn the_setup_link_scopes_its_cookie_to_the_api() {
+        use axum::extract::{Query, State};
+
+        let state = crate::admin_auth::test_state();
+        let token = crate::admin_accounts::owner_setup_token(&state.registry).unwrap().unwrap();
+        let response = super::setup_link(State(state), Query(super::SetupQuery { token })).await;
+
+        let cookie = response
+            .headers()
+            .get_all(SET_COOKIE)
+            .iter()
+            .filter_map(|value| value.to_str().ok())
+            .find(|value| value.starts_with(crate::admin_accounts::SETUP_COOKIE))
+            .expect("the setup link sets its cookie");
+        assert!(cookie.contains("Path=/api;"), "{cookie}");
+    }
+
     #[test]
-    fn the_legacy_clear_is_a_root_scoped_expiry() {
-        let clear = legacy_root_cookie_clear(false);
+    fn the_legacy_clear_is_a_ragbits_scoped_expiry() {
+        let clear = legacy_ragbits_cookie_clear(false);
         assert!(clear.starts_with(&format!("{SESSION_COOKIE}=;")));
-        assert!(clear.contains("Path=/;") && clear.contains("Max-Age=0"));
+        assert!(clear.contains("Path=/ragbits;") && clear.contains("Max-Age=0"));
         assert!(!clear.contains("Secure"));
     }
 }
@@ -5027,6 +5050,11 @@ pub async fn vector_search(
     .await
 }
 
+/// The owner-setup cookie's scope (ADR 0148): every route that reads it — `/api/session`,
+/// `/api/setup` and `/api/auth/callback/{provider}` — is under `/api`, so it never rides along to
+/// the console shell, the legacy `/ragbits` routes or a non-root agent.
+const SETUP_COOKIE_PATH: &str = "/api";
+
 fn setup_token(headers: &hyper::HeaderMap) -> Option<String> {
     match admin_accounts::cookie_value(headers, admin_accounts::SETUP_COOKIE) {
         admin_accounts::CookieLookup::One(value) => Some(value),
@@ -5052,7 +5080,7 @@ pub async fn setup_link(
                 append_cookie(
                     &mut response,
                     &format!(
-                        "{}={}; HttpOnly; SameSite=Lax; Path=/ragbits; Max-Age=1800{}",
+                        "{}={}; HttpOnly; SameSite=Lax; Path={SETUP_COOKIE_PATH}; Max-Age=1800{}",
                         admin_accounts::SETUP_COOKIE,
                         query.token,
                         if cookies_secure(&state).await { "; Secure" } else { "" },
@@ -5126,7 +5154,7 @@ pub async fn setup_password(
             append_cookie(
                 &mut response,
                 &format!(
-                    "{}=; HttpOnly; SameSite=Lax; Path=/ragbits; Max-Age=0{}",
+                    "{}=; HttpOnly; SameSite=Lax; Path={SETUP_COOKIE_PATH}; Max-Age=0{}",
                     admin_accounts::SETUP_COOKIE,
                     if secure { "; Secure" } else { "" }
                 ),
@@ -5158,7 +5186,7 @@ fn clear_setup_cookie(response: &mut Response, secure: bool) {
     append_cookie(
         response,
         &format!(
-            "{}=; HttpOnly; SameSite=Lax; Path=/ragbits; Max-Age=0{}",
+            "{}=; HttpOnly; SameSite=Lax; Path={SETUP_COOKIE_PATH}; Max-Age=0{}",
             admin_accounts::SETUP_COOKIE,
             if secure { "; Secure" } else { "" }
         ),

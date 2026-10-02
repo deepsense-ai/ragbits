@@ -173,14 +173,6 @@ app.use(auth(sign_in_providers(declared_roles())))
 procedures = skills(Path(__file__).resolve().parent.parent / "_shared" / "skills")
 app.use(procedures)
 
-# What an operator may grant, and therefore what a role can be built out of: every gated connection
-# and every restricted procedure, each naming the scope it derives from its own id (ADR 0143).
-# Assembled here, from the catalogs that already name them, so adding a gated connection does not
-# also mean typing its name into a second place — and so a role builder cannot offer a tick no gate
-# reads. Composed by the app rather than discovered: an extension reaching into another's catalog
-# would be a dependency the packaging refuses, and two method calls are the smaller thing.
-rb2.permissions.register(app, scopes=[*(conns.scopes() if conns else []), *procedures.scopes()])
-
 
 class Preferences(BaseModel):
     """The user's own settings — the form behind the widget's *Settings* workspace entry, stored per
@@ -193,12 +185,23 @@ class Preferences(BaseModel):
 
 rb2.settings.register(app, form=Preferences.model_json_schema())
 
+# What an operator may grant, and therefore what a role can be built out of: every gated connection
+# and every restricted procedure, each naming the scope it derives from its own id (ADR 0143).
+# Assembled here, from the catalogs that already name them, so adding a gated connection does not
+# also mean typing its name into a second place — and so a role builder cannot offer a tick no gate
+# reads. Composed by the app rather than discovered: an extension reaching into another's catalog
+# would be a dependency the packaging refuses, and two method calls are the smaller thing.
+#
 # What the widget shows only to some people. `ui:preview` gates the prototype controls (ADR 0142):
 # conferred by every declared role by default, and revocable per user from the console's
 # permissions page — a deny there hides them for that person alone.
 rb2.permissions.register(
     app,
-    scopes=[("ui:preview", "See the widget's preview controls (usage, export, scheduled tasks, model choice)")],
+    scopes=[
+        *(conns.scopes() if conns else []),
+        *procedures.scopes(),
+        ("ui:preview", "See the widget's preview controls (usage, export, scheduled tasks, model choice)"),
+    ],
     roles={role: ["ui:preview"] for role in declared_roles()},
     role_names=declared_roles(),
 )
