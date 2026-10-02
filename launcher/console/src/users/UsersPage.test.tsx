@@ -191,6 +191,19 @@ describe('the overrides editor', () => {
         expect(body.overrides[0].expires_at).toBeTruthy()
     })
 
+    it('the permission list stays open while it scrolls, and closes when the page does', async () => {
+        await expand('scout@corp')
+        fireEvent.click(screen.getByRole('button', { name: 'Add a permission' }))
+        fireEvent.click(screen.getByRole('button', { name: 'Permission' }))
+        const list = screen.getByRole('listbox', { name: 'Permission' })
+
+        fireEvent.scroll(list)
+        expect(screen.queryByRole('listbox', { name: 'Permission' })).not.toBeNull()
+
+        fireEvent.scroll(document)
+        await waitFor(() => expect(screen.queryByRole('listbox', { name: 'Permission' })).toBeNull())
+    })
+
     // The whole point of an editor over a set: the save is refused until something changed, so an
     // operator who opened a row to look does not write an identical list back over somebody's.
     it('save is disabled until the set actually changes', async () => {
