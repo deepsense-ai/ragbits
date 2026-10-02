@@ -36,6 +36,8 @@ import './workflows.css'
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
 /** How often a background run the dialog started is asked for its status. */
 const POLL_MS = 2_000
+/** How often an open Runs tab re-reads the history, so runs started elsewhere show up. */
+export const RUNS_REFRESH_MS = 10_000
 
 export function WorkflowsPage({
   projects,
@@ -732,6 +734,16 @@ function WorkflowEditor({
     return () => controller.abort()
   }, [api, base, mode, loadRuns])
   useEffect(() => {
+    if (mode !== 'config' || tab !== 'runs') return
+    const controller = new AbortController()
+    void loadRuns(controller.signal)
+    const timer = setInterval(() => void loadRuns(controller.signal), RUNS_REFRESH_MS)
+    return () => {
+      controller.abort()
+      clearInterval(timer)
+    }
+  }, [mode, tab, loadRuns])
+  useEffect(() => {
     if (!busy) return
     const leaving = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = '' }
     addEventListener('beforeunload', leaving)
@@ -980,30 +992,42 @@ function WorkflowEditor({
                 ) : runs.length === 0 ? (
                   <p className="workflowNote">No runs yet.</p>
                 ) : (
-                  runs.map((r) => (
-                    <details key={r.id} className="runRow">
-                      <summary>
+                  runs.map((r) => {
+                    const heading = (
+                      <>
                         <span className={`pill ${tone(r.status)}`}>
                           {r.status}
                         </span>
                         <span className="mono">
                           {new Date(r.started_at).toLocaleString()}
                         </span>
-                      </summary>
-                      <p>{r.summary || '(no summary)'}</p>
-                      {r.error && <p className="error">{r.error}</p>}
-                      {r.cancellable && canCancel(r) && (
-                        <button
-                          type="button"
-                          className="btn small"
-                          disabled={cancelling !== ''}
-                          onClick={() => void cancel(r.id)}
-                        >
-                          {cancelling === r.id ? 'Cancelling…' : 'Cancel run'}
-                        </button>
-                      )}
-                    </details>
-                  ))
+                      </>
+                    )
+                    // Nothing to expand into: a plain row, not a disclosure that opens onto nothing.
+                    if (!r.summary && !r.error && !(r.cancellable && canCancel(r)))
+                      return (
+                        <div key={r.id} className="runRow plain">
+                          <div className="runHeading">{heading}</div>
+                        </div>
+                      )
+                    return (
+                      <details key={r.id} className="runRow">
+                        <summary>{heading}</summary>
+                        {r.summary && <p>{r.summary}</p>}
+                        {r.error && <p className="error">{r.error}</p>}
+                        {r.cancellable && canCancel(r) && (
+                          <button
+                            type="button"
+                            className="btn small"
+                            disabled={cancelling !== ''}
+                            onClick={() => void cancel(r.id)}
+                          >
+                            {cancelling === r.id ? 'Cancelling…' : 'Cancel run'}
+                          </button>
+                        )}
+                      </details>
+                    )
+                  })
                 )}
               </div>
             ) : config ? (

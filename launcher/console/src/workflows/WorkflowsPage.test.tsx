@@ -7,7 +7,7 @@ import {
   within,
 } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { WorkflowsPage } from './WorkflowsPage'
+import { RUNS_REFRESH_MS, WorkflowsPage } from './WorkflowsPage'
 import { describeRefusal } from './api'
 import type { WorkflowDescriptor } from './types'
 
@@ -65,7 +65,8 @@ let sent: { url: string; method: string; body: any }[],
   listed: WorkflowDescriptor[] | null,
   storedConfig: Record<string, unknown>,
   runReply: { status: number; data: unknown } | null,
-  statusReplies: unknown[]
+  statusReplies: unknown[],
+  runsReply: unknown[] | null
 beforeEach(() => {
   sent = []
   refuseSave = false
@@ -73,6 +74,7 @@ beforeEach(() => {
   storedConfig = { text: 'old', fixed: 'original' }
   runReply = null
   statusReplies = []
+  runsReply = null
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
@@ -100,7 +102,7 @@ beforeEach(() => {
       if (url.includes('/timeseries'))
         return response({ range: '7d', bucket_seconds: 86400, buckets: [] })
       if (url.includes('/runs?'))
-        return response([
+        return response(runsReply ?? [
           {
             id: 'r1',
             status: 'failed',
@@ -428,4 +430,33 @@ it('keeps fixed bindings behind one collapsed disclosure', async () => {
   fireEvent.click(disclosure)
   expect(disclosure).toHaveAttribute('aria-expanded', 'true')
   expect(screen.getByText('original')).toBeInTheDocument()
+})
+
+it('re-reads the run history only while the Runs tab is open', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  try {
+    mount('workflows.read')
+    fireEvent.click(await screen.findByRole('button', { name: 'View Demo' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Runs' }))
+    expect(await screen.findByText('Failed attempt')).toBeInTheDocument()
+    const reads = () => sent.filter((s) => s.url.includes('/runs?')).length
+    const before = reads()
+    await vi.advanceTimersByTimeAsync(RUNS_REFRESH_MS)
+    await waitFor(() => expect(reads()).toBe(before + 1))
+    fireEvent.click(screen.getByRole('button', { name: 'Configuration' }))
+    const left = reads()
+    await vi.advanceTimersByTimeAsync(RUNS_REFRESH_MS * 2)
+    expect(reads()).toBe(left)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('shows a run with nothing to add as a plain row rather than a disclosure', async () => {
+  runsReply = [{ id: 'r2', status: 'success', started_at: '2026-09-09T10:00:00Z', summary: '', error: null }]
+  mount('workflows.read')
+  fireEvent.click(await screen.findByRole('button', { name: 'View Demo' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Runs' }))
+  const status = await screen.findByText('success')
+  expect(status.closest('details')).toBeNull()
 })

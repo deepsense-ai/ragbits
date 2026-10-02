@@ -164,6 +164,7 @@
 .runRow summary::before{content:'';width:6px;height:6px;border-right:1.5px solid var(--ink-faint);border-bottom:1.5px solid var(--ink-faint);transform:rotate(-45deg);transition:transform .15s;flex:none}
 .runRow[open] summary::before{transform:rotate(45deg)}
 .runRow .mono{color:var(--ink-dim)}
+.runRow.plain .runHeading{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--body);padding-left:16px}
 .runRow p{margin:10px 0 0 16px;font-size:13px;line-height:1.5;color:var(--body)}
 .runRow .error{margin-top:8px}
 /* --- RJSF form fields: the shell's field scale, stacked with the console's spacing. */
