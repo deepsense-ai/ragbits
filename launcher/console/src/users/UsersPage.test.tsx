@@ -72,7 +72,7 @@ const DIRECTORIES: Record<string, { providers: string[]; roles?: string[] }> = {
 
 const answer = (url: string): unknown => {
     if (url.startsWith('/api/agents/')) {
-        return { directory: DIRECTORIES[decodeURIComponent(url.split('/')[4])] ?? { providers: [] } }
+        return { directory: DIRECTORIES[decodeURIComponent(url.split('/')[3])] ?? { providers: [] } }
     }
     if (url.startsWith('/api/users')) return USERS
     if (url === '/api/roles') return ROLES
@@ -198,6 +198,9 @@ describe('the overrides editor', () => {
         const list = screen.getByRole('listbox', { name: 'Permission' })
 
         fireEvent.scroll(list)
+        expect(screen.queryByRole('listbox', { name: 'Permission' })).not.toBeNull()
+        // A filter longer than its input scrolls the input itself.
+        fireEvent.scroll(screen.getByRole('combobox', { name: 'Permission' }))
         expect(screen.queryByRole('listbox', { name: 'Permission' })).not.toBeNull()
 
         fireEvent.scroll(document)

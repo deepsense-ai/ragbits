@@ -282,13 +282,56 @@ describe('foldLog', () => {
             ])
         })
 
-        it('keeps a decided card decided when its id is raised again', () => {
+        it('asks again with a new card when an answered id is raised again', () => {
+            // Ids are deterministic over the call: a declined call the user later asks for again
+            // comes back under the same id, and the server is waiting for an answer to it.
             const log = [
                 finished('c1'),
                 { type: 'CONFIRMATION_RESPONSE', confirmationId: 'c1', confirmed: false } as LogEntry,
                 finished('c1'),
             ]
-            expect(cards(log)).toEqual([['c1', 'declined']])
+            expect(cards(log)).toEqual([
+                ['c1', 'declined'],
+                ['c1', 'pending'],
+            ])
+            expect(foldLog(log).status).toBe('awaiting-confirmation')
+
+            const answered = foldLog([
+                ...log,
+                { type: 'CONFIRMATION_RESPONSE', confirmationId: 'c1', confirmed: true } as LogEntry,
+            ])
+            const decided = answered.items.filter((item): item is ConfirmationItem => item.kind === 'confirmation')
+            expect(decided.map((item) => item.decision)).toEqual(['declined', 'confirmed'])
+            expect(new Set(decided.map((item) => item.key)).size).toBe(2)
+        })
+
+        it('gives every confirmation without an id its own card', () => {
+            const anonymous = (tool: string) => ({
+                reason: 'tool_confirmation',
+                metadata: { tool_name: tool, arguments: {} },
+            })
+            const conv = foldLog([
+                {
+                    type: 'RUN_FINISHED',
+                    outcome: { type: 'interrupt', interrupts: [anonymous('first'), anonymous('second')] },
+                } as LogEntry,
+            ])
+            const shown = conv.items.filter((item): item is ConfirmationItem => item.kind === 'confirmation')
+            expect(shown.map((item) => item.toolName)).toEqual(['first', 'second'])
+        })
+
+        it('skips a malformed decisions record instead of failing the fold', () => {
+            const malformed = (value: unknown): LogEntry => ({
+                type: 'CUSTOM',
+                name: 'ragbits.resume_decisions',
+                value,
+            })
+            const log = [
+                finished('c1'),
+                malformed({ decisions: {} }),
+                malformed({ decisions: [{ interrupt_id: 'c1', approved: 'yes' }, null] }),
+            ]
+            expect(cards(log)).toEqual([['c1', 'pending']])
         })
 
         it('replays stored resume decisions so answered cards stay answered after a reload', () => {

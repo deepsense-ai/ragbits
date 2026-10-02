@@ -33,6 +33,7 @@ from typing import Any
 from ag_ui.core import Interrupt, RunAgentInput, RunFinishedEvent, RunFinishedInterruptOutcome
 from ragbits.agents import AgentRunContext
 from ragbits.agents.confirmation import ConfirmationRequest
+from rb2.core.events import resume_approved
 
 #: ``Interrupt.reason`` for a tool awaiting approval — the value the frontend's
 #: ``ConfirmationInterruptMetadata`` contract is keyed on.
@@ -83,15 +84,8 @@ def confirmations_from_resume(run_input: RunAgentInput) -> list[dict[str, Any]]:
     say ``approved``, and raising on it here would kill the turn mid-stream, after RUN_STARTED,
     instead of denying the tool with a reason the user can see.
     """
-    entries = run_input.resume or []
     return [
-        {
-            "confirmation_id": entry.interrupt_id,
-            "confirmed": entry.status == "resolved"
-            and isinstance(entry.payload, dict)
-            and bool(entry.payload.get("approved")),
-        }
-        for entry in entries
+        {"confirmation_id": entry.interrupt_id, "confirmed": resume_approved(entry)} for entry in run_input.resume or []
     ]
 
 

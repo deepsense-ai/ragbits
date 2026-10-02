@@ -87,7 +87,7 @@ describe('ScopesPage', () => {
         expect(screen.queryByRole('button', { name: /add scope/i })).toBeNull()
         expect(screen.queryByRole('button', { name: /remove scope/i })).toBeNull()
         // Every call went to the launcher, carrying the tenant it answered with.
-        for (const call of sent) expect(call.url).toMatch(/^\/ragbits\/api\/agents\/travel\/permissions\//)
+        for (const call of sent) expect(call.url).toMatch(/^\/api\/agents\/travel\/permissions\//)
         expect(sent.some((call) => call.url.includes('tenant=acme'))).toBe(true)
         expect(sent.every((call) => !call.url.includes('/api/permissions/'))).toBe(true)
     })

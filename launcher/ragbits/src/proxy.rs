@@ -377,7 +377,7 @@ mod tests {
                 identity.clone(),
             ),
             None,
-            Vec::new(),
+            crate::config::StorageConfig::default(),
         );
         for (name, record) in &config.projects {
             for instance in crate::routing::instances(name, record) {

@@ -45,7 +45,8 @@ export function isNewer(latest: string, seen: string): boolean {
  */
 export function widgetRoot(anchor: HTMLElement): HTMLElement | null {
     for (let element = anchor.parentElement; element; element = element.parentElement) {
-        if (getComputedStyle(element).position !== 'static') return element
+        const { position } = getComputedStyle(element)
+        if (position && position !== 'static') return element
     }
     return null
 }
@@ -71,8 +72,10 @@ export function OnboardingUi({ ctx }: { ctx: ChatPluginUiContext }) {
     )
     const seenKey = useMemo(() => seenNotesKey(ctx.apiUrl), [ctx.apiUrl])
     const anchorRef = useRef<HTMLSpanElement>(null)
-    const [root, setRoot] = useState<HTMLElement | null>(null)
-    useLayoutEffect(() => setRoot(anchorRef.current && widgetRoot(anchorRef.current)), [])
+    // `undefined` until measured; `null` when the plugin sits in no positioned widget, where the
+    // tour has nothing to run in but the release notes must still arrive.
+    const [root, setRoot] = useState<HTMLElement | null | undefined>(undefined)
+    useLayoutEffect(() => setRoot(anchorRef.current ? widgetRoot(anchorRef.current) : null), [])
 
     const [notes, setNotes] = useState<ReleaseNotes | null>(null)
     // The tour waits for this: its What's new stop exists only once the note has arrived.
@@ -116,7 +119,11 @@ export function OnboardingUi({ ctx }: { ctx: ChatPluginUiContext }) {
             setPhase('idle')
             return
         }
-        if (!root || !notesSettled) return
+        if (root === undefined || !notesSettled) return
+        if (root === null) {
+            setPhase('idle')
+            return
+        }
         const controller = new AbortController()
         setPhase('loading')
         fetchTourCompleted(request, controller.signal)

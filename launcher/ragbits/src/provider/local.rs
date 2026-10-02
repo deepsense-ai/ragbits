@@ -50,9 +50,9 @@ pub struct LocalProvider {
     /// Always set: every instance learns where to read its own project's configuration.
     project_config: crate::project_config::ProjectHandoff,
     public_url: Option<String>,
-    /// `[storage]` as every instance's environment (`StorageConfig::host_env`): the record store
-    /// the project hosts own (ADR 0127), resolved once at boot.
-    storage_env: Vec<(&'static str, String)>,
+    /// `[storage]`, rendered per project as its host's environment (`StorageConfig::host_env`):
+    /// the record store the project hosts own (ADR 0127).
+    storage: crate::config::StorageConfig,
 }
 
 impl LocalProvider {
@@ -98,7 +98,7 @@ impl LocalProvider {
         identity: Arc<crate::identity::LauncherIdentity>,
         project_config: crate::project_config::ProjectHandoff,
         public_url: Option<String>,
-        storage_env: Vec<(&'static str, String)>,
+        storage: crate::config::StorageConfig,
     ) -> Arc<Self> {
         Arc::new(Self {
             children: Mutex::new(HashMap::new()),
@@ -107,7 +107,7 @@ impl LocalProvider {
             identity,
             project_config,
             public_url,
-            storage_env,
+            storage,
         })
     }
 
@@ -237,7 +237,7 @@ impl LocalProvider {
         }
         // The record store the deployment's `[storage]` names. Set before the env file merges, like
         // BASE_URL, so a project can still point its host elsewhere.
-        cmd.envs(self.storage_env.iter().map(|(key, value)| (*key, value)));
+        cmd.envs(self.storage.host_env(name)?);
         if let Some(env_file) = env_file {
             for (key, value) in read_env_file(&run_path.join(env_file))? {
                 cmd.env(key, value);

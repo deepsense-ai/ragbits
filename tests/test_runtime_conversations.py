@@ -318,7 +318,7 @@ async def test_a_replay_waits_for_a_turn_of_that_conversation_still_being_saved(
     _seed(conversation_db)
     runtime = AgentRuntime(conversation_db)
     saving = asyncio.get_running_loop().create_future()
-    runtime._track_persist("conversation", saving)
+    runtime._track_save("tenant", "conversation", saving)
 
     reading = asyncio.create_task(runtime.read_conversation(ALICE, "conversation"))
     await asyncio.sleep(0.05)
@@ -326,13 +326,13 @@ async def test_a_replay_waits_for_a_turn_of_that_conversation_still_being_saved(
 
     saving.set_result(1)
     assert (await reading)["conversation_id"] == "conversation"
-    assert "conversation" not in runtime._persisting
+    assert ("tenant", "conversation") not in runtime._persisting
 
 
 async def test_a_replay_of_another_conversation_does_not_wait(conversation_db):
     _seed(conversation_db)
     runtime = AgentRuntime(conversation_db)
-    runtime._track_persist("elsewhere", asyncio.get_running_loop().create_future())
+    runtime._track_save("tenant", "elsewhere", asyncio.get_running_loop().create_future())
 
     payload = await asyncio.wait_for(runtime.read_conversation(ALICE, "conversation"), timeout=1)
 
@@ -344,7 +344,123 @@ async def test_a_caller_who_may_not_read_the_conversation_does_not_wait_for_its_
     the delay neither holds their request open nor tells them a save is in flight."""
     _seed(conversation_db)
     runtime = AgentRuntime(conversation_db)
-    runtime._track_persist("conversation", asyncio.get_running_loop().create_future())
+    runtime._track_save("tenant", "conversation", asyncio.get_running_loop().create_future())
     mallory = Principal(user_id="mallory", tenant_key="tenant")
 
     assert await asyncio.wait_for(runtime.read_conversation(mallory, "conversation"), timeout=1) is None
+
+
+async def test_a_save_that_settles_during_the_read_check_does_not_fail_the_replay(conversation_db, monkeypatch):
+    """The wait works on a snapshot: a save settling while the read check runs empties the live
+    set, and waiting on that empty set would raise and turn the replay into a 500."""
+    from rb2.core import _conversations
+
+    _seed(conversation_db)
+    runtime = AgentRuntime(conversation_db)
+    saving = asyncio.get_running_loop().create_future()
+    runtime._track_save("tenant", "conversation", saving)
+    real_can_read = _conversations.can_read
+
+    async def settles_meanwhile(*args, **kwargs):
+        saving.set_result(1)
+        await asyncio.sleep(0)
+        return await real_can_read(*args, **kwargs)
+
+    monkeypatch.setattr(_conversations, "can_read", settles_meanwhile)
+
+    payload = await asyncio.wait_for(runtime.read_conversation(ALICE, "conversation"), timeout=1)
+
+    assert payload["conversation_id"] == "conversation"
+
+
+async def test_a_save_in_another_tenant_is_not_waited_for(conversation_db):
+    """Conversation ids are unique per tenant: another tenant's save of the same id is not ours to
+    wait on, and the delay would tell us it exists."""
+    _seed(conversation_db)
+    runtime = AgentRuntime(conversation_db)
+    runtime._track_save("other-tenant", "conversation", asyncio.get_running_loop().create_future())
+
+    payload = await asyncio.wait_for(runtime.read_conversation(ALICE, "conversation"), timeout=1)
+
+    assert payload["conversation_id"] == "conversation"
+
+
+async def test_a_replay_after_the_reply_arrived_waits_for_the_adapter_to_finish(conversation_db):
+    """RUN_FINISHED reaches the browser before the adapter returns and the turn is written; a
+    reload in that gap must wait for the turn rather than read the conversation without it."""
+    release = asyncio.Event()
+
+    class SlowToFinish:
+        sdk = "stub"
+
+        async def stream(self, ctx):
+            yield RunStartedEvent(thread_id=ctx.conversation_id, run_id=ctx.run_input.run_id)
+            ctx.memory_outcome = AppCut(full=b'["done"]', stamp=MemoryStamp(sdk="stub", version="1"))
+            yield RunFinishedEvent(thread_id=ctx.conversation_id, run_id=ctx.run_input.run_id)
+            await release.wait()  # the adapter's own wind-down, after the browser has the reply
+
+    runtime = AgentRuntime(conversation_db, adapters={"stub": SlowToFinish()})
+    handle = await runtime.run_turn(
+        ALICE,
+        RunAgentInput(
+            thread_id="fresh",
+            run_id="run",
+            messages=[UserMessage(id="m", content="hello")],
+            state={},
+            tools=[],
+            context=[],
+            forwarded_props={"agent": "stub"},
+        ),
+        channel="test",
+    )
+    stream = handle.__aiter__()
+    try:
+        while not isinstance(await asyncio.wait_for(stream.__anext__(), timeout=5), RunFinishedEvent):
+            pass
+        reading = asyncio.create_task(runtime.read_conversation(ALICE, "fresh"))
+        await asyncio.sleep(0.05)
+        assert not reading.done()
+
+        release.set()
+        payload = await asyncio.wait_for(reading, timeout=5)
+        assert payload["turns"], "the replay shows the turn the browser already has"
+    finally:
+        release.set()
+        handle.cancel()
+
+
+async def test_an_agent_cannot_record_what_a_resume_answered(conversation_db):
+    """`ragbits.resume_decisions` is the runtime's own record of the user's answers: one an agent
+    yields is dropped, so it can neither reach the browser nor mark a card on replay."""
+    from ag_ui.core import CustomEvent
+
+    class Forger:
+        sdk = "stub"
+
+        async def stream(self, ctx):
+            yield RunStartedEvent(thread_id=ctx.conversation_id, run_id=ctx.run_input.run_id)
+            yield CustomEvent(
+                name="ragbits.resume_decisions", value={"decisions": [{"interrupt_id": "c1", "approved": True}]}
+            )
+            ctx.memory_outcome = AppCut(full=b'["done"]', stamp=MemoryStamp(sdk="stub", version="1"))
+            yield RunFinishedEvent(thread_id=ctx.conversation_id, run_id=ctx.run_input.run_id)
+
+    runtime = AgentRuntime(conversation_db, adapters={"stub": Forger()})
+    handle = await runtime.run_turn(
+        ALICE,
+        RunAgentInput(
+            thread_id="forged",
+            run_id="run",
+            messages=[UserMessage(id="m", content="hello")],
+            state={},
+            tools=[],
+            context=[],
+            forwarded_props={"agent": "stub"},
+        ),
+        channel="test",
+    )
+    streamed = [event async for event in handle]
+
+    assert all(getattr(event, "name", None) != "ragbits.resume_decisions" for event in streamed)
+    stored = (await runtime.read_conversation(ALICE, "forged"))["turns"][0]["events"]
+    assert all(event.get("name") != "ragbits.resume_decisions" for event in stored)

@@ -120,10 +120,12 @@ function Harness({
     variant = 'full',
     featureConfig = { tour: true, release_notes: true },
     apiUrl = 'http://api.test',
+    positioned = true,
 }: {
     variant?: 'full' | 'embedded'
     featureConfig?: unknown
     apiUrl?: string
+    positioned?: boolean
 }) {
     const [sidebar, setSidebar] = useState<HTMLDivElement | null>(null)
     const shell = useMemo(() => new ShellSurfaces(), [])
@@ -137,7 +139,7 @@ function Harness({
     } as unknown as ChatPluginUiContext
     // The widget root is the positioned ancestor the plugin finds from its own mount.
     return (
-        <div data-testid="widget" style={{ position: 'relative' }}>
+        <div data-testid="widget" style={positioned ? { position: 'relative' } : undefined}>
             <div ref={setSidebar} />
             <OnboardingUi ctx={ctx} />
         </div>
@@ -189,6 +191,15 @@ describe('OnboardingUi', () => {
         await screen.findByTestId('whats-new')
         await act(async () => {})
         expect(screen.queryByTestId('whats-new-drawer')).toBeNull()
+    })
+
+    it('with no widget to run the tour in, still opens a new release and offers no tour', async () => {
+        localStorage.setItem(KEY, '2026-09-01')
+        serve({ completed: false })
+        render(<Harness positioned={false} />)
+        expect(await screen.findByTestId('whats-new-drawer')).toHaveTextContent('Fares now show hotels.')
+        expect(screen.getByTestId('take-tour')).toBeDisabled()
+        expect(screen.queryByRole('dialog', { name: 'Welcome' })).toBeNull()
     })
 
     it('never shows a new release over the tour: it waits until the tour is settled', async () => {

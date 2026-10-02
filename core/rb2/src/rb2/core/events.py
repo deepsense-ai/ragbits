@@ -19,6 +19,7 @@ from ag_ui.core import (
     ActivitySnapshotEvent,
     BaseEvent,
     CustomEvent,
+    ResumeEntry,
     RunAgentInput,
     TextMessageContentEvent,
     TextMessageEndEvent,
@@ -277,21 +278,22 @@ class SubagentProgress:
         return ActivityDeltaEvent(message_id=self.message_id, activity_type=SUBAGENTS_ACTIVITY, patch=patch)
 
 
+def resume_approved(entry: ResumeEntry) -> bool:
+    """Whether a resume entry approves its interrupt — the one reading the adapters run on and the
+    replayed card shows. Only a ``resolved`` entry whose payload says ``approved`` is one; a
+    ``cancelled`` entry or any other payload (the wire type is open) is a decline."""
+    return entry.status == "resolved" and isinstance(entry.payload, dict) and bool(entry.payload.get("approved"))
+
+
 def resume_decisions_event(run_input: RunAgentInput) -> CustomEvent | None:
     """Log-only record of which interrupts a resume run answered, and how; None when it answers none.
 
     The decision reaches the server only as the run's ``resume`` entries, which are not stored, so
     without this a replayed conversation shows every answered interrupt as still pending. ``approved``
-    follows the adapters' reading: only a ``resolved`` entry whose payload says ``approved`` is one.
+    is :func:`resume_approved`, the reading the adapters execute on.
     """
     decisions = [
-        {
-            "interrupt_id": entry.interrupt_id,
-            "approved": entry.status == "resolved"
-            and isinstance(entry.payload, dict)
-            and bool(entry.payload.get("approved")),
-        }
-        for entry in run_input.resume or []
+        {"interrupt_id": entry.interrupt_id, "approved": resume_approved(entry)} for entry in run_input.resume or []
     ]
     return CustomEvent(name=RESUME_DECISIONS_EVENT, value={"decisions": decisions}) if decisions else None
 

@@ -837,9 +837,7 @@ function applyInterrupt(
             summary: payload.summary ?? null,
         })
     }
-    // Any other interrupt is a tool-confirmation request. A later run may raise the same id
-    // again (an undecided call carried past a resume): that updates the one card, keeping any
-    // decision already made, rather than stacking a duplicate under the same key.
+    // Any other interrupt is a tool-confirmation request.
     const confirmationId = interrupt.id ?? interrupt.toolCallId ?? ''
     const raised: ConfirmationItem = {
         kind: 'confirmation',
@@ -850,12 +848,28 @@ function applyInterrupt(
         args: (meta.arguments as Record<string, unknown>) ?? {},
         decision: 'pending',
     }
-    return upsertItem<ConfirmationItem>(
-        conv,
-        raised.key,
-        () => raised,
-        (item) => ({ ...raised, decision: item.decision })
-    )
+    // Without an id there is nothing to match a later raise against: every such card is its own.
+    if (confirmationId === '') return appendItem(conv, { ...raised, key: seqKey(conv, 'confirmation') })
+    const index = conv.byKey[raised.key]
+    if (index === undefined) return appendItem(conv, raised)
+    // A later run may raise an id still awaiting its answer (an undecided call carried past a
+    // resume): that is the same question, so the one card is updated rather than duplicated.
+    if ((conv.items[index] as ConfirmationItem).decision === 'pending') return replaceItem(conv, index, raised)
+    // An id raised again after it was answered is a new question — confirmation ids are
+    // deterministic over the call, so a declined call the user later asks for again comes back
+    // under the same id. The answered card keeps its place and decision under a retired key; the
+    // id's key moves to a new pending card the user can answer.
+    return appendItem(retireItem(conv, index, `${raised.key}@${index}`), raised)
+}
+
+/** Move the item at `index` to a new key, freeing its old one for a newer item. */
+function retireItem(conv: Conversation, index: number, key: string): Conversation {
+    const items = conv.items.slice()
+    const byKey = { ...conv.byKey }
+    delete byKey[items[index].key]
+    items[index] = { ...items[index], key }
+    byKey[key] = index
+    return { ...conv, items, byKey }
 }
 
 /** Mark one confirmation card answered; leave `awaiting-confirmation` once none is pending. */
@@ -1062,10 +1076,15 @@ function applyCustom(conv: Conversation, event: CustomEvent): Conversation {
         }
 
         case RESUME_DECISIONS_EVENT: {
-            const decisions = (value as ResumeDecisionsPayload).decisions ?? []
+            // Log-only and written by the runtime, but read like any stored payload: a malformed
+            // record is skipped rather than allowed to fail the whole fold.
+            const decisions = (value as ResumeDecisionsPayload).decisions
+            if (!Array.isArray(decisions)) return conv
             return decisions.reduce(
                 (next, decision) =>
-                    decideConfirmation(next, decision.interrupt_id, decision.approved),
+                    typeof decision?.interrupt_id === 'string' && typeof decision.approved === 'boolean'
+                        ? decideConfirmation(next, decision.interrupt_id, decision.approved)
+                        : next,
                 conv
             )
         }

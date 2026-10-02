@@ -37,7 +37,7 @@ import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from typing import Any
 
-from ag_ui.core import BaseEvent, RunAgentInput, RunErrorEvent
+from ag_ui.core import BaseEvent, CustomEvent, RunAgentInput, RunErrorEvent, RunFinishedEvent
 from rb2.db import Database, apply_schemas
 
 from rb2.history.blobs import RecordBlobStore
@@ -75,6 +75,7 @@ from .config import default_agent
 from .context import reset_turn_context, set_turn_context
 from .epilogue import ANNOTATIONS_EXTRA_KEY, DEFAULT_EPILOGUE_BUDGET_S, Epilogue, EpilogueProducer
 from .events import (
+    RESUME_DECISIONS_EVENT,
     assistant_text_from_events,
     event_to_wire,
     is_resume,
@@ -272,6 +273,12 @@ class AdapterReportedError(Exception):
     """
 
 
+def _settle(saving: asyncio.Future | None) -> None:
+    """Release whoever waits on a turn's save — idempotent, so every exit path may call it."""
+    if saving is not None and not saving.done():
+        saving.set_result(None)
+
+
 def _run_error_event(exc: Exception) -> RunErrorEvent:
     """Classify an agent-run failure into a RUN_ERROR the frontend can act on.
 
@@ -409,7 +416,8 @@ class AgentRuntime:
         self.access: AccessPolicy = access or resolve_access(self.extensions)
         self.active_turns = _ActiveTurns()
         self._owned_runs: set[asyncio.Task] = set()
-        self._persisting: dict[str, set[asyncio.Future]] = {}
+        # Keyed like `_ActiveTurns` and the store: a conversation id is unique only within a tenant.
+        self._persisting: dict[tuple[str, str], set[asyncio.Future]] = {}
         self._closing = False
         self._identity = identity if identity is not None else resolve_identity(self.extensions)
         self._directory: UserDirectory | None = None
@@ -760,6 +768,8 @@ class AgentRuntime:
         error: Exception | None = None
         cancelled = False  # the run was torn down mid-stream — drives the recorded status
         consumer_gone = False  # the consumer cancelled us (any point) — drives end-of-stream signalling
+        # Set from the moment the stream ends until the turn is written, so a replay waits for it.
+        saving: asyncio.Future | None = None
         started = time.perf_counter()
         try:
             # The conversation's SDK is pinned on first contact: agent memory is not portable
@@ -896,6 +906,13 @@ class AgentRuntime:
                     turn_scopes.enter_context(hooks.turn_scope(ctx))
                 try:
                     async for event in agen:
+                        # What a resume answered is the runtime's record, never an agent's: one
+                        # yielded under that name would mark cards the user never answered.
+                        if isinstance(event, CustomEvent) and event.name == RESUME_DECISIONS_EVENT:
+                            logger.warning(
+                                "dropped an agent-emitted %s event (conversation=%s)", event.name, conversation_id
+                            )
+                            continue
                         # An adapter may *yield* a terminal RUN_ERROR instead of raising: the
                         # Pydantic SDK swallows its run exception into an event, and the ragbits
                         # ChatInterface path turns a v1 ``ErrorResponse`` into one. Either way the
@@ -911,6 +928,10 @@ class AgentRuntime:
                                 except Exception:
                                     logger.exception("turn-error hook failed (conversation=%s)", conversation_id)
                         buffered.append(event_to_wire(event))
+                        # A terminal event can reach the browser before the adapter finishes and the
+                        # turn is written; a reload in between must wait for the write, not miss it.
+                        if saving is None and isinstance(event, RunFinishedEvent | RunErrorEvent):
+                            saving = self._begin_save(tenant_id, conversation_id)
                         await queue.put(event)  # backpressure: a slow consumer paces the run
                 except asyncio.CancelledError:
                     # The consumer cancelled us. Fall through to the aclose below (deterministic
@@ -940,6 +961,8 @@ class AgentRuntime:
                         buffered.append(event_to_wire(error_event))
                         await queue.put(error_event)
                 finally:
+                    if saving is None:
+                        saving = self._begin_save(tenant_id, conversation_id)
                     reset_turn_capabilities(capabilities_token)
                     reset_turn_context(context_token)
                     # Close the adapter generator chain so each SDK's own cleanup runs now (kill the CLI
@@ -1053,7 +1076,7 @@ class AgentRuntime:
                 )
 
             persist = asyncio.ensure_future(prepare_and_persist())
-            self._track_persist(conversation_id, persist)
+            persist.add_done_callback(lambda _done: _settle(saving))
             try:
                 turn_index = await asyncio.shield(persist)
             except (ConversationErasedError, ConversationOwnershipError, PersistencePolicyError):
@@ -1171,6 +1194,7 @@ class AgentRuntime:
                         RunErrorEvent(message="internal error while running the turn", code="internal_error")
                     )
         finally:
+            _settle(saving)  # whatever ended the turn, a replay no longer waits for it
             self.active_turns.release(tenant_id, conversation_id)
             # Signal end-of-stream. When the consumer is gone nobody drains the queue, so an awaiting
             # put would block this task forever — drop the sentinel non-blockingly (the handle doesn't
@@ -1196,17 +1220,24 @@ class AgentRuntime:
         """
         return await _conversations.list_conversations(self.db, principal, hooks=self.turn_hooks)
 
-    def _track_persist(self, conversation_id: str, persist: asyncio.Future) -> None:
+    def _begin_save(self, tenant_id: str, conversation_id: str) -> asyncio.Future:
+        """A future a replay of this conversation waits on, settled once its turn is written."""
+        saving = asyncio.get_running_loop().create_future()
+        self._track_save(tenant_id, conversation_id, saving)
+        return saving
+
+    def _track_save(self, tenant_id: str, conversation_id: str, saving: asyncio.Future) -> None:
         """Remember a turn save in flight, so a replay of its conversation can wait for it."""
-        pending = self._persisting.setdefault(conversation_id, set())
-        pending.add(persist)
+        key = (tenant_id, conversation_id)
+        pending = self._persisting.setdefault(key, set())
+        pending.add(saving)
 
         def _settled(done: asyncio.Future) -> None:
             pending.discard(done)
-            if not pending and self._persisting.get(conversation_id) is pending:
-                del self._persisting[conversation_id]
+            if not pending and self._persisting.get(key) is pending:
+                del self._persisting[key]
 
-        persist.add_done_callback(_settled)
+        saving.add_done_callback(_settled)
 
     async def read_conversation(self, principal: Principal, conversation_id: str) -> dict | None:
         """Turn-grouped replay: the stored AG-UI events, exactly as they went over the wire.
@@ -1226,10 +1257,13 @@ class AgentRuntime:
         conversation waits — anyone else is answered at once, so the delay neither holds their
         request open nor tells them a save is in flight.
         """
-        if pending := self._persisting.get(conversation_id):
+        if pending := self._persisting.get((principal.tenant_key, conversation_id)):
+            # A snapshot taken now, while it is non-empty: the live set empties as saves settle,
+            # and one may settle during the read check below.
+            saving = set(pending)
             if not await _conversations.can_read(self.db, principal, conversation_id, access=self.access):
                 return None
-            await asyncio.wait(set(pending), timeout=REPLAY_PERSIST_WAIT_S)
+            await asyncio.wait(saving, timeout=REPLAY_PERSIST_WAIT_S)
         return await _conversations.read_conversation(
             self.db, principal, conversation_id, access=self.access, hooks=self.turn_hooks
         )

@@ -196,7 +196,8 @@ pub const DEFAULT_IDLE_TIMEOUT_S: u64 = 900;
 /// answers is which engine and where.
 ///
 /// `backend = "sqlite"` (the default when the table is absent) is one file behind **one** host on
-/// this machine — a revision with more than one host replica, or a remote provider, is refused.
+/// this machine — each project's host gets its own file beside `path` (`project_file_path`), and a
+/// revision with more than one host replica, or a remote provider, is refused.
 /// `"postgres"` is the shared store; its DSN comes from `RAGBITS_DB_DSN` in the environment, else
 /// `dsn` here. `redb` is not a serving backend: an existing redb file is import-only, and offering
 /// one to a backend here is refused with the sentence that says so.
@@ -204,7 +205,8 @@ pub const DEFAULT_IDLE_TIMEOUT_S: u64 = 900;
 pub struct StorageConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backend: Option<StorageBackend>,
-    /// The SQLite file. Host paths only: an agent runtime never receives one.
+    /// The SQLite file name each project's own file is derived from (`ragbits.sqlite` →
+    /// `ragbits.<project>.sqlite`). Host paths only: an agent runtime never receives one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -280,15 +282,29 @@ impl StorageConfig {
         }))
     }
 
-    /// The environment a project host needs to open this deployment's record store (ADR 0127).
+    /// The SQLite file `project`'s host owns: `file_path` with the project's name before its
+    /// extension (`ragbits.sqlite` → `rb2.travel.sqlite`). One host process owns one SQLite file
+    /// (ADR 0127), so two projects handed the same file would see the second refused at boot.
+    pub fn project_file_path(&self, project: &str) -> Result<Option<PathBuf>> {
+        Ok(self.file_path()?.map(|base| {
+            let stem = base.file_stem().unwrap_or_default().to_string_lossy();
+            let name = match base.extension() {
+                Some(extension) => format!("{stem}.{project}.{}", extension.to_string_lossy()),
+                None => format!("{stem}.{project}"),
+            };
+            base.with_file_name(name)
+        }))
+    }
+
+    /// The environment `project`'s host needs to open this deployment's record store (ADR 0127).
     /// Without it a host falls back to the legacy per-instance redb file, which serves no
     /// `/api/host/*` reads, and every console read of the project comes back unavailable.
-    pub fn host_env(&self) -> Result<Vec<(&'static str, String)>> {
+    pub fn host_env(&self, project: &str) -> Result<Vec<(&'static str, String)>> {
         let backend = self.backend();
         let mut env = vec![(ENV_STORAGE_BACKEND, backend.as_str().to_owned())];
         match backend {
             StorageBackend::Sqlite => {
-                if let Some(path) = self.file_path()? {
+                if let Some(path) = self.project_file_path(project)? {
                     env.push((ENV_STORAGE_PATH, path.to_string_lossy().into_owned()));
                 }
             }
@@ -457,26 +473,31 @@ pub fn validate_storage_execution(
                      provider runs hosts elsewhere — use backend = \"postgres\""
                 );
             }
-            if let Some(path) = storage.file_path()? {
+            // The configured file, and the one each project's host will own beside it.
+            let mut files: Vec<PathBuf> = storage.file_path()?.into_iter().collect();
+            for name in config.projects.keys() {
+                files.extend(storage.project_file_path(name)?);
+            }
+            for path in files {
                 match sniff_file_engine(&path) {
-                    Some(engine) if engine == backend.as_str() || engine == "empty" => {}
-                    Some("unknown") => bail!("{} exists and is not a {} database; refusing to overwrite it", path.display(), backend.as_str()),
-                    // redb is the one an operator is likely to be holding: it is not a serving
-                    // backend, so the file is something to import from, never to open here.
-                    Some("redb") => bail!(
-                        "{} is a redb file, which is not a serving record store; import it into a new {} \
-                         file and point [storage] path at that",
-                        path.display(),
-                        backend.as_str()
-                    ),
-                    Some(engine) => bail!(
-                        "{} is an existing {engine} file offered to the {} backend; ragbits never converts a store in \
-                         place — import it into a new file, and point [storage] path at that",
-                        path.display(),
-                        backend.as_str()
-                    ),
-                    None => {}
-                }
+                        Some(engine) if engine == backend.as_str() || engine == "empty" => {}
+                        Some("unknown") => bail!("{} exists and is not a {} database; refusing to overwrite it", path.display(), backend.as_str()),
+                        // redb is the one an operator is likely to be holding: it is not a serving
+                        // backend, so the file is something to import from, never to open here.
+                        Some("redb") => bail!(
+                            "{} is a redb file, which is not a serving record store; import it into a new {} \
+                             file and point [storage] path at that",
+                            path.display(),
+                            backend.as_str()
+                        ),
+                        Some(engine) => bail!(
+                            "{} is an existing {engine} file offered to the {} backend; ragbits never converts a store in \
+                             place — import it into a new file, and point [storage] path at that",
+                            path.display(),
+                            backend.as_str()
+                        ),
+                        None => {}
+                    }
             }
             if let Some(max) = storage.max_host_owners() {
                 for (name, record) in &config.projects {
@@ -1411,10 +1432,10 @@ mod tests {
             ..StorageConfig::default()
         };
         assert_eq!(
-            storage.host_env().unwrap(),
+            storage.host_env("travel").unwrap(),
             vec![
                 (ENV_STORAGE_BACKEND, "sqlite".to_owned()),
-                (ENV_STORAGE_PATH, "/srv/ragbits/record.sqlite".to_owned()),
+                (ENV_STORAGE_PATH, "/srv/ragbits/record.travel.sqlite".to_owned()),
             ]
         );
 
@@ -1425,11 +1446,33 @@ mod tests {
             pool_size: Some(16),
             ..StorageConfig::default()
         };
-        let env = storage.host_env().unwrap();
+        let env = storage.host_env("travel").unwrap();
         assert_eq!(env[0], (ENV_STORAGE_BACKEND, "postgres".to_owned()));
         assert!(env.contains(&(ENV_STORAGE_SCHEMA, "travel".to_owned())));
         assert!(env.contains(&(ENV_STORAGE_POOL_SIZE, "16".to_owned())));
         assert!(env.iter().any(|(key, _)| *key == ENV_STORAGE_DSN));
+    }
+
+    /// One host process owns one SQLite file (ADR 0127): two projects on one launcher must never
+    /// be handed the same one, or the second host is refused at boot.
+    #[test]
+    fn each_project_host_owns_its_own_sqlite_file() {
+        let storage = StorageConfig {
+            path: Some(PathBuf::from("/srv/ragbits.sqlite")),
+            ..StorageConfig::default()
+        };
+        let path_of = |project| {
+            let env = storage.host_env(project).unwrap();
+            env.into_iter().find(|(key, _)| *key == ENV_STORAGE_PATH).unwrap().1
+        };
+        assert_eq!(path_of("travel"), "/srv/rb2.travel.sqlite");
+        assert_eq!(path_of("desk"), "/srv/rb2.desk.sqlite");
+        let bare =
+            StorageConfig { path: Some(PathBuf::from("/srv/records")), ..StorageConfig::default() };
+        assert_eq!(
+            bare.project_file_path("desk").unwrap(),
+            Some(PathBuf::from("/srv/records.desk"))
+        );
     }
 
     /// A host runs in its own project directory, so a relative `[storage] path` handed over as
@@ -1440,11 +1483,11 @@ mod tests {
             path: Some(PathBuf::from("state/record.sqlite")),
             ..StorageConfig::default()
         };
-        let env = storage.host_env().unwrap();
+        let env = storage.host_env("travel").unwrap();
         let (_, path) = env.iter().find(|(key, _)| *key == ENV_STORAGE_PATH).unwrap();
         assert_eq!(
             PathBuf::from(path),
-            std::env::current_dir().unwrap().join("state/record.sqlite")
+            std::env::current_dir().unwrap().join("state/record.travel.sqlite")
         );
     }
 
@@ -1513,6 +1556,21 @@ mod tests {
         );
         let err = validate_storage_execution(&config, None).unwrap_err().to_string();
         assert!(err.contains("remote execution provider"), "{err}");
+    }
+
+    /// The file a host will actually own is checked too, not only the name it is derived from.
+    #[test]
+    fn a_projects_own_sqlite_file_is_checked_before_its_host_opens_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("ragbits.sqlite");
+        fs::write(dir.path().join("rb2.travel.sqlite"), b"redb0000000000000000").unwrap();
+        let config = deployment(
+            &format!("[storage]\nbackend = \"sqlite\"\npath = {:?}", base.to_str().unwrap()),
+            "",
+            "[project]\nname = \"travel\"\npath = \"/tmp/x\"",
+        );
+        let err = validate_storage_execution(&config, None).unwrap_err().to_string();
+        assert!(err.contains("rb2.travel.sqlite") && err.contains("is a redb file"), "{err}");
     }
 
     #[test]

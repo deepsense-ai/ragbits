@@ -68,10 +68,12 @@ export function SearchPicker({
         }
         // Fixed coordinates go stale the moment anything scrolls under them, and a dropdown that
         // has drifted off its control is worse than one that closed. Capture phase, so a scroll
-        // inside the table counts too — but not the list's own scroll, which moves nothing under it.
+        // inside the table counts too — but not the picker's own scrolls (the list, or a filter
+        // longer than its input), which move nothing under it.
         const shut = () => setOpen(false)
         const scrolled = (event: Event) => {
-            if (!list.current?.contains(event.target as Node)) setOpen(false)
+            const target = event.target as Node
+            if (!box.current?.contains(target) && !list.current?.contains(target)) setOpen(false)
         }
         document.addEventListener('pointerdown', away)
         window.addEventListener('scroll', scrolled, true)

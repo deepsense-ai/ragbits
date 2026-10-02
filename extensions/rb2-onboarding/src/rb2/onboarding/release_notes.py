@@ -63,8 +63,16 @@ def _split_frontmatter(text: str) -> tuple[dict[str, str], str]:
         key, colon, value = line.partition(":")
         if not colon:
             raise ValueError(f"frontmatter line {line!r} is not `key: value`")
-        fields[key.strip()] = value.strip()
+        fields[key.strip()] = _unquote(value.strip())
     return fields, body.lstrip("\n")
+
+
+def _unquote(value: str) -> str:
+    """A value wrapped in matching quotes, the way YAML frontmatter is usually written
+    (`title: "What's new: hotels"`), reads as what is inside them."""
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        return value[1:-1]
+    return value
 
 
 def read_release_note(path: Path) -> ReleaseNote:

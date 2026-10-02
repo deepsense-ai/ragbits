@@ -612,7 +612,9 @@ class RagbitsChatAdapter:
         )
         native_responses: list[dict] = []
         native_frames: list[dict] = []
-        native_event_count = 1  # RUN_STARTED above; excludes core's log-only user event.
+        # RUN_STARTED above. Counts this adapter's stream only: core's log-only records at the head
+        # of the stored turn (the user message, a resume's `ragbits.resume_decisions`) are not in it.
+        native_event_count = 1
         native_complete = False
         # This turn's capability tools reach the interface through ``connected_tools()`` /
         # ``build_context()``, off the ambient set the runtime installed (ADR 0038) — the

@@ -143,6 +143,15 @@ def test_windows_line_endings_and_blank_frontmatter_lines_read_like_any_note(tmp
     assert note.markdown == "Body.\n"
 
 
+def test_a_quoted_frontmatter_title_reads_without_its_quotes(tmp_path):
+    from rb2.onboarding.release_notes import read_release_note
+
+    (tmp_path / "2026-09-30.md").write_text('---\ntitle: "Hotels: now priced"\n---\nBody.\n')
+    (tmp_path / "2026-10-01.md").write_text("---\ntitle: 'It's here'\n---\nBody.\n")
+    assert read_release_note(tmp_path / "2026-09-30.md").title == "Hotels: now priced"
+    assert read_release_note(tmp_path / "2026-10-01.md").title == "It's here"
+
+
 # --- the tour milestone ------------------------------------------------------------------------
 
 
