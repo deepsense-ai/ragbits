@@ -118,7 +118,17 @@ pub async fn up(mut config: Config) -> Result<()> {
             extended.join(", ")
         );
     }
-    if let Some(token) = crate::admin_accounts::owner_setup_token(&registry)? {
+    let roles_from_hook = config
+        .server
+        .console_auth
+        .as_ref()
+        .and_then(|auth| auth.shared.as_ref())
+        .is_some_and(|shared| shared.roles_from_hook);
+    if roles_from_hook {
+        // ADR 0151: administrators are expected through the application's login hook, the first
+        // one included, so there is no one-time link to print.
+        info!("owner setup link not offered: console roles come from the application's login hook");
+    } else if let Some(token) = crate::admin_accounts::owner_setup_token(&registry)? {
         let base = config
             .server
             .public_url

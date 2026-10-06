@@ -1161,6 +1161,15 @@ fn load_at(path: &Path) -> Result<Config> {
     let mut config: Config =
         toml::from_str(&raw).with_context(|| format!("parsing {}", path.display()))?;
     refuse_context_store(&raw).with_context(|| format!("parsing {}", path.display()))?;
+    if let Some(shared) = config.server.console_auth.as_ref().and_then(|auth| auth.shared.as_ref())
+    {
+        if shared.roles_from_hook && !shared.python_hook {
+            bail!(
+                "server.console_auth.shared.roles_from_hook requires python_hook = true: the \
+                 console role comes from the application's login hook"
+            );
+        }
+    }
     if !config.server.bind.is_loopback() {
         if config.server.admin_auth.is_none() {
             bail!("a non-loopback server.bind requires server.admin_auth");

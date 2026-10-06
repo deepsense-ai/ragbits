@@ -24,6 +24,12 @@ pub struct Config {
     pub python_hook: bool,
     #[serde(default)]
     pub allowed_domains: Vec<String>,
+    /// Console roles come from the application's login hook (ADR 0151): the `console_role` it
+    /// returns is applied to the account at every shared sign-in, and the first account is created
+    /// from it too. No owner setup link is offered — administrators are expected to arrive through
+    /// the hook. Requires `python_hook`.
+    #[serde(default)]
+    pub roles_from_hook: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -32,6 +38,11 @@ pub struct ApplicationIdentity {
     pub session_id: String,
     pub email: String,
     pub full_name: String,
+    /// The console role the application asserts for this sign-in (ADR 0151), read only under
+    /// `roles_from_hook`. Absent, the application has no opinion and the account's role stands;
+    /// empty, the person holds no console role.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub console_role: Option<String>,
 }
 
 pub async fn enabled(state: &AppState) -> bool {
@@ -105,6 +116,7 @@ pub async fn prepare(
             session_id: String::new(),
             email: identity.email.clone(),
             full_name: identity.email.clone(),
+            console_role: None,
         }
     };
     if profile.user_id.is_empty()
@@ -297,6 +309,7 @@ mod tests {
                 session_id: "python-session".into(),
                 email: account.subject.clone(),
                 full_name: "Member".into(),
+                console_role: None,
             }),
         )
         .await

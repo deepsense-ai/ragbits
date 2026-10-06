@@ -3322,6 +3322,22 @@ pub async fn console_callback(
             Err(_) => return to_console("?signin=unavailable", secure),
         }
     }
+    // ADR 0151: under `roles_from_hook` the application's answer names the console role — for the
+    // first account too, which is how a deployment with nobody at the logs gets its owner.
+    let roles_from_hook = state
+        .config
+        .read()
+        .await
+        .server
+        .console_auth
+        .as_ref()
+        .and_then(|auth| auth.shared.as_ref())
+        .is_some_and(|shared| shared.roles_from_hook);
+    let hook_role = if roles_from_hook {
+        application.as_ref().and_then(|profile| profile.console_role.clone())
+    } else {
+        None
+    };
     let mut claim = admin_accounts::account_for_claim(
         &state.registry,
         provider.name(),
@@ -3329,32 +3345,40 @@ pub async fn console_callback(
         &identity.email,
         identity.email_verified,
     );
-    if matches!(&claim, Ok(Err(admin_accounts::ClaimRefusal::NoAccount)))
-        && application.is_some()
-        && admin_accounts::accounts_exist(&state.registry).unwrap_or(false)
-    {
+    if matches!(&claim, Ok(Err(admin_accounts::ClaimRefusal::NoAccount))) && application.is_some() {
         let registry = state.registry.clone();
         let email = identity.email.clone();
-        let now = admin_accounts::now_rfc3339();
-        if write_off_runtime(move || {
-            admin_accounts::create_account(
-                &registry,
-                &admin_accounts::Account {
-                    subject: email.clone(),
-                    display_name: email,
-                    role: String::new(),
-                    identities: Vec::new(),
-                    overrides: Vec::new(),
-                    disabled: false,
-                    created_at: now.clone(),
-                    updated_at: now,
-                },
-                None,
-            )
-        })
-        .await
-        .is_err()
-        {
+        // A role-less account under an existing owner, as before; the hook's role is applied
+        // below with the same validation an operator's edit gets. With no owner yet only the hook
+        // can supply one, and only a governing role will do.
+        let created = if admin_accounts::accounts_exist(&state.registry).unwrap_or(false) {
+            let now = admin_accounts::now_rfc3339();
+            write_off_runtime(move || {
+                admin_accounts::create_account(
+                    &registry,
+                    &admin_accounts::Account {
+                        subject: email.clone(),
+                        display_name: email,
+                        role: String::new(),
+                        identities: Vec::new(),
+                        overrides: Vec::new(),
+                        disabled: false,
+                        created_at: now.clone(),
+                        updated_at: now,
+                    },
+                    None,
+                )
+            })
+            .await
+        } else if let Some(role) = hook_role.clone() {
+            write_off_runtime(move || {
+                admin_accounts::create_first_account_from_hook(&registry, &email, &role)
+            })
+            .await
+        } else {
+            Ok(false)
+        };
+        if created.is_err() {
             return to_console("?signin=unavailable", secure);
         }
         claim = admin_accounts::account_for_claim(
@@ -3365,7 +3389,7 @@ pub async fn console_callback(
             identity.email_verified,
         );
     }
-    let account = match claim {
+    let mut account = match claim {
         Ok(Ok(account)) => account,
         Ok(Err(refusal)) => {
             // Logged with the address because an operator debugging "why can't Ada sign in"
@@ -3390,6 +3414,32 @@ pub async fn console_callback(
             return to_console("?signin=unavailable", secure);
         }
     };
+    // The hook's role is applied through the same guarded write an operator's edit takes, so an
+    // unknown role is refused and the last governing account is never demoted (ADR 0151).
+    if let Some(role) = hook_role.filter(|role| *role != account.role) {
+        let registry = state.registry.clone();
+        let subject = account.subject.clone();
+        let update = admin_accounts::AccountUpdate { role: Some(role), ..Default::default() };
+        match write_off_runtime(move || admin_accounts::update_account(&registry, &subject, update))
+            .await
+        {
+            Ok(admin_accounts::WriteOutcome::Done(updated)) => account = updated,
+            Ok(admin_accounts::WriteOutcome::LastAdmin) => tracing::warn!(
+                subject = %account.subject,
+                "keeping the last governing console role despite the application's login hook"
+            ),
+            Ok(admin_accounts::WriteOutcome::NoSuchRole(role)) => tracing::warn!(
+                subject = %account.subject,
+                role = %role,
+                "the application's login hook named a console role this launcher does not hold"
+            ),
+            Ok(admin_accounts::WriteOutcome::Missing) => {}
+            Err(err) => {
+                tracing::error!("cannot apply the login hook's console role: {err:#}");
+                return to_console("?signin=unavailable", secure);
+            }
+        }
+    }
     let session = {
         let registry = state.registry.clone();
         let subject = account.subject.clone();

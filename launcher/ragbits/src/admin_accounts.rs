@@ -1428,6 +1428,61 @@ pub fn cookie_value(headers: &axum::http::HeaderMap, name: &str) -> CookieLookup
     }
 }
 
+/// Create the launcher's first account from the console role the application's login hook asserted
+/// (ADR 0151) — the opt-in alternative to the owner setup link. Only while the account table is
+/// empty, and only for a role that governs: the first account must be able to administer the
+/// console, or the launcher would hold accounts with nobody able to run it. Marks setup as
+/// initialised, so a setup link can never claim ownership afterwards. Returns whether it created.
+pub fn create_first_account_from_hook(
+    registry: &Registry,
+    subject: &str,
+    role: &str,
+) -> Result<bool> {
+    let subject = valid_subject(subject)?;
+    if !address_shaped(&subject) {
+        bail!("the owner requires an email address");
+    }
+    let txn = registry.database().begin_write()?;
+    let created = {
+        let mut accounts = txn.open_table(ACCOUNTS)?;
+        let roles = crate::admin_roles::open_roles(&txn)?;
+        let governs = {
+            let row = crate::admin_roles::role_from(&roles, role)?;
+            let permissions = crate::admin_roles::resolve(row.as_ref(), &[], chrono::Utc::now());
+            crate::admin_permissions::GOVERNING
+                .iter()
+                .all(|permission| permissions.allows(permission, None))
+        };
+        if !governs || accounts.iter()?.next().is_some() {
+            false
+        } else {
+            let now = now_rfc3339();
+            let account = Account {
+                subject: subject.clone(),
+                display_name: subject.clone(),
+                role: role.into(),
+                identities: Vec::new(),
+                overrides: Vec::new(),
+                disabled: false,
+                created_at: now.clone(),
+                updated_at: now,
+            };
+            accounts.insert(subject.as_str(), serde_json::to_string(&account)?.as_str())?;
+            txn.open_table(ADDRESSES)?.insert(
+                subject.as_str(),
+                serde_json::json!({"subject": subject}).to_string().as_str(),
+            )?;
+            let mut setup = txn.open_table(OWNER_SETUP)?;
+            setup.insert("owner", subject.as_str())?;
+            setup.insert("initialized", "true")?;
+            setup.remove("pending")?;
+            true
+        }
+    };
+    txn.commit()?;
+    Ok(created)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1462,6 +1517,28 @@ mod tests {
             format!("{SESSION_COOKIE}={session}").parse().unwrap(),
         );
         headers
+    }
+
+    /// ADR 0151: with roles from the hook there is no setup link, so the first sign-in whose
+    /// asserted role governs becomes the owner — and only such a one, or the launcher would hold
+    /// accounts with nobody able to administer them. Once it exists, setup is over for good.
+    #[test]
+    fn the_hook_creates_the_first_account_only_for_a_governing_role() {
+        let (_dir, registry) = registry();
+        assert!(!create_first_account_from_hook(&registry, "viewer@example.com", "viewer").unwrap());
+        assert!(!create_first_account_from_hook(&registry, "nobody@example.com", "").unwrap());
+        assert!(!accounts_exist(&registry).unwrap());
+
+        assert!(
+            create_first_account_from_hook(&registry, "owner@example.com", BOOTSTRAP_ROLE).unwrap()
+        );
+        let owner = account_for_claim(&registry, "google", "123", "owner@example.com", true)
+            .unwrap()
+            .unwrap();
+        assert_eq!(owner.role, BOOTSTRAP_ROLE);
+        assert!(owner_setup_token(&registry).unwrap().is_none(), "setup is initialised");
+        assert!(!create_first_account_from_hook(&registry, "second@example.com", BOOTSTRAP_ROLE)
+            .unwrap());
     }
 
     /// The seed happens once: a second boot against a populated table writes nothing, so a
