@@ -35,6 +35,7 @@ from .store import EXTENSION_ID, SCHEMA, ConversationShareStore, erase_conversat
 def shares(
     *,
     org_links: bool = True,
+    allow_reply_grants: bool = False,
     suggest_users: UserSuggester | None = None,
     notify: ShareNotifier | None = None,
     recipient_domains: tuple[str, ...] | None = None,
@@ -56,6 +57,13 @@ def shares(
     routes, the access policy and the list enrichment, and is published as
     ``features.shares.org_links`` — the option lives in the extension object, never on the app.
 
+    ``allow_reply_grants`` is whether an owner may let a recipient continue the conversation, not
+    only read it. On, it only *permits* the choice: each share is still ``read`` unless its owner
+    picks ``write``. Off — the default — it is off for everyone: ``write`` is refused on the invite,
+    permission and org-link routes, and every non-owner is capped at ``read`` wherever access is
+    decided, including grants stored while it was on (they are left in place and apply again if
+    it is switched back). The owner is unaffected. Published as ``features.shares.allow_reply_grants``.
+
     ``suggest_users`` and ``notify`` are the two application seams (:mod:`rb2.shares.adapters`):
     the address-book search behind ``GET /api/users/suggest`` (published as
     ``features.shares.user_suggest``), and the outlet told after a grant lands or an invite is
@@ -64,6 +72,8 @@ def shares(
     """
     if not isinstance(org_links, bool):
         raise TypeError("org_links must be a boolean")
+    if not isinstance(allow_reply_grants, bool):
+        raise TypeError("allow_reply_grants must be a boolean")
     if suggest_users is not None and not callable(suggest_users):
         raise TypeError("suggest_users must be an async callable (see rb2.shares.adapters.UserSuggester)")
     if notify is not None and not callable(notify):
@@ -76,7 +86,11 @@ def shares(
             raise ValueError("recipient_domains must contain domain names without @ or paths")
         recipient_domains = tuple(domain.strip().lower() for domain in recipient_domains)
     options = SharingOptions(
-        org_links=org_links, suggest_users=suggest_users, notify=notify, recipient_domains=recipient_domains
+        org_links=org_links,
+        allow_reply_grants=allow_reply_grants,
+        suggest_users=suggest_users,
+        notify=notify,
+        recipient_domains=recipient_domains,
     )
     hooks = SharesHooks(options)
 
@@ -97,7 +111,11 @@ def shares(
         # Called here, not at module scope: the caps live in the router's closure (ADR 0049 /
         # ADR 0058), so each app build — each `extension()` call — gets its own counters.
         routers=[shares_router(options)],
-        config=lambda: {"org_links": options.org_links, "user_suggest": options.user_suggest},
+        config=lambda: {
+            "org_links": options.org_links,
+            "allow_reply_grants": options.allow_reply_grants,
+            "user_suggest": options.user_suggest,
+        },
         surfaces={"web": WebSurface(ui_dir=Path(__file__).parent / "ui")},
         hooks=hooks,
         access=lambda: SharesAccess(options),

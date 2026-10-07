@@ -56,12 +56,18 @@ function PermissionSelect({
     onChange,
     label,
     disabled,
+    allowReplyGrants,
 }: {
     value: SharePermission
     onChange: (next: SharePermission) => void
     label: string
     disabled?: boolean
+    allowReplyGrants: boolean
 }) {
+    // The server caps every recipient at view-only, so there is no choice to make.
+    if (!allowReplyGrants) {
+        return <span className="shrink-0 px-2 py-1.5 text-xs text-ink-muted">{PERMISSION_LABELS.read}</span>
+    }
     return (
         <select
             value={value}
@@ -82,12 +88,15 @@ export function ShareModal({
     conversationTitle,
     onClose,
     orgLinks = true,
+    allowReplyGrants = false,
 }: {
     client: HistoryClient
     conversationId: string
     conversationTitle: string | null
     onClose: () => void
     orgLinks?: boolean
+    /** Offer "Can reply" (`features.shares.allow_reply_grants`); off, every share is view-only. */
+    allowReplyGrants?: boolean
 }) {
     const [state, setState] = useState<ConversationShares | null>(null)
     const [email, setEmail] = useState('')
@@ -336,6 +345,7 @@ export function ShareModal({
                         onChange={setInvitePermission}
                         label="Permission for the invite"
                         disabled={busy}
+                        allowReplyGrants={allowReplyGrants}
                     />
                     <button
                         type="button"
@@ -369,6 +379,7 @@ export function ShareModal({
                                 }
                                 label="Permission for the link"
                                 disabled={busy}
+                                allowReplyGrants={allowReplyGrants}
                             />
                             <button
                                 type="button"
@@ -436,6 +447,7 @@ export function ShareModal({
                                                 void setGrantPermission(s.granteeUserId, next)
                                             }
                                             label={`Permission for ${who}`}
+                                            allowReplyGrants={allowReplyGrants}
                                         />
                                         <button
                                             type="button"

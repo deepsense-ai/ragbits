@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ConversationShares, HistoryClient } from '@ragbits/agui'
 import { ShareModal } from '../src/components/ShareModal'
@@ -23,12 +23,13 @@ function stubClient(overrides: Partial<HistoryClient> = {}): HistoryClient {
     } as unknown as HistoryClient
 }
 
-function open(client: HistoryClient) {
+function open(client: HistoryClient, allowReplyGrants = false) {
     render(
         <ShareModal
             client={client}
             conversationId="c1"
             conversationTitle="A chat"
+            allowReplyGrants={allowReplyGrants}
             onClose={vi.fn()}
         />
     )
@@ -62,7 +63,7 @@ describe('ShareModal email validation', () => {
     })
 
     it('sends a well-formed invite at the chosen permission', async () => {
-        const client = open(stubClient())
+        const client = open(stubClient(), true)
         fireEvent.change(emailBox(), { target: { value: 'bob@acme.com' } })
         fireEvent.change(invitePermission(), { target: { value: 'write' } })
         fireEvent.click(inviteButton())
@@ -143,7 +144,8 @@ describe('ShareModal org link', () => {
                     pending: [],
                     link: { token: 'tok-1', permission: 'read' },
                 } satisfies ConversationShares),
-            })
+            }),
+            true
         )
         fireEvent.change(await screen.findByLabelText('Permission for the link'), {
             target: { value: 'write' },
@@ -188,14 +190,14 @@ describe('ShareModal access list', () => {
     }
 
     it('lists grantees and pending invites, marking what each may do', async () => {
-        open(stubClient({ listShares: vi.fn().mockResolvedValue(POPULATED) }))
+        open(stubClient({ listShares: vi.fn().mockResolvedValue(POPULATED) }), true)
         await screen.findByText(/Bob Chen/)
         expect(screen.getByLabelText('Permission for Bob Chen')).toHaveValue('read')
         expect(screen.getByText(/waiting for first sign-in/i)).toBeInTheDocument()
     })
 
     it('changes an existing grantee’s permission', async () => {
-        const client = open(stubClient({ listShares: vi.fn().mockResolvedValue(POPULATED) }))
+        const client = open(stubClient({ listShares: vi.fn().mockResolvedValue(POPULATED) }), true)
         fireEvent.change(await screen.findByLabelText('Permission for Bob Chen'), {
             target: { value: 'write' },
         })
@@ -238,4 +240,32 @@ it('hides organization links while retaining individual invitations when disable
     fireEvent.click(inviteButton())
     await waitFor(() => expect(client.invite).toHaveBeenCalled())
     expect(client.createShareLink).not.toHaveBeenCalled()
+})
+
+describe('ShareModal reply grants (features.shares.allow_reply_grants)', () => {
+    const WITH_LINK_AND_GRANTEE: ConversationShares = {
+        shares: [{ granteeUserId: 'google_bob', name: 'Bob Chen', email: 'bob@acme.com', permission: 'read' }],
+        pending: [],
+        link: { token: 'tok-1', permission: 'read' },
+    }
+
+    it('offers no "Can reply" anywhere when off, and still invites view-only', async () => {
+        const client = open(stubClient({ listShares: vi.fn().mockResolvedValue(WITH_LINK_AND_GRANTEE) }))
+        await screen.findByText(/Bob Chen/)
+        expect(screen.queryByText('Can reply')).not.toBeInTheDocument()
+        expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
+        expect(screen.getAllByText('Can view')).toHaveLength(3) // invite, link, grantee
+
+        fireEvent.change(emailBox(), { target: { value: 'bob@acme.com' } })
+        fireEvent.click(inviteButton())
+        await waitFor(() => expect(client.invite).toHaveBeenCalledWith('c1', 'bob@acme.com', 'read'))
+    })
+
+    it('offers "Can reply" in every permission select when on', async () => {
+        open(stubClient({ listShares: vi.fn().mockResolvedValue(WITH_LINK_AND_GRANTEE) }), true)
+        await screen.findByText(/Bob Chen/)
+        for (const label of ['Permission for the invite', 'Permission for the link', 'Permission for Bob Chen']) {
+            expect(within(screen.getByLabelText(label)).getByRole('option', { name: 'Can reply' })).toBeInTheDocument()
+        }
+    })
 })

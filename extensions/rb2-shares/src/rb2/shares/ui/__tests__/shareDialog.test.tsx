@@ -33,10 +33,21 @@ function mockSuggest(users: Array<{ email: string; name?: string | null; user_id
 }
 
 describe('parseSharesConfig', () => {
-    it('reads the two capabilities and treats an absent feature as off', () => {
+    it('reads the capabilities and treats an absent feature as off', () => {
         expect(parseSharesConfig(undefined)).toBeNull()
-        expect(parseSharesConfig({})).toEqual({ orgLinks: true, userSuggest: false })
-        expect(parseSharesConfig({ org_links: false, user_suggest: true })).toEqual({ orgLinks: false, userSuggest: true })
+        expect(parseSharesConfig({})).toEqual({ orgLinks: true, userSuggest: false, allowReplyGrants: false })
+        expect(parseSharesConfig({ org_links: false, user_suggest: true })).toEqual({
+            orgLinks: false,
+            userSuggest: true,
+            allowReplyGrants: false,
+        })
+    })
+
+    it('fails closed: only an explicit true turns reply grants on', () => {
+        expect(parseSharesConfig({ allow_reply_grants: true })?.allowReplyGrants).toBe(true)
+        for (const value of [false, 'true', 1, null]) {
+            expect(parseSharesConfig({ allow_reply_grants: value })?.allowReplyGrants).toBe(false)
+        }
     })
 })
 
@@ -65,7 +76,9 @@ describe('suggestUsers', () => {
 describe('ShareDialog', () => {
     it('invites the typed address at the chosen permission and reports a pending share', async () => {
         const client = fakeClient()
-        render(<ShareDialog client={client} conversationId="c1" conversationTitle="Trip" onClose={vi.fn()} />)
+        render(
+            <ShareDialog client={client} conversationId="c1" conversationTitle="Trip" onClose={vi.fn()} allowReplyGrants />
+        )
         expect(screen.getByRole('dialog')).toHaveAccessibleName(/Share “Trip”/)
 
         fireEvent.change(screen.getByLabelText('Invite by email'), { target: { value: 'bob@acme.com' } })
@@ -74,6 +87,42 @@ describe('ShareDialog', () => {
 
         await waitFor(() => expect(client.invite).toHaveBeenCalledWith('c1', 'bob@acme.com', 'write'))
         expect(await screen.findByRole('status')).toHaveTextContent(/hasn’t signed in yet/)
+    })
+
+    it('offers no "Can reply" when reply grants are off and invites view-only', async () => {
+        const client = fakeClient({
+            listShares: vi.fn().mockResolvedValue({
+                shares: [{ granteeUserId: 'bob', name: 'Bob', email: 'bob@acme.com', permission: 'read', createdAt: '' }],
+                pending: [],
+                link: { token: 'tok', permission: 'read', createdAt: '' },
+            }),
+        })
+        render(<ShareDialog client={client} conversationId="c1" conversationTitle={null} onClose={vi.fn()} />)
+        await screen.findByRole('button', { name: 'Revoke access for Bob' })
+        expect(screen.queryByText('Can reply')).toBeNull()
+        expect(screen.queryByRole('combobox')).toBeNull()
+        expect(screen.getAllByText('Can view')).toHaveLength(3) // invite, link, grantee
+
+        fireEvent.change(screen.getByLabelText('Invite by email'), { target: { value: 'bob@acme.com' } })
+        fireEvent.click(screen.getByRole('button', { name: 'Invite' }))
+        await waitFor(() => expect(client.invite).toHaveBeenCalledWith('c1', 'bob@acme.com', 'read'))
+    })
+
+    it('offers "Can reply" in every permission select when reply grants are on', async () => {
+        const client = fakeClient({
+            listShares: vi.fn().mockResolvedValue({
+                shares: [{ granteeUserId: 'bob', name: 'Bob', email: 'bob@acme.com', permission: 'read', createdAt: '' }],
+                pending: [],
+                link: { token: 'tok', permission: 'read', createdAt: '' },
+            }),
+        })
+        render(
+            <ShareDialog client={client} conversationId="c1" conversationTitle={null} onClose={vi.fn()} allowReplyGrants />
+        )
+        await screen.findByRole('button', { name: 'Revoke access for Bob' })
+        for (const label of ['Permission for the invite', 'Permission for the link', 'Permission for Bob']) {
+            expect(within(screen.getByLabelText(label)).getByRole('option', { name: 'Can reply' })).toBeInTheDocument()
+        }
     })
 
     it('offers a plain email field without a suggester and a picker with one', async () => {

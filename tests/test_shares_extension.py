@@ -10,6 +10,7 @@ at risk: the boundary between core and the extension.
 from __future__ import annotations
 
 import pytest
+import rb2.shares
 from ag_ui.core import (
     RunFinishedEvent,
     RunStartedEvent,
@@ -22,6 +23,7 @@ from rb2.core.adapter import AppCut, MemoryStamp
 from rb2.core.store import AguiStore, Permission
 from rb2.history.blobs import RecordBlobStore, record_blob_refs
 from rb2.serve.app import build_fastapi_app
+from rb2.serve.configuration import resolve_extensions
 from rb2.serve.identity import Principal, get_principal
 from rb2.connections import connections
 from rb2.shares import store as store_module
@@ -84,7 +86,9 @@ def _grant(db_conn, tenant, conversation_id="c1", grantee="bob", owner="alice", 
 def share_client(db_conn, tenant, monkeypatch, stub_adapter):
     monkeypatch.setenv("EMBED_SIGNING_SECRET", _EMBED_SECRET)
     monkeypatch.delenv("RAGBITS_AUTH_DISABLED", raising=False)
-    app = build_fastapi_app(adapters={"stub": stub_adapter}, db=db_conn)
+    # Reply grants are off by default (ADR 0152); this suite's write grants need it on.
+    extensions = resolve_extensions(overrides={"shares": rb2.shares.shares(allow_reply_grants=True)})
+    app = build_fastapi_app(adapters={"stub": stub_adapter}, db=db_conn, extensions=extensions)
     with TestClient(app) as client:
         yield client
 
@@ -398,7 +402,7 @@ async def test_org_links_can_be_disabled_without_removing_individual_grants(shar
     assert app._resolve_extensions()["shares"] is configured
     policy = configured.access()
     reader = Principal(user_id="bob", tenant_key=tenant)
-    assert configured.config() == {"org_links": False, "user_suggest": False}
+    assert configured.config() == {"org_links": False, "allow_reply_grants": False, "user_suggest": False}
     assert policy.permission(db_conn, reader, "configured", is_owner=False) == Permission.NONE
     assert not policy.blob_is_visible(db_conn, reader, ref)
     store.create_share(tenant, "configured", "bob", "alice", Permission.READ)
@@ -407,5 +411,8 @@ async def test_org_links_can_be_disabled_without_removing_individual_grants(shar
     listed = await configured.hooks.augment_conversation_list(reader, db_conn, {"conversations": []})
     assert listed["conversations"][0]["permission"] == "read"
     default = rb2.shares.extension()
-    assert default.config() == {"org_links": True, "user_suggest": False}
-    assert default.access().permission(db_conn, reader, "configured", is_owner=False) == Permission.WRITE
+    assert default.config() == {"org_links": True, "allow_reply_grants": False, "user_suggest": False}
+    # The org link says write, but reply grants are off by default: the link reaches, read-only.
+    assert default.access().permission(db_conn, reader, "configured", is_owner=False) == Permission.READ
+    enabled = rb2.shares.shares(allow_reply_grants=True)
+    assert enabled.access().permission(db_conn, reader, "configured", is_owner=False) == Permission.WRITE

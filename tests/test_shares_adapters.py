@@ -169,7 +169,7 @@ def _drain(client) -> None:
 
 def test_the_notifier_is_told_after_a_pending_invite_with_the_owner_named(make_client, tenant, db_conn):
     notifier = Notifier()
-    with make_client(notify=notifier) as client:
+    with make_client(notify=notifier, allow_reply_grants=True) as client:
         client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
         response = client.post(
             "/api/conversations/invites",

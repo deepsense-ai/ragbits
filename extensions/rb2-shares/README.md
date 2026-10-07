@@ -23,6 +23,11 @@ from rb2.shares import shares
 app.use(shares(org_links=True, suggest_users=directory.search, notify=slack.share_dm))
 ```
 
+Recipients can read but not reply unless the application opts in with
+`shares(allow_reply_grants=True)` (default `False`, [ADR 0152](../../docs/adr/0152-applications-can-disable-reply-grants.md)):
+while off, every non-owner is capped at `read`, `write` invites and links are refused with `403`,
+and stored `write` grants stay dormant rather than erased.
+
 `suggest_users` answers `GET /api/users/suggest` — who the owner may mean while typing into the
 share dialog (`features.shares.user_suggest` says whether one is configured). `notify` is told
 after a grant lands or an invite is parked, off the request path, best-effort. Both default to

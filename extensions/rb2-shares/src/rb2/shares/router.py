@@ -5,7 +5,9 @@ Externally supplied ids follow ADR 0054: they travel in the query on GET/DELETE 
 on POST/PATCH, never in a path segment.
 
 Sharing is within-tenant and comes in two shapes, both carrying a permission the owner picks —
-``read`` (view the transcript) or ``write`` (also continue the conversation):
+``read`` (view the transcript) or ``write`` (also continue the conversation). ``write`` exists only
+where the host turned on ``allow_reply_grants``; otherwise it is refused here and capped to ``read``
+wherever access is decided:
 
 * **By email.** The invitee is granted directly. If they have signed in before, the grant lands on
   their ``user_id`` immediately; if they have not, it is parked as a *pending share* keyed by their
@@ -181,6 +183,12 @@ def shares_router(options: SharingOptions | None = None) -> APIRouter:
     share_actions = FixedWindowLimit(share_actions_per_hour)
     share_lookups = FixedWindowLimit(share_lookups_per_hour)
 
+    def _refuse_write(permission: Permission) -> None:
+        """403 a ``write`` request while the host has reply grants off. Refusing — rather than
+        quietly storing ``read`` — keeps the owner from believing someone can reply."""
+        if permission is Permission.WRITE and not options.allow_reply_grants:
+            raise HTTPException(status_code=403, detail="Granting write access is disabled")
+
     # --- per-conversation management (owner only) ----------------------------------------------------
 
     @router.post("/api/conversations/invites")
@@ -190,8 +198,8 @@ def shares_router(options: SharingOptions | None = None) -> APIRouter:
         principal: Principal = Depends(get_principal),
         directory: UserDirectory = Depends(_require_named_principal),
     ) -> dict:
-        """Invite a collaborator by email at ``read`` or ``write`` — owner only; every non-owner outcome
-        is a 404, before the email is even looked at.
+        """Invite a collaborator by email at ``read`` or ``write`` (403 for ``write`` unless the host enabled
+        ``allow_reply_grants``) — owner only; every non-owner outcome is a 404, before the email is even looked at.
 
         If the invitee has signed in before and is in this tenant, they are granted immediately
         (``{"status": "granted"}``) and will see the conversation under "shared with you", badged as new.
@@ -222,9 +230,10 @@ def shares_router(options: SharingOptions | None = None) -> APIRouter:
         # must not hand a non-owner a fake "granted" for a conversation that reads as 404 to them
         # everywhere else. The store-level owner guards stay as defense-in-depth.
         row = await _require_owner(db, tenant_id, conversation_id, principal)
+        _refuse_write(permission)
         if options.recipient_domains is not None and email.rsplit("@", 1)[-1].lower() not in options.recipient_domains:
             raise HTTPException(status_code=422, detail="Recipient email domain is not allowed for this application")
-        shares = ConversationShareStore(db)
+        shares = ConversationShareStore.for_options(db, options)
         grantee = await directory.get_user_by_email(email)
 
         async def _event(status: str, recipient_user_id: str | None) -> ShareEvent:
@@ -299,7 +308,7 @@ def shares_router(options: SharingOptions | None = None) -> APIRouter:
         tenant_id = principal.tenant_key
         db = request.app.state.db
         await _require_owner(db, tenant_id, conversation_id, principal)
-        shares = ConversationShareStore(db)
+        shares = ConversationShareStore.for_options(db, options)
         grants = await asyncio.to_thread(shares.list_shares, tenant_id, conversation_id, principal.user_id)
         pending = await asyncio.to_thread(shares.list_pending_shares, tenant_id, conversation_id, principal.user_id)
         link = (
@@ -341,9 +350,10 @@ def shares_router(options: SharingOptions | None = None) -> APIRouter:
         """Change an existing grantee between read and can-reply. Owner-scoped in the store (the
         ``granted_by`` match), and 404 if there is no such grant — flipping the permission of someone who
         was never invited is a mistake, not a way to invite them."""
+        _refuse_write(Permission(body.permission))
         tenant_id = principal.tenant_key
         updated = await asyncio.to_thread(
-            ConversationShareStore(request.app.state.db).update_share_permission,
+            ConversationShareStore.for_options(request.app.state.db, options).update_share_permission,
             tenant_id,
             body.conversation_id,
             body.grantee_user_id,
@@ -366,7 +376,7 @@ def shares_router(options: SharingOptions | None = None) -> APIRouter:
         no-op that reveals nothing. The org link is unaffected — revoke that separately."""
         tenant_id = principal.tenant_key
         await asyncio.to_thread(
-            ConversationShareStore(request.app.state.db).delete_share,
+            ConversationShareStore.for_options(request.app.state.db, options).delete_share,
             tenant_id,
             conversation_id,
             grantee_user_id,
@@ -385,7 +395,7 @@ def shares_router(options: SharingOptions | None = None) -> APIRouter:
         owner-scoped, exactly like revoking a grant."""
         tenant_id = principal.tenant_key
         await asyncio.to_thread(
-            ConversationShareStore(request.app.state.db).delete_pending_share,
+            ConversationShareStore.for_options(request.app.state.db, options).delete_pending_share,
             tenant_id,
             conversation_id,
             email,
@@ -408,12 +418,13 @@ def shares_router(options: SharingOptions | None = None) -> APIRouter:
         """
         if not options.org_links:
             raise HTTPException(status_code=403, detail="Organization-wide links are disabled")
+        _refuse_write(Permission(body.permission))
         enforce_cap(
             share_actions, principal_key(principal), detail="too many sharing changes recently; try again later"
         )
         tenant_id = principal.tenant_key
         link = await asyncio.to_thread(
-            ConversationShareStore(request.app.state.db).upsert_org_link,
+            ConversationShareStore.for_options(request.app.state.db, options).upsert_org_link,
             tenant_id,
             body.conversation_id,
             principal.user_id,
@@ -435,7 +446,7 @@ def shares_router(options: SharingOptions | None = None) -> APIRouter:
         grants are untouched — those are revoked per person."""
         tenant_id = principal.tenant_key
         await asyncio.to_thread(
-            ConversationShareStore(request.app.state.db).revoke_link,
+            ConversationShareStore.for_options(request.app.state.db, options).revoke_link,
             tenant_id,
             conversation_id,
             token,
@@ -454,7 +465,7 @@ def shares_router(options: SharingOptions | None = None) -> APIRouter:
         (204 whether or not a grant existed): a 404 here would tell a non-grantee whether a grant
         exists, the same oracle the owner-side deletes refuse to be. The org link is untouched."""
         await asyncio.to_thread(
-            ConversationShareStore(request.app.state.db).leave_share,
+            ConversationShareStore.for_options(request.app.state.db, options).leave_share,
             principal.tenant_key,
             conversation_id,
             principal.user_id,
@@ -497,7 +508,7 @@ def shares_router(options: SharingOptions | None = None) -> APIRouter:
             share_lookups, principal_key(principal), detail="too many share-link lookups recently; try again later"
         )
         conversation_id = await asyncio.to_thread(
-            ConversationShareStore(request.app.state.db).resolve_link, token, principal.tenant_key
+            ConversationShareStore.for_options(request.app.state.db, options).resolve_link, token, principal.tenant_key
         )
         if conversation_id is None:
             raise HTTPException(status_code=404, detail="this link is no longer valid")

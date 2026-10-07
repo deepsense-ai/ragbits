@@ -60,9 +60,16 @@ export async function leaveSharedConversation(config: ShareApiConfig, conversati
 }
 
 /** `features.shares` — what the server turned on. `undefined` featureConfig means the extension
- *  is not installed at all, and nothing here should render. */
-export function parseSharesConfig(featureConfig: unknown): { orgLinks: boolean; userSuggest: boolean } | null {
+ *  is not installed at all, and nothing here should render. `allowReplyGrants` fails closed: only an
+ *  explicit `true` lets the owner grant "Can reply". */
+export function parseSharesConfig(
+    featureConfig: unknown
+): { orgLinks: boolean; userSuggest: boolean; allowReplyGrants: boolean } | null {
     if (featureConfig === undefined) return null
-    const raw = (featureConfig ?? {}) as { org_links?: unknown; user_suggest?: unknown }
-    return { orgLinks: raw.org_links !== false, userSuggest: raw.user_suggest === true }
+    const raw = (featureConfig ?? {}) as { org_links?: unknown; user_suggest?: unknown; allow_reply_grants?: unknown }
+    return {
+        orgLinks: raw.org_links !== false,
+        userSuggest: raw.user_suggest === true,
+        allowReplyGrants: raw.allow_reply_grants === true,
+    }
 }

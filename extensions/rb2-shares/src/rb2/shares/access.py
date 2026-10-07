@@ -77,6 +77,7 @@ class SharesAccess:
 
     def permission(self, db: Database, principal: Principal, conversation_id: str, *, is_owner: bool) -> Permission:
         """Owner ∪ per-person grant ∪ live org link ∪ pending email invite, highest wins (ADR 0017).
+        Capped at ``read`` for everyone but the owner unless the host enabled ``allow_reply_grants``.
 
         Read-only, as the contract above demands. A pending share addressed to this caller's
         verified address is *honoured* here but not claimed — which is what makes a deep link work
@@ -85,7 +86,7 @@ class SharesAccess:
         Gated on ``email_verified`` — an unverified (or embed-token, which carries none) principal
         must never reach a grant addressed to an address it has not proven.
         """
-        store = ConversationShareStore(db, org_links=self.options.org_links)
+        store = ConversationShareStore.for_options(db, self.options)
         best = store.effective_permission(principal.tenant_key, conversation_id, principal.user_id, is_owner=is_owner)
         if not is_owner and not principal.anonymous and principal.email and principal.email_verified:
             best = highest(best, store.pending_permission(principal.tenant_key, conversation_id, principal.email))
@@ -94,7 +95,7 @@ class SharesAccess:
     def blob_is_visible(self, db: Database, principal: Principal, ref: str) -> bool:
         """Whether a share reaches this artifact — the server-written link between a blob and a
         conversation the caller may read. A mere mention of the ref in a payload never grants."""
-        return ConversationShareStore(db, org_links=self.options.org_links).blob_is_shared_with(
+        return ConversationShareStore.for_options(db, self.options).blob_is_shared_with(
             principal.tenant_key, ref, principal.user_id
         )
 
@@ -156,7 +157,7 @@ class SharesHooks(TurnHooks):
         owned = [row["conversation_id"] for row in payload.get("conversations", ()) if row.get("owned")]
         if owned:
             reach = await asyncio.to_thread(
-                ConversationShareStore(db, org_links=self.options.org_links).reach_of, principal.tenant_key, owned
+                ConversationShareStore.for_options(db, self.options).reach_of, principal.tenant_key, owned
             )
             for row in payload["conversations"]:
                 stamp = reach.get(row["conversation_id"]) if row.get("owned") else None
@@ -165,7 +166,7 @@ class SharesHooks(TurnHooks):
                     row["org_link"] = stamp["org_link"]
 
         shared = await asyncio.to_thread(
-            ConversationShareStore(db, org_links=self.options.org_links).list_shared_with,
+            ConversationShareStore.for_options(db, self.options).list_shared_with,
             principal.tenant_key,
             principal.user_id,
         )
@@ -207,7 +208,7 @@ class SharesHooks(TurnHooks):
         # grant row to exist.
         await asyncio.to_thread(_claim_pending, db, principal)
         await asyncio.to_thread(
-            ConversationShareStore(db).mark_share_seen,
+            ConversationShareStore.for_options(db, self.options).mark_share_seen,
             principal.tenant_key,
             payload["conversation_id"],
             principal.user_id,

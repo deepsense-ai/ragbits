@@ -1208,6 +1208,9 @@ function Chat({
                     conversationId={sharing.id}
                     conversationTitle={sharing.title}
                     orgLinks={(uiConfig.features.shares as { org_links?: boolean } | undefined)?.org_links !== false}
+                    allowReplyGrants={
+                        (uiConfig.features.shares as { allow_reply_grants?: boolean } | undefined)?.allow_reply_grants === true
+                    }
                     onClose={() => setSharing(null)}
                 />
             )}

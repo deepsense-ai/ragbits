@@ -2,7 +2,8 @@
  * The shares extension's frontend plugin: a header "Share" action on a conversation the caller
  * owns, opening the extension's own share dialog — with the server's recipient suggestions when
  * it has an address book (`features.shares.user_suggest`), and the org link when the application
- * allows it (`features.shares.org_links`).
+ * allows it (`features.shares.org_links`) and "Can reply" grants when it allows those
+ * (`features.shares.allow_reply_grants`).
  *
  * Lives with the extension that owns the share routes; `ragbits-ui build` compiles it into the app
  * bundle, and the server enables it by listing `shares` in `ui.plugins`. Renders nothing for a
@@ -46,6 +47,7 @@ function SharesUi({ ctx }: { ctx: ChatPluginUiContext }) {
                     conversationId={conversationId}
                     conversationTitle={null}
                     orgLinks={config.orgLinks}
+                    allowReplyGrants={config.allowReplyGrants}
                     suggestApi={suggestApi}
                     onClose={close}
                 />

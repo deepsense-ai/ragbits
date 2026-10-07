@@ -24,7 +24,7 @@ from rb2.history.tables import (
     TURNS,
 )
 from rb2.db import Database, apply_schemas
-from rb2.shares import extension as shares_extension
+from rb2.shares import shares as shares_extension
 from rb2.shares.store import SCHEMA as SHARES_SCHEMA
 from rb2.shares.store import ConversationShareStore
 
@@ -157,7 +157,7 @@ async def test_grants_allow_replay_but_never_administration(conversation_db, per
     _seed(conversation_db)
     shares = ConversationShareStore(conversation_db)
     assert shares.create_share("tenant", "conversation", "bob", "alice", permission)
-    runtime = AgentRuntime(conversation_db, extensions={"shares": shares_extension()})
+    runtime = AgentRuntime(conversation_db, extensions={"shares": shares_extension(allow_reply_grants=True)})
     bob = Principal(user_id="bob", tenant_key="tenant")
     replay = await runtime.read_conversation(bob, "conversation")
     assert replay["permission"] == permission.value and replay["owned"] is False

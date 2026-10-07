@@ -36,12 +36,18 @@ function PermissionSelect({
     onChange,
     label,
     disabled,
+    allowReplyGrants,
 }: {
     value: SharePermission
     onChange: (next: SharePermission) => void
     label: string
     disabled?: boolean
+    allowReplyGrants: boolean
 }) {
+    // The server caps every recipient at view-only, so there is no choice to make.
+    if (!allowReplyGrants) {
+        return <span className="shrink-0 px-2 py-1.5 text-xs text-ink-muted">{PERMISSION_LABELS.read}</span>
+    }
     return (
         <select
             value={value}
@@ -65,6 +71,8 @@ export interface ShareDialogProps {
     orgLinks?: boolean
     /** Where suggestions come from; `null` (no suggester on the server) makes the field a plain email input. */
     suggestApi?: ShareApiConfig | null
+    /** Offer "Can reply" (`features.shares.allow_reply_grants`); off, every share is view-only. */
+    allowReplyGrants?: boolean
 }
 
 /** The dialog's body — for a host with its own shell (a drawer). `ShareDialog` is this in the
@@ -74,6 +82,7 @@ export function ShareForm({
     conversationId,
     orgLinks = true,
     suggestApi = null,
+    allowReplyGrants = false,
 }: Omit<ShareDialogProps, 'conversationTitle' | 'onClose'>) {
     const [state, setState] = useState<ConversationShares | null>(null)
     const [email, setEmail] = useState('')
@@ -196,6 +205,7 @@ export function ShareForm({
                     onChange={setInvitePermission}
                     label="Permission for the invite"
                     disabled={busy}
+                    allowReplyGrants={allowReplyGrants}
                 />
                 <button
                     type="button"
@@ -226,6 +236,7 @@ export function ShareForm({
                             }
                             label="Permission for the link"
                             disabled={busy}
+                            allowReplyGrants={allowReplyGrants}
                         />
                         <button
                             type="button"
@@ -281,6 +292,7 @@ export function ShareForm({
                                             void run(() => client.setSharePermission(conversationId, s.granteeUserId, next))()
                                         }
                                         label={`Permission for ${who}`}
+                                        allowReplyGrants={allowReplyGrants}
                                     />
                                     <button
                                         type="button"

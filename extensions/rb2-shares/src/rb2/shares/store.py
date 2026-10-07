@@ -31,6 +31,8 @@ from rb2.core.store import Permission, highest, parse_permission
 from rb2.history.tables import BLOB_REFS, CONVERSATION_BLOBS, CONVERSATIONS, now_utc
 from rb2.db import Context, Database, ModuleHandle, ReadView, Schema, WriteView
 
+from .options import SharingOptions
+
 #: The extension id — durable, spelled once (ADR 0020): the entry point, ``Extension.id``
 #: and the storage module handle all read it.
 EXTENSION_ID = "shares"
@@ -174,9 +176,25 @@ class ConversationShareStore:
     they never write a grant.
     """
 
-    def __init__(self, db: Database, *, org_links: bool = True) -> None:
+    def __init__(self, db: Database, *, org_links: bool = True, allow_reply_grants: bool = False) -> None:
         self.db = db
         self.org_links = org_links
+        # Fail closed, unlike ``org_links``: a call site that forgets the flag must not hand out
+        # write. Off, no non-owner source resolves above ``read``; stored ``write`` rows are left
+        # as they are and take effect again if the host turns the option back on.
+        self.allow_reply_grants = allow_reply_grants
+
+    @classmethod
+    def for_options(cls, db: Database, options: SharingOptions) -> ConversationShareStore:
+        """The store configured the way the host configured sharing — what every call site that
+        decides or reports a permission uses, so none can forget the flags."""
+        return cls(db, org_links=options.org_links, allow_reply_grants=options.allow_reply_grants)
+
+    def _capped(self, permission: Permission) -> Permission:
+        """``permission`` as this host lets a non-owner hold it."""
+        if permission is Permission.WRITE and not self.allow_reply_grants:
+            return Permission.READ
+        return permission
 
     # --- grants (the rows the read path consults) -----------------------------------------------
 
@@ -310,7 +328,8 @@ class ConversationShareStore:
 
         The highest of three sources wins: ownership (always ``WRITE``), a direct grant, and the
         conversation's live org link (which grants to every member of ``tenant_id``, so a caller
-        who got this far by tenant scoping already qualifies). ``is_owner`` is passed in rather
+        who got this far by tenant scoping already qualifies). Anything but ownership is capped at
+        ``read`` while the host has ``allow_reply_grants`` off. ``is_owner`` is passed in rather
         than re-queried because every caller has just loaded the conversation row to decide it;
         passing it keeps the *combination* in one place without a second lookup.
 
@@ -327,7 +346,7 @@ class ConversationShareStore:
             live = self._live_link(view, tenant_id, conversation_id)
             if live is not None:
                 best = highest(best, parse_permission(live[1].get("permission")))
-        return best
+        return self._capped(best)
 
     def reach_of(self, tenant_id: str, conversation_ids: Sequence[str]) -> dict[str, dict]:
         """For each conversation that anyone but its owner can reach: how many people hold it, and
@@ -406,7 +425,7 @@ class ConversationShareStore:
                 {
                     "grantee_user_id": key[2],
                     "granted_by": row.get("granted_by"),
-                    "permission": row.get("permission"),
+                    "permission": self._capped(parse_permission(row.get("permission"))).value,
                     "created_at": row["created_at"],
                 }
                 for key, row in view.prefix(CONVERSATION_SHARES, tenant_id, conversation_id)
@@ -443,6 +462,7 @@ class ConversationShareStore:
                 live = self._live_link(view, tenant_id, conversation_id)
                 if live is not None:
                     permission = highest(permission, parse_permission(live[1].get("permission")))
+                permission = self._capped(permission)
                 out.append(
                     {
                         "conversation_id": conversation_id,
@@ -569,7 +589,7 @@ class ConversationShareStore:
             rows = [
                 {
                     "email": key[2],
-                    "permission": row.get("permission"),
+                    "permission": self._capped(parse_permission(row.get("permission"))).value,
                     "expires_at": row.get("expires_at"),
                     "created_at": row["created_at"],
                 }
@@ -609,7 +629,7 @@ class ConversationShareStore:
             return Permission.NONE
         if not pending_is_live(row, now_utc()):
             return Permission.NONE
-        return parse_permission(row.get("permission"))
+        return self._capped(parse_permission(row.get("permission")))
 
     def claim_pending_shares(self, tenant_id: str, user_id: str, email: str) -> int:
         """Convert every pending share addressed to ``email`` into a real grant for ``user_id``,
@@ -712,7 +732,7 @@ class ConversationShareStore:
             if live is None:
                 return None
             token, row = live
-            return {"token": token, "permission": parse_permission(row.get("permission"))}
+            return {"token": token, "permission": self._capped(parse_permission(row.get("permission")))}
 
     def resolve_link(self, token: str, tenant_id: str) -> str | None:
         """Which conversation a live org link points at, for a caller in ``tenant_id`` — how
