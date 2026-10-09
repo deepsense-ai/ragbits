@@ -88,7 +88,7 @@ from .registry import (
     SignInRegistry,
 )
 from .router import router
-from .session_store import AuthSessionStore
+from .session_store import AuthSessionStore, session_store, user_model_of  # noqa: F401 — re-exported for apps
 from .tables import AUTH_SCHEMA
 from .throttle import LoginThrottles
 from .types import (  # noqa: F401 — Principal is re-exported for the dependency's callers
@@ -97,6 +97,7 @@ from .types import (  # noqa: F401 — Principal is re-exported for the dependen
     Principal,
     Session,
     SessionStore,
+    TUser,
     User,
 )
 
@@ -238,6 +239,7 @@ def auth(
     *,
     auth_config: AuthConfig | None = None,
     password_auth: bool | None = None,
+    user_model: type[User] = User,
 ) -> Extension:
     """This package's :class:`~rb2.core.extension.Extension` — sign-in, however many ways.
 
@@ -257,6 +259,12 @@ def auth(
     one extension to two apps therefore shares those windows between them. That is the caller's
     choice to make and usually the wrong one; the environment path builds a fresh set per app.
 
+    ``user_model`` is the app's user type — :class:`~rb2.auth.types.User` or a subclass that adds the
+    fields the app needs. It is what a provider's ``user_factory`` returns, what ``auth/sessions``
+    rows are read back as, and what ``/api/auth/user`` reports beyond the base fields. Its extra fields
+    need defaults: a session a provider without an app factory wrote (the password login) is
+    restored as this model too.
+
     ``password_auth`` is a separate switch from ``auth_config`` because the two are independent — a
     deployment may want either, both, or neither — and because a local provider needs no
     configuration to work, so nothing about the environment could imply consent to it.
@@ -267,6 +275,13 @@ def auth(
     """
     if providers is not None and (auth_config is not None or password_auth is not None):
         raise ValueError("auth(): pass either an explicit `providers` list or `auth_config`/`password_auth`, not both")
+    if not (isinstance(user_model, type) and issubclass(user_model, User)):
+        raise TypeError(f"auth(): user_model must be rb2.auth.User or a subclass of it, got {user_model!r}")
+    # A published field that does not exist would be a silent gap in `/api/auth/user`; said here, at
+    # the declaration, so a misspelling is a call-site error rather than a missing key at runtime.
+    unknown = sorted(set(user_model.public_fields) - set(user_model.model_fields))
+    if unknown:
+        raise TypeError(f"auth(): user_model {user_model.__name__} publishes fields it does not declare: {unknown}")
     # Built here rather than in the lifespan when it is explicit, so a duplicate name is a
     # construction error at the call site instead of a startup failure three frames deep.
     declared = SignInRegistry(tuple(providers)) if providers is not None else None
@@ -280,6 +295,9 @@ def auth(
         # failed-login windows now, for the reason `PasswordSignInProvider` records.
         registry = declared if declared is not None else _registry_from_env(auth_config, password_auth)
         app.state.sign_in_providers = registry
+        # The type every session read on a request path restores (`session_store(app)`), published
+        # beside the registry for the same reason: one place answers "what is a user here?".
+        app.state.auth_user_model = user_model
 
         # A *view* of the registry, not a second source of truth: the routes that still need a whole
         # OAuth2 configuration (the project's declared `roles`) read it, and it must name the same

@@ -26,7 +26,7 @@ from rb2.db import Database
 from .config import ADMIN_ROLE
 from .credentials import mask_email
 from .google_groups import fetch_google_groups
-from .providers import OAuth2Provider, claim_is_true, derive_tenant_key
+from .providers import OAuth2Provider, claim_is_true, derive_tenant_key, resolve_user
 from .session_store import AddressSuperseded, AuthSessionStore, UnverifiedIdentity
 from .types import AuthenticationResponse, Session, User
 
@@ -222,7 +222,7 @@ class OAuth2AuthenticationBackend:
         make verification optional in practice, which is the one thing the decision rules out.
         """
         try:
-            user: User = self.provider.create_user_from_data(claims)
+            user: User = await resolve_user(self.provider.create_user_from_data(claims))
 
             if self.ggg_url and user.email:
                 groups = await fetch_google_groups(

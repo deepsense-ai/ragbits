@@ -33,9 +33,9 @@ provider that got to mint its own would be a provider that could get it wrong on
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterator
-from dataclasses import dataclass, field
-from typing import Literal, Protocol
+from collections.abc import Awaitable, Callable, Iterator
+from dataclasses import dataclass, field, replace
+from typing import Any, Generic, Literal, Protocol
 
 from rb2.core.limits import FixedWindowLimit
 from rb2.ext.http import FixedWindowLimit
@@ -56,7 +56,7 @@ from .id_token import (
 from .password import LoginOutcome, PasswordAuthenticationBackend
 from .session_store import AuthSessionStore
 from .throttle import LoginThrottles
-from .types import User
+from .types import TUser, User
 
 logger = logging.getLogger(__name__)
 
@@ -171,8 +171,13 @@ class CredentialsProvider(SignInProvider, Protocol):
     ) -> LoginOutcome: ...
 
 
-class OAuth2SignInProvider:
+class OAuth2SignInProvider(Generic[TUser]):
     """The OAuth2/OIDC redirect flow, over an :class:`~rb2.auth.backends.AuthConfig`.
+
+    ``user_factory`` is the app's seat: handed one, the sign-in builds the app's own user model
+    (``OAuth2SignInProvider[AcmeUser](config, user_factory=acme_user)``) instead of the issuer's
+    default :class:`~rb2.auth.types.User`. The config's provider constant is left as it is; the
+    factory rides on a copy (:meth:`~rb2.auth.providers.OAuth2Provider.with_user_factory`).
 
     A thin seat for the backend rather than a rewrite of it: :class:`~rb2.auth.backends.OAuth2AuthenticationBackend`
     still owns the exchange, the group lookup and the session write, and it is still built per
@@ -191,10 +196,13 @@ class OAuth2SignInProvider:
         self,
         config: AuthConfig,
         *,
+        user_factory: Callable[[dict[str, Any]], TUser | Awaitable[TUser]] | None = None,
         clock_skew_s: float = DEFAULT_CLOCK_SKEW_S,
         jwks_ttl_s: float = DEFAULT_JWKS_TTL_S,
         jwks_min_refetch_s: float = DEFAULT_JWKS_MIN_REFETCH_S,
     ) -> None:
+        if user_factory is not None:
+            config = replace(config, provider=config.provider.with_user_factory(user_factory))
         self._config = config
         # Relying-party settings, not issuer facts — which is why they sit here beside the config
         # rather than on the provider constant, and why the same three environment variables that

@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import secrets
 from datetime import timedelta
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 from rb2.ext.identity import ACCOUNT_ORIGINS, ORIGIN_UNKNOWN
 
@@ -148,8 +148,17 @@ DIRECTORY_LIMIT = 5_000
 
 
 class AuthSessionStore(SessionStore):
-    def __init__(self, db: Database) -> None:
+    def __init__(self, db: Database, *, user_model: type[User] = User) -> None:
+        """A store over ``db`` whose sessions come back as ``user_model``.
+
+        ``user_model`` is what ``auth(user_model=...)`` declared: a session row keeps whatever the
+        factory's model dumped, and this is the type it is read back as. The default restores the
+        plain :class:`~rb2.auth.types.User`, which is also what a row written by a provider that
+        knows no app model (the password login) validates as — so an app model's extra fields
+        must have defaults.
+        """
         self.db = db
+        self._user_model = user_model
 
     # --- session CRUD -----------------------------------------------------------------------
 
@@ -538,14 +547,13 @@ class AuthSessionStore(SessionStore):
         )
         txn.put(SESSIONS_BY_EXPIRY, (to_ms(session.expires_at), session.session_id), {})
 
-    @staticmethod
-    def _get_session_in(view: ReadView, session_id: str) -> Session | None:
+    def _get_session_in(self, view: ReadView, session_id: str) -> Session | None:
         row = view.get(SESSIONS, (session_id,))
         if row is None or row["expires_at"] <= now_utc():
             return None
         return Session(
             session_id=session_id,
-            user=User.model_validate(row["user_data"]),
+            user=self._user_model.model_validate(row["user_data"]),
             provider=row["provider"],
             oauth_token=row["oauth_token"],
             token_type=row["token_type"],
@@ -1035,3 +1043,18 @@ class AuthSessionStore(SessionStore):
         for key, row in txn.prefix(OAUTH_STATES):
             if row["expires_at"] <= now:
                 txn.delete(OAUTH_STATES, key)
+
+
+def user_model_of(app: Any) -> type[User]:
+    """The user model ``auth(user_model=...)`` declared for ``app``; :class:`User` before the extension starts."""
+    return getattr(app.state, "auth_user_model", User)
+
+
+def session_store(app: Any) -> AuthSessionStore:
+    """The store over ``app``'s database that restores sessions as the app's own user model.
+
+    The one way a request-path read should build the store: every ``AuthSessionStore(app.state.db)``
+    that then calls ``get_session`` would hand back a plain ``User`` and silently drop the fields the
+    app's factory put there.
+    """
+    return AuthSessionStore(app.state.db, user_model=user_model_of(app))

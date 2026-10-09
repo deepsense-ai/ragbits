@@ -71,10 +71,19 @@ issuers, or an explicit order on the sign-in screen — hand `auth()` the list. 
 screen renders them:
 
 ```python
+class AcmeUser(rb2.auth.User):
+    department: str = ""
+
+
+def acme_user(claims: dict) -> AcmeUser:
+    base = GoogleOAuth2Provider.create_user_from_data(claims)
+    return AcmeUser(**base.model_dump(), department=claims.get("hd", ""))
+
+
 app.use(
     auth(
-        [
-            OAuth2SignInProvider(google_config),
+        providers=[
+            OAuth2SignInProvider[AcmeUser](google_config, user_factory=acme_user),
             OidcSignInProvider(
                 name="corp",
                 issuer="https://id.corp.example",
@@ -91,7 +100,8 @@ app.use(
                 sign_out_return_param="logout_uri",
             ),
             PasswordSignInProvider(),
-        ]
+        ],
+        user_model=AcmeUser,
     )
 )
 ```
@@ -99,6 +109,21 @@ app.use(
 `examples/pydantic_travel/server.py` is this, running: four ways in, each skipped when unconfigured.
 The list and the environment are mutually exclusive — passing a list means the environment is not
 read, because which one wins would otherwise be guesswork.
+
+**Your own user model.** `rb2.auth.User` is the base every provider produces; an app that needs
+more on a user subclasses it and hands its provider a `user_factory` that returns the subclass.
+`auth(user_model=...)` is the other half: it is the type `auth/sessions` rows are read back as (a
+session keeps whatever the factory's model dumped) and the type whose `public_fields`
+`/api/auth/user` reports beyond the base ones. Every other extra field stays server-side, like
+`metadata`: publishing one is the app's decision (`public_fields = frozenset({"department"})` on the
+model), not publishing never leaks. The factory may be a
+coroutine function, for an app that asks a directory who this person is first. Two rules follow. The
+extra fields need defaults, because a session written by a provider that has no app factory — the
+local password login — is restored as the same model. And `user_id` is still the account's
+([ADR 0071](../../docs/adr/0071-an-account-is-an-opaque-id-and-an-address-is-an-attribute.md)):
+the store resolves the account and the id the factory proposed is replaced, so an app that keys
+its own data on an issuer's subject keeps that subject on a field of its model rather than in
+`user_id`.
 
 **3. A provider of your own.** Implement `RedirectProvider` (`start` / `complete` / `sign_out_url`)
 or `CredentialsProvider` (`authenticate`) and put it in the same list. Nothing else changes: the

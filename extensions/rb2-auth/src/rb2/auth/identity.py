@@ -28,7 +28,7 @@ from rb2.serve.identity import Absent, IdentityOutcome, Principal, Rejected, Res
 from .config import embed_signing_secret
 from .embed_tokens import verify_embed_token
 from .providers import claim_is_true
-from .session_store import AuthSessionStore
+from .session_store import AuthSessionStore, session_store
 
 logger = logging.getLogger(__name__)
 
@@ -115,7 +115,7 @@ class SessionCookieProvider:
         if not session_id:
             return Absent()
         try:
-            session = await AuthSessionStore(request.app.state.db).get_session(session_id)
+            session = await session_store(request.app).get_session(session_id)
         except Exception:
             # Reported as unavailable rather than as a bad session, which is what the OAuth2
             # backend's `validate_session` used to fold this into. A storage blip is not a reason

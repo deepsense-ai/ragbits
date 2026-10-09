@@ -21,7 +21,8 @@ from fastapi.testclient import TestClient
 from rb2.serve.app import build_fastapi_app
 from rb2.auth.oidc import OidcDiscoveryError
 from rb2.web import extension as web_extension
-from rb2.auth import AuthConfig, AuthSessionStore, GoogleOAuth2Provider, SignInRegistry, auth, google_oauth
+from rb2.auth import AuthConfig, AuthSessionStore, GoogleOAuth2Provider, SignInRegistry, User, auth, google_oauth
+from rb2.auth.backends import new_session
 from rb2.auth.registry import (
     DuplicateProviderError,
     OAuth2SignInProvider,
@@ -458,3 +459,97 @@ def test_a_google_token_for_another_client_is_refused(_clean_env, db_conn, monke
         claims = {"sub": "g-5", "email": "aud@acme.example", "email_verified": True}
         landed = _google_sign_in(client, respx_mock, claims=claims, audience="somebody-elses-client-id")
         assert landed.status_code == 401  # noqa: PLR2004
+
+
+# -- the application's own user model --------------------------------------------------------------
+
+
+class _AcmeUser(User):
+    department: str = ""
+    #: Server-side only: what the directory said about this person, never shown to the browser.
+    cost_center: str = ""
+    public_fields = frozenset({"department"})
+
+
+def _acme_user(claims: dict) -> _AcmeUser:
+    base = GoogleOAuth2Provider.create_user_from_data(claims)
+    return _AcmeUser(**base.model_dump(), department=str(claims.get("hd", "")))
+
+
+def test_a_sign_in_builds_the_apps_user_model_and_the_user_route_reports_its_fields(_clean_env, db_conn, monkeypatch):
+    """The factory the app hands its provider decides what a user *is* here; `user_model` is how the
+    session row comes back as that type and how `/api/auth/user` learns which fields to report."""
+    monkeypatch.setenv("BASE_URL", "http://localhost:8100")
+    provider = OAuth2SignInProvider(_google_config(), user_factory=_acme_user)
+    with (
+        respx.mock(assert_all_called=False) as respx_mock,
+        _client(db_conn, providers=[provider], user_model=_AcmeUser) as client,
+    ):
+        claims = {"sub": "g-9", "email": "ada@acme.example", "email_verified": True, "hd": "acme.example"}
+        assert _google_sign_in(client, respx_mock, claims=claims).status_code == 302  # noqa: PLR2004
+        me = client.get("/api/auth/user").json()
+        assert me["department"] == "acme.example"
+        assert "metadata" not in me
+        assert "cost_center" not in me
+        session_id = client.cookies.get("session_id")
+
+    restored = asyncio.run(AuthSessionStore(db_conn, user_model=_AcmeUser).get_session(session_id))
+    assert restored is not None
+    assert isinstance(restored.user, _AcmeUser)
+    assert restored.user.department == "acme.example"
+    # The default store is what every reader had before `user_model` existed: a plain `User`.
+    plain = asyncio.run(AuthSessionStore(db_conn).get_session(session_id))
+    assert plain is not None
+    assert type(plain.user) is User
+
+
+def test_the_shipped_google_provider_is_untouched_by_an_apps_factory():
+    """`with_user_factory` copies: the constant is shared by every app in the process."""
+    OAuth2SignInProvider(_google_config(), user_factory=_acme_user)
+    assert type(GoogleOAuth2Provider.create_user_from_data({"sub": "g-1", "email": "a@b.example"})) is User
+
+
+def test_a_session_another_provider_wrote_is_restored_as_the_apps_model(db_conn):
+    """A password login knows no app factory and writes a plain `User`; read back under the app's
+    model it validates with that model's defaults, which is why those fields must have them."""
+    session = new_session(User(user_id="acme-local", username="local"), provider="password", expiry_hours=1)
+    session_id = asyncio.run(AuthSessionStore(db_conn).create_session(session))
+
+    restored = asyncio.run(AuthSessionStore(db_conn, user_model=_AcmeUser).get_session(session_id))
+
+    assert restored is not None
+    assert isinstance(restored.user, _AcmeUser)
+    assert restored.user.department == ""
+
+
+@pytest.mark.parametrize("model", [int, "AcmeUser", object])
+def test_a_user_model_that_is_not_a_user_is_refused_at_the_call_site(model):
+    with pytest.raises(TypeError, match="user_model"):
+        auth([PasswordSignInProvider()], user_model=model)
+
+
+def test_a_user_model_publishing_a_field_it_does_not_declare_is_refused_at_the_call_site():
+    class _Misspelt(User):
+        department: str = ""
+        public_fields = frozenset({"departmnet"})
+
+    with pytest.raises(TypeError, match="departmnet"):
+        auth([PasswordSignInProvider()], user_model=_Misspelt)
+
+
+def test_a_factory_may_be_a_coroutine_function(_clean_env, db_conn, monkeypatch):
+    """An app that asks a directory who this person is awaits the answer inside its factory."""
+    monkeypatch.setenv("BASE_URL", "http://localhost:8100")
+
+    async def acme_user_from_directory(claims: dict) -> _AcmeUser:
+        await asyncio.sleep(0)
+        return _acme_user(claims)
+
+    provider = OAuth2SignInProvider(_google_config(), user_factory=acme_user_from_directory)
+    with (
+        respx.mock(assert_all_called=False) as respx_mock,
+        _client(db_conn, providers=[provider], user_model=_AcmeUser) as client,
+    ):
+        claims = {"sub": "g-10", "email": "lin@acme.example", "email_verified": True, "hd": "acme.example"}
+        assert _google_sign_in(client, respx_mock, claims=claims).status_code == 302  # noqa: PLR2004
+        assert client.get("/api/auth/user").json()["department"] == "acme.example"

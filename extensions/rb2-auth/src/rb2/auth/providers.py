@@ -7,12 +7,17 @@ answer written into shared code until a second issuer arrived; each is now the p
 third is a value rather than a branch (ADR 0051).
 """
 
-from collections.abc import Callable
-from typing import Any, Literal
+import inspect
+from collections.abc import Awaitable, Callable
+from typing import Any, Generic, Literal, TypeVar
 from urllib.parse import urlencode
 
 from .credentials import normalize_email
-from .types import User
+from .types import TUser, User
+
+#: The user type a swapped-in factory produces (:meth:`OAuth2Provider.with_user_factory`): typed by
+#: the factory handed over, not by the provider it was copied from.
+_U = TypeVar("_U", bound=User)
 
 #: The only values that count as an issuer asserting "yes". Anything else — including the strings
 #: ``"false"``, ``"0"`` and ``"no"`` — is a no.
@@ -83,7 +88,14 @@ def derive_tenant_key(user: User) -> str:
     return isolated_tenant(user)
 
 
-class OAuth2Provider:
+class OAuth2Provider(Generic[TUser]):
+    """One issuer, typed by the user model its ``user_factory`` produces.
+
+    ``TUser`` is :class:`~rb2.auth.types.User` for the shipped constants and the app's own subclass
+    once :meth:`with_user_factory` (or ``OAuth2SignInProvider(..., user_factory=...)``) hands it a
+    factory that returns one. Everything the issuer owns stays the same either way.
+    """
+
     def __init__(
         self,
         *,
@@ -92,7 +104,7 @@ class OAuth2Provider:
         authorize_url: str,
         token_url: str,
         scopes: list[str],
-        user_factory: Callable[[dict[str, Any]], User],
+        user_factory: Callable[[dict[str, Any]], TUser | Awaitable[TUser]],
         issuers: tuple[str, ...],
         jwks_url: str,
         authorize_params: dict[str, str] | None = None,
@@ -169,8 +181,38 @@ class OAuth2Provider:
         """How this issuer's token endpoint wants the client authenticated — see :data:`TokenAuth`."""
         return self._token_auth
 
-    def create_user_from_data(self, user_data: dict[str, Any]) -> User:
+    def create_user_from_data(self, user_data: dict[str, Any]) -> TUser | Awaitable[TUser]:
+        """The user this issuer's verified claims describe, as the factory builds it.
+
+        A factory may be a coroutine function: an application that asks a directory who this
+        person is before it says what they are here awaits that answer. The caller awaits the
+        result when it is awaitable (:func:`resolve_user`).
+        """
         return self._user_factory(user_data)
+
+    def with_user_factory(self, user_factory: Callable[[dict[str, Any]], _U | Awaitable[_U]]) -> "OAuth2Provider[_U]":
+        """This issuer, producing the user model ``user_factory`` returns.
+
+        A copy, never a mutation: the shipped constants (``GoogleOAuth2Provider``) are shared by every
+        app in the process, and an app's user model is that app's business alone. The issuer facts
+        (endpoints, keys, token auth, tenant rule, sign-out) are the issuer's and are carried over
+        unchanged (ADR 0051); only who turns claims into a user changes.
+        """
+        return OAuth2Provider(
+            name=self._name,
+            display_name=self._display_name,
+            authorize_url=self._authorize_url,
+            token_url=self._token_url,
+            scopes=list(self._scopes),
+            user_factory=user_factory,
+            issuers=self._issuers,
+            jwks_url=self._jwks_url,
+            authorize_params=dict(self._authorize_params),
+            token_auth=self._token_auth,
+            tenant_from=self._tenant_from,
+            end_session_url=self._end_session_url,
+            end_session_return_param=self._end_session_return_param,
+        )
 
     def tenant_key_for(self, user: User) -> str:
         """The tenant this user belongs to, decided once at sign-in and never re-derived (ADR 0045).
@@ -199,6 +241,13 @@ class OAuth2Provider:
             return_param=self._end_session_return_param,
             return_to=return_to,
         )
+
+
+async def resolve_user(built: TUser | Awaitable[TUser]) -> TUser:
+    """What a factory built, awaited when the factory was a coroutine function."""
+    if inspect.isawaitable(built):
+        return await built
+    return built
 
 
 def end_session_redirect(

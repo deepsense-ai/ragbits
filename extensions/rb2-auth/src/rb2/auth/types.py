@@ -23,7 +23,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from datetime import datetime
-from typing import Any, Protocol
+from typing import Any, ClassVar, Protocol, TypeVar
 
 from pydantic import BaseModel, Field
 
@@ -46,6 +46,17 @@ class User(BaseModel):
     full_name: str | None = None
     groups: list[str] = Field(default_factory=list)
     metadata: dict[str, Any] = Field(default_factory=dict)
+
+    #: Of the fields a subclass adds, the ones ``/api/auth/user`` may report to the browser. Empty by
+    #: default: what an application knows about a person is server-side until it says otherwise, the
+    #: same way ``metadata`` never leaves. Publishing a field is a decision; not publishing never leaks.
+    public_fields: ClassVar[frozenset[str]] = frozenset()
+
+
+#: The application's user model: :class:`User`, or a subclass that adds the fields the app needs.
+#: A provider's ``user_factory`` returns it and ``auth(user_model=...)`` restores it from a session,
+#: so the app's fields survive the round trip through ``auth/sessions``.
+TUser = TypeVar("TUser", bound=User)
 
 
 class Session(BaseModel):
@@ -127,5 +138,6 @@ __all__ = [
     "Principal",
     "Session",
     "SessionStore",
+    "TUser",
     "User",
 ]

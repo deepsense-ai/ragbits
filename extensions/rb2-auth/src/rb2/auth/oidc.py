@@ -38,9 +38,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Generic
 from urllib.parse import urlparse
 
 import httpx
@@ -62,7 +62,7 @@ from .id_token import (
 from .providers import OAuth2Provider, SignOutReturnParam, TokenAuth, claim_is_true, end_session_redirect
 from .registry import ProviderKind, RedirectOutcome, SignInCompleted, SignInFailed, SignInUnavailableError
 from .session_store import AuthSessionStore
-from .types import User
+from .types import TUser, User
 
 logger = logging.getLogger(__name__)
 
@@ -215,7 +215,7 @@ def issuer_tenant_key(name: str) -> Callable[[User], str]:
     return tenant_key
 
 
-class OidcSignInProvider:
+class OidcSignInProvider(Generic[TUser]):
     """An OpenID Connect issuer as a :class:`~rb2.auth.registry.RedirectProvider`.
 
     Delegates the code exchange, the tenant key and the session write to
@@ -248,6 +248,7 @@ class OidcSignInProvider:
         tenant_from: Callable[[User], str] | None = None,
         sign_out_url: str | None = None,
         sign_out_return_param: SignOutReturnParam = "post_logout_redirect_uri",
+        user_factory: Callable[[dict[str, Any]], TUser | Awaitable[TUser]] | None = None,
     ) -> None:
         if not _NAME_PATTERN.match(name):
             raise OidcConfigurationError(
@@ -282,6 +283,9 @@ class OidcSignInProvider:
         # Defaulted here rather than in the signature because it needs `name`, valid only after the
         # checks above.
         self._tenant_from = tenant_from or issuer_tenant_key(name)
+        # The app's user model, or the standard OIDC claims as a plain `User` — the same seat the
+        # Google provider has, so an app reads one rule whichever issuer it adds.
+        self._user_factory: Callable[[dict[str, Any]], User | Awaitable[User]] = user_factory or oidc_user_factory(name)
         if sign_out_url and not (_is_https(sign_out_url) or _insecure_allowed(sign_out_url)):
             raise OidcConfigurationError(
                 f"Sign-out URL for {name!r} must be https (got {sign_out_url!r}); it is a URL a browser is sent to."
@@ -436,7 +440,7 @@ class OidcSignInProvider:
             issuers=(endpoints.issuer,),
             jwks_url=endpoints.jwks_url,
             scopes=list(self._scopes),
-            user_factory=oidc_user_factory(self._name),
+            user_factory=self._user_factory,
             # No `access_type`: that one is Google's, and a parameter an issuer does not know is a
             # parameter it is entitled to reject.
             authorize_params={"prompt": "select_account"},

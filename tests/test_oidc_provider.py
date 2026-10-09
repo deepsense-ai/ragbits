@@ -31,6 +31,7 @@ from rb2.auth.oidc import (
 )
 from rb2.auth.providers import OAuth2Provider
 from rb2.auth.registry import DuplicateProviderError, SignInUnavailableError
+from rb2.auth.types import User
 
 ISSUER = "https://id.example.com"
 DISCOVERY = f"{ISSUER}/.well-known/openid-configuration"
@@ -868,3 +869,29 @@ def test_the_sign_out_parameter_is_the_providers_and_not_a_shared_default():
     built = cognito.sign_out_url(client_id="c", return_to=back) or ""
     assert "logout_uri=" in built
     assert "post_logout_redirect_uri" not in built
+
+
+# -- the application's own user model --------------------------------------------------------------
+
+
+class _CorpUser(User):
+    cost_centre: str = ""
+
+
+@pytest.mark.asyncio
+async def test_the_apps_user_factory_replaces_the_standard_claims_mapping():
+    """The same seat the Google provider has: an issuer's claims become the app's user, not a plain one."""
+
+    def corp_user(claims: dict) -> _CorpUser:
+        base = oidc_user_factory("corp")(claims)
+        return _CorpUser(**base.model_dump(), cost_centre=str(claims.get("cc", "")))
+
+    with respx.mock:
+        respx.get(DISCOVERY).mock(return_value=httpx.Response(200, json=_document()))
+        provider = _provider(user_factory=corp_user)
+        endpoints = await provider.endpoints()
+
+    claims = {"sub": "s-1", "email": "ada@corp.example", "email_verified": True, "cc": "R&D"}
+    user = provider._oauth2_provider(endpoints).create_user_from_data(claims)
+    assert isinstance(user, _CorpUser)
+    assert (user.cost_centre, user.subject, user.email) == ("R&D", "s-1", "ada@corp.example")

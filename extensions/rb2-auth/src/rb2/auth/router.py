@@ -20,11 +20,11 @@ import hmac
 import logging
 import secrets
 from collections.abc import Sequence
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Cookie, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from rb2.serve.identity import dev_principal, no_auth_installed
 from rb2.serve.launcher import SCOPE_ADMIN, require_launcher
 from rb2.serve.limits import enforce_cap
@@ -57,7 +57,7 @@ from .registry import (
     SignInUnavailableError,
     registry_of,
 )
-from .session_store import AddressSuperseded, AuthSessionStore
+from .session_store import AddressSuperseded, AuthSessionStore, session_store
 from .types import User
 
 logger = logging.getLogger(__name__)
@@ -188,6 +188,10 @@ class AuthorizeResponse(BaseModel):
 
 
 class UserResponse(BaseModel):
+    # Open to the fields an app's `user_model` declares beyond `User`'s own: the frontend that asked
+    # for them by declaring them reads them here. `metadata` is not one of them and stays private.
+    model_config = ConfigDict(extra="allow")
+
     user_id: str
     username: str
     email: str | None
@@ -197,6 +201,11 @@ class UserResponse(BaseModel):
     #: their own password. The SPA gates the app on it. Always ``False`` for every other provider,
     #: so a client can read it unconditionally.
     must_change_password: bool = False
+
+
+def _declared_extras(user: User) -> dict[str, Any]:
+    """The fields the application's user model publishes (``User.public_fields``), with their values."""
+    return {name: getattr(user, name) for name in type(user).public_fields if name not in User.model_fields}
 
 
 class LogoutResponse(BaseModel):
@@ -528,7 +537,7 @@ async def change_own_password(
     """
     if not session_id:
         raise HTTPException(status_code=401, detail="Not authenticated")
-    store = AuthSessionStore(request.app.state.db)
+    store = session_store(request.app)
     session = await store.get_session(session_id)
     if session is None:
         raise HTTPException(status_code=401, detail="Invalid or expired session")
@@ -858,7 +867,7 @@ async def logout(request: Request, response: Response, session_id: SessionIdCook
     """
     sign_out_url: str | None = None
     if session_id:
-        store = AuthSessionStore(request.app.state.db)
+        store = session_store(request.app)
         # Read before the delete: the row is the only thing that records which provider issued this
         # session, and afterwards there is nothing left to ask.
         session = await store.get_session(session_id)
@@ -910,7 +919,7 @@ async def get_current_user(request: Request, session_id: SessionIdCookie = None)
     # Read straight from `auth/sessions`, for the reason `logout` and `SessionCookieProvider`
     # give: the session row belongs to no one provider, and resolving it through the OAuth2
     # backend made this route 503 on a server whose users sign in with a local password.
-    store = AuthSessionStore(request.app.state.db)
+    store = session_store(request.app)
     session = await store.get_session(session_id)
     if session is None:
         raise HTTPException(status_code=401, detail="Invalid or expired session")
@@ -932,6 +941,7 @@ async def get_current_user(request: Request, session_id: SessionIdCookie = None)
         full_name=user.full_name,
         groups=sorted(set(user.groups + roles)),
         must_change_password=must_change,
+        **_declared_extras(user),
     )
 
 
