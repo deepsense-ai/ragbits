@@ -75,6 +75,8 @@ export const SIGNIN_REFUSALS: Record<string, string> = {
     exchange_failed:
         'The sign-in provider could not be reached, or returned an unusable identity — the launcher log has the details.',
     malformed: 'That sign-in came back malformed — start it again.',
+    application_refused:
+        'The application did not admit this account. Ask an administrator for access.',
     unavailable: 'This launcher could not read its accounts. Try again shortly.',
     ambiguous:
         'That sign-in is linked to one account but its email address belongs to another. An administrator has to sort out which is right before you can sign in.',

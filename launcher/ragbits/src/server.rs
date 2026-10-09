@@ -129,15 +129,12 @@ pub async fn up(mut config: Config) -> Result<()> {
         // one included, so there is no one-time link to print.
         info!("owner setup link not offered: console roles come from the application's login hook");
     } else if let Some(token) = crate::admin_accounts::owner_setup_token(&registry)? {
-        let base = config
-            .server
-            .public_url
-            .clone()
-            .unwrap_or_else(|| format!("http://localhost:{server_port}"));
-        warn!(
-            "Create the application owner (expires in 30 minutes): {}/ragbits/setup?token={token}",
-            base.trim_end_matches('/')
-        );
+        // The same base the console sign-in's redirect URI is built on (`console_oidc`), loopback
+        // included: a flow that starts on `localhost` and returns on `127.0.0.1` loses its
+        // host-bound state cookie, and the person reads "malformed" for what was two spellings
+        // of one address.
+        let base = config.instance_facing_url();
+        warn!("Create the application owner (expires in 30 minutes): {base}/ragbits/setup?token={token}");
     }
     if !config.server.bind.is_loopback() && crate::admin_accounts::seeded_default_stands(&registry)?
     {
