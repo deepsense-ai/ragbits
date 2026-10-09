@@ -158,6 +158,15 @@ and reads the session back with `session_store(app)`. That app also gets none of
 sign-in routes (`/api/auth/login`, `authorize`, `callback`, `logout`, `user`), since nobody would
 read a session they created; the account administration under `/api/auth/admin/` and the hook stay.
 
+**Reconnecting a provider.** An app that keeps a provider's refresh token for work done while the
+person is away answers `GET /api/auth/credentials/{provider}/status` through
+`auth(credential_status=...)`: called with the signed-in principal and the provider's name, it
+returns the JSON the browser reads (`{"offline_access": false}`, say) or `None` for a provider it
+holds nothing for (404). The answer is never cached. Reconnecting is a sign-in started again
+(`GET /api/auth/authorize/{provider}` and follow `authorize_url`): behind the launcher every Google
+sign-in carries `access_type=offline&prompt=consent`, so a fresh refresh token comes back through
+`on_login`.
+
 **3. A provider of your own.** Implement `RedirectProvider` (`start` / `complete` / `sign_out_url`)
 or `CredentialsProvider` (`authenticate`) and put it in the same list. Nothing else changes: the
 routes, `/api/auth/providers`, `/api/config`, the sign-in screen and the console's create-user form

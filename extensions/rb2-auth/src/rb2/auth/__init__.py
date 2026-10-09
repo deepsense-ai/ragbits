@@ -73,6 +73,7 @@ from .config import (
     oidc_sign_out_url,
     password_auth_enabled,
 )
+from .credential_status import CredentialStatus, credential_status_router
 from .credentials import PASSWORD_PROVIDER, Credential, InvalidCredentialError
 from .embed_tokens import mint_embed_token, verify_embed_token
 from .google_groups import GoogleGroupsResolver, fetch_google_groups
@@ -254,6 +255,7 @@ def auth(
     console_role: ConsoleRole | None = None,
     on_login: OnLogin | None = None,
     contribute_identity: bool = True,
+    credential_status: CredentialStatus | None = None,
 ) -> Extension:
     """This package's :class:`~rb2.core.extension.Extension` — sign-in, however many ways.
 
@@ -284,6 +286,11 @@ def auth(
     person holds in the console (ADR 0151), and what to do with the provider tokens once the
     session exists. The hook builds the user with the declared provider's ``user_factory``; a
     provider the app did not declare is refused. Without a launcher the route refuses every call.
+
+    ``credential_status`` answers ``GET /api/auth/credentials/{provider}/status`` for the signed-in
+    person: whether the credential the application keeps for that provider still works (a refresh
+    token for background runs, say), as a JSON object the browser reads, or ``None`` for a provider
+    the application holds nothing for. Without it the route answers 404 for every provider.
 
     ``contribute_identity`` is for an application that resolves its own principals — behind the
     launcher, one that reads the assertion itself and builds its ``Principal`` from the session it
@@ -408,6 +415,7 @@ def auth(
             *([router] if contribute_identity else []),
             admin_router,
             launcher_login_router(console_role=console_role, on_login=on_login),
+            credential_status_router(credential_status),
         ],
         lifespan=_lifespan,
         # Order is precedence and precedence is a security property, so it is stated here rather
