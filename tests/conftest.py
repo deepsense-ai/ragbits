@@ -110,6 +110,9 @@ SIGN_IN_ENV = (
     "BASE_URL",
     "GGG_URL",
     "GGG_TOKEN",
+    # Set by the launcher when it owns browser sign-in; a developer running tests under one would
+    # otherwise see every `/api/config` description answer with the launcher's authority.
+    "RAGBITS_AUTH_PROVIDERS",
 )
 
 

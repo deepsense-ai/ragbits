@@ -74,6 +74,23 @@ class AuthenticationResponse(BaseModel):
     user: User | None = None
     session_id: str | None = None
     error_message: str | None = None
+    #: Set when the application's factory refused the sign-in (:class:`SignInRefused`): the status
+    #: the caller should answer with, so a refusal keeps its meaning through a backend's response.
+    status_code: int | None = None
+
+
+class SignInRefused(Exception):
+    """The application does not admit this sign-in, raised from its ``user_factory``.
+
+    ``status_code`` is what the person is told: 403 when the answer is no (outside an allowlist, a
+    provider the app does not take), 503 when the app cannot decide right now (the group service
+    that would answer is down) and the person should try again rather than be turned away.
+    """
+
+    def __init__(self, detail: str, *, status_code: int = 403) -> None:
+        super().__init__(detail)
+        self.detail = detail
+        self.status_code = status_code
 
 
 class ResolvedAccountLike(Protocol):
@@ -138,6 +155,7 @@ __all__ = [
     "Principal",
     "Session",
     "SessionStore",
+    "SignInRefused",
     "TUser",
     "User",
 ]

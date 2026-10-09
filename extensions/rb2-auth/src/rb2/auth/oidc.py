@@ -60,7 +60,7 @@ from .id_token import (
     verify_id_token,
 )
 from .providers import OAuth2Provider, SignOutReturnParam, TokenAuth, claim_is_true, end_session_redirect
-from .registry import ProviderKind, RedirectOutcome, SignInCompleted, SignInFailed, SignInUnavailableError
+from .registry import ProviderKind, RedirectOutcome, SignInCompleted, SignInFailed, SignInUnavailableError, outcome_of
 from .session_store import AuthSessionStore
 from .types import TUser, User
 
@@ -451,6 +451,10 @@ class OidcSignInProvider(Generic[TUser]):
             end_session_url=self._sign_out_url or endpoints.end_session_url,
             end_session_return_param=self._sign_out_param,
         )
+
+    async def sign_in_with_claims(self, db: Database, claims: dict[str, Any]) -> RedirectOutcome:
+        """Finish a sign-in from claims the launcher verified (ADR 0144), through this issuer's factory."""
+        return outcome_of(await (await self._backend(db)).authenticate_with_claims(claims))
 
     async def _backend(self, db: Database) -> OAuth2AuthenticationBackend:
         return OAuth2AuthenticationBackend(

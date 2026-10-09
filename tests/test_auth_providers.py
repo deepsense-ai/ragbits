@@ -21,7 +21,16 @@ from fastapi.testclient import TestClient
 from rb2.serve.app import build_fastapi_app
 from rb2.auth.oidc import OidcDiscoveryError
 from rb2.web import extension as web_extension
-from rb2.auth import AuthConfig, AuthSessionStore, GoogleOAuth2Provider, SignInRegistry, User, auth, google_oauth
+from rb2.auth import (
+    AuthConfig,
+    AuthSessionStore,
+    GoogleOAuth2Provider,
+    SignInRefused,
+    SignInRegistry,
+    User,
+    auth,
+    google_oauth,
+)
 from rb2.auth.backends import new_session
 from rb2.auth.registry import (
     DuplicateProviderError,
@@ -537,6 +546,17 @@ def test_a_user_model_publishing_a_field_it_does_not_declare_is_refused_at_the_c
         auth([PasswordSignInProvider()], user_model=_Misspelt)
 
 
+def test_a_user_model_whose_extra_fields_lack_defaults_is_refused_at_the_call_site():
+    """A row the password login wrote is a plain User; a model that cannot read it would break
+    every such session on the first request, so it is refused where the app declares it."""
+
+    class _Strict(User):
+        department: str
+
+    with pytest.raises(TypeError, match="defaults"):
+        auth([PasswordSignInProvider()], user_model=_Strict)
+
+
 def test_a_factory_may_be_a_coroutine_function(_clean_env, db_conn, monkeypatch):
     """An app that asks a directory who this person is awaits the answer inside its factory."""
     monkeypatch.setenv("BASE_URL", "http://localhost:8100")
@@ -553,3 +573,22 @@ def test_a_factory_may_be_a_coroutine_function(_clean_env, db_conn, monkeypatch)
         claims = {"sub": "g-10", "email": "lin@acme.example", "email_verified": True, "hd": "acme.example"}
         assert _google_sign_in(client, respx_mock, claims=claims).status_code == 302  # noqa: PLR2004
         assert client.get("/api/auth/user").json()["department"] == "acme.example"
+
+
+def test_a_factorys_refusal_reaches_the_browser_with_its_status(_clean_env, db_conn, monkeypatch):
+    """`SignInRefused` is the application's answer, and the callback says it in the app's words and status."""
+    monkeypatch.setenv("BASE_URL", "http://localhost:8100")
+
+    def refusing(claims: dict) -> User:
+        raise SignInRefused("outside the allowlist")
+
+    provider = OAuth2SignInProvider(_google_config(), user_factory=refusing)
+    with (
+        respx.mock(assert_all_called=False) as respx_mock,
+        _client(db_conn, providers=[provider]) as client,
+    ):
+        claims = {"sub": "g-3", "email": "eve@acme.example", "email_verified": True}
+        response = _google_sign_in(client, respx_mock, claims=claims)
+    assert response.status_code == 403  # noqa: PLR2004
+    assert response.json()["detail"] == "outside the allowlist"
+    assert client.cookies.get("session_id") is None

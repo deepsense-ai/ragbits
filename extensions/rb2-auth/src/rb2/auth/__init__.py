@@ -45,6 +45,7 @@ from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from typing import Any
 
+from pydantic import ValidationError
 from rb2.core.extension import Extension
 from rb2.serve.identity import IdentityContribution
 
@@ -76,6 +77,15 @@ from .credentials import PASSWORD_PROVIDER, Credential, InvalidCredentialError
 from .embed_tokens import mint_embed_token, verify_embed_token
 from .google_groups import GoogleGroupsResolver, fetch_google_groups
 from .identity import EmbedTokenProvider, SessionCookieProvider
+from .launcher_login import (  # noqa: F401 — LauncherLogin and VerifiedLogin are re-exported for apps
+    ConsoleRole,
+    LauncherLogin,
+    OnLogin,
+    VerifiedLogin,
+    launcher_login_router,
+    launcher_sign_in_description,
+    launcher_sign_in_providers,
+)
 from .oidc import OidcConfigurationError, OidcDiscoveryError, OidcSignInProvider
 from .password import PasswordAuthenticationBackend
 from .providers import GoogleOAuth2Provider
@@ -87,7 +97,7 @@ from .registry import (
     SignInProvider,
     SignInRegistry,
 )
-from .router import router
+from .router import admin_router, router
 from .session_store import AuthSessionStore, session_store, user_model_of  # noqa: F401 — re-exported for apps
 from .tables import AUTH_SCHEMA
 from .throttle import LoginThrottles
@@ -97,6 +107,7 @@ from .types import (  # noqa: F401 — Principal is re-exported for the dependen
     Principal,
     Session,
     SessionStore,
+    SignInRefused,
     TUser,
     User,
 )
@@ -240,6 +251,9 @@ def auth(
     auth_config: AuthConfig | None = None,
     password_auth: bool | None = None,
     user_model: type[User] = User,
+    console_role: ConsoleRole | None = None,
+    on_login: OnLogin | None = None,
+    contribute_identity: bool = True,
 ) -> Extension:
     """This package's :class:`~rb2.core.extension.Extension` — sign-in, however many ways.
 
@@ -265,6 +279,20 @@ def auth(
     need defaults: a session a provider without an app factory wrote (the password login) is
     restored as this model too.
 
+    ``console_role`` and ``on_login`` are the application's part of the launcher's login hook, which
+    this extension hosts at ``POST /api/launcher/auth/login`` (ADR 0144, ADR 0154): the role this
+    person holds in the console (ADR 0151), and what to do with the provider tokens once the
+    session exists. The hook builds the user with the declared provider's ``user_factory``; a
+    provider the app did not declare is refused. Without a launcher the route refuses every call.
+
+    ``contribute_identity`` is for an application that resolves its own principals — behind the
+    launcher, one that reads the assertion itself and builds its ``Principal`` from the session it
+    gets back through ``session_store(app)``. The identity seam admits one contributor (ADR 0039),
+    so ``False`` leaves it to the application's extension, and the browser sign-in routes
+    (``/api/auth/login``, ``authorize``, ``callback``, ``logout``, ``user``, ...) are not mounted:
+    nobody reads a session they would create. The account administration under
+    ``/api/auth/admin/`` and the launcher's login hook stay; everything else here still applies.
+
     ``password_auth`` is a separate switch from ``auth_config`` because the two are independent — a
     deployment may want either, both, or neither — and because a local provider needs no
     configuration to work, so nothing about the environment could imply consent to it.
@@ -282,6 +310,16 @@ def auth(
     unknown = sorted(set(user_model.public_fields) - set(user_model.model_fields))
     if unknown:
         raise TypeError(f"auth(): user_model {user_model.__name__} publishes fields it does not declare: {unknown}")
+    # The one constraint on an app's extra fields, checked here rather than discovered on the first
+    # request: a session row another provider wrote (the password login) holds a plain `User`, and
+    # `session_store(app)` reads every row back as this model, so it has to accept that row.
+    try:
+        user_model.model_validate(User(user_id="probe", username="probe").model_dump(mode="json"))
+    except ValidationError as exc:
+        raise TypeError(
+            f"auth(): user_model {user_model.__name__} cannot restore a session row written as a plain User; "
+            f"its extra fields need defaults ({exc.error_count()} field(s) failed)"
+        ) from exc
     # Built here rather than in the lifespan when it is explicit, so a duplicate name is a
     # construction error at the call site instead of a startup failure three frames deep.
     declared = SignInRegistry(tuple(providers)) if providers is not None else None
@@ -318,7 +356,16 @@ def auth(
             *(["oauth2"] if registry.redirect_providers() else []),
             *([PASSWORD_PROVIDER] if registry.credentials_providers() else []),
         ]
-        if auth_types:
+        launcher_providers = launcher_sign_in_providers()
+        if launcher_providers is not None:
+            # Behind the launcher the browser never reaches this extension's sign-in routes: the
+            # launcher owns the session (ADR 0144) and names the providers it offers. What a client
+            # is told reflects that authority; the registry's job here is the hook's factory lookup.
+            app.state.authentication = launcher_sign_in_description(
+                launcher_providers,
+                roles=list(app.state.auth_config.roles if app.state.auth_config is not None else declared_roles()),
+            )
+        elif auth_types:
             app.state.authentication = {
                 "enabled": True,
                 "auth_types": auth_types,
@@ -354,18 +401,29 @@ def auth(
     return Extension(
         id=EXTENSION_ID,
         schema=AUTH_SCHEMA,
-        routers=[router],
+        routers=[
+            # The browser sign-in routes serve this package's own identity; an application that
+            # resolves its own principals is never signed in through them, so it does not get them.
+            # The account administration the launcher couriers to and the login hook stay.
+            *([router] if contribute_identity else []),
+            admin_router,
+            launcher_login_router(console_role=console_role, on_login=on_login),
+        ],
         lifespan=_lifespan,
         # Order is precedence and precedence is a security property, so it is stated here rather
         # than left to the alphabetical ordering extensions get everywhere else. Bearer first: a
         # host that minted a token for a specific user is more specific than whatever session the
         # browser happens to be carrying.
-        identity=lambda: IdentityContribution(
-            providers=(EmbedTokenProvider(), SessionCookieProvider()),
-            # AuthSessionStore satisfies rb2.serve.identity.UserDirectory structurally — same two
-            # methods, already returning DirectoryUser. No adapter needed.
-            directory=AuthSessionStore,
-        ),
+        identity=(
+            lambda: IdentityContribution(
+                providers=(EmbedTokenProvider(), SessionCookieProvider()),
+                # AuthSessionStore satisfies rb2.serve.identity.UserDirectory structurally — same two
+                # methods, already returning DirectoryUser. No adapter needed.
+                directory=AuthSessionStore,
+            )
+        )
+        if contribute_identity
+        else None,
     )
 
 

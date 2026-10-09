@@ -35,7 +35,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass, field, replace
-from typing import Any, Generic, Literal, Protocol
+from typing import Any, Generic, Literal, Protocol, runtime_checkable
 
 from rb2.core.limits import FixedWindowLimit
 from rb2.ext.http import FixedWindowLimit
@@ -56,7 +56,7 @@ from .id_token import (
 from .password import LoginOutcome, PasswordAuthenticationBackend
 from .session_store import AuthSessionStore
 from .throttle import LoginThrottles
-from .types import TUser, User
+from .types import AuthenticationResponse, TUser, User
 
 logger = logging.getLogger(__name__)
 
@@ -84,11 +84,22 @@ class SignInFailed:
     one status is what the Google callback has always avoided, so the union preserves it.
     """
 
-    reason: Literal["exchange", "identity"]
+    reason: Literal["exchange", "identity", "refused"]
     message: str | None = None
+    #: With ``reason="refused"``: the status the application chose (:class:`~rb2.auth.types.SignInRefused`).
+    status_code: int | None = None
 
 
 RedirectOutcome = SignInCompleted | SignInFailed
+
+
+def outcome_of(response: AuthenticationResponse) -> RedirectOutcome:
+    """A backend's answer as a redirect outcome, keeping a refusal's status."""
+    if response.success and response.user is not None and response.session_id:
+        return SignInCompleted(user=response.user, session_id=response.session_id)
+    if response.status_code is not None:
+        return SignInFailed("refused", response.error_message, status_code=response.status_code)
+    return SignInFailed("identity", response.error_message or "Authentication failed")
 
 
 class SignInProvider(Protocol):
@@ -161,6 +172,21 @@ class RedirectProvider(SignInProvider, Protocol):
         end; the local row goes either way, so an implementation that cannot answer returns ``None``.
         """
         ...
+
+
+@runtime_checkable
+class ClaimsSignInProvider(Protocol):
+    """A redirect provider that can also finish a sign-in from claims somebody else verified.
+
+    The launcher's login hook is that somebody (ADR 0144): it ran the redirect flow itself and hands
+    the project the verified identity. The provider's part — its ``user_factory``, the tenant rule,
+    the account resolution and the session write — is the same as after its own callback.
+    """
+
+    @property
+    def name(self) -> str: ...
+
+    async def sign_in_with_claims(self, db: Database, claims: dict[str, Any]) -> RedirectOutcome: ...
 
 
 class CredentialsProvider(SignInProvider, Protocol):
@@ -260,10 +286,11 @@ class OAuth2SignInProvider(Generic[TUser]):
             return SignInFailed("identity", "The issuer's identity assertion could not be verified")
         except JwksUnavailable as exc:
             raise SignInUnavailableError(f"Could not read the {provider.name} issuer's signing keys: {exc}") from exc
-        response = await backend.authenticate_with_claims(claims)
-        if not response.success or response.user is None or not response.session_id:
-            return SignInFailed("identity", response.error_message or "Authentication failed")
-        return SignInCompleted(user=response.user, session_id=response.session_id)
+        return outcome_of(await backend.authenticate_with_claims(claims))
+
+    async def sign_in_with_claims(self, db: Database, claims: dict[str, Any]) -> RedirectOutcome:
+        """Finish a sign-in from claims the launcher verified (ADR 0144), through this issuer's factory."""
+        return outcome_of(await self._config.backend(db).authenticate_with_claims(claims))
 
 
 class PasswordSignInProvider:

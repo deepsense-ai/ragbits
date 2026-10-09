@@ -125,6 +125,39 @@ the store resolves the account and the id the factory proposed is replaced, so a
 its own data on an issuer's subject keeps that subject on a field of its model rather than in
 `user_id`.
 
+**Behind the launcher.** When the Rust launcher owns browser sign-in
+([ADR 0144](../../docs/adr/0144-shared-browser-authentication-is-owned-by-the-launcher.md)), it
+verifies the person itself and then calls the project's `POST /api/launcher/auth/login`. This
+extension hosts that hook
+([ADR 0154](../../docs/adr/0154-the-launchers-login-hook-is-hosted-by-ragbits-auth.md)): the verified
+login reaches the declared provider's `user_factory` as claims (`sub`, `email`, `email_verified`,
+`provider`), the user and a session land in `auth/*`, and the launcher gets back `user_id`,
+`session_id`, `email`, `full_name` and, when the app says so, `console_role`
+([ADR 0151](../../docs/adr/0151-console-roles-may-come-from-the-applications-login-hook.md)). The
+app's two callbacks ride on `auth()`:
+
+```python
+app.use(
+    auth(
+        providers=[OAuth2SignInProvider[AcmeUser](google_config, user_factory=acme_user)],
+        user_model=AcmeUser,
+        console_role=lambda user: "admin" if "admins" in user.groups else "",  # None = no opinion
+        on_login=keep_google_tokens,  # async (LauncherLogin) -> None: user, session_id, the launcher's tokens
+    )
+)
+```
+
+A provider the app did not declare is refused (403), and so is an unverified address. The factory
+refuses by raising `SignInRefused(detail, status_code=403 | 503)` — the same refusal, with the same
+status, on the redirect callback. Without a launcher the route refuses every call, so leaving it
+mounted costs nothing. Behind the launcher `/api/config` describes the launcher's providers
+(`RAGBITS_AUTH_PROVIDERS`), not the registry's. An app that resolves its own principals there — it
+reads the launcher's assertion itself — passes `contribute_identity=False`, because the identity
+seam admits one contributor ([ADR 0039](../../docs/adr/0039-identity-is-a-core-seam-with-a-three-valued-provider-chain.md)),
+and reads the session back with `session_store(app)`. That app also gets none of the browser
+sign-in routes (`/api/auth/login`, `authorize`, `callback`, `logout`, `user`), since nobody would
+read a session they created; the account administration under `/api/auth/admin/` and the hook stay.
+
 **3. A provider of your own.** Implement `RedirectProvider` (`start` / `complete` / `sign_out_url`)
 or `CredentialsProvider` (`authenticate`) and put it in the same list. Nothing else changes: the
 routes, `/api/auth/providers`, `/api/config`, the sign-in screen and the console's create-user form

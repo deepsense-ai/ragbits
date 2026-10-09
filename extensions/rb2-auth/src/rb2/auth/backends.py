@@ -28,7 +28,7 @@ from .credentials import mask_email
 from .google_groups import fetch_google_groups
 from .providers import OAuth2Provider, claim_is_true, derive_tenant_key, resolve_user
 from .session_store import AddressSuperseded, AuthSessionStore, UnverifiedIdentity
-from .types import AuthenticationResponse, Session, User
+from .types import AuthenticationResponse, Session, SignInRefused, User
 
 logger = logging.getLogger(__name__)
 
@@ -294,6 +294,12 @@ class OAuth2AuthenticationBackend:
                 self.provider.name,
             )
             return AuthenticationResponse(success=True, user=user, session_id=session.session_id)
+
+        except SignInRefused as exc:
+            # The application's own answer, not this server's: carried with its status so the route
+            # (or the launcher's hook) tells the person what the app decided, not a generic failure.
+            logger.info("Refused a %s sign-in: %s", self.provider.name, exc.detail)
+            return AuthenticationResponse(success=False, error_message=exc.detail, status_code=exc.status_code)
 
         except AddressSuperseded as exc:
             # The address's previous holder verifiably moved away; whoever the issuer gave it to

@@ -77,6 +77,9 @@ DIRECTORY_PROVIDERS_HEADER = "x-ragbits-directory-providers"
 
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
+#: The account administration the launcher couriers to (`/api/auth/admin/*`), apart from the
+#: browser sign-in above: an application that resolves its own principals mounts only this one.
+admin_router = APIRouter(prefix="/api/auth/admin", tags=["auth"])
 
 SESSION_COOKIE = "session_id"
 COOKIE_MAX_AGE = 60 * 60 * 24  # 24 h
@@ -352,7 +355,7 @@ def _validated_roles(request: Request, roles: list[str], *, already_held: Sequen
     return sorted(set(roles))
 
 
-@router.get("/admin/users", response_model=list[AdminUserResponse])
+@admin_router.get("/users", response_model=list[AdminUserResponse])
 async def list_admin_users(request: Request, response: Response) -> list[dict]:
     """The project's user directory.
 
@@ -370,7 +373,7 @@ async def list_admin_users(request: Request, response: Response) -> list[dict]:
     return users
 
 
-@router.patch("/admin/users/{user_id}", response_model=AdminUserResponse)
+@admin_router.patch("/users/{user_id}", response_model=AdminUserResponse)
 async def update_admin_user(user_id: str, body: AdminUserAccess, request: Request) -> dict:
     _require_launcher(request)
     store = AuthSessionStore(request.app.state.db)
@@ -382,7 +385,7 @@ async def update_admin_user(user_id: str, body: AdminUserAccess, request: Reques
     return updated
 
 
-@router.delete("/admin/users/{user_id}", response_model=AdminUserResponse)
+@admin_router.delete("/users/{user_id}", response_model=AdminUserResponse)
 async def delete_admin_user(user_id: str, request: Request) -> dict:
     """Remove an account from this project's directory.
 
@@ -403,7 +406,7 @@ async def delete_admin_user(user_id: str, request: Request) -> dict:
     return deleted
 
 
-@router.delete("/admin/addresses/{address}", status_code=200)
+@admin_router.delete("/addresses/{address}", status_code=200)
 async def release_admin_address(address: str, request: Request) -> dict:
     """Detach an address from the account holding it — the recycled-address answer (ADR 0071).
 
@@ -422,7 +425,7 @@ async def release_admin_address(address: str, request: Request) -> dict:
     return {"address": normalize_email(address), "released_from": released}
 
 
-@router.put("/admin/users/{user_id}/password", status_code=204)
+@admin_router.put("/users/{user_id}/password", status_code=204)
 async def set_admin_user_password(user_id: str, body: SetPasswordRequest, request: Request) -> Response:
     """Provision (or reset) a local account's password. Launcher-scoped, like the rest of `/admin`.
 
@@ -566,7 +569,7 @@ async def change_own_password(
     return Response(status_code=204)
 
 
-@router.post("/admin/users", response_model=AdminUserResponse, status_code=201)
+@admin_router.post("/users", response_model=AdminUserResponse, status_code=201)
 async def create_admin_user(body: AdminUserCreate, request: Request) -> dict:
     """Add a user to this project's directory, with roles, from the console.
 
@@ -837,6 +840,9 @@ async def callback(
             _issue_session_cookie(redirect, session_id)
             redirect.delete_cookie("rb2.oauth_state", path=cookie_path())
             return redirect
+        case SignInFailed(reason="refused", status_code=status_code, message=message):
+            # The application's answer (its factory raised `SignInRefused`): its status, its words.
+            raise HTTPException(status_code=status_code or 403, detail=message or "Sign-in refused")
         case SignInFailed(reason="exchange", message=message):
             # The issuer would not trade the code for a token: the request was bad.
             raise HTTPException(status_code=400, detail=message or "Failed to exchange authorization code")
