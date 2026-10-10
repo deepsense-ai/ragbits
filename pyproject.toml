@@ -10,6 +10,9 @@ dependencies = [
     "rb2",
     "rb2-db",
     "rb2-auth",
+    "rb2-auth-github",
+    "rb2-auth-google",
+    "rb2-auth-slack",
     "rb2-connections",
     "rb2-adapters-pydantic",
     "rb2-adapters-claude",
@@ -57,6 +60,9 @@ exclude = ["extensions/ragbits-hub"]
 rb2 = { workspace = true }
 rb2-db = { workspace = true }
 rb2-auth = { workspace = true }
+rb2-auth-github = { workspace = true }
+rb2-auth-google = { workspace = true }
+rb2-auth-slack = { workspace = true }
 rb2-connections = { workspace = true }
 rb2-adapters-pydantic = { workspace = true }
 rb2-adapters-claude = { workspace = true }
@@ -132,6 +138,9 @@ exclude_type_checking_imports = true
 root_packages = [
     "rb2",
     "rb2.auth",
+    "rb2.auth_github",
+    "rb2.auth_google",
+    "rb2.auth_slack",
     "rb2.adapters.claude",
     "rb2.adapters.openai",
     "rb2.adapters.pydantic",
@@ -193,6 +202,9 @@ forbidden_modules = [
     "starlette",
     "uvicorn",
     "rb2.auth",
+    "rb2.auth_github",
+    "rb2.auth_google",
+    "rb2.auth_slack",
     "rb2.adapters.claude",
     "rb2.adapters.openai",
     "rb2.adapters.pydantic",
@@ -233,6 +245,9 @@ type = "forbidden"
 source_modules = ["rb2.config", "rb2.history", "rb2.core", "rb2.serve", "rb2.web"]
 forbidden_modules = [
     "rb2.auth",
+    "rb2.auth_github",
+    "rb2.auth_google",
+    "rb2.auth_slack",
     "rb2.analytics",
     "rb2.annotations",
     "rb2.bugreports",

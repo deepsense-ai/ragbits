@@ -18,10 +18,11 @@ from rb2.auth.launcher_login import HOOK_PATH, HOOK_SCOPE, LauncherLogin, launch
 from rb2.auth.registry import OAuth2SignInProvider, PasswordSignInProvider
 from rb2.auth.session_store import SESSIONS
 from rb2.web import extension as web_extension
-from rb2.auth import AuthConfig, AuthSessionStore, GoogleOAuth2Provider, SignInRefused, User, auth
+from rb2.auth import AuthConfig, AuthSessionStore, SignInRefused, User, auth
 from rb2.auth.launcher_login import HOOK_PATH, HOOK_SCOPE, LauncherLogin
 from rb2.serve.identity import Absent, IdentityContribution, IdentityOutcome
 from rb2.serve.routes import api_endpoints
+from rb2.web import WebChannel
 
 
 class _AcmeUser(User):

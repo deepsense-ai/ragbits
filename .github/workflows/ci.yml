@@ -84,6 +84,9 @@ jobs:
           uv run pytest
           --cov=core/rb2/src
           --cov=extensions/rb2-auth/src
+          --cov=extensions/rb2-auth-google/src
+          --cov=extensions/rb2-auth-slack/src
+          --cov=extensions/rb2-auth-github/src
           --cov=extensions/rb2-otel/src
           --cov=extensions/rb2-adapters-claude/src
           --cov=extensions/rb2-adapters-openai/src

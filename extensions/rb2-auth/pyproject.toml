@@ -1,7 +1,7 @@
 [project]
 name = "rb2-auth"
 version = "0.1.0"
-description = "Google OAuth2/SSO auth capability for ragbits apps — imports as rb2.auth"
+description = "Sign-in for ragbits apps: the provider registry, sessions, OIDC and local passwords — imports as rb2.auth"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [

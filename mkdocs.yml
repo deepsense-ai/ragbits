@@ -122,6 +122,9 @@ plugins:
             - extensions/rb2-simulations/src
             - extensions/rb2-otel/src
             - extensions/rb2-auth/src
+            - extensions/rb2-auth-google/src
+            - extensions/rb2-auth-slack/src
+            - extensions/rb2-auth-github/src
             - extensions/rb2-analytics/src
           options:
             docstring_style: google

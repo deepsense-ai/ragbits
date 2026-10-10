@@ -15,7 +15,8 @@ sign-in screen and from the console's create-user form at once, because all four
 registry ([ADR 0049](../../docs/adr/0049-sign-in-providers-are-a-registry-and-identities-are-provider-scoped.md)).
 
 The alternative is to pass nothing (``app.use(auth())``) and let the environment decide
-(``GOOGLE_CLIENT_ID`` / ``OIDC_ISSUER`` / ``LOCAL_PASSWORD_AUTH``); the two are mutually exclusive,
+(each installed issuer's variables — ``GOOGLE_CLIENT_ID``, ``SLACK_CLIENT_ID``, ``GITHUB_CLIENT_ID`` —
+then ``OIDC_ISSUER`` / ``LOCAL_PASSWORD_AUTH``); the two are mutually exclusive,
 because which one wins would otherwise be guesswork.
 
 This module imports no agent SDK — like its siblings here, it is framework-only, so all three
@@ -29,14 +30,14 @@ from collections.abc import Sequence
 import rb2
 from rb2.auth import (
     AuthConfig,
-    GoogleOAuth2Provider,
     OAuth2SignInProvider,
     OidcSignInProvider,
     PasswordSignInProvider,
     SignInProvider,
     oidc_provider_from_env,
 )
-from rb2.auth.config import ggg_token, ggg_url, oidc_clock_skew_s, oidc_jwks_min_refetch_s
+from rb2.auth.config import oidc_clock_skew_s, oidc_jwks_min_refetch_s
+from rb2.auth_google import GoogleOAuth2Provider, ggg_token, ggg_url, google_groups
 from rb2.connections.config import google_client_id, google_client_secret
 
 #: The stand-in company IdP: ``examples/_shared/dev_oidc_issuer.py``, started by ``mise run server``.
@@ -64,6 +65,7 @@ def sign_in_providers(roles: Sequence[str]) -> list[SignInProvider]:
     # 1. Google. Skipped rather than half-configured when there is no client: a button that leads
     #    to an error page is worse than no button.
     if google_client_id() and google_client_secret():
+        groups_url = ggg_url()
         providers.append(
             OAuth2SignInProvider(
                 AuthConfig(
@@ -71,8 +73,7 @@ def sign_in_providers(roles: Sequence[str]) -> list[SignInProvider]:
                     client_id=google_client_id(),
                     client_secret=google_client_secret(),
                     redirect_uri=f"{base}/api/auth/callback/google",
-                    ggg_url=ggg_url(),
-                    ggg_token=ggg_token(),
+                    groups_for=google_groups(groups_url, ggg_token()) if groups_url else None,
                     roles=tuple(roles),
                 )
             )

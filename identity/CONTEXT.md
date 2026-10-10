@@ -73,6 +73,12 @@ this one is where the credential came from.
 _Avoid_: provider (bare), identity provider, IdP (the upstream service, which a sign-in provider
 fronts), auth method
 
+**Issuer distribution**:
+A `ragbits-auth-*` package that brings one named issuer — `rb2-auth-google`, `-slack`, `-github` —
+and registers its environment factory under the `rb2.auth.providers` entry point; installed and
+configured, it is offered. `rb2-auth` itself names none.
+_Avoid_: auth plugin, provider package, connector
+
 **Local account**:
 An agent's end user whom this project itself holds a secret for, provisioned through the launcher
 and never self-registered. Its login is an email **address** — an attribute of its account, which

@@ -1,4 +1,4 @@
-"""Google (or any OAuth2) authentication backend, backed by embedded rb2-db sessions.
+"""The OAuth2 authentication backend every redirect issuer shares, backed by embedded rb2-db sessions.
 
 From the ``feature/google-sso`` exploration branch — framework-agnostic, no FastAPI imports. Deltas
 from that source: the ``session_store`` constructor arg is now typed as ``AuthSessionStore`` (the
@@ -15,6 +15,7 @@ dataclass holds the backend's static configuration for ``app.state``, building a
 import logging
 import re
 import secrets
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -25,16 +26,18 @@ from rb2.db import Database
 
 from .config import ADMIN_ROLE
 from .credentials import mask_email
-from .google_groups import fetch_google_groups
-from .providers import OAuth2Provider, claim_is_true, derive_tenant_key, resolve_user
+from .providers import OAuth2Provider, claim_is_true, resolve_user
 from .session_store import AddressSuperseded, AuthSessionStore, UnverifiedIdentity
 from .types import AuthenticationResponse, Session, SignInRefused, User
 
 logger = logging.getLogger(__name__)
 
-#: ``derive_tenant_key`` moved to :mod:`rb2.auth.providers` when the rule became the provider's
-#: rather than this module's (ADR 0051); re-exported so callers that import it here keep working.
-__all__ = ["AuthConfig", "OAuth2AuthenticationBackend", "derive_tenant_key", "new_session"]
+__all__ = ["AuthConfig", "GroupResolver", "OAuth2AuthenticationBackend", "new_session"]
+
+#: Where a signed-in user's groups come from, asked once per sign-in with the user the factory built.
+#: An issuer's own directory answers it (``rb2.auth_google.google_groups``); without one, groups
+#: stay whatever the factory set.
+GroupResolver = Callable[[User], Awaitable[list[str]]]
 
 
 def new_session(
@@ -89,7 +92,7 @@ def _redacted(body: str, *secrets: str, limit: int = 500) -> str:
 
 
 class OAuth2AuthenticationBackend:
-    """Google (or any OAuth2) authentication backend backed by rb2-db sessions."""
+    """The OAuth2 authentication backend every redirect issuer shares, backed by rb2-db sessions."""
 
     def __init__(
         self,
@@ -99,8 +102,7 @@ class OAuth2AuthenticationBackend:
         client_secret: str,
         redirect_uri: str,
         session_expiry_hours: int = 24,
-        ggg_url: str | None = None,
-        ggg_token: str | None = None,
+        groups_for: GroupResolver | None = None,
     ) -> None:
         self.session_store = session_store
         self.provider = provider
@@ -108,8 +110,7 @@ class OAuth2AuthenticationBackend:
         self.client_secret = client_secret
         self.redirect_uri = redirect_uri.rstrip("/")
         self.session_expiry_hours = session_expiry_hours
-        self.ggg_url = ggg_url
-        self.ggg_token = ggg_token
+        self.groups_for = groups_for
 
     def authorize_url_for(self, state: str, code_challenge: str | None = None, nonce: str | None = None) -> str:
         """The issuer URL to send a browser to, carrying ``state`` for the callback to check.
@@ -159,10 +160,38 @@ class OAuth2AuthenticationBackend:
 
         Only the ``id_token`` is read out of the response: it is the issuer's *signed* statement
         about who signed in, and identity comes from it (ADR 0072). The ``access_token`` beside it is
-        a bearer for the issuer's own APIs, which nothing in this package presents any more — so it
-        is not returned, and cannot be persisted or logged by accident. ``None`` for a failed
-        exchange *and* for a response with no token in it: OIDC Core §3.1.3.3 makes ``id_token``
-        REQUIRED, so its absence is a broken exchange, not a different kind of success.
+        a bearer for the issuer's own APIs, which no ID-token flow here presents — so it is not
+        returned, and cannot be persisted or logged by accident. ``None`` for a failed exchange *and*
+        for a response with no token in it: OIDC Core §3.1.3.3 makes ``id_token`` REQUIRED, so its
+        absence is a broken exchange, not a different kind of success.
+        """
+        return self._token_field(await self._redeem(code, code_verifier), "id_token")
+
+    async def exchange_code_for_access_token(self, code: str, code_verifier: str | None = None) -> str | None:
+        """Redeem ``code`` for an access token, for an issuer that mints no ID token (ADR 0157).
+
+        The token is the caller's to present to the issuer's own API *during this sign-in* and then
+        drop — it is never handed to :meth:`authenticate_with_claims`, so it cannot reach a session
+        row. Asking for this on an issuer that does mint an ID token would be reading identity off
+        an unsigned API answer when a signed one is on offer, which ADR 0072 rules out.
+        """
+        if self.provider.jwks_url:
+            raise ValueError(f"provider {self.provider.name!r} mints ID tokens; identity must come from one")
+        body = await self._redeem(code, code_verifier)
+        token = self._token_field(body, "access_token")
+        if token is None and body is not None:
+            # GitHub answers a refused code with HTTP 200 and an `error` field, which the status
+            # check in `_redeem` cannot see.
+            logger.error("Token exchange answered no access token: %s", body.get("error", "no error named"))
+        return token
+
+    @staticmethod
+    def _token_field(body: dict[str, Any] | None, field: str) -> str | None:
+        value = body.get(field) if body is not None else None
+        return value if isinstance(value, str) and value else None
+
+    async def _redeem(self, code: str, code_verifier: str | None) -> dict[str, Any] | None:
+        """The token endpoint's JSON answer to ``code``, or ``None`` for a failed exchange.
 
         ``code_verifier`` is presented only when the authorization request carried its challenge —
         sending one for a flow that had none is a request an issuer is entitled to refuse. It is
@@ -172,7 +201,9 @@ class OAuth2AuthenticationBackend:
 
         ``client_id`` stays in the form under either method: required there for ``body``, and under
         ``basic`` redundant but harmless — issuers that read it check it matches the Basic
-        credential — which keeps one request shape instead of two.
+        credential — which keeps one request shape instead of two. ``Accept: application/json`` is
+        for GitHub, whose endpoint answers form-encoded without it; every OIDC issuer answers JSON
+        anyway.
         """
         data = {
             "client_id": self.client_id,
@@ -193,7 +224,7 @@ class OAuth2AuthenticationBackend:
                     self.provider.token_url,
                     data=data,
                     auth=auth,
-                    headers={"Content-Type": "application/x-www-form-urlencoded"},
+                    headers={"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"},
                 )
                 if response.status_code != 200:  # noqa: PLR2004
                     # Redacted, not merely capped. Normally this body is an error JSON, but a
@@ -206,8 +237,8 @@ class OAuth2AuthenticationBackend:
                         _redacted(response.text, self.client_secret),
                     )
                     return None
-                id_token = response.json().get("id_token")
-                return id_token if isinstance(id_token, str) and id_token else None
+                body = response.json()
+                return body if isinstance(body, dict) else None
         except Exception:
             logger.exception("Token exchange error")
             return None
@@ -222,15 +253,11 @@ class OAuth2AuthenticationBackend:
         make verification optional in practice, which is the one thing the decision rules out.
         """
         try:
+            self.provider.admit(claims)
             user: User = await resolve_user(self.provider.create_user_from_data(claims))
 
-            if self.ggg_url and user.email:
-                groups = await fetch_google_groups(
-                    user.email,
-                    ggg_url=self.ggg_url,
-                    ggg_token=self.ggg_token,
-                )
-                user = user.model_copy(update={"groups": groups})
+            if self.groups_for is not None:
+                user = user.model_copy(update={"groups": await self.groups_for(user)})
 
             # Tenant key decided once, here — never re-derived per-request from forwarded claims.
             tenant_key = self.provider.tenant_key_for(user)
@@ -351,8 +378,8 @@ class AuthConfig:
     client_secret: str
     redirect_uri: str
     session_expiry_hours: int = 24
-    ggg_url: str | None = None
-    ggg_token: str | None = None
+    #: The issuer's group directory, when it has one (``rb2.auth_google.google_groups``).
+    groups_for: GroupResolver | None = None
     #: The project-local roles an operator may assign, ``ADMIN_ROLE`` first. Carried here rather
     #: than re-read from the environment per request so an explicitly-constructed config (a test,
     #: an app that builds its own) declares its vocabulary the same way a deployed one does.
@@ -370,6 +397,5 @@ class AuthConfig:
             client_secret=self.client_secret,
             redirect_uri=self.redirect_uri,
             session_expiry_hours=self.session_expiry_hours,
-            ggg_url=self.ggg_url,
-            ggg_token=self.ggg_token,
+            groups_for=self.groups_for,
         )

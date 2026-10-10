@@ -211,11 +211,9 @@ class OAuth2SignInProvider(Generic[TUser]):
     and there is no per-request resource to manage.
 
     The ID token is verified here for the same reason it is verified in
-    :class:`~rb2.auth.oidc.OidcSignInProvider`, and to the same rules (ADR 0072). Google is the
-    *default* provider and the one whose ``hd`` claim decides a shared tenant, so leaving it on
-    unverified claims would have validated the rarely-used path and left the common one alone.
-    Nothing here has to be discovered: Google's issuer and key set are two more constants beside the
-    three endpoints :data:`~rb2.auth.providers.GoogleOAuth2Provider` already names.
+    :class:`~rb2.auth.oidc.OidcSignInProvider`, and to the same rules (ADR 0072). This is the seat
+    for an issuer whose endpoints are known constants — Google, Slack (ADR 0157) — so nothing here
+    has to be discovered: the issuer and key set are two more constants beside its endpoints.
     """
 
     def __init__(
@@ -227,6 +225,12 @@ class OAuth2SignInProvider(Generic[TUser]):
         jwks_ttl_s: float = DEFAULT_JWKS_TTL_S,
         jwks_min_refetch_s: float = DEFAULT_JWKS_MIN_REFETCH_S,
     ) -> None:
+        jwks_url = config.provider.jwks_url
+        if not jwks_url:
+            # The other shape `OAuth2Provider` admits — an issuer with no ID token — needs a sign-in
+            # provider of its own that establishes identity some other way (ADR 0157); this one would
+            # have nothing to verify.
+            raise ValueError(f"provider {config.provider.name!r} mints no ID token; OAuth2SignInProvider needs one")
         if user_factory is not None:
             config = replace(config, provider=config.provider.with_user_factory(user_factory))
         self._config = config
@@ -236,7 +240,7 @@ class OAuth2SignInProvider(Generic[TUser]):
         self._clock_skew_s = clock_skew_s
         # Built once, with the provider (its first fetch is the first sign-in's): the key set is a
         # fact about the issuer, and the cache's floor only means something if every sign-in shares it.
-        self._jwks = JwksCache(jwks_url=config.provider.jwks_url, ttl_s=jwks_ttl_s, min_refetch_s=jwks_min_refetch_s)
+        self._jwks = JwksCache(jwks_url=jwks_url, ttl_s=jwks_ttl_s, min_refetch_s=jwks_min_refetch_s)
 
     @property
     def config(self) -> AuthConfig:
@@ -258,7 +262,8 @@ class OAuth2SignInProvider(Generic[TUser]):
     async def start(
         self, db: Database, *, state: str, code_challenge: str | None = None, nonce: str | None = None
     ) -> str:
-        # Google supports S256 and OIDC nonces, so both are used whenever the router offers them.
+        # S256 and OIDC nonces are used whenever the router offers them; an issuer that does not
+        # know PKCE ignores the challenge (RFC 6749 §3.1).
         return self._config.backend(db).authorize_url_for(state, code_challenge, nonce)
 
     async def sign_out_url(self, *, return_to: str) -> str | None:

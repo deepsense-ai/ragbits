@@ -516,7 +516,8 @@ def test_warns_at_startup_when_no_sign_in_flow_is_configured_and_escape_hatch_un
         (record.message for record in caplog.records if "No sign-in flow is configured" in record.message), None
     )
     assert warning is not None
-    assert "GOOGLE_CLIENT_ID" in warning
+    assert "google" in warning  # the installed issuers are named, so the operator knows what to configure
+    assert "OIDC_ISSUER" in warning
     assert "LOCAL_PASSWORD_AUTH" in warning
 
 
@@ -709,7 +710,7 @@ def test_base_url_is_insecure_flags_only_nonlocal_http(monkeypatch):
 
 
 def test_derive_tenant_key_requires_verified_email_for_the_hosted_domain():
-    from rb2.auth.backends import derive_tenant_key
+    from rb2.auth_google import derive_tenant_key
 
     # hd present but the email is NOT verified → an unverified hd is not a trustworthy basis for a
     # shared tenant, so the user stays isolated on their own id (the tenant-isolation-relevant branch).
@@ -731,8 +732,8 @@ def test_derive_tenant_key_requires_verified_email_for_the_hosted_domain():
 )
 async def test_ggg_failure_degrades_to_empty_groups(outcome):
     """RBAC must fail closed: any GGG error (non-200, wrong shape, or an outright connection error)
-    yields an empty group list so a GGG outage can never block login. See google_groups.py."""
-    from rb2.auth.google_groups import GoogleGroupsResolver
+    yields an empty group list so a GGG outage can never block login. See rb2.auth_google.groups."""
+    from rb2.auth_google import GoogleGroupsResolver
 
     with respx.mock(assert_all_called=False) as respx_mock:
         respx_mock.get("https://ggg.internal/groups").mock(**outcome)
@@ -1061,7 +1062,8 @@ def test_app_use_auth_is_how_sign_in_gets_configured(monkeypatch, db_conn, tenan
     has no auth-shaped parameter at all — which is the point of the seam, and also means the
     replacement path needs a test of its own rather than inheriting the old one's coverage.
     """
-    from rb2.auth import AuthConfig, GoogleOAuth2Provider, auth
+    from rb2.auth import AuthConfig, auth
+    from rb2.auth_google import GoogleOAuth2Provider
 
     monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
     monkeypatch.delenv("RAGBITS_AUTH_DISABLED", raising=False)

@@ -130,7 +130,7 @@ class SessionCookieProvider:
             request,
             Principal(
                 user_id=user.user_id,
-                # Decided once, at authentication time (see backends.derive_tenant_key) — never
+                # Decided once, at authentication time (see OAuth2Provider.tenant_key_for) — never
                 # re-derived here from a claim that may since have changed.
                 tenant_key=str(user.metadata.get("tenant_key") or user.user_id),
                 email=user.email,

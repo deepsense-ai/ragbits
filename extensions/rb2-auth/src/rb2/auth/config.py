@@ -1,4 +1,4 @@
-"""Config for the auth capability: the Google OAuth2, embed-token and role settings, and nothing else.
+"""Config for the auth capability: the generic OIDC, password, embed-token and role settings.
 
 Everything general — ``load_env``, ``base_url``, ``cookie_path``, ``cookies_secure``,
 ``allowed_origins``, ``validate_return_to``, the tenancy defaults — used to be duplicated here,
@@ -6,8 +6,9 @@ by hand, because this package could not import ``ragbits`` without creating a cy
 extension now (ADR 0039) and the dependency points one way, so those live in
 :mod:`rb2.config` and are re-exported below for the routes that read them.
 
-What is left is genuinely auth's own: which Google client this server is, the secret that signs
-embed tokens, and the project-local roles an operator may hand out.
+What is left is genuinely auth's own: the generic OIDC issuer, the secret that signs embed tokens,
+and the project-local roles an operator may hand out. A named issuer's variables (``GOOGLE_*``,
+``SLACK_*``, ``GITHUB_*``) belong to its own distribution (ADR 0157).
 """
 
 from __future__ import annotations
@@ -46,10 +47,6 @@ __all__ = [
     "default_tenant",
     "default_user",
     "embed_signing_secret",
-    "ggg_token",
-    "ggg_url",
-    "google_client_id",
-    "google_client_secret",
     "load_env",
     "no_auth_enabled",
     "oidc_client_id",
@@ -65,7 +62,7 @@ __all__ = [
     "validate_return_to",
 ]
 
-#: Turns the local username/password provider on. Opt-in, and never inferred: unlike Google's, this
+#: Turns the local username/password provider on. Opt-in, and never inferred: unlike an issuer's, this
 #: provider needs no configuration to *work*, so "is it configured?" cannot stand in for "is it
 #: wanted?". A deployment that gains a local login it never asked for gains an attack surface it is
 #: not watching, so the answer has to be something an operator wrote down.
@@ -127,16 +124,6 @@ def password_auth_enabled() -> bool:
     """Whether the operator asked for the local username/password provider (:data:`PASSWORD_AUTH_ENV`)."""
     load_env()
     return os.getenv(PASSWORD_AUTH_ENV, "").lower() in ("1", "true", "yes")
-
-
-def google_client_id() -> str | None:
-    load_env()
-    return configured(os.getenv("GOOGLE_CLIENT_ID"))
-
-
-def google_client_secret() -> str | None:
-    load_env()
-    return configured(os.getenv("GOOGLE_CLIENT_SECRET"))
 
 
 #: The provider name a generic OIDC issuer takes when the operator does not choose one. It is the
@@ -298,14 +285,3 @@ def oidc_scopes() -> tuple[str, ...]:
     scopes = ["openid"]
     scopes.extend(scope for scope in (s.strip() for s in declared.split(",")) if scope and scope not in scopes)
     return tuple(scopes)
-
-
-def ggg_url() -> str | None:
-    """Google Groups resolution service base URL (optional — group membership stays empty without it)."""
-    load_env()
-    return os.getenv("GGG_URL") or None
-
-
-def ggg_token() -> str | None:
-    load_env()
-    return os.getenv("GGG_TOKEN") or None

@@ -24,7 +24,6 @@ from rb2.web import extension as web_extension
 from rb2.auth import (
     AuthConfig,
     AuthSessionStore,
-    GoogleOAuth2Provider,
     SignInRefused,
     SignInRegistry,
     User,
@@ -38,6 +37,7 @@ from rb2.auth.registry import (
     PasswordSignInProvider,
 )
 from rb2.auth.tables import OAUTH_STATES
+from rb2.auth_google import GoogleOAuth2Provider
 
 
 def _google_config() -> AuthConfig:

@@ -4,8 +4,8 @@ import asyncio
 import logging
 
 import httpx
-
-from .credentials import mask_email
+from rb2.auth import GroupResolver, User
+from rb2.auth.credentials import mask_email
 
 logger = logging.getLogger(__name__)
 
@@ -127,3 +127,12 @@ async def fetch_google_groups(
         expand_parents=expand_parents,
         max_depth=max_depth,
     )
+
+
+def google_groups(ggg_url: str, ggg_token: str | None = None) -> GroupResolver:
+    """The groups service as an :data:`~rb2.auth.GroupResolver`, for ``AuthConfig(groups_for=...)``."""
+
+    async def groups_for(user: User) -> list[str]:
+        return await fetch_google_groups(user.email or None, ggg_url=ggg_url, ggg_token=ggg_token)
+
+    return groups_for

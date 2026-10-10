@@ -110,6 +110,12 @@ SIGN_IN_ENV = (
     "BASE_URL",
     "GGG_URL",
     "GGG_TOKEN",
+    "SLACK_CLIENT_ID",
+    "SLACK_CLIENT_SECRET",
+    "SLACK_TEAM_ID",
+    "GITHUB_CLIENT_ID",
+    "GITHUB_CLIENT_SECRET",
+    "GITHUB_ORG",
     # Set by the launcher when it owns browser sign-in; a developer running tests under one would
     # otherwise see every `/api/config` description answer with the launcher's authority.
     "RAGBITS_AUTH_PROVIDERS",

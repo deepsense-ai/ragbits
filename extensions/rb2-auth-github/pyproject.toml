@@ -1,0 +1,29 @@
+[project]
+name = "rb2-auth-github"
+version = "0.1.0"
+description = "Sign in with GitHub for rb2-auth — imports as rb2.auth_github"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "rb2",
+    "rb2-auth",
+    "rb2-db",
+    "httpx>=0.27",
+]
+
+# Installing the distribution offers GitHub wherever GITHUB_CLIENT_ID/GITHUB_CLIENT_SECRET are set
+# and the app states no provider list of its own (ADR 0157).
+[project.entry-points."rb2.auth.providers"]
+github = "rb2.auth_github:provider_from_env"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/rb2.auth_github"]
+
+[tool.uv.sources]
+rb2 = { workspace = true }
+rb2-auth = { workspace = true }
+rb2-db = { workspace = true }

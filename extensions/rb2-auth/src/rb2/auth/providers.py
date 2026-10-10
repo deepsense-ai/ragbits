@@ -5,6 +5,9 @@ things issuers genuinely disagree about: how the token endpoint wants the client
 what tenant its users belong to, and where a session is ended upstream. Each of those was Google's
 answer written into shared code until a second issuer arrived; each is now the provider's, so a
 third is a value rather than a branch (ADR 0051).
+
+The issuers themselves live in their own distributions — ``rb2-auth-google``,
+``rb2-auth-slack``, ``rb2-auth-github`` — and this module is the shape they fill (ADR 0157).
 """
 
 import inspect
@@ -12,7 +15,6 @@ from collections.abc import Awaitable, Callable
 from typing import Any, Generic, Literal, TypeVar
 from urllib.parse import urlencode
 
-from .credentials import normalize_email
 from .types import TUser, User
 
 #: The user type a swapped-in factory produces (:meth:`OAuth2Provider.with_user_factory`): typed by
@@ -74,26 +76,16 @@ def isolated_tenant(user: User) -> str:
     return user.user_id
 
 
-def derive_tenant_key(user: User) -> str:
-    """Google's rule: the Workspace hosted domain (shared by every member of that org) when present
-    *and* verified, else the user's own id — so a personal account is a tenant of one by
-    construction, and an unverified address is never a basis for a shared tenant.
-
-    Lives here rather than in :mod:`rb2.auth.backends` because it is one provider's answer, not
-    the backend's — see :meth:`OAuth2Provider.tenant_key_for` (ADR 0045, extended by ADR 0051).
-    """
-    hd = user.metadata.get("hd")
-    if hd and claim_is_true(user.metadata.get("verified_email")):
-        return str(hd)
-    return isolated_tenant(user)
-
-
 class OAuth2Provider(Generic[TUser]):
     """One issuer, typed by the user model its ``user_factory`` produces.
 
     ``TUser`` is :class:`~rb2.auth.types.User` for the shipped constants and the app's own subclass
     once :meth:`with_user_factory` (or ``OAuth2SignInProvider(..., user_factory=...)``) hands it a
     factory that returns one. Everything the issuer owns stays the same either way.
+
+    An issuer that mints no ID token at all — GitHub is the one that matters — names neither
+    ``issuers`` nor ``jwks_url``; its sign-in provider establishes identity some other way, and
+    :class:`~rb2.auth.registry.OAuth2SignInProvider` refuses it (ADR 0157).
     """
 
     def __init__(
@@ -105,20 +97,22 @@ class OAuth2Provider(Generic[TUser]):
         token_url: str,
         scopes: list[str],
         user_factory: Callable[[dict[str, Any]], TUser | Awaitable[TUser]],
-        issuers: tuple[str, ...],
-        jwks_url: str,
+        issuers: tuple[str, ...] = (),
+        jwks_url: str | None = None,
         authorize_params: dict[str, str] | None = None,
         token_auth: TokenAuth = "basic",
         tenant_from: Callable[[User], str] = isolated_tenant,
         end_session_url: str | None = None,
         end_session_return_param: SignOutReturnParam = "post_logout_redirect_uri",
+        admit: Callable[[dict[str, Any]], None] | None = None,
     ) -> None:
-        # Refused here, at construction, rather than at the first sign-in: a provider that names no
-        # issuer or no key set is one no ID token could ever be verified against (ADR 0072), and
-        # that is a misconfiguration to fail the boot on, not a user's sign-in an hour later.
-        if not issuers or not all(issuers):
+        # Refused here, at construction, rather than at the first sign-in: a provider that names an
+        # issuer but no key set (or the reverse) is one no ID token could ever be verified against
+        # (ADR 0072), and that is a misconfiguration to fail the boot on, not a user's sign-in an
+        # hour later. Naming neither is the other coherent shape: an issuer with no ID token.
+        if (issuers or jwks_url) and (not issuers or not all(issuers)):
             raise ValueError(f"provider {name!r} names no issuer, so no ID token from it could be verified")
-        if not jwks_url:
+        if issuers and not jwks_url:
             raise ValueError(f"provider {name!r} names no key set (jwks_url), so no ID token from it could be verified")
         self._name = name
         self._display_name = display_name
@@ -133,6 +127,7 @@ class OAuth2Provider(Generic[TUser]):
         self._tenant_from = tenant_from
         self._end_session_url = end_session_url
         self._end_session_return_param: SignOutReturnParam = end_session_return_param
+        self._admit = admit
 
     @property
     def name(self) -> str:
@@ -160,8 +155,9 @@ class OAuth2Provider(Generic[TUser]):
         return self._issuers
 
     @property
-    def jwks_url(self) -> str:
-        """Where this issuer publishes the keys its ID tokens are signed with (ADR 0072)."""
+    def jwks_url(self) -> str | None:
+        """Where this issuer publishes the keys its ID tokens are signed with (ADR 0072), or ``None``
+        for an issuer that mints no ID token."""
         return self._jwks_url
 
     @property
@@ -190,29 +186,49 @@ class OAuth2Provider(Generic[TUser]):
         """
         return self._user_factory(user_data)
 
+    def admit(self, claims: dict[str, Any]) -> None:
+        """The issuer's own refusal, run on verified claims before any factory sees them.
+
+        Raises :class:`~rb2.auth.types.SignInRefused` for a person this issuer authenticated but
+        this deployment does not take — a Slack user from another workspace, say. It is an issuer
+        fact rather than the factory's business, so an application that swaps the factory cannot
+        drop it by accident.
+        """
+        if self._admit is not None:
+            self._admit(claims)
+
+    def replace(self, **changes: Any) -> "OAuth2Provider[Any]":
+        """A copy of this issuer with ``changes`` applied — the constructor's keywords.
+
+        A copy, never a mutation: the shipped constants (``GoogleOAuth2Provider`` and its siblings)
+        are shared by every app in the process.
+        """
+        current: dict[str, Any] = {
+            "name": self._name,
+            "display_name": self._display_name,
+            "authorize_url": self._authorize_url,
+            "token_url": self._token_url,
+            "scopes": list(self._scopes),
+            "user_factory": self._user_factory,
+            "issuers": self._issuers,
+            "jwks_url": self._jwks_url,
+            "authorize_params": dict(self._authorize_params),
+            "token_auth": self._token_auth,
+            "tenant_from": self._tenant_from,
+            "end_session_url": self._end_session_url,
+            "end_session_return_param": self._end_session_return_param,
+            "admit": self._admit,
+        }
+        return OAuth2Provider(**{**current, **changes})
+
     def with_user_factory(self, user_factory: Callable[[dict[str, Any]], _U | Awaitable[_U]]) -> "OAuth2Provider[_U]":
         """This issuer, producing the user model ``user_factory`` returns.
 
-        A copy, never a mutation: the shipped constants (``GoogleOAuth2Provider``) are shared by every
-        app in the process, and an app's user model is that app's business alone. The issuer facts
-        (endpoints, keys, token auth, tenant rule, sign-out) are the issuer's and are carried over
-        unchanged (ADR 0051); only who turns claims into a user changes.
+        An app's user model is that app's business alone. The issuer facts (endpoints, keys, token
+        auth, tenant rule, admission, sign-out) are the issuer's and are carried over unchanged
+        (ADR 0051); only who turns claims into a user changes.
         """
-        return OAuth2Provider(
-            name=self._name,
-            display_name=self._display_name,
-            authorize_url=self._authorize_url,
-            token_url=self._token_url,
-            scopes=list(self._scopes),
-            user_factory=user_factory,
-            issuers=self._issuers,
-            jwks_url=self._jwks_url,
-            authorize_params=dict(self._authorize_params),
-            token_auth=self._token_auth,
-            tenant_from=self._tenant_from,
-            end_session_url=self._end_session_url,
-            end_session_return_param=self._end_session_return_param,
-        )
+        return self.replace(user_factory=user_factory)
 
     def tenant_key_for(self, user: User) -> str:
         """The tenant this user belongs to, decided once at sign-in and never re-derived (ADR 0045).
@@ -260,68 +276,3 @@ def end_session_redirect(
     set — can build the same URL without constructing a provider out of placeholders.
     """
     return f"{end_session_url}?{urlencode({'client_id': client_id, return_param: return_to})}"
-
-
-def _google_id_token_factory(claims: dict[str, Any]) -> User:
-    """A user from Google's *verified* ID-token claims (ADR 0072).
-
-    The spellings are the OIDC ones, not the ones ``oauth2/v2/userinfo`` answered with — ``sub`` not
-    ``id``, ``email_verified`` not ``verified_email`` — because that endpoint is no longer read.
-    There is deliberately only one factory for this provider: two, one per source, is exactly how a
-    claim spelling drifts and how a check ends up guarding the path nobody takes.
-
-    ``hd`` matters more here than the rename suggests. It is Google's Workspace-domain claim, and
-    :func:`derive_tenant_key` turns it into a tenant *shared* by everyone who carries it — the outer
-    isolation boundary for every conversation and memory row (ADR 0045). Until this change it was
-    read off an unsigned REST body; it is now a claim Google signed.
-    """
-    subject = claims.get("sub")
-    email = claims.get("email")
-    if not subject:
-        raise ValueError(f"the Google id token is missing the required claim 'sub': {sorted(claims)}")
-    if not email:
-        raise ValueError(f"the Google id token is missing the required claim 'email' for subject {subject}")
-    # The account is the address, not ``google_<sub>`` (ADR 0069): one person is one row whichever
-    # provider they arrive through. The opaque id rides along as ``subject``, which is what
-    # ``auth/identities`` keys on and what survives the person changing their display address at
-    # the issuer.
-    return User(
-        user_id=normalize_email(str(email)),
-        subject=str(subject),
-        username=str(email).split("@")[0],
-        email=str(email),
-        full_name=str(claims["name"]) if claims.get("name") else None,
-        groups=[],
-        metadata={
-            "provider": "google",
-            "picture": claims.get("picture"),
-            # Carried under the name the rest of this package reads, and normalized here rather than
-            # stored raw: everything downstream treats this key as a boolean, and a string sneaking
-            # through is the coercion bug `claim_is_true` records.
-            "verified_email": claim_is_true(claims.get("email_verified")),
-            "hd": claims.get("hd"),
-        },
-    )
-
-
-GoogleOAuth2Provider = OAuth2Provider(
-    name="google",
-    display_name="Google",
-    authorize_url="https://accounts.google.com/o/oauth2/v2/auth",
-    token_url="https://oauth2.googleapis.com/token",
-    # Constants for the same reason the three endpoints above are constants — Google's are known,
-    # and asking an operator to copy them out of someone's documentation is asking them to get one
-    # wrong (ADR 0050's argument, applied to two more URLs). Both issuer spellings, because Google
-    # genuinely mints both and a single-string rule would refuse real tokens at random.
-    issuers=("https://accounts.google.com", "accounts.google.com"),
-    jwks_url="https://www.googleapis.com/oauth2/v3/certs",
-    scopes=["openid", "email", "profile"],
-    user_factory=_google_id_token_factory,
-    # ``access_type=online`` is Google's own spelling for "no refresh token, this is a login" —
-    # kept here, with the provider it belongs to, rather than in the shared URL builder.
-    authorize_params={"prompt": "select_account", "access_type": "online"},
-    # Google accepts either method; the body form is what this package has always sent it, and
-    # changing a working flow is not this decision's business.
-    token_auth="body",
-    tenant_from=derive_tenant_key,
-)

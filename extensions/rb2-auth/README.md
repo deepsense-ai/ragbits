@@ -9,9 +9,15 @@ owns the identity *seam* in `rb2.serve.identity` and this package supplies an im
 so nothing in core knows the provider is Google. It owns the `auth/*` namespace in the embedded
 rb2-db file, which is also its extension id.
 
-- **`OAuth2AuthenticationBackend`** / **`GoogleOAuth2Provider`** — Google OAuth2/SSO, session-backed.
-- **`AuthConfig`** — static config (client id/secret, provider, redirect URI) held on
-  `app.state.auth_config`; each request builds a short-lived backend over the process-wide
+- **Issuers are separate distributions** ([ADR 0157](../../docs/adr/0157-sign-in-issuers-are-distributions-of-their-own.md)):
+  [`rb2-auth-google`](../rb2-auth-google/README.md), [`rb2-auth-slack`](../rb2-auth-slack/README.md)
+  and [`rb2-auth-github`](../rb2-auth-github/README.md). Each registers an environment factory
+  under the `rb2.auth.providers` entry point; installed and configured, it is offered. This package
+  names no issuer itself.
+- **`OAuth2Provider`** / **`OAuth2AuthenticationBackend`** — the shape an issuer fills (endpoints, ID-token
+  facts, tenant rule, `admit`) and the shared code exchange, account resolution and session write.
+- **`AuthConfig`** — static config (client id/secret, provider, redirect URI, an optional
+  `groups_for` resolver) held on `app.state.auth_config`; each request builds a short-lived backend over the process-wide
   database via `AuthConfig.backend(db)`. Wire it in via `app.use(auth(...))`.
 - **`EmbedTokenProvider`** / **`SessionCookieProvider`** (`identity.py`) — the two
   `rb2.serve.identity.IdentityProvider`s this package contributes, in precedence order:
@@ -48,6 +54,12 @@ rb2-db file, which is also its extension id.
 
 A provider is a value in a list, not a subclass and not a code change to this package. There are
 three ways in, in increasing order of effort — most deployments never get past the first.
+
+**0. A named issuer, by installing it.** `uv add rb2-auth-google` (or `-slack`, `-github`) and set
+its variables — `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`, `SLACK_CLIENT_ID`/`SLACK_CLIENT_SECRET`
+(`SLACK_TEAM_ID` to admit one workspace), `GITHUB_CLIENT_ID`/`GITHUB_CLIENT_SECRET` (`GITHUB_ORG` to
+admit one organization). Each is offered beside whatever else this project serves, in entry-point-name
+order.
 
 **1. An OpenID Connect issuer, from the environment.** Nothing to write. Point `OIDC_ISSUER` at any
 conformant issuer — AWS Cognito, Okta, Auth0, Keycloak, Entra ID, Authentik — add a client id and
@@ -168,7 +180,9 @@ sign-in carries `access_type=offline&prompt=consent`, so a fresh refresh token c
 `on_login`.
 
 **3. A provider of your own.** Implement `RedirectProvider` (`start` / `complete` / `sign_out_url`)
-or `CredentialsProvider` (`authenticate`) and put it in the same list. Nothing else changes: the
+or `CredentialsProvider` (`authenticate`) and put it in the same list — `rb2-auth-github` is one,
+for an issuer with no ID token. To have it found without a list, register a factory under the
+`rb2.auth.providers` entry point. Nothing else changes: the
 routes, `/api/auth/providers`, `/api/config`, the sign-in screen and the console's create-user form
 all read the one registry.
 

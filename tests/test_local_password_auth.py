@@ -21,7 +21,7 @@ from fastapi.testclient import TestClient
 from launcher_credential import Launcher
 from rb2.serve.app import build_fastapi_app
 from rb2.auth.oidc import OidcDiscoveryError
-from rb2.auth import AuthConfig, GoogleOAuth2Provider, auth
+from rb2.auth import AuthConfig, auth
 from rb2.auth.credentials import (
     MIN_PASSWORD_LENGTH,
     InvalidCredentialError,
@@ -35,6 +35,7 @@ from ragbits_auth.router import AdminUserResponse
 from rb2.auth.session_store import AuthSessionStore
 from rb2.auth.tables import ADDRESSES, CREDENTIALS, USERS
 from rb2.auth.throttle import LoginThrottle, LoginThrottles
+from rb2.auth_google import GoogleOAuth2Provider
 
 
 def account_id_for(db, address: str) -> str:

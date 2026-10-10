@@ -20,6 +20,9 @@ members = [
     "rb2-adapters-ragbits",
     "rb2-analytics",
     "rb2-auth",
+    "rb2-auth-github",
+    "rb2-auth-google",
+    "rb2-auth-slack",
     "rb2-bugreports",
     "rb2-connections",
     "rb2-db",
@@ -3654,6 +3657,9 @@ dependencies = [
     { name = "rb2-adapters-ragbits" },
     { name = "rb2-analytics" },
     { name = "rb2-auth" },
+    { name = "rb2-auth-github" },
+    { name = "rb2-auth-google" },
+    { name = "rb2-auth-slack" },
     { name = "rb2-bugreports" },
     { name = "rb2-connections" },
     { name = "rb2-db" },
@@ -3705,6 +3711,9 @@ requires-dist = [
     { name = "rb2-adapters-ragbits", editable = "extensions/rb2-adapters-ragbits" },
     { name = "rb2-analytics", editable = "extensions/rb2-analytics" },
     { name = "rb2-auth", editable = "extensions/rb2-auth" },
+    { name = "rb2-auth-github", editable = "extensions/rb2-auth-github" },
+    { name = "rb2-auth-google", editable = "extensions/rb2-auth-google" },
+    { name = "rb2-auth-slack", editable = "extensions/rb2-auth-slack" },
     { name = "rb2-bugreports", editable = "extensions/rb2-bugreports" },
     { name = "rb2-connections", editable = "extensions/rb2-connections" },
     { name = "rb2-db", editable = "core/rb2-db" },
@@ -4265,6 +4274,57 @@ requires-dist = [
     { name = "pyjwt", extras = ["crypto"], specifier = ">=2.9" },
     { name = "rb2", editable = "core/rb2" },
     { name = "rb2-db", editable = "core/rb2-db" },
+]
+
+[[package]]
+name = "rb2-auth-github"
+version = "0.1.0"
+source = { editable = "extensions/rb2-auth-github" }
+dependencies = [
+    { name = "httpx" },
+    { name = "rb2" },
+    { name = "rb2-auth" },
+    { name = "rb2-db" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "httpx", specifier = ">=0.27" },
+    { name = "rb2", editable = "core/rb2" },
+    { name = "rb2-auth", editable = "extensions/rb2-auth" },
+    { name = "rb2-db", editable = "core/rb2-db" },
+]
+
+[[package]]
+name = "rb2-auth-google"
+version = "0.1.0"
+source = { editable = "extensions/rb2-auth-google" }
+dependencies = [
+    { name = "httpx" },
+    { name = "rb2" },
+    { name = "rb2-auth" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "httpx", specifier = ">=0.27" },
+    { name = "rb2", editable = "core/rb2" },
+    { name = "rb2-auth", editable = "extensions/rb2-auth" },
+]
+
+[[package]]
+name = "rb2-auth-slack"
+version = "0.1.0"
+source = { editable = "extensions/rb2-auth-slack" }
+dependencies = [
+    { name = "rb2" },
+    { name = "rb2-auth" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "rb2", editable = "core/rb2" },
+    { name = "rb2-auth", editable = "extensions/rb2-auth" },
 ]
 
 [[package]]
