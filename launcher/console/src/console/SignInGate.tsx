@@ -16,6 +16,8 @@
  */
 import { type FormEvent, type ReactNode, useCallback, useEffect, useState } from 'react'
 import { type SessionInfo, MIN_PASSWORD_LENGTH, SIGNIN_REFUSALS } from '../users/usersState'
+import { DeveloperSignIn } from './DeveloperSignIn'
+import { developerMode } from './developerSignIn'
 
 type GateState =
     | { kind: 'loading' }
@@ -168,6 +170,17 @@ function SignIn({ session, error, onSignedIn }: { session: SessionInfo; error?: 
         history.replaceState(null, '', url.pathname + url.search)
     }, [bounced])
     const refusal = bounced ? (SIGNIN_REFUSALS[bounced] ?? 'That sign-in did not complete.') : ''
+    // The developer sign-in (ADR 0159): opened by its button, or by the launcher redirecting here
+    // with `?developer=` from the application's own sign-in screen.
+    const [developer, setDeveloper] = useState(() => developerMode(location.search))
+    useEffect(() => {
+        if (!developer) return
+        const url = new URL(location.href)
+        url.searchParams.delete('developer')
+        history.replaceState(null, '', url.pathname + url.search)
+    }, [developer])
+    if (developer && providers.some((provider) => provider.kind === 'developer'))
+        return <DeveloperSignIn application={developer === 'application'} onBack={() => setDeveloper(null)} />
     return (
         <div className="gate">
             <form className="gatePanel" onSubmit={submit}>
@@ -176,7 +189,11 @@ function SignIn({ session, error, onSignedIn }: { session: SessionInfo; error?: 
                 {session.setup && <p className="gateNote">Connect your account to become the application owner.</p>}
                 {refusal && <p className="gateError" role="alert">{refusal}</p>}
                 {providers.length > 0 && <div className="gateProviders">
-                    {providers.map((provider) => provider.configured ? (
+                    {providers.map((provider) => provider.kind === 'developer' ? (
+                        <button key={provider.name} type="button" className="btn gateProvider" onClick={() => { setBounced(''); setDeveloper('console') }}>
+                            Continue with {provider.display_name}
+                        </button>
+                    ) : provider.configured ? (
                         // A plain navigation, not fetch: the launcher answers with a 302 to the
                         // issuer and the browser has to follow it.
                         <a key={provider.name} className="btn gateProvider" href={`/api/auth/login/${encodeURIComponent(provider.name)}`} onClick={() => setBounced('')}>

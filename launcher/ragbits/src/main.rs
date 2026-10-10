@@ -19,6 +19,7 @@ mod console_source;
 mod conversation;
 mod daemon;
 mod deployment;
+mod developer_sign_in;
 mod host_reads;
 mod identity;
 mod log_browser;

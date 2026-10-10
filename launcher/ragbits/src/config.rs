@@ -115,12 +115,27 @@ pub struct ConsoleAuthConfig {
     pub providers: Vec<ConsoleProviderConfig>,
 }
 
+/// What kind of sign-in a `[[server.console_auth.providers]]` entry is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ConsoleProviderKind {
+    /// An OIDC issuer the launcher runs the redirect flow against (ADR 0068).
+    #[default]
+    Oidc,
+    /// The developer sign-in (ADR 0159): no issuer, the person is whoever the sign-in page says.
+    /// Refused at boot unless the launcher is bound to and served on loopback.
+    Developer,
+}
+
 /// One OIDC issuer the console can sign in against. Only `name` and `issuer` shape the flow; the
 /// rest of the endpoints come from the issuer's discovery document (ADR 0050's rule, in Rust).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ConsoleProviderConfig {
     /// One path-safe word; it is the `{provider}` in `/api/auth/login/{provider}`.
     pub name: String,
+    /// `oidc` (the default) or `developer` (ADR 0159), which takes no issuer or client.
+    #[serde(default, skip_serializing_if = "is_oidc")]
+    pub kind: ConsoleProviderKind,
     /// What the button says. Defaults to `name`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_name: Option<String>,
@@ -157,6 +172,51 @@ pub struct ConsoleProviderConfig {
     /// much longer to be picked up.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jwks_min_refetch_secs: Option<u64>,
+}
+
+fn is_oidc(kind: &ConsoleProviderKind) -> bool {
+    *kind == ConsoleProviderKind::Oidc
+}
+
+/// The developer sign-in is for a laptop (ADR 0159): it signs anyone in as anyone, so a
+/// deployment that declares it must be one only this machine can reach — a loopback bind, and no
+/// `public_url` naming another host. Refused at boot rather than hidden, so the operator who wrote
+/// the entry learns why it is not on the sign-in page.
+pub fn refuse_remote_developer_sign_in(server: &ServerConfig) -> Result<()> {
+    let Some(auth) = &server.console_auth else {
+        return Ok(());
+    };
+    for provider in auth.providers.iter().filter(|p| p.kind == ConsoleProviderKind::Developer) {
+        let name = provider.name.trim();
+        if !server.bind.is_loopback() {
+            bail!(
+                "console sign-in provider {name:?} is a developer sign-in, which is served on \
+                 loopback only; server.bind is {}",
+                server.bind
+            );
+        }
+        if let Some(url) = &server.public_url {
+            let host = url.parse::<hyper::Uri>().ok().and_then(|uri| uri.host().map(str::to_owned));
+            if !host.as_deref().is_some_and(host_is_local) {
+                bail!(
+                    "console sign-in provider {name:?} is a developer sign-in, which is served on \
+                     loopback only; server.public_url is {url:?}"
+                );
+            }
+        }
+        if !provider.issuer.trim().is_empty()
+            || !provider.client_id.trim().is_empty()
+            || provider.client_secret.is_some()
+            || provider.scopes.is_some()
+            || provider.audience.is_some()
+        {
+            bail!(
+                "console sign-in provider {name:?} is a developer sign-in and takes no issuer, \
+                 client_id, client_secret, scopes or audience"
+            );
+        }
+    }
+    Ok(())
 }
 
 impl Config {
@@ -1170,6 +1230,7 @@ fn load_at(path: &Path) -> Result<Config> {
             );
         }
     }
+    refuse_remote_developer_sign_in(&config.server)?;
     if !config.server.bind.is_loopback() {
         if config.server.admin_auth.is_none() {
             bail!("a non-loopback server.bind requires server.admin_auth");
@@ -1633,6 +1694,27 @@ mod tests {
         let err =
             toml::from_str::<Config>("[execution]\nmode = \"thread\"").unwrap_err().to_string();
         assert!(err.contains("thread") || err.contains("unknown variant"), "{err}");
+    }
+
+    #[test]
+    fn a_developer_sign_in_is_refused_unless_served_on_loopback_only() {
+        let server = |server: &str, provider: &str| -> ServerConfig {
+            toml::from_str(&format!(
+                "{server}\n[[console_auth.providers]]\nname = 'developer'\nkind = 'developer'\n{provider}"
+            ))
+            .unwrap()
+        };
+        refuse_remote_developer_sign_in(&server("", "")).unwrap();
+        refuse_remote_developer_sign_in(&server("public_url = 'http://localhost:8000'", ""))
+            .unwrap();
+        for (server_line, provider_line) in [
+            ("bind = '0.0.0.0'", ""),
+            ("public_url = 'https://ragbits.example.com'", ""),
+            ("", "issuer = 'https://accounts.google.com'"),
+        ] {
+            let refused = refuse_remote_developer_sign_in(&server(server_line, provider_line));
+            assert!(refused.is_err(), "{server_line} {provider_line}");
+        }
     }
 
     #[test]

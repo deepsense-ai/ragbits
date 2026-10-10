@@ -2096,7 +2096,7 @@ fn set_session_cookie(
     response
 }
 
-async fn cookies_secure(state: &AppState) -> bool {
+pub(crate) async fn cookies_secure(state: &AppState) -> bool {
     state
         .config
         .read()
@@ -3152,6 +3152,13 @@ pub async fn console_login(
     let Some(provider) = state.console_providers.by_name(&provider) else {
         return (StatusCode::NOT_FOUND, "no such sign-in provider\n").into_response();
     };
+    if provider.is_developer() {
+        // No issuer to send the browser to: the developer sign-in is the launcher's own page
+        // (ADR 0159), which finishes at `POST /api/auth/developer/sign-in`.
+        let application = query.application && crate::shared_auth::enabled(&state).await;
+        return axum::response::Redirect::to(crate::developer_sign_in::page_path(application))
+            .into_response();
+    }
     if let Some(missing) = provider.missing() {
         // A provider an operator declared but did not finish: say what it needs rather than
         // failing somewhere inside the issuer round trip.
@@ -3302,13 +3309,62 @@ pub async fn console_callback(
             return to_console(err.refusal_query(), secure);
         }
     };
-    let application = match crate::shared_auth::prepare(&state, provider.name(), &identity).await {
-        Ok(profile) => profile,
-        Err(_) => return to_console("?signin=application_refused", secure),
+    let session = match establish_session(&state, provider.name(), &identity, &headers).await {
+        Ok(session) => session,
+        Err(refusal) => return to_console(&format!("?signin={refusal}"), secure),
     };
-    if let Some(token) = setup_token(&headers) {
+    // The flow is over, so the state cookie goes with it — the same clear every refusal writes.
+    with_session_cookies(
+        &state,
+        axum::response::Redirect::to(if flow.application { "/" } else { CONSOLE_PATH })
+            .into_response(),
+        &session,
+        secure,
+    )
+    .await
+}
+
+/// Hand a signed-in browser its session: the console cookie, the shared one when shared
+/// authentication is on, and the one-flow state and setup cookies cleared. One place, so the
+/// redirect callback and the developer sign-in (ADR 0159) cannot drift in what they set.
+pub(crate) async fn with_session_cookies(
+    state: &AppState,
+    response: Response,
+    session: &str,
+    secure: bool,
+) -> Response {
+    let mut response =
+        set_session_cookie(response, session, admin_accounts::SESSION_TTL_SECS, secure);
+    append_cookie(&mut response, &oidc_state_clear(secure));
+    clear_setup_cookie(&mut response, secure);
+    if crate::shared_auth::enabled(state).await {
+        crate::shared_auth::cookie(&mut response, session, secure);
+    }
+    response
+}
+
+/// Everything after an identity is known, for every sign-in that ends at a launcher session: the
+/// application's hook (ADR 0144), the owner setup claim, the account the identity resolves to (or
+/// is created as), the hook's console role (ADR 0151), the session and its application identity.
+///
+/// Answers the session id, or the `?signin=` refusal the console renders. Shared by the redirect
+/// callback and the developer sign-in (ADR 0159), which differ only in how they learned who this is.
+pub(crate) async fn establish_session(
+    state: &AppState,
+    provider: &str,
+    identity: &crate::console_oidc::ExternalIdentity,
+    headers: &hyper::HeaderMap,
+) -> Result<String, &'static str> {
+    let application = match crate::shared_auth::prepare(state, provider, identity).await {
+        Ok(profile) => profile,
+        Err(err) => {
+            tracing::warn!(provider, "the application refused a sign-in: {err:#}");
+            return Err("application_refused");
+        }
+    };
+    if let Some(token) = setup_token(headers) {
         if !identity.email_verified {
-            return to_console("?signin=unverified", secure);
+            return Err("unverified");
         }
         let registry = state.registry.clone();
         let email = identity.email.clone();
@@ -3318,8 +3374,8 @@ pub async fn console_callback(
         .await
         {
             Ok(true) => {}
-            Ok(false) => return to_console("?signin=expired", secure),
-            Err(_) => return to_console("?signin=unavailable", secure),
+            Ok(false) => return Err("expired"),
+            Err(_) => return Err("unavailable"),
         }
     }
     // ADR 0151: under `roles_from_hook` the application's answer names the console role — for the
@@ -3340,7 +3396,7 @@ pub async fn console_callback(
     };
     let mut claim = admin_accounts::account_for_claim(
         &state.registry,
-        provider.name(),
+        provider,
         &identity.subject,
         &identity.email,
         identity.email_verified,
@@ -3379,11 +3435,11 @@ pub async fn console_callback(
             Ok(false)
         };
         if created.is_err() {
-            return to_console("?signin=unavailable", secure);
+            return Err("unavailable");
         }
         claim = admin_accounts::account_for_claim(
             &state.registry,
-            provider.name(),
+            provider,
             &identity.subject,
             &identity.email,
             identity.email_verified,
@@ -3395,23 +3451,20 @@ pub async fn console_callback(
             // Logged with the address because an operator debugging "why can't Ada sign in"
             // needs it; never returned in the query, which lands in browser history.
             tracing::warn!(
-                provider = provider.name(),
+                provider = provider,
                 email = %identity.email,
                 "console sign-in refused: {refusal:?}"
             );
-            return to_console(
-                match refusal {
-                    admin_accounts::ClaimRefusal::Unverified => "?signin=unverified",
-                    admin_accounts::ClaimRefusal::NoAccount => "?signin=no_account",
-                    admin_accounts::ClaimRefusal::Disabled => "?signin=disabled",
-                    admin_accounts::ClaimRefusal::Ambiguous => "?signin=ambiguous",
-                },
-                secure,
-            );
+            return Err(match refusal {
+                admin_accounts::ClaimRefusal::Unverified => "unverified",
+                admin_accounts::ClaimRefusal::NoAccount => "no_account",
+                admin_accounts::ClaimRefusal::Disabled => "disabled",
+                admin_accounts::ClaimRefusal::Ambiguous => "ambiguous",
+            });
         }
         Err(err) => {
             tracing::error!("cannot read console accounts: {err:#}");
-            return to_console("?signin=unavailable", secure);
+            return Err("unavailable");
         }
     };
     // The hook's role is applied through the same guarded write an operator's edit takes, so an
@@ -3436,7 +3489,7 @@ pub async fn console_callback(
             Ok(admin_accounts::WriteOutcome::Missing) => {}
             Err(err) => {
                 tracing::error!("cannot apply the login hook's console role: {err:#}");
-                return to_console("?signin=unavailable", secure);
+                return Err("unavailable");
             }
         }
     }
@@ -3459,11 +3512,11 @@ pub async fn console_callback(
         Ok(session) => session,
         Err(err) => {
             tracing::error!("cannot mint a console session: {err:#}");
-            return to_console("?signin=unavailable", secure);
+            return Err("unavailable");
         }
     };
-    if crate::shared_auth::save(&state, &session, application).await.is_err() {
-        return to_console("?signin=unavailable", secure);
+    if crate::shared_auth::save(state, &session, application).await.is_err() {
+        return Err("unavailable");
     }
     // Both, and the address as the issuer asserted it *now*: after a rename the account's subject
     // and the address it was reached by differ, and an incident is reconstructed from what was
@@ -3472,23 +3525,10 @@ pub async fn console_callback(
     tracing::info!(
         subject = %account.subject,
         address = %identity.email,
-        provider = provider.name(),
+        provider = provider,
         "console sign-in"
     );
-    // The flow is over, so the state cookie goes with it — the same clear every refusal writes.
-    let mut response = set_session_cookie(
-        axum::response::Redirect::to(if flow.application { "/" } else { CONSOLE_PATH })
-            .into_response(),
-        &session,
-        admin_accounts::SESSION_TTL_SECS,
-        secure,
-    );
-    append_cookie(&mut response, &oidc_state_clear(secure));
-    clear_setup_cookie(&mut response, secure);
-    if crate::shared_auth::enabled(&state).await {
-        crate::shared_auth::cookie(&mut response, &session, secure);
-    }
-    response
+    Ok(session)
 }
 
 #[cfg(test)]
@@ -4607,6 +4647,39 @@ fn permissions_path(resource: &str, query: Option<String>) -> String {
     path
 }
 
+/// The project's scope catalog and role names, for the developer sign-in page's pickers
+/// (ADR 0159). Read through the same signed relay the console uses; a project without
+/// `rb2-permissions`, or one not answering yet, yields empty lists and the page takes free text.
+pub(crate) async fn developer_catalog(state: &AppState) -> serde_json::Value {
+    let Some(project) = state.config.read().await.projects.keys().next().cloned() else {
+        return serde_json::json!({"scopes": [], "roles": []});
+    };
+    let read = |resource: &'static str| {
+        let project = project.clone();
+        async move {
+            let relayed = relay_raw(
+                state,
+                RelayTarget { project: &project, instance: None },
+                Method::GET,
+                &permissions_path(resource, None),
+                None,
+                Scope::PermissionsRead,
+                PERMISSIONS_TIMEOUT,
+            )
+            .await
+            .ok()
+            .filter(|relayed| relayed.status.is_success())?;
+            serde_json::from_slice::<serde_json::Value>(&relayed.bytes).ok()
+        }
+    };
+    let scopes = read("scopes").await.and_then(|body| body.get("scopes").cloned());
+    let roles = read("roles").await.and_then(|body| body.get("known_roles").cloned());
+    serde_json::json!({
+        "scopes": scopes.unwrap_or_else(|| serde_json::json!([])),
+        "roles": roles.unwrap_or_else(|| serde_json::json!([])),
+    })
+}
+
 pub async fn project_permission_tenants(
     State(state): State<AppState>,
     Path(name): Path<String>,
@@ -5326,6 +5399,7 @@ fn password_identity(subject: &str) -> crate::console_oidc::ExternalIdentity {
         access_token: None,
         refresh_token: None,
         expires_in: None,
+        developer: None,
     }
 }
 fn clear_setup_cookie(response: &mut Response, secure: bool) {

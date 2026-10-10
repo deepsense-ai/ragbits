@@ -14,6 +14,9 @@ What lives here is the **shape** the extensions meet in, and nothing else:
   request it is serving.
 - :func:`valid_scope_id` — the one spelling rule, so an extension deriving a scope id from its own
   vocabulary derives one the catalog will accept.
+- :class:`ScopeGrants` and :func:`grant_user_scopes` — the one write a sign-in may ask of the
+  source: "this person holds these scopes directly". The developer sign-in (ADR 0159) is the
+  caller; it carries the scopes a developer picked without importing whoever stores them.
 
 It exists because ADR 0074 deferred exactly this and ADR 0103 built the half it was waiting for.
 A connection knows it is gated and a skill knows it is restricted, but neither may import the
@@ -31,6 +34,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 if TYPE_CHECKING:
@@ -43,8 +47,10 @@ logger = logging.getLogger("serve")
 __all__ = [
     "SCOPE_ID_MAX_CHARS",
     "SCOPE_ID_PATTERN",
+    "ScopeGrants",
     "ScopeSource",
     "TURN_SLOT",
+    "grant_user_scopes",
     "held_scopes",
     "resolve_scopes",
     "scopes_of",
@@ -104,6 +110,35 @@ class ScopeSource(Protocol):
     async def scopes_for(self, principal: Principal, db: Database) -> frozenset[str]:
         """Every scope ``principal`` holds right now, read against ``db``."""
         ...
+
+
+@runtime_checkable
+class ScopeGrants(Protocol):
+    """A scope source that can also record what one person holds directly (ADR 0159).
+
+    Optional, and separate from :class:`ScopeSource` on purpose: answering "what does this caller
+    hold" is every source's job, recording a grant is only the job of one that keeps grants.
+    """
+
+    async def set_user_grants(self, tenant_key: str, user_id: str, scopes: Sequence[str], db: Database) -> None:
+        """Make ``scopes`` the scopes ``user_id`` holds directly in ``tenant_key``, replacing any
+        direct grant or deny recorded before. Raises ``ValueError`` for a scope the source does not
+        know."""
+        ...
+
+
+async def grant_user_scopes(app: Any, *, tenant_key: str, user_id: str, scopes: Sequence[str]) -> bool:
+    """Record ``scopes`` as ``user_id``'s direct grants through this app's scope source.
+
+    ``False`` when nothing could record them — no source is installed, or the one installed keeps
+    no grants — so the caller decides whether that is a refusal. A source's ``ValueError`` (a scope
+    it does not know) propagates.
+    """
+    source = getattr(app.state, "scope_source", None)
+    if not isinstance(source, ScopeGrants):
+        return False
+    await source.set_user_grants(tenant_key, user_id, scopes, app.state.db)
+    return True
 
 
 def resolve_scopes(extensions: Any) -> Any:

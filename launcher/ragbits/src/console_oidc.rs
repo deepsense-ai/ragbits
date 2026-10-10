@@ -33,7 +33,7 @@ use base64::Engine;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-use crate::config::ConsoleProviderConfig;
+use crate::config::{ConsoleProviderConfig, ConsoleProviderKind};
 use crate::console_id_token::{
     IdTokenRules, Jwks, VerifiedClaims, VerifyError, DEFAULT_LEEWAY, JWKS_TTL, MIN_JWKS_REFETCH,
 };
@@ -301,6 +301,9 @@ pub struct ExternalIdentity {
     pub subject: String,
     pub email: String,
     pub email_verified: bool,
+    /// What the developer sign-in page said about this person (ADR 0159); `None` on every other
+    /// path. Handed to the application's login hook, never stored in a launcher session.
+    pub developer: Option<crate::developer_sign_in::DeveloperRecord>,
 }
 
 /// Provider tokens accompany the verified identity only for the private application hook.
@@ -353,14 +356,22 @@ impl ConsoleProvider {
         self.config.display_name.as_deref().unwrap_or(&self.config.name)
     }
 
+    /// The developer sign-in (ADR 0159): no issuer to redirect to, so `/api/auth/login/{name}`
+    /// sends the browser to the launcher's own sign-in page instead of [`Self::start`].
+    pub fn is_developer(&self) -> bool {
+        self.config.kind == ConsoleProviderKind::Developer
+    }
+
     /// Whether this provider can actually sign anyone in. A declared-but-blank entry renders as a
     /// disabled button that says what is missing, rather than a button that fails on click.
     pub fn configured(&self) -> bool {
-        !self.config.issuer.trim().is_empty() && !self.config.client_id.trim().is_empty()
+        self.missing().is_none()
     }
 
     pub fn missing(&self) -> Option<&'static str> {
-        if self.config.issuer.trim().is_empty() {
+        if self.is_developer() {
+            None
+        } else if self.config.issuer.trim().is_empty() {
             Some("issuer")
         } else if self.config.client_id.trim().is_empty() {
             Some("client_id")
@@ -579,6 +590,7 @@ impl ConsoleProvider {
             // strings "true"/"1" (trimmed, any case — SAML bridges shout), and the number 1.
             email_verified: claims.email_verified.as_ref().is_some_and(claim_is_true),
             email,
+            developer: None,
         })
     }
 }
@@ -678,6 +690,12 @@ impl ConsoleProviders {
                 bail!("two console sign-in providers are both named {name:?}");
             }
         }
+        // One developer sign-in at most: its page and routes are the launcher's, not a provider's,
+        // and two would leave the page to guess which name to hand the application's hook.
+        if configs.iter().filter(|config| config.kind == ConsoleProviderKind::Developer).count() > 1
+        {
+            bail!("at most one console sign-in provider may be kind = \"developer\"");
+        }
         Ok(Self {
             providers: configs
                 .iter()
@@ -706,6 +724,11 @@ impl ConsoleProviders {
         self.providers.iter().find(|provider| provider.name() == name)
     }
 
+    /// The developer sign-in, when this launcher declares one (ADR 0159).
+    pub fn developer(&self) -> Option<&ConsoleProvider> {
+        self.providers.iter().find(|provider| provider.is_developer())
+    }
+
     /// What the sign-in screen renders from: a button per provider, and whether it can be used.
     pub fn describe(&self) -> Vec<serde_json::Value> {
         self.providers
@@ -716,6 +739,7 @@ impl ConsoleProviders {
                     "display_name": provider.display_name(),
                     "configured": provider.configured(),
                     "missing": provider.missing(),
+                    "kind": if provider.is_developer() { "developer" } else { "oidc" },
                 })
             })
             .collect()
@@ -799,6 +823,7 @@ mod tests {
     fn config(name: &str) -> ConsoleProviderConfig {
         ConsoleProviderConfig {
             name: name.into(),
+            kind: ConsoleProviderKind::Oidc,
             display_name: None,
             issuer: "https://issuer.example".into(),
             client_id: "client".into(),

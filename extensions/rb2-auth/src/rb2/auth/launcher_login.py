@@ -22,6 +22,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, SecretStr
 from rb2.serve.launcher import launcher_only
 
+from .developer import DeveloperRecord, DeveloperSignInProvider
 from .registry import ClaimsSignInProvider, SignInCompleted, SignInFailed, SignInUnavailableError, registry_of
 from .session_store import AuthSessionStore
 from .types import SignInRefused, User
@@ -48,20 +49,26 @@ class VerifiedLogin(BaseModel):
     access_token: SecretStr | None = None
     refresh_token: SecretStr | None = None
     expires_in: int | None = Field(default=None, ge=0)
+    #: What the launcher's developer page described (ADR 0159); only a developer sign-in has one.
+    developer: DeveloperRecord | None = None
 
     def claims(self) -> dict[str, Any]:
         """This login as the claims a provider's ``user_factory`` reads.
 
         The same names an ID token carries (``sub``, ``email``, ``email_verified``), so one factory
         serves the redirect flow and the launcher alike; ``provider`` names which issuer said so.
-        The tokens are not claims and stay out: they go to ``on_login`` with the session.
+        The tokens are not claims and stay out: they go to ``on_login`` with the session. A
+        developer record rides under ``developer``, for :class:`~rb2.auth.developer.DeveloperSignInProvider`.
         """
-        return {
+        claims: dict[str, Any] = {
             "sub": self.subject,
             "email": self.email,
             "email_verified": self.email_verified,
             "provider": self.provider,
         }
+        if self.developer is not None:
+            claims["developer"] = self.developer.model_dump()
+        return claims
 
 
 @dataclass(frozen=True)
@@ -95,7 +102,13 @@ def launcher_sign_in_providers() -> list[dict[str, str]] | None:
     providers: list[dict[str, str]] = []
     for entry in declared if isinstance(declared, list) else []:
         if isinstance(entry, dict) and isinstance(entry.get("name"), str):
-            providers.append({"name": entry["name"], "display_name": str(entry.get("display_name") or entry["name"])})
+            providers.append(
+                {
+                    "name": entry["name"],
+                    "display_name": str(entry.get("display_name") or entry["name"]),
+                    "kind": str(entry.get("kind") or "oidc"),
+                }
+            )
     return providers
 
 
@@ -106,6 +119,7 @@ def launcher_sign_in_description(providers: list[dict[str, str]], *, roles: list
         "authority": "launcher",
         "auth_types": ["oauth2"],
         "oauth2_providers": [provider["name"] for provider in providers],
+        # Every launcher provider is a button that starts at the launcher, whatever it is there.
         "providers": [{**provider, "kind": "redirect"} for provider in providers],
         "roles": roles,
     }
@@ -125,7 +139,11 @@ def launcher_login_router(*, console_role: ConsoleRole | None, on_login: OnLogin
         provider = registry_of(request.app).by_name(identity.provider)
         if not isinstance(provider, ClaimsSignInProvider):
             # Undeclared is unadmitted: the application said which issuers it takes by listing them.
+            # A developer sign-in (ADR 0159) to an application that did not declare one ends here.
             raise HTTPException(status_code=403, detail="This application does not admit that provider")
+        if identity.developer is not None and not isinstance(provider, DeveloperSignInProvider):
+            # A description of a person is only ever believed by the provider that exists to take one.
+            raise HTTPException(status_code=403, detail="Only the developer sign-in takes a developer record")
         try:
             outcome = await provider.sign_in_with_claims(request.app.state.db, identity.claims())
         except SignInUnavailableError as exc:
@@ -150,6 +168,8 @@ def launcher_login_router(*, console_role: ConsoleRole | None, on_login: OnLogin
             "full_name": user.full_name or user.username,
         }
         try:
+            if isinstance(provider, DeveloperSignInProvider):
+                await provider.apply_record(request.app, user, identity.claims())
             if console_role is not None:
                 role = console_role(user)
                 if role is not None:

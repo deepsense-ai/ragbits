@@ -87,15 +87,7 @@ pub async fn prepare(
                 state.identity.mint(&instance.id, crate::identity::Scope::AuthenticationHook),
             )
             .header(hyper::header::CONTENT_TYPE, "application/json")
-            .body(Body::from(
-                serde_json::json!({
-                    "version": 1, "provider": provider, "subject": identity.subject,
-                    "email": identity.email, "email_verified": identity.email_verified,
-                    "access_token": identity.access_token, "refresh_token": identity.refresh_token,
-                    "expires_in": identity.expires_in,
-                })
-                .to_string(),
-            ))?;
+            .body(Body::from(hook_payload(provider, identity).to_string()))?;
         tokio::time::timeout(std::time::Duration::from_secs(20), async {
             let response = state.client.request(request).await?;
             if !response.status().is_success() {
@@ -126,6 +118,24 @@ pub async fn prepare(
         bail!("invalid application identity");
     }
     Ok(Some(profile))
+}
+
+/// The hook's body. The developer record (ADR 0159) rides along only on that sign-in, so every
+/// other provider's payload is byte-for-byte what it was.
+fn hook_payload(
+    provider: &str,
+    identity: &crate::console_oidc::ExternalIdentity,
+) -> serde_json::Value {
+    let mut payload = serde_json::json!({
+        "version": 1, "provider": provider, "subject": identity.subject,
+        "email": identity.email, "email_verified": identity.email_verified,
+        "access_token": identity.access_token, "refresh_token": identity.refresh_token,
+        "expires_in": identity.expires_in,
+    });
+    if let Some(record) = &identity.developer {
+        payload["developer"] = serde_json::json!(record);
+    }
+    payload
 }
 
 pub async fn save(

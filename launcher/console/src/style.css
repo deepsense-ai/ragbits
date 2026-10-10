@@ -35,6 +35,15 @@
 .gateProvider{width:100%;font-size:14px}
 .gateProvider.disabled{color:var(--ink-mute);background:var(--wash);border-style:dashed;cursor:not-allowed}
 .gateOr{display:flex;align-items:center;gap:12px;margin:0;color:var(--ink-mute);font-size:12px}.gateOr::before,.gateOr::after{content:'';flex:1;height:1px;background:var(--line)}
+/* The developer sign-in (ADR 0159): remembered users as one-click rows above the form. */
+.developerPanel{width:min(520px,94vw)}
+.developerUsers{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.developerUsers li{display:flex;gap:4px;align-items:stretch}
+.developerUser{flex:1;display:grid;justify-items:start;gap:2px;text-align:left;font-size:14px}
+.developerUser small{color:var(--ink-dim);font-size:12px}
+.developerPick{border:1px solid var(--line);border-radius:var(--ctl-radius);padding:10px 12px;margin:0;display:grid;gap:6px}
+.developerPick legend{font:500 10px var(--font-mono);letter-spacing:1.3px;text-transform:uppercase;color:var(--ink-faint);padding:0 4px}
+.developerAttribute{display:grid;grid-template-columns:1fr 1fr auto;gap:6px}
 
 /* --- One control scale for the access screens ---------------------------------------------------
    Every button, input, select and picker on these screens was styled where it happened to be used:

@@ -73,6 +73,7 @@ from .config import (
 )
 from .credential_status import CredentialStatus, credential_status_router
 from .credentials import PASSWORD_PROVIDER, Credential, InvalidCredentialError
+from .developer import DEVELOPER_PROVIDER, DeveloperRecord, DeveloperSignInProvider, developer_user
 from .embed_tokens import mint_embed_token, verify_embed_token
 from .identity import EmbedTokenProvider, SessionCookieProvider
 from .launcher_login import (  # noqa: F401 — LauncherLogin and VerifiedLogin are re-exported for apps
@@ -371,8 +372,16 @@ def auth(
             # Behind the launcher the browser never reaches this extension's sign-in routes: the
             # launcher owns the session (ADR 0144) and names the providers it offers. What a client
             # is told reflects that authority; the registry's job here is the hook's factory lookup.
+            # The launcher's developer entry (ADR 0159) is offered only to an application that
+            # declares the provider it would land on — a non-debug build shows no button it refuses.
+            offered = [
+                provider
+                for provider in launcher_providers
+                if provider.get("kind") != "developer"
+                or isinstance(registry.by_name(provider["name"]), DeveloperSignInProvider)
+            ]
             app.state.authentication = launcher_sign_in_description(
-                launcher_providers,
+                offered,
                 roles=list(app.state.auth_config.roles if app.state.auth_config is not None else declared_roles()),
             )
         elif auth_types:
@@ -470,6 +479,9 @@ __all__ = [
     "AuthSessionStore",
     "AuthenticationResponse",
     "Credential",
+    "DEVELOPER_PROVIDER",
+    "DeveloperRecord",
+    "DeveloperSignInProvider",
     "CredentialsProvider",
     "DirectoryUser",
     "EmbedTokenProvider",
@@ -496,6 +508,7 @@ __all__ = [
     "User",
     "auth",
     "claim_is_true",
+    "developer_user",
     "extension",
     "google_oauth",
     "installed_providers_from_env",

@@ -178,7 +178,7 @@ pub async fn up(mut config: Config) -> Result<()> {
         Arc::new(crate::console_oidc::ConsoleProviders::build(&provider_configs)?);
     if config.server.console_auth.as_ref().is_some_and(|auth| auth.shared.is_some()) {
         let providers: Vec<_> = console_providers.describe().into_iter().map(|provider|
-            serde_json::json!({"name": provider["name"], "display_name": provider["display_name"]})).collect();
+            serde_json::json!({"name": provider["name"], "display_name": provider["display_name"], "kind": provider["kind"]})).collect();
         for project in config.projects.values_mut() {
             project.env.insert("RAGBITS_AUTH_PROVIDERS".into(), serde_json::to_string(&providers)?);
         }
@@ -392,6 +392,7 @@ pub async fn up(mut config: Config) -> Result<()> {
                 .route("/api/auth/login/{provider}", get(admin::console_login))
                 .route("/api/auth/callback/{provider}", get(admin::console_callback))
         })
+        .merge(crate::developer_sign_in::routes(&state))
         .merge(console_router)
         .merge(admin_router)
         // What an instance reads back about its own project (`crate::project_config`): a

@@ -55,6 +55,9 @@ export interface SignInProvider {
     configured: boolean
     /** Which field is missing, when it is not configured. */
     missing: string | null
+    /** `developer` for the developer sign-in (ADR 0159), which opens the launcher's own page
+     *  rather than redirecting to an issuer. */
+    kind?: 'oidc' | 'developer'
 }
 
 /**

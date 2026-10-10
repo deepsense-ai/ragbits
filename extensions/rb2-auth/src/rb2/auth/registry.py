@@ -61,9 +61,11 @@ from .types import AuthenticationResponse, TUser, User
 logger = logging.getLogger(__name__)
 
 #: How a provider signs someone in. ``redirect`` sends the browser to an issuer and takes it back;
-#: ``credentials`` takes a secret this project itself can verify. The SPA renders a button per
-#: ``redirect`` provider and a form when any ``credentials`` provider is offered.
-ProviderKind = Literal["redirect", "credentials"]
+#: ``credentials`` takes a secret this project itself can verify; ``launcher`` is reached only
+#: through the launcher's login hook (the developer sign-in, ADR 0159), so this server offers no
+#: route to start it. The SPA renders a button per ``redirect`` provider and a form when any
+#: ``credentials`` provider is offered.
+ProviderKind = Literal["redirect", "credentials", "launcher"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -415,8 +417,13 @@ class SignInRegistry:
 
     def descriptions(self) -> list[dict[str, str]]:
         """What ``/api/config`` tells a browser, so it can render a button per redirect provider and
-        a form for a credentials one without a second round trip."""
-        return [{"name": p.name, "display_name": p.display_name, "kind": p.kind} for p in self.providers]
+        a form for a credentials one without a second round trip. A ``launcher`` provider is left
+        out: nothing here can start it."""
+        return [
+            {"name": p.name, "display_name": p.display_name, "kind": p.kind}
+            for p in self.providers
+            if p.kind != "launcher"
+        ]
 
 
 def registry_of(app: object) -> SignInRegistry:

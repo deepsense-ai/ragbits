@@ -250,9 +250,9 @@ _Avoid_: administrator (that is the edge-asserted principal), launcher user, adm
 
 **Console sign-in provider**:
 An OIDC issuer the launcher itself signs an administrator in against — Cognito, Google, a
-corporate issuer — configured by name, issuer URL and client id, with the rest discovered. Distinct
-from an *identity provider*, which only recognises a credential already presented, and from the
-edge an `AdminAuthPlugin` believes.
+corporate issuer — configured by name, issuer URL and client id, with the rest discovered; or the
+one *developer sign-in*, which has no issuer at all. Distinct from an *identity provider*, which
+only recognises a credential already presented, and from the edge an `AdminAuthPlugin` believes.
 _Avoid_: IdP (that is the upstream service), admin auth plugin, OAuth provider (bare)
 
 **Console role**:
@@ -301,3 +301,19 @@ the initial administrator role; setup cannot be reopened by deleting account row
 A short-lived, instance-bound launcher signature carrying an admitted application identity and
 its application-session reference. Distinct from the launcher-only administration token; it
 never carries console permissions or provider tokens.
+
+**Developer sign-in**:
+The console sign-in provider with `kind = "developer"`: no issuer, so the person is whoever the
+launcher's sign-in page describes — address, name, groups, roles, scopes, attributes — and the
+address counts as verified. Served only by a launcher bound to loopback, refused at boot otherwise,
+and admitted only by an application that declares `DeveloperSignInProvider`
+([ADR 0159](../docs/adr/0159-a-developer-sign-in-is-a-launcher-provider-served-on-loopback-only.md)).
+For local development; still the one sign-in, ending at the same session as Google.
+_Avoid_: dev login, fake auth, impersonation, the no-auth escape hatch (that is the *anonymous
+principal*), test user
+
+**Developer user**:
+One person the developer sign-in page remembers, a row in the launcher's `auth/developer_users`
+keyed by address: the description to sign in with again in one click. A shortcut, not an account —
+the account is made by signing in, and forgetting the row leaves it and everything it did.
+_Avoid_: dev account, fake user, persona

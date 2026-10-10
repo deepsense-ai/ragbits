@@ -21,7 +21,7 @@ lacked (its roles were cached per user for five minutes).
 from __future__ import annotations
 
 import logging
-from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from rb2.core.capability import Capability, CapabilityProvider
@@ -80,10 +80,17 @@ class DeclaredScopeSource:
         self._hooks = hooks
 
     async def scopes_for(self, principal: Principal, db: Database) -> frozenset[str]:
+        return await PermissionEvaluator(db, self._declared()).scopes_for(principal)
+
+    async def set_user_grants(self, tenant_key: str, user_id: str, scopes: Sequence[str], db: Database) -> None:
+        """Core's :class:`rb2.core.scopes.ScopeGrants`: one person's direct grants, replaced whole
+        and with no deny left over — what the developer sign-in records (ADR 0159). An unknown
+        scope is the store's :class:`~rb2.permissions.store.PermissionsError`."""
+        await PermissionStore(db, self._declared()).aset_user_scopes(tenant_key, user_id, scopes, [])
+
+    def _declared(self) -> Declarations:
         declared = getattr(self._hooks, "declared", None)
-        if not isinstance(declared, Declarations):
-            declared = Declarations.build()
-        return await PermissionEvaluator(db, declared).scopes_for(principal)
+        return declared if isinstance(declared, Declarations) else Declarations.build()
 
 
 def declarations_of(app: Any) -> Declarations:
