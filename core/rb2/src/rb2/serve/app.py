@@ -64,6 +64,7 @@ from rb2.history.memory_journal import PayloadCipher
 
 from .configuration import ApplicationConfig
 from .console_reads import console_reads_router
+from .feature_flags import feature_flags_router, route_gate
 from .feature_plan import FeaturePlan
 from .identity import (
     get_principal,
@@ -302,6 +303,7 @@ def build_fastapi_app(
         persistence_policy=persistence_policy,
         defer_title=defer_title,
         upload_limits=_application.ui.upload_limits if _application is not None else None,
+        feature_flags=_application.feature_flags() if _application is not None else None,
     )
 
     lifecycle = ApplicationLifecycle(runtime, config, db=db, db_factory=db_factory, mounts=mounts or ())
@@ -347,8 +349,12 @@ def build_fastapi_app(
         allow_headers=["*"],
     )
     for _ext in resolved_extensions.values():
+        # A flagged extension's routes answer 404 while it is switched off (ADR 0158).
+        _gate = [Depends(route_gate(_ext.id))] if _ext.id in runtime.feature_flags.flagged else []
         for _router in _ext.routers:
-            app.include_router(_router)
+            app.include_router(_router, dependencies=_gate)
+    # The console's switch for them, launcher-only; served on every server, empty without flags.
+    app.include_router(feature_flags_router())
 
     # The host's console-read surface (ADR 0127, T12), served only where this process *is* the
     # record authority. Under the legacy instance authority the console still reads the launcher's

@@ -614,6 +614,16 @@ pub(crate) fn admin_routes(state: &AppState) -> Router<AppState> {
             "/api/agents/{name}/simulations/runs/{run}/cancel",
             post(admin::simulation_run_cancel.layer(need(perm::SIMULATIONS_RUN))),
         )
+        // A project's runtime feature flags (ADR 0158): read under `features.read`, switched under
+        // `features.manage`.
+        .route(
+            "/api/agents/{name}/features",
+            get(admin::project_features.layer(need(perm::FEATURES_READ))),
+        )
+        .route(
+            "/api/agents/{name}/features/{id}",
+            axum::routing::put(admin::project_feature_switch.layer(need(perm::FEATURES_MANAGE))),
+        )
         // A project's scopes, relayed to `rb2-permissions` (ADR 0107): the catalog is read-only
         // here, the mappings and assignments are edited under the manage permission.
         .route(

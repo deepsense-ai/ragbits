@@ -49,6 +49,7 @@ class FeaturePlan:
         overrides = application._extension_overrides if application is not None else {}
         disabled = application._disabled_extensions if application is not None else set()
         declarations = application.declarations() if application is not None else {}
+        flags = application.feature_flags() if application is not None else {}
         env_disabled = {name.strip() for name in os.getenv("RAGBITS_DISABLE_EXTENSIONS", "").split(",") if name.strip()}
         required = set(surface_extension_ids(extensions, "web"))
         decisions = []
@@ -69,6 +70,8 @@ class FeaturePlan:
                     sources.append("RAGBITS_DISABLE_EXTENSIONS")
             if name in declarations:
                 sources.append("app.declare")
+            if name in flags:
+                sources.append(f"behind_feature_flag (default {'on' if flags[name] else 'off'})")
             extension = extensions.get(name)
             if extension is not None and extension.configure is not None:
                 sources.append("extension.configure")

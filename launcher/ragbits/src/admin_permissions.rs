@@ -42,6 +42,8 @@ pub const SIMULATIONS_READ: &str = "simulations.read";
 pub const SIMULATIONS_RUN: &str = "simulations.run";
 pub const PROJECTS_READ: &str = "projects.read";
 pub const PROJECTS_OPERATE: &str = "projects.operate";
+pub const FEATURES_READ: &str = "features.read";
+pub const FEATURES_MANAGE: &str = "features.manage";
 pub const LOGS_READ: &str = "logs.read";
 pub const CONVERSATIONS_READ: &str = "conversations.read";
 pub const REPORTS_TRIAGE: &str = "reports.triage";
@@ -133,6 +135,24 @@ pub const CATALOGUE: &[PermissionInfo] = &[
         label: "Start and stop projects",
         scopable: true,
         help: "Start or stop a project's server.",
+    },
+    // A project's runtime feature flags (ADR 0158) sit with the projects: switching one is
+    // operating the project, like starting and stopping it, and the switch is on the Plugins page.
+    PermissionInfo {
+        id: FEATURES_READ,
+        group: "Projects",
+        label: "Read feature flags",
+        help: "See which of a project's extensions sit behind a feature flag, whether each is on, \
+               and who last switched it.",
+        scopable: true,
+    },
+    PermissionInfo {
+        id: FEATURES_MANAGE,
+        group: "Projects",
+        label: "Switch feature flags",
+        help: "Turn a flagged extension of a project on or off while it runs. Off, its routes, \
+               turn hooks and tools are gone for every user until it is switched back.",
+        scopable: true,
     },
     PermissionInfo {
         id: LOGS_READ,

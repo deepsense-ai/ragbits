@@ -4491,6 +4491,102 @@ mod simulation_tests {
     }
 }
 
+/// A project's runtime feature flags, relayed (ADR 0158).
+///
+/// The application decides which of its extensions sit behind a flag; the console lists them and
+/// switches one, through the project's launcher-only `/api/console/features` routes. The extension
+/// id rides in the path: ragbits spells every id `[a-z][a-z0-9_]*` (ADR 0020), so it is a path
+/// segment by its own grammar, and anything else is refused here before a token is minted. Who
+/// switched it is stamped from the operator's session — the browser's body carries only `enabled`.
+const FEATURES_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// An extension id as ragbits spells one (`rb2.core.extension.EXTENSION_ID_RE`).
+fn is_extension_id(id: &str) -> bool {
+    let mut bytes = id.bytes();
+    id.len() <= 64
+        && matches!(bytes.next(), Some(b'a'..=b'z'))
+        && bytes.all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'_'))
+}
+
+/// What the console sends to switch one flag. Only `enabled`: an `updated_by` in the browser's
+/// body would be a claim about who is asking, and the session already answers that.
+#[derive(Debug, Deserialize)]
+pub struct FeatureSwitchBody {
+    pub enabled: bool,
+}
+
+/// The body relayed to the project: the operator's choice, stamped with the operator.
+fn feature_switch_body(principal: &AdminPrincipal, body: &FeatureSwitchBody) -> serde_json::Value {
+    serde_json::json!({"enabled": body.enabled, "updated_by": principal.subject})
+}
+
+pub async fn project_features(State(state): State<AppState>, Path(name): Path<String>) -> Response {
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::GET,
+        "/api/console/features",
+        None,
+        Scope::FeaturesRead,
+        FEATURES_TIMEOUT,
+    )
+    .await
+}
+
+pub async fn project_feature_switch(
+    State(state): State<AppState>,
+    Extension(principal): Extension<AdminPrincipal>,
+    Path((name, id)): Path<(String, String)>,
+    Json(body): Json<FeatureSwitchBody>,
+) -> Response {
+    if !is_extension_id(&id) {
+        return StatusCode::UNPROCESSABLE_ENTITY.into_response();
+    }
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::PUT,
+        &format!("/api/console/features/{id}"),
+        Some(feature_switch_body(&principal, &body)),
+        Scope::FeaturesManage,
+        FEATURES_TIMEOUT,
+    )
+    .await
+}
+
+#[cfg(test)]
+mod feature_flag_tests {
+    use super::{feature_switch_body, is_extension_id, FeatureSwitchBody};
+    use crate::admin_auth::AdminPrincipal;
+
+    #[test]
+    fn only_an_extension_id_reaches_the_path() {
+        for id in ["memory", "web_search", "a1"] {
+            assert!(is_extension_id(id), "{id} is an extension id");
+        }
+        for id in ["", "Memory", "1memory", "mem-ory", "../admin", "mem%2Fory", &"a".repeat(65)] {
+            assert!(!is_extension_id(id), "{id:?} must be refused");
+        }
+    }
+
+    #[test]
+    fn the_switch_is_stamped_with_the_operator_not_the_browser() {
+        let principal = AdminPrincipal {
+            subject: "ada@example.com".into(),
+            display_name: "Ada".into(),
+            role: "manager".into(),
+            permissions: crate::admin_roles::Permissions::all(),
+        };
+        let body: FeatureSwitchBody =
+            serde_json::from_value(serde_json::json!({"enabled": false, "updated_by": "mallory"}))
+                .unwrap();
+        assert_eq!(
+            feature_switch_body(&principal, &body),
+            serde_json::json!({"enabled": false, "updated_by": "ada@example.com"})
+        );
+    }
+}
+
 /// A project's permissions administration, relayed (ADR 0107).
 ///
 /// The console reads a project's scope catalog, its role-to-scope mappings and its per-user

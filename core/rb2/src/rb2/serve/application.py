@@ -36,6 +36,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from rb2.core.artifacts import UploadLimits
 from rb2.core.epilogue import DEFAULT_EPILOGUE_BUDGET_S, EpilogueProducer
 from rb2.core.extension import Extension, RestPlacement
+from rb2.core.feature_flags import refuse_unflaggable
 from rb2.core.registration import AgentFunction, AgentRegistration, build_adapters_for, register_agent, rosters_for
 
 from .mounts import LifespanFactory, Mount, MountRegistry, StaticSite
@@ -134,15 +135,23 @@ class Disabled:
 
 
 @dataclass(frozen=True)
+class FeatureFlagged:
+    """A ``configure`` entry that uses ``extension`` behind a runtime feature flag (ADR 0158)."""
+
+    extension: Extension
+    default: bool = True
+
+
+@dataclass(frozen=True)
 class InDebug:
     """A ``configure`` entry that is ``normal`` unless the app is configured in debug mode."""
 
-    normal: Extension | Disabled
-    debug: Extension | Disabled
+    normal: Extension | Disabled | FeatureFlagged
+    debug: Extension | Disabled | FeatureFlagged
 
 
 #: One entry of the list :meth:`RagbitsApp.configure` takes.
-FeatureEntry = Extension | Disabled | InDebug
+FeatureEntry = Extension | Disabled | FeatureFlagged | InDebug
 
 
 def disabled(extension_id: str) -> Disabled:
@@ -150,7 +159,21 @@ def disabled(extension_id: str) -> Disabled:
     return Disabled(extension_id)
 
 
-def in_debug(normal: Extension | Disabled, *, debug: Extension | Disabled) -> InDebug:
+def behind_feature_flag(extension: Extension, *, default: bool = True) -> FeatureFlagged:
+    """Use ``extension`` from a ``configure`` list behind a feature flag an operator can switch from
+    the launcher console at runtime (ADR 0158); ``default`` is its state until someone does.
+
+    Switched off, its routes answer 404, its hooks and capability sit out every turn, and
+    ``/api/config`` publishes ``features[id]`` as ``{"enabled": false}``. Its schema, erase hooks,
+    ``configure`` and lifespan keep running. An extension contributing ``identity``, ``access``,
+    ``scope_source`` or a channel cannot be flagged — ``configure`` refuses it.
+    """
+    if not isinstance(extension, Extension):
+        raise TypeError(f"behind_feature_flag() takes a serve Extension, got {type(extension).__name__}")
+    return FeatureFlagged(extension, default)
+
+
+def in_debug(normal: Extension | Disabled | FeatureFlagged, *, debug: Extension | Disabled | FeatureFlagged) -> InDebug:
     """Use ``normal``, or ``debug`` in its place when ``configure`` runs with ``debug=True``."""
     return InDebug(normal, debug)
 
@@ -170,6 +193,7 @@ class RagbitsApp:
         self._routers: list[tuple[Any, str]] = []
         self._mounts = MountRegistry()
         self._declarations: dict[str, dict[str, Any]] = {}
+        self._feature_flags: dict[str, bool] = {}
 
     # --- the application's own HTTP surface --------------------------------------------------
 
@@ -464,15 +488,24 @@ class RagbitsApp:
             )
 
         An :func:`in_debug` entry resolves to its ``debug`` side when ``debug`` is true and to its
-        ``normal`` side otherwise; a :func:`disabled` entry turns that extension off.
+        ``normal`` side otherwise; a :func:`disabled` entry turns that extension off; a
+        :func:`behind_feature_flag` entry uses the extension and records its flag and default.
         """
         for entry in features:
             chosen = (entry.debug if debug else entry.normal) if isinstance(entry, InDebug) else entry
             if isinstance(chosen, Disabled):
                 self.disable(chosen.id)
+            elif isinstance(chosen, FeatureFlagged):
+                refuse_unflaggable(chosen.extension)
+                self.use(chosen.extension)
+                self._feature_flags[chosen.extension.id] = chosen.default
             else:
                 self.use(chosen)
         return self
+
+    def feature_flags(self) -> dict[str, bool]:
+        """``{extension id: default}`` for every extension this app put behind a feature flag."""
+        return dict(self._feature_flags)
 
     def _resolve_extensions(self) -> dict[str, Extension]:
         from .configuration import resolve_extensions

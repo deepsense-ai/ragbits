@@ -85,6 +85,7 @@ from .events import (
     user_message_event,
 )
 from .extension import Extension, ExtensionRoster, resolve_identity
+from .feature_flags import FeatureFlags, FeatureFlagState, refuse_unflaggable
 from .hooks import TurnHooks
 from .identity import IdentityContribution, UserDirectory
 from .persistence import (
@@ -332,6 +333,18 @@ class AgentSpace:
             (e.id, e.capability) for e in extensions if e.capability is not None
         ]
 
+    def without(self, extension_ids: frozenset[str]) -> AgentSpace:
+        """This agent space minus ``extension_ids`` — the extensions switched off by a feature flag
+        (ADR 0158). Order is kept; with nothing to drop it is this space itself."""
+        if not extension_ids:
+            return self
+        narrowed = AgentSpace(())
+        narrowed.turn_hooks = [(ext_id, hooks) for ext_id, hooks in self.turn_hooks if ext_id not in extension_ids]
+        narrowed.capability_providers = [
+            (ext_id, provider) for ext_id, provider in self.capability_providers if ext_id not in extension_ids
+        ]
+        return narrowed
+
 
 class AgentRuntime:
     """The agent behind one server, as a channel sees it (ADR 0034).
@@ -354,6 +367,10 @@ class AgentRuntime:
     ``rosters`` is ``{agent name: ExtensionRoster}`` — each agent's declared
         agent space (ADR 0038), resolved here, at build, so a pin naming an id that is not
         installed fails the boot; an agent with no roster gets every installed extension in id order.
+    ``feature_flags`` is ``{extension id: default}`` for the extensions the application put behind
+        a feature flag (ADR 0158); one switched off runs no hooks, merges no capability and
+        publishes ``{"enabled": false}``, and :meth:`feature_enabled` is the answer an extension
+        may consult itself.
     """
 
     def __init__(
@@ -373,6 +390,7 @@ class AgentRuntime:
         erase_usage: str = "tombstone",
         upload_limits: UploadLimits | None = None,
         identity: IdentityContribution | None = None,
+        feature_flags: Mapping[str, bool] | None = None,
     ) -> None:
         if erase_usage not in ERASE_USAGE_MODES:
             raise ValueError(f"erase_usage must be one of {ERASE_USAGE_MODES}, got {erase_usage!r}")
@@ -380,6 +398,16 @@ class AgentRuntime:
         self._db: Database | None = None
         self._adapters: dict[str, AgentAdapter] | None = None
         self.extensions: dict[str, Extension] = dict(extensions or {})
+        # The extensions the application put behind a feature flag (ADR 0158), checked here so a
+        # flag on an extension that is not served, or on one that cannot be switched, fails the boot.
+        for ext_id in feature_flags or {}:
+            if ext_id not in self.extensions:
+                raise ValueError(
+                    f"extension {ext_id!r} is behind a feature flag but is not enabled on this server "
+                    "— install it, or drop the disable() / RAGBITS_DISABLE_EXTENSIONS entry."
+                )
+            refuse_unflaggable(self.extensions[ext_id])
+        self.feature_flags = FeatureFlags(feature_flags)
         # Snapshotted at construction, not per call: the payload is public and an extension
         # config() that raises must fail the boot that can fix it, not every client's boot
         # config forever after (ADR 0020 — one payload, whichever channel serves it).
@@ -558,14 +586,52 @@ class AgentRuntime:
         """``features[id]`` for every enabled extension — one payload, snapshotted at build
         (ADR 0020). Key presence is how a surface learns a feature is on; a channel serves
         it (the web channel under ``/api/config``) or reads it in-process. A fresh copy each
-        call, so a caller editing it cannot poison the snapshot."""
+        call, so a caller editing it cannot poison the snapshot. What a channel publishes is
+        :meth:`current_feature_config`, which applies the feature flags on top."""
         return copy.deepcopy(self._feature_config)
+
+    async def current_feature_config(self) -> dict[str, dict]:
+        """:meth:`feature_config` with every extension a feature flag switched off published as
+        ``{"enabled": False}`` and nothing else (ADR 0158, the availability rule of ADR 0104): the
+        payload is public, so it says on or off and never who switched it or when."""
+        features = self.feature_config()
+        for ext_id in await self.switched_off():
+            features[ext_id] = {"enabled": False}
+        return features
+
+    # --- feature flags (ADR 0158) ----------------------------------------------------------------
+
+    async def feature_enabled(self, extension_id: str) -> bool:
+        """Whether ``extension_id`` is on right now. An extension that is not behind a feature flag
+        is always on; a flagged one answers from a snapshot at most a few seconds old. Long-running
+        work an extension started (a lifespan loop) is not stopped by a switch — it asks here."""
+        return await self.feature_flags.is_enabled(self._db, extension_id)
+
+    async def switched_off(self) -> frozenset[str]:
+        """The extensions a feature flag currently switches off — one decision a caller applies to
+        everything it is about to run."""
+        enabled = await self.feature_flags.enabled(self._db)
+        return frozenset(ext_id for ext_id, on in enabled.items() if not on)
+
+    async def feature_flag_states(self) -> list[FeatureFlagState]:
+        """Every flagged extension with its default and its current answer — the console's list."""
+        return await self.feature_flags.states(self.db)
+
+    async def set_feature_enabled(self, extension_id: str, enabled: bool, *, by: str | None) -> FeatureFlagState:
+        """Switch one flagged extension on or off; this process applies it at once, others sharing
+        the database within the snapshot's TTL. Raises ``UnknownFeatureFlag`` for an id the
+        application did not put behind a flag."""
+        return await self.feature_flags.set(self.db, extension_id, enabled, by=by)
 
     @property
     def turn_hooks(self) -> list[tuple[str, TurnHooks]]:
         """Every installed extension's hooks, in id order — the read paths' set (a conversation
         read has no agent). A turn's set is :meth:`agent_space`'s."""
         return self._every_extension.turn_hooks
+
+    async def _read_hooks(self) -> list[tuple[str, TurnHooks]]:
+        """The read paths' hooks without the extensions a feature flag switched off (ADR 0158)."""
+        return self._every_extension.without(await self.switched_off()).turn_hooks
 
     def agent_space(self, agent_name: str | None) -> AgentSpace:
         """The hooks and capability providers ``agent_name``'s turns run, in its declared order;
@@ -790,7 +856,10 @@ class AgentRuntime:
                 return
             # This agent's agent space (ADR 0038): which hooks run, which capabilities merge,
             # in the order the agent declared. `sdk` is the adapters key — the registered name.
-            space = self.agent_space(sdk)
+            # Narrowed once, here, by the feature flags (ADR 0158), so every phase of this turn —
+            # before_turn, capabilities, turn_scope, on_turn_error, in_commit, after_commit — sees
+            # one decision even if an operator switches an extension mid-turn.
+            space = self.agent_space(sdk).without(await self.switched_off())
 
             blobs = RecordBlobStore(db)
             ctx = TurnContext(
@@ -1218,7 +1287,7 @@ class AgentRuntime:
         absent on a server without one. The row shape is identical either way; owned rows come
         first, and neither half sorts the other's.
         """
-        return await _conversations.list_conversations(self.db, principal, hooks=self.turn_hooks)
+        return await _conversations.list_conversations(self.db, principal, hooks=await self._read_hooks())
 
     def _begin_save(self, tenant_id: str, conversation_id: str) -> asyncio.Future:
         """A future a replay of this conversation waits on, settled once its turn is written."""
@@ -1265,7 +1334,7 @@ class AgentRuntime:
                 return None
             await asyncio.wait(saving, timeout=REPLAY_PERSIST_WAIT_S)
         return await _conversations.read_conversation(
-            self.db, principal, conversation_id, access=self.access, hooks=self.turn_hooks
+            self.db, principal, conversation_id, access=self.access, hooks=await self._read_hooks()
         )
 
     async def conversation_activity(self, principal: Principal, conversation_id: str) -> dict | None:

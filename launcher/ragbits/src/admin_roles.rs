@@ -535,6 +535,7 @@ pub fn built_in_roles(now: &str) -> Vec<RoleRow> {
         p::PROJECT_USERS_READ,
         p::PROJECT_SCOPES_READ,
         p::ANNOTATIONS_READ,
+        p::FEATURES_READ,
     ]);
     let mut manager = viewer.clone();
     manager.extend(unscoped(&[
@@ -543,6 +544,8 @@ pub fn built_in_roles(now: &str) -> Vec<RoleRow> {
         p::PROJECT_SCOPES_MANAGE,
         p::ANALYTICS_LAYOUTS_WRITE,
         p::ANNOTATIONS_MANAGE,
+        // Switching a flagged extension is operating the project, the same tier as stopping it.
+        p::FEATURES_MANAGE,
         // Deciding what the team accepted is a manager's job, not a reader's: a Viewer reads what
         // users filed, a Manager answers it. Seeding reaches new launchers only — the table is
         // written once — so an existing deployment grants it from the Roles page rather than
@@ -996,6 +999,18 @@ mod tests {
                 assert!(admin.allows(entry.id, None), "admin lost {}", entry.id);
             }
         }
+    }
+
+    /// Reading a project's feature flags is a viewer's, switching one a manager's: it is operating
+    /// the project, the tier that may already stop it.
+    #[test]
+    fn feature_flags_are_read_by_viewers_and_switched_by_managers() {
+        let roles = built_in_roles("2026-09-04T00:00:00Z");
+        let by_id = |id: &str| roles.iter().find(|role| role.id == id).unwrap().clone();
+        let viewer = resolve(Some(&by_id("viewer")), &[], now());
+        let manager = resolve(Some(&by_id("manager")), &[], now());
+        assert!(viewer.allows(p::FEATURES_READ, None) && !viewer.allows(p::FEATURES_MANAGE, None));
+        assert!(manager.allows(p::FEATURES_MANAGE, None));
     }
 
     // --- the store -------------------------------------------------------------------------------

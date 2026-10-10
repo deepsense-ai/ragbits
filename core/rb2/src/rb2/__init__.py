@@ -34,6 +34,7 @@ from ._brand import BRAND, BRAND_DISPLAY, EVENT_NAMESPACE
 if TYPE_CHECKING:
     from .serve.application import RagbitsApp as RagbitsApp
     from .serve.application import UIConfig as UIConfig
+    from .serve.application import behind_feature_flag as behind_feature_flag
     from .serve.application import create_app as create_app
     from .serve.application import disabled as disabled
     from .serve.application import in_debug as in_debug
@@ -42,6 +43,7 @@ _PUBLIC: dict[str, str] = {
     # the application object and the server — rb2.serve
     "RagbitsApp": "rb2.serve.application",
     "UIConfig": "rb2.serve.application",
+    "behind_feature_flag": "rb2.serve.application",
     "create_app": "rb2.serve.application",
     "disabled": "rb2.serve.application",
     "in_debug": "rb2.serve.application",

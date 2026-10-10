@@ -33,6 +33,10 @@ What the tables record, and who consumes them:
   lifecycle in :mod:`rb2.host.checkpoints` (T10).
 * ``host/canary_salt`` — the per-deployment salt the bucket key is domain-separated with; generated
   once, on first use, never rotated in place.
+* ``host/feature_flags`` — extension id → ``{enabled, updated_at, updated_by}``: the operator's
+  switch for an extension the application put behind a feature flag (ADR 0158). Deployment state,
+  not a tenant's: one row per flagged extension, and an absent row means the declared default.
+  Read and written only by :mod:`rb2.core.feature_flags`.
 
 Nothing here replicates: the host is the authority, and the aggregate these rows would ride to is
 the legacy path being retired (the ``replicate=False`` on every table is that statement).
@@ -93,6 +97,10 @@ CONVERSATION_REVISIONS = HOST.table("conversation_revisions", key=("tenant", "co
 # -> {salt: bytes, created_at}; one row, key ("ragbits.canary.v1",)
 CANARY_SALT = HOST.table("canary_salt", key=("name",), replicate=False)
 
+# -> {enabled: bool, updated_at, updated_by: str | None} (ADR 0158). Maintained ONLY by
+# :mod:`rb2.core.feature_flags`.
+FEATURE_FLAGS = HOST.table("feature_flags", key=("extension_id",), replicate=False)
+
 # -> {kind, subkey, key, entry, payload: bytes|None, entry_uuid, meta, tenant, conversation_id,
 #     staged_at}
 # Staged SDK checkpoints (ADR 0127 §0.8, T10). The key IS the fence: a row is addressable only
@@ -130,6 +138,7 @@ _ALL = [
     CAPABILITY_REVOCATIONS,
     CONVERSATION_REVISIONS,
     CANARY_SALT,
+    FEATURE_FLAGS,
     CHECKPOINTS,
     CHECKPOINTS_BY_UUID,
     CHECKPOINTS_BY_CONVERSATION,

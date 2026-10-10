@@ -1,0 +1,71 @@
+"""The HTTP side of runtime feature flags (ADR 0158): the route gate and the console's surface.
+
+A flagged extension's routers are included with :func:`route_gate` as a dependency, so a request
+to any of its routes answers ``404`` while it is switched off — the same answer as a route that was
+never mounted, which is what an extension that is off should look like from outside.
+
+The console reads and switches flags through two launcher-only routes, relayed by the launcher
+under the operator's console permissions:
+
+    GET  /api/console/features         every flagged extension: enabled, default, who switched it.
+    PUT  /api/console/features/{id}    ``{"enabled": bool, "updated_by": str?}`` — switch one.
+
+``updated_by`` is stamped by the launcher from the operator's session, never by the browser; the
+token check is what makes it trustworthy here.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.requests import HTTPConnection
+from pydantic import BaseModel, Field
+
+from rb2.core.extension import EXTENSION_ID_RE
+from rb2.core.feature_flags import UnknownFeatureFlag
+
+from .launcher import launcher_only
+
+#: Launcher token scopes: reading the flags, and switching one. Two, because seeing what is
+#: switched and switching it are two console permissions (``features.read`` / ``features.manage``).
+SCOPE_FEATURES_READ = "features-read"
+SCOPE_FEATURES_MANAGE = "features-manage"
+
+
+def route_gate(extension_id: str) -> Callable[[HTTPConnection], Awaitable[None]]:
+    """A router dependency answering ``404`` while ``extension_id`` is switched off."""
+
+    async def gate(connection: HTTPConnection) -> None:
+        runtime = connection.app.state.runtime
+        if not await runtime.feature_enabled(extension_id):
+            raise HTTPException(status_code=404, detail="Not Found")
+
+    return gate
+
+
+class FeatureSwitch(BaseModel):
+    enabled: bool
+    updated_by: str | None = Field(default=None, max_length=320)
+
+
+def feature_flags_router() -> APIRouter:
+    """The console's read and switch routes, launcher-only."""
+    router = APIRouter(prefix="/api/console/features", tags=["console"])
+
+    @router.get("", dependencies=[Depends(launcher_only(SCOPE_FEATURES_READ))])
+    async def list_features(request: Request) -> dict:
+        states = await request.app.state.runtime.feature_flag_states()
+        return {"features": [state.to_payload() for state in states]}
+
+    @router.put("/{extension_id}", dependencies=[Depends(launcher_only(SCOPE_FEATURES_MANAGE))])
+    async def switch_feature(extension_id: str, body: FeatureSwitch, request: Request) -> dict:
+        if not EXTENSION_ID_RE.fullmatch(extension_id):
+            raise HTTPException(status_code=404, detail="no such feature flag")
+        try:
+            state = await request.app.state.runtime.set_feature_enabled(extension_id, body.enabled, by=body.updated_by)
+        except UnknownFeatureFlag:
+            raise HTTPException(status_code=404, detail="no such feature flag") from None
+        return state.to_payload()
+
+    return router

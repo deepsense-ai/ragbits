@@ -306,7 +306,9 @@ class WebChannel:
             # even with Google fully configured — otherwise the UI demands a login while every
             # request is already being handed the dev principal.
             payload["authentication"] = sign_in_description(request.app)
-            features = runtime.feature_config()
+            # The build-time payload with the feature flags applied (ADR 0158): an extension an
+            # operator switched off reads `{"enabled": false}` and nothing else.
+            features = await runtime.current_feature_config()
             # Catalog only (no per-user status) — this endpoint is unauthenticated and boot-time;
             # the frontend gets each user's connected state from GET /api/connections. The catalog
             # is the connections extension's feature payload (`features.connections.available`),

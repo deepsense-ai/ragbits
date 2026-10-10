@@ -244,6 +244,7 @@ nav:
       - "Console":
           - "Expose workflows": how-to/console/expose_workflows.md
           - "Run agent simulations": how-to/console/run_agent_simulations.md
+          - "Switch a feature at runtime": how-to/console/switch_a_feature_at_runtime.md
   - CLI:
       - cli/main.md
   - Concepts:

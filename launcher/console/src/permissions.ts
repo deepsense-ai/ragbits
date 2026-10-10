@@ -35,6 +35,9 @@ export const ANNOTATIONS_MANAGE = 'annotations.manage'
 // a different plane from anything in this file.
 export const PROJECT_SCOPES_READ = 'project_scopes.read'
 export const PROJECT_SCOPES_MANAGE = 'project_scopes.manage'
+// A project's runtime feature flags (ADR 0158): the switch on the Plugins page.
+export const FEATURES_READ = 'features.read'
+export const FEATURES_MANAGE = 'features.manage'
 
 /** One permission and how far it reaches. `projects` absent means every project, and launcher-wide. */
 export interface Grant {

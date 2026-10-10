@@ -21,6 +21,7 @@ import { ScopesPage } from './scopes/ScopesPage'
 import { VectorStorePage } from './vectorStore/VectorStorePage'
 import { WorkflowsPage } from './workflows/WorkflowsPage'
 import { SimulationsPage } from './simulations/SimulationsPage'
+import { PluginsPage, type Plugin } from './plugins/PluginsPage'
 import { type ConsoleRole, type SessionInfo, allows } from './users/usersState'
 import * as perm from './permissions'
 
@@ -56,7 +57,6 @@ type Activity = { updated_at?: number; last_line?: string } | null
 type Agent = { name:string; provider:string; framework:string; path:string; state:string; port:number; socket?:string; autostart:boolean; owner:string|null; chat_url:string; chat_label:string; activity:Activity; ragbits_version:string|null }
 type Overview = { stats:{agents:number;running:number;uptime_secs:number}; settings:{version:string;server_port:number}; root_project?:string|null }
 type Me = { subject:string; display_name:string; role:ConsoleRole; permissions?:Permissions }
-type Plugin = { id:string; projects:string[]; ui_enabled:boolean }
 type Instance = { id:string; revision:string; replica:number; healthy:boolean; ragbits_version:string|null }
 type Detail = Agent & { instances:Instance[]; config:{command:string[];env_file?:string;domain?:string;revisions?:unknown[]}; log_path?:string; live?:Record<string,unknown> }
 
@@ -165,17 +165,6 @@ function ProjectHome({project, pulse, overview, loadDetail, action, busy, operat
     </main>
 }
 
-function Plugins({plugins, project}:{plugins:Plugin[]; project:string}) {
-    const own = plugins.filter(p => !project || p.projects.includes(project))
-    return <main>
-        <header><div><p className="eyebrow">Project · Extensions</p><h1>Plugins</h1><p>The system extensions {project ? <b>{project}</b> : 'your running projects'} announced from its live configuration. A plugin appears here once the project is running and declares it.</p></div></header>
-        <section className="panel" style={{marginTop:26}}>
-            <div className="panelHead"><div><h2>Installed and available</h2><p>{own.length ? `${own.length} plugin${own.length===1?'':'s'} announced.` : 'No running project has announced a plugin yet.'}</p></div></div>
-            {own.length ? <div className="pluginList">{own.map(plugin=><div className="pluginRow" key={plugin.id}><div className="pluginIcon">{plugin.id.slice(0,1).toUpperCase()}</div><div><h3>{plugin.id}</h3>{(plugin.projects.length>1||plugin.projects[0]!==project)&&<p>{plugin.projects.join(', ')}</p>}</div><span className={`pill${plugin.ui_enabled?' enabled':''}`}>{plugin.ui_enabled?'UI enabled':'server extension'}</span></div>)}</div> : <div className="empty">Start the project with installed extensions to see them here.</div>}
-        </section>
-    </main>
-}
-
 function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(()=>void)|null; onAuthLost:()=>void}){
     const [agents,setAgents]=useState<Agent[]>([]),[overview,setOverview]=useState<Overview|null>(null),[plugins,setPlugins]=useState<Plugin[]>([]),[me,setMe]=useState<Me|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(''),[route,setRoute]=useState<Route>(routeFromPath)
     // The operator's pick among several projects: a legacy path names one, else the remembered one.
@@ -250,7 +239,7 @@ function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(
         if (route==='reports') return <ReportsPage openConversation={openConversation}/>
         if (route==='conversations') return <ConversationsPage preferred={project} openConversation={openConversation}/>
         if (route==='conversation' && conversation) return <ConversationPage target={conversation} backLabel={BACK_LABEL[cameFrom]} onBack={()=>navigate(undefined,cameFrom)}/>
-        if (route==='plugins') return <Plugins plugins={plugins} project={project}/>
+        if (route==='plugins') return <PluginsPage plugins={plugins} project={project} permissions={held}/>
         if (!project) return <main><div className="empty"><b>No project configured</b><code>Configure [project] and restart Ragbits</code></div></main>
         if (route==='simulations') return <SimulationsPage project={project} permissions={held}/>
         if (route==='annotations') return seeAnnotations ? <AnnotationsPage project={project} held={held}/> : <main><p className="error">Annotation access is required to configure a project's dimensions.</p></main>

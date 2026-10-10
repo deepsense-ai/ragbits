@@ -11,8 +11,9 @@ by packaging; their words are Conversation's.
 ### The mechanism
 
 **Extension**:
-One installed feature under one id that is its only name everywhere; installed means on, and it
-reaches the core only through declared parts.
+One installed feature under one id that is its only name everywhere; installed means on (unless
+the application put it behind a feature flag an operator switched off), and it reaches the core
+only through declared parts.
 _Avoid_: plugin, module, feature (bare), add-on
 
 **Extension id**:
@@ -74,9 +75,16 @@ its shape, and a surface for a channel that is not enabled is ignored.
 _Avoid_: API surface, HTTP surface, UI (bare)
 
 **Feature config**:
-The `/api/config` map of `features[id]` payloads — public, unauthenticated and therefore static:
-it names where a feature's data lives, never the data.
-_Avoid_: feature flags, config (bare), extension config
+The `/api/config` map of `features[id]` payloads — public, unauthenticated and therefore static
+but for a feature flag's on/off: it names where a feature's data lives, never the data.
+_Avoid_: config (bare), extension config
+
+**Feature flag**:
+The runtime switch an application puts one extension behind (`behind_feature_flag(ext,
+default=...)` in `configure`) and an operator turns on or off from the console; off, the extension's
+routes, hooks and capability are gone and `features[id]` reads `{"enabled": false}` (ADR 0158). Never
+a security slot or a channel, and never a per-user or per-tenant answer.
+_Avoid_: toggle, kill switch, feature config (that is the payload), declaration (that is boot-time)
 
 **Extra**:
 An adapter's optional, guarded dependency on a feature extension (`rb2-adapters-ragbits[chat]`
@@ -86,14 +94,15 @@ _Avoid_: plugin dependency, requirement
 **Register / use**:
 `register(app, …)` configures an installed-is-on extension with optional parameters; `app.use(obj)`
 replaces one wholesale — a fork, a test double. Two paths, one meaning each.
-_Avoid_: install (that is pip), enable (installed is on)
+_Avoid_: install (that is pip), enable (installed is on; a feature flag switches)
 
 **Declaration**:
 What the application's main file says about a declared-only feature — `app.declare(id, …)`, or the
 `register` a feature package wraps it in — read back by the extension's `configure` through
 `app.declaration(id)`. Without one the feature is *inert*: installed, its tables kept, its routes
 and UI absent, `features[id].enabled` false (ADR 0104).
-_Avoid_: feature flag, enablement, opt-in (the mechanism's word is installed-is-on)
+_Avoid_: enablement, opt-in (the mechanism's word is installed-is-on), feature flag (that is the
+runtime switch)
 
 ### connections
 

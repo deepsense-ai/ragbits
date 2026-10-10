@@ -79,6 +79,11 @@ pub enum Scope {
     /// against its targets, and observing one does not.
     SimulationsRead,
     SimulationsRun,
+    /// A project's runtime feature flags (`/api/console/features`, ADR 0158): list the extensions
+    /// the application put behind a flag, or switch one. Two scopes, because seeing what is
+    /// switched off and switching it are two console permissions.
+    FeaturesRead,
+    FeaturesManage,
     /// The launcher's per-project configuration, read *by* an instance — today the annotation
     /// dimensions an operator configured. Its audience is the launcher rather than an instance, and
     /// it is read-only: an instance asks what it was told to run, it never writes what it was told.
@@ -121,6 +126,8 @@ impl Scope {
             Self::PermissionsManage => "permissions-manage",
             Self::SimulationsRead => "simulations-read",
             Self::SimulationsRun => "simulations-run",
+            Self::FeaturesRead => "features-read",
+            Self::FeaturesManage => "features-manage",
             Self::Project => "project",
             Self::HostAnalytics => "host-analytics",
             Self::HostConversations => "host-conversations",
@@ -403,6 +410,16 @@ mod tests {
         let run = verify(&identity.mint("travel", Scope::SimulationsRun), &public_key).unwrap();
         assert_eq!(read["scope"], "simulations-read");
         assert_eq!(run["scope"], "simulations-run");
+    }
+
+    #[test]
+    fn feature_flag_tokens_carry_their_own_read_and_manage_scopes() {
+        let (_dir, identity) = identity();
+        let public_key = identity.public_key();
+        let read = verify(&identity.mint("travel", Scope::FeaturesRead), &public_key).unwrap();
+        let manage = verify(&identity.mint("travel", Scope::FeaturesManage), &public_key).unwrap();
+        assert_eq!(read["scope"], "features-read");
+        assert_eq!(manage["scope"], "features-manage");
     }
 
     #[test]

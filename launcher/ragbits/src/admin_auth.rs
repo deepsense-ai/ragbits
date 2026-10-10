@@ -1101,6 +1101,36 @@ mod gate {
         }
     }
 
+    /// Seeing a project's feature flags is a viewer's; switching one is not. The viewer's read gets
+    /// past the gate (and then finds no project here), the switch is refused at it.
+    #[tokio::test]
+    async fn switching_a_feature_flag_refuses_a_role_that_only_reads() {
+        let state = state();
+        settled_account(&state, "root@corp", "admin");
+        let session = settled_account(&state, "viewer@corp", "viewer");
+        for (method, path, refused) in [
+            ("GET", "/api/agents/x/features", false),
+            ("PUT", "/api/agents/x/features/memory", true),
+        ] {
+            let mut request = Request::builder()
+                .method(method)
+                .uri(path)
+                .header("cookie", format!("{}={session}", admin_accounts::SESSION_COOKIE))
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"enabled":false}"#))
+                .unwrap();
+            request
+                .extensions_mut()
+                .insert(ConnectInfo(std::net::SocketAddr::from(([203, 0, 113, 9], 4444))));
+            let response = crate::server::admin_routes(&state)
+                .with_state(state.clone())
+                .oneshot(request)
+                .await
+                .unwrap();
+            assert_eq!(response.status() == StatusCode::FORBIDDEN, refused, "{method} {path}");
+        }
+    }
+
     #[tokio::test]
     async fn production_business_routes_enforce_action_and_project_permissions() {
         let state = state();
