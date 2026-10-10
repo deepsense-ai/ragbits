@@ -16,6 +16,13 @@ never vouches for a principal. None is on by default: an application adds its ch
 channel is allowed and serves the welcome screen.
 _Avoid_: endpoint, transport (bare), adapter (how an agent runs), frontend
 
+**Channel handler**:
+An agent function that serves only the turns one channel admits — `app.agent(name=..., channel=id,
+handler=...)`, added to an agent already registered, whose first registration serves every other
+channel (ADR 0163). It shares the agent's framework, roster and conversations. Every agent function
+reads the channel off `user_context.channel_id`.
+_Avoid_: channel agent, per-channel agent, route
+
 **AG-UI endpoint**:
 `POST /agui` — the common interface every client and channel consumes to start a turn, served by
 `rb2.serve` on every server whether or not any channel was added (ADR 0160). Not a channel's

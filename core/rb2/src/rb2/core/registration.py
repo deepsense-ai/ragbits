@@ -24,21 +24,28 @@ Core therefore never imports an SDK; it only carries the registry and this contr
     user_input     str                       newest user message text from the run input
     agui_history   list[ag_ui Message]       the frontend's replayed AG-UI conversation, verbatim
     agent_history  framework-native memory   e.g. Pydantic AI ``list[ModelMessage]`` ([] on turn one)
-    user_context   UserContext               tenant/conversation/run ids + raw forwardedProps
+    user_context   UserContext               tenant/conversation/run ids, the channel, raw forwardedProps
     settings       dict                      user settings sent by the UI (forwardedProps), {} if none
+
+An agent may serve one channel differently from the rest (ADR 0163): a second registration under
+the same name with ``channel=`` adds a handler that serves only the turns that channel admits, and
+the agent's first registration serves every other channel::
+
+    app.agent(name="travel", handler=travel)
+    app.agent(name="travel", channel="slack", handler=travel_in_slack)
 """
 
 from __future__ import annotations
 
 import importlib.metadata
 import warnings
-from collections.abc import AsyncIterator, Callable, Sequence
-from dataclasses import dataclass, field
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from typing import Any
 
-from ag_ui.core import RunAgentInput
+from ag_ui.core import BaseEvent, RunAgentInput
 
-from .adapter import AgentAdapter, TurnContext
+from .adapter import AgentAdapter, TurnContext, memory_policy_of
 from .extension import ExtensionRoster, RestPlacement, roster_from
 from .scopes import scopes_of
 
@@ -79,19 +86,29 @@ class UserContext:
     #: the reason a gate reading it withholds rather than allows (ADR 0143).
     scopes: list[str] = field(default_factory=list)
     forwarded_props: dict[str, Any] = field(default_factory=dict)
+    #: Which channel admitted this turn — the channel's extension id, ``"web"`` for a turn over
+    #: ``/agui`` (``TurnContext.channel_id``, ADR 0163). ``None`` only on a context built by hand.
+    channel_id: str | None = None
 
 
 @dataclass(frozen=True)
 class AgentRegistration:
-    """One ``app.agent`` registration: the function, which adapter package can serve it, and the
-    agent's extension roster (ADR 0038) — which installed extensions are in *this* agent's
-    agent space and in what order. An undeclared roster is every installed extension,
-    alphabetically."""
+    """One agent of an app: the function, which adapter package can serve it, and the agent's
+    extension roster (ADR 0038) — which installed extensions are in *this* agent's agent space and
+    in what order. An undeclared roster is every installed extension, alphabetically.
+
+    ``channel_handlers`` are the functions that serve one channel's turns instead of ``fn``, keyed
+    by channel id (ADR 0163); ``fn`` serves every channel without one."""
 
     name: str
     framework: str
     fn: AgentFunction
     roster: ExtensionRoster = field(default_factory=ExtensionRoster)
+    channel_handlers: Mapping[str, AgentFunction] = field(default_factory=dict)
+
+    def for_channel(self, channel_id: str) -> AgentRegistration:
+        """This agent as served on ``channel_id`` alone: that channel's handler as ``fn``."""
+        return replace(self, fn=self.channel_handlers[channel_id], channel_handlers={})
 
 
 _registry: dict[str, AgentRegistration] = {}
@@ -138,27 +155,64 @@ def init_agent(
     return register_agent(_registry, fn, name=name, framework=framework, extensions=extensions, rest=rest)
 
 
-def register_agent(
+def register_agent(  # noqa: PLR0913 — the decorator's keywords, passed through from app.agent
     registry: dict[str, AgentRegistration],
     fn: AgentFunction | None = None,
     *,
     name: str | None = None,
-    framework: str = "pydantic_ai",
+    framework: str | None = None,
     extensions: Sequence[str] | None = None,
     rest: RestPlacement = "after",
+    channel: str | None = None,
 ) -> Any:
-    """The shared decorator implementation; the caller owns the registry."""
+    """The shared decorator implementation; the caller owns the registry.
+
+    ``framework`` unset is ``"pydantic_ai"`` for an agent's first registration. A ``channel``
+    registration adds a handler to an agent registered before it (ADR 0163): it takes the agent's
+    framework and roster, so it refuses a different ``framework`` and any roster of its own."""
 
     def register(func: AgentFunction) -> AgentFunction:
         agent_name = name or getattr(func, "__name__")
+        if channel is not None:
+            registry[agent_name] = _with_channel_handler(
+                registry.get(agent_name), agent_name, channel, func, framework=framework, roster=extensions
+            )
+            return func
         if agent_name in registry:
             raise ValueError(f"agent {agent_name!r} is already registered")
         registry[agent_name] = AgentRegistration(
-            name=agent_name, framework=framework, fn=func, roster=roster_from(extensions, rest)
+            name=agent_name, framework=framework or "pydantic_ai", fn=func, roster=roster_from(extensions, rest)
         )
         return func
 
     return register(fn) if fn is not None else register
+
+
+def _with_channel_handler(  # noqa: PLR0913
+    registration: AgentRegistration | None,
+    name: str,
+    channel: str,
+    func: AgentFunction,
+    *,
+    framework: str | None,
+    roster: Sequence[str] | None,
+) -> AgentRegistration:
+    """``registration`` with ``func`` serving ``channel``'s turns — or why it cannot."""
+    if registration is None:
+        raise ValueError(
+            f"agent {name!r} has no handler to add a {channel!r} one to — "
+            f"register it first: app.agent(name={name!r}, handler=...)"
+        )
+    if framework is not None and framework != registration.framework:
+        raise ValueError(
+            f"agent {name!r} is served by framework {registration.framework!r}; "
+            f"its {channel!r} handler cannot use {framework!r}"
+        )
+    if roster is not None:
+        raise ValueError(f"agent {name!r}: a channel handler takes the agent's extensions; declare them on the agent")
+    if channel in registration.channel_handlers:
+        raise ValueError(f"agent {name!r} already has a {channel!r} handler")
+    return replace(registration, channel_handlers={**registration.channel_handlers, channel: func})
 
 
 def registered_agents() -> dict[str, AgentRegistration]:
@@ -236,15 +290,46 @@ def adapter_module(framework: str) -> Any:
 
 
 def build_adapters_for(registry: dict[str, AgentRegistration]) -> dict[str, AgentAdapter]:
-    """Resolve each registration through its framework's adapter package."""
+    """Resolve each registration through its framework's adapter package — one adapter per
+    handler, behind a :class:`ChannelRoutedAdapter` when the agent has channel handlers."""
     adapters: dict[str, AgentAdapter] = {}
     for name, registration in registry.items():
         try:
             module = adapter_module(registration.framework)
         except ImportError as exc:
             raise ImportError(f"agent {name!r}: {exc}") from exc
-        adapters[name] = module.build_adapter(registration)
+        adapter = module.build_adapter(registration)
+        if registration.channel_handlers:
+            adapter = ChannelRoutedAdapter(
+                default=adapter,
+                by_channel={
+                    channel: module.build_adapter(registration.for_channel(channel))
+                    for channel in registration.channel_handlers
+                },
+            )
+        adapters[name] = adapter
     return adapters
+
+
+class ChannelRoutedAdapter:
+    """One agent's adapters, picked per turn by the channel that admitted it (ADR 0163).
+
+    Every adapter is built by the agent's one framework, so they share the ``sdk`` a conversation
+    pins to and the memory policy its stored memory was written under — a conversation that moves
+    between channels keeps its memory, and only the function serving each turn changes."""
+
+    def __init__(self, default: AgentAdapter, by_channel: Mapping[str, AgentAdapter]) -> None:
+        self.default = default
+        self.by_channel = dict(by_channel)
+        self.sdk = default.sdk
+        self.memory_policy = memory_policy_of(default)
+
+    def adapter_for(self, channel_id: str | None) -> AgentAdapter:
+        """The adapter serving ``channel_id``'s turns: its own, else the agent's default."""
+        return self.by_channel.get(channel_id, self.default) if channel_id is not None else self.default
+
+    def stream(self, ctx: TurnContext) -> AsyncIterator[BaseEvent]:
+        return self.adapter_for(ctx.channel_id).stream(ctx)
 
 
 # --- helpers for adapter packages: derive the function's arguments from a turn -------------------
@@ -258,6 +343,7 @@ def user_context_from(ctx: TurnContext) -> UserContext:
         tenant_id=ctx.tenant_id,
         conversation_id=ctx.conversation_id,
         run_id=run_input.run_id,
+        channel_id=ctx.channel_id,
         user_id=principal.user_id if principal else None,
         email=principal.email if principal else None,
         groups=list(principal.groups) if principal else [],

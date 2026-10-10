@@ -213,9 +213,10 @@ class RagbitsApp:
         *,
         handler: AgentFunction,
         name: str | None = None,
-        framework: str = "pydantic_ai",
+        framework: str | None = None,
         extensions: Sequence[str] | None = None,
         rest: RestPlacement = "after",
+        channel: str | None = None,
     ) -> RagbitsApp: ...
 
     @overload
@@ -225,9 +226,10 @@ class RagbitsApp:
         *,
         handler: None = None,
         name: str | None = None,
-        framework: str = "pydantic_ai",
+        framework: str | None = None,
         extensions: Sequence[str] | None = None,
         rest: RestPlacement = "after",
+        channel: str | None = None,
     ) -> Any: ...
 
     def agent(
@@ -236,9 +238,10 @@ class RagbitsApp:
         *,
         handler: AgentFunction | None = None,
         name: str | None = None,
-        framework: str = "pydantic_ai",
+        framework: str | None = None,
         extensions: Sequence[str] | None = None,
         rest: RestPlacement = "after",
+        channel: str | None = None,
     ) -> Any:
         """Register an agent function on this app (same contract as ``init_agent``, including the
         agent's extension roster — ``extensions=[...]`` / ``rest=`` — ADR 0038).
@@ -247,14 +250,22 @@ class RagbitsApp:
         Without a decorator, ``handler=`` registers the function and returns the app, so it chains
         with the other setters::
 
-            rb2.create_app().agent(name="travel", handler=travel).set_title("Travel")
+            rb2.create_app().agent(name="travel", handler=travel).add_channel(WebChannel())
+
+        ``channel=`` adds a handler to an agent already registered, serving only the turns that
+        channel admits — its channel id, ``"web"`` for ``/agui`` (ADR 0163). The agent's first
+        registration serves every other channel, and the handler shares the agent's framework,
+        roster and conversations; ``user_context.channel_id`` says which channel a turn came by::
+
+            app.agent(name="travel", handler=travel).agent(name="travel", channel="slack", handler=travel_in_slack)
         """
+        keywords = {"name": name, "framework": framework, "extensions": extensions, "rest": rest, "channel": channel}
         if handler is not None:
             if fn is not None:
                 raise TypeError("agent() takes the function either positionally or as handler=, not both")
-            register_agent(self._registry, handler, name=name, framework=framework, extensions=extensions, rest=rest)
+            register_agent(self._registry, handler, **keywords)
             return self
-        return register_agent(self._registry, fn, name=name, framework=framework, extensions=extensions, rest=rest)
+        return register_agent(self._registry, fn, **keywords)
 
     def agents(self) -> dict[str, AgentRegistration]:
         return dict(self._registry)
