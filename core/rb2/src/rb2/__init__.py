@@ -49,6 +49,10 @@ _PUBLIC: dict[str, str] = {
     "in_debug": "rb2.serve.application",
     "run": "rb2.serve",
     # the seams and helpers an agent author reaches for — rb2.core
+    "BackgroundTask": "rb2.core.config",
+    "BackgroundTaskFailed": "rb2.core.config",
+    "TaskContext": "rb2.core.config",
+    "TaskState": "rb2.core.config",
     "AgentRegistration": "rb2.core.registration",
     "UserContext": "rb2.core.registration",
     "init_agent": "rb2.core.registration",

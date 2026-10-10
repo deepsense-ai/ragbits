@@ -306,7 +306,14 @@ def build_fastapi_app(
         feature_flags=_application.feature_flags() if _application is not None else None,
     )
 
-    lifecycle = ApplicationLifecycle(runtime, config, db=db, db_factory=db_factory, mounts=mounts or ())
+    lifecycle = ApplicationLifecycle(
+        runtime,
+        config,
+        db=db,
+        db_factory=db_factory,
+        mounts=mounts or (),
+        tasks=_application.tasks() if _application is not None else None,
+    )
     app = FastAPI(title="Unified AG-UI server", lifespan=lifecycle.lifespan)
     app.state.configuration = config
     app.state.feature_plan = feature_plan

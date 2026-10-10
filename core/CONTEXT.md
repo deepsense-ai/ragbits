@@ -287,6 +287,12 @@ an MCP server, a documentation site — declared on the app and placed, kept rea
 alive by the framework (ADR 0111). A mount is a namespace, never a route.
 _Avoid_: sub-app (bare), static route, custom endpoint (that is a router's route)
 
+**Background task**:
+Work the application declares on the app to run alongside the server — a sync, a fill, a warm-up —
+started once extensions are up and never awaited by startup (ADR 0162). Its handle reports a state
+and a readiness that latches for the run; a request that needs the result awaits readiness itself.
+_Avoid_: job (that is a scheduled run in workflows), worker, daemon, startup task
+
 **Hourly cap**:
 How many times one caller may do something in an hour before the route answers `429` — one
 fixed window per caller, held in this process, every cap env-driven with `0` disabling it

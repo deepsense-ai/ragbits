@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, overload
 
 from rb2.core.artifacts import UploadLimits
+from rb2.core.config import BackgroundTask, BackgroundTasks, TaskWork
 from rb2.core.epilogue import DEFAULT_EPILOGUE_BUDGET_S, EpilogueProducer
 from rb2.core.extension import Extension, RestPlacement
 from rb2.core.feature_flags import refuse_unflaggable
@@ -194,6 +195,7 @@ class RagbitsApp:
         self._mounts = MountRegistry()
         self._declarations: dict[str, dict[str, Any]] = {}
         self._feature_flags: dict[str, bool] = {}
+        self._background = BackgroundTasks()
 
     # --- the application's own HTTP surface --------------------------------------------------
 
@@ -317,6 +319,37 @@ class RagbitsApp:
 
     def agents(self) -> dict[str, AgentRegistration]:
         return dict(self._registry)
+
+    # --- background tasks (ADR 0162) ----------------------------------------------------------
+
+    def background(self, name: str, work: TaskWork) -> RagbitsApp:
+        """Run ``work`` alongside the server without holding up its startup.
+
+        The work starts once every extension lifespan and mount is up and is cancelled before they
+        unwind, once per server run. It receives a :class:`~rb2.core.background.TaskContext`
+        holding the live runtime; calling its ``ready()`` — or returning — makes the task ready,
+        which whoever holds :meth:`task`'s handle can read or await::
+
+            app.background("notion_sync", sync_notion)
+            notion = app.task("notion_sync")
+            ...
+            await notion.wait(timeout=60)  # in a tool that cannot answer before the first sync
+
+        A failure is logged and kept on the handle; it never stops the server.
+        """
+        self._background.add(name, work)
+        return self
+
+    def task(self, name: str) -> BackgroundTask:
+        """The handle of the background task declared under ``name``.
+
+        Raises:
+            KeyError: No task was declared under ``name``.
+        """
+        return self._background[name]
+
+    def tasks(self) -> dict[str, BackgroundTask]:
+        return dict(self._background)
 
     # --- UI configuration ------------------------------------------------------------------
 

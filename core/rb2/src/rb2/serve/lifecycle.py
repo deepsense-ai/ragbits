@@ -21,6 +21,8 @@ from fastapi import FastAPI
 
 
 from rb2.core import background
+from rb2.core.background import BackgroundTask
+from rb2.core.config import shutdown_budget_s
 from rb2.core.extension import Extension, ServerContext
 from rb2.core.extension import Extension
 from rb2.core.runtime import DRAIN_COMMIT_WAIT_S, AgentRuntime, cancel_inflight_runs
@@ -234,12 +236,14 @@ class ApplicationLifecycle:
         db: Database | None = None,
         db_factory: Callable[[], Database] | None = None,
         mounts: Sequence[Mount] = (),
+        tasks: Mapping[str, BackgroundTask] | None = None,
     ) -> None:
         if db is not None and db_factory is not None:
             raise ValueError("Pass either db or db_factory, not both")
         self.runtime = runtime
         self.config = config
         self.mounts = tuple(mounts)
+        self.tasks = dict(tasks or {})
         self._injected_db = db
         self._db_factory = db_factory or open_database
         self._running = False
@@ -318,7 +322,12 @@ class ApplicationLifecycle:
                         for mount in self.mounts:
                             if mount.lifespan is not None:
                                 await extensions.enter_async_context(mount.lifespan(mount.app))
-                        async with _channel_tasks(self.runtime, self.config.extensions):
+                        # Background tasks (ADR 0162) share the channels' window and are
+                        # cancelled first; startup never waits for either.
+                        async with (
+                            _channel_tasks(self.runtime, self.config.extensions),
+                            background.running(self.tasks, self.runtime),
+                        ):
                             yield
                     finally:
                         # Also runs if an extension raises before yielding. Follow-up tasks may
