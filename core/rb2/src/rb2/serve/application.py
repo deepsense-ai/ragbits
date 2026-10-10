@@ -28,7 +28,7 @@ from __future__ import annotations
 import copy
 import os
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -124,6 +124,35 @@ class UIConfig:
 
 
 _EXTENSION_ID = re.compile(r"[a-z][a-z0-9_]*")
+
+
+@dataclass(frozen=True)
+class Disabled:
+    """A ``configure`` entry that turns one installed extension off — ``disable(id)`` in a list."""
+
+    id: str
+
+
+@dataclass(frozen=True)
+class InDebug:
+    """A ``configure`` entry that is ``normal`` unless the app is configured in debug mode."""
+
+    normal: Extension | Disabled
+    debug: Extension | Disabled
+
+
+#: One entry of the list :meth:`RagbitsApp.configure` takes.
+FeatureEntry = Extension | Disabled | InDebug
+
+
+def disabled(extension_id: str) -> Disabled:
+    """Turn the installed extension ``extension_id`` off from a ``configure`` list."""
+    return Disabled(extension_id)
+
+
+def in_debug(normal: Extension | Disabled, *, debug: Extension | Disabled) -> InDebug:
+    """Use ``normal``, or ``debug`` in its place when ``configure`` runs with ``debug=True``."""
+    return InDebug(normal, debug)
 
 
 class RagbitsApp:
@@ -420,6 +449,29 @@ class RagbitsApp:
         """Turn one installed extension off for this app (see also ``RAGBITS_DISABLE_EXTENSIONS``,
         a comma-separated env list — the launcher's knob for the same thing)."""
         self._disabled_extensions.add(extension_id)
+        return self
+
+    def configure(self, features: Iterable[FeatureEntry], *, debug: bool = False) -> RagbitsApp:
+        """Compose the app's extensions from one list — ``use()`` and ``disable()`` per entry.
+
+            app.configure(
+                [
+                    search(),
+                    analytics() if settings.analytics else disabled("analytics"),
+                    in_debug(google_sign_in(), debug=developer_sign_in()),
+                ],
+                debug=args.debug,
+            )
+
+        An :func:`in_debug` entry resolves to its ``debug`` side when ``debug`` is true and to its
+        ``normal`` side otherwise; a :func:`disabled` entry turns that extension off.
+        """
+        for entry in features:
+            chosen = (entry.debug if debug else entry.normal) if isinstance(entry, InDebug) else entry
+            if isinstance(chosen, Disabled):
+                self.disable(chosen.id)
+            else:
+                self.use(chosen)
         return self
 
     def _resolve_extensions(self) -> dict[str, Extension]:
