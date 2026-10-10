@@ -22,6 +22,7 @@ from rb2.core.adapter import AppCut, MemoryStamp
 from rb2.core.extension import discover_extensions
 from rb2.core.store import Permission
 from rb2.serve.app import build_fastapi_app
+from rb2.web import WebChannel
 from rb2.search import search
 from rb2.search.search import first_match, make_snippet, normalize
 from rb2.shares.store import ConversationShareStore
@@ -64,7 +65,9 @@ def client(db_conn, tenant, monkeypatch):
     monkeypatch.setenv("RAGBITS_USER_ID", "alice")
     extensions = discover_extensions()
     extensions["search"] = search(conversation_limit=2, result_limit=1)
-    app = build_fastapi_app(adapters={"stub": StubAdapter()}, db=db_conn, extensions=extensions)
+    app = build_fastapi_app(
+        adapters={"stub": StubAdapter()}, db=db_conn, extensions={"web": WebChannel().extension(), **extensions}
+    )
     with TestClient(app) as test_client:
         yield test_client
 
@@ -146,7 +149,11 @@ def test_search_reaches_a_conversation_shared_with_the_caller(db_conn, tenant, m
     monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
     monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
     monkeypatch.setenv("RAGBITS_USER_ID", "alice")
-    app = build_fastapi_app(adapters={"stub": StubAdapter()}, db=db_conn, extensions=discover_extensions())
+    app = build_fastapi_app(
+        adapters={"stub": StubAdapter()},
+        db=db_conn,
+        extensions={"web": WebChannel().extension(), **discover_extensions()},
+    )
     with TestClient(app) as client:
         client.post("/agui", json=_run("conv-shared", "Warsaw"))
         assert ConversationShareStore(db_conn).create_share(tenant, "conv-shared", "bob", "alice", Permission.READ)

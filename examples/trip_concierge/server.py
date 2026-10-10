@@ -41,8 +41,8 @@ run. Build the chat UI once via ``cd channels/web && npm run build --workspace=a
 
     uv run examples/trip_concierge/server.py
 
-then chat at http://127.0.0.1:8100 — one consolidated server: ``app.set_frontend`` serves the built
-UI same-origin with the API, so the sign-in session cookie is first-party for every fetch.
+then chat at http://127.0.0.1:8100 — one consolidated server: the web channel's ``set_frontend`` serves
+the built UI same-origin with the API, so the sign-in session cookie is first-party for every fetch.
 Needs ``OPENAI_API_KEY`` (or ``PYDANTIC_AI_MODEL=anthropic:...`` + ``ANTHROPIC_API_KEY``).
 
 ``GOOGLE_CLIENT_ID``/``GOOGLE_CLIENT_SECRET`` are optional: with them you get Google SSO and the
@@ -86,6 +86,7 @@ from pydantic_ai import AgentRunResultEvent
 from pydantic_ai.messages import AgentStreamEvent, BinaryContent, ModelMessage
 from rb2 import Epilogue, annotations_card, text_message
 from rb2.config import base_url
+from rb2.auth.embed_tokens import mint_embed_token
 from rb2.adapters.pydantic import build_tools
 from rb2.annotations import Annotator, TurnText, single_label
 from rb2.annotations.serve import annotations, before_labels
@@ -279,39 +280,42 @@ async def booking_nudge(epilogue: Epilogue) -> list[BaseEvent]:
 app.set_epilogue(annotations_card, booking_nudge, classify_inline=True)
 
 
-# --- UI config, served from GET /api/config ------------------------------------------------------
+# --- UI config: the web channel's, served from GET /api/config (ADR 0160) -------------------------
 
-app.set_welcome(
-    title="Where to?",
-    message=(
-        "Name a trip and three researchers fan out on flights, stays, and things to do — then we "
-        "refine it together. Attach notes, export the itinerary, connect your calendar."
-    ),
-)
-app.set_conversation_starters(
-    [
-        "Plan 10 days in Japan in October for two, mid-range budget",
-        "Long weekend in Lisbon — where should we stay and what's unmissable?",
-        "I have $1500 and a week off in March. Surprise me.",
-    ]
-)
-app.set_themes(["deepsense", "deepsense-dark", "default"], default="ragbits")
-app.set_uploads(True)  # composer file picker; uploads ride the trailing user message
 # Serve the built chat UI same-origin with the API: one host means the OAuth2 session cookie set
 # by the sign-in callback is first-party for every fetch — no cross-origin cookie caveats.
 #
-# Only when the checkout actually has that build, and that condition is load-bearing in two
-# directions. `set_frontend` is the *author's* assertion about where the UI is, so a wrong path is
-# a hard boot error by design — which makes an unconditional call here a server that cannot start
-# until someone has run npm, and one that cannot start at all anywhere the checkout does not exist
-# (an agent image, where the dist is `/app/ui`). It also *outranks* `RAGBITS_FRONTEND_DIST`
-# (`core.config.default_frontend_dir` is consulted only when the app never called this), so
-# asserting a path that is merely plausible would override the one the launcher or the image knows
-# is right. Skipping when unbuilt leaves both of those to take over, and standalone falls back to
-# headless — the API still serves, there is simply no page at `/`.
+# The checkout's own build when there is one; otherwise the dist the launcher or the agent image hands
+# down as `RAGBITS_FRONTEND_DIST` — read here, because the web channel reads nothing from the
+# environment itself (ADR 0160). `set_frontend` is an assertion about where the UI is, so a wrong
+# path is a hard boot error by design: an unconditional checkout path would be a server that cannot
+# start until someone has run npm, and one that cannot start at all where the checkout does not
+# exist (an agent image, where the dist is `/app/ui`). With neither, `None` is headless — the API
+# still serves, there is simply no page at `/`. The console link is the launcher's to hand down too.
 CHAT_DIST = Path(__file__).resolve().parents[2] / "channels" / "web" / "apps" / "chat" / "dist"
-if (CHAT_DIST / "index.html").is_file():
-    app.set_frontend(CHAT_DIST)
+app.add_channel(
+    WebChannel()
+    .set_welcome(
+        title="Where to?",
+        message=(
+            "Name a trip and three researchers fan out on flights, stays, and things to do — then we "
+            "refine it together. Attach notes, export the itinerary, connect your calendar."
+        ),
+    )
+    .set_conversation_starters(
+        [
+            "Plan 10 days in Japan in October for two, mid-range budget",
+            "Long weekend in Lisbon — where should we stay and what's unmissable?",
+            "I have $1500 and a week off in March. Surprise me.",
+        ]
+    )
+    .set_themes(["deepsense", "deepsense-dark", "default"], default="deepsense")
+    .set_frontend(CHAT_DIST if (CHAT_DIST / "index.html").is_file() else os.environ.get("RAGBITS_FRONTEND_DIST"))
+    .set_console_url(os.environ.get("RAGBITS_CONSOLE_URL"))
+)
+# The application's, not the web channel's: the request gate judges every turn against it, and the
+# web channel publishes it as the composer's file picker. Uploads ride the trailing user message.
+app.set_uploads(True)
 
 
 # --- invitation link: the no-Google way in ------------------------------------------------------

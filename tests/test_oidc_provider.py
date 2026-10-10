@@ -19,7 +19,7 @@ import signing_issuer
 from conftest import SIGN_IN_ENV
 from fastapi.testclient import TestClient
 from rb2.serve.app import build_fastapi_app
-from rb2.web import extension as web_extension
+from rb2.web import WebChannel
 from rb2.auth import auth, oidc_provider_from_env
 from rb2.auth.oidc import (
     OidcConfigurationError,
@@ -528,7 +528,7 @@ def test_the_config_describes_the_oidc_provider_beside_the_others(_clean_env, mo
     monkeypatch.setenv("OIDC_NAME", "corp")
     monkeypatch.setenv("OIDC_DISPLAY_NAME", "Corp SSO")
     monkeypatch.setenv("LOCAL_PASSWORD_AUTH", "1")
-    app = build_fastapi_app(adapters={}, db=db_conn, extensions={"auth": auth(), "web": web_extension()})
+    app = build_fastapi_app(adapters={}, db=db_conn, extensions={"auth": auth(), "web": WebChannel().extension()})
     with TestClient(app) as client:
         authentication = client.get("/api/config").json()["authentication"]
     assert authentication["providers"] == [
@@ -543,7 +543,7 @@ def test_authorize_sends_the_browser_to_the_discovered_endpoint(_clean_env, monk
     monkeypatch.setenv("OIDC_CLIENT_ID", "client-abc")
     monkeypatch.setenv("OIDC_CLIENT_SECRET", "secret-xyz")
     monkeypatch.setenv("OIDC_NAME", "corp")
-    app = build_fastapi_app(adapters={}, db=db_conn, extensions={"auth": auth(), "web": web_extension()})
+    app = build_fastapi_app(adapters={}, db=db_conn, extensions={"auth": auth(), "web": WebChannel().extension()})
     with TestClient(app) as client, respx.mock:
         respx.get(DISCOVERY).mock(return_value=httpx.Response(200, json=_document()))
         body = client.get("/api/auth/authorize/corp").json()
@@ -557,7 +557,7 @@ def test_an_issuer_that_is_down_fails_the_sign_in_not_the_server(_clean_env, mon
     monkeypatch.setenv("OIDC_ISSUER", ISSUER)
     monkeypatch.setenv("OIDC_CLIENT_ID", "client-abc")
     monkeypatch.setenv("OIDC_CLIENT_SECRET", "secret-xyz")
-    app = build_fastapi_app(adapters={}, db=db_conn, extensions={"auth": auth(), "web": web_extension()})
+    app = build_fastapi_app(adapters={}, db=db_conn, extensions={"auth": auth(), "web": WebChannel().extension()})
     with TestClient(app, raise_server_exceptions=False) as client, respx.mock:
         respx.get(DISCOVERY).mock(side_effect=httpx.ConnectError("boom"))
         assert client.get("/api/auth/authorize/oidc").status_code == 502  # noqa: PLR2004
@@ -578,7 +578,7 @@ def _oidc_only(_clean_env, monkeypatch):
 
 
 def _oidc_app(db_conn):
-    return build_fastapi_app(adapters={}, db=db_conn, extensions={"auth": auth(), "web": web_extension()})
+    return build_fastapi_app(adapters={}, db=db_conn, extensions={"auth": auth(), "web": WebChannel().extension()})
 
 
 def test_an_oidc_only_server_has_no_auth_config_and_still_declares_its_roles(_oidc_only, db_conn):

@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 import rb2
 from rb2.core.extension import Extension
+from rb2.web import WebChannel
 from rb2.web.surface import WebSurface
 
 
@@ -45,7 +46,7 @@ def test_bundle_does_not_enable_features(tmp_path: Path) -> None:
     "payload", [None, {}, {"plugins": "example"}, {"plugins": ["example", "example"]}, {"plugins": []}]
 )
 def test_invalid_or_missing_frontend_fails_before_database_start(tmp_path: Path, payload) -> None:
-    app = rb2.create_app().set_frontend(tmp_path)
+    app = rb2.create_app().add_channel(WebChannel().set_frontend(tmp_path))
     (tmp_path / "index.html").write_text("<html></html>")
     if payload is not None:
         (tmp_path / "ragbits-ui.json").write_text(json.dumps(payload))

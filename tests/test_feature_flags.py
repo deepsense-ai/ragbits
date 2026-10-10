@@ -20,7 +20,7 @@ from rb2.core.principal import Principal
 from rb2.core.registration import clear_registry
 from rb2.core.runtime import AgentRuntime
 from rb2.core.schemas import installed_schemas
-from rb2.web import extension as web_extension
+from rb2.db import Database, apply_schemas
 from rb2.web import WebChannel
 
 FEATURES = "/api/console/features"
@@ -51,7 +51,7 @@ def serve(tmp_path: Path, *, default: bool) -> TestClient:
     app = rb2.create_app().configure([rb2.behind_feature_flag(probe, default=default)])
     server = app.fastapi(
         db_factory=lambda: Database.open(tmp_path / "flags.redb"),
-        extensions={"probe": probe, "web": web_extension()},
+        extensions={"probe": probe, "web": WebChannel().extension()},
     )
     return TestClient(server)
 
@@ -66,7 +66,7 @@ def test_flagging_a_security_slot_or_a_channel_fails(part: str) -> None:
 def test_a_flag_on_an_extension_the_server_does_not_run_fails_the_build(tmp_path: Path) -> None:
     app = rb2.create_app().configure([rb2.behind_feature_flag(probe_extension())])
     with pytest.raises(ValueError, match="behind a feature flag but is not enabled"):
-        app.fastapi(db_factory=lambda: Database.open(tmp_path / "x.redb"), extensions={"web": web_extension()})
+        app.fastapi(db_factory=lambda: Database.open(tmp_path / "x.redb"), extensions={"web": WebChannel().extension()})
 
 
 def test_in_debug_takes_a_flagged_side() -> None:

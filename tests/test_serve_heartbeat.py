@@ -19,7 +19,7 @@ import time
 import pytest
 from ag_ui.core import RunAgentInput, RunStartedEvent, TextMessageContentEvent
 from rb2.core.principal import Principal
-from rb2.web import relay_turn
+from rb2.serve.agui import relay_turn
 
 HEARTBEAT = ": keep-alive\n\n"
 

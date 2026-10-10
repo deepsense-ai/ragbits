@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 from rb2.core.extension import Extension, discover_extensions
 from rb2.permissions import ADMIN_SCOPE, Declarations, PermissionStore, require_scope
 from rb2.serve.app import build_fastapi_app
+from rb2.serve.identity import Absent, IdentityContribution, Principal, Resolved
 from rb2.permissions import ADMIN_SCOPE, require_scope
 
 OTHER_TENANT_HEADER = "x-test-tenant"
@@ -62,7 +63,12 @@ def client(db_conn, tenant, monkeypatch):
     )
     extensions["permissions"].configure(app_stub)
 
-    app = build_fastapi_app(adapters={}, db=db_conn, extensions=extensions, extra_routers=[(_gated_router(), "")])
+    app = build_fastapi_app(
+        adapters={},
+        db=db_conn,
+        extensions={"web": WebChannel().extension(), **extensions},
+        extra_routers=[(_gated_router(), "")],
+    )
     with TestClient(app) as test_client:
         yield test_client
 
@@ -236,7 +242,12 @@ def test_the_anonymous_dev_principal_holds_every_scope(db_conn, tenant, monkeypa
     monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
     monkeypatch.setenv("RAGBITS_USER_ID", "dev")
     extensions = {k: v for k, v in discover_extensions().items() if k in ("permissions", "web")}
-    app = build_fastapi_app(adapters={}, db=db_conn, extensions=extensions, extra_routers=[(_gated_router(), "")])
+    app = build_fastapi_app(
+        adapters={},
+        db=db_conn,
+        extensions={"web": WebChannel().extension(), **extensions},
+        extra_routers=[(_gated_router(), "")],
+    )
     with TestClient(app) as client:
         me = client.get("/api/permissions/me").json()
         assert me["admin"] is True
@@ -271,7 +282,7 @@ def console(db_conn, tenant, monkeypatch, launcher):
         tenants=[tenant, "other-tenant"],
     )
     extensions["permissions"].configure(app_stub)
-    app = build_fastapi_app(adapters={}, db=db_conn, extensions=extensions)
+    app = build_fastapi_app(adapters={}, db=db_conn, extensions={"web": WebChannel().extension(), **extensions})
     with TestClient(app) as test_client:
         yield test_client, launcher
 

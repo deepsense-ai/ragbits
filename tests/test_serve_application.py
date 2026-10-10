@@ -1,27 +1,43 @@
-"""``rb2.create_app()``: per-app agent registration and the UI config served at /api/config."""
+"""``rb2.create_app()``: per-app agent registration, the app's channels (ADR 0160) and the web
+channel's UI payload served at /api/config."""
 
 from __future__ import annotations
 
 import pytest
 import rb2
+from fastapi.testclient import TestClient
+from rb2.core.channel import Channel
+from rb2.core.extension import Extension
+from rb2.serve.welcome import ADD_CHANNEL_COMMAND
+from rb2.web import WebChannel
 
 
-def test_create_app_defaults():
-    app = rb2.create_app()
-    payload = app.ui.to_payload()
+def web_app() -> rb2.RagbitsApp:
+    return rb2.create_app().add_channel(WebChannel())
+
+
+def ui_payload(app: rb2.RagbitsApp) -> dict:
+    """What the app's web channel serves as ``/api/config["ui"]`` (before the derived plugins)."""
+    web = app.channel("web")
+    web.configure(app)
+    return web.ui_payload()
+
+
+def test_web_channel_defaults():
+    payload = ui_payload(web_app())
     assert payload["welcome"] == {"title": None, "message": None}
     assert payload["conversation_starters"] == []
     assert payload["themes"] == {"available": ["deepsense", "deepsense-dark", "deepsense-system", "default"], "default": "ragbits"}
 
 
-def test_setters_shape_the_config_payload():
-    app = (
-        rb2.create_app()
+def test_web_channel_setters_shape_the_config_payload():
+    app = rb2.create_app().add_channel(
+        WebChannel()
         .set_welcome(title="Hi!", message="Ask away.")
         .set_conversation_starters(["one", "two"])
         .set_themes(["ragbits", "ragbits-dark"], default="ragbits-dark")
     )
-    assert app.ui.to_payload() == {
+    assert ui_payload(app) == {
         "title": None,
         "welcome": {"title": "Hi!", "message": "Ask away."},
         "conversation_starters": ["one", "two"],
@@ -37,35 +53,38 @@ def test_the_served_name_is_the_apps_own_or_the_one_it_is_published_under(monkey
     disagree with it. A server that owns its origin publishes no name and the frontend keeps its
     own fallback."""
     monkeypatch.setenv("BASE_URL", "http://localhost:8000/travel")
-    assert rb2.create_app().ui.to_payload()["title"] == "Travel project"
+    assert ui_payload(web_app())["title"] == "Travel project"
 
     # Dressed for a header: separators become spaces and the name is capitalised.
     monkeypatch.setenv("BASE_URL", "http://localhost:8000/trip-concierge")
-    assert rb2.create_app().ui.to_payload()["title"] == "Trip concierge project"
+    assert ui_payload(web_app())["title"] == "Trip concierge project"
 
     # An app that names itself outranks where it happens to be served — and is left exactly as it
     # named itself, since a deployment that chose its own title has already decided how it reads.
-    assert rb2.create_app(title="Trip concierge").ui.to_payload()["title"] == "Trip concierge"
-    assert rb2.create_app().set_title("Trip concierge").ui.to_payload()["title"] == "Trip concierge"
+    app = web_app()
+    app.channel("web").set_title("Trip concierge")
+    assert ui_payload(app)["title"] == "Trip concierge"
 
     monkeypatch.setenv("BASE_URL", "http://localhost:8100")
-    assert rb2.create_app().ui.to_payload()["title"] is None
+    assert ui_payload(web_app())["title"] is None
 
 
 def test_set_uploads_flags_the_config_payload():
-    app = rb2.create_app()
-    assert app.ui.to_payload()["supports_upload"] is False
-    assert "upload_limits" not in app.ui.to_payload()  # nothing to pre-validate against when off
-    assert app.set_uploads(True).ui.to_payload()["supports_upload"] is True
+    app = web_app()
+    assert ui_payload(app)["supports_upload"] is False
+    assert "upload_limits" not in ui_payload(app)  # nothing to pre-validate against when off
+    assert app.set_uploads(True).uploads_enabled() is True
+    assert ui_payload(app)["supports_upload"] is True
 
 
 def test_uploads_publish_cores_limits_unless_the_application_narrows_them():
     """`ui.upload_limits` is the composer's one source of truth (ADR 0102): core's caps when the
-    application set none, the application's when it did — the same object the request gate holds."""
+    application set none, the application's when it did — the same object the request gate holds.
+    The caps stay the application's (ADR 0160): the web channel publishes them, it does not own them."""
     from rb2.core.artifacts import MAX_ATTACHMENT_BYTES, MAX_ATTACHMENT_COUNT, MAX_TOTAL_ATTACHMENT_BYTES
 
-    app = rb2.create_app().set_uploads(True)
-    assert app.ui.to_payload()["upload_limits"] == {
+    app = web_app().set_uploads(True)
+    assert ui_payload(app)["upload_limits"] == {
         "max_bytes": MAX_ATTACHMENT_BYTES,
         "max_count": MAX_ATTACHMENT_COUNT,
         "max_total_bytes": MAX_TOTAL_ATTACHMENT_BYTES,
@@ -73,40 +92,148 @@ def test_uploads_publish_cores_limits_unless_the_application_narrows_them():
     }
 
     app.set_uploads(True, max_bytes=10 * 1024 * 1024, max_count=5, allowed_mime_types=["image/png", "application/pdf"])
-    assert app.ui.to_payload()["upload_limits"] == {
+    assert ui_payload(app)["upload_limits"] == {
         "max_bytes": 10 * 1024 * 1024,
         "max_count": 5,
         "max_total_bytes": MAX_TOTAL_ATTACHMENT_BYTES,
         "allowed_mime_types": ["image/png", "application/pdf"],
     }
     # a bare re-enable — what an adapter does when it finds an upload handler — keeps them
-    assert app.set_uploads(True).ui.to_payload()["upload_limits"]["max_count"] == 5
-    # and the request gate is built from the very same values
+    assert ui_payload(app.set_uploads(True))["upload_limits"]["max_count"] == 5
+    # and the request gate is built from the very same values, with no web channel in the build
     runtime_limits = app.fastapi(adapters={}, extensions={}).state.lifecycle.runtime.upload_limits
-    assert runtime_limits.to_payload() == app.ui.to_payload()["upload_limits"]
+    assert runtime_limits.to_payload() == ui_payload(app)["upload_limits"]
 
     with pytest.raises(ValueError, match="below max_bytes"):
         app.set_uploads(True, max_bytes=50 * 1024 * 1024)
 
 
-def test_create_app_kwargs_match_setters():
-    app = rb2.create_app(
-        welcome_title="Hi!",
-        conversation_starters=["go"],
-        themes=["default", "ragbits"],
-    )
-    payload = app.ui.to_payload()
-    assert payload["welcome"] == {"title": "Hi!", "message": None}
-    assert payload["conversation_starters"] == ["go"]
-    assert payload["themes"] == {"available": ["default", "ragbits"], "default": "default"}
-
-
 def test_set_themes_validates():
-    app = rb2.create_app()
+    web = WebChannel()
     with pytest.raises(ValueError, match="at least one theme"):
-        app.set_themes([])
+        web.set_themes([])
     with pytest.raises(ValueError, match="not in"):
-        app.set_themes(["default"], default="ragbits")
+        web.set_themes(["default"], default="ragbits")
+
+
+# --- channels (ADR 0160) ---------------------------------------------------------------------
+
+
+def test_add_channel_chains_and_channel_reads_the_same_object_back():
+    web = WebChannel().set_title("Travel")
+    app = rb2.create_app()
+    assert app.add_channel(web) is app
+    assert app.channel("web") is web
+    assert app.channels() == {"web": web}
+    # Still live once added: a setter called later is what the server serves.
+    app.channel("web").set_conversation_starters(["go"])
+    assert ui_payload(app)["conversation_starters"] == ["go"]
+
+
+def test_no_channel_is_on_unless_added():
+    """Nothing is on by default: no web channel answers until the main file adds one, and nothing
+    discovers it."""
+    app = rb2.create_app()
+    assert app.channels() == {}
+    with pytest.raises(KeyError, match=r"add_channel\(WebChannel\(\)"):
+        app.channel("web")
+    assert "web" not in {f.id for f in app.inspect_features().features}
+
+
+def test_an_app_with_no_channel_serves_agui_and_a_welcome_screen(monkeypatch):
+    """Zero channels is allowed, not a boot error: AG-UI is the common interface and stays, and `/`
+    says what is running instead of 404ing — the console when the launcher handed its URL down,
+    the docs, and how to add a channel."""
+    monkeypatch.setenv("RAGBITS_CONSOLE_URL", "http://localhost:8000/admin/")
+    client = TestClient(rb2.create_app().fastapi(adapters={}, extensions={}))
+    page = client.get("/")
+    assert page.status_code == 200
+    assert 'href="http://localhost:8000/admin/"' in page.text
+    assert "Add a channel" in page.text and "add_channel(" in page.text
+    assert ADD_CHANNEL_COMMAND.split(" ", 1)[0] in page.text  # the coding-agent command
+    assert client.get("/api/config").status_code == 404  # the web channel's, not added
+    assert client.post("/agui", content=b"{}").status_code != 404  # served without any channel
+
+    monkeypatch.delenv("RAGBITS_CONSOLE_URL")
+    assert (
+        "RAGBITS_CONSOLE_URL</code> is unset"
+        in TestClient(rb2.create_app().fastapi(adapters={}, extensions={})).get("/").text
+    )
+
+
+def test_a_channel_replaces_the_welcome_screen():
+    client = TestClient(web_app().fastapi(adapters={}, extensions={"web": WebChannel().extension()}))
+    assert client.get("/").status_code == 404  # headless: no dist, and no welcome screen either
+    assert client.get("/api/config").status_code == 200
+
+
+def test_the_environment_configures_no_channel(tmp_path, monkeypatch):
+    """No env fallback (ADR 0160): a dist or console URL in the environment reaches the web channel
+    only when the main file passes it."""
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "index.html").write_text("<html><head></head><body>launcher's</body></html>")
+    monkeypatch.setenv("RAGBITS_FRONTEND_DIST", str(dist))
+    monkeypatch.setenv("RAGBITS_CONSOLE_URL", "http://localhost:8000/admin/")
+
+    web = WebChannel().set_frontend(tmp_path / "mine").set_frontend(None)  # None joins the chain
+    assert web.frontend_dir is None
+    app = rb2.create_app().add_channel(web)
+    client = TestClient(app.fastapi(adapters={}, extensions={"web": web.extension()}))
+    assert client.get("/").status_code == 404  # headless, the environment's dist ignored
+    assert "console_url" not in client.get("/api/config").json()["ui"]
+
+    passed = WebChannel().set_frontend(dist).set_console_url("http://localhost:8000/admin/")
+    client = TestClient(
+        rb2.create_app().add_channel(passed).fastapi(adapters={}, extensions={"web": passed.extension()})
+    )
+    assert "launcher's" in client.get("/").text
+    assert client.get("/api/config").json()["ui"]["console_url"] == "http://localhost:8000/admin/"
+
+
+def test_another_channel_is_an_extension_with_a_channel_part():
+    def mount(runtime, http_app):
+        http_app.add_api_route("/hooks/inbound", lambda: {"ok": True}, methods=["POST"])
+
+    inbound = Extension(id="inbound", channel=Channel(mount=mount))
+    app = rb2.create_app().add_channel(inbound).add_channel(WebChannel())
+    assert app.channel("inbound") is inbound
+    assert list(app.channels()) == ["inbound", "web"]
+
+    # Installed by the app's own resolution, beside the discovered extensions.
+    client = TestClient(app.fastapi(adapters={}))
+    assert client.post("/hooks/inbound").json() == {"ok": True}
+
+
+def test_add_channel_refuses_what_is_not_a_channel_or_already_added():
+    with pytest.raises(ValueError, match="contributes no channel"):
+        rb2.create_app().add_channel(Extension(id="plain"))
+    with pytest.raises(TypeError, match="WebChannel or a serve Extension"):
+        rb2.create_app().add_channel("web")  # type: ignore[arg-type]
+    with pytest.raises(KeyError, match="no channel 'slack'"):
+        rb2.create_app().channel("slack")
+    with pytest.raises(ValueError, match=r"already added.*app.channel\('web'\)"):
+        web_app().add_channel(WebChannel())
+
+
+def test_use_keeps_the_channel_registry_in_step():
+    app = web_app()
+    app.use(WebChannel().extension())
+    with pytest.raises(TypeError, match="bare Extension"):
+        app.channel("web")
+    assert isinstance(app.channels()["web"], Extension)
+
+
+def test_the_app_wide_ui_setters_are_gone():
+    """Removed, not deprecated (ADR 0160): the web channel is configured through WebChannel only."""
+    for name in ("set_title", "set_welcome", "set_conversation_starters", "set_themes", "set_console_url"):
+        assert not hasattr(rb2.RagbitsApp, name)
+    assert not hasattr(rb2.RagbitsApp, "set_frontend") and not hasattr(rb2.RagbitsApp, "frontend_dir")
+    assert not hasattr(rb2.create_app(), "ui")
+    with pytest.raises(TypeError):
+        rb2.create_app(title="Travel")  # type: ignore[call-arg]
+    with pytest.raises(TypeError):
+        rb2.RagbitsApp(ui=rb2.UIConfig())  # type: ignore[call-arg]
 
 
 def test_app_agent_registers_per_app_not_globally():
@@ -131,7 +258,7 @@ def test_app_agent_registers_a_handler_and_chains():
         yield  # pragma: no cover
 
     app = rb2.create_app()
-    assert app.agent(name="mine", handler=mine).set_title("Mine") is app
+    assert app.agent(name="mine", handler=mine).add_channel(WebChannel().set_title("Mine")) is app
     assert app.agents()["mine"].fn is mine
 
     with pytest.raises(TypeError, match="not both"):
@@ -252,7 +379,7 @@ def test_api_config_serves_the_connections_catalog(db_conn, tenant, monkeypatch)
     monkeypatch.setenv("GOOGLE_CLIENT_ID", "test-client-id")
     monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "test-client-secret")
     monkeypatch.setenv("OPENAI_API_KEY", "test-openai-key")
-    app = rb2.create_app()
+    app = web_app()  # /api/config is the web channel's (ADR 0160)
     conns = _connections()
     conns.add("google-calendar", display_name="Google Calendar", description="calendar events", resolver=_resolver())
     app.use(conns)
@@ -268,7 +395,7 @@ def test_api_config_serves_the_ui_section(db_conn, tenant, monkeypatch):
     from fastapi.testclient import TestClient
 
     monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
-    app = rb2.create_app(welcome_title="Hello", conversation_starters=["start"])
+    app = rb2.create_app().add_channel(WebChannel().set_welcome(title="Hello").set_conversation_starters(["start"]))
 
     @app.agent(name="noop")
     async def noop(user_input, agui_history, agent_history, user_context, settings):

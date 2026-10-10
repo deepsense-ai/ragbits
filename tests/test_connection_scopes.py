@@ -27,7 +27,7 @@ from fastapi.testclient import TestClient
 from rb2.auth import extension as auth_extension
 from rb2.auth.session_store import AuthSessionStore
 from rb2.auth.tables import ADDRESSES, USERS
-from rb2.web import extension as web_extension
+from rb2.connections import GOOGLE, OAuth2Resolver, authorized_for, connection_scope
 from rb2.connections import connections as connections_catalog
 from rb2.connections import connections
 from rb2.connections.base import ConnectionSpec
@@ -149,7 +149,7 @@ def client(monkeypatch, tenant, db_conn, catalog):
         db=db_conn,
         extensions={
             "auth": auth_extension(),
-            "web": web_extension(),
+            "web": WebChannel().extension(),
             "connections": catalog,
             # The extension that decides scopes. Without it nothing answers the question, and every
             # gated connection is refused for everyone — which is the fail-closed direction, and is
@@ -421,7 +421,7 @@ def test_a_deployment_that_decides_no_scopes_refuses_a_gated_connection(monkeypa
     app = build_fastapi_app(
         adapters={},
         db=db_conn,
-        extensions={"auth": auth_extension(), "web": web_extension(), "connections": catalog},
+        extensions={"auth": auth_extension(), "web": WebChannel().extension(), "connections": catalog},
     )
     with TestClient(app) as client:
         rows = {

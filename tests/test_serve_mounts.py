@@ -18,7 +18,7 @@ from fastapi.testclient import TestClient
 from rb2.core.extension import Extension
 from rb2.core.registration import clear_registry
 from rb2.serve.mounts import Mount, MountRegistry, attach_mounts, normalize_mount_path, ordered
-from rb2.web import extension as web_extension
+from rb2.web import WebChannel
 from starlette.applications import Starlette
 from starlette.responses import JSONResponse, PlainTextResponse
 from starlette.routing import Mount as StarletteMount
@@ -137,12 +137,12 @@ def test_mounts_land_after_every_route_and_ahead_of_the_spa_catch_all(tmp_path: 
 
     app = (
         rb2.create_app()
-        .set_frontend(_spa(tmp_path))
+        .add_channel(WebChannel().set_frontend(_spa(tmp_path)))
         .use_router(router)
         .mount("/mcp", _sub_app("root"))
         .mount("/mcp/agents", _sub_app("agents"))
     )
-    server = app.fastapi(db=db_conn, extensions={"web": web_extension()})
+    server = app.fastapi(db=db_conn, extensions={"web": app.channel("web").extension()})
 
     mounts = [route for route in server.router.routes if isinstance(route, StarletteMount)]
     assert [m.path for m in mounts] == ["/mcp/agents", "/mcp", ""]  # most specific first, the SPA last
@@ -162,8 +162,8 @@ def test_a_nested_client_route_gets_a_base_that_points_back_at_the_shell(tmp_pat
     """The build's asset URLs are relative, so a deep link (``/conversation/{id}``) must carry a
     ``<base>`` back to the mount — one ``../`` per nested segment — or its script never loads.
     The root and a one-segment route need none; a real missing asset stays a 404."""
-    app = rb2.create_app().set_frontend(_spa(tmp_path))
-    server = app.fastapi(db=db_conn, extensions={"web": web_extension()})
+    app = rb2.create_app().add_channel(WebChannel().set_frontend(_spa(tmp_path)))
+    server = app.fastapi(db=db_conn, extensions={"web": app.channel("web").extension()})
     with TestClient(server) as client:
         assert "<base" not in client.get("/").text
         assert "<base" not in client.get("/settings").text
@@ -173,8 +173,8 @@ def test_a_nested_client_route_gets_a_base_that_points_back_at_the_shell(tmp_pat
 
 
 def test_a_bare_mount_path_redirects_to_its_root_even_behind_the_spa(tmp_path: Path, db_conn):
-    app = rb2.create_app().set_frontend(_spa(tmp_path)).mount("/mcp", _sub_app("root"))
-    server = app.fastapi(db=db_conn, extensions={"web": web_extension()})
+    app = rb2.create_app().add_channel(WebChannel().set_frontend(_spa(tmp_path))).mount("/mcp", _sub_app("root"))
+    server = app.fastapi(db=db_conn, extensions={"web": app.channel("web").extension()})
     with TestClient(server) as client:
         hop = client.get("/mcp?x=1", follow_redirects=False)
         assert hop.status_code == 307
@@ -186,7 +186,7 @@ def test_a_bare_mount_path_redirects_to_its_root_even_behind_the_spa(tmp_path: P
 def test_a_mount_under_a_served_route_namespace_is_refused_at_build(db_conn):
     app = rb2.create_app().mount("/api", _sub_app("shadow"))
     with pytest.raises(ValueError, match=r"/api  \(route /api/config\)"):
-        app.fastapi(db=db_conn, extensions={"web": web_extension()})
+        app.fastapi(db=db_conn, extensions={"web": WebChannel().extension()})
 
     router = APIRouter()
 
@@ -196,7 +196,7 @@ def test_a_mount_under_a_served_route_namespace_is_refused_at_build(db_conn):
 
     app = rb2.create_app().use_router(router).mount("/tools", _sub_app("shadow"))
     with pytest.raises(ValueError, match=r"/tools  \(route /tools/\{name\}\)"):
-        app.fastapi(db=db_conn, extensions={"web": web_extension()})
+        app.fastapi(db=db_conn, extensions={"web": WebChannel().extension()})
 
 
 def test_fastapis_own_docs_path_is_a_served_namespace_too(db_conn):
@@ -225,8 +225,8 @@ def test_static_site_serves_index_html_and_files(tmp_path: Path, db_conn):
     (site / "guide" / "index.html").write_text("<h1>guide</h1>")
     (site / "style.css").write_text("body{}")
 
-    app = rb2.create_app().set_frontend(_spa(tmp_path)).mount_static("/mkdocs", site)
-    server = app.fastapi(db=db_conn, extensions={"web": web_extension()})
+    app = rb2.create_app().add_channel(WebChannel().set_frontend(_spa(tmp_path))).mount_static("/mkdocs", site)
+    server = app.fastapi(db=db_conn, extensions={"web": app.channel("web").extension()})
     with TestClient(server) as client:
         assert client.get("/mkdocs/").text == "<h1>docs home</h1>"
         assert client.get("/mkdocs/guide/").text == "<h1>guide</h1>"
@@ -239,13 +239,17 @@ def test_a_required_static_site_that_is_missing_fails_the_boot_naming_it(tmp_pat
     app = rb2.create_app().mount_static("/mkdocs", tmp_path / "site")
     assert len(app.mounts()) == 1  # declaration is fine; resolution is at build
     with pytest.raises(RuntimeError, match=r"static site 'mkdocs' at /mkdocs: directory .*site does not exist"):
-        app.fastapi(db=db_conn, extensions={"web": web_extension()})
+        app.fastapi(db=db_conn, extensions={"web": WebChannel().extension()})
 
 
 def test_an_optional_static_site_that_is_missing_is_skipped_with_a_warning(tmp_path: Path, db_conn, caplog):
-    app = rb2.create_app().set_frontend(_spa(tmp_path)).mount_static("/mkdocs", tmp_path / "site", required=False)
+    app = (
+        rb2.create_app()
+        .add_channel(WebChannel().set_frontend(_spa(tmp_path)))
+        .mount_static("/mkdocs", tmp_path / "site", required=False)
+    )
     with caplog.at_level("WARNING", logger="serve"):
-        server = app.fastapi(db=db_conn, extensions={"web": web_extension()})
+        server = app.fastapi(db=db_conn, extensions={"web": app.channel("web").extension()})
     assert "static site 'mkdocs' at /mkdocs" in caplog.text and "not mounted" in caplog.text
     assert [r.path for r in server.router.routes if isinstance(r, StarletteMount)] == [""]
     with TestClient(server) as client:
@@ -257,7 +261,7 @@ def test_a_mount_declared_conditionally_is_simply_absent(db_conn):
     app = rb2.create_app()
     if enabled:
         app.mount("/mcp", _sub_app("mcp"))
-    server = app.fastapi(db=db_conn, extensions={"web": web_extension()})
+    server = app.fastapi(db=db_conn, extensions={"web": WebChannel().extension()})
     assert not any(isinstance(r, StarletteMount) for r in server.router.routes)
     with TestClient(server) as client:
         assert client.get("/mcp/").status_code == 404

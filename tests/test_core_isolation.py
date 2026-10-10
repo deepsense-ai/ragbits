@@ -191,9 +191,9 @@ def test_a_server_boots_with_no_identity_extension_installed():
         from rb2.serve.app import build_fastapi_app
 
         # The web channel serves /api/config and the SPA; identity is what is absent here.
-        from rb2.web import extension as web_extension
+        from rb2.web import WebChannel
 
-        app = build_fastapi_app(adapters={}, extensions={"web": web_extension()})
+        app = build_fastapi_app(adapters={}, extensions={"web": WebChannel().extension()})
         with TestClient(app) as client:
             # Nothing can name a caller, so every protected route refuses one.
             assert client.get("/api/conversations").status_code == 401

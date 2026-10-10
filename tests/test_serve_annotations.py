@@ -26,7 +26,7 @@ from rb2.annotations import Annotator, TurnText, single_label
 from rb2.annotations.serve import annotations as annotations_extension
 from rb2.annotations.serve import extension as discovered_extension
 from rb2.core.adapter import AppCut, MemoryStamp
-from rb2.web import extension as web_extension
+from rb2.history.retention import erase_conversation
 from rb2.history.tables import CONVERSATIONS, TURNS
 from rb2.serve.app import build_fastapi_app
 from rb2.web import WebChannel
@@ -64,9 +64,9 @@ def _client(db_conn, tenant, monkeypatch, annotators):
         db=db_conn,
         # Annotation is a serve extension now: the same dimensions ride in
         # through the extension seam instead of a core parameter.
-        extensions={"web": web_extension(), "annotations": annotations_extension(**annotators)}
+        extensions={"web": WebChannel().extension(), "annotations": annotations_extension(**annotators)}
         if annotators
-        else {"web": web_extension()},
+        else {"web": WebChannel().extension()},
     )
     with TestClient(app) as test_client:
         yield test_client
@@ -421,7 +421,7 @@ def test_discovered_with_nothing_declared_is_a_true_no_op(db_conn, tenant, monke
     app = build_fastapi_app(
         adapters={"stub": StubAdapter()},
         db=db_conn,
-        extensions={"web": web_extension(), "annotations": ext},
+        extensions={"web": WebChannel().extension(), "annotations": ext},
     )
     with TestClient(app) as client:
         client.post("/agui", json=_run_payload("c-inert", "hi"))
@@ -461,7 +461,7 @@ def test_a_turn_keeps_the_dimension_set_it_started_with(db_conn, tenant, monkeyp
     monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
     monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
     app = build_fastapi_app(
-        adapters={"stub": SwapMidTurn()}, db=db_conn, extensions={"web": web_extension(), "annotations": ext}
+        adapters={"stub": SwapMidTurn()}, db=db_conn, extensions={"web": WebChannel().extension(), "annotations": ext}
     )
     with TestClient(app) as client:
         client.post("/agui", json=_run_payload("c-swap", "hi"))
@@ -556,7 +556,7 @@ def _supervised_client(db_conn, tenant, monkeypatch, document: dict, *, epilogue
     app = build_fastapi_app(
         adapters={"stub": StubAdapter()},
         db=db_conn,
-        extensions={"web": web_extension(), "annotations": ext},
+        extensions={"web": WebChannel().extension(), "annotations": ext},
         epilogue=epilogue,
     )
     with TestClient(app) as test_client:

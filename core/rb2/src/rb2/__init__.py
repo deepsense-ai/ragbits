@@ -10,9 +10,7 @@ Application code needs one import:
     async def my_agent(user_input, agui_history, agent_history, user_context, settings):
         ...yield framework-native events...
 
-    app.set_welcome(title="Hi!", message="Ask me anything.")
-    app.set_conversation_starters(["What can you do?"])
-    app.set_themes(["deepsense", "deepsense-dark", "deepsense-system", "default"])
+    app.add_channel(rb2.WebChannel().set_welcome(title="Hi!", message="Ask me anything."))
 
     app.run()
 
@@ -38,6 +36,7 @@ if TYPE_CHECKING:
     from .serve.application import create_app as create_app
     from .serve.application import disabled as disabled
     from .serve.application import in_debug as in_debug
+    from .web import WebChannel as WebChannel
 
 _PUBLIC: dict[str, str] = {
     # the application object and the server — rb2.serve
@@ -50,6 +49,8 @@ _PUBLIC: dict[str, str] = {
     "ConsoleTool": "rb2.serve.tool_console",
     "ToolCatalog": "rb2.serve.tool_console",
     "tool_console": "rb2.serve.tool_console",
+    # the web channel's configuration (ADR 0160) — rb2.web
+    "WebChannel": "rb2.web",
     "run": "rb2.serve",
     # the seams and helpers an agent author reaches for — rb2.core
     "BackgroundTask": "rb2.core.config",

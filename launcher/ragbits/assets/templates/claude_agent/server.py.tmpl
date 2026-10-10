@@ -7,11 +7,14 @@ or let the ragbits launcher supervise it (`ragbits up`).
 
 from __future__ import annotations
 
+import os
+
 import uvicorn
 
 import rb2
 from rb2.history.config import claude_agent_model
 from rb2.core.config import serve_bind_kwargs
+from rb2.web import WebChannel
 from rb2.adapters.claude import ClaudeAgentAdapter
 
 SYSTEM_PROMPT = """\
@@ -26,22 +29,30 @@ coding agent in the project to make those changes.
 
 app = rb2.create_app()
 # The landing page: what a visitor sees before the first message. Welcome copy and starter
-# chips are served from GET /api/config — edit here, restart, refresh.
-app.set_welcome(
-    title="{{name}} is up",
-    message=(
-        "A freshly scaffolded ragbits agent — for now, a concise general assistant. "
-        "Its behavior (SYSTEM_PROMPT and model) and this page — welcome copy, starter chips, "
-        "themes — are both configured in server.py. "
-        "Try a starter below, or run `ragbits dev {{name}}` to shape it with your coding agent."
-    ),
-)
-app.set_conversation_starters(
-    [
-        "Introduce yourself — what can you help with?",
-        "How do I turn you into a real agent?",
-        "Show off: explain something complex, simply.",
-    ]
+# chips are the web channel's, served from GET /api/config — edit here, restart, refresh. The
+# channel is here because it is added here: none is on by default.
+app.add_channel(
+    WebChannel()
+    # The launcher hands down the built chat UI and its console's URL; the web channel reads
+    # nothing from the environment itself, so pass them on (unset: headless, no console link).
+    .set_frontend(os.environ.get("RAGBITS_FRONTEND_DIST"))
+    .set_console_url(os.environ.get("RAGBITS_CONSOLE_URL"))
+    .set_welcome(
+        title="{{name}} is up",
+        message=(
+            "A freshly scaffolded ragbits agent — for now, a concise general assistant. "
+            "Its behavior (SYSTEM_PROMPT and model) and this page — welcome copy, starter chips, "
+            "themes — are both configured in server.py. "
+            "Try a starter below, or run `ragbits dev {{name}}` to shape it with your coding agent."
+        ),
+    )
+    .set_conversation_starters(
+        [
+            "Introduce yourself — what can you help with?",
+            "How do I turn you into a real agent?",
+            "Show off: explain something complex, simply.",
+        ]
+    )
 )
 
 adapter = ClaudeAgentAdapter(model=claude_agent_model(), system_prompt=SYSTEM_PROMPT)

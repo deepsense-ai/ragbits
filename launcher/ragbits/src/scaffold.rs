@@ -22,8 +22,9 @@ pub fn framework_display(framework: &str) -> &'static str {
 }
 
 /// Build the shared chat UI (`channels/web/apps/chat/dist`) if the checkout doesn't have one yet.
-/// The launcher hands this dist to agents that never called `set_frontend`, so on a fresh
-/// checkout a newly created agent would otherwise come up API-only with a dead chat link.
+/// The launcher hands this dist to agents as `RAGBITS_FRONTEND_DIST`, which a scaffolded `server.py`
+/// passes to `WebChannel.set_frontend`, so on a fresh checkout a newly created agent would
+/// otherwise come up headless with a dead chat link.
 pub fn ensure_chat_dist(repo: &Path) -> Result<()> {
     let dist = repo.join("channels/web/apps/chat/dist");
     if dist.join("index.html").is_file() {

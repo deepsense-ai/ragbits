@@ -35,7 +35,7 @@ import signing_issuer
 from fastapi.testclient import TestClient
 from rb2.auth import AuthSessionStore, OidcSignInProvider, PasswordSignInProvider, auth
 from rb2.auth.oidc import OidcDiscoveryError
-from rb2.web import extension as web_extension
+from rb2.auth.session_store import AccountLinkRequired
 from rb2.serve.app import build_fastapi_app
 from rb2.serve.launcher import SCOPE_ADMIN
 
@@ -102,7 +102,7 @@ def client(_clean_env, db_conn):
         db=db_conn,
         extensions={
             "auth": auth([corp(), second_issuer(), PasswordSignInProvider()]),
-            "web": web_extension(),
+            "web": WebChannel().extension(),
         },
     )
     with TestClient(app) as test_client:

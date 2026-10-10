@@ -25,6 +25,7 @@ from rb2.core.extension import discover_extensions
 from rb2.core.identity import Principal
 from rb2.serve.app import build_fastapi_app
 from rb2.serve.identity import get_principal
+from rb2.web import WebChannel
 from rb2.bugreports import (
     DeliveryResult,
     FiledReport,
@@ -87,7 +88,7 @@ class Recorder:
 def _app(db_conn, adapters, **options):
     extensions = discover_extensions()
     extensions["bugreports"] = bugreports(**options)
-    return build_fastapi_app(adapters=adapters, db=db_conn, extensions=extensions)
+    return build_fastapi_app(adapters=adapters, db=db_conn, extensions={"web": WebChannel().extension(), **extensions})
 
 
 @pytest.fixture

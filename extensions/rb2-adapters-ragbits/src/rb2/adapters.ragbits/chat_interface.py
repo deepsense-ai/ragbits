@@ -72,6 +72,7 @@ from rb2.core.events import SubagentProgress, last_user_message, new_id, usage_e
 from rb2.core.registration import settings_for
 from rb2.history.memory_journal import journal_delta
 from rb2.history.runners._common import sdk_version
+from rb2.web import WebChannel
 
 from .compaction import is_context_limit_error, trim_history
 from .confirmations import confirmations_from_resume, run_finished, unanswered_user_text
@@ -987,8 +988,10 @@ def serve_chat_interface(
     Set ``bridge_settings_and_feedback=False`` when the application supplies its own settings
     and feedback factories. The default keeps the v1 form, rating configuration and rating sink.
 
-    What carries over: ``ui_customization``'s welcome message, starter questions and header title;
-    ``feedback_config`` and ``save_feedback``, bridged onto the ``rb2-feedback`` extension; and
+    What carries over: ``ui_customization``'s welcome message, starter questions and header title,
+    onto the web channel the main file added before this call (ADR 0160 — without one they are not
+    served, and a warning says so); ``feedback_config`` and ``save_feedback``, bridged onto the
+    ``rb2-feedback`` extension; and
     ``history_persistence``, run as a post-commit **export** rather than a second source of truth
     (see ``state._StateHooks.after_commit``).
     """
@@ -1015,17 +1018,26 @@ def serve_chat_interface(
         app.set_uploads(True)
 
     customization = instance.ui_customization
-    if customization is not None:
+    web = app.channels().get("web")
+    if customization is not None and not isinstance(web, WebChannel):
+        # The web channel's UI payload (ADR 0160) is what v1's `ui_customization` described, and a
+        # channel is only there when the main file adds it — before this call, so it is configured.
+        logger.warning(
+            "serve_chat_interface(%r): the interface's ui_customization is not served — no web channel "
+            "was added; call app.add_channel(WebChannel()) before serve_chat_interface",
+            name,
+        )
+    elif customization is not None:
         title = customization.header.title if customization.header else None
         if title:
             # The chat header, not only the empty state. Left unset, `UIConfig.to_payload` derives a
             # title from the name the launcher serves this agent under — which would overwrite the
             # one the ported interface explicitly declared.
-            app.set_title(title)
+            web.set_title(title)
         if title or customization.welcome_message:
-            app.set_welcome(title=title, message=customization.welcome_message)
+            web.set_welcome(title=title, message=customization.welcome_message)
         if customization.starter_questions:
-            app.set_conversation_starters(list(customization.starter_questions))
+            web.set_conversation_starters(list(customization.starter_questions))
 
     # A ChatInterface is not an agent *function*, so the already-built adapter rides the
     # registration's ``fn`` slot and ``build_adapter`` below hands it straight back. Registering

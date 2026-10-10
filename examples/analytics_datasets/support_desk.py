@@ -21,6 +21,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import rb2
+from rb2.web import WebChannel
 from rb2.analytics import (
     Column,
     Dataset,
@@ -144,7 +145,7 @@ SUPPORT = Dataset(
 
 
 def build_app() -> rb2.RagbitsApp:
-    app = rb2.create_app(welcome_title="Support desk")
+    app = rb2.create_app().add_channel(WebChannel().set_welcome(title="Support desk"))
     # Native conversation analytics stays on; the support dataset is added beside it.
     app.use(analytics(datasets=[SUPPORT]))
     return app

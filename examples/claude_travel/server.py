@@ -33,6 +33,7 @@ import rb2.permissions
 import uvicorn
 from rb2.adapters.claude import ClaudeAgentAdapter
 from rb2.auth import auth
+from rb2.auth.config import declared_roles
 from rb2.connections import GOOGLE, OAuth2Resolver, connections
 from rb2.connections.config import google_client_id, google_client_secret
 from rb2.core.config import serve_host, serve_port
@@ -174,18 +175,21 @@ rb2.permissions.register(app, scopes=[*(conns.scopes() if conns else []), *proce
 # capability set (the runtime resolves them, the adapter attaches them as an in-process MCP server).
 adapter = ClaudeAgentAdapter(model=claude_agent_model(), system_prompt=SYSTEM_PROMPT)
 
-app.set_welcome(
-    title="Where are we flying?",
-    message="I search flights, compare fares, and plan the trip step by step.",
+app.add_channel(
+    WebChannel()
+    .set_welcome(
+        title="Where are we flying?",
+        message="I search flights, compare fares, and plan the trip step by step.",
+    )
+    .set_conversation_starters(
+        [
+            "Find me a flight from Warsaw to Tokyo next month",
+            "What's the cheapest way to get to Lisbon this weekend?",
+            "Plan a two-city Europe trip under $800",
+        ]
+    )
+    .set_themes(["deepsense", "deepsense-dark", "default"], default="deepsense")
 )
-app.set_conversation_starters(
-    [
-        "Find me a flight from Warsaw to Tokyo next month",
-        "What's the cheapest way to get to Lisbon this weekend?",
-        "Plan a two-city Europe trip under $800",
-    ]
-)
-app.set_themes(["deepsense", "deepsense-dark", "default"], default="ragbits")
 
 
 if __name__ == "__main__":

@@ -222,9 +222,9 @@ impl LocalProvider {
         if let Some(socket) = &record.socket {
             cmd.env(brand::ENV_AGENT_UDS, socket);
         }
-        // A built chat UI, when one is discoverable: the serve layer mounts it at `/` for apps
-        // that never called set_frontend, so the launcher's chat links work out of the box.
-        // Set before the env file merges, so a project can still point at its own build.
+        // A built chat UI, when one is discoverable: the agent's main file passes it to
+        // WebChannel.set_frontend (the scaffolded server.py does), so the launcher's chat links work
+        // out of the box. Set before the env file merges, so a project can still point at its own build.
         if let Some(dist) = default_frontend_dist() {
             cmd.env(brand::ENV_FRONTEND_DIST, dist);
         }
@@ -540,7 +540,7 @@ async fn reclaim_orphan(id: &str, pid_path: &std::path::Path) -> Result<()> {
 /// The built chat UI to hand agents that don't bundle their own: an explicit
 /// `RAGBITS_FRONTEND_DIST` on the launcher wins; otherwise the dev checkout's
 /// `channels/web/apps/chat/dist`. `None` (nothing built anywhere) hands down nothing —
-/// the agent serves its API surface only, as before.
+/// the agent's web channel, if its main file adds one, is headless.
 fn default_frontend_dist() -> Option<std::path::PathBuf> {
     let candidate = match std::env::var(brand::ENV_FRONTEND_DIST) {
         Ok(dist) => std::path::PathBuf::from(dist),

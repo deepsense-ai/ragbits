@@ -8,7 +8,7 @@ import pytest
 import rb2
 import rb2.onboarding
 from fastapi.testclient import TestClient
-from rb2.web import extension as web_extension
+from rb2.onboarding.store import MILESTONES, erase_tenant
 from rb2.web import WebChannel
 
 
@@ -23,7 +23,7 @@ def serve(db, **declared) -> TestClient:
     app = rb2.create_app()
     rb2.onboarding.register(app, **declared)
     return TestClient(
-        app.fastapi(db=db, extensions={"web": web_extension(), "onboarding": rb2.onboarding.extension()})
+        app.fastapi(db=db, extensions={"web": WebChannel().extension(), "onboarding": rb2.onboarding.extension()})
     )
 
 

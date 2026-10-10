@@ -17,9 +17,8 @@ dependencies = [
     "httpx>=0.27",
 ]
 
-[project.entry-points."rb2.extensions"]
-# The web channel (ADR 0034): in-wheel, on by default, disabled like any other extension.
-web = "rb2.web:extension"
+# No `rb2.extensions` entry point: the web channel ships in the wheel but is off until an
+# application adds it (`RagbitsApp.add_channel(WebChannel()...)`, ADR 0160).
 
 [project.scripts]
 ragbits-ui = "rb2.ui_build:main"

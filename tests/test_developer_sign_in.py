@@ -18,7 +18,7 @@ from conftest import SIGN_IN_ENV
 from fastapi.testclient import TestClient
 from rb2.auth import AuthConfig, AuthSessionStore, DeveloperSignInProvider, auth
 from rb2.auth.launcher_login import HOOK_PATH, HOOK_SCOPE
-from rb2.web import extension as web_extension
+from rb2.auth.registry import OAuth2SignInProvider
 from rb2.auth_google import GoogleOAuth2Provider
 from rb2.core.principal import Principal
 from rb2.permissions import PermissionEvaluator, declarations_of
@@ -50,7 +50,7 @@ def _google() -> OAuth2SignInProvider:
 
 
 def _app(db_conn, providers, *, permissions: bool = True):
-    extensions = {"auth": auth(providers=providers), "web": web_extension()}
+    extensions = {"auth": auth(providers=providers), "web": WebChannel().extension()}
     if permissions:
         extensions["permissions"] = rb2.permissions.permissions(scopes=SCOPES, tenants=["example.com"])
     return build_fastapi_app(adapters={}, db=db_conn, extensions=extensions)

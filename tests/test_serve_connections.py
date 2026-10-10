@@ -24,7 +24,7 @@ from fastapi.testclient import TestClient
 from rb2.core.capability import Capability, reset_turn_capabilities, set_turn_capabilities
 from rb2.core.registration import UserContext
 from rb2.serve.app import build_fastapi_app
-from rb2.web import extension as web_extension
+from rb2.web import WebChannel
 from rb2.auth import extension as auth_extension
 from rb2.connections import connections
 from rb2.connections import (
@@ -618,7 +618,7 @@ def conn_client(monkeypatch, tenant, db_conn):
     app = build_fastapi_app(
         adapters={},
         db=db_conn,
-        extensions=_with_identity({"web": web_extension(), "connections": _catalog_extension(catalog)}),
+        extensions=_with_identity({"web": WebChannel().extension(), "connections": _catalog_extension(catalog)}),
     )
     with TestClient(app) as client:
         yield client
@@ -736,7 +736,7 @@ def test_list_connections_probes_its_connections_concurrently(monkeypatch, tenan
     app = build_fastapi_app(
         adapters={},
         db=db_conn,
-        extensions=_with_identity({"web": web_extension(), "connections": _catalog_extension(catalog)}),
+        extensions=_with_identity({"web": WebChannel().extension(), "connections": _catalog_extension(catalog)}),
     )
 
     with TestClient(app) as client:
@@ -822,7 +822,7 @@ def test_authorize_non_connectable_connection_404(monkeypatch, tenant, db_conn, 
     app = build_fastapi_app(
         adapters={},
         db=db_conn,
-        extensions=_with_identity({"web": web_extension(), "connections": _catalog_extension(catalog)}),
+        extensions=_with_identity({"web": WebChannel().extension(), "connections": _catalog_extension(catalog)}),
     )
     with TestClient(app) as client:
         resp = client.get("/api/connections/static-tool/authorize", headers=_bearer(conn_user))
@@ -1044,7 +1044,7 @@ def test_list_reports_a_non_connectable_connection_as_not_connectable(monkeypatc
     app = build_fastapi_app(
         adapters={},
         db=db_conn,
-        extensions=_with_identity({"web": web_extension(), "connections": _catalog_extension(catalog)}),
+        extensions=_with_identity({"web": WebChannel().extension(), "connections": _catalog_extension(catalog)}),
     )
     with TestClient(app) as client:
         row = client.get("/api/connections", headers=_bearer(conn_user)).json()["connections"][0]
@@ -1070,7 +1070,7 @@ def test_disconnect_non_connectable_connection_404(monkeypatch, tenant, db_conn,
     app = build_fastapi_app(
         adapters={},
         db=db_conn,
-        extensions=_with_identity({"web": web_extension(), "connections": _catalog_extension(catalog)}),
+        extensions=_with_identity({"web": WebChannel().extension(), "connections": _catalog_extension(catalog)}),
     )
     with TestClient(app) as client:
         resp = client.request("DELETE", "/api/connections/static-tool", headers=_bearer(conn_user))
@@ -1103,7 +1103,7 @@ def bundle_client(monkeypatch, tenant, db_conn):
     ext.add("google-admin", display_name="Admin", resolver=_resolver(["admin"]), required_role="admins")
     ext.add("catalog", display_name="Catalog", resolver=StaticApiKeyResolver(env_var="CATALOG_KEY"))
     app = build_fastapi_app(
-        adapters={}, db=db_conn, extensions=_with_identity({"web": web_extension(), "connections": ext})
+        adapters={}, db=db_conn, extensions=_with_identity({"web": WebChannel().extension(), "connections": ext})
     )
     with TestClient(app) as client:
         yield client
@@ -1813,7 +1813,7 @@ def test_connections_reject_when_auth_disabled_even_with_credentials_configured(
     app = build_fastapi_app(
         adapters={},
         db=db_conn,
-        extensions=_with_identity({"web": web_extension(), "connections": _catalog_extension(catalog)}),
+        extensions=_with_identity({"web": WebChannel().extension(), "connections": _catalog_extension(catalog)}),
     )
     with TestClient(app) as client:
         assert client.get("/api/connections").status_code == 503

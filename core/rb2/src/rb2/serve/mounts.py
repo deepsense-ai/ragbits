@@ -51,7 +51,7 @@ def normalize_mount_path(path: str) -> str:
     """One canonical spelling for a mount path: leading slash, no trailing slash, no parameters.
 
     ``/`` is refused — the root is the SPA catch-all's, and an application that wants a
-    different front page serves a frontend through ``set_frontend``. A path parameter
+    different front page serves its own dist through the web channel (``WebChannel.set_frontend``). A path parameter
     (``/docs/{version}``) is refused because a mount is a namespace, not a route: Starlette
     would accept it, and then every request under it would need the parameter to resolve.
     """
@@ -118,7 +118,7 @@ class StaticSite:
     """A directory of built files to serve under ``path`` — a documentation site, typically.
 
     Resolved at build (``RagbitsApp.fastapi()``), not at declaration: whether the directory exists
-    is a property of the deployment, and the same policy as ``set_frontend`` applies — a
+    is a property of the deployment, and the same policy as the web channel's dist applies — a
     ``required`` site that is missing fails the boot naming the path, an optional one is skipped
     with a warning and the path stays unclaimed.
     """

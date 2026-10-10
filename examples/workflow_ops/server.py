@@ -24,6 +24,7 @@ from pathlib import Path
 
 import rb2
 import uvicorn
+from rb2.web import WebChannel
 from rb2.workflows import MemoryConfigStore, MemoryRunHistory, workflows
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -31,7 +32,7 @@ from ops import registrations  # noqa: E402
 
 
 def build() -> rb2.RagbitsApp:
-    app = rb2.create_app(welcome_title="Workflow ops")
+    app = rb2.create_app().add_channel(WebChannel().set_welcome(title="Workflow ops"))
     app.use(workflows(*registrations(), configs=MemoryConfigStore(), history=MemoryRunHistory()))
     return app
 

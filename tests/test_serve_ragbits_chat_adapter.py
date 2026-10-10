@@ -395,19 +395,33 @@ class Branded(ChatInterface):
 
 async def test_serve_chat_interface_registers_the_agent_and_mirrors_the_v1_ui_config():
     import rb2
+    from rb2.web import WebChannel
 
-    app = rb2.create_app()
+    app = rb2.create_app().add_channel(WebChannel())  # added first: the adapter configures it
     serve_chat_interface(app, Branded, name="desk")
 
     registration = app.agents()["desk"]
     assert registration.framework == "ragbits_chat"
     assert isinstance(registration.fn, RagbitsChatAdapter)
-    assert app.ui.welcome_title == "Knowledge Desk"
-    assert app.ui.welcome_message == "Ask me about the docs."
-    assert app.ui.conversation_starters == ["What is ragbits?"]
+    ui = app.channel("web").ui
+    assert ui.welcome_title == "Knowledge Desk"
+    assert ui.welcome_message == "Ask me about the docs."
+    assert ui.conversation_starters == ["What is ragbits?"]
     # The chat header too, not only the empty state: unset, `UIConfig.to_payload` would derive a
     # title from the name the launcher serves this agent under and overwrite the declared one.
-    assert app.ui.title == "Knowledge Desk"
+    assert ui.title == "Knowledge Desk"
+
+
+async def test_without_a_web_channel_the_v1_ui_config_is_not_served_and_says_so(caplog):
+    """A channel is only there when the main file adds it (ADR 0160): the adapter adds none, and
+    warns rather than drop the interface's ui_customization silently."""
+    import rb2
+
+    app = rb2.create_app()
+    with caplog.at_level("WARNING", logger="serve"):
+        serve_chat_interface(app, Branded, name="desk")
+    assert app.channels() == {}
+    assert "ui_customization is not served" in caplog.text
 
 
 async def test_a_v1_history_persistence_strategy_is_staged_as_an_export():
@@ -778,11 +792,11 @@ async def test_an_upload_handler_turns_the_composers_attach_button_on():
     import rb2
 
     app = rb2.create_app()
-    assert app.ui.uploads is False
+    assert app.uploads_enabled() is False
 
     serve_chat_interface(app, Attaching, name="attaching")
 
-    assert app.ui.uploads is True
+    assert app.uploads_enabled() is True
 
 
 class ContextReader(ChatInterface):
@@ -996,7 +1010,7 @@ async def test_an_interface_without_uploads_leaves_the_button_off():
     app = rb2.create_app()
     serve_chat_interface(app, Echo, name="plain")
 
-    assert app.ui.uploads is False
+    assert app.uploads_enabled() is False
 
 
 class Thinking(ChatInterface):

@@ -20,7 +20,7 @@ from conftest import SIGN_IN_ENV
 from fastapi.testclient import TestClient
 from rb2.serve.app import build_fastapi_app
 from rb2.auth.oidc import OidcDiscoveryError
-from rb2.web import extension as web_extension
+from rb2.web import WebChannel
 from rb2.auth import (
     AuthConfig,
     AuthSessionStore,
@@ -70,7 +70,9 @@ def _google_provider() -> OAuth2SignInProvider:
 
 def _client(db_conn, **kwargs):
     """An app with auth and the web channel — the latter because `/api/config` is its route."""
-    app = build_fastapi_app(adapters={}, db=db_conn, extensions={"auth": auth(**kwargs), "web": web_extension()})
+    app = build_fastapi_app(
+        adapters={}, db=db_conn, extensions={"auth": auth(**kwargs), "web": WebChannel().extension()}
+    )
     return TestClient(app)
 
 
@@ -127,7 +129,7 @@ def test_an_explicit_provider_list_is_served_verbatim(_clean_env, db_conn):
         db=db_conn,
         extensions={
             "auth": auth([PasswordSignInProvider(), OAuth2SignInProvider(_google_config())]),
-            "web": web_extension(),
+            "web": WebChannel().extension(),
         },
     )
     with TestClient(app) as client:
@@ -153,7 +155,7 @@ def test_google_oauth_still_works_and_says_it_is_deprecated(_clean_env, db_conn)
     already calls it must not break on the release that renames it."""
     with pytest.deprecated_call():
         extension = google_oauth(_google_config(), password_auth=True)
-    app = build_fastapi_app(adapters={}, db=db_conn, extensions={"auth": extension, "web": web_extension()})
+    app = build_fastapi_app(adapters={}, db=db_conn, extensions={"auth": extension, "web": WebChannel().extension()})
     with TestClient(app) as client:
         names = [p["name"] for p in client.get("/api/config").json()["authentication"]["providers"]]
         assert names == ["google", "password"]

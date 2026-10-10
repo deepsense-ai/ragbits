@@ -30,6 +30,7 @@ from rb2.history.tables import (
     TURNS,
 )
 from rb2.serve.app import build_fastapi_app
+from rb2.serve.configuration import resolve_extensions
 from rb2.serve.launcher import (
     HEADER,
     INSTANCE_ENV,
@@ -37,7 +38,7 @@ from rb2.serve.launcher import (
     SCOPE_ADMIN,
     _signed_claims,
 )
-from rb2.web import extension as web_extension
+from rb2.web import WebChannel
 from rb2.auth import extension as auth_extension
 from rb2.auth.embed_tokens import mint_embed_token, verify_embed_token
 from rb2.auth.session_store import AuthSessionStore
@@ -278,7 +279,9 @@ def app_client(monkeypatch, tenant, db_conn):
     # verification: this fixture built a real AuthConfig from a dev machine's .env unnoticed).
     for var in SIGN_IN_ENV:
         monkeypatch.delenv(var, raising=False)
-    app = build_fastapi_app(adapters={}, db=db_conn)
+    app = build_fastapi_app(
+        adapters={}, db=db_conn, extensions={**resolve_extensions(), "web": WebChannel().extension()}
+    )
     with TestClient(app) as client:
         yield client
 
@@ -481,7 +484,9 @@ def test_dev_escape_hatch_used_only_when_explicitly_enabled(monkeypatch, tenant,
     monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
     monkeypatch.delenv("EMBED_SIGNING_SECRET", raising=False)
     monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
-    app = build_fastapi_app(adapters={}, db=db_conn)
+    app = build_fastapi_app(
+        adapters={}, db=db_conn, extensions={**resolve_extensions(), "web": WebChannel().extension()}
+    )
     with TestClient(app) as client:
         response = client.get("/api/conversations")
         assert response.status_code == 200  # dev principal, tenant from RAGBITS_TENANT_ID
@@ -508,7 +513,9 @@ def test_warns_at_startup_when_no_sign_in_flow_is_configured_and_escape_hatch_un
     for var in SIGN_IN_ENV:
         monkeypatch.delenv(var, raising=False)
 
-    app = build_fastapi_app(adapters={}, db=db_conn)
+    app = build_fastapi_app(
+        adapters={}, db=db_conn, extensions={**resolve_extensions(), "web": WebChannel().extension()}
+    )
     with caplog.at_level(logging.WARNING, logger="serve"), TestClient(app):
         pass
 
@@ -563,7 +570,11 @@ def test_google_oauth2_flow_authorize_callback_agui_and_history(monkeypatch, db_
             ctx.provider, ctx.model = "stub", "stub-1"
             yield RunFinishedEvent(thread_id=ctx.run_input.thread_id, run_id=ctx.run_input.run_id)
 
-    app = build_fastapi_app(adapters={"stub": StubAdapter()}, db=db_conn)
+    app = build_fastapi_app(
+        adapters={"stub": StubAdapter()},
+        db=db_conn,
+        extensions={**resolve_extensions(), "web": WebChannel().extension()},
+    )
 
     # Google's identity comes from the ID token now, not `oauth2/v2/userinfo` (ADR 0072) — so the
     # double signs, and the claim spellings are the OIDC ones (`sub`, `email_verified`).
@@ -683,7 +694,9 @@ def test_google_oauth2_callback_denied_consent_redirects_cleanly(monkeypatch, db
     monkeypatch.setenv("BASE_URL", "http://localhost:8100")
     monkeypatch.delenv("RAGBITS_AUTH_DISABLED", raising=False)
 
-    app = build_fastapi_app(adapters={}, db=db_conn)
+    app = build_fastapi_app(
+        adapters={}, db=db_conn, extensions={**resolve_extensions(), "web": WebChannel().extension()}
+    )
     with TestClient(app) as client:
         response = client.get("/api/auth/callback/google?error=access_denied&state=whatever", follow_redirects=False)
         assert response.status_code == 302
@@ -815,7 +828,9 @@ def test_a_legacy_root_cookie_cannot_shadow_a_fresh_sign_in(monkeypatch, tenant,
 
     sub = uuid.uuid4().hex[:8]
     user_id = f"user-{sub}@acme-corp.example"
-    app = build_fastapi_app(adapters={}, db=db_conn)
+    app = build_fastapi_app(
+        adapters={}, db=db_conn, extensions={**resolve_extensions(), "web": WebChannel().extension()}
+    )
     with respx.mock(assert_all_called=False) as respx_mock:
         respx_mock.get("https://www.googleapis.com/oauth2/v3/certs").mock(
             return_value=httpx.Response(200, json=signing_issuer.jwks())
@@ -869,7 +884,9 @@ def test_logout_clears_the_legacy_root_cookie_alongside_the_scoped_one(monkeypat
     and at exactly one path when the server owns its origin, where the two would be the same."""
     monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
     monkeypatch.setenv("BASE_URL", "http://127.0.0.1:8000/trip-concierge")
-    app = build_fastapi_app(adapters={}, db=db_conn)
+    app = build_fastapi_app(
+        adapters={}, db=db_conn, extensions={**resolve_extensions(), "web": WebChannel().extension()}
+    )
     with TestClient(app) as client:
         response = client.post("/api/auth/logout")
         assert response.status_code == 200
@@ -907,7 +924,9 @@ def disabled_auth_client(monkeypatch, tenant, db_conn):
     monkeypatch.setenv("GOOGLE_CLIENT_ID", "test-client-id")
     monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "test-client-secret")
     monkeypatch.setenv("BASE_URL", "http://localhost:8100")
-    app = build_fastapi_app(adapters={}, db=db_conn)
+    app = build_fastapi_app(
+        adapters={}, db=db_conn, extensions={**resolve_extensions(), "web": WebChannel().extension()}
+    )
     with TestClient(app) as client:
         yield client
 
@@ -934,7 +953,9 @@ def test_auth_still_reports_on_when_the_flag_is_absent(app_client, monkeypatch, 
     monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "test-client-secret")
     monkeypatch.setenv("BASE_URL", "http://localhost:8100")
     monkeypatch.delenv("RAGBITS_AUTH_DISABLED", raising=False)
-    app = build_fastapi_app(adapters={}, db=db_conn)
+    app = build_fastapi_app(
+        adapters={}, db=db_conn, extensions={**resolve_extensions(), "web": WebChannel().extension()}
+    )
 
     with TestClient(app) as client:
         assert client.get("/api/config").json()["authentication"]["enabled"] is True
@@ -1001,11 +1022,11 @@ def test_the_escape_hatch_refuses_to_boot_on_a_reachable_http_origin(monkeypatch
     monkeypatch.setenv("BASE_URL", "http://staging.internal:8100")
 
     with pytest.raises(RuntimeError, match="RAGBITS_AUTH_DISABLED"):
-        build_fastapi_app(adapters={}, db=db_conn)
+        build_fastapi_app(adapters={}, db=db_conn, extensions={**resolve_extensions(), "web": WebChannel().extension()})
 
     # The same flag on a localhost origin is the supported local-dev case and must still work.
     monkeypatch.setenv("BASE_URL", "http://localhost:8100")
-    build_fastapi_app(adapters={}, db=db_conn)
+    build_fastapi_app(adapters={}, db=db_conn, extensions={**resolve_extensions(), "web": WebChannel().extension()})
 
 
 def test_two_identity_extensions_are_a_boot_error_naming_both(db_conn):
@@ -1079,7 +1100,7 @@ def test_app_use_auth_is_how_sign_in_gets_configured(monkeypatch, db_conn, tenan
         redirect_uri="http://localhost:8100/api/auth/callback/google",
     )
     app = build_fastapi_app(
-        adapters={}, db=db_conn, extensions={"auth": auth(auth_config=configured), "web": web_extension()}
+        adapters={}, db=db_conn, extensions={"auth": auth(auth_config=configured), "web": WebChannel().extension()}
     )
     with TestClient(app) as client:
         assert client.get("/api/config").json()["authentication"] == {
@@ -1108,7 +1129,9 @@ def test_without_an_explicit_config_the_extension_reads_the_environment(monkeypa
     monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "env-secret")
     monkeypatch.setenv("BASE_URL", "http://localhost:8100")
 
-    app = build_fastapi_app(adapters={}, db=db_conn, extensions={"auth": auth_extension(), "web": web_extension()})
+    app = build_fastapi_app(
+        adapters={}, db=db_conn, extensions={"auth": auth_extension(), "web": WebChannel().extension()}
+    )
     with TestClient(app) as client:
         assert client.get("/api/config").json()["authentication"]["enabled"] is True
         assert app.state.auth_config.client_id == "from-the-environment"
@@ -1149,7 +1172,7 @@ def test_a_second_identity_extension_describes_its_own_sign_in(monkeypatch, db_c
         lifespan=_lifespan,
         identity=lambda: IdentityContribution(providers=(_SamlProvider(),)),
     )
-    app = build_fastapi_app(adapters={}, db=db_conn, extensions={"saml": saml, "web": web_extension()})
+    app = build_fastapi_app(adapters={}, db=db_conn, extensions={"saml": saml, "web": WebChannel().extension()})
     with TestClient(app) as client:
         assert client.get("/api/config").json()["authentication"] == {
             "enabled": True,
@@ -1181,7 +1204,9 @@ def test_an_identity_extension_with_no_sign_in_flow_says_so(monkeypatch, db_conn
 
     proxy_auth = Extension(id="proxy_auth", identity=lambda: IdentityContribution(providers=(_HeaderProvider(),)))
     # `/api/config` is the web channel's route (ADR 0034), so a pinned set has to include it.
-    app = build_fastapi_app(adapters={}, db=db_conn, extensions={"proxy_auth": proxy_auth, "web": web_extension()})
+    app = build_fastapi_app(
+        adapters={}, db=db_conn, extensions={"proxy_auth": proxy_auth, "web": WebChannel().extension()}
+    )
     with TestClient(app) as client:
         assert client.get("/api/conversations", headers={"x-forwarded-user": "alice"}).status_code == 200
         assert client.get("/api/config").json()["authentication"] == {
@@ -1210,7 +1235,7 @@ def test_the_escape_hatch_overrides_a_published_sign_in_description(monkeypatch,
         yield
 
     saml = Extension(id="saml", lifespan=_lifespan, identity=lambda: IdentityContribution(providers=()))
-    app = build_fastapi_app(adapters={}, db=db_conn, extensions={"saml": saml, "web": web_extension()})
+    app = build_fastapi_app(adapters={}, db=db_conn, extensions={"saml": saml, "web": WebChannel().extension()})
     with TestClient(app) as client:
         assert client.get("/api/config").json()["authentication"]["enabled"] is False
 
@@ -1238,7 +1263,9 @@ def provisioning_client(monkeypatch, tenant, db_conn):
     monkeypatch.setenv("AUTH_ROLES", "reviewer")
     for var in ("GGG_URL", "GGG_TOKEN"):
         monkeypatch.delenv(var, raising=False)
-    app = build_fastapi_app(adapters={}, db=db_conn)
+    app = build_fastapi_app(
+        adapters={}, db=db_conn, extensions={**resolve_extensions(), "web": WebChannel().extension()}
+    )
     with TestClient(app) as client:
         yield client
 

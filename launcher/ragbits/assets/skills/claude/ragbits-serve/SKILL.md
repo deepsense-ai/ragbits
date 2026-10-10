@@ -15,15 +15,42 @@ app = rb2.create_app()
 
 ## UI configuration
 
-- `app.set_title(title)` — what the chat header calls this deployment. Unset, it is the name the
+The UI is the web channel's (ADR 0160), and no channel is on by default: the main file adds it,
+then reaches it again with `app.channel("web")`. Each setter returns the channel, so they chain:
+
+```python
+import os
+
+from rb2.web import WebChannel
+
+app.add_channel(
+    WebChannel()
+    .set_frontend(os.environ.get("RAGBITS_FRONTEND_DIST"))  # the launcher's built chat UI
+    .set_console_url(os.environ.get("RAGBITS_CONSOLE_URL"))
+    .set_title("Travel")
+    .set_welcome(title="Where to next?")
+)
+app.channel("web").set_conversation_starters(["Find me a flight to Tokyo"])
+```
+
+An app that adds no channel still serves `POST /agui` (the common AG-UI interface) and answers `/`
+with a welcome screen explaining how to add one.
+
+- `set_title(title)` — what the chat header calls this deployment. Unset, it is the name the
   launcher serves the agent under.
-- `app.set_welcome(title=..., message=...)` — empty-state header.
-- `app.set_conversation_starters([...])` — clickable prompt chips.
-- `app.set_themes([...], default=...)` — the switcher's cycle order and the default.
+- `set_welcome(title=..., message=...)` — empty-state header.
+- `set_conversation_starters([...])` — clickable prompt chips.
+- `set_themes([...], default=...)` — the switcher's cycle order and the default.
+- `set_frontend(dist_dir)` — serve a built chat UI same-origin; `None` is headless. The launcher's
+  `RAGBITS_FRONTEND_DIST` reaches it only when the main file passes it, as above.
+- `set_console_url(url)` — the widget's *Admin console* link; pass the launcher's
+  `RAGBITS_CONSOLE_URL`.
+
+Uploads stay on the app, because the server enforces them on every turn, whichever channel started it:
+
 - `app.set_uploads(True, max_bytes=..., max_count=..., max_total_bytes=..., allowed_mime_types=[...])`
   — the composer's attach button and the caps the server enforces on one message (ADR 0102);
   files ride the trailing user message as native multimodal content (ADR 0011).
-- `app.set_frontend(dist_dir)` — serve a built chat UI same-origin.
 
 That is the whole setter surface. There is deliberately **no** `set_plugins`: which frontend
 plugins load is derived from the installed extensions that ship UI (ADR 0021).

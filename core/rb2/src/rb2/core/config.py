@@ -10,7 +10,6 @@ from __future__ import annotations
 import logging
 import math
 import os
-from pathlib import Path
 
 from rb2.config import allowed_origins as allowed_origins
 from rb2.config import base_url_is_local as base_url_is_local
@@ -121,23 +120,6 @@ def default_agent() -> str:
     if registered:
         return next(iter(registered))
     return "pydantic_ai"
-
-
-def default_frontend_dir() -> Path | None:
-    """A built chat UI handed down by the environment (``RAGBITS_FRONTEND_DIST``, set by the
-    launcher when it starts an agent). Used only when the app never called ``set_frontend``.
-    A path with no ``index.html`` is ignored with a WARNING rather than failing boot — the
-    variable is injected, not written by the app author, so a stale build must not take the
-    API surface down with it."""
-    load_env()
-    raw = os.getenv("RAGBITS_FRONTEND_DIST")
-    if not raw:
-        return None
-    dist = Path(raw)
-    if not (dist / "index.html").is_file():
-        logger.warning("ignoring RAGBITS_FRONTEND_DIST=%r — no index.html there (unbuilt frontend?)", raw)
-        return None
-    return dist
 
 
 def serve_host() -> str:

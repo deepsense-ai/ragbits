@@ -1,61 +1,52 @@
-"""``rb2.web`` — the web channel: the chat SPA, ``/agui`` and ``/api/config`` (ADR 0034).
+"""``rb2.web`` — the web channel: the host app and the ``/api/config`` it boots on (ADR 0034, ADR 0160).
 
-The first :class:`~rb2.core.channel.Channel` and the one the wheel ships, declared under the
-``rb2.extensions`` entry point as the extension ``web`` and on by default. It owns everything
-that assumed a browser before the channel seam existed:
+The :class:`~rb2.core.channel.Channel` the wheel ships. Installed with ``ragbits`` but **off until
+an application adds it** — ``app.add_channel(WebChannel()...)``; nothing discovers it, and no
+environment variable configures it. It owns what a browser needs beyond the AG-UI endpoint:
 
-- ``POST /agui`` — the ``RunAgentInput`` parse, the body cap, and the AG-UI→SSE encoding of the
-  typed events :meth:`~rb2.core.runtime.AgentRuntime.run_turn` yields. Client disconnect is
-  *this channel's* trigger for ``TurnHandle.cancel()``; the ``conversation_busy`` and
-  ``internal_error`` ``RUN_ERROR`` frames the frontend has always read are rendered here from the
-  seam's typed outcomes, so the wire is unchanged.
-- ``GET /api/config`` — what the chat UI boots on: the app's UI payload, the ``features`` map
-  (:meth:`~rb2.core.runtime.AgentRuntime.feature_config`), the derived ``ui.plugins``, and the
-  ``authentication`` block.
-- the SPA mount — a built dist served same-origin behind every API route, **only when a dist is
-  present**. No dist is what *headless* means: the same channel, AG-UI still served over HTTP.
+- ``GET /api/config`` — what the chat UI boots on: the channel's UI payload, the application's
+  upload policy, the ``features`` map (:meth:`~rb2.core.runtime.AgentRuntime.feature_config`),
+  the derived ``ui.plugins``, and the ``authentication`` block.
+- the SPA mount — the dist the channel names, served same-origin behind every API route. No dist
+  is what *headless* means: the same channel, ``/api/config`` still served.
 - the host app itself: the stock chat SPA source ``ragbits-ui build`` composes extension UIs into,
   declared as ``Channel.app_dir`` (:mod:`rb2.web.host_app` — the copy the wheel carries under
   ``rb2/web/_app``, or the checkout's ``channels/web/apps/chat``).
 
-``/api/conversations``, ``/blobs`` and ``/health`` are not here: they are the HTTP API over the
-runtime (``rb2.serve``), reachable by any deployment. The channel reaches the agent only through
-the :class:`~rb2.core.runtime.AgentRuntime` it is handed — never ``app.state``.
+``POST /agui`` is not here: AG-UI is the common interface every client consumes, served by
+``rb2.serve.agui`` on every deployment whether or not a web channel was added — as are
+``/api/conversations``, ``/blobs`` and ``/health``. The channel reaches the agent only through the
+:class:`~rb2.core.runtime.AgentRuntime` it is handed — never ``app.state``::
 
-Configured by the application that builds the server (``RagbitsApp.set_frontend`` / the UI
-setters / ``set_auth``, read at ``configure`` time) or directly::
+    app.add_channel(WebChannel().set_frontend("dist/").set_title("Travel"))
+    app.channel("web").set_conversation_starters(["Find me a flight to Tokyo"])
 
-    from rb2.web import extension as web
-    build_fastapi_app(extensions={"web": web(frontend_dir="dist/")})
+A bare ``build_fastapi_app`` caller installs the same object's extension:
+``build_fastapi_app(extensions={"web": WebChannel().set_frontend("dist/").extension()})``.
 """
 
 from __future__ import annotations
 
-import asyncio
 import copy
 import logging
-from collections.abc import AsyncIterator, Mapping
-from dataclasses import dataclass
+from collections.abc import Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ag_ui.core import RunAgentInput, RunErrorEvent
-from ag_ui.encoder import EventEncoder
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response
-from fastapi.responses import HTMLResponse, StreamingResponse
+from fastapi import APIRouter, FastAPI, Request, Response
+from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import ValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from rb2.core.artifacts import UploadLimits
 from rb2.core.channel import Channel
-from rb2.core.config import default_frontend_dir, max_request_bytes, sse_heartbeat_s, turns_per_hour
 from rb2.core.extension import Extension
-from rb2.core.principal import Principal
-from rb2.core.runtime import AgentRuntime, ConversationBusy
-from rb2.serve.identity import get_principal, sign_in_description
-from rb2.serve.limits import FixedWindowLimit, enforce_cap, principal_key
+from rb2.core.runtime import AgentRuntime
+from rb2.serve.identity import sign_in_description
 from rb2.web.host_app import host_app_dir
 from rb2.web.surface import WEB_CHANNEL_ID, WebSurface, verify_ui_manifest, web_plugin_ids
+from rb2.web.ui import UIConfig
 
 logger = logging.getLogger("serve")
 
@@ -133,127 +124,126 @@ def resolve_frontend_dir(frontend_dir: str | Path | None) -> Path | None:
     return frontend_dir
 
 
-#: The frame written while a turn is silent — an SSE *comment*, not an event: every SSE parser
-#: (the frontend's included) drops a ``:``-prefixed line unread, and the event log — a pure fold of
-#: real events — never hears of it. Its only audience is each hop's idle-timeout counter, which
-#: reads any bytes at all as "this response is alive".
-SSE_KEEP_ALIVE = ": keep-alive\n\n"
-
-
-async def relay_turn(
-    runtime: AgentRuntime, payload: RunAgentInput, principal: Principal, *, channel: str = WEB_CHANNEL_ID
-) -> AsyncIterator[str]:
-    """Encode one turn's typed events as SSE frames for the client — the web channel's half of
-    the seam (ADR 0034): AG-UI→SSE is this channel's business, the turn is the runtime's.
-
-    The agent run lives on the runtime's producer task and reaches this generator only through
-    the handle. That decoupling is what makes "stop" actually stop the agent (ADR 0013):
-    the UI's stop just aborts the browser fetch, so the *only* backend signal is the disconnect,
-    on which Starlette cancels *this* generator inside an anyio cancel scope that re-delivers
-    cancellation on every ``await``. An SDK's own teardown ``await`` (e.g. terminating the Claude
-    CLI subprocess) run on this call stack would be re-cancelled before it completes, and the
-    process would linger, burning tokens. ``handle.cancel()`` is a plain one-shot cancellation of
-    the producer, whose teardown/persist awaits run to completion.
-    """
-    encoder = EventEncoder()
-    try:
-        handle = await runtime.run_turn(principal, payload, channel=channel)
-    except ConversationBusy as busy:
-        # The same wire the frontend has always read — the seam types it, the channel renders it.
-        yield encoder.encode(RunErrorEvent(message=str(busy), code="conversation_busy"))
-        return
-    except Exception:
-        # Pre-turn setup failed (the conversation lookup, the share check) — the seam raises,
-        # the channel keeps its contract: a stream with one generic RUN_ERROR, never str(exc)
-        # to the client (storage failures quote paths and refs).
-        logger.exception("turn refused before it started (thread=%s)", payload.thread_id)
-        yield encoder.encode(RunErrorEvent(message="internal error while running the turn", code="internal_error"))
-        return
-    # The heartbeat (RAGBITS_SSE_HEARTBEAT_S, 0 = off): while the turn writes nothing — a model
-    # call, a tool in flight — emit SSE_KEEP_ALIVE so no idle hop on the path (ingress, CDN,
-    # Cloudflare's 100 s) closes a healthy stream; a hop closing is a disconnect, and a disconnect
-    # cancels the run (ADR 0013). The pull is one task kept across timeouts and never cancelled by
-    # them: TurnHandle.__anext__ advances the delivered-prefix counter before its await, so
-    # cancelling a pull mid-flight would make "delivered" a matter of heartbeat timing rather than
-    # of the consumer coming back (see _Delivery in rb2.core.runtime).
-    interval = sse_heartbeat_s()
-    pull: asyncio.Task | None = None
-    try:
-        while True:
-            if pull is None:
-                pull = asyncio.ensure_future(anext(handle))
-            if interval:
-                done, _ = await asyncio.wait({pull}, timeout=interval)
-                if not done:
-                    yield SSE_KEEP_ALIVE
-                    continue
-            try:
-                event = await pull
-            except StopAsyncIteration:
-                break
-            pull = None
-            yield encoder.encode(event)
-    finally:
-        # If the client disconnected, Starlette cancels this generator here. Cancel the turn so
-        # the agent run is torn down (subprocess killed / stream aborted) and recorded as
-        # cancelled — rather than running to completion server-side on a reply nobody will read.
-        # A no-op when the turn already finished. The pending pull goes down with the stream —
-        # the heartbeat must never keep a cancelled generator alive; one that finished in the
-        # same instant has its outcome retrieved so nothing warns at garbage collection.
-        if pull is not None and not pull.cancel() and not pull.cancelled():
-            pull.exception()
-        handle.cancel()
-
-
-async def read_run_input(request: Request) -> RunAgentInput:
-    """Read the ``/agui`` body by hand rather than as a typed parameter, for two reasons: FastAPI
-    buffers a parameter body in full before the route runs, so only a manual ``request.stream()``
-    read can cut off an oversized body at the cap (uvicorn itself imposes no limit — attachments
-    make this the one endpoint with big legitimate bodies, so the cap lives here, not in
-    middleware); and a malformed body must be the client's 422, not a bare 500."""
-    limit = max_request_bytes()
-    declared = request.headers.get("content-length", "")
-    if declared.isdigit() and int(declared) > limit:
-        raise HTTPException(status_code=413, detail="request body too large")
-    body = bytearray()
-    async for chunk in request.stream():
-        body.extend(chunk)
-        if len(body) > limit:
-            raise HTTPException(status_code=413, detail="request body too large")
-    try:
-        return RunAgentInput.model_validate_json(bytes(body))
-    except ValidationError as exc:
-        # errors() only — never the input body — so an attachment-laden payload isn't echoed.
-        details = [{"loc": e["loc"], "msg": e["msg"], "type": e["type"]} for e in exc.errors(include_url=False)]
-        raise HTTPException(status_code=422, detail=details[:10]) from None
-
-
 @dataclass
 class WebChannel:
-    """The web channel's state: what the application configured it with.
+    """The web channel's configuration: what the application serves to a browser (ADR 0160).
 
-    ``frontend_dir`` is a built frontend (a Vite ``dist/``) to serve as the SPA — ``None`` is
-    headless. ``ui`` is the application's UI payload served under ``/api/config["ui"]`` (welcome,
-    starters, themes; ``None`` keeps the frontend's built-in defaults).
+    ``frontend_dir`` is the dist — a built host app (a Vite ``dist/``) to serve as the SPA; ``None``
+    is *headless*. Nothing fills it in from the environment: a launcher or an agent image that has
+    a dist hands it to the main file, which names it here. ``ui`` is the payload served under
+    ``/api/config["ui"]``.
+
+    Every setter returns the channel, so it is configured in one chain and added to the app in
+    another::
+
+        app.add_channel(WebChannel().set_frontend(dist).set_welcome(title="Where to next?"))
 
     Sign-in is **not** here. The ``authentication`` block this channel serves is published by
     whichever extension contributes identity and read through
     :func:`rb2.core.identity.sign_in_description` (ADR 0039) — the channel renders it without
     knowing what an ``AuthConfig`` is, which is what lets a deployment swap sign-in without the web
-    channel hearing about it.
+    channel hearing about it. Uploads are not here either: whether the application takes
+    attachments, and under which caps, is the application's (``RagbitsApp.set_uploads``, ADR 0102),
+    because the request gate judges every turn against it; this channel publishes it.
     """
 
     frontend_dir: Path | None = None
-    ui: dict | None = None
+    ui: UIConfig = field(default_factory=UIConfig)
+    # The application's upload policy, read at `configure`: (enabled, caps). `None` when no
+    # application configured this channel — a bare `build_fastapi_app` caller's, which publishes
+    # uploads off.
+    _uploads: tuple[bool, UploadLimits | None] | None = field(default=None, init=False, repr=False)
+
+    @property
+    def id(self) -> str:
+        """The extension id this channel is served under — ``web``."""
+        return WEB_CHANNEL_ID
+
+    # --- configuration (fluent) ------------------------------------------------------------------
+
+    def set_frontend(self, dist: str | Path | None) -> WebChannel:
+        """Serve a built host app (a Vite ``dist/`` directory) from this server, same-origin.
+
+        ``None`` is headless — so a caller that only sometimes has a build passes what it has,
+        inside a chain. Served, the directory is mounted as a single-page app behind every API route, so ``GET /``
+        serves the chat UI from the same origin as ``/agui`` and ``/api/*`` — which is what makes
+        cookie-based sign-in work without cross-origin cookie caveats.
+
+        The path is validated at boot, not here: a missing build fails loudly at startup, naming
+        the fix, instead of 404ing at first visit.
+        """
+        self.frontend_dir = Path(dist) if dist is not None else None
+        return self
+
+    def set_title(self, title: str | None) -> WebChannel:
+        """What the chat header calls this deployment. Unset, it is the name the launcher serves
+        this agent under — set it only to show something other than that."""
+        self._ui_config().title = title
+        return self
+
+    def set_welcome(self, title: str | None = None, message: str | None = None) -> WebChannel:
+        """The empty-state header the frontend shows before the first message."""
+        ui = self._ui_config()
+        ui.welcome_title = title
+        ui.welcome_message = message
+        return self
+
+    def set_conversation_starters(self, starters: Sequence[str]) -> WebChannel:
+        """The clickable prompt chips under the welcome message."""
+        self._ui_config().conversation_starters = list(starters)
+        return self
+
+    def set_themes(self, themes: Sequence[str], *, default: str | None = None) -> WebChannel:
+        """Which themes the frontend's switcher offers (and which one a fresh browser starts on)."""
+        if not themes:
+            raise ValueError("at least one theme is required")
+        chosen = default if default is not None else themes[0]
+        if chosen not in themes:
+            raise ValueError(f"default theme {chosen!r} is not in {list(themes)!r}")
+        ui = self._ui_config()
+        ui.themes = list(themes)
+        ui.default_theme = chosen
+        return self
+
+    def set_console_url(self, url: str | None) -> WebChannel:
+        """Where the widget's *Admin console* workspace entry links (ADR 0142).
+
+        Relative to the API origin or absolute; ``None`` publishes none and the widget offers no
+        console link. A project the launcher supervises is handed its console's URL as
+        ``RAGBITS_CONSOLE_URL`` — the main file passes it here; the channel never reads it itself.
+        The link is offered only to a signed-in user the permissions extension reports as holding
+        the admin scope.
+        """
+        self._ui_config().console_url = url or None
+        return self
+
+    def _ui_config(self) -> UIConfig:
+        return self.ui
 
     # --- configure (core space): read the application that builds the server -----------------
 
     def configure(self, ragbits_app: Any) -> None:
-        """Pick the frontend and the UI payload up off the :class:`RagbitsApp` building this
-        server (``set_frontend`` / the UI setters). Called by ``RagbitsApp.fastapi()``; a bare
-        ``build_fastapi_app`` caller configures the channel directly through :func:`extension`."""
-        self.frontend_dir = ragbits_app.frontend_dir()
-        self.ui = ragbits_app.ui.to_payload()
+        """Read the application's upload policy off the :class:`RagbitsApp` building this server —
+        the one setting this channel publishes but does not own. Called by ``RagbitsApp.fastapi()``;
+        a bare ``build_fastapi_app`` caller configures the channel entirely through
+        :func:`extension`."""
+        self._uploads = (ragbits_app.uploads_enabled(), ragbits_app.upload_limits())
+
+    def ui_payload(self) -> dict[str, Any]:
+        """``/api/config["ui"]`` before the derived ``plugins``: this channel's UI payload plus the
+        application's upload policy (uploads off for a channel no application configured)."""
+        payload = self.ui.to_payload()
+        enabled, limits = self._uploads if self._uploads is not None else (False, None)
+        payload["supports_upload"] = enabled
+        if enabled:
+            payload["upload_limits"] = (limits or UploadLimits()).to_payload()
+        return payload
+
+    def extension(self) -> Extension:
+        """This channel as the extension ``web`` — what :meth:`RagbitsApp.add_channel` installs, and
+        what a bare ``build_fastapi_app`` caller passes. Built over this object, so a setter called
+        after it is added still takes effect."""
+        return Extension(id=WEB_CHANNEL_ID, configure=self.configure, channel=self.channel())
 
     # --- the channel part ------------------------------------------------------------------------
 
@@ -263,7 +253,7 @@ class WebChannel:
         return Channel(mount=self.mount, app_dir=host_app_dir())
 
     def mount(self, runtime: AgentRuntime, app: FastAPI) -> None:
-        """Register ``/agui`` and ``/api/config`` on ``app``, then the SPA mount when a dist is
+        """Register ``/api/config`` on ``app``, then the SPA mount when a dist is
         configured — last, so every API route wins the match and only what none of them claim
         reaches the static app. Same-origin serving is the point: the UI, the OAuth2 callback's
         session cookie, and every credentialed fetch share one host."""
@@ -280,22 +270,7 @@ class WebChannel:
         """The channel's API routes over ``runtime`` — mountable on any app, testable on none."""
         router = APIRouter()
         ui_plugins = web_plugin_ids(runtime.extensions)
-        ui_config = copy.deepcopy(self.ui) if self.ui is not None else None
-        # One window per set of routes, held for as long as they are mounted (ADR 0058). It lives
-        # in the closure rather than on `app.state` for the reason ADR 0049 gives about the login
-        # throttle: a counter belongs to the thing it protects, and two apps built in one process
-        # (every test that does) must not share one.
-        turn_cap = FixedWindowLimit(turns_per_hour)
-
-        @router.post("/agui")
-        async def agui(request: Request, principal: Principal = Depends(get_principal)) -> StreamingResponse:
-            # Ahead of reading the body: a turn is the priciest thing an authenticated caller can
-            # ask for — a provider call the tenant pays for — and a refusal should cost neither the
-            # upload nor the run. The cap counts *requests*; token-spend accounting over the turn
-            # record is the more accurate shape and is deferred, not forgotten (ADR 0058).
-            enforce_cap(turn_cap, principal_key(principal), detail="too many turns started recently; try again later")
-            payload = await read_run_input(request)
-            return StreamingResponse(relay_turn(runtime, payload, principal), media_type="text/event-stream")
+        ui_config = self.ui_payload()
 
         @router.get("/api/config")
         async def api_config(request: Request) -> dict:
@@ -316,11 +291,10 @@ class WebChannel:
             payload[CONNECTIONS_FEATURE_KEY] = {
                 "available": list(features.get(CONNECTIONS_FEATURE_KEY, {}).get("available", []))
             }
-            if ui_config is not None:
-                payload["ui"] = copy.deepcopy(ui_config)
-                # The app's set_uploads() knob rides the ui payload; mirror it to the top-level
-                # flag the frontend config reader already consumes.
-                payload["supports_upload"] = bool(ui_config.get("supports_upload", payload["supports_upload"]))
+            payload["ui"] = copy.deepcopy(ui_config)
+            # The application's upload policy rides the ui payload; mirror it to the top-level
+            # flag the frontend config reader already consumes.
+            payload["supports_upload"] = bool(ui_config["supports_upload"])
             # Installed extensions announce themselves: key presence under `features` is how the
             # frontend learns a feature is on. `ui.plugins` is derived — the ids of enabled
             # extensions that ship UI — so the enable list can never name code the bundle doesn't
@@ -332,30 +306,11 @@ class WebChannel:
         return router
 
 
-def extension(
-    *,
-    frontend_dir: str | Path | None = None,
-    ui: Mapping[str, Any] | None = None,
-) -> Extension:
-    """The web channel as an extension. The zero-argument form is the ``rb2.extensions`` entry
-    point: headless unless the environment hands a dist down (``RAGBITS_FRONTEND_DIST``, set by the
-    launcher) and UI payload left to the frontend's defaults. A ``RagbitsApp`` overrides both at
-    ``configure`` time; a bare ``build_fastapi_app`` caller passes them here. Sign-in is an
-    identity extension's business, not this channel's (ADR 0039)."""
-    web = WebChannel(
-        frontend_dir=Path(frontend_dir) if frontend_dir is not None else default_frontend_dir(),
-        ui=dict(ui) if ui is not None else None,
-    )
-    return Extension(id=WEB_CHANNEL_ID, configure=web.configure, channel=web.channel())
-
-
 __all__ = [
     "CONNECTIONS_FEATURE_KEY",
     "WEB_CHANNEL_ID",
+    "UIConfig",
     "WebChannel",
     "WebSurface",
-    "extension",
-    "read_run_input",
-    "relay_turn",
     "resolve_frontend_dir",
 ]

@@ -25,6 +25,7 @@ from fastapi.testclient import TestClient
 from rb2.core.adapter import AppCut, MemoryStamp
 from rb2.core.extension import discover_extensions
 from rb2.serve.app import build_fastapi_app
+from rb2.web import WebChannel
 from rb2.memory import FernetMemoryCipher, MemoryPolicy, NoMemoryCipher, explicit_request_extractor, memory
 from rb2.memory.policy import REMEMBERED_BLOCK
 from rb2.memory.store import ENTRIES
@@ -84,7 +85,9 @@ def client(db_conn, tenant, monkeypatch, adapter):
     extensions["memory"] = memory(
         cipher=FernetMemoryCipher(KEY), policy=MemoryPolicy(extractor=explicit_request_extractor)
     )
-    app = build_fastapi_app(adapters={"stub": adapter}, db=db_conn, extensions=extensions)
+    app = build_fastapi_app(
+        adapters={"stub": adapter}, db=db_conn, extensions={"web": WebChannel().extension(), **extensions}
+    )
     with TestClient(app) as test_client:
         yield test_client
 
@@ -95,7 +98,9 @@ def inert_client(db_conn, tenant, monkeypatch):
     monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
     monkeypatch.delenv(rb2.memory.KEY_ENV, raising=False)
     monkeypatch.delenv(rb2.memory.ENABLED_ENV, raising=False)
-    app = build_fastapi_app(adapters={}, db=db_conn, extensions=discover_extensions())
+    app = build_fastapi_app(
+        adapters={}, db=db_conn, extensions={"web": WebChannel().extension(), **discover_extensions()}
+    )
     with TestClient(app) as test_client:
         yield test_client
 
@@ -205,7 +210,7 @@ def test_an_unidentified_caller_is_refused(db_conn, tenant, monkeypatch):
     monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
     extensions = discover_extensions()
     extensions["memory"] = memory(cipher=FernetMemoryCipher(KEY))
-    app = build_fastapi_app(adapters={}, db=db_conn, extensions=extensions)
+    app = build_fastapi_app(adapters={}, db=db_conn, extensions={"web": WebChannel().extension(), **extensions})
     app.dependency_overrides[get_principal] = lambda: Principal(user_id="", tenant_key=tenant)
     with TestClient(app) as anonymous:
         assert anonymous.get("/api/memory").status_code == 401
@@ -290,7 +295,9 @@ def test_a_custom_policy_owns_persistence(db_conn, tenant, monkeypatch):
     monkeypatch.setenv("RAGBITS_USER_ID", "alice")
     extensions = discover_extensions()
     extensions["memory"] = memory(cipher=FernetMemoryCipher(KEY), policy=AuditedPolicy())
-    app = build_fastapi_app(adapters={"stub": StubAdapter()}, db=db_conn, extensions=extensions)
+    app = build_fastapi_app(
+        adapters={"stub": StubAdapter()}, db=db_conn, extensions={"web": WebChannel().extension(), **extensions}
+    )
     with TestClient(app) as client:
         response = client.post("/agui", json=_run("conv-audit", "hi there"))
 

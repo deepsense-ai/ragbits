@@ -9,7 +9,7 @@ from conftest import SIGN_IN_ENV
 from fastapi.testclient import TestClient
 from rb2.auth import AuthSessionStore, User, auth
 from rb2.auth.backends import new_session
-from rb2.web import extension as web_extension
+from rb2.auth.registry import PasswordSignInProvider
 from rb2.serve.app import build_fastapi_app
 from rb2.serve.identity import Principal
 from rb2.web import WebChannel
@@ -25,7 +25,9 @@ def _clean_env(monkeypatch, tenant):
 
 
 def _signed_in_client(db_conn, **kwargs) -> tuple[TestClient, str]:
-    app = build_fastapi_app(adapters={}, db=db_conn, extensions={"auth": auth(**kwargs), "web": web_extension()})
+    app = build_fastapi_app(
+        adapters={}, db=db_conn, extensions={"auth": auth(**kwargs), "web": WebChannel().extension()}
+    )
     client = TestClient(app)
     session = new_session(User(user_id="status-user", username="ada"), provider="google", expiry_hours=1)
     session_id = asyncio.run(AuthSessionStore(db_conn).create_session(session))

@@ -17,6 +17,9 @@ BRAND = "ragbits"
 #: Human-facing display name.
 BRAND_DISPLAY = "Ragbits"
 
+#: Where the documentation lives — linked from the welcome screen a server with no channel serves.
+DOCS_URL = "https://github.com/deepsense-ai/ragbits/blob/main/docs"
+
 #: Prefix for every environment variable the serving layer reads (``RAGBITS_AUTH_DISABLED``, ...).
 ENV_PREFIX = "RAGBITS_"
 

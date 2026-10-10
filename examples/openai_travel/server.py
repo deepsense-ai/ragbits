@@ -35,6 +35,7 @@ import rb2.permissions
 # Runnable as a script: examples/openai_travel/ is sys.path[0], so `agent` imports as a sibling.
 from agent import build_travel_agent
 from agents import Runner
+from rb2.adapters.openai import build_tools
 from rb2.auth import auth
 from rb2.auth.config import declared_roles
 from rb2.connections import GOOGLE, OAuth2Resolver, connections
@@ -172,18 +173,21 @@ async def flight_search(
     yield result  # terminate by yielding the RunResultStreaming handle (the adapter reads memory/usage off it)
 
 
-app.set_welcome(
-    title="Where are we flying?",
-    message="I search flights, compare fares, and plan the trip step by step — watch the plan build as I work.",
+app.add_channel(
+    WebChannel()
+    .set_welcome(
+        title="Where are we flying?",
+        message="I search flights, compare fares, and plan the trip step by step — watch the plan build as I work.",
+    )
+    .set_conversation_starters(
+        [
+            "Find me a flight from Warsaw to Tokyo next month",
+            "What's the cheapest way to get to Lisbon this weekend?",
+            "Plan a two-city Europe trip under $800",
+        ]
+    )
+    .set_themes(["deepsense", "deepsense-dark", "default"], default="deepsense")
 )
-app.set_conversation_starters(
-    [
-        "Find me a flight from Warsaw to Tokyo next month",
-        "What's the cheapest way to get to Lisbon this weekend?",
-        "Plan a two-city Europe trip under $800",
-    ]
-)
-app.set_themes(["deepsense", "deepsense-dark", "default"], default="ragbits")
 
 
 if __name__ == "__main__":

@@ -34,7 +34,7 @@ from rb2 import Epilogue, annotations_card, text_message
 from rb2.annotations import Annotator, TurnText, normalize_stored_annotations, single_label
 from rb2.annotations.serve import annotations as annotations_extension
 from rb2.core.adapter import AppCut, MemoryStamp
-from rb2.web import extension as web_extension
+from rb2.history.tables import CONVERSATIONS, TURNS
 from rb2.serve.app import build_fastapi_app
 from rb2.web import WebChannel
 
@@ -89,9 +89,9 @@ def _client(
             adapters={"stub": adapter or StubAdapter()},
             db=db_conn,
             # Annotation is a serve extension now; the epilogue stays core.
-            extensions={"web": web_extension(), "annotations": annotations_extension(**annotators)}
+            extensions={"web": WebChannel().extension(), "annotations": annotations_extension(**annotators)}
             if annotators
-            else {"web": web_extension()},
+            else {"web": WebChannel().extension()},
             epilogue=epilogue,
             classify_inline=classify_inline,
             epilogue_budget_s=budget_s,
@@ -341,7 +341,7 @@ async def test_disconnect_during_inline_classify_cancels_it_and_stores_nothing(d
     app = build_fastapi_app(
         adapters={"stub": StubAdapter()},
         db=db_conn,
-        extensions={"web": web_extension(), "annotations": annotations_extension(**annotators)},
+        extensions={"web": WebChannel().extension(), "annotations": annotations_extension(**annotators)},
         epilogue=[annotations_card],
         classify_inline=True,
     )

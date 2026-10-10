@@ -83,13 +83,21 @@ def declared_host_apps() -> dict[str, Path]:
     """``{extension id: app_dir}`` for every installed extension whose channel declares a host app.
 
     The host app is declared, not hardcoded (ADR 0034): the channel serving an SPA says where
-    its source is, and this tool composes into it. Discovery again — the same path as
-    :func:`installed_ui_dirs` — so a build never depends on server code."""
-    return {
+    its source is, and this tool composes into it. The web channel ships in the wheel but is no
+    discovered extension — an application adds it (ADR 0160) — so its host app is read off a
+    default ``WebChannel``; every other channel is found by discovery, the same path as
+    :func:`installed_ui_dirs`, so a build never depends on an application's main file."""
+    from rb2.web import WEB_CHANNEL_ID, WebChannel
+
+    declared = {
         ext_id: Path(ext.channel.app_dir)
         for ext_id, ext in discover_extensions().items()
         if ext.channel is not None and ext.channel.app_dir is not None
     }
+    web_app_dir = WebChannel().channel().app_dir
+    if web_app_dir is not None:
+        declared.setdefault(WEB_CHANNEL_ID, Path(web_app_dir))
+    return dict(sorted(declared.items()))
 
 
 def workspace_root(app_dir: Path) -> Path:

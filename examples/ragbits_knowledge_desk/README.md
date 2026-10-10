@@ -2,9 +2,10 @@
 
 The proof that **v1 applications run on v2**. `chat.py` is a v1 `ChatInterface` — the class you
 would point `ragbits api run chat:KnowledgeDesk` at — and it does not import rb2 anywhere.
-`server.py` mounts it in one line:
+`server.py` adds the web channel and mounts it in one line:
 
 ```python
+app = rb2.create_app().add_channel(WebChannel())
 serve_chat_interface(app, KnowledgeDesk, name="knowledge_desk")
 ```
 

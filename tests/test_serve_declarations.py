@@ -8,7 +8,7 @@ import rb2
 from fastapi.testclient import TestClient
 from rb2.core.extension import Extension
 from rb2.core.registration import clear_registry
-from rb2.web import extension as web_extension
+from rb2.web import WebChannel
 
 
 @pytest.fixture(autouse=True)
@@ -40,7 +40,7 @@ def _declared_only_feature() -> tuple[Extension, dict]:
 
 def test_an_installed_but_undeclared_feature_publishes_itself_off(db_conn):
     ext, state = _declared_only_feature()
-    server = rb2.create_app().fastapi(db=db_conn, extensions={"memory": ext, "web": web_extension()})
+    server = rb2.create_app().fastapi(db=db_conn, extensions={"memory": ext, "web": WebChannel().extension()})
     assert state["options"] is None
     with TestClient(server) as client:
         assert client.get("/api/config").json()["features"]["memory"] == {"enabled": False}
@@ -51,7 +51,7 @@ def test_a_declaration_reaches_configure_and_turns_the_feature_on(db_conn):
     app = rb2.create_app().declare("memory", max_items=50)
     assert app.declaration("memory") == {"max_items": 50}
     assert app.declaration("skills") is None
-    server = app.fastapi(db=db_conn, extensions={"memory": ext, "web": web_extension()})
+    server = app.fastapi(db=db_conn, extensions={"memory": ext, "web": WebChannel().extension()})
     assert state["options"] == {"max_items": 50}
     with TestClient(server) as client:
         assert client.get("/api/config").json()["features"]["memory"] == {"enabled": True, "max_items": 50}
@@ -95,7 +95,7 @@ def test_search_activation_uses_its_factory_and_disable_switches(db_conn, monkey
         "discover_extensions",
         lambda: {
             "search": search(conversation_limit=20, result_limit=5),
-            "web": web_extension(),
+            "web": WebChannel().extension(),
         },
     )
     app = rb2.create_app()

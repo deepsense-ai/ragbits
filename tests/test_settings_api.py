@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 from pydantic import BaseModel, ConfigDict, Field, create_model
 from rb2.core.extension import discover_extensions
 from rb2.serve.app import build_fastapi_app
+from rb2.web import WebChannel
 from rb2.settings.schema import (
     MAX_SETTING_ABS,
     MAX_SETTING_CHARS,
@@ -52,7 +53,7 @@ def client(db_conn, tenant, monkeypatch):
     rb2.settings.register(app_stub, form=FORM)
     settings_ext.configure(app_stub)
 
-    app = build_fastapi_app(adapters={}, db=db_conn, extensions=extensions)
+    app = build_fastapi_app(adapters={}, db=db_conn, extensions={"web": WebChannel().extension(), **extensions})
     with TestClient(app) as test_client:
         yield test_client
 
@@ -130,7 +131,7 @@ def undeclared_client(db_conn, tenant, monkeypatch):
     monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
     extensions = discover_extensions()
     extensions["settings"].configure(type("AppStub", (), {})())
-    app = build_fastapi_app(adapters={}, db=db_conn, extensions=extensions)
+    app = build_fastapi_app(adapters={}, db=db_conn, extensions={"web": WebChannel().extension(), **extensions})
     with TestClient(app) as test_client:
         yield test_client
 
@@ -172,7 +173,7 @@ def test_an_unidentified_caller_is_refused(db_conn, tenant, monkeypatch):
     rb2.settings.register(app_stub, form=FORM)
     extensions["settings"].configure(app_stub)
 
-    app = build_fastapi_app(adapters={}, db=db_conn, extensions=extensions)
+    app = build_fastapi_app(adapters={}, db=db_conn, extensions={"web": WebChannel().extension(), **extensions})
     app.dependency_overrides[get_principal] = lambda: Principal(user_id="", tenant_key=tenant)
 
     with TestClient(app) as anonymous:
@@ -279,7 +280,7 @@ def number_client(db_conn, tenant, monkeypatch):
     app_stub = type("AppStub", (), {})()
     rb2.settings.register(app_stub, form=NumberPrefs.model_json_schema())
     extensions["settings"].configure(app_stub)
-    app = build_fastapi_app(adapters={}, db=db_conn, extensions=extensions)
+    app = build_fastapi_app(adapters={}, db=db_conn, extensions={"web": WebChannel().extension(), **extensions})
     with TestClient(app) as test_client:
         yield test_client
 

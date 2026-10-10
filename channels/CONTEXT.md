@@ -11,8 +11,22 @@ renders are Conversation's words.
 The extension part a user talks to an agent through — a transport that admits a user, feeds the
 runtime one user message per turn and renders the resulting events however its medium can. One
 extension is at most one channel, named by the extension's id; it imports only the runtime and
-never vouches for a principal.
+never vouches for a principal. None is on by default: an application adds its channels —
+`add_channel(...)`, one per id — and reads one back with `channel(id)` (ADR 0160). An app with no
+channel is allowed and serves the welcome screen.
 _Avoid_: endpoint, transport (bare), adapter (how an agent runs), frontend
+
+**AG-UI endpoint**:
+`POST /agui` — the common interface every client and channel consumes to start a turn, served by
+`rb2.serve` on every server whether or not any channel was added (ADR 0160). Not a channel's
+route; a turn started there is still stamped with the channel id `web`.
+_Avoid_: the web channel's endpoint, chat API, `/agui` channel
+
+**Welcome screen**:
+What `/` serves on a server with no channel at all: the admin console's link when the launcher
+handed one down, the docs, and *Add a channel* — the snippet to paste and a coding-agent command
+that adds one. Replaced by the first channel added; configures nothing.
+_Avoid_: landing page, placeholder, default UI
 
 **Channel parts**:
 What a channel may contribute — `mount` (routes on the HTTP app) and `start` (a long-lived task
@@ -20,13 +34,30 @@ for the server's lifetime, cancelled on shutdown); either or both.
 _Avoid_: capability, hooks, lifecycle
 
 **Web channel**:
-The channel that ships: AG-UI over HTTP and SSE at `/agui`, plus the host app it serves.
-_Avoid_: the frontend, chat backend, HTTP channel
+The channel that ships in the wheel: the host app it serves and the `/api/config` that app boots
+on. Off until an application adds it (`add_channel(WebChannel()...)`, ADR 0160); its `WebChannel`
+holds its dist and its UI payload, and nothing in the environment configures it. It publishes the
+application's upload policy but does not own it, and it does not own the AG-UI endpoint.
+_Avoid_: the frontend, chat backend, HTTP channel, UI config (as the app's)
 
 **Headless**:
-The web channel with no built widget — AG-UI still served for a client that brings its own UI.
-Not a separate channel.
+An added web channel that names no dist — `/api/config` served, no SPA, for a client that brings
+its own UI. Not a separate channel, and not a server with no channel (that one serves the welcome
+screen). `RAGBITS_FRONTEND_DIST` does not change it: only the dist the main file names does.
 _Avoid_: API-only mode, backend mode
+
+**Dist**:
+The host app's built output a web channel serves same-origin behind every API route — named on
+the channel and nowhere else (`WebChannel.set_frontend`); `None` is headless. A launcher or an agent
+image hands one down as `RAGBITS_FRONTEND_DIST`, which the main file passes on.
+_Avoid_: frontend dir, bundle, build (bare)
+
+**UI payload**:
+What the web channel serves as `/api/config.ui` for the host app to render around the conversation
+— title, welcome text, conversation starters, themes, the console link (`UIConfig`), plus the
+upload policy it publishes for the application and the derived web-surface ids. The web channel's,
+not the application's (ADR 0160).
+_Avoid_: UI config (as the app's), app settings, frontend config
 
 **Host app**:
 The SPA the enabled web channel declares and serves — built once at image build with every
@@ -91,6 +122,6 @@ conversation survives closing and reopening.
 _Avoid_: bubble, chat launcher, modal
 
 **Conversation starter**:
-A server-configured prompt chip offered before the first message — part of the UI configuration
-the server owns, beside welcome text, themes and enabled web surfaces.
+A server-configured prompt chip offered before the first message — part of the web channel's UI
+payload, beside welcome text, themes and enabled web surfaces.
 _Avoid_: suggestion, quick reply, prompt template

@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 import rb2
+from rb2.web import WebChannel
 from rb2.simulations import SqliteSimulationStore, simulations
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -14,7 +15,7 @@ from targets import registrations  # noqa: E402
 
 
 def build() -> rb2.RagbitsApp:
-    app = rb2.create_app(welcome_title="Agent simulation lab")
+    app = rb2.create_app().add_channel(WebChannel().set_welcome(title="Agent simulation lab"))
     app.use(
         simulations(
             *registrations(os.getenv("SIMULATION_MODEL")),

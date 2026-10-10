@@ -21,7 +21,7 @@ from fastapi.testclient import TestClient
 from launcher_credential import Launcher
 from rb2.serve.app import build_fastapi_app
 from rb2.serve.application import RagbitsApp
-from rb2.web import extension as web_extension
+from rb2.web import WebChannel
 from rb2.analytics import (
     Column,
     Dataset,
@@ -160,7 +160,7 @@ def _client(db, monkeypatch, extension, *, signed: bool = True):
     monkeypatch.setenv("RAGBITS_LAUNCHER_PUBLIC_KEY", stub.public_key)
     monkeypatch.setenv("RAGBITS_INSTANCE_ID", stub.instance)
     extension.configure(SimpleNamespace(agents=lambda: {"classifier": object()}))
-    app = build_fastapi_app(adapters={}, db=db, extensions={"web": web_extension(), "analytics": extension})
+    app = build_fastapi_app(adapters={}, db=db, extensions={"web": WebChannel().extension(), "analytics": extension})
     headers = stub.headers(SCOPE_ANALYTICS) if signed else {}
     with TestClient(app, headers=headers) as client:
         yield client

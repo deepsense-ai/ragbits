@@ -23,7 +23,7 @@ from rb2.core.extension import (
     normalize_extensions,
 )
 from rb2.serve.app import build_fastapi_app
-from rb2.web import extension as web_extension
+from rb2.web import WebChannel
 from rb2.web.surface import UI_MANIFEST_NAME, WebSurface, web_plugin_ids
 
 
@@ -61,7 +61,7 @@ def test_extension_router_config_and_ui_plugins_are_wired(tmp_path: Path, app_db
         config=lambda: {"knob": 7},
         lifespan=lifespan,
     )
-    app = build_fastapi_app(adapters={}, extensions={"web": web_extension(), "demo": ext}, **app_db)
+    app = build_fastapi_app(adapters={}, extensions={"web": WebChannel().extension(), "demo": ext}, **app_db)
     with TestClient(app) as client:
         assert events == ["enter"]
         assert client.get("/api/ext-ping").json() == {"pong": True}
@@ -73,7 +73,7 @@ def test_extension_router_config_and_ui_plugins_are_wired(tmp_path: Path, app_db
 
 
 def test_no_extensions_still_serves_empty_features(app_db):
-    app = build_fastapi_app(adapters={}, extensions={"web": web_extension()}, **app_db)
+    app = build_fastapi_app(adapters={}, extensions={"web": WebChannel().extension()}, **app_db)
     with TestClient(app) as client:
         config = client.get("/api/config").json()
         assert config["features"] == {"web": {}}  # only the channel itself
@@ -88,7 +88,7 @@ def test_extension_config_is_snapshotted_at_build(app_db):
         return {"n": len(calls)}
 
     app = build_fastapi_app(
-        adapters={}, extensions={"web": web_extension(), "demo": Extension(id="demo", config=config)}, **app_db
+        adapters={}, extensions={"web": WebChannel().extension(), "demo": Extension(id="demo", config=config)}, **app_db
     )
     with TestClient(app) as client:
         assert client.get("/api/config").json()["features"]["demo"] == {"n": 1}
@@ -109,18 +109,18 @@ def test_ui_manifest_missing_extension_ui_fails_boot(tmp_path: Path):
     dist = _dist(tmp_path, {"plugins": ["other"]})
     ext = Extension(id="demo", surfaces={"web": WebSurface(ui_dir=tmp_path / "ui")})
     with pytest.raises(ValueError, match="does not bundle the UI of enabled extension"):
-        build_fastapi_app(adapters={}, extensions={"web": web_extension(frontend_dir=dist), "demo": ext})
+        build_fastapi_app(adapters={}, extensions={"web": WebChannel(frontend_dir=dist).extension(), "demo": ext})
 
 
 def test_ui_manifest_superset_and_legacy_dist_boot(tmp_path: Path, caplog):
     ext = Extension(id="demo", surfaces={"web": WebSurface(ui_dir=tmp_path / "ui")})
     # A dist bundling MORE than this server enables is fine — ui.plugins just won't name it.
     dist = _dist(tmp_path, {"plugins": ["demo", "extra"]})
-    build_fastapi_app(adapters={}, extensions={"web": web_extension(frontend_dir=dist), "demo": ext})
+    build_fastapi_app(adapters={}, extensions={"web": WebChannel(frontend_dir=dist).extension(), "demo": ext})
     # A legacy dist (no manifest) warns instead of failing: it predates ragbits-ui build.
     legacy = _dist(tmp_path / "legacy", None)
     with caplog.at_level("WARNING", logger="serve"):
-        build_fastapi_app(adapters={}, extensions={"web": web_extension(frontend_dir=legacy), "demo": ext})
+        build_fastapi_app(adapters={}, extensions={"web": WebChannel(frontend_dir=legacy).extension(), "demo": ext})
     assert any(UI_MANIFEST_NAME in message for message in caplog.messages)
 
 
@@ -156,7 +156,7 @@ def test_extension_maps_are_validated_and_sorted():
 
 def test_fastapi_builder_rejects_extension_aliases():
     with pytest.raises(ValueError, match="does not match Extension.id"):
-        build_fastapi_app(adapters={}, extensions={"web": web_extension(), "alias": Extension(id="actual")})
+        build_fastapi_app(adapters={}, extensions={"web": WebChannel().extension(), "alias": Extension(id="actual")})
 
 
 def test_entry_point_name_must_match_extension_id(monkeypatch):
@@ -215,7 +215,7 @@ def test_ragbits_app_use_disable_and_configure(monkeypatch, app_db):
 
     configured: list[object] = []
     ext = Extension(id="demo", config=lambda: {"on": True}, configure=configured.append)
-    app = rb2.create_app().use(ext)
+    app = rb2.create_app().use(ext).add_channel(WebChannel())  # /api/config is the web channel's
     fastapi_app = app.fastapi(adapters={}, **app_db)
     with TestClient(fastapi_app) as client:
         # discovery brings every installed extension (e.g. otel); use() adds ours alongside

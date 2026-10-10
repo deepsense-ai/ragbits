@@ -1,14 +1,16 @@
-"""The application object: ``rb2.create_app()`` — agents plus the UI the server tells the
-frontend to render.
+"""The application object: ``rb2.create_app()`` — agents plus the channels users reach them by.
 
 This is the primary way to build a ragbits server. The app owns its own agent registry (no
-process-global state) and the UI configuration that the frontend reads from ``GET /api/config``:
-the welcome header, the conversation starters, and which themes the theme switcher offers.
-(Which frontend plugins are enabled is not configured here — it is derived from the installed
-extensions that ship UI; see ``rb2.core.extension``. The UI itself is the web channel's,
-``rb2.web``, which reads this app's settings at build.)
+process-global state), its channels (ADR 0160) and the application-wide policies every turn is
+judged by — uploads, the epilogue. A channel is only there when the app adds it: the web channel
+(``rb2.web``: the chat SPA and ``/api/config``) is one channel among others, and its dist and the
+UI payload it serves are its own configuration, not the app's. ``POST /agui`` is not a channel's —
+every app serves it — and an app with no channel at all serves a welcome screen at ``/``. (Which
+frontend plugins are enabled is not configured here — it is derived from the installed extensions
+that ship UI; see ``rb2.core.extension``.)
 
     import rb2
+    from rb2.web import WebChannel
 
     app = rb2.create_app()
 
@@ -16,9 +18,12 @@ extensions that ship UI; see ``rb2.core.extension``. The UI itself is the web ch
     async def flight_search(user_input, agui_history, agent_history, user_context, settings):
         ...yield framework-native events...
 
-    app.set_welcome(title="Where to next?", message="Ask about flights and fares.")
-    app.set_conversation_starters(["Find me a flight to Tokyo", "Plan a weekend in Rome"])
-    app.set_themes(["deepsense", "deepsense-dark", "deepsense-system", "default"], default="ragbits")
+    app.add_channel(
+        WebChannel()
+        .set_welcome(title="Where to next?", message="Ask about flights and fares.")
+        .set_conversation_starters(["Find me a flight to Tokyo", "Plan a weekend in Rome"])
+        .set_themes(["deepsense", "deepsense-dark", "deepsense-system", "default"], default="deepsense")
+    )
 
     app.run()
 """
@@ -26,10 +31,9 @@ extensions that ship UI; see ``rb2.core.extension``. The UI itself is the web ch
 from __future__ import annotations
 
 import copy
-import os
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, overload
 
@@ -39,6 +43,10 @@ from rb2.core.epilogue import DEFAULT_EPILOGUE_BUDGET_S, EpilogueProducer
 from rb2.core.extension import Extension, RestPlacement
 from rb2.core.feature_flags import refuse_unflaggable
 from rb2.core.registration import AgentFunction, AgentRegistration, build_adapters_for, register_agent, rosters_for
+
+# The web channel's UI payload, defined beside it and re-exported here (ADR 0160).
+from rb2.web.ui import UIConfig as UIConfig
+from rb2.web.ui import display_name as display_name
 
 from .mounts import LifespanFactory, Mount, MountRegistry, StaticSite
 
@@ -50,79 +58,9 @@ if TYPE_CHECKING:
     from rb2.core.extension import ExtensionRoster
     from rb2.core.persistence import PersistencePolicy
     from rb2.history.memory_journal import PayloadCipher
+    from rb2.web import WebChannel
 
     from .feature_plan import FeaturePlan
-
-
-def display_name(registered: str | None) -> str | None:
-    """A registered name as a header should read it: ``trip-concierge`` → ``Trip concierge project``.
-
-    Applied only to the name an agent is *published under*, never to a title an app set for itself:
-    a deployment that named itself has already decided how it wants to be read, and appending to
-    that would be second-guessing it.
-
-    Note for the vocabulary (``launcher/CONTEXT.md``): the glossary's word for a registered
-    deployment is **agent**, and lists "project" under its _Avoid_ line. The header says "project"
-    at the maintainer's request — user-facing copy, deliberately chosen — and this is the one place
-    to change it if the glossary should win.
-    """
-    if not registered:
-        return None
-    words = registered.replace("_", " ").replace("-", " ").strip()
-    if not words:
-        return None
-    return f"{words[0].upper()}{words[1:]} project"
-
-
-@dataclass
-class UIConfig:
-    """What the frontend renders around the conversation — served verbatim as ``/api/config.ui``.
-
-    ``conversation_starters`` left empty means the frontend keeps its own defaults (the demo
-    scenario chips); ``themes`` is the switcher's cycle order and ``default_theme`` what a fresh
-    browser starts on.
-
-    The shipped set leads with ``ragbits`` (the product look) and its dark half, then keeps
-    ``default`` — the protocol-console theme — as the third stop in the cycle. A name here is
-    only a promise that the frontend bundle carries a matching stylesheet; the server never
-    validates it beyond ``default_theme`` being one of ``themes``.
-    """
-
-    #: What the chat header calls this deployment. Left unset, the frontend shows the name the
-    #: launcher publishes the agent under (``rb2.config.served_as``) — the project's own name,
-    #: which is what a reader needs when one origin serves five of them. Set it to override that
-    #: with a display name of the app's choosing.
-    title: str | None = None
-    welcome_title: str | None = None
-    welcome_message: str | None = None
-    conversation_starters: list[str] = field(default_factory=list)
-    themes: list[str] = field(default_factory=lambda: ["deepsense", "deepsense-dark", "deepsense-system", "default"])
-    default_theme: str = "deepsense"
-    uploads: bool = False
-    # The application's attachment caps (ADR 0102); ``None`` publishes core's defaults.
-    upload_limits: UploadLimits | None = None
-    # Where the deployment's admin console lives (ADR 0142). ``None`` defers to the launcher, which
-    # hands a supervised project its console's URL as ``RAGBITS_CONSOLE_URL``; with neither, nothing
-    # is published and the widget offers no console link.
-    console_url: str | None = None
-
-    def to_payload(self) -> dict[str, Any]:
-        from rb2.config import served_as
-
-        payload = {
-            # Resolved here rather than at construction: the launcher sets `BASE_URL` in the
-            # environment the app is *served* in, which an app built at import time cannot read.
-            "title": self.title or display_name(served_as()),
-            "welcome": {"title": self.welcome_title, "message": self.welcome_message},
-            "conversation_starters": list(self.conversation_starters),
-            "themes": {"available": list(self.themes), "default": self.default_theme},
-            "supports_upload": self.uploads,
-        }
-        if self.uploads:
-            payload["upload_limits"] = (self.upload_limits or UploadLimits()).to_payload()
-        if console_url := self.console_url or os.getenv("RAGBITS_CONSOLE_URL", "").strip():
-            payload["console_url"] = console_url
-        return payload
 
 
 _EXTENSION_ID = re.compile(r"[a-z][a-z0-9_]*")
@@ -182,13 +120,14 @@ def in_debug(normal: Extension | Disabled | FeatureFlagged, *, debug: Extension 
 class RagbitsApp:
     """Agents + UI config + the server that exposes both. Build with :func:`create_app`."""
 
-    def __init__(self, ui: UIConfig | None = None) -> None:
-        self.ui = ui or UIConfig()
+    def __init__(self) -> None:
         self._registry: dict[str, AgentRegistration] = {}
         self._epilogue: list[EpilogueProducer] = []
         self._epilogue_classify_inline: bool = False
         self._epilogue_budget_s: float = DEFAULT_EPILOGUE_BUDGET_S
-        self._frontend_dir: Path | None = None
+        self._uploads: bool = False
+        self._upload_limits: UploadLimits | None = None
+        self._channels: dict[str, WebChannel | Extension] = {}
         self._extension_overrides: dict[str, Extension] = {}
         self._disabled_extensions: set[str] = set()
         self._routers: list[tuple[Any, str]] = []
@@ -254,7 +193,7 @@ class RagbitsApp:
 
         ``html=True`` serves ``index.html`` for a directory request, the way a built MkDocs or
         Sphinx site expects. The directory is checked at boot (``fastapi()``), the same policy as
-        ``set_frontend``: a ``required`` site that is missing fails the boot naming the path; with
+        the web channel's dist: a ``required`` site that is missing fails the boot naming the path; with
         ``required=False`` a missing directory logs a warning and the path stays unclaimed, for a
         site that exists in the image but not in every developer's checkout.
         """
@@ -351,46 +290,81 @@ class RagbitsApp:
     def tasks(self) -> dict[str, BackgroundTask]:
         return dict(self._background)
 
-    # --- UI configuration ------------------------------------------------------------------
+    # --- channels (ADR 0160) -----------------------------------------------------------------
 
-    def set_title(self, title: str | None) -> RagbitsApp:
-        """What the chat header calls this deployment. Unset, it is the name the launcher serves
-        this agent under — set it only to show something other than that."""
-        self.ui.title = title
-        return self
+    def add_channel(self, channel: WebChannel | Extension) -> RagbitsApp:
+        """Serve one more way for a user to reach the agents: a **channel** (ADR 0034, ADR 0160).
 
-    def set_welcome(self, title: str | None = None, message: str | None = None) -> RagbitsApp:
-        """The empty-state header the frontend shows before the first message."""
-        self.ui.welcome_title = title
-        self.ui.welcome_message = message
-        return self
+        ``channel`` is the web channel's configuration (:class:`rb2.web.WebChannel` — the host
+        app, its dist and the UI payload it serves), or any :class:`Extension` that contributes a
+        ``channel`` part: a socket-mode chat bot, an MCP surface, an inbound webhook. It is
+        installed under its extension id. Nothing is on by default: an app that adds no channel
+        serves the AG-UI endpoint and the HTTP API, plus a welcome screen at ``/``. Returns the
+        app, so channels join the chain::
 
-    def set_conversation_starters(self, starters: list[str]) -> RagbitsApp:
-        """The clickable prompt chips under the welcome message."""
-        self.ui.conversation_starters = list(starters)
-        return self
+            app = (
+                rb2.create_app()
+                .agent(name="travel", handler=travel)
+                .add_channel(WebChannel().set_frontend(dist).set_title("Travel"))
+                .add_channel(chat_bot_channel(token=token))
+            )
 
-    def set_themes(self, themes: list[str], *, default: str | None = None) -> RagbitsApp:
-        """Which themes the frontend's switcher offers (and which one a fresh browser starts on)."""
-        if not themes:
-            raise ValueError("at least one theme is required")
-        self.ui.themes = list(themes)
-        self.ui.default_theme = default if default is not None else themes[0]
-        if self.ui.default_theme not in self.ui.themes:
-            raise ValueError(f"default theme {self.ui.default_theme!r} is not in {self.ui.themes!r}")
-        return self
-
-    def set_console_url(self, url: str | None) -> RagbitsApp:
-        """Where the widget's *Admin console* workspace entry links (ADR 0142).
-
-        An override: a project the launcher supervises is handed its console's URL
-        (``RAGBITS_CONSOLE_URL``) and needs no call. Relative to the API origin or absolute; ``None``
-        restores the launcher's answer. The link is offered only to a signed-in user the
-        permissions extension reports as holding the admin scope — the console then signs them in
-        on its own terms.
+        One channel per id: adding a second under an id already added is refused — configure the
+        first through :meth:`channel` instead. A :class:`WebChannel` stays live after it is added:
+        a setter called on it later is what the server serves.
         """
-        self.ui.console_url = url or None
+        from rb2.web import WebChannel
+
+        if isinstance(channel, WebChannel):
+            extension = channel.extension()
+        elif isinstance(channel, Extension):
+            if channel.channel is None:
+                raise ValueError(f"extension {channel.id!r} contributes no channel; install it with use()")
+            extension = channel
+        else:
+            raise TypeError(f"add_channel() takes a WebChannel or a serve Extension, got {type(channel).__name__}")
+        if extension.id in self._channels:
+            raise ValueError(
+                f"a channel {extension.id!r} was already added to this app; "
+                f"configure it with app.channel({extension.id!r})"
+            )
+        self._extension_overrides[extension.id] = extension
+        self._channels[extension.id] = channel
         return self
+
+    @overload
+    def channel(self, channel_id: Literal["web"]) -> WebChannel: ...
+
+    @overload
+    def channel(self, channel_id: str) -> WebChannel | Extension: ...
+
+    def channel(self, channel_id: str) -> WebChannel | Extension:
+        """The channel this app added under ``channel_id`` — to read it back or configure it in
+        place: ``app.channel("web").set_title("Travel")``.
+
+        Only what was added answers (``add_channel``, or ``use`` of an extension with a channel
+        part); otherwise ``KeyError``, naming ``add_channel``. The web channel is no exception:
+        it is not on by default.
+        """
+        from rb2.web import WEB_CHANNEL_ID, WebChannel
+
+        found = self._channels.get(channel_id)
+        if found is None:
+            added = ", ".join(sorted(self._channels)) or "none"
+            hint = "app.add_channel(WebChannel()...)" if channel_id == WEB_CHANNEL_ID else "app.add_channel(...)"
+            raise KeyError(f"no channel {channel_id!r} was added to this app (added: {added}); add it with {hint}")
+        if channel_id == WEB_CHANNEL_ID and not isinstance(found, WebChannel):
+            raise TypeError(
+                "the web channel was installed as a bare Extension (use(...)); "
+                "add a WebChannel instead to configure it through the app"
+            )
+        return found
+
+    def channels(self) -> dict[str, WebChannel | Extension]:
+        """The channels added to this app by id, in the order they were added."""
+        return dict(self._channels)
+
+    # --- uploads: the application's, judged on every channel's turns (ADR 0102, ADR 0160) ------
 
     def set_uploads(
         self,
@@ -401,11 +375,12 @@ class RagbitsApp:
         max_total_bytes: int | None = None,
         allowed_mime_types: Sequence[str] | None = None,
     ) -> RagbitsApp:
-        """Whether the composer offers a file picker for uploading artifacts to the agent, and
-        under which limits.
+        """Whether the application takes uploaded files, and under which limits.
 
-        Off by default. When on, ``GET /api/config`` reports ``supports_upload: true`` and the
-        frontend shows the attach button; uploaded files ride the trailing user message as native
+        Off by default. Application-wide, not a channel's: the request gate judges every turn
+        against these caps whichever channel or client started it, and each channel publishes them its own
+        way — the web channel reports ``supports_upload: true`` in ``GET /api/config`` and its
+        composer shows the attach button; uploaded files ride the trailing user message as native
         AG-UI multimodal content (ADR 0011, ADR 0005).
 
         The keyword arguments are the application's attachment caps (ADR 0102): the request gate
@@ -414,7 +389,7 @@ class RagbitsApp:
         limits set earlier untouched, so an adapter that merely turns uploads on
         (``serve_chat_interface``) never resets what the application configured.
         """
-        self.ui.uploads = enabled
+        self._uploads = enabled
         given = {
             name: value
             for name, value in (
@@ -426,34 +401,16 @@ class RagbitsApp:
             if value is not None
         }
         if given:
-            self.ui.upload_limits = UploadLimits(**given)
+            self._upload_limits = UploadLimits(**given)
         return self
 
-    def set_frontend(self, dist: str | Path) -> RagbitsApp:
-        """Serve a built frontend (a Vite ``dist/`` directory) from this server, same-origin.
+    def uploads_enabled(self) -> bool:
+        """Whether ``set_uploads`` turned uploads on."""
+        return self._uploads
 
-        Off by default: apps that never call this serve the API surface only, and the UI runs
-        wherever it likes (the Vite dev server, a CDN) talking to this server cross-origin. Calling
-        it mounts the directory as a single-page app behind every API route, so ``GET /`` serves the
-        chat UI from the same origin as ``/agui`` and ``/api/*`` — which is what makes cookie-based
-        sign-in work without cross-origin cookie caveats: the session cookie set by the OAuth2
-        callback and every credentialed fetch share one host.
-
-        The path is validated at boot (``fastapi()``), not here — same policy as connections: a
-        missing build fails loudly at startup, naming the fix, instead of 404ing at first visit.
-        """
-        self._frontend_dir = Path(dist)
-        return self
-
-    def frontend_dir(self) -> Path | None:
-        """The dist the web channel serves: ``set_frontend``'s, else one the environment hands
-        down (``RAGBITS_FRONTEND_DIST``, set by the launcher when it starts an agent) so a
-        scaffolded agent chats out of the box instead of 404ing at ``/``; ``None`` is headless."""
-        if self._frontend_dir is not None:
-            return self._frontend_dir
-        from rb2.core.config import default_frontend_dir
-
-        return default_frontend_dir()
+    def upload_limits(self) -> UploadLimits | None:
+        """The caps ``set_uploads`` named; ``None`` leaves core's defaults to the gate."""
+        return self._upload_limits
 
     # --- epilogue ----------------------------------------------------------------------------
 
@@ -506,6 +463,12 @@ class RagbitsApp:
         if not isinstance(extension, Extension):
             raise TypeError(f"use() takes a serve Extension, got {type(extension).__name__}")
         self._extension_overrides[extension.id] = extension
+        # An extension with a channel part is a channel of this app (ADR 0160): `channel(id)`
+        # reads back what will be served, whichever of `use` and `add_channel` installed it.
+        if extension.channel is not None:
+            self._channels[extension.id] = extension
+        else:
+            self._channels.pop(extension.id, None)
         return self
 
     def declare(self, extension_id: str, **options: Any) -> RagbitsApp:
@@ -653,25 +616,6 @@ class RagbitsApp:
         uvicorn.run(self.fastapi(), **bind, **serve_shutdown_kwargs())
 
 
-def create_app(
-    *,
-    title: str | None = None,
-    welcome_title: str | None = None,
-    welcome_message: str | None = None,
-    conversation_starters: list[str] | None = None,
-    themes: list[str] | None = None,
-    default_theme: str | None = None,
-) -> RagbitsApp:
-    """Build a :class:`RagbitsApp`. Everything is also settable later via the ``set_*`` methods."""
-    app = RagbitsApp()
-    if title is not None:
-        app.set_title(title)
-    if welcome_title is not None or welcome_message is not None:
-        app.set_welcome(title=welcome_title, message=welcome_message)
-    if conversation_starters is not None:
-        app.set_conversation_starters(conversation_starters)
-    if themes is not None:
-        app.set_themes(themes, default=default_theme)
-    elif default_theme is not None:
-        app.set_themes(app.ui.themes, default=default_theme)
-    return app
+def create_app() -> RagbitsApp:
+    """Build a :class:`RagbitsApp` — no agents and no channels until the main file adds them."""
+    return RagbitsApp()

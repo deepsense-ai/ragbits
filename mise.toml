@@ -356,7 +356,7 @@ run = """
 #!/usr/bin/env bash
 set -euo pipefail
 # One consolidated server: the built chat UI is served same-origin with the API
-# (app.set_frontend), so the OAuth2 session cookie and every fetch share one host.
+# (the web channel's set_frontend), so the OAuth2 session cookie and every fetch share one host.
 (cd channels/web && npm install --no-audit --no-fund && npm run build --workspace=apps/chat)
 uv run examples/trip_concierge/server.py
 """

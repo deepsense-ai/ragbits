@@ -2,8 +2,10 @@
 
 A channel is an **extension part**, not a parallel seam: an :class:`~rb2.core.extension.Extension`
 contributes at most one :class:`Channel`, identified by the extension's own id. The web channel
-(``rb2.web`` — the chat SPA, ``/agui`` and ``/api/config``) is the first instance and ships
-in-wheel; a Slack-style surface would be a second one, installed like any other extension.
+(``rb2.web`` — the chat SPA and ``/api/config``) is the first instance and ships
+in-wheel; a Slack-style surface would be a second one. None is on by default: an application names
+the channels it serves with ``RagbitsApp.add_channel`` and reads one back with ``RagbitsApp.channel(id)``
+(ADR 0160). ``POST /agui`` is no channel's — ``rb2.serve`` serves it on every server.
 
 A channel never touches ``app.state``, never imports ``build_fastapi_app`` and never reaches a
 route: the :class:`~rb2.core.runtime.AgentRuntime` it is handed is its entire import surface.
@@ -28,7 +30,7 @@ if TYPE_CHECKING:
 class Channel:
     """What one extension contributes as a surface. Either capability, or both.
 
-    ``mount(runtime, app)`` registers routes on the HTTP app — the web SPA and ``/agui``, or an
+    ``mount(runtime, app)`` registers routes on the HTTP app — the web SPA and ``/api/config``, or an
     inbound webhook surface. ``start(runtime)`` is a long-lived task entered for the server's
     lifetime — a socket-mode style outbound connection with no public URL; it is awaited in the
     app lifespan and cancelled on shutdown. ``app_dir`` names the host SPA source this channel

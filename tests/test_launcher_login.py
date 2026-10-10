@@ -17,7 +17,7 @@ from rb2.auth import AuthConfig, AuthSessionStore, LauncherSignInProvider, SignI
 from rb2.auth.launcher_login import HOOK_PATH, HOOK_SCOPE, LauncherLogin, launcher_sign_in_description
 from rb2.auth.registry import OAuth2SignInProvider, PasswordSignInProvider
 from rb2.auth.session_store import SESSIONS
-from rb2.web import extension as web_extension
+from rb2.auth_google import GoogleOAuth2Provider
 from rb2.auth import AuthConfig, AuthSessionStore, SignInRefused, User, auth
 from rb2.auth.launcher_login import HOOK_PATH, HOOK_SCOPE, LauncherLogin
 from rb2.serve.identity import Absent, IdentityContribution, IdentityOutcome
@@ -59,7 +59,9 @@ def _clean_env(monkeypatch, tenant):
 
 
 def _client(db_conn, *, raise_server_exceptions: bool = True, **kwargs):
-    app = build_fastapi_app(adapters={}, db=db_conn, extensions={"auth": auth(**kwargs), "web": web_extension()})
+    app = build_fastapi_app(
+        adapters={}, db=db_conn, extensions={"auth": auth(**kwargs), "web": WebChannel().extension()}
+    )
     return TestClient(app, raise_server_exceptions=raise_server_exceptions)
 
 

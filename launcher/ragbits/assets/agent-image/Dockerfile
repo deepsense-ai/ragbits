@@ -75,9 +75,10 @@ RUN useradd --uid 1000 --create-home --shell /usr/sbin/nologin agent \
 
 # The frontend this image built, at a path inside this image. The contract makes it the image's
 # duty to ship and serve its own bundle (contract/agent-image/v1.md, "The frontend") — this ENV is
-# how the serve layer finds it. It is a default like any image ENV: a runtime that sets the
-# variable on the container overrides it, and `set_frontend()` in the project's own code outranks
-# both.
+# how the project's main file finds it: the serve layer reads nothing on its own, so `server.py`
+# passes it to `WebChannel.set_frontend(os.environ.get("RAGBITS_FRONTEND_DIST"))` (ADR 0160), as the
+# scaffold does. It is a default like any image ENV: a runtime that sets the variable on the
+# container overrides it.
 ENV RAGBITS_FRONTEND_DIST=/app/ui \
     RAGBITS_STATE_DIR=/var/lib/agent \
     PATH=/app/.venv/bin:$PATH

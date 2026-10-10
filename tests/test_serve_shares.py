@@ -1674,7 +1674,7 @@ async def test_the_busy_refusal_names_its_code_on_the_wire(share_client, tenant)
     """First coverage of the ``ConversationBusy`` -> wire path. Driven through ``relay_turn`` rather
     than two racing POSTs: the gate is a plain in-process set claimed synchronously, so holding the
     claim is the whole precondition, and racing real requests would only add flake."""
-    from rb2.web import relay_turn
+    from rb2.serve.agui import relay_turn
 
     share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
     runtime = share_client.app.state.runtime
@@ -1702,7 +1702,7 @@ async def test_the_busy_refusal_names_its_code_on_the_wire(share_client, tenant)
 async def test_a_second_turn_on_a_fresh_thread_id_is_refused_too(share_client, tenant):
     """The gate is keyed on the id, not on the row (``runtime.py:483-496``), so a double-submit
     carrying the same *brand-new* thread id serialises exactly like an existing conversation."""
-    from rb2.web import relay_turn
+    from rb2.serve.agui import relay_turn
 
     runtime = share_client.app.state.runtime
     principal = Principal(user_id="alice", tenant_key=tenant)

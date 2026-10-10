@@ -18,7 +18,7 @@ import signing_issuer
 from conftest import SIGN_IN_ENV
 from fastapi.testclient import TestClient
 from rb2.auth import AuthConfig, AuthSessionStore, OAuth2Provider, OAuth2SignInProvider, auth
-from rb2.web import extension as web_extension
+from rb2.auth.launcher_login import HOOK_PATH, HOOK_SCOPE, LinkProvider
 from rb2.auth.registry import ClaimsSignInProvider
 from rb2.auth_slack import TEAM_CLAIM, SlackOAuth2Provider, for_team
 from rb2.serve.app import build_fastapi_app
@@ -38,7 +38,9 @@ def _clean_env(monkeypatch, tenant):
 
 
 def _client(db_conn, **kwargs):
-    app = build_fastapi_app(adapters={}, db=db_conn, extensions={"auth": auth(**kwargs), "web": web_extension()})
+    app = build_fastapi_app(
+        adapters={}, db=db_conn, extensions={"auth": auth(**kwargs), "web": WebChannel().extension()}
+    )
     return TestClient(app)
 
 

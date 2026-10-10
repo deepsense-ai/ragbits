@@ -34,7 +34,7 @@ Every framework feature, and where it lives in this example:
 | Write-time annotations, `after` phase (ADR 0010) | `server.py` — `topic` (ranked), `stage` (single label) |
 | Turn epilogue + custom producer (ADR 0018) | `server.py` — `annotations_card` + `booking_nudge`, `classify_inline=True` |
 | Inline `text_message` events | `server.py` — `booking_nudge` |
-| UI config from `GET /api/config` | `server.py` — `set_welcome` / `set_conversation_starters` / `set_themes` / `set_uploads` |
+| UI config from `GET /api/config` | `server.py` — the web channel's `set_welcome` / `set_conversation_starters` / `set_themes`, and the app's `set_uploads` |
 | Structured outputs | `agent.py` — `ResearchFindings`, classifier `Literal` labels |
 
 And the features you get **without writing a line** just by serving: embedded-database-backed dual history
@@ -51,7 +51,7 @@ mise r examples:trip-concierge
 ```
 
 Builds the chat frontend and starts **one consolidated server** — `server.py` serves the API and
-the built UI same-origin (`app.set_frontend`). Open http://127.0.0.1:8100 to chat in the browser.
+the built UI same-origin (the web channel's `set_frontend`). Open http://127.0.0.1:8100 to chat in the browser.
 One origin means the Google sign-in session cookie is first-party for every fetch; splitting UI and
 API across hosts (e.g. `localhost:5173` vs `127.0.0.1:8100`) breaks cookie-based sign-in.
 

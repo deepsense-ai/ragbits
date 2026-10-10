@@ -29,15 +29,16 @@ import rb2
 
 # Runnable as a script: examples/ragbits_knowledge_desk/ is sys.path[0], so `chat` imports as a sibling.
 from chat import KnowledgeDesk
+from rb2.adapters.ragbits import serve_chat_interface
 from rb2.web import WebChannel
 
-app = rb2.create_app()
+# The web channel first (ADR 0160): no channel is on by default, and `serve_chat_interface` writes
+# the interface's welcome and starters onto the web channel it finds — so it must already be there.
+app = rb2.create_app().add_channel(WebChannel().set_themes(["default", "ragbits", "ragbits-dark"], default="ragbits"))
 
 # One line. The welcome title, message and starter questions all come from the v1
 # ui_customization — nothing about the app's presentation is restated here.
 serve_chat_interface(app, KnowledgeDesk, name="knowledge_desk")
-
-app.set_themes(["default", "ragbits", "ragbits-dark"], default="ragbits")
 
 
 if __name__ == "__main__":

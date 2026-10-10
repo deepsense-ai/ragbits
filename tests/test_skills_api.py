@@ -16,6 +16,7 @@ import pytest
 from fastapi.testclient import TestClient
 from rb2.core.extension import discover_extensions
 from rb2.serve.app import build_fastapi_app
+from rb2.skills import MAX_PERSONAL_SKILLS, skills
 from rb2.web import WebChannel
 
 SKILL = '---\ndescription: When the user asks for money back.\nargument-hint: "[order]"\n---\n\nRefund order $0.\n'
@@ -49,7 +50,9 @@ def app_factory(db_conn, tenant, tmp_path: Path, monkeypatch):
 
     def make(user: str) -> TestClient:
         monkeypatch.setenv("RAGBITS_USER_ID", user)
-        return TestClient(build_fastapi_app(adapters={}, db=db_conn, extensions=extensions))
+        return TestClient(
+            build_fastapi_app(adapters={}, db=db_conn, extensions={"web": WebChannel().extension(), **extensions})
+        )
 
     return make
 

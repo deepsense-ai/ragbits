@@ -20,7 +20,9 @@ from conftest import SIGN_IN_ENV
 from fastapi.testclient import TestClient
 from launcher_credential import Launcher
 from rb2.serve.app import build_fastapi_app
+from rb2.serve.configuration import resolve_extensions
 from rb2.auth.oidc import OidcDiscoveryError
+from rb2.web import WebChannel
 from rb2.auth import AuthConfig, auth
 from rb2.auth.credentials import (
     MIN_PASSWORD_LENGTH,
@@ -90,7 +92,9 @@ def password_client(monkeypatch, tenant, db_conn):
     # fixture is the deployment that has no IdP (the same trap `test_serve_auth.app_client` names).
     for var in SIGN_IN_ENV:
         monkeypatch.delenv(var, raising=False)
-    app = build_fastapi_app(adapters={}, db=db_conn)
+    app = build_fastapi_app(
+        adapters={}, db=db_conn, extensions={**resolve_extensions(), "web": WebChannel().extension()}
+    )
     with TestClient(app) as client:
         yield client
 
@@ -103,7 +107,9 @@ def no_password_client(monkeypatch, tenant, db_conn):
     monkeypatch.delenv("RAGBITS_AUTH_DISABLED", raising=False)
     for var in SIGN_IN_ENV:
         monkeypatch.delenv(var, raising=False)
-    app = build_fastapi_app(adapters={}, db=db_conn)
+    app = build_fastapi_app(
+        adapters={}, db=db_conn, extensions={**resolve_extensions(), "web": WebChannel().extension()}
+    )
     with TestClient(app) as client:
         yield client
 

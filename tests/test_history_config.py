@@ -189,31 +189,6 @@ def test_default_agent_demo_fallback(empty_registry: None) -> None:
     assert serve_config.default_agent() == "pydantic_ai"
 
 
-def test_default_frontend_dir_unset() -> None:
-    assert serve_config.default_frontend_dir() is None
-
-
-def test_default_frontend_dir_empty_string(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("RAGBITS_FRONTEND_DIST", "")
-    assert serve_config.default_frontend_dir() is None
-
-
-def test_default_frontend_dir_without_index_is_ignored(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, tmp_path: Path
-) -> None:
-    monkeypatch.setenv("RAGBITS_FRONTEND_DIST", str(tmp_path))
-    with caplog.at_level("WARNING", logger="serve"):
-        assert serve_config.default_frontend_dir() is None
-    assert "ignoring RAGBITS_FRONTEND_DIST" in caplog.text
-    assert "no index.html" in caplog.text
-
-
-def test_default_frontend_dir_built(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    (tmp_path / "index.html").write_text("<html></html>")
-    monkeypatch.setenv("RAGBITS_FRONTEND_DIST", str(tmp_path))
-    assert serve_config.default_frontend_dir() == tmp_path
-
-
 def test_serve_host(monkeypatch: pytest.MonkeyPatch) -> None:
     assert serve_config.serve_host() == "127.0.0.1"
     monkeypatch.setenv("AGUI_HOST", "0.0.0.0")

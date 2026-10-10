@@ -6,6 +6,7 @@ The launcher hands the bind address in via AGUI_PORT (or AGUI_UDS for the unix-s
 
 from __future__ import annotations
 
+import os
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -13,25 +14,34 @@ import rb2
 from agent import agent
 from pydantic_ai import AgentRunResultEvent
 from pydantic_ai.messages import AgentStreamEvent, ModelMessage
+from rb2.web import WebChannel
 
 app = rb2.create_app()
 # The landing page: what a visitor sees before the first message. Welcome copy and starter
-# chips are served from GET /api/config — edit here, restart, refresh.
-app.set_welcome(
-    title="{{name}} is up",
-    message=(
-        "A freshly scaffolded ragbits agent — for now, a concise general assistant. "
-        "Its behavior (instructions, tools, structured output) lives in agent.py; "
-        "this page — welcome copy, starter chips, themes — is configured in server.py. "
-        "Try a starter below, or run `ragbits dev {{name}}` to shape it with your coding agent."
-    ),
-)
-app.set_conversation_starters(
-    [
-        "Introduce yourself — what can you help with?",
-        "How do I turn you into a real agent?",
-        "Show off: explain something complex, simply.",
-    ]
+# chips are the web channel's, served from GET /api/config — edit here, restart, refresh. The
+# channel is here because it is added here: none is on by default.
+app.add_channel(
+    WebChannel()
+    # The launcher hands down the built chat UI and its console's URL; the web channel reads
+    # nothing from the environment itself, so pass them on (unset: headless, no console link).
+    .set_frontend(os.environ.get("RAGBITS_FRONTEND_DIST"))
+    .set_console_url(os.environ.get("RAGBITS_CONSOLE_URL"))
+    .set_welcome(
+        title="{{name}} is up",
+        message=(
+            "A freshly scaffolded ragbits agent — for now, a concise general assistant. "
+            "Its behavior (instructions, tools, structured output) lives in agent.py; "
+            "this page — welcome copy, starter chips, themes — is configured in server.py. "
+            "Try a starter below, or run `ragbits dev {{name}}` to shape it with your coding agent."
+        ),
+    )
+    .set_conversation_starters(
+        [
+            "Introduce yourself — what can you help with?",
+            "How do I turn you into a real agent?",
+            "Show off: explain something complex, simply.",
+        ]
+    )
 )
 
 

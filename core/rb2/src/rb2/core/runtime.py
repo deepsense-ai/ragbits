@@ -431,8 +431,9 @@ class AgentRuntime:
         # only keeps the early title and the sidebar entry it gives a run killed mid-stream.
         self.defer_title = defer_title
         # The attachment caps the request gate enforces — the application's when it set them
-        # (`RagbitsApp.set_uploads`), core's otherwise; the same values the web channel publishes as
-        # `ui.upload_limits`, so the composer refuses what this gate would refuse.
+        # (`RagbitsApp.set_uploads`: application-wide, whichever channel admitted the turn, ADR 0160),
+        # core's otherwise; the same values the web channel publishes as `ui.upload_limits`, so the
+        # composer refuses what this gate would refuse.
         self.upload_limits: UploadLimits = upload_limits or UploadLimits()
         self._user_names: UserNames = user_names or _no_user_names
         # The one access decision (ADR 0017, ADR 0059), resolved once at construction: which

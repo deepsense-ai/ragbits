@@ -1,5 +1,5 @@
 """The HTTP API over the runtime (ADR 0037): any adapter-wrapped agent behind one API, plus
-whatever channels the installed extensions mount.
+whatever channels the application adds.
 
 Endpoints this layer serves itself, reachable by any deployment:
 
@@ -14,13 +14,16 @@ Endpoints this layer serves itself, reachable by any deployment:
     DELETE /api/feedback              un-rate a message (?conversation_id=…&message_id=…).
     POST /api/bug-reports             file a bug report — with or without a conversation attached.
     GET  /health                      liveness probe; reports which instance answered.
+    POST /agui                        the AG-UI run endpoint — the common interface every client
+                                      and channel consumes (``rb2.serve.agui``, ADR 0160).
 
 Client-supplied ids stay out of path segments (ADR 0054): requests without a JSON body carry them
 in the query, and requests with one carry them in that body.
 
-``POST /agui`` (the AG-UI run endpoint), ``GET /api/config`` and the chat SPA are the **web
-channel's** (``rb2.web``, ADR 0034) — an extension part mounted here like any other
-channel's, on by default, disabled like any other extension.
+``GET /api/config`` and the chat SPA are the **web channel's** (``rb2.web``, ADR 0034) — an
+extension part mounted here like any other channel's, and only when the application adds it
+(ADR 0160). A server with no channel at all serves a welcome screen at ``/`` instead
+(``rb2.serve.welcome``).
 
 Per-turn persistence keeps the history layer's guarantees: everything commits in one transaction
 under the conversation row lock (``AguiStore.turn``), and a failed run is still a recorded turn
@@ -62,6 +65,7 @@ from rb2.core.principal import Principal
 from rb2.core.runtime import AgentRuntime, InvalidConversationTitle
 from rb2.history.memory_journal import PayloadCipher
 
+from .agui import agui_router
 from .configuration import ApplicationConfig
 from .console_reads import console_reads_router
 from .feature_flags import feature_flags_router, route_gate
@@ -74,6 +78,7 @@ from .lifecycle import ApplicationLifecycle
 from .mounts import Mount, attach_mounts
 from .observability import observability_router
 from .routes import api_endpoints, route_key
+from .welcome import welcome_router
 
 if TYPE_CHECKING:
     from .application import RagbitsApp
@@ -233,8 +238,9 @@ def build_fastapi_app(
     """FastAPI factory. ``adapters``/``db`` are injectable for tests (``db``
     ``None`` opens the server's embedded database at startup — see
     ``rb2.history.db.resolve_db_path``). The chat UI's payload, the frontend dist and ``/agui``
-    itself are the web channel's (``rb2.web``): configure them on that extension
-    (``rb2.web.extension(frontend_dir=..., ui=...)``) or through ``RagbitsApp``.
+    are the web channel's (``rb2.web``): add it to a ``RagbitsApp`` (``add_channel(WebChannel()...)``,
+    ADR 0160) or pass its extension here (``extensions={"web": WebChannel()...extension()}``).
+    ``/agui`` is served either way.
     ``erase_usage`` is the consumer's policy for a deleted conversation's billing rows —
     ``"tombstone"`` (anonymize, keep sums stable) or ``"delete"``
     (see ``rb2.history.retention.erase_conversation``). Write-time annotation is a serve
@@ -244,7 +250,8 @@ def build_fastapi_app(
     plain bytes. ``extra_routers`` is the application's own HTTP surface (``RagbitsApp.use_router``)
     as ``(router, prefix)`` pairs — included after every ragbits route, so a path ragbits already owns
     is refused rather than silently shadowed. ``extensions`` pins the extension set (tests,
-    ``RagbitsApp``); ``None`` discovers every installed one, the web channel included. ``rosters``
+    ``RagbitsApp``); ``None`` discovers every installed one — no channel among them, since a channel
+    is only there when an application adds it (ADR 0160). ``rosters``
     is each agent's declared extension roster (``{agent name: ExtensionRoster}``, ADR 0038);
     ``None`` with no ``adapters`` reads the process-global ``init_agent`` registry's, and an agent
     without one gets every installed extension in id order. ``persistence_policy`` prepares
@@ -283,8 +290,14 @@ def build_fastapi_app(
     )
     resolved_extensions = config.extensions
     feature_plan = FeaturePlan.resolve(_application, resolved_extensions, exact=extensions is not None)
-    if _application is not None and _application._frontend_dir is not None:
-        feature_plan = feature_plan.validate_frontend(_application._frontend_dir / "ragbits-ui.json")
+    if _application is not None:
+        from rb2.web import WEB_CHANNEL_ID, WebChannel
+
+        # Only a dist the app named itself: an environment-handed one is the launcher's, checked
+        # (and ignored with a warning when unbuilt) by the web channel at mount.
+        web = _application.channels().get(WEB_CHANNEL_ID)
+        if isinstance(web, WebChannel) and web.frontend_dir is not None:
+            feature_plan = feature_plan.validate_frontend(web.frontend_dir / "ragbits-ui.json")
     no_auth = config.no_auth
     # The runtime (ADR 0034): the whole turn lifecycle and the reads over it. Constructed
     # here so the channels can mount against it; opened in the lifespan, once the server owns
@@ -302,7 +315,7 @@ def build_fastapi_app(
         memory_cipher=memory_cipher,
         persistence_policy=persistence_policy,
         defer_title=defer_title,
-        upload_limits=_application.ui.upload_limits if _application is not None else None,
+        upload_limits=_application.upload_limits() if _application is not None else None,
         feature_flags=_application.feature_flags() if _application is not None else None,
     )
 
@@ -362,6 +375,9 @@ def build_fastapi_app(
             app.include_router(_router, dependencies=_gate)
     # The console's switch for them, launcher-only; served on every server, empty without flags.
     app.include_router(feature_flags_router())
+    # The AG-UI run endpoint: the common interface every client and channel consumes, served
+    # whether or not any channel was added (ADR 0160).
+    app.include_router(agui_router(runtime))
 
     # The host's console-read surface (ADR 0127, T12), served only where this process *is* the
     # record authority. Under the legacy instance authority the console still reads the launcher's
@@ -494,6 +510,13 @@ def build_fastapi_app(
     # The channels (ADR 0034), last of all: the web channel's SPA catch-all must come after
     # every API route, the application's own included.
     _mount_channels(app, runtime, resolved_extensions)
+    # No channel at all is allowed (ADR 0160) — an app serving AG-UI to clients of its own, or one
+    # not wired up yet — and `/` then says so instead of 404ing: what is running, the console, the
+    # docs and how to add a channel. Unless the application's own routes already answer `/`.
+    if not any(ext.channel is not None for ext in resolved_extensions.values()) and not any(
+        path == "/" and method == "GET" for path, method in api_endpoints(app.routes)
+    ):
+        app.include_router(welcome_router())
 
     # The application's mounts (ADR 0111), placed by the framework: after every HTTP route the
     # server has — so the shadowing check sees all of them — and ahead of the SPA catch-all.

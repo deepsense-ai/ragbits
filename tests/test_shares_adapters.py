@@ -22,6 +22,7 @@ from rb2.core.adapter import AppCut, MemoryStamp
 from rb2.core.extension import discover_extensions
 from rb2.core.store import Permission
 from rb2.serve.app import build_fastapi_app
+from rb2.shares import ShareEvent, SuggestedUser, shares
 from rb2.connections import connections
 from rb2.shares.store import CONVERSATION_SHARES, ConversationShareStore
 from rb2.web import WebChannel
@@ -92,7 +93,9 @@ def make_client(db_conn, monkeypatch):
     def _make(**options):
         extensions = discover_extensions()
         extensions["shares"] = shares(**options)
-        app = build_fastapi_app(adapters={"stub": StubAdapter()}, db=db_conn, extensions=extensions)
+        app = build_fastapi_app(
+            adapters={"stub": StubAdapter()}, db=db_conn, extensions={"web": WebChannel().extension(), **extensions}
+        )
         return TestClient(app)
 
     return _make

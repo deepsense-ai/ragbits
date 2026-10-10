@@ -13,7 +13,9 @@ from fastapi.testclient import TestClient
 from rb2.core.store import AguiStore, Permission
 from rb2.history.stores.base import ConversationOwnershipError
 from rb2.serve.app import build_fastapi_app
+from rb2.serve.configuration import resolve_extensions
 from rb2.serve.identity import Principal
+from rb2.shares import shares
 from rb2.shares.access import SharesAccess
 from rb2.shares.options import SharingOptions
 from rb2.shares.store import ConversationShareStore
@@ -41,7 +43,11 @@ def default_client(db_conn, tenant, monkeypatch, stub_adapter):  # noqa: F811
     """The app as an application that never mentioned ``allow_reply_grants`` builds it."""
     monkeypatch.setenv("EMBED_SIGNING_SECRET", _EMBED_SECRET)
     monkeypatch.delenv("RAGBITS_AUTH_DISABLED", raising=False)
-    app = build_fastapi_app(adapters={"stub": stub_adapter}, db=db_conn)
+    app = build_fastapi_app(
+        adapters={"stub": stub_adapter},
+        db=db_conn,
+        extensions={**resolve_extensions(), "web": WebChannel().extension()},
+    )
     with TestClient(app) as client:
         yield client
 

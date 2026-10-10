@@ -35,7 +35,8 @@ from rb2.history.tables import (
     now_utc,
 )
 from rb2.serve.app import build_fastapi_app
-from rb2.web import extension as web_extension
+from rb2.serve.configuration import resolve_extensions
+from rb2.web import WebChannel
 from rb2.bugreports.store import REPORTS
 from rb2.serve.app import build_fastapi_app
 
@@ -96,6 +97,8 @@ def client(db_conn, tenant, monkeypatch):
     app = build_fastapi_app(
         adapters={"stub": StubAdapter(), "boom": StubAdapter(fail=True), "eraser": EraseMidStreamAdapter(db_conn)},
         db=db_conn,
+        # Every installed extension plus the web channel, which nothing discovers (ADR 0160).
+        extensions={**resolve_extensions(), "web": WebChannel().extension()},
     )
     with TestClient(app) as test_client:
         yield test_client
@@ -1121,7 +1124,7 @@ def test_application_erase_policy_reaches_runtime_through_http(db_conn, tenant, 
     options = {
         "adapters": {"stub": StubAdapter()},
         "db": db_conn,
-        "extensions": {"web": web_extension()},
+        "extensions": {"web": WebChannel().extension()},
         "erase_usage": erase_usage,
     }
     app = create_app().fastapi(**options) if factory == "application" else build_fastapi_app(**options)
@@ -1495,34 +1498,32 @@ def test_agui_rejects_an_undecodable_attachment_before_the_run(client, db_conn, 
     assert _run_and_load_events(db_conn, tenant, "conv-undecodable") == []
 
 
-def test_config_publishes_the_console_url_from_the_launcher_or_the_application(db_conn, tenant, monkeypatch):
-    """`ui.console_url` is the widget's *Admin console* link (ADR 0142): absent standalone, the
-    launcher's `RAGBITS_CONSOLE_URL` under one, and the application's own call over either."""
+def test_config_publishes_the_console_url_the_application_passes(db_conn, tenant, monkeypatch):
+    """`ui.console_url` is the widget's *Admin console* link (ADR 0142): absent unless the main
+    file passes one — the launcher's `RAGBITS_CONSOLE_URL` never reaches the channel on its own
+    (ADR 0160)."""
     monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
     monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
-    monkeypatch.delenv("RAGBITS_CONSOLE_URL", raising=False)
-    silent = rb2.create_app().fastapi(adapters={"stub": StubAdapter()}, db=db_conn)
+    monkeypatch.setenv("RAGBITS_CONSOLE_URL", "http://localhost:8000/admin/")
+    silent = rb2.create_app().add_channel(WebChannel()).fastapi(adapters={"stub": StubAdapter()}, db=db_conn)
     with TestClient(silent) as client:
         assert "console_url" not in client.get("/api/config").json()["ui"]
 
-    monkeypatch.setenv("RAGBITS_CONSOLE_URL", "http://localhost:8000/admin/")
-    supervised = rb2.create_app().fastapi(adapters={"stub": StubAdapter()}, db=db_conn)
-    with TestClient(supervised) as client:
-        assert client.get("/api/config").json()["ui"]["console_url"] == "http://localhost:8000/admin/"
-
-    application = rb2.create_app().set_console_url("https://ops.example/console/")
+    application = rb2.create_app().add_channel(WebChannel().set_console_url("https://ops.example/console/"))
     app = application.fastapi(adapters={"stub": StubAdapter()}, db=db_conn)
     with TestClient(app) as client:
         assert client.get("/api/config").json()["ui"]["console_url"] == "https://ops.example/console/"
 
-    assert rb2.create_app().set_console_url("/x/").set_console_url(None).ui.console_url is None
+    assert WebChannel().set_console_url("/x/").set_console_url(None).ui.console_url is None
 
 
 def test_agui_enforces_the_applications_upload_limits_and_publishes_them(db_conn, tenant, monkeypatch):
     """What `/api/config` tells the composer and what the gate refuses are one object (ADR 0102)."""
     monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
     monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
-    application = rb2.create_app().set_uploads(True, max_count=1, allowed_mime_types=["image/png"])
+    application = (
+        rb2.create_app().add_channel(WebChannel()).set_uploads(True, max_count=1, allowed_mime_types=["image/png"])
+    )
     app = application.fastapi(adapters={"stub": StubAdapter()}, db=db_conn)
     with TestClient(app) as client:
         published = client.get("/api/config").json()["ui"]["upload_limits"]
@@ -1714,7 +1715,7 @@ def test_diagnostics_url_drops_userinfo_query_and_fragment():
     assert diag.url == "https://example.com/app"
 
 
-# --- consolidated frontend serving (app.set_frontend / rb2.web.extension(frontend_dir=...)) ---------
+# --- consolidated frontend serving (WebChannel.set_frontend / rb2.web.extension(frontend_dir=...)) ----
 
 
 def _dist(tmp_path):
@@ -1729,9 +1730,11 @@ def test_frontend_dir_without_a_build_fails_at_boot(tmp_path):
     """A missing/unbuilt dist fails loudly at startup naming the fix — the same boot-time-validation
     policy as connections — instead of 404ing on first visit."""
     with pytest.raises(ValueError, match="index.html"):
-        build_fastapi_app(extensions={"web": web_extension(frontend_dir=tmp_path)})  # exists but has no index.html
+        build_fastapi_app(
+            extensions={"web": WebChannel(frontend_dir=tmp_path).extension()}
+        )  # exists but has no index.html
     with pytest.raises(ValueError, match="index.html"):
-        build_fastapi_app(extensions={"web": web_extension(frontend_dir=tmp_path / "nope")})
+        build_fastapi_app(extensions={"web": WebChannel(frontend_dir=tmp_path / "nope").extension()})
 
 
 def test_frontend_is_served_same_origin_behind_the_api(db_conn, tenant, monkeypatch, tmp_path):
@@ -1743,7 +1746,7 @@ def test_frontend_is_served_same_origin_behind_the_api(db_conn, tenant, monkeypa
     app = build_fastapi_app(
         adapters={"stub": StubAdapter()},
         db=db_conn,
-        extensions={"web": web_extension(frontend_dir=_dist(tmp_path))},
+        extensions={"web": WebChannel(frontend_dir=_dist(tmp_path)).extension()},
     )
     with TestClient(app) as client:
         shell = client.get("/")
@@ -1834,7 +1837,7 @@ def test_a_raise_after_a_yielded_run_error_is_one_failure_not_two(db_conn, tenan
     app = build_fastapi_app(
         adapters={"yields-then-raises": YieldsErrorThenRaisesAdapter()},
         db=db_conn,
-        extensions={"web": web_extension(), "counter": Extension(id="counter", hooks=hooks)},
+        extensions={"web": WebChannel().extension(), "counter": Extension(id="counter", hooks=hooks)},
     )
     with TestClient(app) as client:
         response = client.post("/agui", json=_run_payload("conv-both", "hi", agent="yields-then-raises"))
@@ -1874,7 +1877,7 @@ def test_an_application_router_is_served_alongside_ragbitss_own(db_conn, tenant,
         assert client.get("/api/saved-questions").json() == [{"id": "q1", "text": "how is memory stored?"}]
         # ragbits's own surface is untouched
         assert client.get("/health").json()["status"] == "ok"
-        assert client.get("/api/config").status_code == 200
+        assert client.get("/api/conversations").status_code == 200
 
 
 def test_a_route_colliding_with_ragbits_refuses_to_build(db_conn):

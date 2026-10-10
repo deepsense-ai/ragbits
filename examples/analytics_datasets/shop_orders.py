@@ -20,6 +20,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import rb2
+from rb2.web import WebChannel
 from rb2.analytics import (
     Column,
     Dataset,
@@ -140,7 +141,7 @@ ORDERS = Dataset(
 
 
 def build_app() -> rb2.RagbitsApp:
-    app = rb2.create_app(welcome_title="Shop")
+    app = rb2.create_app().add_channel(WebChannel().set_welcome(title="Shop"))
     # An orders application: its analytics are its datasets, not the conversation read model.
     app.use(analytics(datasets=[ORDERS], native=False))
     return app

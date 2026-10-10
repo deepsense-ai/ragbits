@@ -42,6 +42,7 @@ from agent import FlightSearchDeps, flight_agent
 from pydantic import BaseModel, Field
 from pydantic_ai import AgentRunResultEvent
 from pydantic_ai.messages import AgentStreamEvent, ModelMessage
+from rb2.auth import auth
 from rb2.auth.config import declared_roles
 from rb2.config import configured, load_env
 from rb2.connections import GOOGLE, OAuth2Resolver, connections
@@ -242,18 +243,21 @@ async def flight_search(
             yield event
 
 
-app.set_welcome(
-    title="Where are we flying?",
-    message="I search flights, compare fares, and plan the trip step by step — watch the plan build as I work.",
+app.add_channel(
+    WebChannel()
+    .set_welcome(
+        title="Where are we flying?",
+        message="I search flights, compare fares, and plan the trip step by step — watch the plan build as I work.",
+    )
+    .set_conversation_starters(
+        [
+            "Find me a flight from Warsaw to Tokyo next month",
+            "What's the cheapest way to get to Lisbon this weekend?",
+            "Plan a two-city Europe trip under $800",
+        ]
+    )
+    .set_themes(["deepsense", "deepsense-dark", "default"], default="deepsense")
 )
-app.set_conversation_starters(
-    [
-        "Find me a flight from Warsaw to Tokyo next month",
-        "What's the cheapest way to get to Lisbon this weekend?",
-        "Plan a two-city Europe trip under $800",
-    ]
-)
-app.set_themes(["deepsense", "deepsense-dark", "default"], default="ragbits")
 app.set_uploads(True)  # the composer's Attach — uploads ride the trailing user message (ADR 0011)
 # First-run guidance (ADR 0149): the tour for a newcomer, and *What's new* — the newest note in this
 # directory, one Markdown file per release — for a reader coming back after a release.
