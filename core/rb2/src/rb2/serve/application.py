@@ -31,7 +31,7 @@ import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, overload
 
 from rb2.core.artifacts import UploadLimits
 from rb2.core.epilogue import DEFAULT_EPILOGUE_BUDGET_S, EpilogueProducer
@@ -265,10 +265,35 @@ class RagbitsApp:
 
     # --- agents ----------------------------------------------------------------------------
 
+    @overload
+    def agent(
+        self,
+        fn: None = None,
+        *,
+        handler: AgentFunction,
+        name: str | None = None,
+        framework: str = "pydantic_ai",
+        extensions: Sequence[str] | None = None,
+        rest: RestPlacement = "after",
+    ) -> RagbitsApp: ...
+
+    @overload
     def agent(
         self,
         fn: AgentFunction | None = None,
         *,
+        handler: None = None,
+        name: str | None = None,
+        framework: str = "pydantic_ai",
+        extensions: Sequence[str] | None = None,
+        rest: RestPlacement = "after",
+    ) -> Any: ...
+
+    def agent(
+        self,
+        fn: AgentFunction | None = None,
+        *,
+        handler: AgentFunction | None = None,
         name: str | None = None,
         framework: str = "pydantic_ai",
         extensions: Sequence[str] | None = None,
@@ -278,8 +303,16 @@ class RagbitsApp:
         agent's extension roster — ``extensions=[...]`` / ``rest=`` — ADR 0038).
 
         Usable bare (``@app.agent``) or with arguments (``@app.agent(name=..., framework=...)``).
-        """
+        Without a decorator, ``handler=`` registers the function and returns the app, so it chains
+        with the other setters::
 
+            rb2.create_app().agent(name="travel", handler=travel).set_title("Travel")
+        """
+        if handler is not None:
+            if fn is not None:
+                raise TypeError("agent() takes the function either positionally or as handler=, not both")
+            register_agent(self._registry, handler, name=name, framework=framework, extensions=extensions, rest=rest)
+            return self
         return register_agent(self._registry, fn, name=name, framework=framework, extensions=extensions, rest=rest)
 
     def agents(self) -> dict[str, AgentRegistration]:

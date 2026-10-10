@@ -126,6 +126,18 @@ def test_app_agent_registers_per_app_not_globally():
             yield  # pragma: no cover
 
 
+def test_app_agent_registers_a_handler_and_chains():
+    async def mine(user_input, agui_history, agent_history, user_context, settings):
+        yield  # pragma: no cover
+
+    app = rb2.create_app()
+    assert app.agent(name="mine", handler=mine).set_title("Mine") is app
+    assert app.agents()["mine"].fn is mine
+
+    with pytest.raises(TypeError, match="not both"):
+        app.agent(mine, name="other", handler=mine)
+
+
 def _resolver(scopes=None):
     from rb2.connections import GOOGLE, OAuth2Resolver
 
