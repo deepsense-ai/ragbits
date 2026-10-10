@@ -44,6 +44,8 @@ pub const PROJECTS_READ: &str = "projects.read";
 pub const PROJECTS_OPERATE: &str = "projects.operate";
 pub const FEATURES_READ: &str = "features.read";
 pub const FEATURES_MANAGE: &str = "features.manage";
+pub const TOOLS_READ: &str = "tools.read";
+pub const TOOLS_RUN: &str = "tools.run";
 pub const LOGS_READ: &str = "logs.read";
 pub const CONVERSATIONS_READ: &str = "conversations.read";
 pub const REPORTS_TRIAGE: &str = "reports.triage";
@@ -120,6 +122,23 @@ pub const CATALOGUE: &[PermissionInfo] = &[
         label: "Run simulations",
         help: "Start and cancel simulated conversations against a project's test targets, using \
                the project's model budget.",
+        scopable: true,
+    },
+    // A project's declared tools (ADR 0161): a call runs the tool for real, against the
+    // integrations it reaches on the operator's behalf, so running is its own permission.
+    PermissionInfo {
+        id: TOOLS_READ,
+        group: "Tools",
+        label: "Read tools",
+        help: "See the tools a project declares: what each one does and the arguments it takes.",
+        scopable: true,
+    },
+    PermissionInfo {
+        id: TOOLS_RUN,
+        group: "Tools",
+        label: "Run tools",
+        help: "Call a project's tools directly with chosen arguments, as yourself. A call reaches \
+               the tool's live integrations and can send, write or spend.",
         scopable: true,
     },
     PermissionInfo {

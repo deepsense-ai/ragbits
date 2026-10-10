@@ -6,7 +6,7 @@ readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
     "rb2-db",
-    "pydantic>=2.12",  # typed callable definitions and JSON Schema
+    "pydantic>=2.12",  # typed tool declarations and JSON Schema
     "python-dotenv>=1.0",
     # Ed25519 verification for launcher tokens (rb2.serve.launcher). Came in transitively
     # via rb2-auth until that package stopped being a core dependency.

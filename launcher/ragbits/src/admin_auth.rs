@@ -2110,4 +2110,60 @@ mod gate {
             }
         }
     }
+
+    /// Tools (ADR 0161): listing passes `tools.read`, calling passes `tools.run`, neither implies
+    /// the other, both are narrowed to the project in the path, and a call is shape-checked — its
+    /// tool name, and a body carrying only arguments — before anything is signed.
+    #[tokio::test]
+    async fn tool_routes_enforce_read_run_project_and_shape() {
+        let state = state();
+        settled_account(&state, "root@corp", "admin");
+        scoped_role(&state, "tool-reader", crate::admin_permissions::TOOLS_READ, &["visible"]);
+        scoped_role(&state, "tool-runner", crate::admin_permissions::TOOLS_RUN, &["visible"]);
+        let reader = settled_account(&state, "reader@corp", "tool-reader");
+        let runner = settled_account(&state, "runner@corp", "tool-runner");
+
+        let list = "/api/agents/visible/tools";
+        let call = "/api/agents/visible/tools/search_drive/call";
+        let body = r#"{"arguments":{"query":"q"}}"#;
+        let stamped = r#"{"arguments":{},"invoked_by":"mallory"}"#;
+        let oversized = format!(
+            r#"{{"arguments":{{"query":"{}"}}}}"#,
+            "x".repeat(crate::admin::TOOL_CALL_BODY_LIMIT)
+        );
+        let cases: Vec<(&String, &str, &str, &str, StatusCode)> = vec![
+            (&reader, "GET", list, "", StatusCode::NOT_FOUND),
+            (&reader, "GET", "/api/agents/secret/tools", "", StatusCode::FORBIDDEN),
+            (&reader, "POST", call, body, StatusCode::FORBIDDEN),
+            (&runner, "POST", call, body, StatusCode::NOT_FOUND),
+            (&runner, "POST", call, "{}", StatusCode::NOT_FOUND),
+            (&runner, "GET", list, "", StatusCode::FORBIDDEN),
+            (&runner, "POST", "/api/agents/secret/tools/search_drive/call", body, StatusCode::FORBIDDEN),
+            (&runner, "POST", "/api/agents/visible/tools/a.b/call", body, StatusCode::UNPROCESSABLE_ENTITY),
+            (&runner, "POST", call, stamped, StatusCode::UNPROCESSABLE_ENTITY),
+            (&runner, "POST", call, &oversized, StatusCode::PAYLOAD_TOO_LARGE),
+            (&runner, "GET", call, "", StatusCode::METHOD_NOT_ALLOWED),
+        ];
+        for (session, method, path, payload, expected) in cases {
+            let mut request = Request::builder()
+                .method(method)
+                .uri(path)
+                .header("cookie", format!("{}={session}", admin_accounts::SESSION_COOKIE))
+                .header("content-type", "application/json")
+                .body(Body::from(payload.to_owned()))
+                .unwrap();
+            request
+                .extensions_mut()
+                .insert(ConnectInfo(std::net::SocketAddr::from(([203, 0, 113, 9], 4444))));
+            let response = crate::server::admin_routes(&state)
+                .with_state(state.clone())
+                .oneshot(request)
+                .await
+                .unwrap();
+            assert_eq!(response.status(), expected, "{method} {path}");
+            if expected == StatusCode::NOT_FOUND {
+                assert_eq!(response.headers().get("cache-control").unwrap(), "no-store");
+            }
+        }
+    }
 }

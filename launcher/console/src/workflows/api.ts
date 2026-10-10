@@ -9,7 +9,11 @@ export class WorkflowApiError extends Error {
 }
 
 /** FastAPI answers `{"detail": string | [{loc, msg}]}`; the launcher answers plain text. */
-export function describeRefusal(status: number, text: string): string {
+export function describeRefusal(
+  status: number,
+  text: string,
+  unavailable = 'Workflows are unavailable on this project.',
+): string {
   let detail: unknown = text.trim()
   try {
     detail = (JSON.parse(text) as { detail?: unknown }).detail ?? detail
@@ -26,13 +30,12 @@ export function describeRefusal(status: number, text: string): string {
       .join('; ')
   } else if (detail && typeof detail === 'object') {
     const { message, errors } = detail as { message?: string; errors?: unknown }
-    detail = [message, Array.isArray(errors) ? describeRefusal(status, JSON.stringify({ detail: errors })) : '']
+    detail = [message, Array.isArray(errors) ? describeRefusal(status, JSON.stringify({ detail: errors }), unavailable) : '']
       .filter(Boolean)
       .join(': ')
   }
   const sentence = typeof detail === 'string' ? detail : ''
-  if (status === 404 && (!sentence || sentence === 'Not Found'))
-    return 'Workflows are unavailable on this project.'
+  if (status === 404 && (!sentence || sentence === 'Not Found')) return unavailable
   return sentence || `Request failed (${status}).`
 }
 

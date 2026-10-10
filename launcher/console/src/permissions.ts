@@ -234,6 +234,9 @@ export const WORKFLOWS_RUN = 'workflows.run'
 // project-scoped on its own — run without read offers nothing, since the page cannot be opened.
 export const SIMULATIONS_READ = 'simulations.read'
 export const SIMULATIONS_RUN = 'simulations.run'
+// Tools (ADR 0161): read lists a project's declared tools; run calls one for real, as the operator.
+export const TOOLS_READ = 'tools.read'
+export const TOOLS_RUN = 'tools.run'
 
 export const VECTOR_STORE_READ = 'vector_store.read'
 export const VECTOR_STORE_MANAGE = 'vector_store.manage'

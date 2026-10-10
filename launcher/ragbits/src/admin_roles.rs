@@ -561,6 +561,9 @@ pub fn built_in_roles(now: &str) -> Vec<RoleRow> {
         p::WORKFLOWS_RUN,
         p::SIMULATIONS_READ,
         p::SIMULATIONS_RUN,
+        // A tool call reaches the project's live integrations on the operator's behalf (ADR 0161).
+        p::TOOLS_READ,
+        p::TOOLS_RUN,
         p::CONSOLE_USERS_READ,
         p::CONSOLE_USERS_MANAGE,
         p::CONSOLE_ROLES_MANAGE,
@@ -990,6 +993,9 @@ mod tests {
         assert!(admin.allows(p::SIMULATIONS_READ, None) && admin.allows(p::SIMULATIONS_RUN, None));
         assert!(!manager.allows(p::SIMULATIONS_READ, None));
         assert!(!manager.allows(p::SIMULATIONS_RUN, None));
+        // A tool call can send, write or spend for real, so tools also start at admin.
+        assert!(admin.allows(p::TOOLS_READ, None) && admin.allows(p::TOOLS_RUN, None));
+        assert!(!manager.allows(p::TOOLS_READ, None));
         // Every tier contains the one below it, which is what the old `>=` meant.
         for entry in p::CATALOGUE {
             if viewer.allows(entry.id, None) {

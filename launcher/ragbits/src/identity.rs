@@ -84,6 +84,11 @@ pub enum Scope {
     /// switched off and switching it are two console permissions.
     FeaturesRead,
     FeaturesManage,
+    /// A project's declared tools (`/api/console/tools`, ADR 0161): list their declarations, or
+    /// call one with typed arguments. Two scopes, because a call reaches the tool's live
+    /// integrations — it can send, write or spend — and reading its declaration does not.
+    ToolsRead,
+    ToolsRun,
     /// The launcher's per-project configuration, read *by* an instance — today the annotation
     /// dimensions an operator configured. Its audience is the launcher rather than an instance, and
     /// it is read-only: an instance asks what it was told to run, it never writes what it was told.
@@ -128,6 +133,8 @@ impl Scope {
             Self::SimulationsRun => "simulations-run",
             Self::FeaturesRead => "features-read",
             Self::FeaturesManage => "features-manage",
+            Self::ToolsRead => "tools-read",
+            Self::ToolsRun => "tools-run",
             Self::Project => "project",
             Self::HostAnalytics => "host-analytics",
             Self::HostConversations => "host-conversations",

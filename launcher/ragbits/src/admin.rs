@@ -1288,6 +1288,8 @@ async fn relay_to_project(
             | Scope::SimulationsRun
             | Scope::VectorStoreRead
             | Scope::VectorStoreManage
+            | Scope::ToolsRead
+            | Scope::ToolsRun
     ) {
         response.headers_mut().insert(
             hyper::header::CACHE_CONTROL,
@@ -4623,6 +4625,110 @@ mod feature_flag_tests {
         assert_eq!(
             feature_switch_body(&principal, &body),
             serde_json::json!({"enabled": false, "updated_by": "ada@example.com"})
+        );
+    }
+}
+
+/// A project's declared tools, relayed (ADR 0161).
+///
+/// The application declares its tools (`rb2.declare_tool`) and hands them to `rb2.tool_console`;
+/// the console lists the declarations and calls one through the project's launcher-only
+/// `/api/console/tools` routes. The tool name rides in the path: a declaration's name is
+/// `[A-Za-z0-9_-]{1,64}` by its own grammar, so anything else is refused here before a token is
+/// minted. The browser sends only the arguments; who is calling is stamped from the operator's
+/// session, and the project binds the tool for that operator.
+const TOOLS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// A call runs the tool for real — a search, a sub-agent, a document build — so it may take a while.
+const TOOL_CALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
+
+/// The largest call body the console may send; the project bounds the same body again.
+pub const TOOL_CALL_BODY_LIMIT: usize = 256 * 1024;
+
+/// A tool name as `rb2.declare_tool` accepts one.
+fn is_tool_name(name: &str) -> bool {
+    (1..=64).contains(&name.len())
+        && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+}
+
+/// What the console sends to call one tool: its arguments, a JSON object the tool's declaration
+/// validates. No `invoked_by` — that would be a claim about who is asking, and the session answers it.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ToolCallBody {
+    #[serde(default)]
+    arguments: serde_json::Map<String, serde_json::Value>,
+}
+
+/// The body relayed to the project: the operator's arguments, stamped with the operator.
+fn tool_call_body(principal: &AdminPrincipal, body: ToolCallBody) -> serde_json::Value {
+    serde_json::json!({"arguments": body.arguments, "invoked_by": principal.subject})
+}
+
+pub async fn project_tools(State(state): State<AppState>, Path(name): Path<String>) -> Response {
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::GET,
+        "/api/console/tools",
+        None,
+        Scope::ToolsRead,
+        TOOLS_TIMEOUT,
+    )
+    .await
+}
+
+pub async fn project_tool_call(
+    State(state): State<AppState>,
+    Extension(principal): Extension<AdminPrincipal>,
+    Path((name, tool)): Path<(String, String)>,
+    Json(body): Json<ToolCallBody>,
+) -> Response {
+    if !is_tool_name(&tool) {
+        return StatusCode::UNPROCESSABLE_ENTITY.into_response();
+    }
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::POST,
+        &format!("/api/console/tools/{tool}/call"),
+        Some(tool_call_body(&principal, body)),
+        Scope::ToolsRun,
+        TOOL_CALL_TIMEOUT,
+    )
+    .await
+}
+
+#[cfg(test)]
+mod tool_console_tests {
+    use super::{is_tool_name, tool_call_body, ToolCallBody};
+    use crate::admin_auth::AdminPrincipal;
+
+    #[test]
+    fn only_a_declared_tool_name_reaches_the_path() {
+        for name in ["search_drive", "get-current-date", "A1"] {
+            assert!(is_tool_name(name), "{name} is a tool name");
+        }
+        for name in ["", "../admin", "a/b", "a%2Fb", "a.b", "a b", &"a".repeat(65)] {
+            assert!(!is_tool_name(name), "{name:?} must be refused");
+        }
+    }
+
+    #[test]
+    fn the_call_is_stamped_with_the_operator_not_the_browser() {
+        let principal = AdminPrincipal {
+            subject: "ada@example.com".into(),
+            display_name: "Ada".into(),
+            role: "admin".into(),
+            permissions: crate::admin_roles::Permissions::all(),
+        };
+        let spoofed = serde_json::json!({"arguments": {"q": 1}, "invoked_by": "mallory"});
+        assert!(serde_json::from_value::<ToolCallBody>(spoofed).is_err());
+        let body: ToolCallBody =
+            serde_json::from_value(serde_json::json!({"arguments": {"q": 1}})).unwrap();
+        assert_eq!(
+            tool_call_body(&principal, body),
+            serde_json::json!({"arguments": {"q": 1}, "invoked_by": "ada@example.com"})
         );
     }
 }

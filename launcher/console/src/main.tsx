@@ -21,6 +21,7 @@ import { ScopesPage } from './scopes/ScopesPage'
 import { VectorStorePage } from './vectorStore/VectorStorePage'
 import { WorkflowsPage } from './workflows/WorkflowsPage'
 import { SimulationsPage } from './simulations/SimulationsPage'
+import { ToolsPage } from './tools/ToolsPage'
 import { PluginsPage, type Plugin } from './plugins/PluginsPage'
 import { type ConsoleRole, type SessionInfo, allows } from './users/usersState'
 import * as perm from './permissions'
@@ -33,8 +34,8 @@ const BASE = '/admin'
  * picked in the sidebar when several are. `/projects/{name}/...` paths still resolve, so an old
  * bookmark lands on the same page with that project selected; new links carry no project segment.
  */
-export type Route = 'overview' | 'analytics' | 'conversations' | 'conversation' | 'reports' | 'vector-store' | 'workflows' | 'simulations' | 'access' | 'annotations' | 'scopes' | 'plugins' | 'users' | 'roles'
-const ROUTE_PATHS: Record<Route, string> = { overview: '/', analytics: '/analytics', conversations: '/conversations', conversation: '/conversation', reports: '/reports', 'vector-store': '/vector-store', workflows: '/workflows', simulations: '/simulations', access: '/access', annotations: '/annotations', scopes: '/scopes', plugins: '/plugins', users: '/users', roles: '/roles' }
+export type Route = 'overview' | 'analytics' | 'conversations' | 'conversation' | 'reports' | 'vector-store' | 'workflows' | 'simulations' | 'tools' | 'access' | 'annotations' | 'scopes' | 'plugins' | 'users' | 'roles'
+const ROUTE_PATHS: Record<Route, string> = { overview: '/', analytics: '/analytics', conversations: '/conversations', conversation: '/conversation', reports: '/reports', 'vector-store': '/vector-store', workflows: '/workflows', simulations: '/simulations', tools: '/tools', access: '/access', annotations: '/annotations', scopes: '/scopes', plugins: '/plugins', users: '/users', roles: '/roles' }
 const LEGACY: Record<string, Route> = { 'business-analytics': 'analytics', admins: 'users' }
 
 /** The route and, for a legacy `/projects/{name}` path, the project it names. */
@@ -74,7 +75,7 @@ const BaseChip = ({base}:{base:Base}) => base.kind==='stale' ? <span className="
 class HttpError extends Error { constructor(readonly status:number, message:string){ super(message) } }
 async function json<T>(url:string, init?:RequestInit):Promise<T> { const response=await fetch(url, init); if(!response.ok) throw new HttpError(response.status, (await response.text()).trim() || `${response.status}`); return response.json() }
 /** What the transcript's back button says, by the page it returns to. */
-const BACK_LABEL: Record<Route,string> = {overview:'Overview', analytics:'Analytics', conversations:'Conversations', conversation:'Back', reports:'Reports', 'vector-store':'Vector store', workflows:'Workflows', simulations:'Simulations', access:'User access', annotations:'Annotation dimensions', scopes:'Scopes & permissions', plugins:'Plugins', users:'Users', roles:'Roles'}
+const BACK_LABEL: Record<Route,string> = {overview:'Overview', analytics:'Analytics', conversations:'Conversations', conversation:'Back', reports:'Reports', 'vector-store':'Vector store', workflows:'Workflows', simulations:'Simulations', tools:'Tools', access:'User access', annotations:'Annotation dimensions', scopes:'Scopes & permissions', plugins:'Plugins', users:'Users', roles:'Roles'}
 const displayTime = (seconds?:number) => seconds ? new Date(seconds * 1000).toLocaleString([], { dateStyle:'medium', timeStyle:'short' }) : 'No launcher activity recorded'
 
 /** A local project has a process on this host: a port or a socket. A remote one has no local transport — the provider it runs on is the honest label. */
@@ -206,6 +207,7 @@ function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(
     const seeWorkflows=perm.allowsAnywhere(held,perm.WORKFLOWS_READ)
     const seeConversations=perm.allowsAnywhere(held,perm.CONVERSATIONS_READ)
     const seeSimulations=perm.allows(held,perm.SIMULATIONS_READ,project)
+    const seeTools=perm.allows(held,perm.TOOLS_READ,project)
     const seeAnnotations=perm.allows(held,perm.ANNOTATIONS_READ,project), seeScopes=perm.allows(held,perm.PROJECT_SCOPES_READ,project)
     type Item = {route:Route;label:string;icon:IconName;show:boolean}
     const groups: {cap:string; items:Item[]}[] = [
@@ -217,6 +219,7 @@ function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(
             {route:'vector-store',label:'Vector store',icon:'flow',show:perm.allowsAnywhere(held,perm.VECTOR_STORE_READ)},
             {route:'workflows',label:'Workflows',icon:'flow',show:seeWorkflows},
             {route:'simulations',label:'Simulations',icon:'play',show:seeSimulations},
+            {route:'tools',label:'Tools',icon:'tool',show:seeTools},
         ]},
         {cap:'Configuration', items:[
             {route:'access',label:'User access',icon:'users',show:true},
@@ -242,6 +245,7 @@ function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(
         if (route==='plugins') return <PluginsPage plugins={plugins} project={project} permissions={held}/>
         if (!project) return <main><div className="empty"><b>No project configured</b><code>Configure [project] and restart Ragbits</code></div></main>
         if (route==='simulations') return <SimulationsPage project={project} permissions={held}/>
+        if (route==='tools') return <ToolsPage project={project} permissions={held}/>
         if (route==='annotations') return seeAnnotations ? <AnnotationsPage project={project} held={held}/> : <main><p className="error">Annotation access is required to configure a project's dimensions.</p></main>
         if (route==='scopes') return seeScopes ? <ScopesPage project={project} held={held}/> : <main><p className="error">Project scope access is required to read a project's scopes and permissions.</p></main>
         if (route==='access') return <AccessPage project={project}/>

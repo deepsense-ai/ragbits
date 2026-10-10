@@ -625,6 +625,17 @@ pub(crate) fn admin_routes(state: &AppState) -> Router<AppState> {
             "/api/agents/{name}/features/{id}",
             axum::routing::put(admin::project_feature_switch.layer(need(perm::FEATURES_MANAGE))),
         )
+        // A project's declared tools (ADR 0161): listed under `tools.read`, called under
+        // `tools.run` with the operator stamped as the caller.
+        .route(
+            "/api/agents/{name}/tools",
+            get(admin::project_tools.layer(need(perm::TOOLS_READ))),
+        )
+        .route(
+            "/api/agents/{name}/tools/{tool}/call",
+            post(admin::project_tool_call.layer(need(perm::TOOLS_RUN)))
+                .layer(axum::extract::DefaultBodyLimit::max(admin::TOOL_CALL_BODY_LIMIT)),
+        )
         // A project's scopes, relayed to `rb2-permissions` (ADR 0107): the catalog is read-only
         // here, the mappings and assignments are edited under the manage permission.
         .route(
