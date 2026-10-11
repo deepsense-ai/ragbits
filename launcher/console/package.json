@@ -12,18 +12,19 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@finos/perspective": "^3.8.0",
-    "@finos/perspective-viewer": "^3.8.0",
-    "@finos/perspective-viewer-d3fc": "^3.8.0",
-    "@finos/perspective-viewer-datagrid": "^3.8.0",
+    "@perspective-dev/client": "^5.5.1",
+    "@perspective-dev/server": "^5.5.1",
+    "@perspective-dev/viewer": "^5.5.1",
+    "@perspective-dev/viewer-charts": "^5.5.1",
+    "@perspective-dev/viewer-datagrid": "^5.5.1",
+    "@rjsf/core": "^5.24.11",
+    "@rjsf/utils": "^5.24.11",
+    "@rjsf/validator-ajv8": "^5.24.11",
     "dompurify": "^3.4.14",
     "gridstack": "^13.0.2",
     "marked": "^18.0.11",
     "react": "^19.1.0",
-    "react-dom": "^19.1.0",
-    "@rjsf/core": "^5.24.11",
-    "@rjsf/utils": "^5.24.11",
-    "@rjsf/validator-ajv8": "^5.24.11"
+    "react-dom": "^19.1.0"
   },
   "devDependencies": {
     "@testing-library/dom": "^10.4.0",

@@ -23,7 +23,10 @@
       "react/jsx-runtime": ["./node_modules/@types/react/jsx-runtime"],
       "react-dom": ["./node_modules/@types/react-dom"],
       "dompurify": ["./node_modules/dompurify"],
-      "marked": ["./node_modules/marked"]
+      "marked": ["./node_modules/marked"],
+      // viewer-charts' published types import the viewer's TypeScript source, which then fails
+      // this project's strict checks; point that import at the compiled declarations instead.
+      "@perspective-dev/viewer/src/ts/extensions.js": ["./node_modules/@perspective-dev/viewer/dist/esm/extensions.d.ts"]
     }
   },
   "include": ["src/**/*", "vite.config.ts", "vitest.config.ts", "vitest.setup.ts"]

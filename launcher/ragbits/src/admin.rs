@@ -3123,17 +3123,65 @@ pub async fn set_admin_overrides(
 /// one.
 const CONSOLE_PATH: &str = "/admin/";
 
-/// Land the browser back on the console with a reason, clearing the one-flow state cookie.
+/// Land the browser back where its sign-in began — the application (`/`) or the console — with a
+/// reason, clearing the one-flow state cookie.
 ///
 /// Every terminal outcome of a sign-in passes through here or through the success path, and both
 /// clear it: the flow is over either way, and a state that outlives its flow is only ever useful
 /// to whoever planted it.
-fn to_console(query: &str, secure: bool) -> Response {
-    let mut response =
-        axum::response::Redirect::to(&format!("{CONSOLE_PATH}{query}")).into_response();
+fn to_landing(query: &str, application: bool, secure: bool) -> Response {
+    let landing = if application { "/" } else { CONSOLE_PATH };
+    let mut response = axum::response::Redirect::to(&format!("{landing}{query}")).into_response();
     append_cookie(&mut response, &oidc_state_clear(secure));
     clear_setup_cookie(&mut response, secure);
     response
+}
+
+/// The loopback origin to restart a sign-in on, when this request arrived on another spelling of
+/// loopback (`localhost`, `[::1]`) than the one the redirect URI is built on. `None` when the
+/// deployment states a `public_url` — the edge owns the host there — or the host already matches.
+fn canonical_loopback(
+    headers: &hyper::HeaderMap,
+    public_url: Option<&str>,
+    port: u16,
+) -> Option<String> {
+    if public_url.is_some() {
+        return None;
+    }
+    let host = headers.get(hyper::header::HOST)?.to_str().ok()?;
+    let name = match host.split_once(']') {
+        Some((bracketed, _)) => bracketed.trim_start_matches('['),
+        None => host.split(':').next().unwrap_or(host),
+    };
+    matches!(name, "localhost" | "::1").then(|| format!("http://127.0.0.1:{port}"))
+}
+
+#[cfg(test)]
+mod canonical_loopback_tests {
+    use super::canonical_loopback;
+
+    fn host(value: &str) -> hyper::HeaderMap {
+        let mut headers = hyper::HeaderMap::new();
+        headers.insert(hyper::header::HOST, value.parse().unwrap());
+        headers
+    }
+
+    #[test]
+    fn a_loopback_alias_restarts_on_the_redirect_uri_host() {
+        for alias in ["localhost:8000", "localhost", "[::1]:8000", "[::1]"] {
+            assert_eq!(
+                canonical_loopback(&host(alias), None, 8000).as_deref(),
+                Some("http://127.0.0.1:8000"),
+                "{alias}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_redirect_uri_host_or_a_public_url_is_left_alone() {
+        assert_eq!(canonical_loopback(&host("127.0.0.1:8000"), None, 8000), None);
+        assert_eq!(canonical_loopback(&host("localhost:8000"), Some("https://x.test"), 8000), None);
+    }
 }
 
 /// `GET /api/auth/login/{provider}` — begin a redirect sign-in. Outside `require_admin`: it is
@@ -3149,11 +3197,25 @@ pub async fn console_login(
     axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>,
     Path(provider): Path<String>,
     Query(query): Query<SignInQuery>,
+    axum::extract::RawQuery(query_string): axum::extract::RawQuery,
     headers: hyper::HeaderMap,
 ) -> Response {
     let Some(provider) = state.console_providers.by_name(&provider) else {
         return (StatusCode::NOT_FOUND, "no such sign-in provider\n").into_response();
     };
+    let public_url = state.config.read().await.server.public_url.clone();
+    if let Some(canonical) = canonical_loopback(&headers, public_url.as_deref(), state.server_port)
+    {
+        // The state cookie is host-bound and the callback returns to the redirect URI's host: a
+        // flow begun on `localhost` would come back to `127.0.0.1` without it and be refused as
+        // malformed. Begin it on the callback's host instead.
+        let query = query_string.map(|q| format!("?{q}")).unwrap_or_default();
+        return axum::response::Redirect::to(&format!(
+            "{canonical}/api/auth/login/{}{query}",
+            provider.name()
+        ))
+        .into_response();
+    }
     if provider.is_developer() {
         // No issuer to send the browser to: the developer sign-in is the launcher's own page
         // (ADR 0159), which finishes at `POST /api/auth/developer/sign-in`.
@@ -3170,7 +3232,6 @@ pub async fn console_login(
         )
             .into_response();
     }
-    let public_url = state.config.read().await.server.public_url.clone();
     // Behind an edge the TCP peer is the proxy for everyone, so the per-address cap keys on the
     // forwarded hop when — and only when — the peer is trusted to assert one. The same keying
     // `POST /api/login` uses, for the same reason.
@@ -3266,12 +3327,18 @@ pub async fn console_callback(
     // Read once, before the first refusal: every exit from here writes cookies, and the flag they
     // all need comes from the same config read.
     let secure = cookies_secure(&state).await;
+    // Read before the first refusal, which must land where the flow began; peeked, not consumed,
+    // so the checks below still decide whether this state completes anything.
+    let application = query
+        .state
+        .as_deref()
+        .is_some_and(|returned| state.console_providers.pending.is_application(returned));
     if let Some(error) = query.error {
         tracing::warn!(provider = %named, "the issuer refused a console sign-in: {error}");
-        return to_console("?signin=issuer_refused", secure);
+        return to_landing("?signin=issuer_refused", application, secure);
     }
     let (Some(code), Some(returned_state)) = (query.code, query.state) else {
-        return to_console("?signin=malformed", secure);
+        return to_landing("?signin=malformed", application, secure);
     };
     // The browser must present the state it was given when this flow began: the pending map
     // proves *a* flow started, the cookie proves *this browser* started it. Without the pairing an
@@ -3280,15 +3347,15 @@ pub async fn console_callback(
     let mirrored = admin_accounts::cookie_values(&headers, OIDC_STATE_COOKIE);
     if !mirrored.iter().any(|value| value == &returned_state) {
         tracing::warn!("a console sign-in callback arrived without its state cookie");
-        return to_console("?signin=malformed", secure);
+        return to_landing("?signin=malformed", application, secure);
     }
     // Consumed exactly once, and it names the provider — so a callback cannot be replayed, and
     // cannot be steered at a provider other than the one the flow started with.
     let Some((provider, flow)) = state.console_providers.take_pending(&returned_state) else {
-        return to_console("?signin=expired", secure);
+        return to_landing("?signin=expired", application, secure);
     };
     if provider.name() != named {
-        return to_console("?signin=malformed", secure);
+        return to_landing("?signin=malformed", flow.application, secure);
     }
     let public_url = state.config.read().await.server.public_url.clone();
     let identity = match provider
@@ -3308,12 +3375,12 @@ pub async fn console_callback(
             // log carries which check failed; the query carries only which kind, because it lands
             // in browser history.
             tracing::error!(provider = provider.name(), "completing a console sign-in: {err}");
-            return to_console(err.refusal_query(), secure);
+            return to_landing(err.refusal_query(), flow.application, secure);
         }
     };
     let session = match establish_session(&state, provider.name(), &identity, &headers).await {
         Ok(session) => session,
-        Err(refusal) => return to_console(&format!("?signin={refusal}"), secure),
+        Err(refusal) => return to_landing(&format!("?signin={refusal}"), flow.application, secure),
     };
     // The flow is over, so the state cookie goes with it — the same clear every refusal writes.
     with_session_cookies(

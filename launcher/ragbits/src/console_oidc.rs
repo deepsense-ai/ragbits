@@ -125,6 +125,16 @@ impl PendingLogins {
         }
     }
 
+    /// Whether a live state was begun by the application, without consuming it: a refused callback
+    /// still lands where its flow began.
+    pub fn is_application(&self, state: &str) -> bool {
+        self.inner
+            .lock()
+            .expect("pending-login lock")
+            .get(state)
+            .is_some_and(|held| held.application)
+    }
+
     /// Store an in-flight authorization, or refuse it.
     ///
     /// Refusing the *newcomer* rather than evicting the oldest is deliberate: eviction handed a

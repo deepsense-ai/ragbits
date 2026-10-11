@@ -1,8 +1,8 @@
-import perspective from '@finos/perspective'
-import perspective_viewer from '@finos/perspective-viewer'
-import type * as psp from '@finos/perspective'
-import SERVER_WASM from '@finos/perspective/dist/wasm/perspective-server.wasm?url'
-import CLIENT_WASM from '@finos/perspective-viewer/dist/wasm/perspective-viewer.wasm?url'
+import perspective from '@perspective-dev/client'
+import perspective_viewer from '@perspective-dev/viewer'
+import type * as psp from '@perspective-dev/client'
+import SERVER_WASM from '@perspective-dev/server/dist/wasm/perspective-server.wasm?url'
+import CLIENT_WASM from '@perspective-dev/viewer/dist/wasm/perspective-viewer.wasm?url'
 let engine: Promise<psp.Client> | null = null
 export function ensureEngine(): Promise<psp.Client> {
   engine ??= Promise.all([

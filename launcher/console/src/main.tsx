@@ -1,13 +1,7 @@
-import { useEffect, useMemo, useState, type MouseEvent } from 'react'
+import { Suspense, lazy, useEffect, useMemo, useState, type MouseEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import './shell.css'
 import './style.css'
-import { AnalyticsPage } from './analytics/AnalyticsPage'
-import { AccessPage } from './access/AccessPage'
-import { AnnotationsPage } from './annotations/AnnotationsPage'
-import { ConversationPage } from './conversation/ConversationPage'
-import { ReportsPage } from './reports/ReportsPage'
-import { ConversationsPage } from './conversation/ConversationsPage'
 import { type ConversationTarget, conversationHref, conversationTarget, openableConversation } from './conversation/conversationState'
 import { compactNumber, formatSpend, timeAgo } from './console/format'
 import { Sparkline } from './console/Sparkline'
@@ -15,16 +9,26 @@ import { usePulses, type PulseState } from './console/pulse'
 import { I, type IconName } from './console/Icons'
 import type { Permissions } from './permissions'
 import { SignInGate } from './console/SignInGate'
-import { UsersPage } from './users/UsersPage'
-import { RolesPage } from './roles/RolesPage'
-import { ScopesPage } from './scopes/ScopesPage'
-import { VectorStorePage } from './vectorStore/VectorStorePage'
-import { WorkflowsPage } from './workflows/WorkflowsPage'
-import { SimulationsPage } from './simulations/SimulationsPage'
-import { ToolsPage } from './tools/ToolsPage'
-import { PluginsPage, type Plugin } from './plugins/PluginsPage'
+import type { Plugin } from './plugins/PluginsPage'
 import { type ConsoleRole, type SessionInfo, allows } from './users/usersState'
 import * as perm from './permissions'
+
+// Each page is its own chunk, fetched the first time it is opened: the shell loads without the
+// analytics engine, the workflow editor or any page the operator never visits.
+const AnalyticsPage = lazy(() => import('./analytics/AnalyticsPage').then(module => ({ default: module.AnalyticsPage })))
+const AccessPage = lazy(() => import('./access/AccessPage').then(module => ({ default: module.AccessPage })))
+const AnnotationsPage = lazy(() => import('./annotations/AnnotationsPage').then(module => ({ default: module.AnnotationsPage })))
+const ConversationPage = lazy(() => import('./conversation/ConversationPage').then(module => ({ default: module.ConversationPage })))
+const ReportsPage = lazy(() => import('./reports/ReportsPage').then(module => ({ default: module.ReportsPage })))
+const ConversationsPage = lazy(() => import('./conversation/ConversationsPage').then(module => ({ default: module.ConversationsPage })))
+const UsersPage = lazy(() => import('./users/UsersPage').then(module => ({ default: module.UsersPage })))
+const RolesPage = lazy(() => import('./roles/RolesPage').then(module => ({ default: module.RolesPage })))
+const ScopesPage = lazy(() => import('./scopes/ScopesPage').then(module => ({ default: module.ScopesPage })))
+const VectorStorePage = lazy(() => import('./vectorStore/VectorStorePage').then(module => ({ default: module.VectorStorePage })))
+const WorkflowsPage = lazy(() => import('./workflows/WorkflowsPage').then(module => ({ default: module.WorkflowsPage })))
+const SimulationsPage = lazy(() => import('./simulations/SimulationsPage').then(module => ({ default: module.SimulationsPage })))
+const ToolsPage = lazy(() => import('./tools/ToolsPage').then(module => ({ default: module.ToolsPage })))
+const PluginsPage = lazy(() => import('./plugins/PluginsPage').then(module => ({ default: module.PluginsPage })))
 
 const BASE = '/admin'
 
@@ -167,7 +171,7 @@ function ProjectHome({project, pulse, overview, loadDetail, action, busy, operat
 }
 
 function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(()=>void)|null; onAuthLost:()=>void}){
-    const [agents,setAgents]=useState<Agent[]>([]),[overview,setOverview]=useState<Overview|null>(null),[plugins,setPlugins]=useState<Plugin[]>([]),[me,setMe]=useState<Me|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(''),[route,setRoute]=useState<Route>(routeFromPath)
+    const [agents,setAgents]=useState<Agent[]>([]),[overview,setOverview]=useState<Overview|null>(null),[plugins,setPlugins]=useState<Plugin[]>([]),[me,setMe]=useState<Me|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(''),[denied,setDenied]=useState(false),[route,setRoute]=useState<Route>(routeFromPath)
     // The operator's pick among several projects: a legacy path names one, else the remembered one.
     const [picked,setPicked]=useState(()=>projectFromPath() || (()=>{ try { return localStorage.getItem(PICK_KEY) ?? '' } catch { return '' } })())
     const [conversation,setConversation]=useState<ConversationTarget|null>(()=>conversationTarget(location.search))
@@ -186,7 +190,9 @@ function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(
     // A transcript is addressed by all three of (project, tenant, id): the launcher's record is
     // cross-tenant, so the id alone names nothing.
     const openConversation=(e:MouseEvent|undefined,target:ConversationTarget)=>{e?.preventDefault();if(!allows(me?.permissions??session?.permissions,perm.CONVERSATIONS_READ,target.agent)){setError('Conversation access is required to read conversations.');return}setCameFrom(route==='conversation'?cameFrom:route);history.pushState(null,'',conversationHref(target));setConversation(target);setRoute('conversation')}
-    const load=async()=>{try{const [a,o,m,p]=await Promise.all([json<{agents:Agent[]}>('/api/agents'),json<Overview>('/api/overview'),json<Me>('/api/me'),json<{plugins:Plugin[]}>('/api/plugins')]);setAgents(a.agents);setOverview(o);setMe(m);setPlugins(p.plugins);setError('')}catch(e){if(e instanceof HttpError&&(e.status===401||e.status===409||e.status===403)){onAuthLost();return}setError(String(e))}}
+    // A 403 is a signed-in person without a console role, not a lost session: say so rather than
+    // re-checking a session that is fine and rendering the empty project the reads never filled.
+    const load=async()=>{try{const m=await json<Me>('/api/me');setMe(m);const [a,o,p]=await Promise.all([json<{agents:Agent[]}>('/api/agents'),json<Overview>('/api/overview'),json<{plugins:Plugin[]}>('/api/plugins')]);setAgents(a.agents);setOverview(o);setPlugins(p.plugins);setDenied(false);setError('')}catch(e){if(e instanceof HttpError&&(e.status===401||e.status===409)){onAuthLost();return}if(e instanceof HttpError&&e.status===403){setDenied(true);return}setError(String(e))}}
     useEffect(()=>{load();const timer=setInterval(load,5000);return()=>clearInterval(timer)},[])
     // Real usage per project, on its own slow cadence — a pulse costs the project a scan.
     const pulses=usePulses(agents)
@@ -234,6 +240,7 @@ function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(
     ]
     const active = (r:Route) => route===r || (r==='conversations' && route==='conversation')
     const page = () => {
+        if (denied) return <main><div className="empty"><b>No console access</b><p>{me?.subject ?? session?.subject ?? 'This account'} holds no console role. Ask a console administrator to grant one.</p><a className="btn" href="/">Open the chat</a></div></main>
         if (route==='vector-store') return <VectorStorePage project={project} permissions={held}/>
         if (route==='workflows') return <WorkflowsPage projects={agents.map(a=>a.name)} project={project} permissions={held}/>
         if (['reports','conversations','conversation'].includes(route) && !seeConversations) return <main><p className="error">Conversation access is required to read conversations and reports.</p></main>
@@ -243,7 +250,8 @@ function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(
         if (route==='conversations') return <ConversationsPage preferred={project} openConversation={openConversation}/>
         if (route==='conversation' && conversation) return <ConversationPage target={conversation} backLabel={BACK_LABEL[cameFrom]} onBack={()=>navigate(undefined,cameFrom)}/>
         if (route==='plugins') return <PluginsPage plugins={plugins} project={project} permissions={held}/>
-        if (!project) return <main><div className="empty"><b>No project configured</b><code>Configure [project] and restart Ragbits</code></div></main>
+        // Before the first read answers there is no project yet, not "no project".
+        if (!project) return overview ? <main><div className="empty"><b>No project configured</b><code>Configure [project] and restart Ragbits</code></div></main> : null
         if (route==='simulations') return <SimulationsPage project={project} permissions={held}/>
         if (route==='tools') return <ToolsPage project={project} permissions={held}/>
         if (route==='annotations') return seeAnnotations ? <AnnotationsPage project={project} held={held}/> : <main><p className="error">Annotation access is required to configure a project's dimensions.</p></main>
@@ -257,12 +265,12 @@ function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(
             <a className="brand" href={`${BASE}/`} onClick={e=>navigate(e,'overview')}><span className="brandMark">{initials(project||'ragbits')}</span><div><b>{project||'Console'}</b><small>Ragbits console</small></div></a>
             {agents.length>1 && <label className="projectSwitch"><p>Project</p><select aria-label="Project" value={project} onChange={e=>pick(e.target.value)}>{agents.map(a=><option key={a.name} value={a.name}>{a.name}</option>)}</select></label>}
             {selectedProject && <div className="projectCard"><i className={`dot ${selectedProject.state}`}/><div><b>{selectedProject.state}</b><small>{[selectedProject.framework, placement(selectedProject)].filter(Boolean).join(' · ')}</small></div>{selectedProject.state==='healthy' && <a className="chatLink" href={chatHref(selectedProject)} target="_blank" rel="noreferrer" title={selectedProject.chat_url}>Chat <I name="external" size={13}/></a>}</div>}
-            {groups.map(group => { const items=group.items.filter(i=>i.show); return items.length ? <nav key={group.cap} aria-label={group.cap}><p>{group.cap}</p>{items.map(item => <a key={item.route} className={active(item.route)?'active':''} href={`${BASE}${ROUTE_PATHS[item.route]}`} onClick={e=>navigate(e,item.route)}><I name={item.icon}/><span>{item.label}</span></a>)}</nav> : null })}
-            <div className="identity"><span className="avatar">{initials(me?.display_name??'Administrator')}</span><div><b>{me?.display_name??'Administrator'}</b><small>{me?.subject??'Local administrator'}</small></div>{signOut&&<button className="signOut" onClick={signOut}>Sign out</button>}</div>
+            {!denied && groups.map(group => { const items=group.items.filter(i=>i.show); return items.length ? <nav key={group.cap} aria-label={group.cap}><p>{group.cap}</p>{items.map(item => <a key={item.route} className={active(item.route)?'active':''} href={`${BASE}${ROUTE_PATHS[item.route]}`} onClick={e=>navigate(e,item.route)}><I name={item.icon}/><span>{item.label}</span></a>)}</nav> : null })}
+            <div className="identity"><span className="avatar">{initials(me?.display_name??session?.display_name??'Administrator')}</span><div><b>{me?.display_name??session?.display_name??'Administrator'}</b><small>{me?.subject??session?.subject??'Local administrator'}</small></div>{signOut&&<button className="signOut" onClick={signOut}>Sign out</button>}</div>
         </aside>
         {error&&<div className="error toast">{error}</div>}
-        {route!=='analytics' && page()}
-        {analyticsMounted&&<div style={route==='analytics'?undefined:{display:'none'}}><AnalyticsPage project={project} openConversation={target=>openConversation(undefined,target)}/></div>}
+        <Suspense fallback={null}>{(denied || route!=='analytics') && page()}</Suspense>
+        {analyticsMounted&&!denied&&<div style={route==='analytics'?undefined:{display:'none'}}><Suspense fallback={null}><AnalyticsPage project={project} openConversation={target=>openConversation(undefined,target)}/></Suspense></div>}
     </div>
 }
 createRoot(document.getElementById('root')!).render(<SignInGate>{(session,signOut,recheck)=><App session={session} signOut={signOut} onAuthLost={recheck}/>}</SignInGate>)

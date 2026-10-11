@@ -30,14 +30,6 @@ import { ensureEngine } from "../analytics/engine";
  * than drawn empty or dropped; one naming a key its application retired reads the dataset that
  * declared it, under the key it was saved with.
  *
- * **Why the `@finos` packages and not `@perspective-dev`.** Perspective moved scope: `@finos/*` is
- * frozen at 3.8.0 and marked deprecated, development continues as `@perspective-dev/*` at 5.x under the
- * same maintainers. This app was built on 5.1.0 first, and on that line the **chart plugins do not
- * render** — the datagrid works, but a chart's WebGL canvases stay at their default 300×150 and never
- * resize (a window resize, a container resize and `viewer.resize()` all fail to move them; `resize()`
- * itself never resolves). 3.8.0 renders the same charts through SVG and works. So this pins the last
- * release that draws a chart, and the upgrade is blocked on that regression rather than on us.
- *
  * **Why a grid of viewers and not `perspective-workspace`.** The workspace element — a dock of linked
  * panels with a global-filter sidebar — was tried first, at its only published version (4.5.2) against
  * a 5.1.0 engine. The layout built and tables bound, but panels never painted and both `flush()` and
@@ -46,13 +38,13 @@ import { ensureEngine } from "../analytics/engine";
  * filter panel; it keeps movable, resizable panels and everything the viewers are for, since each
  * carries its own group-by, split-by, filters, sort, aggregates and plugin list.
  */
-import '@finos/perspective-viewer-datagrid'
-import '@finos/perspective-viewer-d3fc'
-import type * as psp from '@finos/perspective'
+import '@perspective-dev/viewer-datagrid'
+import '@perspective-dev/viewer-charts'
+import type * as psp from '@perspective-dev/client'
 import { GridStack } from 'gridstack'
 import type { GridItemHTMLElement, GridStackWidget } from 'gridstack'
 
-import '@finos/perspective-viewer/dist/css/themes.css'
+import '@perspective-dev/viewer/dist/css/themes.css'
 import 'gridstack/dist/gridstack.min.css'
 import './analytics.css'
 import {

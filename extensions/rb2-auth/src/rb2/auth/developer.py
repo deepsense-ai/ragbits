@@ -19,16 +19,16 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Awaitable, Callable
-from typing import Any, Generic
+from typing import Any
 
 from pydantic import BaseModel, Field
 from rb2.config import base_url, base_url_is_local
 from rb2.core.scopes import grant_user_scopes
 from rb2.ext.identity import grant_user_scopes
 
-from .backends import OAuth2AuthenticationBackend
+from .launcher_provider import LauncherSignInProvider
 from .providers import OAuth2Provider
-from .registry import ProviderKind, RedirectOutcome, SignInFailed, outcome_of
+from .registry import RedirectOutcome, SignInFailed
 from .session_store import AuthSessionStore
 from .types import SignInRefused, TUser, User
 
@@ -83,7 +83,7 @@ def address_domain(user: User) -> str:
     return (user.email or user.user_id).rsplit("@", 1)[-1]
 
 
-class DeveloperSignInProvider(Generic[TUser]):
+class DeveloperSignInProvider(LauncherSignInProvider[TUser]):
     """The application's half of the launcher's developer sign-in (ADR 0159).
 
     Declare it only where development happens — the launcher refuses the entry off loopback, and
@@ -105,7 +105,7 @@ class DeveloperSignInProvider(Generic[TUser]):
     ) -> None:
         # The issuer shape with no endpoints and no ID token (ADR 0157): nothing here is redirected
         # to or verified against — the launcher vouched for the address, on loopback.
-        self._provider: OAuth2Provider[Any] = OAuth2Provider(
+        issuer: OAuth2Provider[Any] = OAuth2Provider(
             name=name,
             display_name=display_name,
             authorize_url="",
@@ -114,34 +114,14 @@ class DeveloperSignInProvider(Generic[TUser]):
             user_factory=user_factory or developer_user,
             tenant_from=tenant_from,
         )
-        self._session_expiry_hours = session_expiry_hours
-
-    @property
-    def name(self) -> str:
-        return self._provider.name
-
-    @property
-    def display_name(self) -> str:
-        return self._provider.display_name
-
-    @property
-    def kind(self) -> ProviderKind:
-        return "launcher"
+        super().__init__(issuer, session_expiry_hours=session_expiry_hours)
 
     async def sign_in_with_claims(self, db: Database, claims: dict[str, Any]) -> RedirectOutcome:
         """Resolve the described person to an account and write their session."""
         if not base_url_is_local():
             logger.warning("Refused a developer sign-in: BASE_URL %s is not local", base_url())
             return SignInFailed("refused", "Developer sign-in is served on localhost only", status_code=403)
-        backend = OAuth2AuthenticationBackend(
-            session_store=AuthSessionStore(db),
-            provider=self._provider,
-            client_id="",
-            client_secret="",
-            redirect_uri="",
-            session_expiry_hours=self._session_expiry_hours,
-        )
-        return outcome_of(await backend.authenticate_with_claims(claims))
+        return await super().sign_in_with_claims(db, claims)
 
     async def apply_record(self, app: Any, user: User, claims: dict[str, Any]) -> None:
         """Make the record true for the account ``user`` resolved to: its roles in the access

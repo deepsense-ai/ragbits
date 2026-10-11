@@ -85,6 +85,7 @@ from .launcher_login import (  # noqa: F401 — LauncherLogin and VerifiedLogin 
     launcher_sign_in_description,
     launcher_sign_in_providers,
 )
+from .launcher_provider import LauncherSignInProvider
 from .oidc import OidcConfigurationError, OidcDiscoveryError, OidcSignInProvider
 from .password import PasswordAuthenticationBackend
 from .providers import OAuth2Provider, claim_is_true, isolated_tenant
@@ -487,6 +488,7 @@ __all__ = [
     "EmbedTokenProvider",
     "GroupResolver",
     "InvalidCredentialError",
+    "LauncherSignInProvider",
     "LoginThrottles",
     "OAuth2AuthenticationBackend",
     "OAuth2Provider",

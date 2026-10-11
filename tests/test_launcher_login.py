@@ -18,7 +18,7 @@ from rb2.auth.launcher_login import HOOK_PATH, HOOK_SCOPE, LauncherLogin, launch
 from rb2.auth.registry import OAuth2SignInProvider, PasswordSignInProvider
 from rb2.auth.session_store import SESSIONS
 from rb2.auth_google import GoogleOAuth2Provider
-from rb2.auth import AuthConfig, AuthSessionStore, SignInRefused, User, auth
+from rb2.core.extension import Extension
 from rb2.auth.launcher_login import HOOK_PATH, HOOK_SCOPE, LauncherLogin
 from rb2.serve.identity import Absent, IdentityContribution, IdentityOutcome
 from rb2.serve.routes import api_endpoints
@@ -112,6 +112,18 @@ def test_the_hook_builds_the_apps_user_and_answers_the_launcher(_clean_env, db_c
     assert login.user.user_id == profile["user_id"]
     assert login.login.refresh_token is not None
     assert login.login.refresh_token.get_secret_value() == "rt-1"
+
+
+def test_a_launcher_provider_needs_no_client_to_admit_the_launchers_sign_in(_clean_env, db_conn, launcher):
+    google = LauncherSignInProvider(GoogleOAuth2Provider, user_factory=_acme_user)
+    with _client(db_conn, providers=[google], user_model=_AcmeUser) as client:
+        response = client.post(HOOK_PATH, json=_login(), headers=launcher.headers(HOOK_SCOPE))
+        config = client.get("/api/config").json()
+    assert response.status_code == 200  # noqa: PLR2004
+    restored = asyncio.run(AuthSessionStore(db_conn, user_model=_AcmeUser).get_session(response.json()["session_id"]))
+    assert restored is not None
+    assert (restored.user.department, restored.provider) == ("acme.example", "google")  # type: ignore[attr-defined]
+    assert "oauth2" not in config.get("authentication", {}).get("auth_types", [])
 
 
 def test_the_hook_is_inert_without_a_launcher_signature(_clean_env, db_conn, launcher):
