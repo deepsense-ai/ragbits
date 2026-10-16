@@ -9,7 +9,7 @@ owns the identity *seam* in `rb2.serve.identity` and this package supplies an im
 so nothing in core knows the provider is Google. It owns the `auth/*` namespace in the embedded
 rb2-db file, which is also its extension id.
 
-- **Issuers are separate distributions** ([ADR 0157](../../docs/adr/0157-sign-in-issuers-are-distributions-of-their-own.md)):
+- **Issuers are separate distributions** ([ADR 0165](../../docs/adr/0165-sign-in-issuers-are-distributions-of-their-own.md)):
   [`rb2-auth-google`](../rb2-auth-google/README.md), [`rb2-auth-slack`](../rb2-auth-slack/README.md)
   and [`rb2-auth-github`](../rb2-auth-github/README.md). Each registers an environment factory
   under the `rb2.auth.providers` entry point; installed and configured, it is offered. This package

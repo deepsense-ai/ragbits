@@ -5,6 +5,7 @@ These are the properties every store rewrite leans on; they run with no external
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import random
@@ -170,6 +171,31 @@ def test_delete_prefix_counts(db):
 async def test_awrite_and_aread(db):
     t = CORE.table("rows")
     await db.awrite(lambda txn: txn.put(t, ("k",), {"v": 1}), "core")
+    assert await db.aread(lambda view: view.get(t, ("k",))) == {"v": 1}
+
+
+async def test_a_cancelled_awrite_ends_only_after_its_worker_thread_does(db):
+    # Cancelling `to_thread` abandons the thread, not the transaction: the caller would go on
+    # (e.g. to close the database) while the worker still writes.
+    t = CORE.table("rows")
+    entered, release = threading.Event(), threading.Event()
+
+    def slow(txn):
+        entered.set()
+        release.wait(5)
+        txn.put(t, ("k",), {"v": 1})
+
+    write = asyncio.create_task(db.awrite(slow, "core"))
+    await asyncio.to_thread(entered.wait, 5)
+    write.cancel()
+    await asyncio.sleep(0.05)
+    write.cancel()  # a second cancellation must not abandon the worker either
+    await asyncio.sleep(0.05)
+    assert not write.done()
+
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await write
     assert await db.aread(lambda view: view.get(t, ("k",))) == {"v": 1}
 
 

@@ -62,7 +62,7 @@ logger = logging.getLogger(__name__)
 
 #: How a provider signs someone in. ``redirect`` sends the browser to an issuer and takes it back;
 #: ``credentials`` takes a secret this project itself can verify; ``launcher`` is reached only
-#: through the launcher's login hook (the developer sign-in, ADR 0159), so this server offers no
+#: through the launcher's login hook (the developer sign-in, ADR 0167), so this server offers no
 #: route to start it. The SPA renders a button per ``redirect`` provider and a form when any
 #: ``credentials`` provider is offered.
 ProviderKind = Literal["redirect", "credentials", "launcher"]
@@ -214,7 +214,7 @@ class OAuth2SignInProvider(Generic[TUser]):
 
     The ID token is verified here for the same reason it is verified in
     :class:`~rb2.auth.oidc.OidcSignInProvider`, and to the same rules (ADR 0072). This is the seat
-    for an issuer whose endpoints are known constants — Google, Slack (ADR 0157) — so nothing here
+    for an issuer whose endpoints are known constants — Google, Slack (ADR 0165) — so nothing here
     has to be discovered: the issuer and key set are two more constants beside its endpoints.
     """
 
@@ -230,7 +230,7 @@ class OAuth2SignInProvider(Generic[TUser]):
         jwks_url = config.provider.jwks_url
         if not jwks_url:
             # The other shape `OAuth2Provider` admits — an issuer with no ID token — needs a sign-in
-            # provider of its own that establishes identity some other way (ADR 0157); this one would
+            # provider of its own that establishes identity some other way (ADR 0165); this one would
             # have nothing to verify.
             raise ValueError(f"provider {config.provider.name!r} mints no ID token; OAuth2SignInProvider needs one")
         if user_factory is not None:

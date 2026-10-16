@@ -18,6 +18,9 @@ import type {
     AguiMessage,
     AnnotationsPayload,
     ArtifactPayload,
+    CompactionPayload,
+    CompactionReason,
+    ContextUsagePayload,
     CustomEvent,
     EscalationPayload,
     FollowupMessagesPayload,
@@ -26,13 +29,21 @@ import type {
     ModelUsage,
     PlanTask,
     ReferencePayload,
+    ToolDisplayPayload,
     ResumeDecisionsPayload,
+    TurnNotSavedPayload,
+    TurnWaitingPayload,
     RunFinishedEvent,
     RunInterrupt,
     SubagentRow,
     UsagePayload,
 } from './events'
-import { RESUME_DECISIONS_EVENT, RAGBITS_CUSTOM } from './events'
+import {
+    RESUME_DECISIONS_EVENT,
+    RAGBITS_CUSTOM,
+    TURN_NOT_SAVED_EVENT,
+    TURN_WAITING_EVENT,
+} from './events'
 import { applyJsonPatch } from './jsonPatch'
 
 // ---------------------------------------------------------------------------
@@ -124,6 +135,12 @@ export interface ToolItem {
     args: string
     result: string | null
     phase: ToolPhase
+    /** From `ragbits.tool_display`: shown in place of `name`. */
+    label?: string
+    /** From `ragbits.tool_display`: what the call was asked, in words. */
+    detail?: string
+    /** From `ragbits.tool_display`: the call returned an error. */
+    failed?: boolean
 }
 
 export interface PlanItem {
@@ -192,6 +209,8 @@ export interface ConfirmationItem {
     kind: 'confirmation'
     key: string
     confirmationId: string
+    /** The tool call the card holds, when the interrupt names it (its `toolCallId`). */
+    toolCallId?: string
     toolName: string
     description: string
     args: Record<string, unknown>
@@ -213,6 +232,28 @@ export interface ErrorItem {
     key: string
     message: string
     code: string | null
+}
+
+export type CompactionPhase = 'running' | 'done' | 'interrupted'
+
+/**
+ * A compaction of the conversation's history (ADR 0157), at the place in the timeline it ran.
+ *
+ * One item for the pair of `ragbits.compaction` events: `running` from `phase: "started"`, `done`
+ * once `phase: "done"` lands on the same item. A run that ends before the compaction reports back
+ * leaves it `interrupted`; a `done` that still arrives (a replayed log) settles it.
+ */
+export interface CompactionItem {
+    kind: 'compaction'
+    key: string
+    phase: CompactionPhase
+    reason: CompactionReason
+    beforeTokens: number | null
+    afterTokens: number | null
+    /** The summary that replaced the earlier turns; null when a cheaper tier was enough. */
+    summary: string | null
+    /** It started from the summary prepared in the background (a `/compact` still folds in the rest). */
+    prepared: boolean
 }
 
 export interface StepItem {
@@ -256,6 +297,7 @@ export type TimelineItem =
     | ConfirmationItem
     | EscalationItem
     | ErrorItem
+    | CompactionItem
     | StepItem
     | CustomItem
     | EventItem
@@ -284,6 +326,17 @@ export const NOTICE_OWNED_ERROR_CODES: ReadonlySet<string> = new Set([
     'turn_not_saved',
 ])
 
+/**
+ * The context gauge's reading, from the last `ragbits.context_usage` in the log (ADR 0157).
+ * `budgetTokens` is 100% and the auto-compact point; `resolved` is false when the window is a guess.
+ */
+export interface ContextUsage {
+    usedTokens: number
+    budgetTokens: number
+    windowTokens: number
+    resolved: boolean
+}
+
 export type ConversationStatus =
     | 'idle'
     | 'running'
@@ -301,10 +354,22 @@ export interface Conversation {
     state: Record<string, unknown> | null
     /** Latest `ragbits.usage` payload, keyed by model name. */
     usage: Record<string, ModelUsage> | null
+    /** Latest `ragbits.context_usage` reading; null until the server sends one. */
+    contextUsage: ContextUsage | null
     /** Latest `ragbits.followup_messages` suggestions (cleared when a run starts). */
     followups: string[]
     /** Conversation title from `ragbits.conversation_summary`. */
     title: string | null
+    /**
+     * Why the turn in flight has not started yet (`ragbits.turn_waiting`), e.g.
+     * `previous_turn_saving`; null once it has (`RUN_STARTED`) or ended.
+     */
+    waitingReason: string | null
+    /**
+     * The server's word that the previous turn was not saved (`ragbits.turn_not_saved`): a notice,
+     * not an error — the turn it arrived in runs on. Cleared by the next send.
+     */
+    turnNotSaved: string | null
     error: string | null
     /**
      * The `RUN_ERROR` code behind `error`, when the server sent one.
@@ -327,8 +392,11 @@ export function emptyConversation(): Conversation {
         byKey: {},
         state: null,
         usage: null,
+        contextUsage: null,
         followups: [],
         title: null,
+        waitingReason: null,
+        turnNotSaved: null,
         error: null,
         errorCode: null,
     }
@@ -469,6 +537,10 @@ function finalizeStreaming(conv: Conversation): Conversation {
             changed = true
             return { ...item, phase: 'complete' }
         }
+        if (item.kind === 'compaction' && item.phase === 'running') {
+            changed = true
+            return { ...item, phase: 'interrupted' }
+        }
         return item
     })
     return changed ? { ...conv, items } : conv
@@ -525,7 +597,7 @@ export function reduceEntry(
             // notice would keep claiming the in-flight message "wasn't sent" until
             // RUN_STARTED clears it (ADR 0056).
             return appendItem(
-                { ...conv, followups: [], error: null, errorCode: null },
+                { ...conv, followups: [], waitingReason: null, turnNotSaved: null, error: null, errorCode: null },
                 {
                     kind: 'user',
                     key: `user:${entry.id}`,
@@ -544,7 +616,7 @@ export function reduceEntry(
             return decideConfirmation(conv, entry.confirmationId, entry.confirmed)
 
         case 'RUN_CANCELLED':
-            return { ...finalizeStreaming(conv), status: 'idle' }
+            return { ...finalizeStreaming(conv), status: 'idle', waitingReason: null }
 
         // ----- lifecycle ------------------------------------------------------
         case 'RUN_STARTED':
@@ -554,6 +626,7 @@ export function reduceEntry(
                 runId: entry.runId ?? conv.runId,
                 status: 'running',
                 followups: [],
+                waitingReason: null,
                 error: null,
                 errorCode: null,
             }
@@ -565,6 +638,7 @@ export function reduceEntry(
             }
             return {
                 ...next,
+                waitingReason: null,
                 status: hasPendingConfirmation(next)
                     ? 'awaiting-confirmation'
                     : 'idle',
@@ -589,6 +663,7 @@ export function reduceEntry(
                           code,
                       })),
                 status: 'error',
+                waitingReason: null,
                 error: message,
                 errorCode: code,
             }
@@ -843,6 +918,7 @@ function applyInterrupt(
         kind: 'confirmation',
         key: confirmationKey(confirmationId),
         confirmationId,
+        ...(interrupt.toolCallId && { toolCallId: interrupt.toolCallId }),
         toolName: String(meta.tool_name ?? 'unknown_tool'),
         description: String(meta.tool_description ?? interrupt.message ?? ''),
         args: (meta.arguments as Record<string, unknown>) ?? {},
@@ -1075,6 +1151,20 @@ function applyCustom(conv: Conversation, event: CustomEvent): Conversation {
             })
         }
 
+        case RAGBITS_CUSTOM.toolDisplay: {
+            // Only a call that exists is named: a display for no call (one never started, or
+            // dropped by a snapshot) would otherwise be a call that runs forever.
+            const payload = value as ToolDisplayPayload
+            const toolCallId = payload.toolCallId
+            if (typeof toolCallId !== 'string' || toolCallId === '') return conv
+            return patchItem<ToolItem>(conv, toolKey(toolCallId), (item) => ({
+                ...item,
+                ...(typeof payload.label === 'string' && payload.label !== '' && { label: payload.label }),
+                ...(typeof payload.detail === 'string' && payload.detail !== '' && { detail: payload.detail }),
+                ...(typeof payload.failed === 'boolean' && { failed: payload.failed }),
+            }))
+        }
+
         case RESUME_DECISIONS_EVENT: {
             // Log-only and written by the runtime, but read like any stored payload: a malformed
             // record is skipped rather than allowed to fail the whole fold.
@@ -1089,10 +1179,30 @@ function applyCustom(conv: Conversation, event: CustomEvent): Conversation {
             )
         }
 
+        // Turn admission notes: state for the pending row and the turn notice, never a timeline
+        // block — a malformed one is dropped rather than shown as an unknown event.
+        case TURN_WAITING_EVENT: {
+            const reason = (value as TurnWaitingPayload).reason
+            return typeof reason === 'string' && reason !== '' ? { ...conv, waitingReason: reason } : conv
+        }
+
+        case TURN_NOT_SAVED_EVENT: {
+            const message = (value as TurnNotSavedPayload).message
+            return typeof message === 'string' && message !== '' ? { ...conv, turnNotSaved: message } : conv
+        }
+
         case RAGBITS_CUSTOM.usage: {
             const payload = value as UsagePayload
             return { ...conv, usage: payload.usage ?? null }
         }
+
+        case RAGBITS_CUSTOM.contextUsage: {
+            const contextUsage = contextUsageOf(value as ContextUsagePayload)
+            return contextUsage ? { ...conv, contextUsage } : fallback(conv, event)
+        }
+
+        case RAGBITS_CUSTOM.compaction:
+            return applyCompaction(conv, value as CompactionPayload, event)
 
         case RAGBITS_CUSTOM.followupMessages: {
             const payload = value as FollowupMessagesPayload
@@ -1146,6 +1256,78 @@ function applyCustom(conv: Conversation, event: CustomEvent): Conversation {
             // Unknown custom events stay visible as labeled cards. Register an
             // EventPlugin to fold application-specific names into richer items.
             return fallback(conv, event)
+    }
+}
+
+const isCount = (value: unknown): value is number =>
+    typeof value === 'number' && Number.isFinite(value) && value >= 0
+
+/** A gauge reading, or null when the payload is not one (it then stays visible as an event). */
+function contextUsageOf(payload: ContextUsagePayload): ContextUsage | null {
+    const { used_tokens, budget_tokens, window_tokens } = payload
+    if (!isCount(used_tokens) || !isCount(budget_tokens) || budget_tokens === 0) return null
+    return {
+        usedTokens: used_tokens,
+        budgetTokens: budget_tokens,
+        windowTokens: isCount(window_tokens) ? window_tokens : budget_tokens,
+        resolved: payload.resolved !== false,
+    }
+}
+
+/** The newest compaction item, when it is in one of `phases`. */
+function openCompactionIndex(
+    conv: Conversation,
+    phases: readonly CompactionPhase[]
+): number | undefined {
+    for (let i = conv.items.length - 1; i >= 0; i--) {
+        const item = conv.items[i]
+        if (item.kind === 'compaction') return phases.includes(item.phase) ? i : undefined
+    }
+    return undefined
+}
+
+/**
+ * `started` opens a compaction item where the timeline stands; `done` settles the newest one that
+ * has not finished, so the status turns into the divider in place. A `done` with no `started`
+ * before it still gets its divider.
+ */
+function applyCompaction(
+    conv: Conversation,
+    payload: CompactionPayload,
+    event: CustomEvent
+): Conversation {
+    const reason: CompactionReason = payload.reason === 'manual' ? 'manual' : 'auto'
+    if (payload.phase === 'started') {
+        const running = openCompactionIndex(conv, ['running'])
+        return running === undefined ? appendItem(conv, openCompaction(conv, reason)) : conv
+    }
+    const unsettled = openCompactionIndex(conv, ['running', 'interrupted'])
+    if (payload.phase !== 'done') return fallback(conv, event)
+    const settle = (item: CompactionItem): CompactionItem => ({
+        ...item,
+        phase: 'done',
+        reason,
+        beforeTokens: isCount(payload.before_tokens) ? payload.before_tokens : null,
+        afterTokens: isCount(payload.after_tokens) ? payload.after_tokens : null,
+        summary: typeof payload.summary === 'string' && payload.summary !== '' ? payload.summary : null,
+        prepared: payload.prepared === true,
+    })
+    if (unsettled !== undefined) {
+        return replaceItem(conv, unsettled, settle(conv.items[unsettled] as CompactionItem))
+    }
+    return appendItem(conv, settle(openCompaction(conv, reason)))
+}
+
+function openCompaction(conv: Conversation, reason: CompactionReason): CompactionItem {
+    return {
+        kind: 'compaction',
+        key: seqKey(conv, 'compaction'),
+        phase: 'running',
+        reason,
+        beforeTokens: null,
+        afterTokens: null,
+        summary: null,
+        prepared: false,
     }
 }
 

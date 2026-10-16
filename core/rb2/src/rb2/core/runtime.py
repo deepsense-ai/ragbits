@@ -35,17 +35,18 @@ import copy
 import logging
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from types import MappingProxyType
 from typing import Any
 
-from ag_ui.core import BaseEvent, CustomEvent, RunAgentInput, RunErrorEvent, RunFinishedEvent
-from rb2.db import Database, apply_schemas
+from ag_ui.core import BaseEvent, CustomEvent, RunAgentInput, RunErrorEvent, RunFinishedEvent, RunStartedEvent
+from rb2.db import Context, Database, WriteView, apply_schemas
 
 from rb2.history.blobs import RecordBlobStore
 from rb2.history.memory_journal import MemoryJournalStore, PayloadCipher
 from rb2.history.retention import ERASE_USAGE_MODES
 from rb2.history.runners._common import error_summary
 from rb2.history.stores.base import ConversationErasedError, ConversationOwnershipError
-from rb2.history.tables import BLOB_REFS, BLOBS, CORE, TURN_STATUS_UNHARVESTED
+from rb2.history.tables import BLOB_REFS, BLOBS, CORE, TURN_STATUS_UNHARVESTED, now_utc
 
 from . import _conversations
 from ._conversations import MAX_TITLE_LENGTH as MAX_TITLE_LENGTH
@@ -63,6 +64,7 @@ from .adapter import (
     memory_outcome_of,
     memory_policy_of,
 )
+from .after_reply import AfterReply, AfterReplyProducer
 from .artifacts import (
     UploadLimits,
     attachment_parts,
@@ -99,7 +101,8 @@ from .principal import Principal
 from .registration import user_context_from
 from .schemas import installed_schemas, schema_owners
 from .session_store import RedbSessionStore, delete_sessions
-from .store import AguiStore, Permission, owned_by, redacted_events
+from .store import UNSAVED_TURN_KEY, AguiStore, Permission, owned_by, redacted_events
+from .usage import bind_llm_call_sink, reset_llm_call_sink
 
 logger = logging.getLogger("serve")
 
@@ -118,7 +121,11 @@ _STREAM_QUEUE_MAXSIZE = 256  # bounds in-memory buffering; a very slow consumer 
 # producer must survive to finish its teardown + persist *after* the consumer has gone — otherwise
 # it could be garbage-collected mid-cancellation. Process-wide on purpose: a SIGTERM tears down
 # every turn in the process, whichever runtime started it.
-_inflight_runs: set[asyncio.Task] = set()
+_inflight_runs: dict[asyncio.Task, _Delivery] = {}
+# Turns waiting on a predecessor's commit (ADR 0164), keyed to the runtime admitting them: setting the
+# event refuses the waiter. Process-wide for the same reason as `_inflight_runs` — SIGTERM stops
+# every admission in the process, and only a waiter knows it is one.
+_admission_stops: dict[asyncio.Event, AgentRuntime] = {}
 
 #: How long one extension's ``in_commit`` hook may hold the turn transaction before it is named in
 #: the log. Well under ``rb2.db.database.SLOW_WRITE_TXN_SECONDS``, on purpose: that watchdog fires
@@ -131,6 +138,14 @@ IN_COMMIT_BUDGET_S = 0.25
 #: runs after the stream ends and includes the persistence policy (HostApp's redaction allows 60 s),
 #: so a reload right after a reply would otherwise read the conversation without that reply.
 REPLAY_PERSIST_WAIT_S = 75.0
+#: How long a turn waits for the previous turn of its conversation to finish committing — the
+#: persistence policy, persist and after-commit hooks that follow a delivered reply (ADR 0164) —
+#: before it is refused as ``ConversationBusy`` after all. As long as a replay waits for the same
+#: save, for the same reason: an application's persistence policy may take that long.
+ADMISSION_WAIT_S = REPLAY_PERSIST_WAIT_S
+#: How long shutdown lets turns that are only committing finish before cancelling them (ADR 0164),
+#: at most — the server clips it to what is left of ``RAGBITS_SHUTDOWN_BUDGET_S``.
+DRAIN_COMMIT_WAIT_S = 25.0
 
 #: What a writer is told when the turn ran but could not be recorded (ADR 0056). A fixed literal:
 #: the exceptions behind it quote the conversation id, and a persist-path failure must never reach
@@ -138,15 +153,38 @@ REPLAY_PERSIST_WAIT_S = 75.0
 #: the owner's business, not the grantee's — which is why the log keeps `cause=` and the wire
 #: does not.
 TURN_NOT_SAVED_MESSAGE = "This turn wasn't saved — the conversation changed while the agent was replying."
+#: The CUSTOM event a turn opens with when its writer's previous turn could not be recorded after
+#: they had moved on (ADR 0164): ``{"message": PREVIOUS_TURN_NOT_SAVED_MESSAGE}``. Informational —
+#: this turn runs. The failure is remembered in ``conversations.metadata`` (``UNSAVED_TURN_KEY``),
+#: content-free, so it survives a restart between the two turns.
+TURN_NOT_SAVED_EVENT = "ragbits.turn_not_saved"
+PREVIOUS_TURN_NOT_SAVED_MESSAGE = "Your previous reply wasn't saved, so it won't be in this conversation's history."
 
 
 def cancel_inflight_runs() -> int:
     """Tear down every turn in flight — each producer records its interrupted turn as ``cancelled``
-    on the way out (see ``AgentRuntime._produce_turn``). Returns how many were cancelled."""
-    tasks = [task for task in _inflight_runs if not task.done()]
-    for task in tasks:
-        task.cancel()
-    return len(tasks)
+    on the way out (see ``AgentRuntime._produce_turn``). A turn whose reply was already delivered is
+    in its commit: it is detached instead, and the runtime's drain joins it (ADR 0164). Returns how
+    many turns were cancelled or detached."""
+    runs = [(task, delivery) for task, delivery in _inflight_runs.items() if not task.done()]
+    for task, delivery in runs:
+        if delivery.reply_delivered:
+            delivery.detach(task)
+        else:
+            task.cancel()
+    # A turn waiting on a commit has no task yet; refuse it, or it would start after the cancel.
+    for stop in _admission_stops:
+        stop.set()
+    return len(runs)
+
+
+class RuntimeClosing(RuntimeError):
+    """The runtime is shutting down and admits no new turn — including one that was waiting on its
+    conversation's previous commit when shutdown began (ADR 0164). A channel renders it as a
+    retry-later refusal; it is not a failure of the turn."""
+
+    def __init__(self) -> None:
+        super().__init__("AgentRuntime is closing")
 
 
 class ConversationBusy(Exception):
@@ -163,16 +201,49 @@ class ConversationBusy(Exception):
 
 
 class _Delivery:
-    """Shared handle↔producer counter of events the consumer has actually taken.
+    """Shared handle↔producer state: the events the consumer has actually taken, and whether the
+    run's reply has been delivered whole.
 
-    The producer reads it when persisting a *cancelled* turn so the event log records only what the
-    user saw — never events still backlogged in the bounded queue when the consumer went away.
+    The producer reads ``count`` when persisting a *cancelled* turn so the event log records only
+    what the user saw — never events still backlogged in the bounded queue when the consumer went
+    away. ``finished_at`` is the streamed position of the run's ``RUN_FINISHED``: once the consumer
+    has taken it the reply is complete and the rest of the turn is its commit (ADR 0164), which a
+    departing consumer no longer cancels — it *detaches*, stopping only the after-reply work.
     """
 
-    __slots__ = ("count",)
+    __slots__ = ("after_reply", "committing", "count", "detached", "finished_at", "queue", "superseded")
 
-    def __init__(self) -> None:
+    def __init__(self, queue: asyncio.Queue | None = None) -> None:
         self.count = 0
+        self.finished_at: int | None = None
+        self.detached = False
+        self.committing = False  # the run, adapter teardown included, is over: only the commit is left
+        self.superseded = False  # the conversation's next turn arrived: after-reply work is moot
+        self.after_reply: asyncio.Task | None = None
+        self.queue = queue
+
+    @property
+    def reply_delivered(self) -> bool:
+        """Whether the consumer has taken the run's ``RUN_FINISHED`` — the whole reply."""
+        return self.finished_at is not None and self.count >= self.finished_at
+
+    def stop_after_reply(self) -> None:
+        """Cancel the turn's after-reply producers, if any are still running."""
+        if self.after_reply is not None and not self.after_reply.done():
+            self.after_reply.cancel()
+
+    def detach(self, task: asyncio.Task | None = None) -> None:
+        """The consumer left after the reply: stop the after-reply work and drop whatever the
+        stream still holds, so a producer blocked on the bounded queue is never stranded. An
+        adapter still tearing down is interrupted (``task``, one-shot): the turn is recorded as
+        active either way, and only the commit is past interrupting."""
+        if task is not None and not self.committing and not task.done():
+            task.cancel()
+        self.detached = True
+        self.stop_after_reply()
+        if self.queue is not None:
+            while not self.queue.empty():
+                self.queue.get_nowait()
 
 
 class TurnHandle:
@@ -192,7 +263,9 @@ class TurnHandle:
     down (the SDK's own cleanup runs — a CLI subprocess killed, an HTTP stream aborted), records the
     interrupted turn as ``status='cancelled'`` and releases the conversation. It returns at once;
     the bookkeeping completes on the producer's own stack, which is what keeps it from being
-    re-cancelled by whatever made the consumer leave. A no-op once the turn is done.
+    re-cancelled by whatever made the consumer leave. A no-op once the turn is done. Once the
+    consumer has taken ``RUN_FINISHED`` there is no run left to stop: ``cancel()`` then detaches the
+    consumer — the after-reply producers stop, the commit finishes unwatched (ADR 0164).
     """
 
     def __init__(self, conversation_id: str, queue: asyncio.Queue, delivery: _Delivery) -> None:
@@ -233,8 +306,14 @@ class TurnHandle:
         return item
 
     def cancel(self) -> None:
-        if self._task is not None and not self._task.done():
-            self._task.cancel()
+        if self._task is None or self._task.done():
+            return
+        if self._delivery.reply_delivered:
+            # The whole reply reached the consumer: what is left is the turn's commit, which must
+            # finish whether anyone listens or not (ADR 0164). Only the after-reply work stops.
+            self._delivery.detach(self._task)
+            return
+        self._task.cancel()
 
     @property
     def done(self) -> bool:
@@ -335,7 +414,7 @@ class AgentSpace:
 
     def without(self, extension_ids: frozenset[str]) -> AgentSpace:
         """This agent space minus ``extension_ids`` — the extensions switched off by a feature flag
-        (ADR 0158). Order is kept; with nothing to drop it is this space itself."""
+        (ADR 0166). Order is kept; with nothing to drop it is this space itself."""
         if not extension_ids:
             return self
         narrowed = AgentSpace(())
@@ -368,7 +447,7 @@ class AgentRuntime:
         agent space (ADR 0038), resolved here, at build, so a pin naming an id that is not
         installed fails the boot; an agent with no roster gets every installed extension in id order.
     ``feature_flags`` is ``{extension id: default}`` for the extensions the application put behind
-        a feature flag (ADR 0158); one switched off runs no hooks, merges no capability and
+        a feature flag (ADR 0166); one switched off runs no hooks, merges no capability and
         publishes ``{"enabled": false}``, and :meth:`feature_enabled` is the answer an extension
         may consult itself.
     """
@@ -382,6 +461,7 @@ class AgentRuntime:
         rosters: Mapping[str, ExtensionRoster] | None = None,
         epilogue: Sequence[EpilogueProducer] = (),
         epilogue_budget_s: float = DEFAULT_EPILOGUE_BUDGET_S,
+        after_reply: Sequence[AfterReplyProducer] = (),
         memory_cipher: PayloadCipher | None = None,
         persistence_policy: PersistencePolicy | None = None,
         defer_title: bool = False,
@@ -398,7 +478,7 @@ class AgentRuntime:
         self._db: Database | None = None
         self._adapters: dict[str, AgentAdapter] | None = None
         self.extensions: dict[str, Extension] = dict(extensions or {})
-        # The extensions the application put behind a feature flag (ADR 0158), checked here so a
+        # The extensions the application put behind a feature flag (ADR 0166), checked here so a
         # flag on an extension that is not served, or on one that cannot be switched, fails the boot.
         for ext_id in feature_flags or {}:
             if ext_id not in self.extensions:
@@ -423,6 +503,7 @@ class AgentRuntime:
         }
         self.epilogue = list(epilogue)
         self.epilogue_budget_s = epilogue_budget_s
+        self.after_reply = list(after_reply)
         self.memory_cipher = memory_cipher
         self.persistence_policy = persistence_policy
         # Whether the first-turn title waits for the final turn transaction instead of landing
@@ -431,7 +512,7 @@ class AgentRuntime:
         # only keeps the early title and the sidebar entry it gives a run killed mid-stream.
         self.defer_title = defer_title
         # The attachment caps the request gate enforces — the application's when it set them
-        # (`RagbitsApp.set_uploads`: application-wide, whichever channel admitted the turn, ADR 0160),
+        # (`RagbitsApp.set_uploads`: application-wide, whichever channel admitted the turn, ADR 0168),
         # core's otherwise; the same values the web channel publishes as `ui.upload_limits`, so the
         # composer refuses what this gate would refuse.
         self.upload_limits: UploadLimits = upload_limits or UploadLimits()
@@ -447,6 +528,11 @@ class AgentRuntime:
         self._owned_runs: set[asyncio.Task] = set()
         # Keyed like `_ActiveTurns` and the store: a conversation id is unique only within a tenant.
         self._persisting: dict[tuple[str, str], set[asyncio.Future]] = {}
+        # Each conversation's latest turn, and the conversations a turn is waiting on (ADR 0164).
+        self._turns: dict[tuple[str, str], tuple[asyncio.Task, _Delivery]] = {}
+        self._waiting: set[tuple[str, str]] = set()
+        # Model calls recorded after commit, being written off the loop (ADR 0163); drain joins them.
+        self._late_bills: set[asyncio.Task] = set()
         self._closing = False
         self._identity = identity if identity is not None else resolve_identity(self.extensions)
         self._directory: UserDirectory | None = None
@@ -548,9 +634,24 @@ class AgentRuntime:
                 if channels:
                     await asyncio.gather(*channels, return_exceptions=True)
 
-    async def drain(self) -> None:
-        """Refuse new turns, then cancel and join only this runtime's producers before closing."""
+    async def drain(self, commit_wait_s: float = DRAIN_COMMIT_WAIT_S) -> None:
+        """Refuse new turns, then cancel and join only this runtime's producers before closing.
+
+        A turn whose reply was already delivered is only committing: it is detached and given up
+        to ``commit_wait_s`` to finish, so a deploy does not drop a reply the writer has read
+        (ADR 0164); the server passes what is left of its shutdown budget. Whatever is still
+        running after that is cancelled like the rest."""
         self._closing = True
+        for stop, runtime in _admission_stops.items():
+            if runtime is self:
+                stop.set()
+        committing = []
+        for task, delivery in self._turns.values():
+            if delivery.reply_delivered:
+                delivery.detach(task)
+                committing.append(task)
+        if committing:
+            await asyncio.wait(committing, timeout=commit_wait_s)
         tasks = tuple(self._owned_runs)
         for task in tasks:
             task.cancel()
@@ -566,6 +667,10 @@ class AgentRuntime:
                         continue
                 joined.result()
                 raise
+        # Late model-call writes are short and already in a worker thread: joined, never
+        # cancelled, so the caller does not close the database under them.
+        if self._late_bills:
+            await asyncio.gather(*tuple(self._late_bills), return_exceptions=True)
 
     @property
     def db(self) -> Database:
@@ -593,14 +698,14 @@ class AgentRuntime:
 
     async def current_feature_config(self) -> dict[str, dict]:
         """:meth:`feature_config` with every extension a feature flag switched off published as
-        ``{"enabled": False}`` and nothing else (ADR 0158, the availability rule of ADR 0104): the
+        ``{"enabled": False}`` and nothing else (ADR 0166, the availability rule of ADR 0104): the
         payload is public, so it says on or off and never who switched it or when."""
         features = self.feature_config()
         for ext_id in await self.switched_off():
             features[ext_id] = {"enabled": False}
         return features
 
-    # --- feature flags (ADR 0158) ----------------------------------------------------------------
+    # --- feature flags (ADR 0166) ----------------------------------------------------------------
 
     async def feature_enabled(self, extension_id: str) -> bool:
         """Whether ``extension_id`` is on right now. An extension that is not behind a feature flag
@@ -631,7 +736,7 @@ class AgentRuntime:
         return self._every_extension.turn_hooks
 
     async def _read_hooks(self) -> list[tuple[str, TurnHooks]]:
-        """The read paths' hooks without the extensions a feature flag switched off (ADR 0158)."""
+        """The read paths' hooks without the extensions a feature flag switched off (ADR 0166)."""
         return self._every_extension.without(await self.switched_off()).turn_hooks
 
     def agent_space(self, agent_name: str | None) -> AgentSpace:
@@ -656,25 +761,105 @@ class AgentRuntime:
                 )
         return merge_capabilities(parts)
 
+    async def _run_after_reply(
+        self, reply: AfterReply, emit: Callable[[BaseEvent], Awaitable[None]], calls: list[dict]
+    ) -> None:
+        """Run every after-reply producer concurrently under the epilogue budget, emitting each
+        producer's events as it finishes (ADR 0164). Best-effort: a producer that raises is logged
+        and skipped; on expiry the unfinished ones are dropped. Their model calls collect in
+        ``calls``, billed to the turn once it is committed."""
+        token = bind_llm_call_sink(calls.extend)
+
+        async def produce(producer: AfterReplyProducer) -> None:
+            try:
+                for event in (await producer(reply)) or []:
+                    await emit(event)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("after-reply producer failed (conversation=%s)", reply.conversation_id)
+
+        try:
+            await asyncio.wait_for(
+                asyncio.gather(*(produce(producer) for producer in self.after_reply)),
+                timeout=self.epilogue_budget_s,
+            )
+        except asyncio.TimeoutError:  # noqa: UP041 — not TimeoutError's alias before Python 3.11
+            logger.warning(
+                "after-reply budget exceeded (%.1fs); dropped the rest (conversation=%s)",
+                self.epilogue_budget_s,
+                reply.conversation_id,
+            )
+        finally:
+            reset_llm_call_sink(token)
+
+    def _bill_late(
+        self, db: Database, sdk: str, tenant_id: str, conversation_id: str, turn_index: int, rows: list[dict]
+    ) -> None:
+        """Append model calls recorded after the commit to the committed turn, in a short write of
+        their own on a task ``drain`` joins (ADR 0163)."""
+        task = asyncio.create_task(self._write_late_calls(db, sdk, tenant_id, conversation_id, turn_index, rows))
+        self._late_bills.add(task)
+        task.add_done_callback(self._late_bills.discard)
+
+    @staticmethod
+    def _append_late_calls(
+        txn: WriteView, db: Database, sdk: str, tenant_id: str, conversation_id: str, turn_index: int, rows: list[dict]
+    ) -> None:
+        store = AguiStore(db, sdk=sdk)
+        with store.turn_in(txn, tenant_id, conversation_id):
+            store.append_llm_calls(tenant_id, conversation_id, turn_index, rows)
+
+    @staticmethod
+    async def _write_late_calls(
+        db: Database, sdk: str, tenant_id: str, conversation_id: str, turn_index: int, rows: list[dict]
+    ) -> None:
+        try:
+            with db.claim_scope(None):
+                await db.awrite(
+                    lambda txn: AgentRuntime._append_late_calls(
+                        txn, db, sdk, tenant_id, conversation_id, turn_index, rows
+                    ),
+                    CORE.module_id,
+                    replicate=Context(tenant_id, conversation_id),
+                )
+        except ConversationErasedError:
+            _log_dropped_on_erasure(rows, conversation_id)
+        except Exception:
+            logger.exception(
+                "could not record %d model call(s) after commit (conversation=%s)", len(rows), conversation_id
+            )
+
     async def run_turn(
-        self, principal: Principal, run_input: RunAgentInput, *, channel: str, adapter: AgentAdapter | None = None
+        self,
+        principal: Principal,
+        run_input: RunAgentInput,
+        *,
+        channel: str,
+        adapter: AgentAdapter | None = None,
+        on_wait: Callable[[], None] | None = None,
     ) -> TurnHandle:
         """Authorize and start a turn, retaining admission until its task finishes.
 
         A trusted channel may supply a turn-local adapter (ADR 0138). It is never added to
         the public adapter registry; access checks, hooks, persistence and cancellation remain
         the same. The registered agent name in forwarded properties still identifies the turn.
+
+        ``on_wait`` is called, once, when an authorized turn starts waiting for the previous turn
+        of its conversation to finish committing (ADR 0164) — a channel may tell its writer so.
         """
         if adapter is not None:
             forwarded = run_input.forwarded_props
             if not isinstance(forwarded, dict) or forwarded.get("agent") != adapter.sdk:
                 raise ValueError("A turn-local adapter must match the requested agent name")
         if self._closing:
-            raise RuntimeError("AgentRuntime is closing")
+            raise RuntimeClosing
         self.db
         if not run_input.thread_id:
             run_input = run_input.model_copy(update={"thread_id": new_id()})
-        return await self._start_turn(principal, run_input, channel=channel, claimed=False, adapter=adapter)
+        return await self._start_turn(
+            principal, run_input, channel=channel, claimed=False, adapter=adapter, on_wait=on_wait
+        )
 
     async def _start_turn(
         self,
@@ -684,6 +869,7 @@ class AgentRuntime:
         channel: str,
         claimed: bool,
         adapter: AgentAdapter | None = None,
+        on_wait: Callable[[], None] | None = None,
     ) -> TurnHandle:
         """Start one agent turn for ``principal`` and return its handle.
 
@@ -695,7 +881,8 @@ class AgentRuntime:
         refused with a ``not_found`` RUN_ERROR on the handle (a read grantee already knows the
         conversation exists, so there is nothing to conceal, and "not found" is the code clients
         already handle). A conversation with a turn already in flight raises
-        :class:`ConversationBusy`. Everything past that point — the adapter stream, persistence,
+        :class:`ConversationBusy` — unless that turn is only committing, which is waited for
+        (ADR 0164). Everything past that point — the adapter stream, persistence,
         the epilogue — runs on a task of its own, reachable only through the handle.
         """
         tenant_id = principal.tenant_key
@@ -737,6 +924,9 @@ class AgentRuntime:
                 authorized_owner = row["user_id"]
 
         if not claimed:
+            # The predecessor's claim closes in a done-callback registered before this wait's own,
+            # so it is released by the time the wait returns.
+            await self._await_previous_commit(tenant_id, conversation_id, on_wait)
             claim = await db.aclaim_conversation(tenant_id, conversation_id)
             if claim is None:
                 raise ConversationBusy(conversation_id)
@@ -745,7 +935,7 @@ class AgentRuntime:
                 # committed between the initial access check and acquiring the claim.
                 with db.claim_scope(claim):
                     handle = await self._start_turn(
-                        principal, run_input, channel=channel, claimed=True, adapter=adapter
+                        principal, run_input, channel=channel, claimed=True, adapter=adapter, on_wait=on_wait
                     )
             except BaseException:
                 claim.close()
@@ -782,7 +972,7 @@ class AgentRuntime:
             raise ConversationBusy(conversation_id)
 
         queue: asyncio.Queue = asyncio.Queue(maxsize=_STREAM_QUEUE_MAXSIZE)
-        delivery = _Delivery()
+        delivery = _Delivery(queue)
         handle = TurnHandle(conversation_id, queue, delivery)
         task = asyncio.create_task(
             self._produce_turn(
@@ -801,9 +991,53 @@ class AgentRuntime:
         handle._task = task
         self._owned_runs.add(task)
         task.add_done_callback(self._owned_runs.discard)
-        _inflight_runs.add(task)
-        task.add_done_callback(_inflight_runs.discard)
+        _inflight_runs[task] = delivery
+        task.add_done_callback(lambda done: _inflight_runs.pop(done, None))
+        key = (tenant_id, conversation_id)
+        self._turns[key] = (task, delivery)
+
+        def forget_turn(done: asyncio.Task) -> None:
+            if key in self._turns and self._turns[key][0] is done:
+                del self._turns[key]
+
+        task.add_done_callback(forget_turn)
         return handle
+
+    async def _await_previous_commit(
+        self, tenant_id: str, conversation_id: str, on_wait: Callable[[], None] | None
+    ) -> None:
+        """Wait for the conversation's previous turn when it is only committing (ADR 0164).
+
+        A turn whose reply was delivered still holds the conversation while its persistence
+        policy, persist and after-commit hooks run; the next turn of the conversation waits for
+        that (up to ``ADMISSION_WAIT_S``) rather than being refused, and the previous turn's
+        after-reply producers stop — the writer has moved on. A turn still replying, a second
+        waiter, or a commit outlasting the wait leaves the claim to refuse as before.
+        """
+        key = (tenant_id, conversation_id)
+        previous = self._turns.get(key)
+        if previous is None or key in self._waiting:
+            return
+        task, delivery = previous
+        if task.done() or delivery.finished_at is None:
+            return
+        self._waiting.add(key)
+        stop = asyncio.Event()
+        _admission_stops[stop] = self
+        stopped = asyncio.ensure_future(stop.wait())
+        try:
+            delivery.superseded = True  # also covers after-reply work not started yet
+            delivery.stop_after_reply()
+            if on_wait is not None:
+                on_wait()
+            await asyncio.wait({task, stopped}, timeout=ADMISSION_WAIT_S, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            stopped.cancel()
+            del _admission_stops[stop]
+            self._waiting.discard(key)
+        if stop.is_set() or self._closing:
+            # Shutdown began while this turn waited: starting it now would outlive the drain.
+            raise RuntimeClosing
 
     async def _produce_turn(
         self,
@@ -838,6 +1072,36 @@ class AgentRuntime:
         # Set from the moment the stream ends until the turn is written, so a replay waits for it.
         saving: asyncio.Future | None = None
         started = time.perf_counter()
+        turn_index: int | None = None  # set once the turn is committed
+        streamed = 0  # events put on the stream — the positions `delivery.count` is compared against
+        # A content-free marker this writer's previous turn left when its commit failed unwatched —
+        # theirs to hear about, not a co-author's (ADR 0164, the ADR 0056 rule on whose business it is).
+        marker = (row or {}).get(UNSAVED_TURN_KEY) or {}
+        unsaved_notice = bool(marker) and marker.get("user_id") in (None, principal.user_id)
+        notice_sent = False
+        hooks_started = False  # before_turn hooks may have begun work for this turn
+        after_commit_reached = False
+        abandoned = False
+
+        def abandon() -> None:
+            """Tell the hooks, once, that this turn will not reach after_commit (ADR 0164)."""
+            nonlocal abandoned
+            if abandoned or not hooks_started or after_commit_reached:
+                return
+            abandoned = True
+            for _ext_id, hooks in space.turn_hooks:  # bound before hooks_started is set
+                try:
+                    hooks.on_turn_abandoned(ctx)
+                except Exception:
+                    logger.exception("turn-abandoned hook failed (conversation=%s)", conversation_id)
+
+        async def emit(event: BaseEvent) -> None:
+            nonlocal streamed
+            if delivery.detached:
+                return  # nobody reads the stream any more (ADR 0164)
+            streamed += 1
+            await queue.put(event)
+
         try:
             # The conversation's SDK is pinned on first contact: agent memory is not portable
             # across SDKs, so a later `forwardedProps.agent` cannot re-route an old conversation.
@@ -845,7 +1109,7 @@ class AgentRuntime:
             requested = forwarded.get("agent") or default_agent()
             sdk = row["sdk"] if row else str(requested)
             if adapter is not None and adapter.sdk != sdk:
-                await queue.put(RunErrorEvent(message="conversation adapter mismatch", code="adapter_mismatch"))
+                await emit(RunErrorEvent(message="conversation adapter mismatch", code="adapter_mismatch"))
                 return
             adapter = adapter or self.adapters.get(sdk)
             if adapter is None and row is None and not forwarded.get("agent") and self.adapters:
@@ -853,11 +1117,11 @@ class AgentRuntime:
                 # with its own registry): the first registered agent is the default.
                 sdk, adapter = next(iter(self.adapters.items()))
             if adapter is None:
-                await queue.put(RunErrorEvent(message=f"unknown agent adapter: {sdk}", code="unknown_agent"))
+                await emit(RunErrorEvent(message=f"unknown agent adapter: {sdk}", code="unknown_agent"))
                 return
             # This agent's agent space (ADR 0038): which hooks run, which capabilities merge,
             # in the order the agent declared. `sdk` is the adapters key — the registered name.
-            # Narrowed once, here, by the feature flags (ADR 0158), so every phase of this turn —
+            # Narrowed once, here, by the feature flags (ADR 0166), so every phase of this turn —
             # before_turn, capabilities, turn_scope, on_turn_error, in_commit, after_commit — sees
             # one decision even if an operator switches an extension mid-turn.
             space = self.agent_space(sdk).without(await self.switched_off())
@@ -901,7 +1165,7 @@ class AgentRuntime:
                 rejection = reject_attachments(parts, self.upload_limits)
                 if rejection is not None:
                     message, code = rejection
-                    await queue.put(RunErrorEvent(message=message, code=code))
+                    await emit(RunErrorEvent(message=message, code=code))
                     return
                 # Uploaded files are dehydrated to tenant blob refs so the log carries references,
                 # not base64 (*Blob* in `core/CONTEXT.md`); the live model still sees the inline bytes via the
@@ -923,7 +1187,7 @@ class AgentRuntime:
                 rejection = reject_attachments(replayed_attachment_parts(payload), self.upload_limits)
                 if rejection is not None:
                     message, code = rejection
-                    await queue.put(RunErrorEvent(message=message, code=code))
+                    await emit(RunErrorEvent(message=message, code=code))
                     return
                 # What the resume answered is stored, log-only like the user message: replay needs it
                 # to show those interrupts as decided rather than pending again.
@@ -952,6 +1216,13 @@ class AgentRuntime:
             # so a hook's async work aborts mid-flight if the consumer cancels during this
             # pre-response step.
             ctx.user_text = user[1] if user else None
+            # Model calls billed to this turn from here to the persist (rb2.record_llm_calls,
+            # ADR 0163): a before_turn classify, a title generator, a sub-agent, and any task they
+            # spawn, since tasks copy the binding. Kept apart from ctx.llm_calls, which an adapter
+            # may assign whole at finalize, and joined to it just before the persist.
+            recorded_calls: list[dict] = []
+            calls_token = bind_llm_call_sink(recorded_calls.extend)
+            hooks_started = True
             for _ext_id, hooks in space.turn_hooks:
                 try:
                     await hooks.before_turn(ctx, db)
@@ -1002,12 +1273,26 @@ class AgentRuntime:
                         # turn is written; a reload in between must wait for the write, not miss it.
                         if saving is None and isinstance(event, RunFinishedEvent | RunErrorEvent):
                             saving = self._begin_save(tenant_id, conversation_id)
-                        await queue.put(event)  # backpressure: a slow consumer paces the run
+                        await emit(event)  # backpressure: a slow consumer paces the run
+                        if isinstance(event, RunFinishedEvent) and error is None:
+                            # From the moment the consumer takes this, the reply is whole and the
+                            # rest of the turn is its commit (ADR 0164).
+                            delivery.finished_at = streamed
+                        elif isinstance(event, RunStartedEvent) and unsaved_notice and not notice_sent:
+                            # The previous turn's commit failed after its writer had gone (ADR 0164).
+                            # Logged like any streamed event, so a delivered prefix stays aligned.
+                            notice_sent = True
+                            notice = CustomEvent(
+                                name=TURN_NOT_SAVED_EVENT, value={"message": PREVIOUS_TURN_NOT_SAVED_MESSAGE}
+                            )
+                            buffered.append(event_to_wire(notice))
+                            await emit(notice)
                 except asyncio.CancelledError:
                     # The consumer cancelled us. Fall through to the aclose below (deterministic
                     # teardown — e.g. the Claude subprocess is terminated) and record the
                     # interrupted turn. Caught, not re-raised, so this task's single teardown+persist runs.
-                    cancelled = True
+                    # A reply the consumer already took whole is not an interrupted one (ADR 0164).
+                    cancelled = not delivery.reply_delivered
                     consumer_gone = True
                 except Exception as exc:  # surface as an AG-UI run error, then record the failed turn
                     if error is not None:
@@ -1029,7 +1314,7 @@ class AgentRuntime:
                         logger.exception("agent run failed (conversation=%s)", conversation_id)
                         error_event = _run_error_event(exc)
                         buffered.append(event_to_wire(error_event))
-                        await queue.put(error_event)
+                        await emit(error_event)
                 finally:
                     if saving is None:
                         saving = self._begin_save(tenant_id, conversation_id)
@@ -1045,11 +1330,24 @@ class AgentRuntime:
                         # Cancelled while the SDK was tearing down — possibly *after* the stream
                         # completed. suppress(Exception) would let this BaseException unwind past
                         # the persist below, dropping a fully-delivered turn's record; instead fall
-                        # into the cancelled bookkeeping so the turn is still a recorded turn.
-                        cancelled = True
+                        # into the cancelled bookkeeping so the turn is still a recorded turn —
+                        # as an active one when the consumer already took the whole reply.
+                        cancelled = cancelled or not delivery.reply_delivered
                         consumer_gone = True
                     except Exception:  # teardown noise must not mask the run's own outcome
                         pass
+                    if cancelled:
+                        # Before the sink is unbound, so what a hook stops still bills this turn.
+                        abandon()
+                    # Unbound only after the close: a model call the SDK's teardown finalizes (a
+                    # cancelled stream's usage) still bills this turn.
+                    reset_llm_call_sink(calls_token)
+            # From here a detaching consumer no longer interrupts anything (ADR 0164).
+            delivery.committing = True
+            if notice_sent:
+                # Outside the run's error handling on purpose: failing to forget the marker only
+                # repeats the notice next turn, it does not fail this one.
+                await _remember_unsaved_turn(db, tenant_id, conversation_id, None)
 
             if cancelled:
                 # The adapter's post-stream finalize never ran, so usage is only partial. Memory is
@@ -1088,6 +1386,9 @@ class AgentRuntime:
                 events_to_persist = buffered[: log_only_count + delivery.count]
             else:
                 events_to_persist = buffered
+            # A task still running past this point bills nothing: its rows miss the turn's commit
+            # and no later write picks them up (ADR 0163).
+            ctx.llm_calls = ctx.llm_calls + list(recorded_calls)
 
             # Persist the turn. A cancel can land *during* this step — the stream has finished
             # but the end-of-stream sentinel isn't queued yet — which cancels this task. The worker
@@ -1096,7 +1397,6 @@ class AgentRuntime:
             # Shield the worker and await it to completion even under cancellation.
             # It returns the committed turn_index for annotation, or raises when the turn was
             # dropped (the conversation was erased, or a write grant revoked, mid-run).
-            turn_index: int | None = None
             dropped = False  # the persist refused to record this turn — the writer has to be told
 
             async def prepare_and_persist() -> int:
@@ -1109,19 +1409,26 @@ class AgentRuntime:
                             if extension_keys is None
                             else {key: ctx.extras[key] for key in extension_keys if key in ctx.extras}
                         )
-                        record = await self.persistence_policy.prepare(
-                            copy.deepcopy(
-                                TurnRecord(
-                                    events_to_persist,
-                                    ctx.memory_outcome,
-                                    usage,
-                                    ctx.llm_calls,
-                                    title,
-                                    ctx.user_text,
-                                    extension_state=policy_state,
+                        # The policy's own model calls (e.g. a redaction model) bill this turn.
+                        prepared_calls: list[dict] = []
+                        prepare_token = bind_llm_call_sink(prepared_calls.extend)
+                        try:
+                            record = await self.persistence_policy.prepare(
+                                copy.deepcopy(
+                                    TurnRecord(
+                                        events_to_persist,
+                                        ctx.memory_outcome,
+                                        usage,
+                                        ctx.llm_calls,
+                                        title,
+                                        ctx.user_text,
+                                        extension_state=policy_state,
+                                    )
                                 )
                             )
-                        )
+                        finally:
+                            reset_llm_call_sink(prepare_token)
+                        record.llm_calls = record.llm_calls + prepared_calls
                         if extension_keys is not None:
                             record.extension_state = {
                                 **{key: value for key, value in ctx.extras.items() if key not in extension_keys},
@@ -1145,6 +1452,19 @@ class AgentRuntime:
                     access=self.access,
                 )
 
+            # The after-reply producers run beside the commit, not after it: they read the reply,
+            # which is final, and their output rides the stream while it is still open (ADR 0164).
+            after_reply_calls: list[dict] = []
+            if self.after_reply and not cancelled and error is None and not (delivery.detached or delivery.superseded):
+                reply = AfterReply(
+                    tenant_id=tenant_id,
+                    conversation_id=conversation_id,
+                    user_text=ctx.user_text,
+                    assistant_text=assistant_text_from_events(events_to_persist),
+                    extras=MappingProxyType(ctx.extras),
+                )
+                delivery.after_reply = asyncio.create_task(self._run_after_reply(reply, emit, after_reply_calls))
+
             persist = asyncio.ensure_future(prepare_and_persist())
             persist.add_done_callback(lambda _done: _settle(saving))
             try:
@@ -1167,18 +1487,28 @@ class AgentRuntime:
                     # policy errors carry no content and ownership errors are logged in _persist_turn.
                     # Deliberately does
                     # not set `dropped`: `consumer_gone` is True on this path, so there is nobody to
-                    # tell, and setting it would imply an emit that can never happen from here.
-                    pass
+                    # tell on this stream — the next turn is told instead (below).
+                    if delivery.reply_delivered:
+                        await _remember_unsaved_turn(db, tenant_id, conversation_id, principal)
                 except Exception:
                     logger.exception("turn persistence failed after cancellation (conversation=%s)", conversation_id)
 
-            if dropped and not consumer_gone:
+            if dropped:
+                delivery.stop_after_reply()
+            # Superseded counts as moved on: the writer's next message is already waiting, so a
+            # terminal error on this stream would reach nobody (the widget stopped reading it).
+            moved_on = consumer_gone or delivery.detached or delivery.superseded
+            if dropped and not moved_on:
                 # After the adapter's RUN_FINISHED, on purpose: RUN_FINISHED means the reply
                 # completed, not that the turn persisted, and this terminal error supersedes that
                 # terminal status (ADR 0056). Without it the browser shows a normal successful turn
                 # that vanishes on the next reload — which reads as data loss whether or not the
                 # refusal was correct.
-                await queue.put(RunErrorEvent(message=TURN_NOT_SAVED_MESSAGE, code="turn_not_saved"))
+                await emit(RunErrorEvent(message=TURN_NOT_SAVED_MESSAGE, code="turn_not_saved"))
+            elif dropped and delivery.reply_delivered:
+                # The writer already moved on: the conversation remembers, content-free, and its
+                # next turn says so (ADR 0164).
+                await _remember_unsaved_turn(db, tenant_id, conversation_id, principal)
 
             # Post-commit hooks + epilogue, for a committed turn (turn_index is not None) that
             # wasn't cancelled or errored — a stop must not kick off fresh post-turn work
@@ -1187,6 +1517,7 @@ class AgentRuntime:
             # the persist transaction via `in_commit`). Only "active" turns reach this block, so
             # the `Epilogue.status` handed to producers is always "active" today.
             if turn_index is not None and not cancelled and error is None:
+                after_commit_reached = True
                 ctx.assistant_text = assistant_text_from_events(events_to_persist)
 
                 # After-commit hooks + epilogue, under ONE wall-clock budget (ADR 0018 amended)
@@ -1201,7 +1532,7 @@ class AgentRuntime:
                 if space.turn_hooks or self.epilogue:
 
                     async def _emit(wire_event: Any) -> None:
-                        await queue.put(wire_event)
+                        await emit(wire_event)
 
                     async def _emit_epilogue() -> None:
                         # The annotations extension's after-commit handoff: this turn's applied
@@ -1218,6 +1549,8 @@ class AgentRuntime:
                             # Always "active": the guard above already excluded cancelled/errored turns.
                             status="active",
                         )
+                        if delivery.detached:
+                            return  # producers only speak to the stream, and nobody reads it
                         for produce in self.epilogue:
                             try:
                                 for wire_event in (await produce(epi)) or []:
@@ -1238,6 +1571,41 @@ class AgentRuntime:
                         if self.epilogue:
                             await _emit_epilogue()
 
+                    committed_index = turn_index
+                    runtime_loop = asyncio.get_running_loop()
+
+                    def _bill_committed_turn(rows: list[dict]) -> None:
+                        # Appended to the committed turn in a short transaction of its own, outside
+                        # the run's admission claim: a task a hook detached may record after the
+                        # turn released it. The erasure guard is turn_in's: a conversation erased
+                        # since the commit drops the rows, never re-keys them under its id. On the
+                        # runtime's own loop the write is handed to a task (the store's write gate
+                        # and a worker thread), so a busy write slot never stalls the loop; from any
+                        # other thread or loop (a hook's `agent.run_sync` in `asyncio.to_thread`) it
+                        # is written right there — a task there would belong to a loop `drain`
+                        # never joins.
+                        try:
+                            on_runtime_loop = asyncio.get_running_loop() is runtime_loop
+                        except RuntimeError:
+                            on_runtime_loop = False
+                        if on_runtime_loop:
+                            self._bill_late(db, adapter.sdk, tenant_id, conversation_id, committed_index, rows)
+                            return
+                        try:
+                            with (
+                                db.claim_scope(None),
+                                db.write_sync(CORE.module_id, replicate=Context(tenant_id, conversation_id)) as txn,
+                            ):
+                                AgentRuntime._append_late_calls(
+                                    txn, db, adapter.sdk, tenant_id, conversation_id, committed_index, rows
+                                )
+                        except ConversationErasedError:
+                            _log_dropped_on_erasure(rows, conversation_id)
+
+                    # Bound for the hooks and the epilogue, and left bound in any task they detach (an
+                    # annotations classify still running when the budget expires bills this turn too).
+                    commit_calls_token = bind_llm_call_sink(_bill_committed_turn)
+
                     try:
                         await asyncio.wait_for(_post_commit(), timeout=self.epilogue_budget_s)
                     except asyncio.TimeoutError:
@@ -1250,6 +1618,13 @@ class AgentRuntime:
                         # Cancelled during the hooks/emit — the turn is already committed, so just
                         # stop (no card). Fall through to the finally.
                         consumer_gone = True
+                    finally:
+                        reset_llm_call_sink(commit_calls_token)
+            if delivery.after_reply is not None:
+                # Bounded by its own budget, and stopped by a detach or the conversation's next turn.
+                await asyncio.wait({delivery.after_reply})
+                if after_reply_calls and turn_index is not None:
+                    self._bill_late(db, adapter.sdk, tenant_id, conversation_id, turn_index, after_reply_calls)
         except Exception:
             # Everything mid-stream is already handled above (the adapter loop's `except Exception`
             # runs the persist path); what lands here is pre-stream setup — conversation load,
@@ -1258,19 +1633,25 @@ class AgentRuntime:
             # GC-time "Task exception was never retrieved". Log it and close the stream with a
             # generic RUN_ERROR: no str(exc) to the client — setup failures quote DSNs and refs.
             logger.exception("turn failed outside the stream (conversation=%s)", conversation_id)
-            if not consumer_gone:
+            # The commit tail failed: whatever the after-reply producers would still say is moot.
+            delivery.stop_after_reply()
+            if delivery.reply_delivered and turn_index is None and (consumer_gone or delivery.detached):
+                # The commit failed after the writer had moved on: the next turn says so (ADR 0164).
+                await _remember_unsaved_turn(db, tenant_id, conversation_id, principal)
+            if not (consumer_gone or delivery.detached):
                 with contextlib.suppress(asyncio.QueueFull):
                     queue.put_nowait(
                         RunErrorEvent(message="internal error while running the turn", code="internal_error")
                     )
         finally:
             _settle(saving)  # whatever ended the turn, a replay no longer waits for it
+            abandon()  # errored, refused at persist, failed, or cancelled before the stream
             self.active_turns.release(tenant_id, conversation_id)
             # Signal end-of-stream. When the consumer is gone nobody drains the queue, so an awaiting
             # put would block this task forever — drop the sentinel non-blockingly (the handle doesn't
             # need it, it already stopped). Otherwise the consumer is still draining, so await to
             # guarantee delivery even if a slow consumer left the (bounded) queue full.
-            if consumer_gone:
+            if consumer_gone or delivery.detached:
                 with contextlib.suppress(asyncio.QueueFull):
                     queue.put_nowait(_STREAM_DONE)
             else:
@@ -1327,16 +1708,31 @@ class AgentRuntime:
         conversation waits — anyone else is answered at once, so the delay neither holds their
         request open nor tells them a save is in flight.
         """
+        if not await self._await_pending_save(principal, conversation_id):
+            return None
+        return await _conversations.read_conversation(
+            self.db, principal, conversation_id, access=self.access, hooks=await self._read_hooks()
+        )
+
+    async def _await_pending_save(self, principal: Principal, conversation_id: str) -> bool:
+        """Wait (up to ``REPLAY_PERSIST_WAIT_S``) for a turn of this conversation still being
+        saved; ``False`` when the caller may not read it, who is answered at once instead."""
         if pending := self._persisting.get((principal.tenant_key, conversation_id)):
             # A snapshot taken now, while it is non-empty: the live set empties as saves settle,
             # and one may settle during the read check below.
             saving = set(pending)
             if not await _conversations.can_read(self.db, principal, conversation_id, access=self.access):
-                return None
+                return False
             await asyncio.wait(saving, timeout=REPLAY_PERSIST_WAIT_S)
-        return await _conversations.read_conversation(
-            self.db, principal, conversation_id, access=self.access, hooks=await self._read_hooks()
-        )
+        return True
+
+    async def read_conversation_usage(self, principal: Principal, conversation_id: str) -> dict | None:
+        """Every billed model call of a conversation, grouped by turn, for a usage panel. Same
+        reach as :meth:`read_conversation`, and the same wait for a turn still being saved, so a
+        read fired on ``RUN_FINISHED`` includes that turn; anyone it would refuse reads ``None``."""
+        if not await self._await_pending_save(principal, conversation_id):
+            return None
+        return await _conversations.read_conversation_usage(self.db, principal, conversation_id, access=self.access)
 
     async def conversation_activity(self, principal: Principal, conversation_id: str) -> dict | None:
         """When a conversation last changed (``updated_at``), for a channel to notice a turn written
@@ -1383,6 +1779,26 @@ class AgentRuntime:
 
 
 # --- persistence ---------------------------------------------------------------------------------
+
+
+def _log_dropped_on_erasure(rows: list[dict], conversation_id: str) -> None:
+    logger.info(
+        "dropped %d model call(s) recorded after the conversation was erased (conversation=%s)",
+        len(rows),
+        conversation_id,
+    )
+
+
+async def _remember_unsaved_turn(db: Database, tenant_id: str, conversation_id: str, writer: Principal | None) -> None:
+    """Remember that ``writer``'s last turn here was not saved, or forget it with ``None`` (ADR 0164).
+
+    Best-effort: the marker only decides whether a notice is shown, so a failed write is logged and
+    never turns into a failure of the turn that made it."""
+    marker = {"at": now_utc().isoformat(), "user_id": writer.user_id} if writer is not None else None
+    try:
+        await asyncio.to_thread(AguiStore(db).mark_unsaved_turn, tenant_id, conversation_id, marker)
+    except Exception:
+        logger.exception("could not record the unsaved-turn marker (conversation=%s)", conversation_id)
 
 
 def _register_conversation(db: Database, sdk: str, ctx: TurnContext, title_hint: str | None) -> bool:

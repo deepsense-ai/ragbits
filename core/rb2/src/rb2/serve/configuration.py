@@ -99,7 +99,7 @@ class ApplicationConfig:
                     extension.configure(application)
         from rb2.web.surface import WEB_CHANNEL_ID
 
-        # The web channel ships in the wheel without an entry point (ADR 0160): a surface keyed
+        # The web channel ships in the wheel without an entry point (ADR 0168): a surface keyed
         # `web` names an installed channel even when this app did not add it.
         warn_unknown_surfaces(resolved, installed_extension_ids() | {WEB_CHANNEL_ID})
         identity = resolve_identity(resolved)

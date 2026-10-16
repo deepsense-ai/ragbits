@@ -105,6 +105,7 @@ describe('AnalyticsPage accessibility', () => {
             turns: 'Conversation turns',
             annotations: 'Annotations',
             subagents: 'Subagent activity',
+            spend: 'Spend by purpose',
         })
         expect(screen.getByRole('textbox', { name: 'Ask analytics' })).toBeRequired()
     })

@@ -10,7 +10,7 @@ dependencies = [
 ]
 
 # Installing the distribution offers Slack wherever SLACK_CLIENT_ID/SLACK_CLIENT_SECRET are set and
-# the app states no provider list of its own (ADR 0157).
+# the app states no provider list of its own (ADR 0165).
 [project.entry-points."rb2.auth.providers"]
 slack = "rb2.auth_slack:provider_from_env"
 

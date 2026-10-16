@@ -42,9 +42,10 @@ class TurnHooks:
       ``runtime.IN_COMMIT_BUDGET_S`` is logged *by extension id* — the hook is never interrupted, but
       the stall stops being anonymous, which it is at the database layer. Guarded by
       ``tests/test_write_discipline.py``.
-    - ``after_commit`` — awaited post-commit on the still-open stream for committed,
-      non-cancelled, non-errored turns; ``emit(event)`` appends AG-UI events to the response.
-      Runs under the app's epilogue budget; best-effort (exceptions logged and swallowed).
+    - ``after_commit`` — awaited post-commit for committed, non-cancelled, non-errored turns;
+      ``emit(event)`` appends AG-UI events to the response while anyone still reads it. Part of the
+      turn's commit, so it runs even when the consumer left after the reply (ADR 0164). Runs under
+      the app's epilogue budget; best-effort (exceptions logged and swallowed).
     - ``augment_conversation_list`` / ``augment_conversation`` — awaited on the conversation read
       paths with the :class:`rb2.db.Database`; both return the (possibly modified) payload.
       A read has no agent, so these run for every installed extension in id order.
@@ -59,6 +60,14 @@ class TurnHooks:
     def on_turn_error(self, ctx: TurnContext, exc: BaseException) -> None:
         """Called when the agent run raises (before the RUN_ERROR event is emitted).
         Best-effort: exceptions are logged and swallowed."""
+        return None
+
+    def on_turn_abandoned(self, ctx: TurnContext) -> None:
+        """Called once for a turn whose ``before_turn`` hooks ran but which will not reach
+        ``after_commit`` — stopped before its reply was delivered (ADR 0013), errored, refused at
+        persist, or failed in its commit (ADR 0164) — so work a hook started for it can stop. For a
+        turn stopped mid-reply it runs while the turn's model-call sink is still bound, so calls
+        recorded then bill the turn (ADR 0163). Best-effort: exceptions are logged and swallowed."""
         return None
 
     async def before_turn(self, ctx: TurnContext, db: Database) -> None:

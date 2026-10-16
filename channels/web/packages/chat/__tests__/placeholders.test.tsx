@@ -21,7 +21,7 @@ describe('coming-soon controls', () => {
                 <ToastProvider>
                     <HeaderPlaceholders />
                     <WorkspacePlaceholders />
-                    <Composer streaming={false} onSend={() => {}} onStop={() => {}} />
+                    <Composer sendBlocked={false} onSend={() => {}} onStop={() => {}} />
                 </ToastProvider>
             </ScopesProvider>
         )
@@ -57,7 +57,7 @@ describe('coming-soon controls', () => {
         render(
             <ScopesProvider value={[PREVIEW_SCOPE]}>
                 <ToastProvider>
-                    <Composer streaming={false} onSend={() => {}} onStop={() => {}} />
+                    <Composer sendBlocked={false} onSend={() => {}} onStop={() => {}} />
                 </ToastProvider>
             </ScopesProvider>
         )

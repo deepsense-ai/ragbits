@@ -621,7 +621,7 @@ describe('ConversationSidebar actions menu and the hover tip', () => {
         await screen.findByText('Flights to Tokyo')
 
         // By title, not by name: the row's control and its ⋯ trigger both name the conversation.
-        fireEvent.mouseEnter(screen.getByTitle('c1'))
+        fireEvent.mouseEnter(screen.getByTitle('Flights to Tokyo'))
 
         expect(await screen.findByRole('tooltip')).toHaveTextContent(
             'shared with 2 people'
@@ -681,5 +681,22 @@ describe('ConversationSidebar answering mark', () => {
             <ConversationSidebar client={fakeClient()} onSelect={() => {}} busyIds={['other']} />
         )
         expect(screen.queryByLabelText('still answering')).toBeNull()
+    })
+})
+
+describe('ConversationSidebar title renderer', () => {
+    it('renders each title through the Title renderer the host passes', async () => {
+        const Title = ({ title }: { title: string }) => <em data-testid="title">{title.toUpperCase()}</em>
+        render(<ConversationSidebar client={fakeClient()} onSelect={() => {}} Title={Title} />)
+
+        expect(await screen.findByTestId('title')).toHaveTextContent('FLIGHTS TO TOKYO')
+    })
+
+    it('shows the stored title on hover, not the conversation id', async () => {
+        const Title = ({ title }: { title: string }) => <em>{title.toUpperCase()}</em>
+        render(<ConversationSidebar client={fakeClient()} onSelect={() => {}} Title={Title} />)
+
+        const row = (await screen.findByText('FLIGHTS TO TOKYO')).closest('button')
+        expect(row).toHaveAttribute('title', 'Flights to Tokyo')
     })
 })

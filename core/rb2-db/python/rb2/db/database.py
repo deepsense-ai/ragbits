@@ -321,6 +321,28 @@ def _claim_private_file(path: Path) -> None:
             )
 
 
+async def _joined_write(run: Callable[[], T]) -> T:
+    """``run()`` on a worker thread, joined even when the caller is cancelled.
+
+    Cancelling ``to_thread`` abandons the thread, not its transaction: the caller would release
+    the write gate or close the database while the worker still holds a transaction, and closing
+    under a live transaction deadlocks. So cancellation, repeated or not, waits for ``run()`` to
+    return before it propagates.
+    """
+    task = asyncio.ensure_future(asyncio.to_thread(run))
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        while not task.done():
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError:
+                continue
+        if not task.cancelled():
+            task.exception()  # retrieved: the caller sees the cancellation, not this
+        raise
+
+
 class Database:
     """One open redb file. Thread-safe; hand it around freely — views are cheap."""
 
@@ -603,6 +625,7 @@ class Database:
 
         The per-loop gate queues concurrent writers on the event loop (fair, cancellable)
         instead of stacking blocked threads inside Rust. ``replicate`` as in :meth:`write_sync`.
+        Cancellation waits for a started transaction to finish before it propagates.
         """
         async with self._state()["write_gate"]:
 
@@ -610,7 +633,7 @@ class Database:
                 with self.write_sync(module_id, replicate=replicate) as view:
                     return fn(view)
 
-            return await asyncio.to_thread(run)
+            return await _joined_write(run)
 
     async def aread(self, fn: Callable[[ReadView], T]) -> T:
         """Run ``fn(view)`` over one read snapshot on a worker thread."""

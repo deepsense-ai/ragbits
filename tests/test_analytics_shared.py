@@ -188,7 +188,7 @@ def test_public_facts_and_pulse_preserve_timestamp_offsets_and_precision():
 
     at = datetime(2026, 8, 1, 12, 0, tzinfo=timezone(timedelta(hours=2)))
     started = at + timedelta(microseconds=500001)
-    turns, _ = turn_facts(
+    turns, _, _ = turn_facts(
         tenant_id="t",
         conversation_id="c",
         agent="a",
@@ -300,7 +300,7 @@ def test_public_fact_dates_use_utc_for_naive_inputs_and_retain_aware_offsets(off
     assert [fact.at.isoformat() for fact in annotations] == [expected.isoformat()] * 2
     assert [fact.time_exact for fact in annotations] == [True, False]
     assert all(fact.conv_created_at == at.replace(tzinfo=offset or timezone.utc) for fact in annotations)
-    turns, _ = turn_facts(
+    turns, _, _ = turn_facts(
         tenant_id="t",
         conversation_id="c",
         agent="a",

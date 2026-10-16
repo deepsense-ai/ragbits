@@ -13,6 +13,11 @@
  *   persist was refused because the conversation was erased or the write grant revoked mid-run
  *   (ADR 0056).
  *
+ * A fourth notice is not a failure of the turn on screen: **unsaved** — `ragbits.turn_not_saved` — is
+ * the server saying, at the start of this turn, that the *previous* one was dropped at commit after
+ * its reader had already moved on. The turn it arrives in runs normally, so it is informational and
+ * yields to any of the three above.
+ *
  * They are mutually exclusive, and **the branch order in `useTurnNotice` is what makes them so**.
  * The divergence rule fires on any transition into `status: 'error'` — which is exactly the shape a
  * dropped turn produces (a finished run, then an error) — so the code is matched first and the
@@ -37,6 +42,8 @@ import { useChatSelector } from '@ragbits/agui-react'
 export type Notice =
     | { kind: 'diverged'; conversationId: string }
     | { kind: 'dropped'; conversationId: string }
+    /** The previous turn was not saved; `message` is the server's wording. */
+    | { kind: 'unsaved'; message: string }
     /** `taken`: the composer has the text. `hasDraft`: there was any text to give back. */
     | { kind: 'refused'; taken: boolean; hasDraft: boolean; reason?: string }
 
@@ -61,8 +68,10 @@ export function useTurnNotice(
     const errorCode = useChatSelector(store, (s) => s.conversation.errorCode)
     const error = useChatSelector(store, (s) => s.conversation.error)
     const refusedDraft = useChatSelector(store, (s) => s.refusedDraft)
+    const turnNotSaved = useChatSelector(store, (s) => s.conversation.turnNotSaved)
     const [divergedFor, setDivergedFor] = useState<string | null>(null)
     const [dismissed, setDismissed] = useState(false)
+    const [unsaved, setUnsaved] = useState<string | null>(null)
 
     // Only an error that happened *here* is a divergence. A store rebuilt from a server log whose
     // last turn already ended in an error opens with status 'error' and is by definition in sync —
@@ -102,10 +111,31 @@ export function useTurnNotice(
         setDivergedFor(conversationId)
     }, [store, status, conversationId, errorCode])
 
-    const dismiss = useCallback(() => setDismissed(true), [])
+    // `ragbits.turn_not_saved` speaks only when it arrives here, by the same store-identity rule as
+    // divergence: a turn this browser kept carries the event, and a reopen that folds it again
+    // must not repeat a notice the writer already read. Tracked apart from `dismissed`, whose
+    // lifetime follows `status: 'error'` — a status this notice never involves.
+    const seenUnsavedStoreRef = useRef<ChatStore | null>(null)
+    const previousNotSavedRef = useRef(turnNotSaved)
+    useEffect(() => {
+        const previous = previousNotSavedRef.current
+        previousNotSavedRef.current = turnNotSaved
+        if (seenUnsavedStoreRef.current !== store) {
+            seenUnsavedStoreRef.current = store
+            setUnsaved(null)
+            return
+        }
+        if (turnNotSaved === null) setUnsaved(null)
+        else if (turnNotSaved !== previous) setUnsaved(turnNotSaved)
+    }, [store, turnNotSaved])
+
+    const dismiss = useCallback(() => {
+        setDismissed(true)
+        setUnsaved(null)
+    }, [])
 
     // --- the ordering that keeps the three apart. Codes first, always. ---
-    const notice = ((): Notice | null => {
+    const failure = ((): Notice | null => {
         if (dismissed) return null
         if (errorCode === 'turn_not_saved') {
             // Reloading is worth offering even though the turn is gone: on a revoked grant the
@@ -129,10 +159,16 @@ export function useTurnNotice(
         // the seam where the reducer's set and this hook's branches could drift apart; closing it
         // costs one lookup and turns a silent wrong-message bug into a silent no-message one.
         if (errorCode !== null && NOTICE_OWNED_ERROR_CODES.has(errorCode)) return null
+        // A conversation over its context limit is the server's verdict on a turn it saved, error
+        // and all (ADR 0157), not a stream cut short — the error block in the timeline says what
+        // to do, and "the connection dropped" would be the wrong story.
+        if (errorCode === 'context_limit') return null
         return divergedFor === null
             ? null
             : { kind: 'diverged', conversationId: divergedFor }
     })()
+    const notice: Notice | null =
+        failure ?? (unsaved === null ? null : { kind: 'unsaved', message: unsaved })
 
     return { notice, dismiss }
 }
@@ -168,7 +204,9 @@ export function TurnNotice({
     const [reloading, setReloading] = useState(false)
 
     const conversationId =
-        notice !== null && notice.kind !== 'refused' ? notice.conversationId : null
+        notice !== null && (notice.kind === 'diverged' || notice.kind === 'dropped')
+            ? notice.conversationId
+            : null
 
     const reload = useCallback(async () => {
         if (conversationId === null || reloading) return
@@ -243,6 +281,17 @@ export function TurnNotice({
                         every action available to the person reading it. */}
                     {dismissButton}
                 </span>
+            </Banner>
+        )
+    }
+
+    if (notice.kind === 'unsaved') {
+        // No reload: what the server lost is already gone, and this turn is running fine. The
+        // writer needs to know, then needs it out of the way.
+        return (
+            <Banner>
+                <span>{notice.message}</span>
+                {dismissButton}
             </Banner>
         )
     }

@@ -11,7 +11,7 @@
  *   quietly and *not* counted as done, so it runs again next time.
  */
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import { isShown, type TourStep } from './onboarding'
+import { isShown, type TourStep } from './tourState'
 
 export type TourOutcome = 'completed' | 'dismissed' | 'lost'
 

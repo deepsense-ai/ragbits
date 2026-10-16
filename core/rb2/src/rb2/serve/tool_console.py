@@ -1,4 +1,4 @@
-"""An application's declared tools in the launcher console (ADR 0161): listed, and called by an operator.
+"""An application's declared tools in the launcher console (ADR 0169): listed, and called by an operator.
 
 The application hands :func:`tool_console` a :class:`ToolCatalog`. The console reaches it through
 two launcher-only routes, relayed by the launcher under the operator's console permissions:

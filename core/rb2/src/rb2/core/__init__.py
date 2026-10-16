@@ -16,6 +16,7 @@ Every seam is its own module, and a seam module holds nothing but the seam:
     registration  AgentRegistration, init_agent, build_adapters_for — entry-point loading
     capability    Capability, ContextBlock, CapabilityProvider — what an extension hands the model
     tools         ToolSpec, describe_tools, validation_errors — the tool contract every producer shares
+    usage         record_llm_calls — bill a model call to the running turn (ADR 0163)
 
 ``events``, ``artifacts``, ``epilogue``, ``context``, ``store`` and ``config`` moved here as-is.
 There are no re-exports at this level on purpose: a seam is imported from the module that names it.

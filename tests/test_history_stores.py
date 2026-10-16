@@ -9,6 +9,7 @@ the core tables directly through a read view.
 from __future__ import annotations
 
 import pytest
+from rb2.core.store import AguiStore
 from rb2.history.aggregate import conversation_stats, cost_by_model, overview, transcript
 from rb2.history.blobs import RecordBlobStore, make_ref
 from rb2.history.stores import ClaudeAgentStore, OpenAIAgentsStore, PydanticAIStore
@@ -450,3 +451,29 @@ def test_a_null_token_count_from_an_sdk_lands_as_zero_not_as_null(db_conn, tenan
     assert (call["input_tokens"], call["output_tokens"]) == (0, 0)
     # The unmodified report of what the SDK said is still there, in `raw`.
     assert turn["raw"]["input_tokens"] is None
+
+
+def test_second_append_to_a_turn_continues_call_index(db_conn, tenant: str) -> None:
+    store = AguiStore(db_conn)
+    store.append_llm_calls(tenant, "c", 0, [{"model": "m", "input_tokens": 1, "output_tokens": 1}])
+    store.append_llm_calls(tenant, "c", 0, [{"model": "m", "input_tokens": 2, "output_tokens": 2}])
+    rows = store.llm_calls(tenant, "c")
+    assert [(r["turn_index"], r["call_index"], r["input_tokens"]) for r in rows] == [(0, 0, 1), (0, 1, 2)]
+
+
+def test_append_keeps_purpose_timing_keys(db_conn, tenant: str) -> None:
+    store = AguiStore(db_conn)
+    store.append_llm_calls(
+        tenant,
+        "c",
+        0,
+        [{"model": "m", "purpose": "title", "at": "2026-10-14T10:00:00+00:00", "duration_ms": 812}],
+    )
+    (row,) = store.llm_calls(tenant, "c")
+    assert (row["purpose"], row["at"], row["duration_ms"]) == ("title", "2026-10-14T10:00:00+00:00", 812)
+
+
+async def test_allm_calls_matches_sync(db_conn, tenant: str) -> None:
+    store = AguiStore(db_conn)
+    store.append_llm_calls(tenant, "c", 0, [{"model": "m", "purpose": "title"}])
+    assert await store.allm_calls(tenant, "c") == store.llm_calls(tenant, "c")

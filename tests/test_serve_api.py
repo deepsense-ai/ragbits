@@ -97,7 +97,7 @@ def client(db_conn, tenant, monkeypatch):
     app = build_fastapi_app(
         adapters={"stub": StubAdapter(), "boom": StubAdapter(fail=True), "eraser": EraseMidStreamAdapter(db_conn)},
         db=db_conn,
-        # Every installed extension plus the web channel, which nothing discovers (ADR 0160).
+        # Every installed extension plus the web channel, which nothing discovers (ADR 0168).
         extensions={**resolve_extensions(), "web": WebChannel().extension()},
     )
     with TestClient(app) as test_client:
@@ -1501,7 +1501,7 @@ def test_agui_rejects_an_undecodable_attachment_before_the_run(client, db_conn, 
 def test_config_publishes_the_console_url_the_application_passes(db_conn, tenant, monkeypatch):
     """`ui.console_url` is the widget's *Admin console* link (ADR 0142): absent unless the main
     file passes one — the launcher's `RAGBITS_CONSOLE_URL` never reaches the channel on its own
-    (ADR 0160)."""
+    (ADR 0168)."""
     monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
     monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
     monkeypatch.setenv("RAGBITS_CONSOLE_URL", "http://localhost:8000/admin/")
@@ -1645,8 +1645,9 @@ class BlockingCloseAdapter:
 
 async def test_disconnect_during_adapter_teardown_still_records_the_turn(db_conn, tenant, monkeypatch):
     """The stream ran to completion (RUN_FINISHED delivered); the client disconnects while the SDK
-    is still tearing down in ``aclose``. The cancellation must fall into the cancelled-turn
-    bookkeeping — a turn that got this far is still a recorded turn — not unwind past persistence."""
+    is still tearing down in ``aclose``. The reply was delivered whole, so the disconnect only
+    detaches the consumer (ADR 0164): the turn is recorded as an ordinary completed turn, never
+    unwound past persistence."""
     monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
     monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
     adapter = BlockingCloseAdapter()
@@ -1686,7 +1687,7 @@ async def test_disconnect_during_adapter_teardown_still_records_the_turn(db_conn
 
         assert await _wait_for(lambda: _turn_status() is not None), "the turn was never persisted"
 
-    assert _turn_status()["status"] == "cancelled"
+    assert _turn_status()["status"] == "ok"
     # Everything the client actually received — through RUN_FINISHED — is in the log.
     types = [e["type"] for e in _run_and_load_events(db_conn, tenant, "conv-lateclose")]
     assert types[-1] == "RUN_FINISHED"

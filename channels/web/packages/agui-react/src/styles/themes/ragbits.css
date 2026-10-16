@@ -83,12 +83,9 @@
  * Component overrides: upstream ragbits chat idioms
  * ------------------------------------------------------------------------ */
 
-/* User messages: right-aligned bubbles on default-100, max 75% width,
-   system font instead of the terminal-prompt look. */
+/* User messages: bubbles on default-100 in the system font instead of the terminal-prompt look
+   (base.css places and caps them on the right). */
 [data-agui-theme='ragbits'] .agui-user {
-    margin-left: auto;
-    width: fit-content;
-    max-width: 75%;
     border-radius: var(--agui-radius);
     background: var(--agui-user-bubble);
     color: var(--agui-ink);
@@ -189,4 +186,12 @@
     .agui-plan-desc {
     text-decoration: line-through;
     color: var(--agui-ink-faint);
+}
+
+/* Node offsets for this theme's line heights and padded plan and bubble (base.css, "Where each
+   block's first line sits"). */
+[data-agui-theme='ragbits'] .agui-timeline {
+    --agui-node-offset-text: 0;
+    --agui-node-offset-user: 0.875rem;
+    --agui-node-offset-plan: 1.09rem;
 }

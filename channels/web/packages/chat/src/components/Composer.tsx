@@ -125,7 +125,7 @@ export function matchSlashCommands(commands: readonly SlashCommand[], text: stri
 }
 
 export function Composer({
-    streaming,
+    sendBlocked,
     finishing = false,
     onSend,
     onStop,
@@ -137,13 +137,18 @@ export function Composer({
     onDraftRestored,
     slashCommands,
 }: {
-    streaming: boolean
     /**
-     * The reply is complete but the run is still open while the server commits the turn.
+     * A run is open that a send would interrupt: sending and attaching are blocked. False again
+     * once the run's `RUN_FINISHED` has folded, even though its stream may still be open — the
+     * store closes that stream before it sends (`ChatState.replyFinished`).
+     */
+    sendBlocked: boolean
+    /**
+     * The turn has ended but its run is still open while the server commits it.
      *
-     * Sending stays blocked — the conversation is still gated and the server would refuse —
-     * but the Stop key goes away: there is no reply left to stop, and stopping here would
-     * only abort the server's own bookkeeping for a turn the writer watched finish.
+     * The Stop key goes away: there is no reply left to stop, and stopping here would only
+     * abort the server's own bookkeeping for a turn the writer watched finish. Whether sending
+     * is allowed is `sendBlocked`'s to say.
      */
     finishing?: boolean
     onSend: (text: string, attachments?: UserAttachment[]) => void
@@ -175,7 +180,7 @@ export function Composer({
     const [reading, setReading] = useState(false)
     const readingRef = useRef(false)
     const canSend =
-        !reading && !streaming && (text.trim() !== '' || attachments.length > 0)
+        !reading && !sendBlocked && (text.trim() !== '' || attachments.length > 0)
     const preview = useHasScope(PREVIEW_SCOPE)
 
     // The slash menu: open while the message is still a command name and something matches, closed
@@ -253,7 +258,7 @@ export function Composer({
     }, [restoreNonce, takeDraft])
 
     const send = () => {
-        if (streaming || !canSend) return
+        if (sendBlocked || !canSend) return
         onSend(text, attachments.length ? attachments : undefined)
         setText('')
         setAttachments([])
@@ -263,7 +268,7 @@ export function Composer({
     }
 
     const addFiles = async (files: FileList | null) => {
-        if (!files?.length || readingRef.current || streaming) return
+        if (!files?.length || readingRef.current || sendBlocked) return
         readingRef.current = true
         setReading(true)
         setError(null)
@@ -445,13 +450,13 @@ export function Composer({
                                 type="file"
                                 multiple
                                 accept={uploadLimits.allowedMimeTypes.join(",")}
-                                disabled={reading || streaming}
+                                disabled={reading || sendBlocked}
                                 className="hidden"
                                 onChange={(event) => void addFiles(event.target.files)}
                             />
                             <button
                                 type="button"
-                                disabled={reading || streaming}
+                                disabled={reading || sendBlocked}
                                 aria-label="Attach files"
                                 title="Attach files"
                                 onClick={() => fileInputRef.current?.click()}
@@ -469,7 +474,7 @@ export function Composer({
                     name carries the verb the glyph implies, so nothing is lost by dropping the
                     visible label. `ml-auto` (not a spacer) keeps it at the row's end when the bar
                     wraps: a spacer would stay on the first line and strand it at the left. */}
-                {streaming && !finishing ? (
+                {sendBlocked && !finishing ? (
                     <button
                         type="button"
                         onClick={onStop}

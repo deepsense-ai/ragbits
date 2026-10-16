@@ -93,6 +93,18 @@ describe('TurnNotice — the run died mid-stream', () => {
         await waitFor(() => expect(onReload).toHaveBeenCalledWith('conv-1'))
     })
 
+    it('says nothing about a conversation past its context limit, which the server saved', async () => {
+        const store = newStore()
+        render(<Harness store={store} conversationId="conv-1" />)
+        act(() =>
+            store.append([
+                { type: 'RUN_ERROR', message: 'This conversation is too long.', code: 'context_limit' },
+            ])
+        )
+        await waitFor(() => expect(store.getState().conversation.status).toBe('error'))
+        expect(screen.queryByText(DIVERGED)).not.toBeInTheDocument()
+    })
+
     it('renders nothing when suppressed', async () => {
         const store = newStore()
         render(<Harness store={store} conversationId="conv-1" suppressed />)
@@ -353,6 +365,40 @@ describe('TurnNotice — the turn ran but was not saved', () => {
         // The reply completed and is on screen being read; a passive `status` role would let the
         // reader finish a transcript that no longer exists server-side.
         expect(await screen.findByRole('alert')).toHaveTextContent(DROPPED)
+    })
+})
+
+describe('TurnNotice — the previous turn was not saved', () => {
+    const NOT_SAVED = { type: 'CUSTOM', name: 'ragbits.turn_not_saved', value: { message: 'Your previous reply was not saved.' } } as const
+
+    it('says so while this turn runs on, without an error or a retraction', async () => {
+        const store = newStore()
+        render(<Harness store={store} conversationId="conv-1" />)
+        act(() => store.sendMessage('hello'))
+        act(() => store.append([COMPLETED_TURN[0], NOT_SAVED]))
+
+        expect(await screen.findByRole('status')).toHaveTextContent('Your previous reply was not saved.')
+        expect(screen.queryByRole('button', { name: RELOAD_BUTTON })).not.toBeInTheDocument()
+        expect(store.getState().conversation).toMatchObject({ status: 'running', error: null })
+        expect(store.getState().conversation.items.map((item) => item.kind)).toEqual(['user'])
+    })
+
+    it('can be dismissed, and stays dismissed as the turn finishes', async () => {
+        const store = newStore()
+        render(<Harness store={store} conversationId="conv-1" />)
+        act(() => store.append([COMPLETED_TURN[0], NOT_SAVED]))
+        fireEvent.click(await screen.findByRole('button', { name: DISMISS_BUTTON }))
+        act(() => store.append([...COMPLETED_TURN.slice(1)]))
+        await act(async () => {})
+        expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    })
+
+    it('says nothing about a note already in the loaded log', async () => {
+        const store = newStore()
+        store.loadLog([COMPLETED_TURN[0], NOT_SAVED, ...COMPLETED_TURN.slice(1)])
+        render(<Harness store={store} conversationId="conv-1" />)
+        await act(async () => {})
+        expect(screen.queryByRole('status')).not.toBeInTheDocument()
     })
 })
 

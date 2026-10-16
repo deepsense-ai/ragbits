@@ -28,7 +28,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ag_ui.core import BaseEvent, EventType, RunErrorEvent
-from pydantic_ai import Agent, ModelMessagesTypeAdapter
+from pydantic_ai import Agent, CapabilityEvent, ModelMessagesTypeAdapter
 from pydantic_ai.agent import AgentRunResult
 from pydantic_ai.messages import ModelResponse
 from pydantic_ai.ui import NativeEvent
@@ -55,7 +55,9 @@ from rb2.core.registration import AgentFunction, AgentRegistration, settings_for
 from rb2.history.runners._common import sdk_version
 
 from .compaction import CompactionFailed, compact_history, is_context_limit
-from .runner import _llm_calls, _usage_dict
+from .context import context_agui_event
+from .recording import llm_call_rows
+from .runner import _compaction_llm_calls, _usage_dict
 
 logger = logging.getLogger("serve")
 
@@ -138,6 +140,12 @@ class _PassThroughEventStream(_ClassifyingEventStream):
     RUN_FINISHED lifecycle, and the ``on_complete`` usage hook all stay exactly as the base provides.
     """
 
+    async def handle_capability_event(self, event: CapabilityEvent) -> AsyncIterator[BaseEvent]:
+        # The SDK drops capability events; context management's reach the chat (ADR 0157).
+        custom = context_agui_event(event)
+        if custom is not None:
+            yield custom
+
     async def handle_event(self, event: NativeEvent | BaseEvent) -> AsyncIterator[BaseEvent]:
         if isinstance(event, BaseEvent):
             if event.timestamp is None:
@@ -146,17 +154,6 @@ class _PassThroughEventStream(_ClassifyingEventStream):
             return
         async for agui_event in super().handle_event(event):
             yield agui_event
-
-
-def _compaction_llm_calls(responses: list[ModelResponse]) -> list[dict]:
-    """The summarizer's own spend as ``llm_calls`` rows, tagged ``agent_id="compaction"``.
-
-    Compaction fires exactly when a turn is about to fail on context overflow, and ``llm_calls``
-    is the one usage channel ``_persist_turn`` still writes on an error turn (the turn-level
-    aggregate is replaced by a minimal error dict). Routing the summarizer call through here is
-    therefore what keeps its cost attributable in ``v_cost`` even when the turn never recovers.
-    """
-    return [call | {"agent_id": "compaction"} for call in _llm_calls(responses)]
 
 
 def _sum_usage(base: dict, extra: dict) -> dict:
@@ -205,7 +202,7 @@ def _finalize(
         ctx.provider = responses[-1].provider_name
         ctx.model = responses[-1].model_name
     # accumulate: every run's calls + usage count toward the turn's turns/llm_calls
-    ctx.llm_calls = ctx.llm_calls + _llm_calls(responses)
+    ctx.llm_calls = ctx.llm_calls + llm_call_rows(responses)
     ctx.usage = _sum_usage(ctx.usage, _usage_dict(result.usage))
 
 
@@ -346,6 +343,11 @@ class PydanticFunctionAdapter:
     fn: AgentFunction
     # The registration name: what the conversation pins to and what usage rows are tagged with.
     sdk: str = "pydantic_ai"
+    # The summarizer of the overflow rescue. Without it the rescue falls back to the model name of
+    # the newest stored response, which only resolves when it carries a provider prefix
+    # ("openai:gpt-…"); a consumer that builds its own ``Model`` (a gateway, a custom provider)
+    # passes that model here.
+    compaction_model: Any = None
 
     # The function shape journals too — but the delta cut happens in the serve layer (a prefix
     # check of the full state against the loaded memory): a multi-run turn finalizes last-wins per
@@ -380,19 +382,24 @@ class PydanticFunctionAdapter:
         # sink must be live before the function runs so tool code (emit_artifact) can reach it.
         event_stream = _PassThroughEventStream(run_input=run_input)
         token = set_artifact_sink(ArtifactSink())
-        rescue_model: str | None = None
+        rescue_model: Any = None
         try:
             stream = event_stream.transform_stream(native_events, on_complete=on_complete)
             async for event in stream:
                 if isinstance(event, RunErrorEvent) and is_context_limit(event_stream.run_error, event.message):
                     # A consumer function cannot be safely re-run (its side effects already
                     # happened), so the rescue is memory-only: compact the stored history so the
-                    # user's NEXT message fits, and fail this turn readably. The summarizer model
-                    # is read off the stored history (its newest response); a first-turn failure
-                    # has neither history nor model, and falls through to the SDK's own RUN_ERROR.
-                    rescue_model = next(
-                        (m.model_name for m in reversed(history) if isinstance(m, ModelResponse) and m.model_name),
-                        None,
+                    # user's NEXT message fits, and fail this turn readably. The summarizer is
+                    # ``compaction_model``, else the model name of the newest stored response; a
+                    # first-turn failure has no history to fold, and falls through to the SDK's
+                    # own RUN_ERROR.
+                    rescue_model = (
+                        self.compaction_model
+                        if self.compaction_model is not None and history
+                        else next(
+                            (m.model_name for m in reversed(history) if isinstance(m, ModelResponse) and m.model_name),
+                            None,
+                        )
                     )
                     if rescue_model:
                         async for _ in stream:  # drain the SDK's error tail (aclose would RuntimeError)

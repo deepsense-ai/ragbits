@@ -84,9 +84,11 @@ class RagbitsAguiMapper:
         self._tool_events_id = new_id()
         self._subagents: SubagentProgress | None = None
         self._subagent_ids: set[str] = set()
-        self.tool_calls = 0
         #: Confirmation requests raised this run, in order — the adapter reports them as interrupts.
         self.confirmations: list[ConfirmationRequest] = []
+        #: The tool call each confirmation holds, by confirmation id, so its card names the call.
+        self.confirmation_calls: dict[str, str] = {}
+        self._calls: list[ToolCall] = []
 
     def map(self, item: object) -> Iterator[BaseEvent]:
         """Yield the AG-UI events for one streamed item (a generator: bookkeeping items yield none)."""
@@ -101,6 +103,7 @@ class RagbitsAguiMapper:
                 yield from self._tool_result(item)
             case ConfirmationRequest():
                 self.confirmations.append(item)
+                self._hold_call(item)
             case DownstreamAgentResult():
                 yield from self._downstream(item)
             case BasePrompt() | SimpleNamespace():
@@ -146,12 +149,28 @@ class RagbitsAguiMapper:
 
     # --- tools -----------------------------------------------------------------------------------
 
+    @property
+    def tool_calls(self) -> int:
+        """How many tool calls the run made, for the turn's usage row."""
+        return len(self._calls)
+
+    def _hold_call(self, request: ConfirmationRequest) -> None:
+        """Note the call a confirmation holds: ragbits streams every call of a turn before its hooks ask,
+        and the request carries the tool and its arguments but not the call's id.
+
+        The one call of that tool with those arguments. A hook that rewrote the arguments, or two calls
+        alike, leave the card naming no call, which shows the call as it ran rather than another as held.
+        """
+        held = [call for call in self._calls if call.name == request.tool_name and call.arguments == request.arguments]
+        if len(held) == 1:
+            self.confirmation_calls[request.confirmation_id] = held[0].id
+
     def _tool_call(self, call: ToolCall) -> Iterator[BaseEvent]:
         # A tool call ends the current text block: the frontend renders blocks in arrival order, and
         # leaving it open would put the tool card inside the assistant's message.
         yield from self._close_reasoning()
         yield from self._close_text()
-        self.tool_calls += 1
+        self._calls.append(call)
         yield ToolCallStartEvent(tool_call_id=call.id, tool_call_name=call.name)
         yield ToolCallArgsEvent(tool_call_id=call.id, delta=json.dumps(call.arguments, default=str))
         yield ToolCallEndEvent(tool_call_id=call.id)

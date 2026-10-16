@@ -113,12 +113,8 @@
  * belong to the components themselves.
  * ------------------------------------------------------------------------ */
 
-/* User turns: a right-aligned bubble in the sans face, capped so a long
-   paste doesn't stretch edge to edge. */
+/* User turns: a bubble in the sans face (base.css places and caps it on the right). */
 [data-agui-theme='deepsense'] .agui-user {
-    margin-left: auto;
-    width: fit-content;
-    max-width: 75%;
     border-radius: var(--agui-radius-lg);
     background: var(--agui-user-bubble);
     /* Stated, not inherited: the bubble is the one fill a host is invited to retint, and its
@@ -276,4 +272,9 @@
         clip: rect(0 0 0 0);
         white-space: nowrap;
     }
+}
+
+/* Node offsets for this theme's line heights (base.css, "Where each block's first line sits"). */
+[data-agui-theme='deepsense'] .agui-timeline {
+    --agui-node-offset-text: 0.0625rem;
 }

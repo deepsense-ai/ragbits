@@ -238,10 +238,10 @@ def test_sse_heartbeat_defaults_on_and_zero_disables(monkeypatch: pytest.MonkeyP
     """The heartbeat is on by default — a laptop run never notices it, a deployment always needs
     it (idle hops kill silent streams) — and ``0`` is the documented off switch."""
     monkeypatch.delenv("RAGBITS_SSE_HEARTBEAT_S", raising=False)
-    assert serve_config.sse_heartbeat_s() == 20.0
-
-    monkeypatch.setenv("RAGBITS_SSE_HEARTBEAT_S", "5")
     assert serve_config.sse_heartbeat_s() == 5.0
+
+    monkeypatch.setenv("RAGBITS_SSE_HEARTBEAT_S", "20")
+    assert serve_config.sse_heartbeat_s() == 20.0
 
     monkeypatch.setenv("RAGBITS_SSE_HEARTBEAT_S", "0")
     assert serve_config.sse_heartbeat_s() == 0.0
@@ -251,7 +251,7 @@ def test_a_malformed_heartbeat_interval_keeps_the_safe_default(monkeypatch: pyte
     """Unlike the shutdown budget (absent means absent), the safe answer here is the default ON:
     a typo must not silently strip a deployment of the thing keeping its streams alive."""
     monkeypatch.setenv("RAGBITS_SSE_HEARTBEAT_S", "often")
-    assert serve_config.sse_heartbeat_s() == 20.0
+    assert serve_config.sse_heartbeat_s() == 5.0
 
     monkeypatch.setenv("RAGBITS_SSE_HEARTBEAT_S", "-3")
     assert serve_config.sse_heartbeat_s() == 0.0, "negative reads as the off switch, not as a default"

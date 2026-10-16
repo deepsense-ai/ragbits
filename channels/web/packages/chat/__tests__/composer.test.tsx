@@ -9,7 +9,7 @@ import { Composer } from '../src/components/Composer'
 describe('Composer', () => {
     it('sends via the icon key and keeps its accessible name', () => {
         const onSend = vi.fn()
-        render(<Composer streaming={false} onSend={onSend} onStop={() => {}} />)
+        render(<Composer sendBlocked={false} onSend={onSend} onStop={() => {}} />)
         const send = screen.getByRole('button', { name: 'Send' })
         expect(send).toHaveAttribute('data-icon-only')
         expect(send).toBeDisabled()
@@ -27,7 +27,7 @@ describe('Composer', () => {
         // Scoped to this render's own container: the suite doesn't enable RTL auto-cleanup
         // (vitest `globals` is off), so `screen` would also see the previous test's DOM.
         const { container } = render(
-            <Composer streaming onSend={() => {}} onStop={onStop} />
+            <Composer sendBlocked onSend={() => {}} onStop={onStop} />
         )
         const ui = within(container)
         expect(ui.queryByRole('button', { name: 'Send' })).toBeNull()
@@ -37,7 +37,7 @@ describe('Composer', () => {
 
     it('highlights on drag only when uploads are allowed', () => {
         const { container, rerender } = render(
-            <Composer streaming={false} onSend={() => {}} onStop={() => {}} />
+            <Composer sendBlocked={false} onSend={() => {}} onStop={() => {}} />
         )
         const form = () => container.querySelector('form')!
         const files = { types: ['Files'], files: [] }
@@ -46,7 +46,7 @@ describe('Composer', () => {
         expect(form().className).not.toContain('bg-accent-soft')
 
         rerender(
-            <Composer streaming={false} onSend={() => {}} onStop={() => {}} allowUploads />
+            <Composer sendBlocked={false} onSend={() => {}} onStop={() => {}} allowUploads />
         )
         fireEvent.dragOver(form(), { dataTransfer: files })
         expect(form().className).toContain('bg-accent-soft')
@@ -57,7 +57,7 @@ describe('Composer', () => {
 
 it('uses server limits, previews images, and sends accepted files only after reads complete', async () => {
     const onSend = vi.fn()
-    const { container } = render(<Composer streaming={false} onSend={onSend} onStop={() => {}} allowUploads
+    const { container } = render(<Composer sendBlocked={false} onSend={onSend} onStop={() => {}} allowUploads
         uploadLimits={{ maxSizeBytes: 10 * 1024 * 1024, maxAttachments: 2, allowedMimeTypes: ['image/png', 'application/pdf'] }} />)
     const ui = within(container)
     const input = container.querySelector('input[type=file]')!
@@ -71,7 +71,7 @@ it('uses server limits, previews images, and sends accepted files only after rea
 })
 
 it('refuses a file that would take the message over the combined cap', async () => {
-    const { container } = render(<Composer streaming={false} onSend={() => {}} onStop={() => {}} allowUploads
+    const { container } = render(<Composer sendBlocked={false} onSend={() => {}} onStop={() => {}} allowUploads
         uploadLimits={{ maxSizeBytes: 6, maxAttachments: 3, maxTotalBytes: 8, allowedMimeTypes: [] }} />)
     const ui = within(container)
     const input = container.querySelector('input[type=file]')!

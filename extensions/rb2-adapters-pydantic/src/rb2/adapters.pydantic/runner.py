@@ -29,6 +29,8 @@ from rb2.history.blobs import BlobStore, is_blob_ref
 from rb2.history.runners._common import SYSTEM_PROMPT, TurnResult, error_summary, get_weather, sdk_version
 from rb2.history.stores.pydantic_store import PydanticAIStore
 
+from .recording import llm_call_rows
+
 SDK_VERSION = sdk_version("pydantic-ai", "pydantic-ai-slim")
 
 logger = logging.getLogger("history")
@@ -89,38 +91,15 @@ def _hydrate(messages: list[ModelMessage], blobs: BlobStore, tenant_id: str) -> 
     return out
 
 
-def _llm_calls(responses: list[ModelResponse]) -> list[dict]:
-    """One normalised usage dict per ModelResponse (per model HTTP call), for ``llm_calls``.
+def _compaction_llm_calls(responses: list[ModelResponse]) -> list[dict]:
+    """The summarizer's own spend as ``llm_calls`` rows, tagged ``agent_id="compaction"`` and ``purpose="compaction"``.
 
-    Cache-read semantics differ per provider: OpenAI counts cached reads *inside* input_tokens,
-    Anthropic reports them separately. The common table uses billing semantics (input excludes cache
-    reads), so the OpenAI case subtracts them.
+    Compaction fires exactly when a turn is about to fail on context overflow, and ``llm_calls``
+    is the one usage channel ``_persist_turn`` still writes on an error turn (the turn-level
+    aggregate is replaced by a minimal error dict). Routing the summarizer call through here is
+    therefore what keeps its cost attributable in ``v_cost`` even when the turn never recovers.
     """
-    calls: list[dict] = []
-    for r in responses:
-        u = r.usage
-        cached = u.cache_read_tokens or None
-        input_tokens = u.input_tokens or 0
-        if (r.provider_name or "") == "openai" and cached:
-            input_tokens -= cached
-        calls.append(
-            {
-                "provider": r.provider_name,
-                "model": r.model_name,
-                "provider_response_id": r.provider_response_id,
-                "input_tokens": input_tokens,
-                "output_tokens": u.output_tokens or 0,
-                "cached_tokens": cached,
-                "cache_write_tokens": u.cache_write_tokens or None,
-                "raw": {
-                    "input_tokens": u.input_tokens,
-                    "output_tokens": u.output_tokens,
-                    "cache_read_tokens": u.cache_read_tokens,
-                    "cache_write_tokens": u.cache_write_tokens,
-                },
-            }
-        )
-    return calls
+    return llm_call_rows(responses, purpose="compaction", agent_id="compaction")
 
 
 def _record_failed_turn(
@@ -216,7 +195,7 @@ def ask(
             tenant_id, conversation_id, turn_index, payloads, [agent_id] * len(payloads), sdk_version=SDK_VERSION
         )
         store.append_usage(tenant_id, conversation_id, turn_index, provider or "", model_used, usage)
-        store.append_llm_calls(tenant_id, conversation_id, turn_index, _llm_calls(responses))
+        store.append_llm_calls(tenant_id, conversation_id, turn_index, llm_call_rows(responses))
 
     return TurnResult(
         sdk="pydantic_ai",

@@ -1,4 +1,4 @@
-"""``rb2.web`` — the web channel: the host app and the ``/api/config`` it boots on (ADR 0034, ADR 0160).
+"""``rb2.web`` — the web channel: the host app and the ``/api/config`` it boots on (ADR 0034, ADR 0168).
 
 The :class:`~rb2.core.channel.Channel` the wheel ships. Installed with ``ragbits`` but **off until
 an application adds it** — ``app.add_channel(WebChannel()...)``; nothing discovers it, and no
@@ -126,7 +126,7 @@ def resolve_frontend_dir(frontend_dir: str | Path | None) -> Path | None:
 
 @dataclass
 class WebChannel:
-    """The web channel's configuration: what the application serves to a browser (ADR 0160).
+    """The web channel's configuration: what the application serves to a browser (ADR 0168).
 
     ``frontend_dir`` is the dist — a built host app (a Vite ``dist/``) to serve as the SPA; ``None``
     is *headless*. Nothing fills it in from the environment: a launcher or an agent image that has
@@ -281,7 +281,7 @@ class WebChannel:
             # even with Google fully configured — otherwise the UI demands a login while every
             # request is already being handed the dev principal.
             payload["authentication"] = sign_in_description(request.app)
-            # The build-time payload with the feature flags applied (ADR 0158): an extension an
+            # The build-time payload with the feature flags applied (ADR 0166): an extension an
             # operator switched off reads `{"enabled": false}` and nothing else.
             features = await runtime.current_feature_config()
             # Catalog only (no per-user status) — this endpoint is unauthenticated and boot-time;

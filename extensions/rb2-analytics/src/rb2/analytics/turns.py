@@ -21,6 +21,8 @@ class TurnFact:
     conversation_id: str
     turn_index: int
     agent: str
+    #: The agent's own provider and model: from the turn rows and ``answer`` calls only, so a
+    #: product call on another model (a title, memory) does not null them.
     provider: str | None
     model: str | None
     status: str | None
@@ -40,6 +42,7 @@ class TurnFact:
     output_tokens: int
     cached_tokens: int
     total_tokens: int
+    #: Every call of the turn, product purposes included — the turn's true billed spend.
     billed_calls: int
     billed_input_tokens: int
     billed_output_tokens: int
@@ -72,6 +75,35 @@ class SubagentFact:
         return row
 
 
+@dataclass(frozen=True)
+class SpendFact:
+    """One turn's model calls made for one purpose.
+
+    ``purpose`` is ``"answer"`` for the agent's own run, ``"compaction"`` for compaction (including
+    rows written before calls carried a purpose), or a product-defined purpose such as ``"title"``.
+    ``cost_usd`` is ``None`` when no call of the group is priced.
+    """
+
+    tenant_id: str
+    conversation_id: str
+    turn_index: int
+    agent: str
+    purpose: str
+    calls: int
+    input_tokens: int
+    output_tokens: int
+    cached_tokens: int
+    priced_calls: int
+    unpriced_calls: int
+    cost_usd: float | None
+    at: datetime
+
+    def as_row(self) -> dict:
+        row = asdict(self)
+        row["at"] = self.at.isoformat()
+        return row
+
+
 def turn_facts(
     *,
     tenant_id: str,
@@ -80,7 +112,7 @@ def turn_facts(
     turn_rows: RawRows,
     call_rows: RawRows,
     event_rows: RawRows,
-) -> tuple[list[TurnFact], list[SubagentFact]]:
+) -> tuple[list[TurnFact], list[SubagentFact], list[SpendFact]]:
     """Join the three grains through the shared Rust calculation module."""
     result = calculate(
         "turns",
@@ -96,4 +128,5 @@ def turn_facts(
     return (
         [decode_fact(TurnFact, row) for row in result["turns"]],
         [decode_fact(SubagentFact, row) for row in result["subagents"]],
+        [decode_fact(SpendFact, row) for row in result["spend"]],
     )

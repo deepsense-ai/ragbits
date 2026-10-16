@@ -9,6 +9,7 @@ import {
     sequenceKey,
 } from '../src/reducer'
 import type {
+    CompactionItem,
     ConfirmationItem,
     EventItem,
     EventPlugin,
@@ -21,6 +22,7 @@ import type {
 } from '../src/reducer'
 import type { CustomEvent } from '../src/events'
 import { scenarioByKey, SCENARIOS } from '../src/fixtures'
+import { ChatStore } from '../src/store'
 
 function scenario(key: string): LogEntry[] {
     const fixture = scenarioByKey(key)
@@ -539,6 +541,181 @@ describe('foldLog', () => {
     })
 })
 
+describe('context management (ADR 0157)', () => {
+    const usage = (used: number, resolved = true): LogEntry => ({
+        type: 'CUSTOM',
+        name: 'ragbits.context_usage',
+        value: { used_tokens: used, budget_tokens: 180_000, window_tokens: 200_000, resolved },
+    })
+    const started = (reason = 'auto'): LogEntry => ({
+        type: 'CUSTOM',
+        name: 'ragbits.compaction',
+        value: { phase: 'started', reason },
+    })
+    const done = (reason = 'auto'): LogEntry => ({
+        type: 'CUSTOM',
+        name: 'ragbits.compaction',
+        value: {
+            phase: 'done',
+            reason,
+            before_tokens: 182_000,
+            after_tokens: 41_000,
+            summary: '## Summary\nThe budget is 40k.',
+            prepared: true,
+        },
+    })
+    const answerTurn: LogEntry[] = [
+        { type: 'USER_MESSAGE', id: 'u1', content: 'And the budget?' },
+        { type: 'RUN_STARTED', threadId: 't1', runId: 'r1' },
+        usage(182_000),
+        started(),
+        done(),
+        usage(41_000),
+        { type: 'TEXT_MESSAGE_START', messageId: 'm1' },
+        { type: 'TEXT_MESSAGE_CONTENT', messageId: 'm1', delta: 'It is 40k.' },
+        { type: 'TEXT_MESSAGE_END', messageId: 'm1' },
+        usage(42_500),
+        { type: 'RUN_FINISHED', threadId: 't1', runId: 'r1' },
+    ]
+
+    it('keeps the last context reading as the gauge, out of the timeline', () => {
+        const conv = foldLog([usage(90_000, false), usage(120_000)])
+        expect(conv.contextUsage).toEqual({
+            usedTokens: 120_000,
+            budgetTokens: 180_000,
+            windowTokens: 200_000,
+            resolved: true,
+        })
+        expect(conv.items).toHaveLength(0)
+    })
+
+    it('keeps a malformed context reading visible instead of moving the gauge', () => {
+        const conv = foldLog([
+            usage(90_000),
+            { type: 'CUSTOM', name: 'ragbits.context_usage', value: { used_tokens: 'lots' } },
+        ])
+        expect(conv.contextUsage?.usedTokens).toBe(90_000)
+        expect(conv.items[0].kind).toBe('event')
+    })
+
+    it('shows a running compaction where it started', () => {
+        const conv = foldLog(answerTurn.slice(0, 4))
+        expect(conv.items.map((item) => item.kind)).toEqual(['user', 'compaction'])
+        expect(conv.items[1]).toMatchObject({ phase: 'running', reason: 'auto' })
+    })
+
+    it('settles the same item into a divider when the compaction is done', () => {
+        const running = foldLog(answerTurn.slice(0, 4)).items[1]
+        const conv = foldLog(answerTurn)
+        expect(conv.items.map((item) => item.kind)).toEqual(['user', 'compaction', 'text'])
+        const divider = conv.items[1] as CompactionItem
+        expect(divider.key).toBe(running.key)
+        expect(divider).toMatchObject({
+            phase: 'done',
+            beforeTokens: 182_000,
+            afterTokens: 41_000,
+            summary: '## Summary\nThe budget is 40k.',
+            prepared: true,
+        })
+        expect(conv.contextUsage?.usedTokens).toBe(42_500)
+    })
+
+    it('folds a /compact turn, which has no answer, to a manual divider', () => {
+        const conv = foldLog([
+            { type: 'USER_MESSAGE', id: 'u1', content: '/compact the budget numbers' },
+            { type: 'RUN_STARTED', threadId: 't1', runId: 'r1' },
+            started('manual'),
+            done('manual'),
+            usage(30_000),
+            { type: 'RUN_FINISHED', threadId: 't1', runId: 'r1' },
+        ])
+        expect(conv.items.map((item) => item.kind)).toEqual(['user', 'compaction'])
+        expect(conv.items[1]).toMatchObject({ phase: 'done', reason: 'manual' })
+        expect(conv.status).toBe('idle')
+    })
+
+    it('gives a done with no started its own divider', () => {
+        const conv = foldLog([done()])
+        expect(conv.items).toHaveLength(1)
+        expect(conv.items[0]).toMatchObject({ kind: 'compaction', phase: 'done' })
+    })
+
+    it('stops a compaction the run ended without', () => {
+        const conv = foldLog([
+            started(),
+            { type: 'RUN_ERROR', message: 'Too long', code: 'context_limit' },
+        ])
+        expect(conv.items[0]).toMatchObject({ kind: 'compaction', phase: 'interrupted' })
+    })
+
+    it('keeps every compaction of the conversation in its place', () => {
+        const second: LogEntry[] = [
+            { type: 'USER_MESSAGE', id: 'u2', content: 'More' },
+            started(),
+            done(),
+        ]
+        const conv = foldLog([...answerTurn, ...second])
+        expect(conv.items.map((item) => item.kind)).toEqual([
+            'user', 'compaction', 'text', 'user', 'compaction',
+        ])
+        expect(new Set(conv.items.map((item) => item.key)).size).toBe(5)
+    })
+
+    it('ignores a second started while one compaction is running', () => {
+        const conv = foldLog([started(), started('manual')])
+        expect(conv.items).toHaveLength(1)
+        expect(conv.items[0]).toMatchObject({ phase: 'running', reason: 'auto' })
+    })
+
+    it('settles an interrupted compaction when its done still arrives', () => {
+        const conv = foldLog([
+            started(),
+            { type: 'RUN_FINISHED', threadId: 't1', runId: 'r1' },
+            done(),
+        ])
+        expect(conv.items).toHaveLength(1)
+        expect(conv.items[0]).toMatchObject({ kind: 'compaction', phase: 'done' })
+    })
+
+    it.each([[{ text: 'no' }], [''], [42]])('drops a summary that is not text (%j)', (summary) => {
+        const conv = foldLog([
+            { type: 'CUSTOM', name: 'ragbits.compaction', value: { phase: 'done', summary } },
+        ])
+        expect((conv.items[0] as CompactionItem).summary).toBeNull()
+    })
+
+    it('takes the budget as the window when the reading has none', () => {
+        const conv = foldLog([
+            {
+                type: 'CUSTOM',
+                name: 'ragbits.context_usage',
+                value: { used_tokens: 10, budget_tokens: 100 },
+            },
+        ])
+        expect(conv.contextUsage).toMatchObject({ windowTokens: 100, resolved: true })
+    })
+
+    it('keeps a reading with a zero budget out of the gauge', () => {
+        const conv = foldLog([
+            { type: 'CUSTOM', name: 'ragbits.context_usage', value: { used_tokens: 10, budget_tokens: 0 } },
+        ])
+        expect(conv.contextUsage).toBeNull()
+        expect(conv.items[0].kind).toBe('event')
+    })
+
+    it('replays the log to the conversation streaming built', () => {
+        const store = new ChatStore({ url: 'http://unused.invalid/agui' })
+        store.append(answerTurn)
+        expect(store.getState().conversation).toEqual(foldLog(answerTurn))
+        store.dispose()
+    })
+
+    it('leaves compaction out of the messages sent with the next run', () => {
+        const messages = messagesOfConversation(foldLog(answerTurn))
+        expect(messages.map((m) => m.role)).toEqual(['user', 'assistant'])
+    })
+})
+
 describe('coalesceEntries', () => {
     it('merges adjacent deltas for the same message', () => {
         const out = coalesceEntries([
@@ -581,5 +758,58 @@ describe('emptyConversation', () => {
     it('starts idle and empty', () => {
         expect(emptyConversation().items).toEqual([])
         expect(emptyConversation().status).toBe('idle')
+    })
+})
+
+describe('ragbits.tool_display', () => {
+    const display = (value: Record<string, unknown>): LogEntry =>
+        ({ type: 'CUSTOM', name: 'ragbits.tool_display', value }) as LogEntry
+    const start: LogEntry = {
+        type: 'TOOL_CALL_START',
+        toolCallId: 'c1',
+        toolCallName: 'drive_search',
+    } as LogEntry
+
+    it('merges into the tool call it names', () => {
+        const tools = foldLog([
+            start,
+            display({ toolCallId: 'c1', label: 'Google Drive', detail: 'Searching Drive' }),
+        ]).items.filter((item): item is ToolItem => item.kind === 'tool')
+        expect(tools).toHaveLength(1)
+        expect(tools[0]).toMatchObject({ name: 'drive_search', label: 'Google Drive', detail: 'Searching Drive' })
+    })
+
+    it('makes no call of a display that names none', () => {
+        const items = foldLog([display({ toolCallId: 'c1', label: 'Google Drive' }), start]).items
+        expect(items).toHaveLength(1)
+        expect(items[0]).not.toHaveProperty('label')
+    })
+
+    it('ignores an empty label or detail', () => {
+        const items = foldLog([start, display({ toolCallId: 'c1', label: '', detail: '' })]).items
+        expect(items[0]).not.toHaveProperty('label')
+        expect(items[0]).not.toHaveProperty('detail')
+    })
+
+    it('clears a failure a later display takes back', () => {
+        const items = foldLog([
+            start,
+            display({ toolCallId: 'c1', failed: true }),
+            display({ toolCallId: 'c1', failed: false }),
+        ]).items
+        expect(items[0]).toMatchObject({ failed: false })
+    })
+
+    it('marks a call failed and keeps its label', () => {
+        const items = foldLog([
+            start,
+            display({ toolCallId: 'c1', label: 'Google Drive' }),
+            display({ toolCallId: 'c1', failed: true }),
+        ]).items
+        expect(items[0]).toMatchObject({ label: 'Google Drive', failed: true })
+    })
+
+    it('ignores a display without a tool call id', () => {
+        expect(foldLog([display({ label: 'Google Drive' })]).items).toHaveLength(0)
     })
 })

@@ -1,28 +1,43 @@
 """The agent-space parts: the turn hooks and the per-turn capability.
 
-Four moments, each doing the least it can while holding the least it can:
+Six moments, each doing the least it can while holding the least it can:
 
 - ``before_turn`` reads the corpus and renders it (one read snapshot), stashing the result on
-  ``ctx.extras["memory"]``. A failure is logged and the turn runs without memory.
+  ``ctx.extras["memory"]``. A failure is logged and the turn runs without memory. When the turn
+  has user text it also starts extraction as a task: the extractor needs only that text and the
+  corpus just read, so its model call overlaps the agent's reply instead of following it.
 - the capability's ``for_turn`` hands the model what ``before_turn`` rendered — no second read.
 - ``in_commit`` bumps injection telemetry for the rendered entries inside the turn transaction:
-  cheap, own namespace, and atomic with the turn, so there is no detached task to drain.
-- ``after_commit`` runs extraction over the committed turn's user text and emits one
-  ``memory.saved`` event per stored entry, so the user sees what landed and can undo it. It runs
-  under the epilogue budget: a policy whose extractor is slow needs a larger one
-  (``app.set_epilogue(budget_s=...)``), never a background task of its own.
+  cheap, own namespace, and atomic with the turn.
+- ``after_commit`` uses that extraction only if it read the text the turn was committed with. An
+  application's persistence policy may have redacted the user text since (ADR 0083), and memory
+  must not keep what the record does not: then the early result is dropped and extraction runs
+  again on the committed text. It then validates, deduplicates and persists the candidates —
+  after checking again that memory applies, since the user may have switched it off mid-turn —
+  and emits one ``memory.saved`` event per stored entry, so the user sees what landed and can
+  undo it. All of it runs under the epilogue budget, and the extraction's model calls are billed
+  however it ends (ADR 0163).
+- ``on_turn_abandoned`` — a turn that will not reach ``after_commit`` — cancels the extraction
+  and bills what it already spent. Extraction writes nothing, so such a turn stores nothing.
+
+The extraction lives on the hooks, keyed by conversation, never in ``ctx.extras``: a persistence
+policy may copy the turn's extension state, and a running task is not state. One turn per
+conversation commits at a time, so the key cannot be taken by the next turn before this one ends.
 """
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from ag_ui.core import CustomEvent
 from rb2.core.capability import Capability
 from rb2.core.hooks import TurnHooks
+from rb2.core.usage import bind_llm_call_sink, record_llm_calls, reset_llm_call_sink
 
-from .model import MemoryTurn
+from .model import MemoryCandidate, MemoryEntry, MemoryTurn
 from .service import MemoryService, PreparedMemory
 from .store import EXTENSION_ID
 
@@ -49,23 +64,35 @@ def _scope(ctx: Any) -> tuple[str, str] | None:
     return principal.tenant_key, principal.user_id
 
 
+@dataclass
+class _Extraction:
+    """One turn's extraction: the task, the model calls it records, and the text it read."""
+
+    task: asyncio.Task[list[MemoryCandidate]]
+    calls: list[dict]
+    text: str
+
+
 class MemoryHooks(TurnHooks):
     """Built when the extension is declared, before any database exists; the service is resolved
     from the database ``before_turn`` is handed and carried on the stash for the later phases."""
 
     def __init__(self, extension: MemoryExtension) -> None:
         self.extension = extension
+        # Each conversation's extraction in flight, from before_turn to after_commit or abandonment.
+        self._extractions: dict[tuple[str, str], _Extraction] = {}
 
     async def before_turn(self, ctx: Any, db: Database) -> None:
         scope = _scope(ctx)
         if scope is None or not self.extension.enabled or not self.extension.policy.allows_channel(ctx.channel_id):
             return
-        tenant_id, user_id = scope
         service = self.extension.service_for(db)
-        prepared = await service.prepare(tenant_id, user_id, ctx.conversation_id)
+        prepared = await service.prepare(scope[0], scope[1], ctx.conversation_id)
         if prepared is None:
             return
         ctx.extras[EXTENSION_ID] = {"prepared": prepared, "service": service}
+        if ctx.user_text and ctx.user_text.strip():
+            self._start_extraction(ctx, service, self._turn(ctx, scope), prepared)
 
     def in_commit(self, ctx: Any, txn: WriteView, turn_index: int) -> None:
         stash = ctx.extras.get(EXTENSION_ID)
@@ -84,15 +111,65 @@ class MemoryHooks(TurnHooks):
             return
         prepared: PreparedMemory = stash["prepared"]
         service: MemoryService = stash["service"]
-        turn = MemoryTurn(
+        extraction = self._extractions.pop(self._key(ctx), None)
+        candidates = None
+        if extraction is not None:
+            # Billed through the commit's sink however the await ends — the extraction may finish
+            # after the turn's own calls were written, or the epilogue budget may cancel it here.
+            try:
+                if extraction.text == ctx.user_text and not extraction.task.cancelled():
+                    candidates = await extraction.task
+                else:
+                    extraction.task.cancel()  # it read text the record no longer holds
+            finally:
+                record_llm_calls(extraction.calls)
+        for saved in await service.remember(self._turn(ctx, scope), prepared.entries, candidates):
+            await emit(memory_saved_event(saved.memory_id, saved.content, saved.action))
+
+    def on_turn_abandoned(self, ctx: Any) -> None:
+        extraction = self._extractions.pop(self._key(ctx), None)
+        if extraction is None:
+            return
+        extraction.task.cancel()
+        record_llm_calls(extraction.calls)
+
+    def _start_extraction(self, ctx: Any, service: MemoryService, turn: MemoryTurn, prepared: PreparedMemory) -> None:
+        calls: list[dict] = []
+        task = asyncio.create_task(self._extract_into(service, turn, prepared.entries, calls))
+        task.add_done_callback(self._settle)
+        self._extractions[self._key(ctx)] = _Extraction(task=task, calls=calls, text=turn.user_text)
+
+    @staticmethod
+    def _key(ctx: Any) -> tuple[str, str]:
+        return ctx.principal.tenant_key, ctx.conversation_id
+
+    @staticmethod
+    async def _extract_into(
+        service: MemoryService, turn: MemoryTurn, existing: list[MemoryEntry], calls: list[dict]
+    ) -> list[MemoryCandidate]:
+        """Extract with the extraction's model calls collected in ``calls`` rather than in whatever
+        phase was bound when the task started, for ``after_commit`` to bill."""
+        token = bind_llm_call_sink(calls.extend)
+        try:
+            return await service.extract(turn, existing)
+        finally:
+            reset_llm_call_sink(token)
+
+    @staticmethod
+    def _settle(task: asyncio.Task[list[MemoryCandidate]]) -> None:
+        """Retrieve any exception, so a task whose result nobody awaits never warns."""
+        if not task.cancelled():
+            task.exception()
+
+    @staticmethod
+    def _turn(ctx: Any, scope: tuple[str, str]) -> MemoryTurn:
+        return MemoryTurn(
             tenant_id=scope[0],
             user_id=scope[1],
             conversation_id=ctx.conversation_id,
             user_text=ctx.user_text,
             channel_id=ctx.channel_id,
         )
-        for saved in await service.remember(turn, prepared.entries):
-            await emit(memory_saved_event(saved.memory_id, saved.content, saved.action))
 
 
 class MemoryCapability:

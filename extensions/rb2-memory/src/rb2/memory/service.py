@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from rb2.core.capability import ContextBlock
 from rb2.history.tables import now_utc
 
-from .model import MemoryEntry, MemoryLayer, MemoryProvenance, MemoryTurn, MemoryType, SavedMemory
+from .model import MemoryCandidate, MemoryEntry, MemoryLayer, MemoryProvenance, MemoryTurn, MemoryType, SavedMemory
 from .policy import MemoryPolicy
 from .store import MemoryStore
 
@@ -47,8 +47,31 @@ class MemoryService:
         injected = self.policy.select(entries, now_utc())
         return PreparedMemory(entries=entries, injected=injected, blocks=self.policy.render(injected))
 
-    async def remember(self, turn: MemoryTurn, existing: Sequence[MemoryEntry]) -> list[SavedMemory]:
+    async def extract(self, turn: MemoryTurn, existing: Sequence[MemoryEntry]) -> list[MemoryCandidate]:
+        """The policy's candidates for one turn, before any validation or write.
+
+        Never raises (cancellation aside): a failure degrades to "no candidates" and a log line, so
+        the hooks can run it as a task ahead of the commit without leaving an exception behind.
+        """
+        try:
+            if not turn.user_text.strip():
+                return []
+            return list(await self.policy.extract(turn, existing))
+        except Exception:
+            logger.exception("[memory] extraction failed")
+            return []
+
+    async def remember(
+        self,
+        turn: MemoryTurn,
+        existing: Sequence[MemoryEntry],
+        candidates: Sequence[MemoryCandidate] | None = None,
+    ) -> list[SavedMemory]:
         """Run the policy over one turn: extract, validate, deduplicate, persist, capped.
+
+        ``candidates`` are what :meth:`extract` already returned for this turn; without them the
+        turn is extracted here. Whether memory applies is checked again either way, so a user who
+        switched it off while the turn ran gets nothing written.
 
         Never raises: this runs after the turn committed and reports back into its stream, so a
         failure degrades to "nothing was saved" and a log line.
@@ -58,7 +81,8 @@ class MemoryService:
                 return []
             if not await self.applies(turn.tenant_id, turn.user_id, turn.conversation_id):
                 return []
-            candidates = await self.policy.extract(turn, existing)
+            if candidates is None:
+                candidates = await self.extract(turn, existing)
             saved: list[SavedMemory] = []
             written = 0
             for candidate in candidates:

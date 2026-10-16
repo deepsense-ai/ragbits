@@ -1,4 +1,4 @@
-import { ChatPluginContext } from './pluginContext'
+import { ChatPluginContext, usePluginContextFor } from './pluginContext'
 /**
  * ChatWidget — the complete ragbits chat experience as one React component.
  *
@@ -28,7 +28,7 @@ import { ChatPluginContext } from './pluginContext'
  * `ChatPluginUiContext` — slots to portal into, the store, and its own
  * feature config. The widget owns only the conversation itself.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
     type ChatStore,
     EMPTY_UI_CONFIG,
@@ -39,6 +39,7 @@ import {
 } from '@ragbits/agui'
 import {
     AguiProvider,
+    ContextGauge,
     ConversationSidebar,
     ConversationView,
     FollowupChips,
@@ -51,11 +52,12 @@ import {
 import { ShareModal } from './components/ShareModal'
 import {
     activeChatPlugins,
+    mergeSlashCommands,
     renderersOf,
     type ChatPlugin,
-    type ChatPluginUiContext,
     type FeedbackContribution,
     type OpenedConversation,
+    type SharedPluginContext,
     type SlashCommand,
 } from './plugins'
 import { ShellSurfaces } from './extension/surfaces'
@@ -76,6 +78,7 @@ import { useConversationController } from './useConversationController'
 import { useConversationRefresh } from './useConversationRefresh'
 import { RAIL_MAX_PX, RAIL_MIN_PX, useRailWidth } from './useRailWidth'
 import { safeStorage } from './safeStorage'
+import { ANONYMOUS_TRANSCRIPT_USER } from './localTranscripts'
 
 export type ChatWidgetVariant = 'full' | 'embedded'
 
@@ -173,6 +176,30 @@ export interface ChatWidgetProps {
     /** Product mark for the sidebar rail's brand block (a square image URL). */
     logoUrl?: string
     getForwardedProps?: () => Record<string, unknown>
+    /**
+     * Keep the turns this browser streams, as they streamed, in its IndexedDB, and show them in
+     * place of the server's stored copy when a conversation is opened here again (ADR 0159) — for
+     * an application whose persistence policy rewrites what it saves (redaction, say), so the
+     * writer keeps seeing their own answers in full on this browser while every other device sees
+     * the saved record. Nothing kept is ever sent to the server.
+     *
+     * Titles too: the title a conversation started here got (its first run's summary, else its
+     * first message, as the server titles it), or the name the writer types in a rename here,
+     * is kept, and the sidebar, history panel and share modal show it in place of the server's
+     * stored title. The server's list still decides which conversations exist; one this browser
+     * kept no title for shows the server's, and a rename made on another device shows here only
+     * while this browser keeps no title of its own for that conversation.
+     *
+     * Kept per user: the sign-in gate's verified user (full variant), or one anonymous user when
+     * the server has sign-in off. A change of account or a sign-out deletes the previous user's
+     * copy; conversations unused for 30 days, past the 200 most recent or past ~50 MB are dropped;
+     * deleting a conversation deletes its copy. Kept per server too: widgets on one page talking to
+     * different servers keep separate copies. An embedded widget authenticated with `token` keeps
+     * none, and neither does an embedded widget on the server's sign-in cookie with sign-in on: it
+     * has no sign-in gate, so nothing names a user to keep them for. Any storage failure leaves
+     * the server replay alone. Off by default.
+     */
+    localTranscripts?: boolean
 }
 
 const SIDEBAR_PREF_KEY = 'agui.sidebar'
@@ -209,14 +236,11 @@ function PluginUiHost({
     ctx,
 }: {
     plugin: ChatPlugin
-    ctx: Omit<ChatPluginUiContext, 'featureConfig'>
+    ctx: SharedPluginContext
 }) {
-    const pluginCtx = useMemo<ChatPluginUiContext>(
-        () => ({ ...ctx, featureConfig: ctx.uiConfig.features[plugin.name] }),
-        [ctx, plugin.name]
-    )
+    const pluginCtx = usePluginContextFor(ctx, plugin.name)
     const Ui = plugin.Ui
-    if (!Ui) return null
+    if (!Ui || !pluginCtx) return null
     return <Ui ctx={pluginCtx} />
 }
 
@@ -252,14 +276,32 @@ function ChatWidgetSession({
     uploadLimits,
     showProtocol = true,
     logoUrl,
+    localTranscripts = false,
 }: ChatWidgetProps) {
     // The history API lives on the same origin as the run endpoint.
     const baseUrl = apiUrl ?? url.replace(/\/agui\/?$/, '')
 
     const owner = useConversationController({
-        url, baseUrl, token, variant, hostPlugins, onAuthError, getForwardedProps,
+        url, baseUrl, token, variant, hostPlugins, onAuthError, getForwardedProps, localTranscripts,
     })
     const controller = owner?.controller
+    // Whose turns this browser keeps (ADR 0159): the gate's verified user, reported straight into
+    // the controller rather than through an effect, so the open that follows admission already
+    // reads the right user's copy. Remembered for a controller that is replaced afterwards.
+    // Re-applied in a layout effect: those all run before any passive one, so it lands before the
+    // route binding's `open` below, whose passive effect would otherwise run first (child before
+    // parent) and read nobody's copy.
+    const transcriptUser = useRef<string | null | undefined>(undefined)
+    const reportIdentity = useCallback(
+        (user: string | null) => {
+            transcriptUser.current = user
+            controller?.setTranscriptUser(user)
+        },
+        [controller]
+    )
+    useLayoutEffect(() => {
+        if (controller && transcriptUser.current !== undefined) controller.setTranscriptUser(transcriptUser.current)
+    }, [controller])
     const [uiConfig, setUiConfig] = useState<UiConfig>(EMPTY_UI_CONFIG)
     // A theme the reader picked outlives the reload that follows it. Persisted only by the full
     // variant and only when the host has not forced one, for the reason the sidebar preference
@@ -403,9 +445,36 @@ function ChatWidgetSession({
     const [feedbackContribution, setFeedbackContribution] = useState<
         FeedbackContribution | undefined
     >(undefined)
-    // The composer's slash menu, filled by a plugin (rb2-skills) through `ctx.setSlashCommands`
-    // (ADR 0124). Same shape: the widget renders the contribution and owns none of it.
-    const [slashCommands, setSlashCommands] = useState<readonly SlashCommand[] | undefined>(undefined)
+    // The composer's slash menu, filled by plugins (rb2-skills, an app's own commands) through
+    // `ctx.setSlashCommands` (ADR 0126). Each plugin holds its own share, keyed by its name, and the
+    // menu offers them merged (ADR 0158); the widget renders the contributions and owns none.
+    const [slashContributions, setSlashContributions] = useState<
+        Readonly<Record<string, readonly SlashCommand[]>>
+    >({})
+    const contributeSlashCommands = useCallback(
+        (plugin: string, commands: readonly SlashCommand[] | undefined) =>
+            setSlashContributions((previous) => {
+                if (commands !== undefined) return { ...previous, [plugin]: commands }
+                if (!(plugin in previous)) return previous
+                const { [plugin]: _withdrawn, ...rest } = previous
+                return rest
+            }),
+        []
+    )
+    // A plugin that leaves the active list loses its share even if it never withdrew it.
+    const previousPlugins = useRef(activePlugins)
+    useEffect(() => {
+        const active = new Set(activePlugins.map((plugin) => plugin.name))
+        const left = previousPlugins.current
+            .map((plugin) => plugin.name)
+            .filter((name) => !active.has(name))
+        previousPlugins.current = activePlugins
+        for (const name of left) contributeSlashCommands(name, undefined)
+    }, [activePlugins, contributeSlashCommands])
+    const slashCommands = useMemo(
+        () => mergeSlashCommands(activePlugins.map((plugin) => plugin.name), slashContributions),
+        [activePlugins, slashContributions]
+    )
 
     // Full-app trigger: open a `?share=<token>` link on load and strip the param. Runs per page load
     // (guarded once), which is also how the full OAuth flow arrives — the login redirect reloads this
@@ -458,6 +527,13 @@ function ChatWidgetSession({
     // redirect provider, a username/password form, or both. `authTypes` rides along as the
     // fallback for a server that predates the provider list.
     const authGate = variant === 'full' && uiConfig.authEnabled && !token
+    // With sign-in off there is one user, and nothing for the gate to report; with a host token the
+    // widget never learns who it is, so it keeps nothing (ADR 0159) — nor does an embedded widget on
+    // cookie sign-in, which has no gate to report the user. A layout effect, for the reason above.
+    const anonymous = configReady && !token && !uiConfig.authEnabled
+    useLayoutEffect(() => {
+        if (anonymous) reportIdentity(ANONYMOUS_TRANSCRIPT_USER)
+    }, [anonymous, reportIdentity])
 
     if (!owner || !controller || (variant === 'full' && !token && !configReady)) {
         return (
@@ -496,6 +572,8 @@ function ChatWidgetSession({
             className={className}
             onNewConversation={controller.newConversation}
             onResetSession={controller.resetSession}
+            onIdentity={reportIdentity}
+            onForgetConversation={controller.forgetTranscript}
             onOpenConversation={controller.open}
             conversationId={conversationId}
             onConversationChange={onConversationChange}
@@ -513,7 +591,7 @@ function ChatWidgetSession({
             feedbackContribution={feedbackContribution}
             onFeedbackContribution={setFeedbackContribution}
             slashCommands={slashCommands}
-            onSlashCommands={setSlashCommands}
+            onSlashCommands={contributeSlashCommands}
             openedConversation={openedConversation}
             readOnly={readOnly}
             sharedWithMe={sharedWithMe}
@@ -554,6 +632,8 @@ function Chat({
     className,
     onNewConversation,
     onResetSession,
+    onIdentity,
+    onForgetConversation,
     onOpenConversation,
     conversationId,
     onConversationChange,
@@ -608,6 +688,10 @@ function Chat({
     onConversationChange?: (id: string | null) => void
     onNewConversation: () => void
     onResetSession: () => void
+    /** The sign-in gate's verified user (null once nobody is admitted), for local transcripts. */
+    onIdentity: (userId: string | null) => void
+    /** A conversation was deleted; forget this browser's copy of it. */
+    onForgetConversation: (conversationId: string) => void
     // Promise-returning so the embedded HistoryPanel can close only after the load succeeds.
     onOpenConversation: (conversationId: string) => Promise<boolean>
     /** Re-read the open conversation from the server after a transport error; resolves whether it
@@ -627,9 +711,10 @@ function Chat({
     onFeedbackContribution: (
         contribution: FeedbackContribution | undefined
     ) => void
-    /** The plugin-contributed slash menu (ADR 0124); undefined → a leading `/` is just text. */
+    /** The plugin-contributed slash menu (ADR 0126); undefined → a leading `/` is just text. */
     slashCommands?: readonly SlashCommand[]
-    onSlashCommands: (commands: readonly SlashCommand[] | undefined) => void
+    /** One plugin's share of the slash menu, by plugin name (ADR 0158). */
+    onSlashCommands: (plugin: string, commands: readonly SlashCommand[] | undefined) => void
     openedConversation: OpenedConversation | null
     /** Conversations answering off-screen — marked in the rail so a writer who started several
      *  can see which are still working. */
@@ -653,15 +738,21 @@ function Chat({
     const threadId = useChatSelector(store, (s) => s.conversation.threadId)
     const followups = useChatSelector(store, (s) => s.conversation.followups)
     const usage = useChatSelector(store, (s) => s.conversation.usage)
+    const contextUsage = useChatSelector(store, (s) => s.conversation.contextUsage)
     const connection = useChatSelector(store, (s) => s.connection)
     const phase = useChatSelector(store, (s) => s.phase)
+    const replyFinished = useChatSelector(store, (s) => s.replyFinished)
+    const waitingReason = useChatSelector(store, (s) => s.conversation.waitingReason)
 
     const streaming = connection === 'streaming'
-    // The reply is complete but the server still holds the turn (and the conversation gate)
-    // while it commits and runs its post-turn work. Sending is still refused, so the composer
-    // stays disabled — but there is nothing left to stop, and offering Stop for work the user
-    // never asked about reads as a run that will not end.
+    // The turn has ended but the stream is still open while the server commits it and streams its
+    // after-reply work. There is nothing left to stop, and offering Stop for work the user never
+    // asked about reads as a run that will not end.
     const finishing = phase === 'finishing'
+    // What a send would interrupt: a run still producing its reply. Once its RUN_FINISHED has
+    // folded the server commits the turn regardless, so the composer (and the chips) are live
+    // again and a send closes the old stream first (`ChatStore.sendMessage`).
+    const sendBlocked = streaming && !replyFinished
     const refreshTick = useConversationRefresh({
         client: historyClient,
         threadId,
@@ -724,7 +815,7 @@ function Chat({
     const [scopes, setScopes] = useState<Scopes>(null)
     const permissionsOn = featureEnabled(uiConfig.features.permissions)
 
-    const pluginCtx = useMemo<Omit<ChatPluginUiContext, 'featureConfig'>>(
+    const pluginCtx = useMemo<SharedPluginContext>(
         () => ({
             apiUrl,
             authHeaders,
@@ -743,7 +834,7 @@ function Chat({
                 composerAbove: composerSlot,
             },
             setFeedback: onFeedbackContribution,
-            setSlashCommands: onSlashCommands,
+            contributeSlashCommands: onSlashCommands,
             onAuthError: onAuthErrorSignal,
             shell,
             openConversation: onOpenConversation,
@@ -866,6 +957,12 @@ function Chat({
         forceFollow()
     }
 
+    // Compacting now is a `/compact` message through the ordinary send, so the transcript shows
+    // it — offered only where an app contributed that command, i.e. its server takes it
+    // (ADR 0157). Never in a read-only share, which cannot send at all.
+    const canCompact =
+        !readOnly && (slashCommands?.some((command) => command.name === 'compact') ?? false)
+
     // Theming is scoped to this subtree: `data-agui-theme` picks the token
     // set, a `dark` class picks its dark half — same contract as <html>. A `-system` theme
     // takes the half from the OS and follows it live; a host that mirrors this root's
@@ -887,6 +984,8 @@ function Chat({
     // Deleting the open conversation resets to a fresh chat — its server-side record is
     // gone, so the store must not linger. Shared by the full aside and the compact panel.
     const handleDeleted = (id: string) => {
+        // Remembered as forgotten, so a run the deletion leaves answering is not kept when it ends.
+        onForgetConversation(id)
         if (id === threadId) onNewConversation()
     }
 
@@ -919,14 +1018,14 @@ function Chat({
                             access
                         </p>
                     )}
-                    {!streaming && followups.length > 0 && (
+                    {!sendBlocked && followups.length > 0 && (
                         <FollowupChips
                             suggestions={followups}
                             onPick={sendMessage}
                         />
                     )}
                     <Composer
-                        streaming={streaming}
+                        sendBlocked={sendBlocked}
                         finishing={finishing}
                         onSend={sendMessage}
                         onStop={() => store.stop()}
@@ -1004,6 +1103,7 @@ function Chat({
                             onDeleted={handleDeleted}
                             onRenamed={noopOnRenamed}
                             onShare={onShare}
+                            Title={pluginRenderers?.conversationTitle}
                         />
                     </div>
                     {/* The workspace list (ADR 0142): the plugins' entries first, then the
@@ -1084,6 +1184,7 @@ function Chat({
                         onRenamed={noopOnRenamed}
                         onShare={onShare}
                         onDone={() => onToggleHistory?.()}
+                        Title={pluginRenderers?.conversationTitle}
                     />
                 ) : (
                     <>
@@ -1139,6 +1240,7 @@ function Chat({
                                             // Someone else's conversation is a transcript, not a
                                             // turn in flight: a read-only render never waits.
                                             phase={readOnly ? undefined : phase}
+                                            waitingReason={waitingReason}
                                         />
                                     </AguiProvider>
                                 </ChatPluginContext.Provider>
@@ -1179,8 +1281,16 @@ function Chat({
                             suppressed={authExpired}
                         />
                         {items.length > 0 && composerBlock}
-                        <div className="flex items-center justify-between">
-                            <UsageLine usage={usage} />
+                        <div className="flex items-center justify-between gap-3">
+                            {/* Always shown once the server sent a reading, not only near the budget. */}
+                            <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+                                <ContextGauge
+                                    usage={contextUsage}
+                                    onCompact={canCompact ? () => sendMessage('/compact') : undefined}
+                                    compactDisabled={sendBlocked}
+                                />
+                                <UsageLine usage={usage} />
+                            </div>
                             {!compact && showProtocol && (
                                 <p className="font-mono text-[11px] text-ink-faint">
                                     POST {url}
@@ -1207,6 +1317,7 @@ function Chat({
                     client={historyClient}
                     conversationId={sharing.id}
                     conversationTitle={sharing.title}
+                    Title={pluginRenderers?.conversationTitle}
                     orgLinks={(uiConfig.features.shares as { org_links?: boolean } | undefined)?.org_links !== false}
                     allowReplyGrants={
                         (uiConfig.features.shares as { allow_reply_grants?: boolean } | undefined)?.allow_reply_grants === true
@@ -1232,6 +1343,7 @@ function Chat({
                         authTypes={uiConfig.authTypes}
                         authProviders={uiConfig.authProviders}
                         onSessionChange={handleSessionChange}
+                        onIdentity={onIdentity}
                     >
                         {content}
                     </SignInGate>

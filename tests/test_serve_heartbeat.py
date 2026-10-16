@@ -14,7 +14,9 @@ Tested at the ``relay_turn`` seam with a scripted handle, because the property u
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import time
+from collections.abc import Callable
 
 import pytest
 from ag_ui.core import RunAgentInput, RunStartedEvent, TextMessageContentEvent
@@ -65,7 +67,9 @@ class _Runtime:
     def __init__(self, handle: _ScriptedHandle) -> None:
         self.handle = handle
 
-    async def run_turn(self, principal: Principal, payload: RunAgentInput, *, channel: str) -> _ScriptedHandle:
+    async def run_turn(
+        self, principal: Principal, payload: RunAgentInput, *, channel: str, on_wait: Callable[[], None] | None = None
+    ) -> _ScriptedHandle:
         return self.handle
 
 
@@ -138,3 +142,49 @@ async def test_a_disconnect_mid_silence_still_cancels_the_turn_and_leaks_nothing
     await asyncio.sleep(0)
     leaked = [task for task in asyncio.all_tasks() if task is not asyncio.current_task() and not task.done()]
     assert not leaked, f"the heartbeat left work behind: {leaked!r}"
+
+
+@pytest.mark.parametrize("spec_version", ["2.0", "2.4"])
+async def test_a_disconnect_closes_the_stream_without_waiting_for_the_garbage_collector(spec_version: str) -> None:
+    """Starlette leaves a disconnected response's iterator to the garbage collector; the web channel
+    closes it, so ``relay_turn``'s ``finally`` cancels the turn at once on every Python version.
+
+    Before ASGI 2.4 the server reports the disconnect on ``receive``; from 2.4 on, ``send`` raises.
+    """
+    from rb2.serve.agui import ClosingStreamingResponse
+    from starlette.requests import ClientDisconnect
+
+    closed = asyncio.Event()
+
+    async def frames():
+        try:
+            while True:
+                yield "data: {}\n\n"
+        finally:
+            closed.set()
+
+    stream = frames()  # held here, so only an explicit close can run the finally
+    stalled = asyncio.Event()
+    leave = asyncio.Event()
+
+    async def receive():
+        await leave.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        if message["type"] == "http.response.body" and message.get("body"):
+            stalled.set()
+            await leave.wait()  # a client that stopped reading, then went away
+            if spec_version == "2.4":
+                raise OSError("connection lost")
+            await asyncio.Event().wait()
+
+    response = ClosingStreamingResponse(stream, media_type="text/event-stream")
+    scope = {"type": "http", "asgi": {"spec_version": spec_version}}
+    task = asyncio.create_task(response(scope, receive, send))
+    await asyncio.wait_for(stalled.wait(), timeout=2)
+    leave.set()
+    with contextlib.suppress(ClientDisconnect):
+        await asyncio.wait_for(task, timeout=2)
+
+    assert closed.is_set()

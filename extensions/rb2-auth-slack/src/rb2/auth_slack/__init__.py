@@ -1,4 +1,4 @@
-"""Sign in with Slack for ``rb2-auth`` (ADR 0157).
+"""Sign in with Slack for ``rb2-auth`` (ADR 0165).
 
 Slack's sign-in is OpenID Connect, so this is an issuer of known constants on the same seat Google
 sits on: the ID token is verified against Slack's published keys, and identity comes from it

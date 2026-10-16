@@ -172,7 +172,12 @@ async def compact_history(
     if not head:
         return history, []
 
-    summarizer: Agent[None, str] = Agent(model, instructions=_SUMMARIZER_INSTRUCTIONS)
+    try:
+        summarizer: Agent[None, str] = Agent(model, instructions=_SUMMARIZER_INSTRUCTIONS)
+    except Exception as exc:
+        # A model the SDK cannot resolve (a bare name with no provider prefix, say) is a summarizer
+        # that is unavailable, not a crash of the turn.
+        raise CompactionFailed([]) from exc
     summary = ""
     responses: list[ModelResponse] = []
     for i in range(0, len(head), chunk_size):

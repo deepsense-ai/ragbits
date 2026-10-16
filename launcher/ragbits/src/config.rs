@@ -9,6 +9,7 @@
 use std::fs;
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -18,6 +19,15 @@ use crate::brand;
 pub const DEFAULT_SERVER_PORT: u16 = 8000;
 /// Default local upstream port.
 pub const FIRST_PROJECT_PORT: u16 = 8101;
+/// How long a launcher sign-in lasts when `[server.console_auth] session_ttl_hours` is unset: the
+/// same day `rb2-auth` gives a project session by default.
+pub const DEFAULT_SESSION_TTL_HOURS: u32 = 24;
+/// [`DEFAULT_SESSION_TTL_HOURS`] as a [`Duration`].
+pub const DEFAULT_SESSION_TTL: Duration =
+    Duration::from_secs(DEFAULT_SESSION_TTL_HOURS as u64 * 60 * 60);
+/// The ceiling on `session_ttl_hours`: ninety days. A longer-lived cookie is a standing credential
+/// rather than a session, and revocation is then the only thing that ends it.
+pub const MAX_SESSION_TTL_HOURS: u32 = 90 * 24;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Config {
@@ -106,13 +116,52 @@ pub struct ServerConfig {
     pub console_auth: Option<ConsoleAuthConfig>,
 }
 
-/// `[server.console_auth]` — the redirect providers the console offers.
+/// `[server.console_auth]` — the redirect providers the console offers, and how long a sign-in
+/// lasts.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ConsoleAuthConfig {
     #[serde(default)]
     pub shared: Option<crate::shared_auth::Config>,
     #[serde(default)]
     pub providers: Vec<ConsoleProviderConfig>,
+    /// The lifetime of every launcher session, in hours — password and redirect sign-ins alike,
+    /// and under `shared` the application's session too, since it is the same one. Both the
+    /// session row's expiry and every session cookie's `Max-Age` are this value, so the two cannot
+    /// disagree. Defaults to [`DEFAULT_SESSION_TTL_HOURS`]; at most [`MAX_SESSION_TTL_HOURS`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_ttl_hours: Option<u32>,
+}
+
+impl ConsoleAuthConfig {
+    pub fn validate(&self) -> Result<()> {
+        if let Some(shared) = &self.shared {
+            if shared.roles_from_hook && !shared.python_hook {
+                bail!(
+                    "server.console_auth.shared.roles_from_hook requires python_hook = true: the \
+                     console role comes from the application's login hook"
+                );
+            }
+        }
+        if let Some(hours) = self.session_ttl_hours {
+            if hours == 0 || hours > MAX_SESSION_TTL_HOURS {
+                bail!(
+                    "server.console_auth.session_ttl_hours must be between 1 and \
+                     {MAX_SESSION_TTL_HOURS} (90 days), got {hours}"
+                );
+            }
+        }
+        Ok(())
+    }
+}
+
+impl ServerConfig {
+    /// How long a session minted now lives: the row's expiry and the cookie's `Max-Age` alike.
+    pub fn session_ttl(&self) -> Duration {
+        self.console_auth
+            .as_ref()
+            .and_then(|auth| auth.session_ttl_hours)
+            .map_or(DEFAULT_SESSION_TTL, |hours| Duration::from_secs(u64::from(hours) * 60 * 60))
+    }
 }
 
 /// What kind of sign-in a `[[server.console_auth.providers]]` entry is.
@@ -122,7 +171,7 @@ pub enum ConsoleProviderKind {
     /// An OIDC issuer the launcher runs the redirect flow against (ADR 0068).
     #[default]
     Oidc,
-    /// The developer sign-in (ADR 0159): no issuer, the person is whoever the sign-in page says.
+    /// The developer sign-in (ADR 0167): no issuer, the person is whoever the sign-in page says.
     /// Refused at boot unless the launcher is bound to and served on loopback.
     Developer,
 }
@@ -133,7 +182,7 @@ pub enum ConsoleProviderKind {
 pub struct ConsoleProviderConfig {
     /// One path-safe word; it is the `{provider}` in `/api/auth/login/{provider}`.
     pub name: String,
-    /// `oidc` (the default) or `developer` (ADR 0159), which takes no issuer or client.
+    /// `oidc` (the default) or `developer` (ADR 0167), which takes no issuer or client.
     #[serde(default, skip_serializing_if = "is_oidc")]
     pub kind: ConsoleProviderKind,
     /// What the button says. Defaults to `name`.
@@ -178,7 +227,7 @@ fn is_oidc(kind: &ConsoleProviderKind) -> bool {
     *kind == ConsoleProviderKind::Oidc
 }
 
-/// The developer sign-in is for a laptop (ADR 0159): it signs anyone in as anyone, so a
+/// The developer sign-in is for a laptop (ADR 0167): it signs anyone in as anyone, so a
 /// deployment that declares it must be one only this machine can reach — a loopback bind, and no
 /// `public_url` naming another host. Refused at boot rather than hidden, so the operator who wrote
 /// the entry learns why it is not on the sign-in page.
@@ -1221,14 +1270,8 @@ fn load_at(path: &Path) -> Result<Config> {
     let mut config: Config =
         toml::from_str(&raw).with_context(|| format!("parsing {}", path.display()))?;
     refuse_context_store(&raw).with_context(|| format!("parsing {}", path.display()))?;
-    if let Some(shared) = config.server.console_auth.as_ref().and_then(|auth| auth.shared.as_ref())
-    {
-        if shared.roles_from_hook && !shared.python_hook {
-            bail!(
-                "server.console_auth.shared.roles_from_hook requires python_hook = true: the \
-                 console role comes from the application's login hook"
-            );
-        }
+    if let Some(auth) = &config.server.console_auth {
+        auth.validate()?;
     }
     refuse_remote_developer_sign_in(&config.server)?;
     if !config.server.bind.is_loopback() {
@@ -1802,6 +1845,31 @@ mod tests {
             assert_eq!(std::fs::read_to_string(&path).unwrap(), raw);
         }
         assert!(!dir.path().join("state/registry.redb").exists());
+    }
+
+    #[test]
+    fn session_ttl_defaults_to_a_day_and_follows_the_configured_hours() {
+        let unset: Config = toml::from_str("").unwrap();
+        assert_eq!(unset.server.session_ttl(), Duration::from_secs(24 * 60 * 60));
+        assert_eq!(unset.server.session_ttl(), DEFAULT_SESSION_TTL);
+        let set: Config =
+            toml::from_str("[server.console_auth]\nsession_ttl_hours = 720\n").unwrap();
+        assert_eq!(set.server.session_ttl(), Duration::from_secs(720 * 60 * 60));
+    }
+
+    #[test]
+    fn session_ttl_outside_one_hour_to_ninety_days_is_refused_at_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        for (hours, accepted) in [(0, false), (1, true), (2160, true), (2161, false)] {
+            std::fs::write(&path, format!("[server.console_auth]\nsession_ttl_hours = {hours}\n"))
+                .unwrap();
+            let loaded = load_at(&path);
+            assert_eq!(loaded.is_ok(), accepted, "{hours}: {loaded:?}");
+            if let Err(error) = loaded {
+                assert!(error.to_string().contains("session_ttl_hours"), "{error}");
+            }
+        }
     }
 
     #[test]

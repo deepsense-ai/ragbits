@@ -16,17 +16,28 @@ const payload = {
     turns: [],
     annotations: [],
     subagents: [],
+    spend: [],
 } as unknown as FactsPayload
 
 afterEach(() => vi.unstubAllGlobals())
 
 describe('the native conversation source', () => {
     it('keeps the table names and panel ids every saved layout already holds', () => {
-        expect(nativeTables(payload).map((table) => table.key)).toEqual(['conversations', 'turns', 'annotations', 'subagents'])
+        expect(nativeTables(payload).map((table) => table.key)).toEqual(['conversations', 'turns', 'annotations', 'subagents', 'spend'])
         expect(nativePanels(payload).map((panel) => panel.id)).toEqual([
             'conversation-pivot', 'spend-by-label', 'spend-per-day', 'tokens-label-cross', 'turn-duration-by-agent',
-            'tokens-by-agent', 'labels-current-vs-ever', 'subagent-activity', 'busiest-conversations',
+            'tokens-by-agent', 'labels-current-vs-ever', 'subagent-activity', 'spend-by-purpose', 'busiest-conversations',
         ])
+    })
+
+    it('ships a default panel splitting spend by call purpose', () => {
+        const panel = nativePanels(payload).find((candidate) => candidate.table === 'spend')
+        expect(panel?.config).toMatchObject({ group_by: ['purpose'], columns: ['cost_usd'] })
+    })
+
+    it('serves no spend table for a host that predates it', () => {
+        const { spend: _spend, ...older } = payload
+        expect(nativeTables(older as FactsPayload).map((table) => table.key)).not.toContain('spend')
     })
 
     it('adds the project label columns to the conversation schema and offers them first', () => {

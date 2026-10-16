@@ -27,7 +27,7 @@ Core therefore never imports an SDK; it only carries the registry and this contr
     user_context   UserContext               tenant/conversation/run ids, the channel, raw forwardedProps
     settings       dict                      user settings sent by the UI (forwardedProps), {} if none
 
-An agent may serve one channel differently from the rest (ADR 0163): a second registration under
+An agent may serve one channel differently from the rest (ADR 0171): a second registration under
 the same name with ``channel=`` adds a handler that serves only the turns that channel admits, and
 the agent's first registration serves every other channel::
 
@@ -87,7 +87,7 @@ class UserContext:
     scopes: list[str] = field(default_factory=list)
     forwarded_props: dict[str, Any] = field(default_factory=dict)
     #: Which channel admitted this turn — the channel's extension id, ``"web"`` for a turn over
-    #: ``/agui`` (``TurnContext.channel_id``, ADR 0163). ``None`` only on a context built by hand.
+    #: ``/agui`` (``TurnContext.channel_id``, ADR 0171). ``None`` only on a context built by hand.
     channel_id: str | None = None
 
 
@@ -98,7 +98,7 @@ class AgentRegistration:
     in what order. An undeclared roster is every installed extension, alphabetically.
 
     ``channel_handlers`` are the functions that serve one channel's turns instead of ``fn``, keyed
-    by channel id (ADR 0163); ``fn`` serves every channel without one."""
+    by channel id (ADR 0171); ``fn`` serves every channel without one."""
 
     name: str
     framework: str
@@ -168,7 +168,7 @@ def register_agent(  # noqa: PLR0913 — the decorator's keywords, passed throug
     """The shared decorator implementation; the caller owns the registry.
 
     ``framework`` unset is ``"pydantic_ai"`` for an agent's first registration. A ``channel``
-    registration adds a handler to an agent registered before it (ADR 0163): it takes the agent's
+    registration adds a handler to an agent registered before it (ADR 0171): it takes the agent's
     framework and roster, so it refuses a different ``framework`` and any roster of its own."""
 
     def register(func: AgentFunction) -> AgentFunction:
@@ -312,7 +312,7 @@ def build_adapters_for(registry: dict[str, AgentRegistration]) -> dict[str, Agen
 
 
 class ChannelRoutedAdapter:
-    """One agent's adapters, picked per turn by the channel that admitted it (ADR 0163).
+    """One agent's adapters, picked per turn by the channel that admitted it (ADR 0171).
 
     Every adapter is built by the agent's one framework, so they share the ``sdk`` a conversation
     pins to and the memory policy its stored memory was written under — a conversation that moves

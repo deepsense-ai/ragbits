@@ -27,13 +27,20 @@ export function useConversationRefresh({
     const [tick, setTick] = useState(0)
     const baseline = useRef<string | null | undefined>(undefined)
     const sequence = useRef(0)
+    // An adoption still owed: a later check that overtakes it (and so discards its answer) adopts
+    // in its place, rather than reading this tab's own turn as someone else's.
+    const adoptOwed = useRef(false)
     const latest = useRef({ threadId, idle, onRefresh })
     latest.current = { threadId, idle, onRefresh }
 
     const check = useRef(async (_adopt: boolean) => {})
     check.current = async (adopt: boolean) => {
         const open = latest.current.threadId
-        if (!open || document.visibilityState !== 'visible') return
+        // Adopting runs whatever the tab's visibility: a writer who waits for an answer in another
+        // window would otherwise come back to their own turn read as someone else's change, and the
+        // conversation reloaded from the stored, redacted record over the answer they just got.
+        if (!open || (!adopt && document.visibilityState !== 'visible')) return
+        if (adopt) adoptOwed.current = true
         const asked = ++sequence.current
         let updatedAt: string | null
         try {
@@ -42,8 +49,9 @@ export function useConversationRefresh({
             return
         }
         if (asked !== sequence.current || latest.current.threadId !== open) return
-        if (adopt || baseline.current === undefined) {
+        if (adoptOwed.current || baseline.current === undefined) {
             baseline.current = updatedAt
+            adoptOwed.current = false
             return
         }
         if (updatedAt === baseline.current || !latest.current.idle) return

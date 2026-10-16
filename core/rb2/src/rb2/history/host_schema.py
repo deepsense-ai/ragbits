@@ -34,7 +34,7 @@ What the tables record, and who consumes them:
 * ``host/canary_salt`` — the per-deployment salt the bucket key is domain-separated with; generated
   once, on first use, never rotated in place.
 * ``host/feature_flags`` — extension id → ``{enabled, updated_at, updated_by}``: the operator's
-  switch for an extension the application put behind a feature flag (ADR 0158). Deployment state,
+  switch for an extension the application put behind a feature flag (ADR 0166). Deployment state,
   not a tenant's: one row per flagged extension, and an absent row means the declared default.
   Read and written only by :mod:`rb2.core.feature_flags`.
 
@@ -97,7 +97,7 @@ CONVERSATION_REVISIONS = HOST.table("conversation_revisions", key=("tenant", "co
 # -> {salt: bytes, created_at}; one row, key ("ragbits.canary.v1",)
 CANARY_SALT = HOST.table("canary_salt", key=("name",), replicate=False)
 
-# -> {enabled: bool, updated_at, updated_by: str | None} (ADR 0158). Maintained ONLY by
+# -> {enabled: bool, updated_at, updated_by: str | None} (ADR 0166). Maintained ONLY by
 # :mod:`rb2.core.feature_flags`.
 FEATURE_FLAGS = HOST.table("feature_flags", key=("extension_id",), replicate=False)
 

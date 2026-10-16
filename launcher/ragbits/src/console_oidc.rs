@@ -311,7 +311,7 @@ pub struct ExternalIdentity {
     pub subject: String,
     pub email: String,
     pub email_verified: bool,
-    /// What the developer sign-in page said about this person (ADR 0159); `None` on every other
+    /// What the developer sign-in page said about this person (ADR 0167); `None` on every other
     /// path. Handed to the application's login hook, never stored in a launcher session.
     pub developer: Option<crate::developer_sign_in::DeveloperRecord>,
 }
@@ -366,7 +366,7 @@ impl ConsoleProvider {
         self.config.display_name.as_deref().unwrap_or(&self.config.name)
     }
 
-    /// The developer sign-in (ADR 0159): no issuer to redirect to, so `/api/auth/login/{name}`
+    /// The developer sign-in (ADR 0167): no issuer to redirect to, so `/api/auth/login/{name}`
     /// sends the browser to the launcher's own sign-in page instead of [`Self::start`].
     pub fn is_developer(&self) -> bool {
         self.config.kind == ConsoleProviderKind::Developer
@@ -734,7 +734,7 @@ impl ConsoleProviders {
         self.providers.iter().find(|provider| provider.name() == name)
     }
 
-    /// The developer sign-in, when this launcher declares one (ADR 0159).
+    /// The developer sign-in, when this launcher declares one (ADR 0167).
     pub fn developer(&self) -> Option<&ConsoleProvider> {
         self.providers.iter().find(|provider| provider.is_developer())
     }

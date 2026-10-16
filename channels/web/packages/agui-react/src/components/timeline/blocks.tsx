@@ -6,12 +6,15 @@
  * visuals live in styles/base.css (tokens + rules) and are overridable by
  * themes (styles/themes/*.css) or the host app's own CSS.
  */
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import type {
     ActivityItem,
     AnnotationsItem,
     ArtifactItem,
+    CompactionItem,
+    ConfirmationDecision,
     ConfirmationItem,
+    ContextUsage,
     CustomItem,
     ErrorItem,
     EscalationItem,
@@ -38,6 +41,7 @@ import { useSmoothText } from '../../useSmoothText'
 import { Icon, type IconName } from '../Icon'
 import { JsonView, tryFormatJson } from '../JsonView'
 import { Markdown } from '../Markdown'
+import { toolStatus, type ToolStatus } from './runs'
 
 export function StreamingCaret() {
     return <span aria-hidden className="agui-caret" />
@@ -54,7 +58,9 @@ function Eyebrow({ text, category }: { text: string; category: string }) {
 
 // ---------------------------------------------------------------------------
 
-export function UserBlock({ item }: { item: UserItem }) {
+/** `children`, when given, is how the text reads — a host renderer's markup over `item.text`
+ *  (HostApp shows its redaction placeholders as chips); the bubble around it stays this one. */
+export function UserBlock({ item, children }: { item: UserItem; children?: ReactNode }) {
     return (
         <div className="agui-user">
             {/* Only present when someone other than the owner wrote the turn — a conversation
@@ -68,7 +74,7 @@ export function UserBlock({ item }: { item: UserItem }) {
                     <span aria-hidden className="agui-user-marker">
                         ❯
                     </span>
-                    {item.text}
+                    {children ?? item.text}
                 </p>
             )}
             {item.attachments && item.attachments.length > 0 && (
@@ -147,6 +153,25 @@ const TOOL_PHASE_LABEL: Record<ToolItem['phase'], string> = {
     complete: 'done',
 }
 
+/** The arguments and result of one call, as its expanded row shows them. */
+function ToolCallDetail({ item }: { item: ToolItem }) {
+    return (
+        <div className="agui-tool-detail">
+            {item.args !== '' && (
+                <pre className="agui-json">{tryFormatJson(item.args)}</pre>
+            )}
+            {item.result !== null && item.result !== '' && (
+                <p className="agui-tool-result">{item.result}</p>
+            )}
+            {item.args === '' && (item.result === null || item.result === '') && (
+                <p className="agui-tool-empty">No arguments or result yet.</p>
+            )}
+        </div>
+    )
+}
+
+/** One tool call on its own, for a host's `blocks.tool` renderer; the timeline groups calls
+ *  (`ToolGroupBlock`). */
 export function ToolCallBlock({ item }: { item: ToolItem }) {
     const running = item.phase !== 'complete'
     return (
@@ -155,25 +180,172 @@ export function ToolCallBlock({ item }: { item: ToolItem }) {
                 <span aria-hidden className="agui-tool-chevron">
                     <Icon name="chevron-right" />
                 </span>
-                <code className="agui-tool-name">{item.name}</code>
-                <span className="agui-tool-phase">
-                    {TOOL_PHASE_LABEL[item.phase]}
+                {item.label ? (
+                    <span className="agui-tool-label">{item.label}</span>
+                ) : (
+                    <code className="agui-tool-name">{item.name}</code>
+                )}
+                <span className="agui-tool-phase" data-failed={item.failed || undefined}>
+                    {item.failed ? 'failed' : TOOL_PHASE_LABEL[item.phase]}
                 </span>
             </summary>
-            <div className="agui-tool-detail">
-                {item.args !== '' && (
-                    <pre className="agui-json">{tryFormatJson(item.args)}</pre>
-                )}
-                {item.result !== null && (
-                    <p className="agui-tool-result">{item.result}</p>
-                )}
-                {item.args === '' && item.result === null && (
-                    <p className="agui-tool-empty">
-                        No arguments or result yet.
-                    </p>
-                )}
-            </div>
+            <ToolCallDetail item={item} />
         </details>
+    )
+}
+
+/** How many calls of a group show before "Show earlier". */
+const VISIBLE_TOOL_CALLS = 3
+
+const TOOL_STATUS_GLYPH: Record<ToolStatus, IconName> = {
+    running: 'circle-running',
+    done: 'circle-done',
+    failed: 'circle-failed',
+    awaiting: 'circle-pending',
+    declined: 'circle-failed',
+}
+
+const TOOL_STATUS_NOTE: Partial<Record<ToolStatus, string>> = {
+    failed: 'failed',
+    awaiting: 'waiting for approval',
+    declined: 'declined',
+}
+
+/** "Google Drive", "Google Drive and Gmail", "Google Drive, Gmail and 2 more". */
+function toolGroupTitle(tools: readonly ToolItem[]): string {
+    const labels = [...new Set(tools.map((tool) => tool.label || tool.name))]
+    if (labels.length <= 2) return labels.join(' and ')
+    return `${labels[0]}, ${labels[1]} and ${labels.length - 2} more`
+}
+
+function ToolCallRow({ item, status }: { item: ToolItem; status: ToolStatus }) {
+    const note = TOOL_STATUS_NOTE[status]
+    const [open, setOpen] = useState(false)
+    const head = (
+        <>
+            <span aria-hidden className="agui-tools-call-glyph" data-status={status}>
+                <Icon name={TOOL_STATUS_GLYPH[status]} />
+            </span>
+            {item.label ? (
+                <span className="agui-tools-call-label">{item.label}</span>
+            ) : (
+                <code className="agui-tool-name">{item.name}</code>
+            )}
+            {item.detail && (
+                <span className="agui-tools-call-detail" title={item.detail}>
+                    {item.detail}
+                </span>
+            )}
+            {note && <span className="agui-tools-call-note">{note}</span>}
+        </>
+    )
+    // A call with nothing to show beyond its row (an app that sends neither its arguments nor
+    // its result) is not a disclosure: opening it would only say there is nothing there.
+    const hasDetail = item.args !== '' || (item.result !== null && item.result !== '')
+    return (
+        <li className="agui-tools-call" data-status={status}>
+            {hasDetail ? (
+                <details
+                    className="agui-tools-call-disclosure"
+                    onToggle={(event) => setOpen(event.currentTarget.open)}
+                >
+                    <summary className="agui-tools-call-head">{head}</summary>
+                    {open && <ToolCallDetail item={item} />}
+                </details>
+            ) : (
+                <div className="agui-tools-call-head" tabIndex={-1}>
+                    {head}
+                </div>
+            )}
+        </li>
+    )
+}
+
+/**
+ * Consecutive tool calls as one node: a header that names and counts them, and the latest
+ * calls under it, the rest behind "Show earlier". Open while a call runs or waits on the user,
+ * closed once they are all settled, until the user toggles it.
+ */
+export function ToolGroupBlock({
+    tools,
+    confirmations = {},
+}: {
+    tools: readonly ToolItem[]
+    confirmations?: Readonly<Record<string, ConfirmationDecision>>
+}) {
+    const statuses = tools.map((tool) => toolStatus(tool, confirmations[tool.toolCallId]))
+    const count = (wanted: ToolStatus) => statuses.filter((status) => status === wanted).length
+    const running = count('running')
+    const failed = count('failed')
+    const awaiting = count('awaiting')
+    const [toggled, setToggled] = useState<boolean | null>(null)
+    const [showAll, setShowAll] = useState(false)
+    const [revealed, setRevealed] = useState(0)
+    const listRef = useRef<HTMLOListElement>(null)
+    const listId = useId()
+    const open = toggled ?? (running > 0 || awaiting > 0)
+    const hidden = showAll ? 0 : Math.max(0, tools.length - VISIBLE_TOOL_CALLS)
+    // "Show earlier" removes itself: hand focus to the first call it revealed.
+    useEffect(() => {
+        if (revealed === 0) return
+        listRef.current
+            ?.querySelector<HTMLElement>('.agui-tools-call-head')
+            ?.focus()
+    }, [revealed])
+    const title = toolGroupTitle(tools)
+    const facts: Array<[tone: string, fact: string]> = [
+        ['count', `${tools.length} call${tools.length === 1 ? '' : 's'}`],
+    ]
+    if (running > 0) facts.push(['running', `${running} running`])
+    if (awaiting > 0) facts.push(['awaiting', `${awaiting} waiting for approval`])
+    if (failed > 0) facts.push(['failed', `${failed} failed`])
+    return (
+        <div className="agui-tools" data-live={running > 0 || undefined}>
+            <button
+                type="button"
+                className="agui-tools-head"
+                aria-expanded={open}
+                aria-controls={listId}
+                aria-label={[title, ...facts.map(([, fact]) => fact)].join(', ')}
+                onClick={() => setToggled(!open)}
+            >
+                <span className="agui-tools-title">{title}</span>
+                <span className="agui-tools-facts">
+                    {facts.map(([tone, fact], index) => (
+                        <span key={tone} className="agui-tools-fact" data-tone={tone}>
+                            {index > 0 && ' · '}
+                            {fact}
+                        </span>
+                    ))}
+                </span>
+                <span aria-hidden className="agui-tools-chevron" data-open={open || undefined}>
+                    <Icon name="chevron-right" />
+                </span>
+            </button>
+            <div id={listId} className="agui-tools-body" hidden={!open}>
+                {hidden > 0 && (
+                    <button
+                        type="button"
+                        className="agui-tools-more"
+                        onClick={() => {
+                            setShowAll(true)
+                            setRevealed(hidden)
+                        }}
+                    >
+                        Show {hidden} earlier
+                    </button>
+                )}
+                <ol ref={listRef} className="agui-tools-list">
+                    {tools.slice(hidden).map((tool, index) => (
+                        <ToolCallRow
+                            key={tool.key}
+                            item={tool}
+                            status={statuses[hidden + index]}
+                        />
+                    ))}
+                </ol>
+            </div>
+        </div>
     )
 }
 
@@ -520,6 +692,42 @@ export function ReferenceBlock({ item }: { item: ReferenceItem }) {
     )
 }
 
+/** Every reference of a run in one card, a link per source (`ReferenceBlock` shows one alone). */
+export function SourcesBlock({ items }: { items: readonly ReferenceItem[] }) {
+    return (
+        <div className="agui-sources agui-card">
+            <Eyebrow
+                text={items.length === 1 ? 'source' : `sources · ${items.length}`}
+                category="custom"
+            />
+            <ul className="agui-sources-list">
+                {items.map((item) => {
+                    const href = item.url ? safeHref(item.url) : null
+                    return (
+                        <li key={item.key} className="agui-sources-item">
+                            {href ? (
+                                <a
+                                    href={href}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="agui-reference-link"
+                                >
+                                    {item.title}
+                                </a>
+                            ) : (
+                                <span>{item.title}</span>
+                            )}
+                            {item.content && (
+                                <span className="agui-sources-snippet">{item.content}</span>
+                            )}
+                        </li>
+                    )
+                })}
+            </ul>
+        </div>
+    )
+}
+
 /**
  * Write-time classification labels for the turn (`ragbits.annotations`), one row of
  * non-interactive chips per dimension. Emitted as a follow-up after the reply.
@@ -631,13 +839,124 @@ export function EscalationBlock({ item }: { item: EscalationItem }) {
 }
 
 export function ErrorBlock({ item }: { item: ErrorItem }) {
+    // `context_limit` (ADR 0157): the server's message already tells the writer what to do.
+    const contextLimit = item.code === 'context_limit'
     return (
-        <div className="agui-error">
-            <Eyebrow text="run error" category="error" />
+        <div className="agui-error" data-code={item.code ?? undefined}>
+            <Eyebrow
+                text={contextLimit ? 'conversation too long' : 'run error'}
+                category="error"
+            />
             <p className="agui-error-message">{item.message}</p>
-            {item.code && (
+            {item.code && !contextLimit && (
                 <code className="agui-error-code">{item.code}</code>
             )}
+        </div>
+    )
+}
+
+/** A token count the way a reader skims it: `950`, `41k`, `1.2M`. */
+export function formatTokens(tokens: number): string {
+    const trimmed = (value: number) =>
+        value >= 100 ? String(Math.round(value)) : String(Number(value.toFixed(1)))
+    if (tokens < 1000) return String(tokens)
+    if (tokens < 1_000_000) return `${trimmed(tokens / 1000)}k`
+    return `${trimmed(tokens / 1_000_000)}M`
+}
+
+const COMPACTION_LABEL: Record<CompactionItem['reason'], string> = {
+    auto: 'Conversation compacted',
+    manual: 'Compacted on request',
+}
+
+/**
+ * A compaction of the history (ADR 0157), at the place it ran: a live status while it runs, then a
+ * divider between the turns the model now sees only as a summary and the ones after. The transcript
+ * above stays as it was — compaction changes what the model reads, not what the writer sees.
+ *
+ * The markup is the same in every phase, so `running` → `done` is one element changing state: the
+ * label is swapped in place and the details below the rule open by height rather than appearing.
+ */
+export function CompactionBlock({ item }: { item: CompactionItem }) {
+    const [open, setOpen] = useState(false)
+    const summaryId = useId()
+    const done = item.phase === 'done'
+    const tokens =
+        item.beforeTokens !== null && item.afterTokens !== null
+            ? `${formatTokens(item.beforeTokens)} → ${formatTokens(item.afterTokens)} tokens`
+            : null
+    return (
+        <div className="agui-compaction" data-phase={item.phase}>
+            <div
+                className="agui-compaction-divider"
+                role={item.phase === 'running' ? 'status' : undefined}
+                aria-live={item.phase === 'running' ? 'polite' : undefined}
+            >
+                <span aria-hidden className="agui-compaction-rule" />
+                {/* Keyed by phase so the new label eases in rather than snapping over the old. */}
+                <span key={item.phase} className="agui-compaction-label">
+                    {item.phase === 'running' && (
+                        <>
+                            <span aria-hidden className="agui-pending-dots">
+                                <span />
+                                <span />
+                                <span />
+                            </span>
+                            Compacting conversation…
+                        </>
+                    )}
+                    {done && (
+                        <>
+                            {COMPACTION_LABEL[item.reason]}
+                            {tokens && (
+                                <span className="agui-compaction-tokens"> · {tokens}</span>
+                            )}
+                            {item.prepared && (
+                                <span className="agui-compaction-prepared">
+                                    {' '}
+                                    · summary prepared in advance
+                                </span>
+                            )}
+                        </>
+                    )}
+                    {item.phase === 'interrupted' && 'Compaction did not finish'}
+                </span>
+                <span aria-hidden className="agui-compaction-rule" />
+            </div>
+            <div className="agui-compaction-more" inert={!done}>
+                <div className="agui-compaction-more-inner">
+                    {item.summary !== null && (
+                        <>
+                            <button
+                                type="button"
+                                className="agui-compaction-toggle"
+                                aria-expanded={open}
+                                aria-controls={summaryId}
+                                onClick={() => setOpen((value) => !value)}
+                            >
+                                <span aria-hidden className="agui-compaction-chevron">
+                                    <Icon name="chevron-right" />
+                                </span>
+                                {open ? 'Hide summary' : 'Show summary'}
+                            </button>
+                            <div
+                                id={summaryId}
+                                className="agui-compaction-summary"
+                                data-open={open || undefined}
+                                inert={!open}
+                            >
+                                <div className="agui-compaction-summary-inner">
+                                    <Markdown text={item.summary} />
+                                </div>
+                            </div>
+                        </>
+                    )}
+                    <p className="agui-compaction-note">
+                        Long conversations and repeated compactions can make answers less
+                        accurate. Consider starting a new chat.
+                    </p>
+                </div>
+            </div>
         </div>
     )
 }
@@ -694,6 +1013,72 @@ export function FollowupChips({
                     {suggestion}
                 </button>
             ))}
+        </div>
+    )
+}
+
+/** From here on the gauge is drawn as a warning: compaction is near. */
+const CONTEXT_WARN_PERCENT = 80
+
+/**
+ * The context gauge (ADR 0157): how much of the conversation's token budget the model's context
+ * fills. 100% is the budget, which is also where the conversation is compacted on its own, so the
+ * track ends at a mark rather than at the model's window. The token counts, the window and whether
+ * it is only an estimate are in the tooltip — the percentage is what a reader acts on.
+ *
+ * `onCompact` offers compacting now; omit it where the server does not take `/compact`.
+ */
+export function ContextGauge({
+    usage,
+    onCompact,
+    compactDisabled = false,
+}: {
+    usage: ContextUsage | null
+    onCompact?: () => void
+    compactDisabled?: boolean
+}) {
+    if (!usage) return null
+    const percent = Math.round((usage.usedTokens / usage.budgetTokens) * 100)
+    const level =
+        percent >= 100 ? 'full' : percent >= CONTEXT_WARN_PERCENT ? 'warn' : 'ok'
+    const detail = [
+        `${formatTokens(usage.usedTokens)} of ${formatTokens(usage.budgetTokens)} tokens`,
+        `compacts automatically at 100%`,
+        usage.resolved
+            ? `model window ${formatTokens(usage.windowTokens)}`
+            : `model window ${formatTokens(usage.windowTokens)}, window is estimated`,
+    ].join(' · ')
+    return (
+        <div className="agui-context" data-level={level} title={detail}>
+            <span
+                className="agui-context-meter"
+                role="meter"
+                aria-label="Context used"
+                aria-valuemin={0}
+                aria-valuemax={Math.max(percent, 100)}
+                aria-valuenow={percent}
+                aria-valuetext={`${percent}% context used. ${detail}`}
+            >
+                <span
+                    className="agui-context-fill"
+                    style={{ width: `${Math.min(percent, 100)}%` }}
+                />
+            </span>
+            {/* `~`: the window is estimated, said where the tooltip cannot be read (touch). */}
+            <span className="agui-context-label">
+                {usage.resolved ? '' : '~'}
+                {percent}% context used
+            </span>
+            {onCompact && (
+                <button
+                    type="button"
+                    className="agui-context-compact"
+                    disabled={compactDisabled}
+                    onClick={onCompact}
+                >
+                    Compact
+                </button>
+            )}
         </div>
     )
 }

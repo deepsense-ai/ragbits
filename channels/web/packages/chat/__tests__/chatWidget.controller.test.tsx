@@ -4,6 +4,17 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ChatWidget } from '../src/ChatWidget'
 import { registerChatPlugin, type ChatPlugin, type ChatPluginUiContext } from '../src/plugins'
 
+/**
+ * Focus the window until `assertion` holds. The gate attaches its focus listener in an effect that
+ * can run after the children are on screen, so a single focus right after they appear can be missed.
+ */
+async function refocusUntil(assertion: () => void) {
+    await waitFor(() => {
+        fireEvent.focus(window)
+        assertion()
+    })
+}
+
 Element.prototype.scrollTo = () => {}
 
 function deferred<T>() {
@@ -293,14 +304,12 @@ it('gates plugin effects and clears the old conversation when a cookie identifie
     act(() => old.append([{ type: 'USER_MESSAGE', id: 'secret', content: 'Alice private draft' }]))
     await screen.findByText('Alice private draft')
     user = 'bob'
-    fireEvent.focus(window)
-    await waitFor(() => expect(current!.store).not.toBe(old))
+    await refocusUntil(() => expect(current!.store).not.toBe(old))
     expect(current!.store.getState().log).toEqual([])
     expect(screen.queryByText('Alice private draft')).not.toBeInTheDocument()
     expect(removed).toHaveBeenCalledOnce()
     expect(mounted).toHaveBeenCalledTimes(2)
     user = ''
-    fireEvent.focus(window)
-    await waitFor(() => expect(screen.queryByTestId('private-plugin')).not.toBeInTheDocument())
+    await refocusUntil(() => expect(screen.queryByTestId('private-plugin')).not.toBeInTheDocument())
     expect(removed).toHaveBeenCalledTimes(2)
 })

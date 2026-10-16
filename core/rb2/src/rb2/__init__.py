@@ -49,7 +49,7 @@ _PUBLIC: dict[str, str] = {
     "ConsoleTool": "rb2.serve.tool_console",
     "ToolCatalog": "rb2.serve.tool_console",
     "tool_console": "rb2.serve.tool_console",
-    # the web channel's configuration (ADR 0160) — rb2.web
+    # the web channel's configuration (ADR 0168) — rb2.web
     "WebChannel": "rb2.web",
     "run": "rb2.serve",
     # the seams and helpers an agent author reaches for — rb2.core
@@ -65,12 +65,16 @@ _PUBLIC: dict[str, str] = {
     "emit_artifact": "rb2.core.artifacts",
     "current_context": "rb2.core.context",
     "current_capabilities": "rb2.core.capability",
+    "record_llm_calls": "rb2.core.usage",
     "Capability": "rb2.core.capability",
     "ContextBlock": "rb2.core.capability",
     "ToolSpec": "rb2.core.tools",
     "ToolDescriptor": "rb2.core.tools",
     "ToolDeclaration": "rb2.core.tool_declaration",
     "declare_tool": "rb2.core.tool_declaration",
+    "ToolDefinition": "rb2.core.tool_definition",
+    "AfterReply": "rb2.core.after_reply",
+    "AfterReplyProducer": "rb2.core.after_reply",
     "Epilogue": "rb2.core.epilogue",
     "EpilogueProducer": "rb2.core.epilogue",
     "annotations_card": "rb2.core.epilogue",

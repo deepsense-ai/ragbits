@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ChatWidget } from '../src/ChatWidget'
 import type { ChatPlugin, ChatPluginUiContext } from '../src/plugins'
@@ -103,5 +103,102 @@ describe('the widget shows what the turn is waiting for', () => {
             stream.close()
         })
         await waitFor(() => expect(screen.queryByRole('status')).toBeNull())
+    })
+
+    it('says the turn waits on the previous reply being saved', async () => {
+        const stream = openStream()
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async (url: string) => (url.includes('/agui') ? stream.response : json({})))
+        )
+        const observer = observePlugin()
+        render(<ChatWidget url="/agui" variant="embedded" plugins={observer.plugins} />)
+        await waitFor(() => expect(observer.context()).toBeDefined())
+        const store = observer.context().store
+
+        await act(async () => {
+            store.sendMessage('hello')
+            stream.push(
+                JSON.stringify({ type: 'CUSTOM', name: 'ragbits.turn_waiting', value: { reason: 'previous_turn_saving' } })
+            )
+        })
+        await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/saving previous reply/i))
+
+        await act(async () => {
+            stream.push(JSON.stringify({ type: 'RUN_STARTED', threadId: 'c1', runId: 'r1' }))
+        })
+        await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/working on it/i))
+    })
+})
+
+describe('the widget once the reply is done but its stream is still open', () => {
+    it('shows the follow-ups and lets the writer send, closing the old stream first', async () => {
+        const first = openStream()
+        const second = openStream()
+        const signals: AbortSignal[] = []
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async (url: string, init?: RequestInit) => {
+                if (!url.includes('/agui')) return json({})
+                signals.push(init?.signal as AbortSignal)
+                return signals.length === 1 ? first.response : second.response
+            })
+        )
+        const observer = observePlugin()
+        render(<ChatWidget url="/agui" variant="embedded" plugins={observer.plugins} />)
+        await waitFor(() => expect(observer.context()).toBeDefined())
+        const store = observer.context().store
+
+        await act(async () => {
+            store.sendMessage('hello')
+            first.push(JSON.stringify({ type: 'RUN_STARTED', threadId: 'c1', runId: 'r1' }))
+            first.push(JSON.stringify({ type: 'TEXT_MESSAGE_START', messageId: 'm1' }))
+            first.push(JSON.stringify({ type: 'TEXT_MESSAGE_CONTENT', messageId: 'm1', delta: 'hi' }))
+            first.push(
+                JSON.stringify({ type: 'CUSTOM', name: 'ragbits.followup_messages', value: { messages: ['Tell me more'] } })
+            )
+        })
+        // Still replying: no chips, no sending.
+        await waitFor(() => expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument())
+        expect(screen.queryByRole('button', { name: 'Tell me more' })).toBeNull()
+
+        await act(async () => {
+            first.push(JSON.stringify({ type: 'TEXT_MESSAGE_END', messageId: 'm1' }))
+            first.push(JSON.stringify({ type: 'RUN_FINISHED', threadId: 'c1', runId: 'r1' }))
+            first.push(
+                JSON.stringify({ type: 'CUSTOM', name: 'ragbits.followup_messages', value: { messages: ['Tell me more'] } })
+            )
+        })
+        const chip = await screen.findByRole('button', { name: 'Tell me more' })
+        expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull()
+        expect(store.getState().connection).toBe('streaming')
+
+        await act(async () => {
+            fireEvent.click(chip)
+        })
+        expect(signals[0].aborted).toBe(true)
+        await waitFor(() => expect(signals).toHaveLength(2))
+        expect(store.getState().phase).toBe('waiting')
+    })
+
+    it('enables typing and the Send key', async () => {
+        const stream = openStream()
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async (url: string) => (url.includes('/agui') ? stream.response : json({})))
+        )
+        const observer = observePlugin()
+        render(<ChatWidget url="/agui" variant="embedded" plugins={observer.plugins} />)
+        await waitFor(() => expect(observer.context()).toBeDefined())
+        const store = observer.context().store
+
+        await act(async () => {
+            store.sendMessage('hello')
+            stream.push(JSON.stringify({ type: 'RUN_STARTED', threadId: 'c1', runId: 'r1' }))
+            stream.push(JSON.stringify({ type: 'RUN_FINISHED', threadId: 'c1', runId: 'r1' }))
+        })
+        await waitFor(() => expect(store.getState().replyFinished).toBe(true))
+        fireEvent.change(screen.getByLabelText('Message the agent'), { target: { value: 'next' } })
+        expect(screen.getByRole('button', { name: 'Send' })).not.toBeDisabled()
     })
 })

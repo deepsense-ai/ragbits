@@ -124,7 +124,7 @@ pub const CATALOGUE: &[PermissionInfo] = &[
                the project's model budget.",
         scopable: true,
     },
-    // A project's declared tools (ADR 0161): a call runs the tool for real, against the
+    // A project's declared tools (ADR 0169): a call runs the tool for real, against the
     // integrations it reaches on the operator's behalf, so running is its own permission.
     PermissionInfo {
         id: TOOLS_READ,
@@ -155,7 +155,7 @@ pub const CATALOGUE: &[PermissionInfo] = &[
         scopable: true,
         help: "Start or stop a project's server.",
     },
-    // A project's runtime feature flags (ADR 0158) sit with the projects: switching one is
+    // A project's runtime feature flags (ADR 0166) sit with the projects: switching one is
     // operating the project, like starting and stopping it, and the switch is on the Plugins page.
     PermissionInfo {
         id: FEATURES_READ,

@@ -302,6 +302,54 @@ export const CUSTOM_EXAMPLES: Record<string, AguiEvent[]> = {
             },
         },
     ],
+    [RAGBITS_CUSTOM.contextUsage]: [
+        {
+            type: 'CUSTOM',
+            name: RAGBITS_CUSTOM.contextUsage,
+            value: {
+                used_tokens: 148_000,
+                budget_tokens: 180_000,
+                window_tokens: 200_000,
+                resolved: true,
+            },
+        },
+    ],
+    [RAGBITS_CUSTOM.compaction]: [
+        {
+            type: 'CUSTOM',
+            name: RAGBITS_CUSTOM.compaction,
+            value: { phase: 'started', reason: 'auto' },
+        },
+        {
+            type: 'CUSTOM',
+            name: RAGBITS_CUSTOM.compaction,
+            value: {
+                phase: 'done',
+                reason: 'auto',
+                before_tokens: 182_000,
+                after_tokens: 41_000,
+                summary:
+                    '**Goal:** a Q4 revenue analysis.\n\n- Revenue rose 12% quarter on quarter.\n- The chart and the source dataset were shared.',
+                prepared: true,
+            },
+        },
+    ],
+    [RAGBITS_CUSTOM.toolDisplay]: [
+        {
+            type: 'CUSTOM',
+            name: RAGBITS_CUSTOM.toolDisplay,
+            value: {
+                toolCallId: 'call-drive-1',
+                label: 'Google Drive',
+                detail: 'Searching Drive: Open Forum',
+            },
+        },
+        {
+            type: 'CUSTOM',
+            name: RAGBITS_CUSTOM.toolDisplay,
+            value: { toolCallId: 'call-gmail-1', failed: true },
+        },
+    ],
     [RAGBITS_CUSTOM.annotations]: [
         {
             type: 'CUSTOM',

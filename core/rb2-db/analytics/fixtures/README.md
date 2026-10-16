@@ -24,3 +24,9 @@ The `llm_calls` inputs carry `cost_usd` and `price_ref` as the store stamps them
 (ADR 0124) — the same figures the calculation used to derive from the seed at read time, so every
 expected number is unchanged. The undated and unknown-model calls carry a null: unpriced when
 written, unpriced when read.
+
+The `spend` table (one row per turn and call purpose) was added to the calculation after the Python
+reference was frozen. Its expected rows were reviewed by hand against the `llm_calls` inputs — none
+carries a `purpose`, so every group is `answer` — and because spend rows count toward the retained-row
+limit, `returned_rows` and the `limit: 10` case's retention moved with them: that case now keeps only
+the first conversation, so the second one's turns also leave the pulse.

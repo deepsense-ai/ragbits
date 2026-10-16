@@ -23,7 +23,7 @@ import {
     workspaceMenu,
     type ReleaseNotes,
     type TourStep,
-} from './onboarding'
+} from './tourState'
 import { Tour, type TourOutcome } from './Tour'
 
 /** The key the newest release note this browser has seen is kept under — one per application, so

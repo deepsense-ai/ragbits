@@ -307,7 +307,7 @@ The console sign-in provider with `kind = "developer"`: no issuer, so the person
 launcher's sign-in page describes — address, name, groups, roles, scopes, attributes — and the
 address counts as verified. Served only by a launcher bound to loopback, refused at boot otherwise,
 and admitted only by an application that declares `DeveloperSignInProvider`
-([ADR 0159](../docs/adr/0159-a-developer-sign-in-is-a-launcher-provider-served-on-loopback-only.md)).
+([ADR 0167](../docs/adr/0167-a-developer-sign-in-is-a-launcher-provider-served-on-loopback-only.md)).
 For local development; still the one sign-in, ending at the same session as Google.
 _Avoid_: dev login, fake auth, impersonation, the no-auth escape hatch (that is the *anonymous
 principal*), test user

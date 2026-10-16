@@ -123,6 +123,7 @@ export function SignInGate({
     authProviders,
     children,
     onSessionChange,
+    onIdentity,
 }: {
     apiUrl: string
     /** Defaults to the Google flow: a server that reports sign-in is on but names no types is one
@@ -134,12 +135,18 @@ export function SignInGate({
     children: React.ReactNode
     /** Clear host-owned private state before admitting another cookie session. */
     onSessionChange?: () => void
+    /** Who is admitted, after every verified answer: their user id, or null when nobody is (signed
+     *  out, deactivated, a password to change, or a server that names no user). Called after
+     *  `onSessionChange`, never on a network failure. */
+    onIdentity?: (userId: string | null) => void
 }) {
     const [status, setStatus] = useState<Status>('checking')
     const [sessionKey, setSessionKey] = useState(0)
     const previous = useRef<{ initialized: boolean; active: boolean; userId?: string }>({ initialized: false, active: false })
     const latestSessionChange = useRef(onSessionChange)
     latestSessionChange.current = onSessionChange
+    const latestIdentity = useRef(onIdentity)
+    latestIdentity.current = onIdentity
     const mounted = useRef(true)
     useEffect(() => {
         mounted.current = true
@@ -153,6 +160,7 @@ export function SignInGate({
             setSessionKey(key => key + 1)
         }
         previous.current = { initialized: true, active, userId: result.userId }
+        if (result.definitive) latestIdentity.current?.(active ? result.userId ?? null : null)
         setStatus(result.status)
     }, [])
 

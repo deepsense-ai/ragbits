@@ -27,7 +27,7 @@ re-run, the id differs and the user is asked again.
 from __future__ import annotations
 
 import contextvars
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from ag_ui.core import Interrupt, RunAgentInput, RunFinishedEvent, RunFinishedInterruptOutcome
@@ -89,7 +89,9 @@ def confirmations_from_resume(run_input: RunAgentInput) -> list[dict[str, Any]]:
     ]
 
 
-def interrupt_outcome(requests: list[ConfirmationRequest]) -> RunFinishedInterruptOutcome | None:
+def interrupt_outcome(
+    requests: list[ConfirmationRequest], tool_call_ids: Mapping[str, str] | None = None
+) -> RunFinishedInterruptOutcome | None:
     """The run outcome carrying ``requests``, or ``None`` when the turn needs no answer.
 
     ``metadata`` is the frontend's ``ConfirmationInterruptMetadata`` shape verbatim
@@ -102,6 +104,7 @@ def interrupt_outcome(requests: list[ConfirmationRequest]) -> RunFinishedInterru
         interrupts=[
             Interrupt(
                 id=request.confirmation_id,
+                tool_call_id=(tool_call_ids or {}).get(request.confirmation_id),
                 reason=TOOL_CALL_REASON,
                 message=request.tool_description,
                 metadata={
@@ -115,12 +118,18 @@ def interrupt_outcome(requests: list[ConfirmationRequest]) -> RunFinishedInterru
     )
 
 
-def run_finished(run_input: RunAgentInput, requests: list[ConfirmationRequest]) -> RunFinishedEvent:
-    """The turn's terminal event — an interrupt outcome when something is awaiting approval."""
+def run_finished(
+    run_input: RunAgentInput, requests: list[ConfirmationRequest], tool_call_ids: Mapping[str, str] | None = None
+) -> RunFinishedEvent:
+    """The turn's terminal event — an interrupt outcome when something is awaiting approval.
+
+    ``tool_call_ids`` names the call each confirmation holds (by confirmation id), so the chat shows
+    that call as waiting for approval.
+    """
     return RunFinishedEvent(
         thread_id=run_input.thread_id,
         run_id=run_input.run_id,
-        outcome=interrupt_outcome(requests),
+        outcome=interrupt_outcome(requests, tool_call_ids),
     )
 
 

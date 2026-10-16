@@ -49,7 +49,7 @@ class VerifiedLogin(BaseModel):
     access_token: SecretStr | None = None
     refresh_token: SecretStr | None = None
     expires_in: int | None = Field(default=None, ge=0)
-    #: What the launcher's developer page described (ADR 0159); only a developer sign-in has one.
+    #: What the launcher's developer page described (ADR 0167); only a developer sign-in has one.
     developer: DeveloperRecord | None = None
 
     def claims(self) -> dict[str, Any]:
@@ -139,7 +139,7 @@ def launcher_login_router(*, console_role: ConsoleRole | None, on_login: OnLogin
         provider = registry_of(request.app).by_name(identity.provider)
         if not isinstance(provider, ClaimsSignInProvider):
             # Undeclared is unadmitted: the application said which issuers it takes by listing them.
-            # A developer sign-in (ADR 0159) to an application that did not declare one ends here.
+            # A developer sign-in (ADR 0167) to an application that did not declare one ends here.
             raise HTTPException(status_code=403, detail="This application does not admit that provider")
         if identity.developer is not None and not isinstance(provider, DeveloperSignInProvider):
             # A description of a person is only ever believed by the provider that exists to take one.

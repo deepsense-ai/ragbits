@@ -1,4 +1,4 @@
-"""Runtime feature flags (ADR 0158): ``behind_feature_flag`` in ``configure``, the host-table state
+"""Runtime feature flags (ADR 0166): ``behind_feature_flag`` in ``configure``, the host-table state
 behind it, and the chokepoints that honour it — routes, turns, ``/api/config`` and the console."""
 
 from __future__ import annotations

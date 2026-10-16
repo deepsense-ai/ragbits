@@ -23,7 +23,7 @@ import pytest
 from fastapi.testclient import TestClient
 from launcher_credential import Launcher
 from rb2.analytics import extension as analytics_extension
-from rb2.history.tables import TURN_STATUS_UNHARVESTED
+from rb2.analytics import scan
 from rb2.analytics.access import SCOPE_ANALYTICS
 from rb2.analytics.conversations import ConversationFact, conversation_fact, label_column
 from rb2.analytics.seed import AGENTS, seed
@@ -155,7 +155,7 @@ def test_turn_fact_is_the_single_source_for_usage_cost_messages_and_duration() -
             },
         ),
     ]
-    turns, subagents = turn_facts(
+    turns, subagents, _ = turn_facts(
         tenant_id="t",
         conversation_id="c",
         agent="agent",
@@ -183,7 +183,7 @@ def test_a_call_without_a_valid_timestamp_is_unpriced_not_fatal() -> None:
             },
         )
     ]
-    turns, _ = turn_facts(
+    turns, _, _ = turn_facts(
         tenant_id="t",
         conversation_id="c",
         agent="agent",
@@ -471,10 +471,33 @@ def test_a_dropped_label_is_dated_inexactly_and_counted(db, tenant) -> None:
     assert result.stats.inexact_time_facts == 1
 
 
+def test_the_scan_splits_a_turns_spend_by_call_purpose(db, tenant) -> None:
+    call = {"provider": "openai", "model": "gpt-4o-mini", "input_tokens": 10, "output_tokens": 2, "created_at": NOW}
+    with db.write_sync() as txn:
+        txn.put(CONVERSATIONS, (tenant, "c3"), _conversation())
+        txn.put(TURNS, (tenant, "c3", 0, 0), _turn())
+        txn.put(LLM_CALLS, (tenant, "c3", 0, 0), {**call, "cost_usd": 0.5})
+        txn.put(LLM_CALLS, (tenant, "c3", 0, 1), {**call, "purpose": "title", "cost_usd": None})
+        txn.put(LLM_CALLS, (tenant, "c3", 0, 2), {**call, "agent_id": "compaction", "cost_usd": 0.1})
+
+    spend = {fact.purpose: fact for fact in scan(db, tenant).spend}
+
+    assert set(spend) == {"answer", "title", "compaction"}
+    assert (spend["compaction"].calls, spend["compaction"].cost_usd) == (1, 0.1)
+    assert (spend["answer"].calls, spend["answer"].input_tokens, spend["answer"].cost_usd) == (1, 10, 0.5)
+    assert (spend["title"].unpriced_calls, spend["title"].cost_usd) == (1, None)
+
+
 def test_the_row_cap_bounds_all_returned_fact_tables_and_keeps_conversations_complete(db, tenant) -> None:
     seed(db, tenant_id=tenant, conversations=20, days=3, now=NOW)
     result = scan(db, tenant, limit=25)
-    returned_rows = len(result.conversations) + len(result.turns) + len(result.annotations) + len(result.subagents)
+    returned_rows = (
+        len(result.conversations)
+        + len(result.turns)
+        + len(result.annotations)
+        + len(result.subagents)
+        + len(result.spend)
+    )
 
     assert 0 < returned_rows <= 25
     assert result.stats.returned_rows == returned_rows
@@ -641,7 +664,7 @@ def test_the_route_serves_flat_rows_a_pivot_engine_can_load(db, tenant, monkeypa
     with _client(db, monkeypatch) as client:
         body = client.get("/api/analytics/facts").json()
 
-    for table in ("conversations", "turns", "annotations", "subagents"):
+    for table in ("conversations", "turns", "annotations", "subagents", "spend"):
         for row in body[table]:
             assert all(not isinstance(value, dict | list) for value in row.values()), row
         if body[table]:
@@ -833,7 +856,7 @@ def test_an_unharvested_turn_is_counted_apart_from_a_failed_one() -> None:
     invisible in both the priced and unpriced counters; `unharvested` is the only thing that says
     the exchange was lost.
     """
-    turns, _ = turn_facts(
+    turns, _, _ = turn_facts(
         tenant_id="t",
         conversation_id="c",
         agent="agent",

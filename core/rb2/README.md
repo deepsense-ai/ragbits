@@ -417,6 +417,7 @@ shared `turns`/`llm_calls` tables, so `python -m rb2.history report` covers serv
 | `GET /api/conversations` | tenant's conversations, latest activity first |
 | `GET /api/conversations/replay?conversation_id=…` | turn-grouped AG-UI event replay (`{turns: [{user, events}]}`) + the ratings on its messages |
 | `GET /api/conversations/activity?conversation_id=…` | when one conversation last changed (`{conversation_id, updated_at}`), cheap enough to poll; same reach as replay |
+| `GET /api/conversations/usage?conversation_id=…` | every billed model call of one conversation, grouped by turn, with each call's `purpose` (`null` for the agent's own run) and the turn's prompt; same reach as replay |
 | `PATCH /api/conversations` | rename one conversation (`{conversation_id, title}`) |
 | `DELETE /api/conversations?conversation_id=…` | erase one conversation completely |
 | `POST /api/feedback` | rate one assistant message; idempotent upsert. Sending `category`/`comment` writes them (null clears); omitting them keeps the note already stored |
@@ -537,7 +538,8 @@ summarizer where the SDK ships one:
   (verified live: the compacted list replays, and content from the folded-away turns survives in
   the summary).
 - **Pydantic AI**: the SDK ships only the hook, so the summary is a model call — by default the
-  served agent's own model (`PydanticAgentAdapter.compaction_model` overrides), folding old
+  served agent's own model (`compaction_model` on `PydanticAgentAdapter` and
+  `PydanticFunctionAdapter` overrides), folding old
   history into a running summary in bounded chunks and keeping the recent tail verbatim, aligned
   to a user-turn boundary so no tool exchange is split.
 - **Claude Agent SDK**: autocompacts natively; nothing to do.

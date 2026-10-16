@@ -18,7 +18,7 @@ import {
     type HistoryClient,
     type SharePermission,
 } from '@ragbits/agui'
-import { Icon } from '@ragbits/agui-react'
+import { Icon, type ConversationTitleRenderer } from '@ragbits/agui-react'
 
 const FOCUSABLE =
     'button:not(:disabled), [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
@@ -89,6 +89,7 @@ export function ShareModal({
     onClose,
     orgLinks = true,
     allowReplyGrants = false,
+    Title,
 }: {
     client: HistoryClient
     conversationId: string
@@ -97,6 +98,8 @@ export function ShareModal({
     orgLinks?: boolean
     /** Offer "Can reply" (`features.shares.allow_reply_grants`); off, every share is view-only. */
     allowReplyGrants?: boolean
+    /** How the conversation title reads (`AguiRenderers.conversationTitle`). */
+    Title?: ConversationTitleRenderer
 }) {
     const [state, setState] = useState<ConversationShares | null>(null)
     const [email, setEmail] = useState('')
@@ -311,7 +314,7 @@ export function ShareModal({
             >
                 <div className="flex items-start justify-between gap-3">
                     <h2 id={titleId} className="min-w-0 truncate text-sm font-semibold">
-                        Share “{displayName}”
+                        Share “{conversationTitle && Title ? <Title title={conversationTitle} /> : displayName}”
                     </h2>
                     <button
                         type="button"

@@ -1,4 +1,4 @@
-"""GitHub as a redirect sign-in provider — the one issuer here with no ID token (ADR 0157).
+"""GitHub as a redirect sign-in provider — the one issuer here with no ID token (ADR 0165).
 
 GitHub's OAuth apps speak OAuth 2.0 and not OpenID Connect: the token endpoint answers with an
 access token and nothing signed about who the person is. So identity comes from GitHub's own API,

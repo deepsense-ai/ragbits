@@ -1,4 +1,4 @@
-"""Google sign-in for ``rb2-auth`` (ADR 0157).
+"""Google sign-in for ``rb2-auth`` (ADR 0165).
 
 Installing this distribution offers Google wherever ``GOOGLE_CLIENT_ID``/``GOOGLE_CLIENT_SECRET``
 are set and the app states no provider list of its own; ``GGG_URL``/``GGG_TOKEN`` add group

@@ -79,12 +79,12 @@ pub enum Scope {
     /// against its targets, and observing one does not.
     SimulationsRead,
     SimulationsRun,
-    /// A project's runtime feature flags (`/api/console/features`, ADR 0158): list the extensions
+    /// A project's runtime feature flags (`/api/console/features`, ADR 0166): list the extensions
     /// the application put behind a flag, or switch one. Two scopes, because seeing what is
     /// switched off and switching it are two console permissions.
     FeaturesRead,
     FeaturesManage,
-    /// A project's declared tools (`/api/console/tools`, ADR 0161): list their declarations, or
+    /// A project's declared tools (`/api/console/tools`, ADR 0169): list their declarations, or
     /// call one with typed arguments. Two scopes, because a call reaches the tool's live
     /// integrations — it can send, write or spend — and reading its declaration does not.
     ToolsRead,

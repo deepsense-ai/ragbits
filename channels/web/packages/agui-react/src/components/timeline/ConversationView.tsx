@@ -3,24 +3,29 @@
  *
  * `<ConversationView items={foldLog(log).items} />` is the whole contract:
  * feed it the items of any conversation (live store, fixture, replay slice)
- * and it renders the same thing every time. Each row is memoized, so during
- * streaming only the item whose identity changed re-renders.
+ * and it renders the same thing every time. Each row, tool group and Sources
+ * node is memoized on the items it shows, so during streaming only the node
+ * whose items changed re-renders.
  *
  * Extensibility: renderers registered via <AguiProvider> take precedence —
  * per item kind (`blocks`), and per CUSTOM event name (`custom`), the latter
  * covering both plugin-produced `custom` items and unknown CUSTOM events that
  * folded into plain `event` items.
  *
- * The left rail is the event spine: every block carries a small icon in the
- * hue of the event category it came from — the protocol stays visible at the
- * margin.
+ * The agent's work for a turn is one run (`./runs`): a line of
+ * nodes, each a small icon in the hue of the event category it came from,
+ * centred on the first line of its block. Consecutive tool calls are one node
+ * and the run's references one Sources node, so a busy turn stays short.
  */
-import { memo } from 'react'
+import { memo, useMemo, type ReactNode } from 'react'
 import type {
+    ConfirmationDecision,
     CustomEvent,
     CustomItem,
     MessageFeedback,
     TimelineItem,
+    ReferenceItem,
+    ToolItem,
     TurnPhase,
 } from '@ragbits/agui'
 import { categoryOfEvent } from '@ragbits/agui'
@@ -32,6 +37,7 @@ import {
     ActivityBlock,
     AnnotationsBlock,
     ArtifactBlock,
+    CompactionBlock,
     ConfirmationBlock,
     CustomBlock,
     ErrorBlock,
@@ -39,14 +45,15 @@ import {
     ImageBlock,
     PlanBlock,
     ReasoningBlock,
-    ReferenceBlock,
+    SourcesBlock,
     StepBlock,
     SubagentsBlock,
     TextBlock,
-    ToolCallBlock,
+    ToolGroupBlock,
     UserBlock,
 } from './blocks'
 import { SpineIcon } from './icons'
+import { emptyRun, runKeyAfter, segmentsOf, toolStatus, type Run, type Segment } from './runs'
 
 export interface ConversationViewProps {
     items: readonly TimelineItem[]
@@ -64,6 +71,8 @@ export interface ConversationViewProps {
      * none, because a conversation nobody is adding to is never waiting for anything.
      */
     phase?: TurnPhase
+    /** Why a waiting turn has not started (`Conversation.waitingReason`); words the wait for it. */
+    waitingReason?: string | null
 }
 
 /**
@@ -79,11 +88,19 @@ const PENDING_LABEL: Partial<Record<TurnPhase, string>> = {
     finishing: 'Finishing up…',
 }
 
-function PendingRow({ phase }: { phase: TurnPhase }) {
-    const label = PENDING_LABEL[phase]
+/** The waiting row's words when the server said why the turn has not started; unknown reasons
+ *  keep the generic label. */
+const WAITING_REASON_LABEL: Record<string, string> = {
+    previous_turn_saving: 'Saving previous reply…',
+}
+
+function PendingRow({ phase, waitingReason }: { phase: TurnPhase; waitingReason?: string | null }) {
+    const label =
+        (phase === 'waiting' && waitingReason ? WAITING_REASON_LABEL[waitingReason] : undefined) ??
+        PENDING_LABEL[phase]
     if (label === undefined) return null
     return (
-        <li className="agui-row">
+        <li className="agui-row" data-kind="pending">
             <span aria-hidden className="agui-spine">
                 <SpineIcon category="lifecycle" live />
             </span>
@@ -113,6 +130,7 @@ const KIND_CATEGORY: Partial<Record<TimelineItem['kind'], string>> = {
     subagents: 'state',
     activity: 'state',
     step: 'lifecycle',
+    compaction: 'lifecycle',
     image: 'custom',
     artifact: 'custom',
     reference: 'custom',
@@ -131,7 +149,8 @@ function isLive(item: TimelineItem): boolean {
     return (
         ((item.kind === 'text' || item.kind === 'reasoning') &&
             item.streaming) ||
-        (item.kind === 'tool' && item.phase !== 'complete')
+        (item.kind === 'tool' && item.phase !== 'complete') ||
+        (item.kind === 'compaction' && item.phase === 'running')
     )
 }
 
@@ -189,7 +208,10 @@ function ItemBody({
         case 'reasoning':
             return <ReasoningBlock item={item} />
         case 'tool':
-            return <ToolCallBlock item={item} />
+        case 'reference':
+            // Shown grouped (ToolGroupBlock, SourcesBlock); with a host renderer for the kind,
+            // that renderer drew it above.
+            return null
         case 'plan':
             return <PlanBlock item={item} />
         case 'subagents':
@@ -202,8 +224,6 @@ function ItemBody({
             return <ImageBlock item={item} />
         case 'artifact':
             return <ArtifactBlock item={item} />
-        case 'reference':
-            return <ReferenceBlock item={item} />
         case 'annotations':
             return <AnnotationsBlock item={item} />
         case 'confirmation':
@@ -217,11 +237,37 @@ function ItemBody({
             return <EscalationBlock item={item} />
         case 'error':
             return <ErrorBlock item={item} />
+        case 'compaction':
+            return <CompactionBlock item={item} />
         case 'custom':
             return <CustomBlock item={item} />
         case 'event':
             return <EventCard event={item.event} />
     }
+}
+
+/** A node: its spine icon and its block, aligned by `data-kind`. */
+function Node({
+    kind,
+    category,
+    live,
+    className,
+    children,
+}: {
+    kind: string
+    category: string | undefined
+    live: boolean
+    className?: string
+    children: ReactNode
+}) {
+    return (
+        <li className={className ? `agui-row ${className}` : 'agui-row'} data-kind={kind}>
+            <span aria-hidden className="agui-spine">
+                <SpineIcon category={category} live={live} />
+            </span>
+            <div className="agui-row-body">{children}</div>
+        </li>
+    )
 }
 
 /**
@@ -248,31 +294,129 @@ const Row = memo(function Row({
 }) {
     const showRating =
         feedback !== undefined && item.kind === 'text' && !item.streaming
-
     return (
-        <li
-            className={`agui-row ${item.kind === 'user' ? 'agui-row-user' : ''}`.trim()}
+        <Node
+            kind={item.kind}
+            category={categoryOf(item)}
+            live={isLive(item)}
+            className={item.kind === 'user' ? 'agui-row-user' : undefined}
         >
-            <span aria-hidden className="agui-spine">
-                <SpineIcon category={categoryOf(item)} live={isLive(item)} />
-            </span>
-            <div className="agui-row-body">
-                <ItemBody
-                    item={item}
-                    onRespondToConfirmation={onRespondToConfirmation}
+            <ItemBody item={item} onRespondToConfirmation={onRespondToConfirmation} />
+            {showRating && (
+                <MessageActions
+                    messageId={item.messageId}
+                    feedback={feedback}
+                    rating={rating}
+                    pending={ratingPending}
                 />
-                {showRating && (
-                    <MessageActions
-                        messageId={item.messageId}
-                        feedback={feedback}
-                        rating={rating}
-                        pending={ratingPending}
-                    />
-                )}
-            </div>
-        </li>
+            )}
+        </Node>
     )
 })
+
+/** Same items in the same order: the grouping builds new arrays on every render, the items in
+ *  them are the fold's own and change identity only when they change. */
+function sameItems<T>(a: readonly T[], b: readonly T[]): boolean {
+    return a.length === b.length && a.every((item, index) => item === b[index])
+}
+
+interface ToolsNodeProps {
+    tools: readonly ToolItem[]
+    confirmations: Readonly<Record<string, ConfirmationDecision>>
+}
+
+const ToolsNode = memo(
+    function ToolsNode({ tools, confirmations }: ToolsNodeProps) {
+        const live = tools.some(
+            (tool) => toolStatus(tool, confirmations[tool.toolCallId]) === 'running'
+        )
+        return (
+            <Node kind="tools" category="tool" live={live}>
+                <ToolGroupBlock tools={tools} confirmations={confirmations} />
+            </Node>
+        )
+    },
+    (before, after) =>
+        sameItems(before.tools, after.tools) &&
+        after.tools.every(
+            (tool) =>
+                before.confirmations[tool.toolCallId] ===
+                after.confirmations[tool.toolCallId]
+        )
+)
+
+const SourcesNode = memo(
+    function SourcesNode({ sources }: { sources: readonly ReferenceItem[] }) {
+        return (
+            <Node kind="sources" category="custom" live={false}>
+                <SourcesBlock items={sources} />
+            </Node>
+        )
+    },
+    (before, after) => sameItems(before.sources, after.sources)
+)
+
+interface RowProps {
+    onRespondToConfirmation?: (confirmationId: string, confirmed: boolean) => void
+    feedback?: FeedbackApi
+    ratings?: ReadonlyMap<string, MessageFeedback>
+    pendingRatings?: ReadonlySet<string>
+}
+
+function ItemRow({ item, rowProps }: { item: TimelineItem; rowProps: RowProps }) {
+    // Index the maps HERE, not inside the row: a memoized row that received the whole map would
+    // re-render every time any message anywhere got rated.
+    const messageId = item.kind === 'text' ? item.messageId : undefined
+    return (
+        <Row
+            item={item}
+            onRespondToConfirmation={rowProps.onRespondToConfirmation}
+            feedback={rowProps.feedback}
+            rating={messageId ? rowProps.ratings?.get(messageId) : undefined}
+            ratingPending={messageId ? rowProps.pendingRatings?.has(messageId) : false}
+        />
+    )
+}
+
+/** What the pending row says for the turn in flight: a run that has shown nothing yet is still
+ *  waiting, even once events that draw nothing (state, a display for no call) have arrived. */
+function pendingOf(run: Run, phase: TurnPhase | undefined): TurnPhase | undefined {
+    const empty = run.steps.length === 0 && run.sources.length === 0
+    return phase === 'responding' && empty ? 'waiting' : phase
+}
+
+/** A run: its nodes on one line, the Sources node last. */
+function RunView({
+    run,
+    pending,
+    waitingReason,
+    rowProps,
+}: {
+    run: Run
+    pending?: TurnPhase
+    waitingReason?: string | null
+    rowProps: RowProps
+}) {
+    return (
+        <li className="agui-run">
+            <ol className="agui-run-steps">
+                {run.steps.map((step) =>
+                    step.kind === 'tools' ? (
+                        <ToolsNode
+                            key={step.key}
+                            tools={step.tools}
+                            confirmations={run.confirmations}
+                        />
+                    ) : (
+                        <ItemRow key={step.item.key} item={step.item} rowProps={rowProps} />
+                    )
+                )}
+                {run.sources.length > 0 && <SourcesNode sources={run.sources} />}
+                {pending !== undefined && <PendingRow phase={pending} waitingReason={waitingReason} />}
+            </ol>
+        </li>
+    )
+}
 
 export function ConversationView({
     items,
@@ -281,29 +425,40 @@ export function ConversationView({
     ratings,
     pendingRatings,
     phase,
+    waitingReason,
 }: ConversationViewProps) {
+    const renderers = useAguiRenderers()
+    const groupTools = renderers.blocks?.tool === undefined
+    const groupReferences = renderers.blocks?.reference === undefined
+    const segments = useMemo(
+        () => segmentsOf(items, { groupTools, groupReferences }),
+        [items, groupTools, groupReferences]
+    )
+    const rowProps: RowProps = { onRespondToConfirmation, feedback, ratings, pendingRatings }
+    const busy = phase !== undefined && phase !== 'idle'
+    // A turn waiting on its first event still gets its run, keyed as its events' run will be and
+    // in the same list, so the run the events fill is this one rather than a new mount.
+    const lastSegment = segments[segments.length - 1]
+    const shown: Segment[] =
+        busy && lastSegment?.kind !== 'run'
+            ? [...segments, emptyRun(runKeyAfter(lastSegment?.item))]
+            : segments
+    const last = shown[shown.length - 1]
     return (
         <ol className="agui-timeline">
-            {items.map((item) => {
-                // Index the maps HERE, not inside the row: a memoized row that received the whole
-                // map would re-render every time any message anywhere got rated.
-                const messageId = item.kind === 'text' ? item.messageId : undefined
-                return (
-                    <Row
-                        key={item.key}
-                        item={item}
-                        onRespondToConfirmation={onRespondToConfirmation}
-                        feedback={feedback}
-                        rating={
-                            messageId ? ratings?.get(messageId) : undefined
-                        }
-                        ratingPending={
-                            messageId ? pendingRatings?.has(messageId) : false
-                        }
+            {shown.map((segment) =>
+                segment.kind === 'run' ? (
+                    <RunView
+                        key={segment.key}
+                        run={segment}
+                        pending={busy && segment === last ? pendingOf(segment, phase) : undefined}
+                        waitingReason={waitingReason}
+                        rowProps={rowProps}
                     />
+                ) : (
+                    <ItemRow key={segment.item.key} item={segment.item} rowProps={rowProps} />
                 )
-            })}
-            {phase !== undefined && <PendingRow phase={phase} />}
+            )}
         </ol>
     )
 }

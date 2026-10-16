@@ -10,7 +10,7 @@
  */
 import { useState } from 'react'
 import type { HistoryClient } from '@ragbits/agui'
-import { ConversationSidebar } from '@ragbits/agui-react'
+import { ConversationSidebar, type ConversationTitleRenderer } from '@ragbits/agui-react'
 
 export function HistoryPanel({
     client,
@@ -23,6 +23,7 @@ export function HistoryPanel({
     onRenamed,
     onShare,
     onDone,
+    Title,
 }: {
     client: HistoryClient
     activeId: string | null
@@ -39,6 +40,8 @@ export function HistoryPanel({
     /** Enables the per-row share action on owned conversations (opt-in). */
     onShare?: (conversationId: string, title: string | null) => void
     onDone: () => void
+    /** How a conversation title reads (`AguiRenderers.conversationTitle`). */
+    Title?: ConversationTitleRenderer
 }) {
     const [opening, setOpening] = useState(false)
     const [error, setError] = useState<string | null>(null)
@@ -80,6 +83,7 @@ export function HistoryPanel({
                 onDeleted={onDeleted}
                 onRenamed={onRenamed}
                 onShare={onShare}
+                Title={Title}
             />
         </div>
     )

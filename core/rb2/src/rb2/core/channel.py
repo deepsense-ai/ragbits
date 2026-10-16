@@ -5,7 +5,7 @@ contributes at most one :class:`Channel`, identified by the extension's own id. 
 (``rb2.web`` — the chat SPA and ``/api/config``) is the first instance and ships
 in-wheel; a Slack-style surface would be a second one. None is on by default: an application names
 the channels it serves with ``RagbitsApp.add_channel`` and reads one back with ``RagbitsApp.channel(id)``
-(ADR 0160). ``POST /agui`` is no channel's — ``rb2.serve`` serves it on every server.
+(ADR 0168). ``POST /agui`` is no channel's — ``rb2.serve`` serves it on every server.
 
 A channel never touches ``app.state``, never imports ``build_fastapi_app`` and never reaches a
 route: the :class:`~rb2.core.runtime.AgentRuntime` it is handed is its entire import surface.

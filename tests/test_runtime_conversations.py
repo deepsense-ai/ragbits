@@ -329,6 +329,29 @@ async def test_a_replay_waits_for_a_turn_of_that_conversation_still_being_saved(
     assert ("tenant", "conversation") not in runtime._persisting
 
 
+async def test_a_usage_read_waits_for_a_turn_of_that_conversation_still_being_saved(conversation_db):
+    _seed(conversation_db)
+    runtime = AgentRuntime(conversation_db)
+    saving = asyncio.get_running_loop().create_future()
+    runtime._track_save("tenant", "conversation", saving)
+
+    reading = asyncio.create_task(runtime.read_conversation_usage(ALICE, "conversation"))
+    await asyncio.sleep(0.05)
+    assert not reading.done()
+
+    saving.set_result(1)
+    assert [turn["turn_index"] for turn in (await reading)["turns"]] == [0]
+
+
+async def test_a_usage_read_by_a_caller_who_may_not_read_does_not_wait(conversation_db):
+    _seed(conversation_db)
+    runtime = AgentRuntime(conversation_db)
+    runtime._track_save("tenant", "conversation", asyncio.get_running_loop().create_future())
+    mallory = Principal(user_id="mallory", tenant_key="tenant")
+
+    assert await asyncio.wait_for(runtime.read_conversation_usage(mallory, "conversation"), timeout=1) is None
+
+
 async def test_a_replay_of_another_conversation_does_not_wait(conversation_db):
     _seed(conversation_db)
     runtime = AgentRuntime(conversation_db)

@@ -82,6 +82,7 @@ async def test_notify_sinks_tracks_task_on_app_state():
     assert len(app.state.background_tasks) == 1  # held strongly until completion
     await asyncio.wait_for(done.wait(), timeout=2)
     await asyncio.gather(*app.state.background_tasks)
+    await asyncio.sleep(0)  # done-callbacks run on the next loop tick, after the awaiter resumes
     assert not app.state.background_tasks  # done-callback discards it
 
 

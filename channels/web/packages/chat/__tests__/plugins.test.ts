@@ -3,6 +3,7 @@ import type { ComponentType } from 'react'
 import {
     activeChatPlugins,
     eventPluginsOf,
+    mergeSlashCommands,
     registerChatPlugin,
     renderersOf,
     type ChatPlugin,
@@ -60,7 +61,43 @@ describe('the two halves', () => {
         expect(merged?.blocks?.text).toBe(Block)
     })
 
+    it('renderersOf takes the conversation title renderer of the last plugin that brings one', () => {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- distinct identity from Block
+        const Title: ComponentType<any> = () => null
+        const merged = renderersOf([
+            { name: 'a', renderers: { conversationTitle: Block } },
+            { name: 'b', renderers: { conversationTitle: Title } },
+        ])
+        expect(merged?.conversationTitle).toBe(Title)
+    })
+
     it('renderersOf is undefined when no plugin brings UI', () => {
         expect(renderersOf(activeChatPlugins([]))).toBeUndefined()
+    })
+})
+
+describe('mergeSlashCommands', () => {
+    const skill = { name: 'weekly-status', description: 'A skill.' }
+    const compact = { name: 'compact', description: 'Compact the conversation.', hint: '[focus]' }
+
+    it('offers nothing while no plugin contributes', () => {
+        expect(mergeSlashCommands(['skills'], {})).toBeUndefined()
+    })
+
+    it("offers every plugin's commands together, in plugin order", () => {
+        expect(
+            mergeSlashCommands(['app', 'skills'], { skills: [skill], app: [compact] })
+        ).toEqual([compact, skill])
+    })
+
+    it('gives a name two plugins contribute to the later plugin', () => {
+        const skillNamedCompact = { name: 'compact', description: 'A skill.' }
+        expect(
+            mergeSlashCommands(['app', 'skills'], { app: [compact], skills: [skillNamedCompact] })
+        ).toEqual([skillNamedCompact])
+    })
+
+    it('keeps the commands of a contributor outside the plugin list', () => {
+        expect(mergeSlashCommands(['skills'], { renderer: [compact] })).toEqual([compact])
     })
 })

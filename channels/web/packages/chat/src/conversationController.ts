@@ -1,5 +1,13 @@
-import { ChatStore, HistoryApiError, type HistoryClient } from '@ragbits/agui'
+import { ChatStore, HistoryApiError, type HistoryClient, type LogEntry } from '@ragbits/agui'
 import { eventPluginsOf, type ChatPlugin, type OpenedConversation } from './plugins'
+import {
+    firstMessageTitle,
+    LocalTranscripts,
+    liveTurn,
+    mergeReplay,
+    type KeptTitleSource,
+    type TranscriptStorage,
+} from './localTranscripts'
 
 export interface ConversationState {
     readonly store: ChatStore
@@ -30,6 +38,8 @@ interface LiveConversation extends ConversationSlice {
 }
 
 const NO_LIVE_CONVERSATIONS: readonly string[] = []
+const NO_KEPT_TURNS: ReadonlyMap<string, readonly LogEntry[]> = new Map()
+const NO_KEPT_TITLES: ReadonlyMap<string, string> = new Map()
 
 interface ControllerConfig {
     url: string
@@ -40,6 +50,9 @@ interface ControllerConfig {
     /** Only the full widget can preserve a share link across a sign-in redirect. */
     shareAuth: 'sign-in' | 'expire'
     onAuthError?: () => void
+    /** Where this browser keeps its own turns (ADR 0159); absent — the default — keeps none. Used
+     *  only once {@link ConversationController.setTranscriptUser} names whose they are. */
+    transcripts?: TranscriptStorage | null
 }
 
 /**
@@ -57,7 +70,7 @@ interface ControllerConfig {
  * when either changes, and disposes this one (including reads and every live run) on cleanup.
  * Conversation content remains exclusively the ChatStore's pure fold of the event log.
  */
-export class ConversationController {
+export class ConversationController implements KeptTitleSource {
     private state: ConversationState
     private readonly listeners = new Set<() => void>()
     private pending: AbortController | null = null
@@ -71,6 +84,8 @@ export class ConversationController {
      *  new about them keeps the same array — 20 store notifications a second per live run would
      *  otherwise re-render every consumer that reads it. */
     private liveIds: readonly string[] = NO_LIVE_CONVERSATIONS
+    /** The signed-in user's kept turns, or null when there is no storage or nobody to keep them for. */
+    private local: LocalTranscripts | null = null
 
     constructor(private readonly config: ControllerConfig) {
         this.plugins = config.plugins
@@ -110,9 +125,51 @@ export class ConversationController {
         }
     }
 
+    /**
+     * Whose turns this browser keeps, from the sign-in gate's verified answer — null once nobody is
+     * signed in. Everything kept for anyone else is deleted (ADR 0159), so a change of account or
+     * a sign-out leaves nothing of the previous user's transcripts behind. A no-op without storage.
+     *
+     * A user can be named after a conversation was opened without one — an embedded widget opens
+     * its host's conversation before the server's config says sign-in is off. That conversation is
+     * folded again, once, with this user's copy (see {@link refresh} for when that is skipped).
+     */
+    setTranscriptUser = (user: string | null): void => {
+        const storage = this.config.transcripts
+        if (this.disposed || !storage) return
+        if (user !== null && this.local?.user === user) return
+        const named = this.local === null && user !== null
+        this.local = user === null ? null : new LocalTranscripts(storage, user)
+        void LocalTranscripts.retainOnly(storage, user)
+        const id = this.state.openedConversation?.id
+        if (named && id !== undefined) void this.refresh(id)
+    }
+
+    /** A conversation was deleted: drop this browser's copy of it too. */
+    forgetTranscript = (id: string): void => {
+        this.local?.forget(id)
+    }
+
+    /** The titles this browser kept for the current user, by conversation id; empty when it keeps
+     *  none. Never rejects. */
+    keptTitles = (): Promise<ReadonlyMap<string, string>> =>
+        this.local?.titles() ?? Promise.resolve(NO_KEPT_TITLES)
+
+    /** The writer renamed a conversation here: keep the name as typed, so this browser does not
+     *  show the server's rewrite of it. False when nothing is kept. */
+    keepTitle = (id: string, title: string): boolean => {
+        const local = this.local
+        if (local === null) return false
+        local.saveTitle(id, title)
+        return true
+    }
+
     /** Called by the sign-in gate when the verified cookie session changes or is lost. */
     resetSession = (): void => {
         if (this.disposed) return
+        // Before the stores go: a run the change of session cancels must not be kept for whoever
+        // was signed in. The gate names the new user right after this.
+        this.local = null
         this.state = { ...this.state, authExpired: false, shareNotice: null }
         // Not retained: a retained run continues on the credentials it was started with, and those
         // are exactly what just changed. Whoever is signed in now must not inherit a stream — nor
@@ -154,10 +211,10 @@ export class ConversationController {
             return false
         const before = store.getState().conversation
         try {
-            const replay = await this.config.history.load(id)
+            const [replay, kept] = await Promise.all([this.config.history.load(id), this.keptTurns(id)])
             if (this.disposed || this.onScreen().store !== store || store.getState().conversation !== before)
                 return false
-            store.loadLog(replay.entries)
+            store.loadLog(mergeReplay(replay, kept))
             return true
         } catch {
             return false
@@ -183,10 +240,12 @@ export class ConversationController {
     dispose(): void {
         if (this.disposed) return
         this.disposed = true
+        this.local = null
         this.cancelPending()
         this.discardLive()
         this.state.store.dispose()
         this.listeners.clear()
+        this.config.transcripts?.close()
     }
 
     private makeStore(): ChatStore {
@@ -200,7 +259,70 @@ export class ConversationController {
                 if (this.state.store === store) this.authError()
             },
         })
+        if (this.config.transcripts) this.keepTurns(store)
         return store
+    }
+
+    /**
+     * Keep each turn `store` streams once its run closes — finished, failed or stopped by the
+     * writer alike, as far as it got: that is the prefix the server records for a cancelled turn
+     * (ADR 0013), and the merge substitutes only turns the server has. A run this controller ends
+     * itself (a change of session, disposal) is not kept: `local` is cleared before it ends them.
+     *
+     * The conversation's title is kept as the server derives it on the first turn: the summary
+     * that run streams, kept the moment it folds, else its first message. Only a run open here
+     * counts, never a title a replay folds (the server's stored one), and never a later run's.
+     */
+    private keepTurns(store: ChatStore): void {
+        let connection = store.getState().connection
+        let title = store.getState().conversation.title
+        let from: number | null = null
+        // Whether the open run is the conversation's first turn, and whether it streamed a title.
+        // The server titles a conversation once (`set_title_if_empty`), so only that run's title is
+        // kept here: a later run's summary must not overwrite it, nor a rename made here.
+        let opening = false
+        let titled = false
+        store.subscribe(() => {
+            const state = store.getState()
+            if (state.conversation.title !== title) {
+                title = state.conversation.title
+                const live = connection === 'streaming' || state.connection === 'streaming'
+                const id = state.conversation.threadId
+                if (live && opening && title !== null && id !== null) {
+                    this.local?.saveTitle(id, title)
+                    titled = true
+                }
+            }
+            if (state.connection === connection) return
+            connection = state.connection
+            if (connection === 'streaming') {
+                // `sendMessage`/`respondToConfirmation` append the turn's first entry, then open the run.
+                from = state.log.length - 1
+                opening = !state.log.slice(0, from).some((entry) => entry.type === 'RUN_STARTED')
+                titled = false
+                return
+            }
+            const start = from
+            from = null
+            const local = this.local
+            const id = state.conversation.threadId
+            if (start === null || local === null || id === null) return
+            const turn = liveTurn(state.log, start)
+            if (turn === null) return
+            local.save(id, turn.runId, turn.entries)
+            // An agent that streams no title leaves the server's own: the first message, cut to
+            // `MAX_TITLE_LENGTH` (`rb2.core.runtime`), which a persistence policy may redact.
+            const first = turn.entries[0]
+            if (opening && !titled && first?.type === 'USER_MESSAGE') {
+                const hint = firstMessageTitle(first.content)
+                if (hint !== null) local.saveTitle(id, hint)
+            }
+        })
+    }
+
+    /** The turns this browser kept for `id`; empty when it keeps none. Never rejects. */
+    private keptTurns(id: string): Promise<ReadonlyMap<string, readonly LogEntry[]>> {
+        return this.local?.turns(id) ?? Promise.resolve(NO_KEPT_TURNS)
     }
 
     private cancelPending(): void {
@@ -227,11 +349,17 @@ export class ConversationController {
                 this.settle(live)
                 return 'opened'
             }
-            const replay = await this.config.history.load(id, request.signal)
+            const local = this.local
+            const [replay, keptBefore] = await Promise.all([
+                this.config.history.load(id, request.signal),
+                this.keptTurns(id),
+            ])
+            // A user named while this was loading: read their copy, not the one read for nobody.
+            const kept = current() && this.local !== local ? await this.keptTurns(id) : keptBefore
             if (!current()) return 'superseded'
             const store = this.makeStore()
             try {
-                store.loadLog(replay.entries)
+                store.loadLog(mergeReplay(replay, kept))
             } catch (error) {
                 store.dispose()
                 throw error

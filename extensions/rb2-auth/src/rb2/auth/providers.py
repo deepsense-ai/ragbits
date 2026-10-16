@@ -7,7 +7,7 @@ answer written into shared code until a second issuer arrived; each is now the p
 third is a value rather than a branch (ADR 0051).
 
 The issuers themselves live in their own distributions — ``rb2-auth-google``,
-``rb2-auth-slack``, ``rb2-auth-github`` — and this module is the shape they fill (ADR 0157).
+``rb2-auth-slack``, ``rb2-auth-github`` — and this module is the shape they fill (ADR 0165).
 """
 
 import inspect
@@ -85,7 +85,7 @@ class OAuth2Provider(Generic[TUser]):
 
     An issuer that mints no ID token at all — GitHub is the one that matters — names neither
     ``issuers`` nor ``jwks_url``; its sign-in provider establishes identity some other way, and
-    :class:`~rb2.auth.registry.OAuth2SignInProvider` refuses it (ADR 0157).
+    :class:`~rb2.auth.registry.OAuth2SignInProvider` refuses it (ADR 0165).
     """
 
     def __init__(

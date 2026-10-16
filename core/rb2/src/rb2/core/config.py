@@ -184,10 +184,11 @@ def serve_shutdown_kwargs() -> dict[str, int]:
 #: no real event was written. Idle hops — a load balancer, an ingress, a CDN — close a silent
 #: response and the launcher reads that as a disconnect, which cancels the run (ADR 0013); a
 #: periodic comment turns their idle-timeout contract from "every hop outlasts a whole model call"
-#: into "every hop outlasts one heartbeat". ``0`` turns it off.
+#: into "every hop outlasts one heartbeat". Five seconds clears the short idle limits seen on a
+#: browser's own path too (ADR 0161). ``0`` turns it off.
 SSE_HEARTBEAT_ENV = "RAGBITS_SSE_HEARTBEAT_S"
 
-DEFAULT_SSE_HEARTBEAT_S = 20.0
+DEFAULT_SSE_HEARTBEAT_S = 5.0
 
 
 def sse_heartbeat_s() -> float:

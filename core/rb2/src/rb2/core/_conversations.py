@@ -23,6 +23,20 @@ from .principal import Principal
 from .store import AguiStore, Permission, owned_by
 
 MAX_TITLE_LENGTH = 80  # also caps a turn's auto-title
+USAGE_PROMPT_LENGTH = 200  # how much of a turn's user message a usage read carries
+USAGE_CALL_KEYS = (
+    "call_index",
+    "agent_id",
+    "provider",
+    "model",
+    "input_tokens",
+    "output_tokens",
+    "cached_tokens",
+    "cache_write_tokens",
+    "cost_usd",
+    "at",
+    "duration_ms",
+)
 
 
 class InvalidConversationTitle(ValueError):
@@ -85,6 +99,41 @@ async def conversation_activity(
         return None
     row, _owned, _permission = readable
     return {"conversation_id": row["conversation_id"], "updated_at": row["updated_at"].isoformat()}
+
+
+async def read_conversation_usage(
+    db: Database, principal: Principal, conversation_id: str, *, access: AccessPolicy
+) -> dict | None:
+    """Every billed model call of one conversation, grouped by turn; ``None`` when ``principal``
+    may not read it. A legacy compaction row (no ``purpose``, ``agent_id == "compaction"``)
+    reports ``purpose: "compaction"``."""
+    if await _readable(db, principal, conversation_id, access=access) is None:
+        return None
+    store = AguiStore(db)
+    prompts: dict[int, str] = {}
+    for row in await store.aload_events(principal.tenant_key, conversation_id):
+        event = row["event"]
+        if event.get("type") == "CUSTOM" and event.get("name") == USER_MESSAGE_EVENT:
+            content = (event.get("value") or {}).get("content")
+            if isinstance(content, str):
+                prompts.setdefault(row["turn_index"], content[:USAGE_PROMPT_LENGTH])
+    calls_by_turn: dict[int, list[dict]] = {}
+    for row in await store.allm_calls(principal.tenant_key, conversation_id):
+        purpose = row.get("purpose") or ("compaction" if row.get("agent_id") == "compaction" else None)
+        calls_by_turn.setdefault(row["turn_index"], []).append(
+            {key: row.get(key) for key in USAGE_CALL_KEYS} | {"purpose": purpose}
+        )
+    return {
+        "conversation_id": conversation_id,
+        "turns": [
+            {
+                "turn_index": index,
+                "prompt": prompts.get(index),
+                "calls": sorted(calls, key=lambda c: (c["at"] is None, c["at"] or "", c["call_index"])),
+            }
+            for index, calls in sorted(calls_by_turn.items())
+        ],
+    }
 
 
 async def read_conversation(

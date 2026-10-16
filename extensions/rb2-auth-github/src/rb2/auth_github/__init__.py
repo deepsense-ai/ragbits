@@ -1,4 +1,4 @@
-"""Sign in with GitHub for ``rb2-auth`` (ADR 0157).
+"""Sign in with GitHub for ``rb2-auth`` (ADR 0165).
 
 Installing this distribution offers GitHub wherever ``GITHUB_CLIENT_ID``/``GITHUB_CLIENT_SECRET``
 are set and the app states no provider list of its own; ``GITHUB_ORG`` admits that organization's

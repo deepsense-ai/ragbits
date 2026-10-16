@@ -159,7 +159,7 @@ wheels=target/wheelhouse
 rm -rf "$wheels"
 uv build --wheel --package rb2 --out-dir "$wheels"
 uv build --wheel --package rb2-auth --out-dir "$wheels"
-# The issuers are their own distributions (ADR 0157); a submitted project that signs in with one
+# The issuers are their own distributions (ADR 0165); a submitted project that signs in with one
 # lists it in its requirements, so its wheel has to be here to be found.
 for issuer in google slack github; do uv build --wheel --package "ragbits-auth-$issuer" --out-dir "$wheels"; done
 uv build --wheel --package rb2-db --out-dir "$wheels"

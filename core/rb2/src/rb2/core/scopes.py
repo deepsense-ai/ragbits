@@ -15,7 +15,7 @@ What lives here is the **shape** the extensions meet in, and nothing else:
 - :func:`valid_scope_id` — the one spelling rule, so an extension deriving a scope id from its own
   vocabulary derives one the catalog will accept.
 - :class:`ScopeGrants` and :func:`grant_user_scopes` — the one write a sign-in may ask of the
-  source: "this person holds these scopes directly". The developer sign-in (ADR 0159) is the
+  source: "this person holds these scopes directly". The developer sign-in (ADR 0167) is the
   caller; it carries the scopes a developer picked without importing whoever stores them.
 
 It exists because ADR 0074 deferred exactly this and ADR 0103 built the half it was waiting for.
@@ -114,7 +114,7 @@ class ScopeSource(Protocol):
 
 @runtime_checkable
 class ScopeGrants(Protocol):
-    """A scope source that can also record what one person holds directly (ADR 0159).
+    """A scope source that can also record what one person holds directly (ADR 0167).
 
     Optional, and separate from :class:`ScopeSource` on purpose: answering "what does this caller
     hold" is every source's job, recording a grant is only the job of one that keeps grants.

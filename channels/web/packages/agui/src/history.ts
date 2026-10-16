@@ -148,6 +148,9 @@ export interface BugReport {
  *  the transcript alone, a `write` share lets the recipient reply into the same conversation. */
 export interface ConversationReplay {
     entries: LogEntry[]
+    /** The turns `entries` was flattened from, in order — for a caller that substitutes whole turns
+     *  (the widget's local transcripts, ADR 0159). Absent on a replay built by hand. */
+    turns?: readonly ReplayTurn[]
     feedback: Map<string, MessageFeedback>
     owned: boolean
     permission: SharePermission
@@ -306,7 +309,8 @@ export class HistoryClient {
             permission?: string | null
         }
 
-        const entries = replayEntries(payload.turns ?? [])
+        const turns = payload.turns ?? []
+        const entries = replayEntries(turns)
 
         const feedback = new Map<string, MessageFeedback>()
         for (const [messageId, row] of Object.entries(payload.feedback ?? {})) {
@@ -319,7 +323,7 @@ export class HistoryClient {
             }
         }
         const owned = payload.owned ?? true
-        return { entries, feedback, owned, permission: toPermission(payload.permission, owned) }
+        return { entries, turns, feedback, owned, permission: toPermission(payload.permission, owned) }
     }
 
     /**

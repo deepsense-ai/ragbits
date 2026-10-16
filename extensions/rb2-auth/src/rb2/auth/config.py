@@ -8,7 +8,7 @@ extension now (ADR 0039) and the dependency points one way, so those live in
 
 What is left is genuinely auth's own: the generic OIDC issuer, the secret that signs embed tokens,
 and the project-local roles an operator may hand out. A named issuer's variables (``GOOGLE_*``,
-``SLACK_*``, ``GITHUB_*``) belong to its own distribution (ADR 0157).
+``SLACK_*``, ``GITHUB_*``) belong to its own distribution (ADR 0165).
 """
 
 from __future__ import annotations

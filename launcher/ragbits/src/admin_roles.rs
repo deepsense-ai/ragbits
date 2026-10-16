@@ -561,7 +561,7 @@ pub fn built_in_roles(now: &str) -> Vec<RoleRow> {
         p::WORKFLOWS_RUN,
         p::SIMULATIONS_READ,
         p::SIMULATIONS_RUN,
-        // A tool call reaches the project's live integrations on the operator's behalf (ADR 0161).
+        // A tool call reaches the project's live integrations on the operator's behalf (ADR 0169).
         p::TOOLS_READ,
         p::TOOLS_RUN,
         p::CONSOLE_USERS_READ,

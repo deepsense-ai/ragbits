@@ -2098,6 +2098,12 @@ fn set_session_cookie(
     response
 }
 
+/// The configured session lifetime (`[server.console_auth] session_ttl_hours`), read once per
+/// sign-in so the row it mints and the cookies it sets carry the same one.
+async fn session_ttl(state: &AppState) -> std::time::Duration {
+    state.config.read().await.server.session_ttl()
+}
+
 pub(crate) async fn cookies_secure(state: &AppState) -> bool {
     state
         .config
@@ -2196,6 +2202,7 @@ pub async fn login(
                 return (StatusCode::FORBIDDEN, "application refused sign-in").into_response()
             }
         };
+    let ttl = session_ttl(&state).await;
     let registry = state.registry.clone();
     let minted = {
         let subject = subject.clone();
@@ -2204,6 +2211,7 @@ pub async fn login(
                 &registry,
                 &subject,
                 admin_accounts::SessionOrigin::Password,
+                ttl,
             )
         })
         .await
@@ -2228,10 +2236,10 @@ pub async fn login(
         "must_change_password": must_change_password,
     }))
     .into_response();
-    let mut response =
-        set_session_cookie(response, &session, admin_accounts::SESSION_TTL_SECS, secure);
+    let max_age = admin_accounts::max_age_secs(ttl);
+    let mut response = set_session_cookie(response, &session, max_age, secure);
     if crate::shared_auth::enabled(&state).await {
-        crate::shared_auth::cookie(&mut response, &session, secure);
+        crate::shared_auth::cookie(&mut response, &session, max_age, secure);
     }
     response
 }
@@ -2275,7 +2283,7 @@ pub async fn logout(State(state): State<AppState>, headers: hyper::HeaderMap) ->
     }
     let secure = cookies_secure(&state).await;
     let mut response = set_session_cookie(StatusCode::NO_CONTENT.into_response(), "", 0, secure);
-    crate::shared_auth::cookie(&mut response, "", secure);
+    crate::shared_auth::cookie(&mut response, "", 0, secure);
     response
 }
 
@@ -2436,12 +2444,18 @@ pub async fn change_own_password(
     // pre-change cookie (a fixated one included) from surviving the change that was meant to
     // invalidate it. A caller with no console session — an edge principal — never reaches here:
     // they have no credential to change and left at the 404 above.
+    let ttl = session_ttl(&state).await;
     let registry = state.registry.clone();
     let subject = principal.subject.clone();
     // Password again: the caller just proved they hold the current one, and a replacement session
     // that forgot which door it came through would drop the hold for the *next* forced change.
     match write_off_runtime(move || {
-        admin_accounts::new_session(&registry, &subject, admin_accounts::SessionOrigin::Password)
+        admin_accounts::new_session(
+            &registry,
+            &subject,
+            admin_accounts::SessionOrigin::Password,
+            ttl,
+        )
     })
     .await
     {
@@ -2450,14 +2464,15 @@ pub async fn change_own_password(
             if crate::shared_auth::save(&state, &session, application).await.is_err() {
                 return StatusCode::RESET_CONTENT.into_response();
             }
+            let max_age = admin_accounts::max_age_secs(ttl);
             let mut response = set_session_cookie(
                 StatusCode::NO_CONTENT.into_response(),
                 &session,
-                admin_accounts::SESSION_TTL_SECS,
+                max_age,
                 secure,
             );
             if crate::shared_auth::enabled(&state).await {
-                crate::shared_auth::cookie(&mut response, &session, secure);
+                crate::shared_auth::cookie(&mut response, &session, max_age, secure);
             }
             response
         }
@@ -3218,7 +3233,7 @@ pub async fn console_login(
     }
     if provider.is_developer() {
         // No issuer to send the browser to: the developer sign-in is the launcher's own page
-        // (ADR 0159), which finishes at `POST /api/auth/developer/sign-in`.
+        // (ADR 0167), which finishes at `POST /api/auth/developer/sign-in`.
         let application = query.application && crate::shared_auth::enabled(&state).await;
         return axum::response::Redirect::to(crate::developer_sign_in::page_path(application))
             .into_response();
@@ -3395,19 +3410,19 @@ pub async fn console_callback(
 
 /// Hand a signed-in browser its session: the console cookie, the shared one when shared
 /// authentication is on, and the one-flow state and setup cookies cleared. One place, so the
-/// redirect callback and the developer sign-in (ADR 0159) cannot drift in what they set.
+/// redirect callback and the developer sign-in (ADR 0167) cannot drift in what they set.
 pub(crate) async fn with_session_cookies(
     state: &AppState,
     response: Response,
     session: &str,
     secure: bool,
 ) -> Response {
-    let mut response =
-        set_session_cookie(response, session, admin_accounts::SESSION_TTL_SECS, secure);
+    let max_age = admin_accounts::max_age_secs(session_ttl(state).await);
+    let mut response = set_session_cookie(response, session, max_age, secure);
     append_cookie(&mut response, &oidc_state_clear(secure));
     clear_setup_cookie(&mut response, secure);
     if crate::shared_auth::enabled(state).await {
-        crate::shared_auth::cookie(&mut response, session, secure);
+        crate::shared_auth::cookie(&mut response, session, max_age, secure);
     }
     response
 }
@@ -3417,7 +3432,7 @@ pub(crate) async fn with_session_cookies(
 /// is created as), the hook's console role (ADR 0151), the session and its application identity.
 ///
 /// Answers the session id, or the `?signin=` refusal the console renders. Shared by the redirect
-/// callback and the developer sign-in (ADR 0159), which differ only in how they learned who this is.
+/// callback and the developer sign-in (ADR 0167), which differ only in how they learned who this is.
 pub(crate) async fn establish_session(
     state: &AppState,
     provider: &str,
@@ -3562,6 +3577,7 @@ pub(crate) async fn establish_session(
             }
         }
     }
+    let ttl = session_ttl(&state).await;
     let session = {
         let registry = state.registry.clone();
         let subject = account.subject.clone();
@@ -3573,6 +3589,7 @@ pub(crate) async fn establish_session(
                 &registry,
                 &subject,
                 admin_accounts::SessionOrigin::Redirect,
+                ttl,
             )
         })
         .await
@@ -3690,6 +3707,71 @@ mod cookie_tests {
                 .is_none(),
             "and it is the canonical row that went, not a near-miss beside it"
         );
+    }
+
+    /// A configured lifetime reaches both cookies a sign-in sets — the console's and, under shared
+    /// sign-in, `ragbits_session` — so neither outlives nor undercuts the session row.
+    #[tokio::test]
+    async fn sign_in_cookies_carry_the_configured_session_lifetime() {
+        use axum::extract::{ConnectInfo, State};
+        use axum::Json;
+
+        let state = crate::admin_auth::test_state();
+        {
+            let mut config = state.config.write().await;
+            config.projects =
+                toml::from_str::<crate::config::Config>("[project]\nname = 'app'\npath = '.'\n")
+                    .unwrap()
+                    .projects;
+            config.server.console_auth = Some(crate::config::ConsoleAuthConfig {
+                shared: Some(crate::shared_auth::Config::default()),
+                providers: vec![],
+                session_ttl_hours: Some(720),
+            });
+        }
+        let now = chrono::Utc::now().to_rfc3339();
+        let hash = crate::admin_accounts::hash_password_blocking("a fine password").unwrap();
+        crate::admin_accounts::create_account(
+            &state.registry,
+            &crate::admin_accounts::Account {
+                subject: "ada@example.com".into(),
+                display_name: "Ada".into(),
+                role: "admin".into(),
+                identities: Vec::new(),
+                overrides: Vec::new(),
+                disabled: false,
+                created_at: now.clone(),
+                updated_at: now,
+            },
+            Some((&hash, false)),
+        )
+        .unwrap();
+
+        let response = super::login(
+            State(state),
+            ConnectInfo(std::net::SocketAddr::from(([127, 0, 0, 1], 4444))),
+            hyper::HeaderMap::new(),
+            Json(super::LoginBody {
+                subject: "ada@example.com".into(),
+                password: "a fine password".into(),
+            }),
+        )
+        .await;
+
+        assert_eq!(response.status(), StatusCode::OK);
+        let cookies: Vec<String> = response
+            .headers()
+            .get_all(SET_COOKIE)
+            .iter()
+            .map(|value| value.to_str().unwrap().to_owned())
+            .collect();
+        for name in [SESSION_COOKIE, crate::shared_auth::COOKIE] {
+            let cookie = cookies
+                .iter()
+                .find(|cookie| cookie.starts_with(&format!("{name}=")))
+                .unwrap_or_else(|| panic!("no {name} cookie in {cookies:?}"));
+            assert!(cookie.contains("Max-Age=2592000"), "{cookie}");
+        }
     }
 
     /// The principal a handler sees, as the auth layer inserts it.
@@ -4600,7 +4682,7 @@ mod simulation_tests {
     }
 }
 
-/// A project's runtime feature flags, relayed (ADR 0158).
+/// A project's runtime feature flags, relayed (ADR 0166).
 ///
 /// The application decides which of its extensions sit behind a flag; the console lists them and
 /// switches one, through the project's launcher-only `/api/console/features` routes. The extension
@@ -4696,7 +4778,7 @@ mod feature_flag_tests {
     }
 }
 
-/// A project's declared tools, relayed (ADR 0161).
+/// A project's declared tools, relayed (ADR 0169).
 ///
 /// The application declares its tools (`rb2.declare_tool`) and hands them to `rb2.tool_console`;
 /// the console lists the declarations and calls one through the project's launcher-only
@@ -4821,7 +4903,7 @@ fn permissions_path(resource: &str, query: Option<String>) -> String {
 }
 
 /// The project's scope catalog and role names, for the developer sign-in page's pickers
-/// (ADR 0159). Read through the same signed relay the console uses; a project without
+/// (ADR 0167). Read through the same signed relay the console uses; a project without
 /// `rb2-permissions`, or one not answering yet, yields empty lists and the page takes free text.
 pub(crate) async fn developer_catalog(state: &AppState) -> serde_json::Value {
     let Some(project) = state.config.read().await.projects.keys().next().cloned() else {
@@ -5522,13 +5604,19 @@ pub async fn setup_password(
                 return (StatusCode::FORBIDDEN, "application refused sign-in").into_response()
             }
         };
+    let ttl = session_ttl(&state).await;
     let registry = state.registry.clone();
     let result = write_off_runtime(move || {
         let hash = admin_accounts::hash_password_blocking(&body.password)?;
         if !admin_accounts::claim_owner(&registry, &token, &subject, Some(&hash))? {
             anyhow::bail!("setup is no longer available");
         }
-        admin_accounts::new_session(&registry, &subject, admin_accounts::SessionOrigin::Password)
+        admin_accounts::new_session(
+            &registry,
+            &subject,
+            admin_accounts::SessionOrigin::Password,
+            ttl,
+        )
     })
     .await;
     match result {
@@ -5537,10 +5625,11 @@ pub async fn setup_password(
                 return StatusCode::SERVICE_UNAVAILABLE.into_response();
             }
             let secure = cookies_secure(&state).await;
+            let max_age = admin_accounts::max_age_secs(ttl);
             let mut response = set_session_cookie(
                 StatusCode::NO_CONTENT.into_response(),
                 &session,
-                admin_accounts::SESSION_TTL_SECS,
+                max_age,
                 secure,
             );
             append_cookie(
@@ -5552,7 +5641,7 @@ pub async fn setup_password(
                 ),
             );
             if crate::shared_auth::enabled(&state).await {
-                crate::shared_auth::cookie(&mut response, &session, secure);
+                crate::shared_auth::cookie(&mut response, &session, max_age, secure);
             }
             response
         }

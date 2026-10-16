@@ -44,6 +44,7 @@ from rb2.history.tables import (
     CONVERSATION_BLOBS,
     CONVERSATIONS,
     CONVERSATIONS_BY_UPDATED,
+    LLM_CALLS,
     TURNS,
     now_utc,
 )
@@ -69,6 +70,10 @@ def owned_by(row_user_id: str | None, caller_user_id: str, *, allow_null_owner: 
 
 
 logger = logging.getLogger("serve.store")
+
+#: ``conversations.metadata`` key of the marker a commit that failed after its writer moved on leaves
+#: for the conversation's next turn (ADR 0164): ``{"at": <iso timestamp>, "user_id": <writer>}``.
+UNSAVED_TURN_KEY = "unsaved_turn"
 
 
 def redacted_events(events: list[dict], conversation_id: str) -> list[dict]:
@@ -276,6 +281,8 @@ class AguiStore(HistoryStore):
             "user_id": row.get("user_id"),
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
+            # Content-free: when, and for whom, the last turn's commit failed unwatched (ADR 0164).
+            UNSAVED_TURN_KEY: (row.get("metadata") or {}).get(UNSAVED_TURN_KEY),
         }
 
     def get_annotations(self, tenant_id: str, conversation_id: str) -> dict | None:
@@ -320,6 +327,24 @@ class AguiStore(HistoryStore):
                 return
             metadata = row.get("metadata") or {}
             metadata["annotations"] = merge(metadata.get("annotations") or {}, applied, turn_index)
+            row["metadata"] = metadata
+            txn.put(CONVERSATIONS, (tenant_id, conversation_id), row)
+
+    def mark_unsaved_turn(self, tenant_id: str, conversation_id: str, marker: dict | None) -> None:
+        """Set (``marker``) or clear (``None``) the content-free :data:`UNSAVED_TURN_KEY` marker a
+        commit that failed after its writer moved on leaves for the conversation's next turn
+        (ADR 0164). A gone or erased conversation is left alone: there is no next turn to tell."""
+        with self._write(tenant_id, conversation_id) as txn:
+            row = txn.get(CONVERSATIONS, (tenant_id, conversation_id))
+            if row is None or row["status"] == "deleted":
+                return
+            metadata = row.get("metadata") or {}
+            if marker is None:
+                if UNSAVED_TURN_KEY not in metadata:
+                    return
+                metadata.pop(UNSAVED_TURN_KEY)
+            else:
+                metadata[UNSAVED_TURN_KEY] = marker
             row["metadata"] = metadata
             txn.put(CONVERSATIONS, (tenant_id, conversation_id), row)
 
@@ -454,6 +479,9 @@ class AguiStore(HistoryStore):
 
     async def aload_events(self, tenant_id: str, conversation_id: str) -> list[dict]:
         return self._event_rows(await supplemented_prefix(self.db, AGUI_EVENTS, tenant_id, conversation_id))
+
+    async def allm_calls(self, tenant_id: str, conversation_id: str) -> list[dict]:
+        return self._llm_call_rows(await supplemented_prefix(self.db, LLM_CALLS, tenant_id, conversation_id))
 
     async def alist_conversations(self, tenant_id: str, user_id: str, *, allow_null_owner: bool = False) -> list[dict]:
         local = asyncio.to_thread(self.list_conversations, tenant_id, user_id, allow_null_owner=allow_null_owner)

@@ -15,7 +15,7 @@ app = rb2.create_app()
 
 ## UI configuration
 
-The UI is the web channel's (ADR 0160), and no channel is on by default: the main file adds it,
+The UI is the web channel's (ADR 0168), and no channel is on by default: the main file adds it,
 then reaches it again with `app.channel("web")`. Each setter returns the channel, so they chain:
 
 ```python

@@ -34,7 +34,16 @@ export interface AguiRenderers {
     blocks?: Partial<Record<TimelineItem['kind'], ComponentType<BlockProps<any>>>>
     /** Per-name renderers for CUSTOM events / `custom` items. */
     custom?: Record<string, ComponentType<{ item: CustomItem }>>
+    /**
+     * How a conversation's title reads wherever it is listed: the sidebar rows and the share
+     * dialog. An app whose stored titles carry markup of its own (e.g. redaction markers) renders
+     * them here; without one the title is plain text.
+     */
+    conversationTitle?: ConversationTitleRenderer
 }
+
+/** Renders one conversation title, inline: it sits in a single truncated line. */
+export type ConversationTitleRenderer = ComponentType<{ title: string }>
 
 const AguiRenderersContext = createContext<AguiRenderers>({})
 

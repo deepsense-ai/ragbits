@@ -1,4 +1,4 @@
-"""``POST /agui`` — the AG-UI run endpoint over the runtime, served by every deployment (ADR 0160).
+"""``POST /agui`` — the AG-UI run endpoint over the runtime, served by every deployment (ADR 0168).
 
 AG-UI is the common interface: any client that speaks it — the web channel's host app, a widget on
 a host page, a channel's own bridge, a script — starts a turn here. It is not a channel's route:
@@ -17,8 +17,9 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import AsyncIterator
+from typing import Any
 
-from ag_ui.core import RunAgentInput, RunErrorEvent
+from ag_ui.core import CustomEvent, RunAgentInput, RunErrorEvent
 from ag_ui.encoder import EventEncoder
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
@@ -26,7 +27,7 @@ from pydantic import ValidationError
 
 from rb2.core.config import max_request_bytes, sse_heartbeat_s, turns_per_hour
 from rb2.core.principal import Principal
-from rb2.core.runtime import AgentRuntime, ConversationBusy
+from rb2.core.runtime import AgentRuntime, ConversationBusy, RuntimeClosing
 
 from .identity import get_principal
 from .limits import FixedWindowLimit, enforce_cap, principal_key
@@ -35,7 +36,7 @@ logger = logging.getLogger("serve")
 
 #: The channel id a turn started over ``/agui`` is stamped with (``TurnContext.channel_id``,
 #: persisted on the usage row). Still ``"web"``, the id this endpoint was stamped with while the
-#: web channel served it: renaming the stamp would change what recorded turns mean (ADR 0160).
+#: web channel served it: renaming the stamp would change what recorded turns mean (ADR 0168).
 AGUI_TURN_CHANNEL = "web"
 
 
@@ -44,13 +45,33 @@ AGUI_TURN_CHANNEL = "web"
 #: real events — never hears of it. Its only audience is each hop's idle-timeout counter, which
 #: reads any bytes at all as "this response is alive".
 SSE_KEEP_ALIVE = ": keep-alive\n\n"
+#: The CUSTOM event a turn's stream opens with while it waits for the previous turn of its
+#: conversation to finish committing (ADR 0164): ``{"reason": "previous_turn_saving"}``.
+TURN_WAITING_EVENT = "ragbits.turn_waiting"
+
+
+class ClosingStreamingResponse(StreamingResponse):
+    """A ``StreamingResponse`` that closes its body iterator once the response ends, however it ends.
+
+    Starlette leaves the iterator to the garbage collector when the client disconnects, so the
+    generator's ``finally`` (which cancels the turn, ADR 0013) runs whenever it is finalized —
+    soon on some Python versions, much later on others. Closing it here stops the turn at once.
+    """
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            aclose = getattr(self.body_iterator, "aclose", None)
+            if aclose is not None:
+                await aclose()
 
 
 async def relay_turn(
     runtime: AgentRuntime, payload: RunAgentInput, principal: Principal, *, channel: str = AGUI_TURN_CHANNEL
 ) -> AsyncIterator[str]:
     """Encode one turn's typed events as SSE frames for the client — the HTTP half of
-    the seam (ADR 0034, ADR 0160): AG-UI→SSE is this endpoint's business, the turn is the runtime's.
+    the seam (ADR 0034, ADR 0168): AG-UI→SSE is this endpoint's business, the turn is the runtime's.
 
     The agent run lives on the runtime's producer task and reaches this generator only through
     the handle. That decoupling is what makes "stop" actually stop the agent (ADR 0013):
@@ -62,11 +83,46 @@ async def relay_turn(
     the producer, whose teardown/persist awaits run to completion.
     """
     encoder = EventEncoder()
+    interval = sse_heartbeat_s()
+    # Admission may wait for the conversation's previous turn to finish committing (ADR 0164). The
+    # runtime says so once the caller is authorized — never before, which would tell anyone that a
+    # save is in flight — and the writer sees "saving the previous reply" while the stream keeps
+    # its heartbeat. A disconnect while waiting cancels the admission like any other turn.
+    waiting = asyncio.Event()
+    admission = asyncio.ensure_future(runtime.run_turn(principal, payload, channel=channel, on_wait=waiting.set))
+    told = asyncio.ensure_future(waiting.wait())
+    watch = {admission, told}
+    admitted = False
     try:
-        handle = await runtime.run_turn(principal, payload, channel=channel)
+        while not admission.done():
+            done, _ = await asyncio.wait(watch, timeout=interval or None, return_when=asyncio.FIRST_COMPLETED)
+            if told in done:
+                watch = {admission}
+                yield encoder.encode(CustomEvent(name=TURN_WAITING_EVENT, value={"reason": "previous_turn_saving"}))
+            elif not done:
+                yield SSE_KEEP_ALIVE
+        admitted = True
+    finally:
+        told.cancel()
+        if not admitted:
+            # The client left while the turn was being admitted. One still waiting is cancelled;
+            # one admitted in the same instant — while this generator sat at a yield — has a handle
+            # nobody will read, and it must be stopped like any other abandoned turn.
+            if not admission.done():
+                admission.cancel()
+            elif not admission.cancelled() and admission.exception() is None:
+                admission.result().cancel()
+    try:
+        handle = admission.result()
     except ConversationBusy as busy:
         # The same wire the frontend has always read — the seam types it, the channel renders it.
         yield encoder.encode(RunErrorEvent(message=str(busy), code="conversation_busy"))
+        return
+    except RuntimeClosing:
+        # A shutdown refusing the turn, not a failure of it: nothing to log, a code to retry on.
+        yield encoder.encode(
+            RunErrorEvent(message="The server is restarting — please send your message again.", code="server_closing")
+        )
         return
     except Exception:
         # Pre-turn setup failed (the conversation lookup, the share check) — the seam raises,
@@ -82,7 +138,6 @@ async def relay_turn(
     # them: TurnHandle.__anext__ advances the delivered-prefix counter before its await, so
     # cancelling a pull mid-flight would make "delivered" a matter of heartbeat timing rather than
     # of the consumer coming back (see _Delivery in rb2.core.runtime).
-    interval = sse_heartbeat_s()
     pull: asyncio.Task | None = None
     try:
         while True:
@@ -100,7 +155,7 @@ async def relay_turn(
             pull = None
             yield encoder.encode(event)
     finally:
-        # If the client disconnected, Starlette cancels this generator here. Cancel the turn so
+        # If the client disconnected, the response closes this generator here. Cancel the turn so
         # the agent run is torn down (subprocess killed / stream aborted) and recorded as
         # cancelled — rather than running to completion server-side on a reply nobody will read.
         # A no-op when the turn already finished. The pending pull goes down with the stream —
@@ -151,9 +206,17 @@ def agui_router(runtime: AgentRuntime) -> APIRouter:
         # record is the more accurate shape and is deferred, not forgotten (ADR 0058).
         enforce_cap(turn_cap, principal_key(principal), detail="too many turns started recently; try again later")
         payload = await read_run_input(request)
-        return StreamingResponse(relay_turn(runtime, payload, principal), media_type="text/event-stream")
+        return ClosingStreamingResponse(relay_turn(runtime, payload, principal), media_type="text/event-stream")
 
     return router
 
 
-__all__ = ["AGUI_TURN_CHANNEL", "SSE_KEEP_ALIVE", "agui_router", "read_run_input", "relay_turn"]
+__all__ = [
+    "AGUI_TURN_CHANNEL",
+    "SSE_KEEP_ALIVE",
+    "TURN_WAITING_EVENT",
+    "ClosingStreamingResponse",
+    "agui_router",
+    "read_run_input",
+    "relay_turn",
+]

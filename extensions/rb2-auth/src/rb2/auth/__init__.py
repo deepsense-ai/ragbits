@@ -26,7 +26,7 @@ contributes:
 
 This package knows no issuer by name. Google, Slack and GitHub are distributions of their own —
 ``rb2-auth-google``, ``rb2-auth-slack``, ``rb2-auth-github`` — each registering an environment
-factory under the :data:`PROVIDERS_ENTRY_POINT` group (ADR 0157). Which sign-in providers a project
+factory under the :data:`PROVIDERS_ENTRY_POINT` group (ADR 0165). Which sign-in providers a project
 serves comes from those factories, ``OIDC_*`` and ``LOCAL_PASSWORD_AUTH`` unless the app states them
 itself, the way every other parameterized extension is configured::
 
@@ -121,7 +121,7 @@ EXTENSION_ID = "auth"
 
 #: The entry-point group a provider distribution registers under: each value is a zero-argument
 #: callable returning the :class:`~rb2.auth.registry.SignInProvider` its environment configures, or
-#: ``None`` when that issuer is not configured here (ADR 0157).
+#: ``None`` when that issuer is not configured here (ADR 0165).
 PROVIDERS_ENTRY_POINT = "rb2.auth.providers"
 
 #: How often the sweep below runs. Sessions and OAuth2 states are only ever filtered at read time,
@@ -373,7 +373,7 @@ def auth(
             # Behind the launcher the browser never reaches this extension's sign-in routes: the
             # launcher owns the session (ADR 0144) and names the providers it offers. What a client
             # is told reflects that authority; the registry's job here is the hook's factory lookup.
-            # The launcher's developer entry (ADR 0159) is offered only to an application that
+            # The launcher's developer entry (ADR 0167) is offered only to an application that
             # declares the provider it would land on — a non-debug build shows no button it refuses.
             offered = [
                 provider

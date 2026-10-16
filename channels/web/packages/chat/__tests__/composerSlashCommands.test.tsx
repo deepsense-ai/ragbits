@@ -15,7 +15,7 @@ const commands = [
 
 function mount() {
     const onSend = vi.fn()
-    const view = render(<Composer streaming={false} onSend={onSend} onStop={() => {}} slashCommands={commands} />)
+    const view = render(<Composer sendBlocked={false} onSend={onSend} onStop={() => {}} slashCommands={commands} />)
     const ui = within(view.container)
     const box = ui.getByLabelText('Message the agent') as HTMLTextAreaElement
     return { ui, box, onSend }
@@ -89,7 +89,7 @@ describe('Composer slash suggestions', () => {
         const { ui, box } = mount()
         fireEvent.change(box, { target: { value: '/zzz' } })
         expect(ui.queryByRole('listbox')).toBeNull()
-        const bare = render(<Composer streaming={false} onSend={() => {}} onStop={() => {}} />)
+        const bare = render(<Composer sendBlocked={false} onSend={() => {}} onStop={() => {}} />)
         fireEvent.change(within(bare.container).getByLabelText('Message the agent'), { target: { value: '/' } })
         expect(within(bare.container).queryByRole('listbox')).toBeNull()
     })

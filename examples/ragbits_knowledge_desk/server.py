@@ -32,7 +32,7 @@ from chat import KnowledgeDesk
 from rb2.adapters.ragbits import serve_chat_interface
 from rb2.web import WebChannel
 
-# The web channel first (ADR 0160): no channel is on by default, and `serve_chat_interface` writes
+# The web channel first (ADR 0168): no channel is on by default, and `serve_chat_interface` writes
 # the interface's welcome and starters onto the web channel it finds — so it must already be there.
 app = rb2.create_app().add_channel(WebChannel().set_themes(["default", "ragbits", "ragbits-dark"], default="ragbits"))
 

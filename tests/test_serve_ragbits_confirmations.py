@@ -58,6 +58,22 @@ async def _collect(adapter, ctx) -> list:
 # --- the resume translation -----------------------------------------------------------------------
 
 
+@pytest.mark.asyncio
+async def test_an_interrupt_names_the_tool_call_it_holds():
+    from ragbits.core.llms.base import ToolCall
+
+    call = ToolCall(id="t1", type="function", name="send_email", arguments='{"to": "a@b.c"}')
+    agent = _StubAgent(
+        _handle([call, _REQUEST, "I need your approval first."], [{"role": "assistant", "content": "ok"}])
+    )
+
+    events = await _collect(RagbitsAgentAdapter(agent_factory=lambda: agent), _ctx(_run_input()))
+
+    finished = next(e for e in events if e.type == EventType.RUN_FINISHED)
+    (interrupt,) = finished.outcome.interrupts
+    assert interrupt.tool_call_id == "t1"
+
+
 @pytest.mark.parametrize(
     ("entry", "confirmed"),
     [

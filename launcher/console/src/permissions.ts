@@ -35,7 +35,7 @@ export const ANNOTATIONS_MANAGE = 'annotations.manage'
 // a different plane from anything in this file.
 export const PROJECT_SCOPES_READ = 'project_scopes.read'
 export const PROJECT_SCOPES_MANAGE = 'project_scopes.manage'
-// A project's runtime feature flags (ADR 0158): the switch on the Plugins page.
+// A project's runtime feature flags (ADR 0166): the switch on the Plugins page.
 export const FEATURES_READ = 'features.read'
 export const FEATURES_MANAGE = 'features.manage'
 
@@ -234,7 +234,7 @@ export const WORKFLOWS_RUN = 'workflows.run'
 // project-scoped on its own — run without read offers nothing, since the page cannot be opened.
 export const SIMULATIONS_READ = 'simulations.read'
 export const SIMULATIONS_RUN = 'simulations.run'
-// Tools (ADR 0161): read lists a project's declared tools; run calls one for real, as the operator.
+// Tools (ADR 0169): read lists a project's declared tools; run calls one for real, as the operator.
 export const TOOLS_READ = 'tools.read'
 export const TOOLS_RUN = 'tools.run'
 

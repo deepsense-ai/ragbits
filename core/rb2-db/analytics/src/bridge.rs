@@ -47,7 +47,7 @@ pub fn calculate(operation: &str, data: Value) -> Result<Value> {
         "total_tokens" => json!(total_tokens(&data)),
         "labels" => json!(labels_with_roles(&data)),
         "turns" => {
-            let (turns, subagents) = turn_facts(
+            let (turns, subagents, spend) = turn_facts(
                 &rows(&data, "turn_rows")?,
                 &rows(&data, "call_rows")?,
                 &rows(&data, "event_rows")?,
@@ -57,7 +57,8 @@ pub fn calculate(operation: &str, data: Value) -> Result<Value> {
             let conversation = string(&data, "conversation_id").unwrap_or("");
             let agent = string(&data, "agent").unwrap_or("");
             json!({"turns": turns.iter().map(|turn| turn.row(tenant, conversation, agent)).collect::<Vec<_>>(),
-                "subagents": subagents.iter().map(|sub| sub.row(tenant, conversation, agent)).collect::<Vec<_>>()})
+                "subagents": subagents.iter().map(|sub| sub.row(tenant, conversation, agent)).collect::<Vec<_>>(),
+                "spend": spend.iter().map(|group| group.row(tenant, conversation, agent)).collect::<Vec<_>>()})
         }
         "conversation" => {
             // Public fact dates share the scanner's policy: a missing offset means UTC.

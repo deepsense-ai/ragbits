@@ -76,6 +76,8 @@ def calculation_row(row: dict, *, table: str = "conversations") -> dict:
         "llm_calls": (
             "provider",
             "model",
+            "purpose",
+            "agent_id",
             "input_tokens",
             "output_tokens",
             "cached_tokens",

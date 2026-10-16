@@ -650,6 +650,7 @@ mod gate {
             &state.registry,
             subject,
             admin_accounts::SessionOrigin::Password,
+            crate::config::DEFAULT_SESSION_TTL,
         )
         .unwrap()
     }
@@ -815,6 +816,7 @@ mod gate {
             &state.registry,
             "ada@corp",
             admin_accounts::SessionOrigin::Password,
+            crate::config::DEFAULT_SESSION_TTL,
         )
         .unwrap();
         let cookie = format!("{}={session}", admin_accounts::SESSION_COOKIE);
@@ -844,6 +846,7 @@ mod gate {
             &state.registry,
             "ada@corp",
             admin_accounts::SessionOrigin::Password,
+            crate::config::DEFAULT_SESSION_TTL,
         )
         .unwrap();
         let cookie = format!("{}={session}", admin_accounts::SESSION_COOKIE);
@@ -882,6 +885,7 @@ mod gate {
             &state.registry,
             "ada@corp",
             admin_accounts::SessionOrigin::Redirect,
+            crate::config::DEFAULT_SESSION_TTL,
         )
         .unwrap();
         let cookie = format!("{}={session}", admin_accounts::SESSION_COOKIE);
@@ -1732,6 +1736,7 @@ mod gate {
             &state.registry,
             "ada@corp",
             admin_accounts::SessionOrigin::Password,
+            crate::config::DEFAULT_SESSION_TTL,
         )
         .unwrap();
         let cookie = format!("{}={session}", admin_accounts::SESSION_COOKIE);
@@ -1743,7 +1748,7 @@ mod gate {
     }
 
     /// "Her session leaked — reset her password" must actually end the
-    /// leaked session, not leave it live for the rest of its 24-hour TTL.
+    /// leaked session, not leave it live for the rest of its TTL.
     #[tokio::test]
     async fn a_password_reset_ends_the_subjects_live_sessions() {
         let state = state();
@@ -2111,7 +2116,7 @@ mod gate {
         }
     }
 
-    /// Tools (ADR 0161): listing passes `tools.read`, calling passes `tools.run`, neither implies
+    /// Tools (ADR 0169): listing passes `tools.read`, calling passes `tools.run`, neither implies
     /// the other, both are narrowed to the project in the path, and a call is shape-checked — its
     /// tool name, and a body carrying only arguments — before anything is signed.
     #[tokio::test]

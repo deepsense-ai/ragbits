@@ -82,7 +82,7 @@ _Avoid_: config (bare), extension config
 **Feature flag**:
 The runtime switch an application puts one extension behind (`behind_feature_flag(ext,
 default=...)` in `configure`) and an operator turns on or off from the console; off, the extension's
-routes, hooks and capability are gone and `features[id]` reads `{"enabled": false}` (ADR 0158). Never
+routes, hooks and capability are gone and `features[id]` reads `{"enabled": false}` (ADR 0166). Never
 a security slot or a channel, and never a per-user or per-tenant answer.
 _Avoid_: toggle, kill switch, feature config (that is the payload), declaration (that is boot-time)
 

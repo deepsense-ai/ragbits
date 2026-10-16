@@ -32,6 +32,8 @@ describe('ConversationView — a conversation is a pure function of its log', ()
         render(<ConversationView items={itemsOf('planning')} />)
         expect(screen.getByText('Make a plan')).toBeInTheDocument()
         expect(screen.getByText('Run the tests')).toBeInTheDocument()
+        fireEvent.click(screen.getByRole('button', { name: /search_docs/ }))
+        fireEvent.click(screen.getByRole('button', { name: /Show 2 earlier/ }))
         expect(screen.getByText('search_docs')).toBeInTheDocument()
         expect(screen.getByText('summarize')).toBeInTheDocument()
         expect(

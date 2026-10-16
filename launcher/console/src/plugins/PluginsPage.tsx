@@ -1,6 +1,6 @@
 /**
  * The extensions a project announces from its live configuration, and — for the ones its
- * application put behind a feature flag (ADR 0158) — the switch that turns one on or off while the
+ * application put behind a feature flag (ADR 0166) — the switch that turns one on or off while the
  * project runs.
  *
  * The list comes from the launcher's `/api/plugins`; the flags from the project itself, through the

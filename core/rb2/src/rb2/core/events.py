@@ -39,6 +39,16 @@ ARTIFACT_EVENT = "ragbits.artifact"
 # frontend already folds ACTIVITY_SNAPSHOT/ACTIVITY_DELTA into one item patched in place.
 SUBAGENTS_ACTIVITY = "SUBAGENTS"
 
+# How full the conversation's context is, against its budget (ADR 0157). Sent after every run and
+# every compaction between runs, so the last one in the log is the gauge after a reload.
+CONTEXT_USAGE_EVENT = "ragbits.context_usage"
+# A compaction of the conversation's memory (ADR 0157): ``phase="started"`` while it runs, then
+# ``phase="done"`` with the summary, which the chat shows as a divider above the next answer.
+COMPACTION_EVENT = "ragbits.compaction"
+# How to show a tool call (ADR 0162): a readable label, what the call was asked, whether it failed.
+# AG-UI names a call by its function and carries its result as a bare string, with no failure flag.
+TOOL_DISPLAY_EVENT = "ragbits.tool_display"
+
 
 def new_id() -> str:
     return uuid.uuid4().hex
@@ -127,6 +137,59 @@ def text_message(text: str, message_id: str | None = None) -> list[BaseEvent]:
         TextMessageContentEvent(message_id=mid, delta=text),
         TextMessageEndEvent(message_id=mid),
     ]
+
+
+def context_usage_event(*, used_tokens: int, budget_tokens: int, window_tokens: int, resolved: bool) -> CustomEvent:
+    """``ragbits.context_usage`` — the context gauge. ``resolved=False``: the window is a guess."""
+    return CustomEvent(
+        name=CONTEXT_USAGE_EVENT,
+        value={
+            "used_tokens": used_tokens,
+            "budget_tokens": budget_tokens,
+            "window_tokens": window_tokens,
+            "resolved": resolved,
+        },
+    )
+
+
+def tool_display_event(
+    tool_call_id: str, *, label: str | None = None, detail: str | None = None, failed: bool | None = None
+) -> CustomEvent:
+    """``ragbits.tool_display`` for a call that has started; the parts left out keep what an earlier one said."""
+    value: dict[str, Any] = {"toolCallId": tool_call_id}
+    if label is not None:
+        value["label"] = label
+    if detail is not None:
+        value["detail"] = detail
+    if failed is not None:
+        value["failed"] = failed
+    return CustomEvent(name=TOOL_DISPLAY_EVENT, value=value)
+
+
+def compaction_started_event(reason: str) -> CustomEvent:
+    """``ragbits.compaction`` while a compaction runs; ``reason`` is ``auto`` or ``manual``."""
+    return CustomEvent(name=COMPACTION_EVENT, value={"phase": "started", "reason": reason})
+
+
+def compaction_event(
+    *, reason: str, before_tokens: int, after_tokens: int, summary: str | None, prepared: bool
+) -> CustomEvent:
+    """``ragbits.compaction`` once memory was compacted.
+
+    ``prepared``: it started from the summary prepared in the background — with no model call for an
+    automatic compaction, with one folding in what that summary does not cover for a ``/compact``.
+    """
+    return CustomEvent(
+        name=COMPACTION_EVENT,
+        value={
+            "phase": "done",
+            "reason": reason,
+            "before_tokens": before_tokens,
+            "after_tokens": after_tokens,
+            "summary": summary,
+            "prepared": prepared,
+        },
+    )
 
 
 def usage_event(usage_by_model: dict[str, dict[str, Any]]) -> CustomEvent:

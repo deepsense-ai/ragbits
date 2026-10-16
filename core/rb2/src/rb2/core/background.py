@@ -1,4 +1,4 @@
-"""Background tasks: work an application starts with the server and does not wait for (ADR 0162).
+"""Background tasks: work an application starts with the server and does not wait for (ADR 0170).
 
 A background task is declared on the app, started once the host's lifespan has entered every
 extension and mount, and cancelled before they unwind — the same window a channel runs in. Startup

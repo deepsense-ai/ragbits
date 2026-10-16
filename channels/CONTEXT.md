@@ -12,20 +12,20 @@ The extension part a user talks to an agent through — a transport that admits 
 runtime one user message per turn and renders the resulting events however its medium can. One
 extension is at most one channel, named by the extension's id; it imports only the runtime and
 never vouches for a principal. None is on by default: an application adds its channels —
-`add_channel(...)`, one per id — and reads one back with `channel(id)` (ADR 0160). An app with no
+`add_channel(...)`, one per id — and reads one back with `channel(id)` (ADR 0168). An app with no
 channel is allowed and serves the welcome screen.
 _Avoid_: endpoint, transport (bare), adapter (how an agent runs), frontend
 
 **Channel handler**:
 An agent function that serves only the turns one channel admits — `app.agent(name=..., channel=id,
 handler=...)`, added to an agent already registered, whose first registration serves every other
-channel (ADR 0163). It shares the agent's framework, roster and conversations. Every agent function
+channel (ADR 0171). It shares the agent's framework, roster and conversations. Every agent function
 reads the channel off `user_context.channel_id`.
 _Avoid_: channel agent, per-channel agent, route
 
 **AG-UI endpoint**:
 `POST /agui` — the common interface every client and channel consumes to start a turn, served by
-`rb2.serve` on every server whether or not any channel was added (ADR 0160). Not a channel's
+`rb2.serve` on every server whether or not any channel was added (ADR 0168). Not a channel's
 route; a turn started there is still stamped with the channel id `web`.
 _Avoid_: the web channel's endpoint, chat API, `/agui` channel
 
@@ -42,7 +42,7 @@ _Avoid_: capability, hooks, lifecycle
 
 **Web channel**:
 The channel that ships in the wheel: the host app it serves and the `/api/config` that app boots
-on. Off until an application adds it (`add_channel(WebChannel()...)`, ADR 0160); its `WebChannel`
+on. Off until an application adds it (`add_channel(WebChannel()...)`, ADR 0168); its `WebChannel`
 holds its dist and its UI payload, and nothing in the environment configures it. It publishes the
 application's upload policy but does not own it, and it does not own the AG-UI endpoint.
 _Avoid_: the frontend, chat backend, HTTP channel, UI config (as the app's)
@@ -63,7 +63,7 @@ _Avoid_: frontend dir, bundle, build (bare)
 What the web channel serves as `/api/config.ui` for the host app to render around the conversation
 — title, welcome text, conversation starters, themes, the console link (`UIConfig`), plus the
 upload policy it publishes for the application and the derived web-surface ids. The web channel's,
-not the application's (ADR 0160).
+not the application's (ADR 0168).
 _Avoid_: UI config (as the app's), app settings, frontend config
 
 **Host app**:
@@ -122,6 +122,12 @@ _Avoid_: bundle (the host app's built output), npm package (the name, not the ou
 The embeddable chat UI, mounted *full* (page-owning) or *embedded* (box-filling); each mounted
 widget owns its own conversation, state, theme and scrolling.
 _Avoid_: chat component, ChatWidget (the code name), embed
+
+**Local transcript**:
+A turn this browser streamed, kept in its IndexedDB under the signed-in user and keyed by run id,
+shown in place of the server's saved copy of that turn when the conversation is opened here again
+(ADR 0159). Opt-in per widget; never sent to the server.
+_Avoid_: offline cache, client history, local history
 
 **Popup**:
 A messenger-style corner launcher that opens an embedded widget in a floating card whose

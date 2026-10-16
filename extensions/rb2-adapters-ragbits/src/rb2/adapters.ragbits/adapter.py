@@ -422,7 +422,7 @@ class RagbitsAgentAdapter:
                 yield event
         finally:
             reset_artifact_sink(token)
-        yield run_finished(run_input, mapper.confirmations)
+        yield run_finished(run_input, mapper.confirmations, mapper.confirmation_calls)
 
 
 @dataclass
@@ -560,7 +560,7 @@ class RagbitsFunctionAdapter:
         finally:
             reset_artifact_sink(token)
             reset_pending_confirmations(approvals_token)
-        yield run_finished(run_input, mapper.confirmations)
+        yield run_finished(run_input, mapper.confirmations, mapper.confirmation_calls)
 
 
 def build_adapter(registration: AgentRegistration) -> RagbitsFunctionAdapter:

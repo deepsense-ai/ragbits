@@ -1,4 +1,4 @@
-"""The web channel's UI payload: what the host app renders around the conversation (ADR 0160).
+"""The web channel's UI payload: what the host app renders around the conversation (ADR 0168).
 
 Served under ``/api/config["ui"]`` by :class:`rb2.web.WebChannel`. Kept free of FastAPI and of
 ``rb2.serve`` so the application object can name it without importing the HTTP layer.
@@ -59,7 +59,7 @@ class UIConfig:
     themes: list[str] = field(default_factory=lambda: ["deepsense", "deepsense-dark", "deepsense-system", "default"])
     default_theme: str = "deepsense"
     # Where the deployment's admin console lives (ADR 0142). ``None`` publishes nothing and the
-    # widget offers no console link. Never read from the environment (ADR 0160): the launcher hands
+    # widget offers no console link. Never read from the environment (ADR 0168): the launcher hands
     # a supervised project its console's URL as ``RAGBITS_CONSOLE_URL`` and the main file passes it.
     console_url: str | None = None
 

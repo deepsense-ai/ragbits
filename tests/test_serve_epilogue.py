@@ -9,7 +9,8 @@ Covers the seam added on top of write-time annotations (ADR 0018):
   producer that raises is dropped best-effort;
 * an **errored** turn skips after-phase classification and emits no card, but still persists its
   already-computed ``before``-phase labels (ADR 0018);
-* a client disconnect **during the inline classify** cancels it mid-flight and stores nothing.
+* a client disconnect **during the inline classify** no longer cancels it: the commit finishes and
+  the labels are stored (ADR 0164).
 
 Runs on the shared embedded database (``db_conn`` fixture). The agent is a stub adapter and the
 classifiers are plain callables — no SDK, no network, no API keys.
@@ -319,23 +320,25 @@ async def _post_agui_disconnect_when(app, payload: dict, ready: asyncio.Event, *
     await asyncio.wait_for(task, timeout=deadline)
 
 
-async def test_disconnect_during_inline_classify_cancels_it_and_stores_nothing(db_conn, tenant, monkeypatch):
-    """A client disconnect while the inline (epilogue) classify is in flight cancels it mid-flight —
-    the classifier sees ``CancelledError`` and nothing is stored (annotation is best-effort)."""
+async def test_disconnect_during_inline_classify_lets_it_finish_and_store(db_conn, tenant, monkeypatch):
+    """A client disconnect once the reply is delivered no longer cancels the after-commit work
+    (ADR 0164): the inline classify the disconnect lands on runs to completion and its labels are
+    stored — the commit finishes whether anyone is listening or not."""
     monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
     monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
 
     started = asyncio.Event()
+    proceed = asyncio.Event()
     saw_cancel = asyncio.Event()
 
     async def classify(text: TurnText) -> str:
         started.set()
         try:
-            await asyncio.Event().wait()  # block until the disconnect cancels us
+            await proceed.wait()
         except asyncio.CancelledError:
             saw_cancel.set()
             raise
-        return "compensation"  # unreachable
+        return "compensation"
 
     annotators = {"topic": Annotator(labels=("compensation", "other"), classify=classify, version="v1")}
     app = build_fastapi_app(
@@ -348,9 +351,14 @@ async def test_disconnect_during_inline_classify_cancels_it_and_stores_nothing(d
 
     async with app.router.lifespan_context(app):
         await _post_agui_disconnect_when(app, _run_payload("c1", "what is the salary of X?"), started)
+        proceed.set()  # the classify outlives its stream
+        for _ in range(100):
+            if _annotations(db_conn, tenant, "c1"):
+                break
+            await asyncio.sleep(0.02)
 
-    assert saw_cancel.is_set()  # the in-flight classify was actually cancelled
-    assert _annotations(db_conn, tenant, "c1") is None  # no store — the classify never returned
+    assert not saw_cancel.is_set()
+    assert _annotations(db_conn, tenant, "c1")["topic"]["main"] == "compensation"
 
 
 # --- classify_inline decoupling (ADR 0018) ------------------------------

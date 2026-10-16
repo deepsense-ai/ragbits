@@ -159,6 +159,12 @@ export function AnalyticsGuide({ open, onClose }: { open: boolean; onClose: () =
                         One row per sub-agent invoked in a turn, unique per conversation, turn and sub-agent.
                         Count rows to see which sub-agents do the work.
                     </Term>
+                    <Term name="Spend by purpose">
+                        One row per turn and call purpose: the model calls a turn made, split by what each was
+                        for. <code>answer</code> is the agent's own run; <code>compaction</code>, a title or a
+                        sub-agent are what the turn cost besides it. Sum <code>cost_usd</code> by{' '}
+                        <code>purpose</code> to see where the money goes.
+                    </Term>
                 </Section>
 
                 <hr />

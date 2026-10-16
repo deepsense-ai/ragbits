@@ -18,7 +18,7 @@ dependencies = [
 ]
 
 # No `rb2.extensions` entry point: the web channel ships in the wheel but is off until an
-# application adds it (`RagbitsApp.add_channel(WebChannel()...)`, ADR 0160).
+# application adds it (`RagbitsApp.add_channel(WebChannel()...)`, ADR 0168).
 
 [project.scripts]
 ragbits-ui = "rb2.ui_build:main"

@@ -1,4 +1,4 @@
-//! The developer sign-in (ADR 0159): a console sign-in provider with no issuer, for a launcher
+//! The developer sign-in (ADR 0167): a console sign-in provider with no issuer, for a launcher
 //! only this machine can reach.
 //!
 //! There is still one sign-in (ADR 0144). The developer provider is an entry in
@@ -309,6 +309,7 @@ mod tests {
         state.config.write().await.server.console_auth = Some(crate::config::ConsoleAuthConfig {
             shared: shared.then(crate::shared_auth::Config::default),
             providers: vec![developer()],
+            session_ttl_hours: None,
         });
         state
     }

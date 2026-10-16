@@ -7,6 +7,7 @@ fn scan_of(conversations: Vec<Value>, turns: Vec<Value>) -> ScanResult {
         turn_points: Vec::new(),
         annotations: Vec::new(),
         subagents: Vec::new(),
+        spend: Vec::new(),
         dimensions: Vec::new(),
         agents: Vec::new(),
         summary: json!({}),
@@ -327,6 +328,67 @@ fn bridge_annotation_dates_accept_naive_utc_and_preserve_aware_offsets() {
         assert_eq!(result[1]["time_exact"], json!(0));
         assert_eq!(result[0]["dim_seen_count"], json!(3));
     }
+}
+
+fn turn_row(turn_index: i64) -> RowRead {
+    RowRead {
+        key: vec![json!("t"), json!("c"), json!(turn_index), json!(0)],
+        value: json!({"created_at": "2026-08-01T12:00:00+00:00"}),
+    }
+}
+
+fn call_row(turn_index: i64, value: Value) -> RowRead {
+    RowRead { key: vec![json!("t"), json!("c"), json!(turn_index), json!(0)], value }
+}
+
+/// Every model call of a turn is billed to the purpose that made it: the agent's own run is
+/// `answer`, a legacy compaction row (no `purpose`, `agent_id = "compaction"`) is `compaction`,
+/// and a group with no priced call reports unknown spend rather than zero.
+#[test]
+fn turn_facts_split_spend_by_purpose() {
+    let calls = vec![
+        call_row(0, json!({"model": "m", "input_tokens": 10, "output_tokens": 1, "cost_usd": 0.5})),
+        call_row(
+            0,
+            json!({"model": "m", "purpose": "title", "input_tokens": 3, "output_tokens": 1, "cost_usd": 0.1}),
+        ),
+        call_row(
+            0,
+            json!({"model": "m", "agent_id": "compaction", "input_tokens": 5, "output_tokens": 1}),
+        ),
+    ];
+    let (_facts, _subagents, spend) =
+        turn_facts(&[turn_row(0)], &calls, &[], &mut || Ok(false)).unwrap();
+    let by: BTreeMap<_, _> =
+        spend.iter().map(|s| (s.purpose.as_str(), (s.calls, s.cost_usd))).collect();
+    assert_eq!(by["answer"], (1, Some(0.5)));
+    assert_eq!(by["title"], (1, Some(0.1)));
+    assert_eq!(by["compaction"], (1, None));
+}
+
+#[test]
+fn an_empty_purpose_is_read_as_missing() {
+    let calls = vec![call_row(0, json!({"model": "m", "purpose": "", "cost_usd": 0.2}))];
+    let (_facts, _subagents, spend) =
+        turn_facts(&[turn_row(0)], &calls, &[], &mut || Ok(false)).unwrap();
+    assert_eq!(spend.iter().map(|s| s.purpose.as_str()).collect::<Vec<_>>(), ["answer"]);
+}
+
+#[test]
+fn turn_model_comes_from_answer_calls_while_billing_covers_every_call() {
+    let calls = vec![
+        call_row(0, json!({"provider": "openai", "model": "a", "cost_usd": 0.5})),
+        call_row(
+            0,
+            json!({"provider": "openai", "model": "b", "purpose": "title", "cost_usd": 0.1}),
+        ),
+    ];
+    let (facts, _subagents, _spend) =
+        turn_facts(&[turn_row(0)], &calls, &[], &mut || Ok(false)).unwrap();
+    assert_eq!(facts[0].model.as_deref(), Some("a"));
+    assert_eq!(facts[0].provider.as_deref(), Some("openai"));
+    assert_eq!(facts[0].billed_calls, 2);
+    assert_eq!(facts[0].cost_usd, Some(0.6));
 }
 
 /// The frozen Python reference, through this module's own storage seam.

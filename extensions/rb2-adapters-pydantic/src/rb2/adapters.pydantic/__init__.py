@@ -11,12 +11,15 @@ from .adapter import (
     build_pydantic_adapter,
 )
 from .connected_tools import build_context, build_tools
+from .recording import RecordingModel, llm_call_rows
 
 __all__ = [
     "PydanticAgentAdapter",
     "PydanticFunctionAdapter",
+    "RecordingModel",
     "build_adapter",
     "build_context",
     "build_tools",
+    "llm_call_rows",
     "build_pydantic_adapter",
 ]

@@ -168,7 +168,7 @@ class OAuth2AuthenticationBackend:
         return self._token_field(await self._redeem(code, code_verifier), "id_token")
 
     async def exchange_code_for_access_token(self, code: str, code_verifier: str | None = None) -> str | None:
-        """Redeem ``code`` for an access token, for an issuer that mints no ID token (ADR 0157).
+        """Redeem ``code`` for an access token, for an issuer that mints no ID token (ADR 0165).
 
         The token is the caller's to present to the issuer's own API *during this sign-in* and then
         drop — it is never handed to :meth:`authenticate_with_claims`, so it cannot reach a session

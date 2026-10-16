@@ -84,7 +84,7 @@ class DeclaredScopeSource:
 
     async def set_user_grants(self, tenant_key: str, user_id: str, scopes: Sequence[str], db: Database) -> None:
         """Core's :class:`rb2.core.scopes.ScopeGrants`: one person's direct grants, replaced whole
-        and with no deny left over — what the developer sign-in records (ADR 0159). An unknown
+        and with no deny left over — what the developer sign-in records (ADR 0167). An unknown
         scope is the store's :class:`~rb2.permissions.store.PermissionsError`."""
         await PermissionStore(db, self._declared()).aset_user_scopes(tenant_key, user_id, scopes, [])
 

@@ -7,12 +7,14 @@ general form of "the turn wants to say one more thing once it's done": the first
 :func:`annotations_card` (surface the write-time classification as a card), but usage summaries,
 suggested replies, moderation notices, etc. are just more producers.
 
-Producers are **async** and run on the event loop inside the turn's producer task, so a client
-disconnect cancels them mid-flight (the work they trigger — an LLM/API call — aborts rather than
-running on). Each is best-effort: a producer that raises is logged and skipped, and the committed
-turn is unaffected. Emitting into the stream means it stays open for the producer's latency (that is
-the "follow-up" delay) — so the epilogue is opt-in; an app that registers none keeps the persist path
-unchanged (annotation, if any, runs off-path in the background as before).
+Producers are **async** and run on the event loop inside the turn's producer task. They only speak
+to the stream, so a turn whose consumer has detached skips them; the after-commit hooks before them
+are part of the turn's commit and finish either way (ADR 0164). Work that should not wait for the
+commit at all belongs in an after-reply producer (``rb2.core.after_reply``). Each is best-effort:
+a producer that raises is logged and skipped, and the committed turn is unaffected. Emitting into
+the stream means it stays open for the producer's latency (that is the "follow-up" delay) — so the
+epilogue is opt-in; an app that registers none keeps the persist path unchanged (annotation, if any,
+runs off-path in the background as before).
 
 Epilogue events are adapter-independent: the server injects them onto the SSE queue *after* the
 adapter's reply stream ends (``AgentRuntime._produce_turn`` in ``rb2/core/runtime.py``), so they reach the client on

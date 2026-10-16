@@ -1,6 +1,6 @@
 # rb2-analytics
 
-Project analytics as a serve extension: four flat fact tables over records core already writes,
+Project analytics as a serve extension: five flat fact tables over records core already writes,
 one HTTP route, and a drag-and-drop pivot dashboard the launcher serves. **Per project** — a scan covers
 a project's whole database, every agent it registers included.
 
@@ -18,12 +18,13 @@ python -m rb2.analytics --db /tmp/analytics.redb seed --conversations 400 --days
 | Table | Grain | Carries |
 | --- | --- | --- |
 | `conversations` | one row per conversation | tokens, spend, latency, turns, and each dimension's primary label as `ann_<dimension>` |
-| `turns` | one row per turn | messages, duration, reported usage, billable usage and cost |
+| `turns` | one row per turn | messages, duration, reported usage, billable usage and cost (every call of the turn, product calls included); `provider`/`model` from the agent's own calls only |
 | `annotations` | one row per `(conversation, dimension, label, role)` | multi-label detail, the sticky `seen` history, and the drift between them |
 | `subagents` | one row per `(conversation, turn, sub-agent)` | sub-agent activity without multiplying turn usage |
+| `spend` | one row per `(conversation, turn, purpose)` | billed calls, tokens and cost split by what each model call was for — `answer` for the agent's own run, `compaction`, or a product-defined purpose such as `title` |
 
-Spend lives at its two natural additive grains: once per turn and folded once per conversation. It
-never appears on `annotations` or `subagents`. A conversation with three annotation dimensions
+Spend lives at its natural additive grains: once per turn, split once per `(turn, purpose)`, and
+folded once per conversation. It never appears on `annotations` or `subagents`. A conversation with three annotation dimensions
 produces three or more annotation rows, so putting `cost_usd` there would charge it repeatedly — and
 a pivot UI would happily do exactly that when someone dragged the field into the wrong box. Splitting
 the grains is what makes the mistake impossible rather than documented.
@@ -82,7 +83,7 @@ patterns pay for their own index tables, and none exists yet.
 
 So the scan merge-reads the keyspaces in bounded chunks. A 10-second deadline and client
 disconnect are checked between chunks and rows; `limit` (default 10 000) caps total rows retained
-across the four response tables. Only whole conversations are retained, so their detail remains
+across the five response tables. Only whole conversations are retained, so their detail remains
 complete, while the streaming summary continues over the project. A stopped scan reports its reason
 and `summary.complete: false`; a capped payload reports `truncated: true` in the panel header.
 
@@ -127,7 +128,7 @@ may not. (The launcher's own API still calls its entries "agents".)
 mise run analytics:dashboard    # seed, build, serve, and print the URL
 ```
 
-The default nine panels are only a starting point. GridStack makes them movable and resizable; a
+The default ten panels — spend by purpose among them — are only a starting point. GridStack makes them movable and resizable; a
 panel can be removed, and `add panel` creates a fresh Perspective datagrid from any fact table.
 `save as default` stores the list, geometry and viewer configs per project in browser `localStorage`;
 `reset` returns to the shipped layout. None of this adds a backend write path.

@@ -280,14 +280,14 @@ async def booking_nudge(epilogue: Epilogue) -> list[BaseEvent]:
 app.set_epilogue(annotations_card, booking_nudge, classify_inline=True)
 
 
-# --- UI config: the web channel's, served from GET /api/config (ADR 0160) -------------------------
+# --- UI config: the web channel's, served from GET /api/config (ADR 0168) -------------------------
 
 # Serve the built chat UI same-origin with the API: one host means the OAuth2 session cookie set
 # by the sign-in callback is first-party for every fetch — no cross-origin cookie caveats.
 #
 # The checkout's own build when there is one; otherwise the dist the launcher or the agent image hands
 # down as `RAGBITS_FRONTEND_DIST` — read here, because the web channel reads nothing from the
-# environment itself (ADR 0160). `set_frontend` is an assertion about where the UI is, so a wrong
+# environment itself (ADR 0168). `set_frontend` is an assertion about where the UI is, so a wrong
 # path is a hard boot error by design: an unconditional checkout path would be a server that cannot
 # start until someone has run npm, and one that cannot start at all where the checkout does not
 # exist (an agent image, where the dist is `/app/ui`). With neither, `None` is headless — the API

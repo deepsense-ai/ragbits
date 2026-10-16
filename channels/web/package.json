@@ -32,6 +32,7 @@
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",
     "@vitejs/plugin-react": "^4.5.0",
+    "fake-indexeddb": "^6.2.5",
     "jsdom": "^26.0.0",
     "tailwindcss": "^4.1.10",
     "typescript": "^5.8.0",

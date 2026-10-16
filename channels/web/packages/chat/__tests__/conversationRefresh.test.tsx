@@ -70,3 +70,40 @@ it('polls nothing without an open conversation', async () => {
     await nextPoll()
     expect(activity).not.toHaveBeenCalled()
 })
+
+it('adopts the change made by this tab’s own turn even when the turn ends while the tab is hidden', async () => {
+    const { client } = clientAnswering('t1', 't2')
+    const onRefresh = vi.fn(async () => true)
+    const { rerender } = renderHook(
+        ({ idle }) => useConversationRefresh({ client, threadId: 'c1', idle, onRefresh }),
+        { initialProps: { idle: true } }
+    )
+    await settle()
+    rerender({ idle: false })
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    rerender({ idle: true })
+    await settle()
+    visibility.mockReturnValue('visible')
+    await act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'))
+    })
+    await settle()
+    expect(onRefresh).not.toHaveBeenCalled()
+})
+
+it('adopts this tab’s own turn when a visibility check overtakes the adoption', async () => {
+    const { client } = clientAnswering('t1', 't2')
+    const onRefresh = vi.fn(async () => true)
+    const { rerender } = renderHook(
+        ({ idle }) => useConversationRefresh({ client, threadId: 'c1', idle, onRefresh }),
+        { initialProps: { idle: true } }
+    )
+    await settle()
+    rerender({ idle: false })
+    rerender({ idle: true })
+    await act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'))
+    })
+    await settle()
+    expect(onRefresh).not.toHaveBeenCalled()
+})

@@ -1,4 +1,4 @@
-"""Explicit, inspectable declarations of application-owned tools (ADR 0128, ADR 0161).
+"""Explicit, inspectable declarations of application-owned tools (ADR 0128, ADR 0169).
 
 :func:`declare_tool` needs only a function or unbound method. Binding happens after the
 application has resolved dependencies and access. No SDK types or application policy live here.

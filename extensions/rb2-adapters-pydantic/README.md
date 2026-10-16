@@ -13,5 +13,21 @@ Two shapes:
   event stream from `Agent.run_stream_events`. This package translates those events to AG-UI and
   harvests the new memory blob + usage from the terminal `AgentRunResultEvent`.
 
+## Billing a product's own model calls
+
+`RecordingModel(model, purpose="title")` wraps a pydantic-ai model so every request it makes is
+billed to the running turn under that `purpose` (`rb2.record_llm_calls`, ADR 0163). Use it for a
+model the product calls on the turn's behalf — a title generator, memory extraction, redaction.
+`llm_call_rows(responses, purpose=...)` builds the same `llm_calls` rows from `ModelResponse`s you
+already hold, for a call made outside a wrapped model.
+
+> **Warning:** never wrap the agent's own model. The adapter already records the agent's
+> responses, so a wrapped agent model bills every call twice. `purpose=None` is the agent's own
+> run; do not use the purpose `answer` either — analytics shows `None` under that name.
+
+A stream is recorded when its consumer exits, so its `duration_ms` runs until then. An aborted
+stream records whatever usage it had received; OpenAI sends usage in the last chunk, so an early
+abort can record 0 tokens.
+
 `rb2.core.registration` resolves this module automatically for `framework="pydantic_ai"`;
 see `examples/pydantic_travel/server.py` for the end-to-end flow.

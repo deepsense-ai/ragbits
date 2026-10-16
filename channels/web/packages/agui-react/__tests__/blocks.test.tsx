@@ -78,3 +78,16 @@ describe('UserBlock attributes a write-shared turn to its author (ADR 0017)', ()
         ).toBeNull()
     })
 })
+
+describe('UserBlock text', () => {
+    it('reads as the markup a host renderer passes, inside the same bubble', () => {
+        const item: UserItem = { kind: 'user', key: 'k', id: 'm1', text: 'call ⟦client⟧' }
+        const { container } = render(
+            <UserBlock item={item}>
+                call <mark>client</mark>
+            </UserBlock>
+        )
+        expect(container.querySelector('.agui-user-text mark')).toHaveTextContent('client')
+        expect(container.querySelector('.agui-user-text')).not.toHaveTextContent('⟦')
+    })
+})

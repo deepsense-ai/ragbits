@@ -1,5 +1,5 @@
 /**
- * The developer sign-in page (ADR 0159). Offered only when the launcher declares a
+ * The developer sign-in page (ADR 0167). Offered only when the launcher declares a
  * `kind = "developer"` provider, which it refuses to do off loopback.
  *
  * Two ways in: a remembered developer user, one click, or a new one described by the form —

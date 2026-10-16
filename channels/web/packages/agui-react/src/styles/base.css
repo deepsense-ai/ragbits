@@ -141,34 +141,179 @@
     color: var(--agui-ink);
 }
 
+/* ---------------------------------------------------------------------------
+ * Runs: the agent's work for a turn is a header and a line of nodes. Each node
+ * is a small round mark on the rail, centred on the first line of its block:
+ * `data-kind` on the row sets how far down that line sits (--agui-node-offset).
+ * ------------------------------------------------------------------------- */
+
+.agui-timeline {
+    --agui-node: 1.5rem;
+    --agui-node-gap: 0.875rem;
+}
+
 .agui-row {
     display: grid;
-    grid-template-columns: 0.875rem 1fr;
-    column-gap: 0.75rem;
+    grid-template-columns: var(--agui-node) minmax(0, 1fr);
+    column-gap: var(--agui-node-gap);
 }
+/* The user's turn sits on the right, its avatar beside it; the agent's runs keep the left rail. */
 .agui-row-user {
+    grid-template-columns: minmax(0, 1fr) var(--agui-node);
     padding-top: 1.25rem;
+}
+.agui-row-user > .agui-spine {
+    grid-column: 2;
+    grid-row: 1;
+}
+.agui-row-user > .agui-row-body {
+    grid-column: 1;
+    grid-row: 1;
+}
+/* The turn hugs its avatar: right-aligned and capped, whether or not the theme draws a bubble. */
+.agui-row-user .agui-user {
+    margin-left: auto;
+    width: fit-content;
+    max-width: 75%;
 }
 .agui-row-user:first-child {
     padding-top: 0;
 }
 
+.agui-run {
+    padding-top: 1.25rem;
+}
+.agui-run:first-child {
+    padding-top: 0;
+}
+.agui-run-steps {
+    position: relative;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+/* The rail, drawn per node so it runs from the first node to the last: each node but the first
+   reaches up to the one before, and each but the last down to the end of its row. */
+.agui-run-steps > .agui-row {
+    position: relative;
+}
+.agui-run-steps > .agui-row:not(:first-child)::before,
+.agui-run-steps > .agui-row:not(:last-child)::after {
+    content: '';
+    position: absolute;
+    left: calc(var(--agui-node) / 2 - 1px);
+    width: 2px;
+    background: var(--agui-line);
+}
+.agui-run-steps > .agui-row:not(:first-child)::before {
+    top: 0;
+    height: calc(var(--agui-node-offset, 0.125rem) + var(--agui-node) / 2);
+}
+.agui-run-steps > .agui-row:not(:last-child)::after {
+    top: calc(var(--agui-node-offset, 0.125rem) + var(--agui-node) / 2);
+    bottom: 0;
+}
+
 .agui-spine {
-    display: flex;
-    flex-direction: column;
+    position: relative;
+    z-index: 1;
+    display: inline-flex;
     align-items: center;
-    align-self: stretch;
+    justify-content: center;
+    width: var(--agui-node);
+    height: var(--agui-node);
+    margin-top: var(--agui-node-offset, 0.125rem);
+    box-sizing: border-box;
+    border: 1.5px solid var(--agui-line);
+    border-radius: 50%;
+    background: var(--agui-bg);
+}
+.agui-row-user .agui-spine {
+    border: none;
+    background: none;
+}
+/* The answer is the run's point: a filled node. */
+.agui-row[data-kind='text'] .agui-spine {
+    border-color: var(--agui-accent);
+    background: var(--agui-accent);
+}
+.agui-row[data-kind='text'] .agui-spine-icon {
+    color: var(--agui-accent-contrast);
+    opacity: 1;
+}
+.agui-row[data-kind='error'] .agui-spine {
+    border-color: var(--agui-alert);
+    background: var(--agui-alert-bg);
+}
+
+/* Where each block's first line sits, so its node centres on it: the space above that line plus
+   half its height, less half the node. The offsets are tokens measured against the blocks' own
+   padding and line heights; a theme that changes those sets its own (themes/*.css), and a change to
+   a block's padding or line height here moves its token with it. */
+.agui-timeline {
+    /* bubble padding-top + half its line */
+    --agui-node-offset-user: 0.625rem;
+    /* half the difference between the text line and the node */
+    --agui-node-offset-text: 0.125rem;
+    /* a header line as tall as the node: tool groups, steps, images */
+    --agui-node-offset-flush: 0;
+    /* the plan's eyebrow line (a padded card in ragbits) */
+    --agui-node-offset-plan: 0;
+    /* the reasoning toggle's line is shorter than the node */
+    --agui-node-offset-reasoning: -0.28rem;
+    /* artifact card padding + half its name line */
+    --agui-node-offset-artifact: 0.625rem;
+    /* Sources / reference card padding + half the eyebrow line */
+    --agui-node-offset-source: 0.72rem;
+    /* card padding (confirmation, error, escalation, sub-agents) + half the eyebrow line */
+    --agui-node-offset-card: 0.84rem;
+    /* the pending row's padding */
+    --agui-node-offset-pending: 0.25rem;
+}
+.agui-row[data-kind='user'] {
+    --agui-node-offset: var(--agui-node-offset-user);
+}
+.agui-row[data-kind='text'] {
+    --agui-node-offset: var(--agui-node-offset-text);
+}
+.agui-row[data-kind='plan'] {
+    --agui-node-offset: var(--agui-node-offset-plan);
+}
+.agui-row[data-kind='tools'],
+.agui-row[data-kind='step'],
+.agui-row[data-kind='image'] {
+    --agui-node-offset: var(--agui-node-offset-flush);
+}
+.agui-row[data-kind='reasoning'] {
+    --agui-node-offset: var(--agui-node-offset-reasoning);
+}
+.agui-row[data-kind='artifact'] {
+    --agui-node-offset: var(--agui-node-offset-artifact);
+}
+.agui-row[data-kind='reference'],
+.agui-row[data-kind='sources'] {
+    --agui-node-offset: var(--agui-node-offset-source);
+}
+.agui-row[data-kind='subagents'],
+.agui-row[data-kind='confirmation'],
+.agui-row[data-kind='escalation'],
+.agui-row[data-kind='error'],
+.agui-row[data-kind='activity'],
+.agui-row[data-kind='annotations'] {
+    --agui-node-offset: var(--agui-node-offset-card);
+}
+.agui-row[data-kind='pending'] {
+    --agui-node-offset: var(--agui-node-offset-pending);
 }
 
 /* The event-category icon at the margin. `data-category` selects the hue;
    kept faint so the rail reads as annotation, not content. */
 .agui-spine-icon {
-    margin-top: 0.5rem;
-    width: 0.875rem;
-    height: 0.875rem;
+    width: 0.75rem;
+    height: 0.75rem;
     flex-shrink: 0;
     color: var(--agui-ink-faint);
-    opacity: 0.6;
+    opacity: 0.8;
 }
 .agui-spine-icon[data-category='lifecycle'] {
     color: var(--agui-cat-lifecycle);
@@ -714,7 +859,13 @@
     font-weight: 500;
     color: var(--agui-ink-muted);
 }
-.agui-tool[data-live] .agui-tool-name {
+.agui-tool-label {
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--agui-ink-muted);
+}
+.agui-tool[data-live] .agui-tool-name,
+.agui-tool[data-live] .agui-tool-label {
     animation: agui-tick 1.6s ease-in-out infinite;
 }
 .agui-tool-phase {
@@ -732,6 +883,155 @@
 .agui-tool[open] .agui-tool-chevron {
     transform: rotate(90deg);
 }
+/* A group of consecutive tool calls: a header that names and counts them, the latest calls under it. */
+.agui-tools-head {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: var(--agui-node);
+    max-width: 100%;
+    border: none;
+    padding: 0;
+    background: none;
+    color: var(--agui-ink);
+    font: inherit;
+    font-size: 14px;
+    text-align: left;
+    cursor: pointer;
+}
+.agui-tools-title {
+    font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.agui-tools-facts {
+    flex-shrink: 0;
+    color: var(--agui-ink-muted);
+    font-size: 13px;
+}
+.agui-tools-fact[data-tone='failed'] {
+    color: var(--agui-alert);
+}
+.agui-tools-chevron {
+    display: inline-flex;
+    color: var(--agui-ink-faint);
+    transition: transform 120ms ease;
+}
+.agui-tools-chevron[data-open] {
+    transform: rotate(90deg);
+}
+.agui-tools-body {
+    display: grid;
+    gap: 0.125rem;
+    padding: 0.25rem 0 0.25rem;
+}
+/* `display` above would otherwise override the attribute's own hiding. */
+.agui-tools-body[hidden] {
+    display: none;
+}
+.agui-tools-more {
+    justify-self: start;
+    border: none;
+    padding: 0;
+    background: none;
+    color: var(--agui-accent);
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+}
+.agui-tools-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: grid;
+    gap: 0.125rem;
+}
+.agui-tools-call-head {
+    display: flex;
+    align-items: baseline;
+    gap: 0.5rem;
+    min-width: 0;
+    padding: 0.125rem 0;
+    font-size: 14px;
+    line-height: 1.375rem;
+    list-style: none;
+}
+summary.agui-tools-call-head {
+    cursor: pointer;
+}
+.agui-tools-call-head::-webkit-details-marker {
+    display: none;
+}
+.agui-tools-call-glyph {
+    display: inline-flex;
+    align-self: center;
+    color: var(--agui-success);
+}
+.agui-tools-call-glyph[data-status='running'],
+.agui-tools-call-glyph[data-status='awaiting'] {
+    color: var(--agui-accent);
+}
+.agui-tools-call-glyph[data-status='failed'],
+.agui-tools-call-glyph[data-status='declined'] {
+    color: var(--agui-alert);
+}
+.agui-tools-call-label {
+    flex: 0 1 auto;
+    min-width: 2rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.agui-tools-call-detail {
+    flex: 0 3 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--agui-ink-muted);
+}
+.agui-tools-call-note {
+    flex-shrink: 0;
+    font-size: 12px;
+    color: var(--agui-ink-muted);
+}
+.agui-tools-call[data-status='failed'] .agui-tools-call-note,
+.agui-tools-call[data-status='declined'] .agui-tools-call-note {
+    color: var(--agui-alert);
+}
+.agui-tool-phase[data-failed] {
+    color: var(--agui-alert);
+}
+
+/* Every reference of a run in one card. */
+.agui-sources {
+    padding: 0.625rem 0.875rem;
+}
+.agui-sources-list {
+    margin: 0.375rem 0 0;
+    padding: 0;
+    list-style: none;
+    display: grid;
+    gap: 0.25rem;
+    font-size: 14px;
+    line-height: 1.375rem;
+}
+.agui-sources-item {
+    display: grid;
+    min-width: 0;
+}
+.agui-sources-item > * {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.agui-sources-snippet {
+    font-size: 13px;
+    line-height: 1.25rem;
+    color: var(--agui-ink-muted);
+}
+
 .agui-tool-detail {
     margin: 0.25rem 0 0.25rem 0.25rem;
     border-left: 1px solid var(--agui-line);
@@ -1108,6 +1408,126 @@
     color: var(--agui-ink-faint);
 }
 
+/* Compaction (ADR 0157): a live status that settles into a divider in place. The markup is the
+   same in both phases, so the details under the rule open by height (the 0fr → 1fr grid track)
+   instead of pushing the timeline down in one jump, and the label eases in when it changes. */
+.agui-compaction {
+    padding: 0.25rem 0;
+}
+.agui-compaction-divider {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+}
+.agui-compaction-rule {
+    flex: 1 1 0;
+    height: 1px;
+    background: var(--agui-line);
+    transition: background-color 240ms ease;
+}
+.agui-compaction[data-phase='done'] .agui-compaction-rule {
+    background: color-mix(in srgb, var(--agui-ink-faint) 55%, transparent);
+}
+.agui-compaction-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex: 0 1 auto;
+    min-width: 0;
+    font-size: 0.8125rem;
+    color: var(--agui-ink-faint);
+    text-align: center;
+    animation: agui-rise 200ms ease-out;
+}
+.agui-compaction[data-phase='done'] .agui-compaction-label {
+    color: var(--agui-ink-muted);
+}
+.agui-compaction-tokens,
+.agui-compaction-prepared {
+    font-family: var(--agui-font-mono);
+    font-size: 0.75rem;
+    color: var(--agui-ink-faint);
+    white-space: pre;
+}
+.agui-compaction-summary {
+    align-self: stretch;
+}
+.agui-compaction-more,
+.agui-compaction-summary {
+    display: grid;
+    grid-template-rows: 0fr;
+    transition: grid-template-rows 240ms ease;
+}
+.agui-compaction[data-phase='done'] .agui-compaction-more,
+.agui-compaction-summary[data-open] {
+    grid-template-rows: 1fr;
+}
+.agui-compaction-more-inner,
+.agui-compaction-summary-inner {
+    min-height: 0;
+    overflow: hidden;
+}
+.agui-compaction-more-inner {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding-top: 0.25rem;
+}
+.agui-compaction-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    border: 0;
+    background: none;
+    padding: 0.125rem 0.25rem;
+    font: inherit;
+    font-size: 0.75rem;
+    color: var(--agui-ink-muted);
+    cursor: pointer;
+}
+.agui-compaction-toggle:hover {
+    color: var(--agui-accent);
+}
+.agui-compaction-toggle:focus-visible {
+    outline: 2px solid var(--agui-accent);
+    outline-offset: 2px;
+    border-radius: var(--agui-radius-sm);
+}
+.agui-compaction-chevron {
+    display: inline-flex;
+    width: 0.875rem;
+    height: 0.875rem;
+    transition: transform 160ms ease;
+}
+.agui-compaction-toggle[aria-expanded='true'] .agui-compaction-chevron {
+    transform: rotate(90deg);
+}
+.agui-compaction-summary-inner > * {
+    margin-top: 0.375rem;
+    border: 1px solid var(--agui-line);
+    border-radius: var(--agui-radius);
+    background: var(--agui-surface);
+    padding: 0.625rem 0.875rem;
+    font-size: 0.875rem;
+}
+.agui-compaction-note {
+    margin: 0.25rem 0 0;
+    font-size: 0.75rem;
+    color: var(--agui-ink-faint);
+    text-align: center;
+}
+@media (prefers-reduced-motion: reduce) {
+    .agui-compaction-label {
+        animation: none;
+    }
+    .agui-compaction-rule,
+    .agui-compaction-more,
+    .agui-compaction-summary,
+    .agui-compaction-chevron {
+        transition: none;
+    }
+}
+
 /* Activity (generic) */
 .agui-activity {
     padding: 0.625rem 0.75rem;
@@ -1164,6 +1584,85 @@
     font-family: var(--agui-font-mono);
     font-size: 11px;
     color: var(--agui-ink-faint);
+}
+
+/* The context gauge (ADR 0157): a short track whose end is the budget — drawn as a mark, since it
+   is also where the conversation compacts on its own — and the percentage beside it. It turns
+   the warning hue from 80%, and the fill eases between readings rather than jumping. */
+.agui-context {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-width: 0;
+    font-family: var(--agui-font-mono);
+    font-size: 11px;
+    color: var(--agui-ink-faint);
+    --agui-context-hue: var(--agui-ink-faint);
+}
+.agui-context[data-level='warn'],
+.agui-context[data-level='full'] {
+    --agui-context-hue: var(--agui-warning);
+    color: var(--agui-warning);
+}
+.agui-context-meter {
+    position: relative;
+    flex-shrink: 0;
+    width: 3rem;
+    height: 4px;
+    border-radius: 9999px;
+    background: var(--agui-line);
+}
+.agui-context-meter::after {
+    /* The 100% mark: the budget, where compaction starts. */
+    content: '';
+    position: absolute;
+    top: -3px;
+    right: -1px;
+    width: 2px;
+    height: 10px;
+    border-radius: 1px;
+    background: var(--agui-ink-faint);
+}
+.agui-context-fill {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: var(--agui-context-hue);
+    transition:
+        width 400ms ease,
+        background-color 240ms ease;
+}
+.agui-context-label {
+    white-space: nowrap;
+    transition: color 240ms ease;
+}
+.agui-context-compact {
+    border: 1px solid var(--agui-line);
+    border-radius: 9999px;
+    background: var(--agui-surface);
+    padding: 0 0.5rem;
+    font: inherit;
+    line-height: 1.25rem;
+    color: var(--agui-ink-muted);
+    cursor: pointer;
+}
+.agui-context-compact:not(:disabled):hover {
+    border-color: var(--agui-accent);
+    color: var(--agui-accent);
+}
+.agui-context-compact:disabled {
+    opacity: 0.6;
+    cursor: default;
+}
+.agui-context-compact:focus-visible {
+    outline: 2px solid var(--agui-accent);
+    outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+    .agui-context-fill,
+    .agui-context-label {
+        transition: none;
+    }
 }
 
 /* ---------------------------------------------------------------------------

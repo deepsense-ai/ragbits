@@ -143,6 +143,44 @@ def test_confirmation_requests_are_collected_not_dropped():
     assert [c.tool_name for c in mapper.confirmations] == ["send_email"]
 
 
+def test_a_confirmation_names_the_call_it_holds():
+    mapper = RagbitsAguiMapper()
+    other = ToolCall(id="c0", type="function", name="send_email", arguments='{"to": "x@y.z"}')
+    held = ToolCall(id="c1", type="function", name="send_email", arguments='{"to": "a@b.c"}')
+    request = ConfirmationRequest(
+        confirmation_id="x1", tool_name="send_email", tool_description="Sends mail", arguments={"to": "a@b.c"}
+    )
+
+    _ = [event for item in (other, held, request) for event in mapper.map(item)]
+
+    assert mapper.confirmation_calls == {"x1": "c1"}
+
+
+def test_a_confirmation_whose_arguments_a_hook_rewrote_names_no_call():
+    mapper = RagbitsAguiMapper()
+    call = ToolCall(id="c1", type="function", name="send_email", arguments='{"to": "a@b.c"}')
+    request = ConfirmationRequest(
+        confirmation_id="x1", tool_name="send_email", tool_description="Sends mail", arguments={"to": "rewritten"}
+    )
+
+    _ = [event for item in (call, request) for event in mapper.map(item)]
+
+    assert mapper.confirmation_calls == {}
+
+
+def test_a_confirmation_that_matches_two_calls_alike_names_neither():
+    mapper = RagbitsAguiMapper()
+    first = ToolCall(id="c1", type="function", name="send_email", arguments='{"to": "a@b.c"}')
+    second = ToolCall(id="c2", type="function", name="send_email", arguments='{"to": "a@b.c"}')
+    request = ConfirmationRequest(
+        confirmation_id="x1", tool_name="send_email", tool_description="Sends mail", arguments={"to": "a@b.c"}
+    )
+
+    _ = [event for item in (first, second, request) for event in mapper.map(item)]
+
+    assert mapper.confirmation_calls == {}
+
+
 def test_bookkeeping_items_emit_nothing():
     """The handle's own terminal items (final history, trace outputs) are not displayable content."""
     assert _map([SimplePrompt("hi")]) == []

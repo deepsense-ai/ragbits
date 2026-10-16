@@ -77,6 +77,8 @@ class TurnContext:
     #: What this turn did with its agent memory — see :data:`MemoryOutcome`. One discriminated
     #: value: which variant it is decides how (and whether) the turn is journalled. Left ``None``
     #: by an adapter with nothing to say, which :func:`memory_outcome_of` reads as ``NOTHING_RAN``.
+    #: Set it after the turn's last event: a stop in between keeps this memory but not the events
+    #: still unsent, so memory would run ahead of the log (ADR 0161).
     memory_outcome: MemoryOutcome | None = None
     usage: dict = field(default_factory=dict)
     llm_calls: list[dict] = field(default_factory=list)

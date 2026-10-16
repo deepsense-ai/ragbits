@@ -393,6 +393,13 @@ export const RAGBITS_CUSTOM = {
     artifact: 'ragbits.artifact',
     /** Write-time classification labels for the turn — no AG-UI equivalent. */
     annotations: 'ragbits.annotations',
+    /** How full the model's context is against the compaction budget — no AG-UI equivalent. */
+    contextUsage: 'ragbits.context_usage',
+    /** A compaction of the conversation's history, started and done — no AG-UI equivalent. */
+    compaction: 'ragbits.compaction',
+    /** How to show a tool call: a readable label, what it was asked, whether it failed — AG-UI
+     *  names a call by its function and carries its result as a bare string. */
+    toolDisplay: 'ragbits.tool_display',
 } as const
 
 export type RagbitsCustomName =
@@ -413,10 +420,43 @@ export interface ResumeDecisionsPayload {
     decisions?: { interrupt_id: string; approved: boolean }[]
 }
 
+/**
+ * The turn is admitted but waits for the conversation's previous turn to finish committing. Sent
+ * before `RUN_STARTED`, so the wait it explains is longer than the model alone would make it.
+ */
+export const TURN_WAITING_EVENT = 'ragbits.turn_waiting'
+
+export interface TurnWaitingPayload {
+    /** Why the turn waits; `previous_turn_saving` is the one reason the server sends today. */
+    reason?: string
+}
+
+/**
+ * The conversation's previous turn was dropped at commit after its reader had gone (a persistence
+ * refusal, an erasure, a revoked grant). Sent right after the next turn's `RUN_STARTED`; the turn
+ * it arrives in runs normally.
+ */
+export const TURN_NOT_SAVED_EVENT = 'ragbits.turn_not_saved'
+
+export interface TurnNotSavedPayload {
+    message?: string
+}
+
 export interface ReferencePayload {
     title?: string
     content?: string
     url?: string | null
+}
+
+/** `ragbits.tool_display`: merged into the tool call of `toolCallId`; sent once that call has started. */
+export interface ToolDisplayPayload {
+    toolCallId?: string
+    /** Shown in place of the function name. */
+    label?: string
+    /** What the call was asked, in words ("Searching Drive: Open Forum"). */
+    detail?: string
+    /** The call returned an error rather than a result. */
+    failed?: boolean
 }
 
 export interface ModelUsage {
@@ -455,6 +495,36 @@ export interface ArtifactPayload {
 /** `ragbits.annotations` — the turn's write-time labels, keyed by dimension (topic, language, …). */
 export interface AnnotationsPayload {
     annotations?: Record<string, string[]>
+}
+
+/**
+ * `ragbits.context_usage` — the conversation against its token budget (ADR 0157), sent before
+ * every model request and after every run, so the last one in the log is the current reading.
+ * `budget_tokens` is the gauge's 100% and the point where compaction starts; `resolved` is false
+ * when the model's window was a guess.
+ */
+export interface ContextUsagePayload {
+    used_tokens?: number
+    budget_tokens?: number
+    window_tokens?: number
+    resolved?: boolean
+}
+
+/** Why a compaction ran: the budget was reached, or the writer asked (`/compact`). */
+export type CompactionReason = 'auto' | 'manual'
+
+/**
+ * `ragbits.compaction` — `phase: "started"` while the history is compacted, then `phase: "done"`
+ * with the token counts either side and the summary that replaced the earlier turns (null when a
+ * cheaper tier was enough). `prepared` says it started from the summary made in the background.
+ */
+export interface CompactionPayload {
+    phase?: 'started' | 'done'
+    reason?: CompactionReason
+    before_tokens?: number
+    after_tokens?: number
+    summary?: string | null
+    prepared?: boolean
 }
 
 // ---------------------------------------------------------------------------

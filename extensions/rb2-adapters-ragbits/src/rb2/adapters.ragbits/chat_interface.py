@@ -989,7 +989,7 @@ def serve_chat_interface(
     and feedback factories. The default keeps the v1 form, rating configuration and rating sink.
 
     What carries over: ``ui_customization``'s welcome message, starter questions and header title,
-    onto the web channel the main file added before this call (ADR 0160 — without one they are not
+    onto the web channel the main file added before this call (ADR 0168 — without one they are not
     served, and a warning says so); ``feedback_config`` and ``save_feedback``, bridged onto the
     ``rb2-feedback`` extension; and
     ``history_persistence``, run as a post-commit **export** rather than a second source of truth
@@ -1020,7 +1020,7 @@ def serve_chat_interface(
     customization = instance.ui_customization
     web = app.channels().get("web")
     if customization is not None and not isinstance(web, WebChannel):
-        # The web channel's UI payload (ADR 0160) is what v1's `ui_customization` described, and a
+        # The web channel's UI payload (ADR 0168) is what v1's `ui_customization` described, and a
         # channel is only there when the main file adds it — before this call, so it is configured.
         logger.warning(
             "serve_chat_interface(%r): the interface's ui_customization is not served — no web channel "

@@ -19,13 +19,13 @@ describe('Composer — taking a refused draft back', () => {
     it('puts a returned draft into an empty composer', () => {
         const onDraftRestored = vi.fn()
         const { rerender } = render(
-            <Composer streaming={false} onSend={noop} onStop={noop} onDraftRestored={onDraftRestored} />
+            <Composer sendBlocked={false} onSend={noop} onStop={noop} onDraftRestored={onDraftRestored} />
         )
         expect(textarea().value).toBe('')
 
         rerender(
             <Composer
-                streaming={false}
+                sendBlocked={false}
                 onSend={noop}
                 onStop={noop}
                 draft={{ text: 'hi' }}
@@ -41,13 +41,13 @@ describe('Composer — taking a refused draft back', () => {
     it('does not clobber text the writer is already typing', () => {
         const onDraftRestored = vi.fn()
         const { rerender } = render(
-            <Composer streaming={false} onSend={noop} onStop={noop} onDraftRestored={onDraftRestored} />
+            <Composer sendBlocked={false} onSend={noop} onStop={noop} onDraftRestored={onDraftRestored} />
         )
         fireEvent.change(textarea(), { target: { value: 'typed ahead' } })
 
         rerender(
             <Composer
-                streaming={false}
+                sendBlocked={false}
                 onSend={noop}
                 onStop={noop}
                 draft={{ text: 'the refused one' }}
@@ -62,7 +62,7 @@ describe('Composer — taking a refused draft back', () => {
         // would pass just as well against a Composer that ignores drafts entirely.
         rerender(
             <Composer
-                streaming={false}
+                sendBlocked={false}
                 onSend={noop}
                 onStop={noop}
                 draft={{ text: 'the refused one' }}
@@ -78,7 +78,7 @@ describe('Composer — taking a refused draft back', () => {
         // Landing the old text under their cursor mid-keystroke is the same intrusion, one second
         // later — so a held draft comes back only when it is asked for.
         const props = {
-            streaming: false,
+            sendBlocked: false,
             onSend: noop,
             onStop: noop,
             draft: { text: 'the refused one' },
@@ -99,7 +99,7 @@ describe('Composer — taking a refused draft back', () => {
 
     it('restores a held draft when the notice asks for it', () => {
         const props = {
-            streaming: false,
+            sendBlocked: false,
             onSend: noop,
             onStop: noop,
             draft: { text: 'the refused one' },
@@ -118,10 +118,10 @@ describe('Composer — taking a refused draft back', () => {
         const attachments = [
             { name: 'a.png', mimeType: 'image/png', kind: 'image' as const, data: 'AAAA' },
         ]
-        const { rerender } = render(<Composer streaming={false} onSend={noop} onStop={noop} />)
+        const { rerender } = render(<Composer sendBlocked={false} onSend={noop} onStop={noop} />)
         rerender(
             <Composer
-                streaming={false}
+                sendBlocked={false}
                 onSend={noop}
                 onStop={noop}
                 draft={{ text: 'look', attachments }}
@@ -133,7 +133,7 @@ describe('Composer — taking a refused draft back', () => {
     it('stays uncontrolled when no draft is given', () => {
         // Every existing caller passes none of these props; their behaviour must be unchanged.
         const onSend = vi.fn()
-        render(<Composer streaming={false} onSend={onSend} onStop={noop} />)
+        render(<Composer sendBlocked={false} onSend={onSend} onStop={noop} />)
         fireEvent.change(textarea(), { target: { value: 'hi' } })
         fireEvent.click(screen.getByRole('button', { name: 'Send' }))
         expect(onSend).toHaveBeenCalledWith('hi', undefined)

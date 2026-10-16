@@ -26,7 +26,7 @@ from rb2.core.config import shutdown_budget_s
 from rb2.core.extension import Extension, ServerContext
 from rb2.core.extension import Extension
 from rb2.core.runtime import DRAIN_COMMIT_WAIT_S, AgentRuntime, cancel_inflight_runs
-from rb2.core.runtime import AgentRuntime, cancel_inflight_runs
+from rb2.core.scopes import resolve_scopes
 from rb2.db import Database, apply_schemas
 from rb2.history import replication
 from rb2.history.config import (
@@ -322,7 +322,7 @@ class ApplicationLifecycle:
                         for mount in self.mounts:
                             if mount.lifespan is not None:
                                 await extensions.enter_async_context(mount.lifespan(mount.app))
-                        # Background tasks (ADR 0162) share the channels' window and are
+                        # Background tasks (ADR 0170) share the channels' window and are
                         # cancelled first; startup never waits for either.
                         async with (
                             _channel_tasks(self.runtime, self.config.extensions),
@@ -332,7 +332,7 @@ class ApplicationLifecycle:
                     finally:
                         # Also runs if an extension raises before yielding. Follow-up tasks may
                         # use extension-owned clients, so join them before unwinding extensions.
-                        await self.runtime.drain()
+                        await self.runtime.drain(commit_wait_s=_remaining(DRAIN_COMMIT_WAIT_S))
                         await self._finish_background(app.state.background_tasks)
         finally:
             self._running = False

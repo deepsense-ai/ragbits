@@ -1,21 +1,24 @@
 /**
- * The native conversation read model as an analytics source: the four fact tables the project's host
+ * The native conversation read model as an analytics source: the fact tables the project's host
  * computes over its own record, with the panels the page has always shipped for them.
  *
- * Its table names — `conversations`, `turns`, `annotations`, `subagents` — are the ones every saved
- * layout already holds, and its panel ids are unchanged, so existing layouts restore exactly.
+ * Its table names — `conversations`, `turns`, `annotations`, `subagents`, `spend` — are the ones every
+ * saved layout already holds, and its panel ids are unchanged, so existing layouts restore exactly.
+ * `spend` is newer than the rest: a host that predates it serves no such table, and its panel stays
+ * dormant rather than failing the load.
  */
 import { analyticsPath } from '../launcherAnalytics'
 import { assertCurrentAnalyticsPayload } from './dashboardState'
 import type { AnalyticsSource, ColumnType, LoadedTable, PanelSpec, SourceLoad } from './sources'
 
-export type NativeTable = 'conversations' | 'turns' | 'annotations' | 'subagents'
+export type NativeTable = 'conversations' | 'turns' | 'annotations' | 'subagents' | 'spend'
 
 export const NATIVE_TABLE_TITLES: Record<NativeTable, string> = {
     conversations: 'Conversations',
     turns: 'Conversation turns',
     annotations: 'Annotations',
     subagents: 'Subagent activity',
+    spend: 'Spend by purpose',
 }
 
 export interface FactsPayload {
@@ -48,6 +51,8 @@ export interface FactsPayload {
     turns: Record<string, unknown>[]
     annotations: Record<string, unknown>[]
     subagents: Record<string, unknown>[]
+    /** Absent from a host that predates the table. */
+    spend?: Record<string, unknown>[]
 }
 
 
@@ -148,6 +153,21 @@ export const NATIVE_SCHEMAS: Record<NativeTable, Record<string, ColumnType>> = {
         turn_index: 'integer',
         agent: 'string',
         subagent: 'string',
+        at: 'datetime',
+    },
+    spend: {
+        tenant_id: 'string',
+        conversation_id: 'string',
+        turn_index: 'integer',
+        agent: 'string',
+        purpose: 'string',
+        calls: 'integer',
+        input_tokens: 'integer',
+        output_tokens: 'integer',
+        cached_tokens: 'integer',
+        priced_calls: 'integer',
+        unpriced_calls: 'integer',
+        cost_usd: 'float',
         at: 'datetime',
     },
 }
@@ -276,6 +296,14 @@ export function nativePanels(payload: FactsPayload): PanelSpec[] {
             },
         },
         {
+            id: 'spend-by-purpose',
+            title: 'spend by purpose',
+            table: 'spend',
+            // `answer` is the agent's own run; compaction, titles and other purposes are what the
+            // turn cost besides it.
+            config: { group_by: ['purpose'], columns: ['cost_usd'], plugin: 'Y Bar' },
+        },
+        {
             id: 'busiest-conversations',
             title: 'busiest conversations',
             table: 'conversations',
@@ -305,7 +333,8 @@ export function describeFacts(payload: FactsPayload): { text: string; warn: bool
 }
 
 export function nativeTables(payload: FactsPayload): LoadedTable[] {
-    return (Object.keys(NATIVE_SCHEMAS) as NativeTable[]).map((name) => {
+    const served = (Object.keys(NATIVE_SCHEMAS) as NativeTable[]).filter((name) => Array.isArray(payload[name]))
+    return served.map((name) => {
         const schema = { ...NATIVE_SCHEMAS[name] }
         if (name === 'conversations') {
             for (const column of payload.label_columns) schema[column] = 'string'
@@ -314,7 +343,7 @@ export function nativeTables(payload: FactsPayload): LoadedTable[] {
             key: name,
             title: NATIVE_TABLE_TITLES[name],
             schema,
-            rows: payload[name],
+            rows: payload[name] ?? [],
             inferFromRows: true,
             preferredColumns: payload.label_columns,
             conversationLink: { tenantColumn: 'tenant_id', idColumn: 'conversation_id' },

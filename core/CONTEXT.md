@@ -213,6 +213,22 @@ _Avoid_: follow-up, post-processing
 The one wall-clock allowance the post-commit phase, producers and hooks together, runs under.
 _Avoid_: timeout
 
+**Commit** (of a turn):
+Everything after a delivered `RUN_FINISHED` — persistence policy, persist, after-commit hooks, the
+turn epilogue. A consumer leaving during it detaches rather than cancels; the conversation's next
+turn waits for it.
+_Avoid_: save (bare), post-processing
+
+**After-reply producer**:
+An app-registered producer started as soon as a run ends cleanly, beside the commit, whose events
+ride the still-open stream; the turn's optional part, stopped by a detach or the next turn.
+_Avoid_: follow-up, epilogue producer (that one runs after the commit)
+
+**Detach**:
+What a consumer leaving after the reply does to its turn: stops the after-reply producers and the
+stream, never the commit.
+_Avoid_: cancel (that is leaving before the reply)
+
 ### Files
 
 **Blob**:
@@ -289,7 +305,7 @@ _Avoid_: sub-app (bare), static route, custom endpoint (that is a router's route
 
 **Background task**:
 Work the application declares on the app to run alongside the server — a sync, a fill, a warm-up —
-started once extensions are up and never awaited by startup (ADR 0162). Its handle reports a state
+started once extensions are up and never awaited by startup (ADR 0170). Its handle reports a state
 and a readiness that latches for the run; a request that needs the result awaits readiness itself.
 _Avoid_: job (that is a scheduled run in workflows), worker, daemon, startup task
 

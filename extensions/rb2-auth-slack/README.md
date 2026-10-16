@@ -1,7 +1,7 @@
 # rb2-auth-slack
 
 Sign in with Slack for [`rb2-auth`](../rb2-auth/README.md). Imports as `rb2.auth_slack`
-([ADR 0157](../../docs/adr/0157-sign-in-issuers-are-distributions-of-their-own.md)).
+([ADR 0165](../../docs/adr/0165-sign-in-issuers-are-distributions-of-their-own.md)).
 
 Slack's sign-in is OpenID Connect, so it sits on the same seat as Google: the ID token is verified
 against Slack's published keys and identity comes from it.

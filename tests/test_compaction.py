@@ -305,8 +305,8 @@ async def test_the_function_shape_rescues_an_overflow_its_own_code_wrapped(monke
     typed survives that, so the message fallback is what keeps the rescue working — which is why the
     text path is kept rather than deleted once the typed check landed.
 
-    ``compact_history`` is patched for the same reason as its neighbour above: this adapter resolves
-    its summarizer to a model *name* off the stored history, so there is no real model to run.
+    ``compact_history`` is patched so the test is about the rescue firing, not the summarizer: without
+    ``compaction_model`` this adapter resolves its summarizer to the bare stored name ``m``.
     """
     from pydantic_ai import Agent
     from rb2.adapters.pydantic import adapter as adapter_module
@@ -452,8 +452,7 @@ async def test_the_function_shape_also_reports_an_unavailable_summarizer_as_itse
     a consumer function cannot be re-run, so the rescue is memory-only — and when the summarizer dies
     there is no shortened memory either. Saying so accurately is all this turn can still get right.
 
-    `compact_history` is patched rather than driven through a failing model: this adapter resolves
-    its summarizer to a model *name* off the stored history, so there is no object to inject — and
+    `compact_history` is patched rather than driven through a failing ``compaction_model`` — and
     what is under test is the adapter's handling of the failure, not the summarizer's own.
     """
     from pydantic_ai import Agent
@@ -510,3 +509,55 @@ async def test_mid_reply_rejection_compacts_memory_and_fails_readably():
     assert memory_full(ctx) is not None and b"SUMMARY#1" in bytes(memory_full(ctx))
     # the turn fails by design, so llm_calls is the only channel still carrying this spend
     assert [c.get("agent_id") for c in ctx.llm_calls] == ["compaction"]
+
+
+async def test_compact_history_reports_an_unresolvable_model_as_an_unavailable_summarizer():
+    with pytest.raises(CompactionFailed):
+        await compact_history(_history(20), "no-provider-prefix-model")
+
+
+def _overflowing_fn():
+    from pydantic_ai import Agent
+
+    async def fn(user_input, agui_history, agent_history, user_context, settings):
+        async def stream_fn(messages, info):
+            raise ModelHTTPError(status_code=400, model_name="m", body=CONTEXT_BODY)
+            yield  # pragma: no cover
+
+        agent = Agent(FunctionModel(stream_function=stream_fn))
+        async with agent.run_stream(user_input, message_history=agent_history) as result:
+            yield result
+
+    return fn
+
+
+async def test_the_function_shape_compacts_with_the_consumer_summarizer():
+    """A consumer that builds its own ``Model`` (a gateway, a custom provider) stores responses whose
+    ``model_name`` is bare, so the stored name cannot drive the summarizer; ``compaction_model`` can."""
+    from rb2.adapters.pydantic.adapter import PydanticFunctionAdapter
+
+    calls: list = []
+    adapter = PydanticFunctionAdapter(fn=_overflowing_fn(), compaction_model=_summarizer(calls))
+    ctx = _ctx(_history(20))
+
+    with pytest.raises(ContextWindowExceededError, match="send your message again"):
+        async for _ in adapter.stream(ctx):
+            pass
+
+    assert calls
+    assert b"SUMMARY#" in bytes(memory_full(ctx))
+    assert {c.get("agent_id") for c in ctx.llm_calls} == {"compaction"}
+
+
+async def test_the_function_shape_reports_a_bare_stored_model_name_as_an_unavailable_summarizer():
+    """Without ``compaction_model`` the rescue falls back to the stored name — here the bare ``m`` of
+    ``_history`` — which the SDK cannot resolve. That is an unavailable summarizer, not a crash."""
+    from rb2.adapters.pydantic.adapter import PydanticFunctionAdapter
+
+    ctx = _ctx(_history(20))
+
+    with pytest.raises(ContextWindowExceededError, match="could not be summarized"):
+        async for _ in PydanticFunctionAdapter(fn=_overflowing_fn()).stream(ctx):
+            pass
+
+    assert memory_full(ctx) is None

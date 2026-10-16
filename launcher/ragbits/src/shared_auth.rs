@@ -120,7 +120,7 @@ pub async fn prepare(
     Ok(Some(profile))
 }
 
-/// The hook's body. The developer record (ADR 0159) rides along only on that sign-in, so every
+/// The hook's body. The developer record (ADR 0167) rides along only on that sign-in, so every
 /// other provider's payload is byte-for-byte what it was.
 fn hook_payload(
     provider: &str,
@@ -185,10 +185,12 @@ pub fn current(state: &AppState, headers: &HeaderMap) -> Result<Option<Applicati
     Ok(profile)
 }
 
-pub fn cookie(response: &mut Response, session: &str, secure: bool) {
+/// `ragbits_session`, beside the console cookie and with the same `Max-Age` — the lifetime the session
+/// was minted with — or cleared when `session` is empty.
+pub fn cookie(response: &mut Response, session: &str, max_age_secs: i64, secure: bool) {
     let value = format!(
         "{COOKIE}={session}; HttpOnly; SameSite=Lax; Path=/; Max-Age={}{}",
-        if session.is_empty() { 0 } else { admin_accounts::SESSION_TTL_SECS },
+        if session.is_empty() { 0 } else { max_age_secs },
         if secure { "; Secure" } else { "" }
     );
     response
@@ -239,6 +241,7 @@ mod tests {
         state.config.write().await.server.console_auth = Some(crate::config::ConsoleAuthConfig {
             shared: Some(Config::default()),
             providers: vec![],
+            session_ttl_hours: None,
         });
         state
     }
@@ -309,6 +312,7 @@ mod tests {
             &state.registry,
             &account.subject,
             admin_accounts::SessionOrigin::Redirect,
+            crate::config::DEFAULT_SESSION_TTL,
         )
         .unwrap();
         save(

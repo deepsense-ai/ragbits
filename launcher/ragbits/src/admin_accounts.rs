@@ -77,13 +77,12 @@ pub const OIDC_STATE_COOKIE: &str = "ragbits_oidc_state";
 pub const CONSOLE_COOKIES: &[&str] =
     &[SESSION_COOKIE, OIDC_STATE_COOKIE, SETUP_COOKIE, crate::shared_auth::COOKIE];
 
-/// Same lifetime as a project session (`rb2-auth`'s 24 hours): familiar to the operator, and no
-/// launcher session outlives the day it was minted on.
-const SESSION_TTL: Duration = Duration::from_secs(60 * 60 * 24);
-
-/// The same lifetime the cookie's `Max-Age` carries — one constant, so the row and the browser
-/// cannot disagree about when a session ends.
-pub const SESSION_TTL_SECS: i64 = 60 * 60 * 24;
+/// A session lifetime as a cookie's `Max-Age`. Callers pass the same [`Duration`] they minted the
+/// session with (`ServerConfig::session_ttl`), so the row and the browser cannot disagree about when
+/// a session ends.
+pub fn max_age_secs(ttl: Duration) -> i64 {
+    i64::try_from(ttl.as_secs()).unwrap_or(i64::MAX)
+}
 
 /// The seeded bootstrap credential. Bounded, not permanent: seeded only into an empty table, only
 /// on a loopback bind, marked `must_change_password`, and a boot error off a non-loopback bind
@@ -756,7 +755,7 @@ pub fn delete_account(registry: &Registry, subject: &str) -> Result<WriteOutcome
 ///
 /// Shared by account deletion and password reset: "her session leaked — reset her password" is
 /// the canonical incident response, and a reset that leaves the intruder's cookie live for the
-/// rest of its 24-hour TTL is a remediation that does not remediate.
+/// rest of its TTL is a remediation that does not remediate.
 fn delete_sessions_for_in(txn: &redb::WriteTransaction, subject: &str) -> Result<()> {
     let mut sessions = txn.open_table(SESSIONS)?;
     let mut by_expiry = txn.open_table(SESSIONS_BY_EXPIRY)?;
@@ -1224,11 +1223,18 @@ fn linked_account_in(txn: &redb::ReadTransaction, identity_key: &str) -> Result<
 }
 
 /// Mint a session: 32 random bytes, urlsafe, opaque — validity is the row's existence plus
-/// `expires_at`, exactly the project side's shape. Returns the id to set as the cookie.
-pub fn new_session(registry: &Registry, subject: &str, origin: SessionOrigin) -> Result<String> {
+/// `expires_at`, exactly the project side's shape. `ttl` is the configured lifetime
+/// (`ServerConfig::session_ttl`); the cookie set with the id carries the same one. Returns the id
+/// to set as the cookie.
+pub fn new_session(
+    registry: &Registry,
+    subject: &str,
+    origin: SessionOrigin,
+    ttl: Duration,
+) -> Result<String> {
     let raw: [u8; 32] = rand::random();
     let id = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(raw);
-    let expires_at_ms = now_ms() + u64::try_from(SESSION_TTL.as_millis()).unwrap_or(0);
+    let expires_at_ms = now_ms().saturating_add(u64::try_from(ttl.as_millis()).unwrap_or(u64::MAX));
     let row = SessionRow {
         subject: subject.to_owned(),
         created_at: now_rfc3339(),
@@ -1486,6 +1492,7 @@ pub fn create_first_account_from_hook(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::DEFAULT_SESSION_TTL;
 
     /// Seeded with the three built-in roles, as `crate::server` seeds a real one at boot: every
     /// guarded write here resolves an account's role to answer whether anyone can still govern,
@@ -1661,7 +1668,9 @@ mod tests {
         let (_dir, registry) = registry();
         create_account(&registry, &account("ada@corp", "admin"), None).unwrap();
         create_account(&registry, &account("val@corp", "viewer"), None).unwrap();
-        let session = new_session(&registry, "val@corp", SessionOrigin::Password).unwrap();
+        let session =
+            new_session(&registry, "val@corp", SessionOrigin::Password, DEFAULT_SESSION_TTL)
+                .unwrap();
 
         assert!(matches!(delete_account(&registry, "val@corp").unwrap(), WriteOutcome::Done(())));
 
@@ -1676,7 +1685,9 @@ mod tests {
         let (_dir, registry) = registry();
         create_account(&registry, &account("ada@corp", "admin"), None).unwrap();
         create_account(&registry, &account("val@corp", "viewer"), None).unwrap();
-        let session = new_session(&registry, "val@corp", SessionOrigin::Password).unwrap();
+        let session =
+            new_session(&registry, "val@corp", SessionOrigin::Password, DEFAULT_SESSION_TTL)
+                .unwrap();
         let headers = cookie_headers(&session);
         assert!(matches!(
             resolve_cookie(&registry, &headers).unwrap(),
@@ -1689,11 +1700,30 @@ mod tests {
         assert!(matches!(resolve_cookie(&registry, &headers).unwrap(), SessionOutcome::Disabled));
     }
 
+    /// The row expires at the lifetime it was minted with — the same one the cookie carries.
+    #[test]
+    fn a_session_row_expires_after_the_ttl_it_was_minted_with() {
+        let (_dir, registry) = registry();
+        let ttl = Duration::from_secs(720 * 60 * 60);
+        let before = now_ms();
+        let session = new_session(&registry, "ada@corp", SessionOrigin::Password, ttl).unwrap();
+        let after = now_ms();
+        let txn = registry.database().begin_read().unwrap();
+        let row: SessionRow = serde_json::from_str(
+            txn.open_table(SESSIONS).unwrap().get(session.as_str()).unwrap().unwrap().value(),
+        )
+        .unwrap();
+        let ttl_ms = u64::try_from(ttl.as_millis()).unwrap();
+        assert!((before + ttl_ms..=after + ttl_ms).contains(&row.expires_at_ms));
+        assert_eq!(max_age_secs(ttl), 720 * 60 * 60);
+    }
+
     #[test]
     fn the_sweeper_removes_only_expired_sessions() {
         let (_dir, registry) = registry();
         create_account(&registry, &account("ada@corp", "admin"), None).unwrap();
-        let live = new_session(&registry, "ada@corp", SessionOrigin::Password).unwrap();
+        let live = new_session(&registry, "ada@corp", SessionOrigin::Password, DEFAULT_SESSION_TTL)
+            .unwrap();
         // An already-expired row, written directly: `new_session` never mints one.
         let expired_row = SessionRow {
             subject: "ada@corp".into(),

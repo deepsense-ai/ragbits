@@ -9,6 +9,7 @@
 import type {
     AnnotationsPayload,
     ArtifactPayload,
+    CompactionItem,
     CustomEvent,
     FollowupMessagesPayload,
     ImagePayload,
@@ -16,10 +17,12 @@ import type {
     ReferencePayload,
     UsagePayload,
 } from '@ragbits/agui'
-import { RAGBITS_CUSTOM } from '@ragbits/agui'
+import { RAGBITS_CUSTOM, emptyConversation, reduceEntry } from '@ragbits/agui'
 import {
     AnnotationsBlock,
     ArtifactBlock,
+    CompactionBlock,
+    ContextGauge,
     FollowupChips,
     ImageBlock,
     ReferenceBlock,
@@ -125,6 +128,30 @@ export function CustomEventBody({ event }: { event: CustomEvent }) {
                         }}
                     />
                 </>
+            )
+        }
+        case RAGBITS_CUSTOM.contextUsage: {
+            // Through the reducer, so the catalog validates the payload exactly as the chat does.
+            const usage = reduceEntry(emptyConversation(), event).contextUsage
+            return usage ? (
+                <>
+                    <Line>
+                        The context gauge: used tokens against the compaction budget.
+                    </Line>
+                    <ContextGauge usage={usage} />
+                </>
+            ) : (
+                <Line>Not a gauge reading: kept visible as an event.</Line>
+            )
+        }
+        case RAGBITS_CUSTOM.compaction: {
+            const item = reduceEntry(emptyConversation(), event).items.find(
+                (entry): entry is CompactionItem => entry.kind === 'compaction'
+            )
+            return item ? (
+                <CompactionBlock item={item} />
+            ) : (
+                <Line>Not a compaction phase: kept visible as an event.</Line>
             )
         }
         default:

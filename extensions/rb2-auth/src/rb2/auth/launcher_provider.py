@@ -1,4 +1,4 @@
-"""An issuer the launcher signs people in with, declared without a client (ADR 0164).
+"""An issuer the launcher signs people in with, declared without a client (ADR 0172).
 
 Behind the launcher (ADR 0144) the application never runs a redirect flow: the launcher holds the
 issuer's client, verifies the person and calls the login hook. What the hook needs from the

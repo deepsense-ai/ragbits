@@ -6,7 +6,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { useMemo, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ShellSurfaces, type ChatPluginUiContext } from '@ragbits/chat'
-import { buildTourSteps, type TourStep } from '../src/onboarding'
+import { buildTourSteps, type TourStep } from '../src/tourState'
 import { isNewer, OnboardingUi, parseOnboardingConfig, seenNotesKey } from '../src/Onboarding'
 import { Tour } from '../src/Tour'
 
@@ -181,8 +181,12 @@ describe('OnboardingUi', () => {
         const { unmount } = render(<Harness />)
         expect(await screen.findByTestId('whats-new-drawer')).toHaveTextContent('Fares now show hotels.')
         expect(screen.getByTestId('whats-new')).toHaveTextContent('New')
-        fireEvent.keyDown(document, { key: 'Escape' })
-        await waitFor(() => expect(screen.queryByTestId('whats-new-drawer')).toBeNull())
+        // Pressed until heard: the drawer's key listener is attached in an effect that can run
+        // after the drawer is on screen.
+        await waitFor(() => {
+            fireEvent.keyDown(document, { key: 'Escape' })
+            expect(screen.queryByTestId('whats-new-drawer')).toBeNull()
+        })
         expect(localStorage.getItem(KEY)).toBe(NOTES.id)
         expect(screen.getByTestId('whats-new')).not.toHaveTextContent('New')
         unmount()

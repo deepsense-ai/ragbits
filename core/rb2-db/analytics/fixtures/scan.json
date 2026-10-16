@@ -365,7 +365,7 @@
           "total_conversations": 3,
           "scanned_conversations": 3,
           "returned_conversations": 3,
-          "returned_rows": 11,
+          "returned_rows": 14,
           "annotated_conversations": 1,
           "annotation_facts": 4,
           "returned_annotation_facts": 4,
@@ -733,6 +733,53 @@
             "subagent": "worker",
             "at": "2026-08-01T12:00:00+00:00"
           }
+        ],
+        "spend": [
+          {
+            "tenant_id": "a",
+            "conversation_id": "same",
+            "turn_index": 0,
+            "agent": "agent",
+            "purpose": "answer",
+            "calls": 2,
+            "input_tokens": 2000,
+            "output_tokens": 200,
+            "cached_tokens": 0,
+            "priced_calls": 1,
+            "unpriced_calls": 1,
+            "cost_usd": 0.00021,
+            "at": "2026-08-01T12:00:00+00:00"
+          },
+          {
+            "tenant_id": "a",
+            "conversation_id": "same",
+            "turn_index": 1,
+            "agent": "agent",
+            "purpose": "answer",
+            "calls": 1,
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "cached_tokens": 0,
+            "priced_calls": 1,
+            "unpriced_calls": 0,
+            "cost_usd": 0.0,
+            "at": "2026-08-01T12:00:00+00:00"
+          },
+          {
+            "tenant_id": "b",
+            "conversation_id": "same",
+            "turn_index": 0,
+            "agent": "second",
+            "purpose": "answer",
+            "calls": 1,
+            "input_tokens": 1000,
+            "output_tokens": 100,
+            "cached_tokens": 0,
+            "priced_calls": 0,
+            "unpriced_calls": 1,
+            "cost_usd": null,
+            "at": "2026-08-01T12:00:00+00:00"
+          }
         ]
       },
       "pulse": {
@@ -914,7 +961,8 @@
         "conversations": [],
         "turns": [],
         "annotations": [],
-        "subagents": []
+        "subagents": [],
+        "spend": []
       },
       "pulse": {
         "generated_at": "2026-08-01T12:10:00+00:00",
@@ -1019,7 +1067,7 @@
         "stats": {
           "total_conversations": 3,
           "scanned_conversations": 3,
-          "returned_conversations": 2,
+          "returned_conversations": 1,
           "returned_rows": 10,
           "annotated_conversations": 1,
           "annotation_facts": 4,
@@ -1121,48 +1169,6 @@
             "annotated": 1,
             "ann_missing": null,
             "ann_topic": "billing"
-          },
-          {
-            "tenant_id": "b",
-            "conversation_id": "same",
-            "agent": "second",
-            "user_id": "owner",
-            "status": "deleted",
-            "provider": "openai",
-            "model": null,
-            "created_at": "2026-08-01T12:00:00+00:00",
-            "last_activity_at": "2026-08-01T12:00:00+00:00",
-            "duration_seconds": 0,
-            "turns": 1,
-            "failed_turns": 0,
-            "unharvested_turns": 0,
-            "user_messages": 0,
-            "assistant_messages": 0,
-            "messages": 0,
-            "tool_calls": 0,
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "cached_tokens": 0,
-            "total_tokens": 0,
-            "llm_calls": 1,
-            "billed_input_tokens": 1000,
-            "billed_output_tokens": 100,
-            "billed_cached_tokens": 0,
-            "billed_cache_write_tokens": 0,
-            "priced_calls": 0,
-            "unpriced_calls": 1,
-            "cost_usd": null,
-            "latency_ms_total": 0,
-            "latency_samples": 0,
-            "max_latency_ms": null,
-            "providers": 1,
-            "models": 0,
-            "dimensions": 0,
-            "labels": 0,
-            "dropped_labels": 0,
-            "annotated": 0,
-            "ann_missing": null,
-            "ann_topic": null
           }
         ],
         "turns": [
@@ -1227,38 +1233,6 @@
             "priced_calls": 1,
             "unpriced_calls": 0,
             "cost_usd": 0.0,
-            "latency_ms_total": 0,
-            "latency_samples": 0
-          },
-          {
-            "tenant_id": "b",
-            "conversation_id": "same",
-            "turn_index": 0,
-            "agent": "second",
-            "provider": "openai",
-            "model": null,
-            "status": "ok",
-            "created_at": "2026-08-01T12:00:00+00:00",
-            "duration_ms": null,
-            "source_rows": 1,
-            "failed": 0,
-            "unharvested": 0,
-            "user_messages": 0,
-            "assistant_messages": 0,
-            "messages": 0,
-            "tool_calls": 0,
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "cached_tokens": 0,
-            "total_tokens": 0,
-            "billed_calls": 1,
-            "billed_input_tokens": 1000,
-            "billed_output_tokens": 100,
-            "billed_cached_tokens": 0,
-            "billed_cache_write_tokens": 0,
-            "priced_calls": 0,
-            "unpriced_calls": 1,
-            "cost_usd": null,
             "latency_ms_total": 0,
             "latency_samples": 0
           }
@@ -1346,6 +1320,38 @@
             "subagent": "worker",
             "at": "2026-08-01T12:00:00+00:00"
           }
+        ],
+        "spend": [
+          {
+            "tenant_id": "a",
+            "conversation_id": "same",
+            "turn_index": 0,
+            "agent": "agent",
+            "purpose": "answer",
+            "calls": 2,
+            "input_tokens": 2000,
+            "output_tokens": 200,
+            "cached_tokens": 0,
+            "priced_calls": 1,
+            "unpriced_calls": 1,
+            "cost_usd": 0.00021,
+            "at": "2026-08-01T12:00:00+00:00"
+          },
+          {
+            "tenant_id": "a",
+            "conversation_id": "same",
+            "turn_index": 1,
+            "agent": "agent",
+            "purpose": "answer",
+            "calls": 1,
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "cached_tokens": 0,
+            "priced_calls": 1,
+            "unpriced_calls": 0,
+            "cost_usd": 0.0,
+            "at": "2026-08-01T12:00:00+00:00"
+          }
         ]
       },
       "pulse": {
@@ -1365,7 +1371,7 @@
           "complete": true
         },
         "window_totals": {
-          "turns": 3,
+          "turns": 2,
           "total_tokens": 1239,
           "failed_turns": 1
         },
@@ -1422,8 +1428,8 @@
           },
           {
             "start": "2026-08-01T12:00:00+00:00",
-            "turns": 3,
-            "total_tokens": 1239
+            "total_tokens": 1239,
+            "turns": 2
           },
           {
             "start": "2026-08-01T12:05:00+00:00",
@@ -1437,12 +1443,6 @@
             "at": "2026-08-01T12:00:00+00:00",
             "conversation_id": "same",
             "status": "error"
-          },
-          {
-            "agent": "second",
-            "at": "2026-08-01T12:00:00+00:00",
-            "conversation_id": "same",
-            "status": "ok"
           }
         ],
         "exact": false

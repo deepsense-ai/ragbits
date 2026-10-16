@@ -1,4 +1,4 @@
-/* The Plugins page's feature-flag switch (ADR 0158): the workflows page's switch, drawn the same way. */
+/* The Plugins page's feature-flag switch (ADR 0166): the workflows page's switch, drawn the same way. */
 .pluginsPage .pluginRow>span.pill+.featureSwitch{margin-left:12px}
 .pluginsPage .pluginRow p.flagProvenance{font-family:inherit}
 .featureSwitch{display:inline-flex;align-items:center;gap:8px;font-size:12.5px;font-weight:500;color:var(--ink-dim);cursor:pointer;flex:none}

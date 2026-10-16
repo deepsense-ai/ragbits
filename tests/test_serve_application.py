@@ -1,4 +1,4 @@
-"""``rb2.create_app()``: per-app agent registration, the app's channels (ADR 0160) and the web
+"""``rb2.create_app()``: per-app agent registration, the app's channels (ADR 0168) and the web
 channel's UI payload served at /api/config."""
 
 from __future__ import annotations
@@ -80,7 +80,7 @@ def test_set_uploads_flags_the_config_payload():
 def test_uploads_publish_cores_limits_unless_the_application_narrows_them():
     """`ui.upload_limits` is the composer's one source of truth (ADR 0102): core's caps when the
     application set none, the application's when it did — the same object the request gate holds.
-    The caps stay the application's (ADR 0160): the web channel publishes them, it does not own them."""
+    The caps stay the application's (ADR 0168): the web channel publishes them, it does not own them."""
     from rb2.core.artifacts import MAX_ATTACHMENT_BYTES, MAX_ATTACHMENT_COUNT, MAX_TOTAL_ATTACHMENT_BYTES
 
     app = web_app().set_uploads(True)
@@ -116,7 +116,7 @@ def test_set_themes_validates():
         web.set_themes(["default"], default="ragbits")
 
 
-# --- channels (ADR 0160) ---------------------------------------------------------------------
+# --- channels (ADR 0168) ---------------------------------------------------------------------
 
 
 def test_add_channel_chains_and_channel_reads_the_same_object_back():
@@ -168,7 +168,7 @@ def test_a_channel_replaces_the_welcome_screen():
 
 
 def test_the_environment_configures_no_channel(tmp_path, monkeypatch):
-    """No env fallback (ADR 0160): a dist or console URL in the environment reaches the web channel
+    """No env fallback (ADR 0168): a dist or console URL in the environment reaches the web channel
     only when the main file passes it."""
     dist = tmp_path / "dist"
     dist.mkdir()
@@ -225,7 +225,7 @@ def test_use_keeps_the_channel_registry_in_step():
 
 
 def test_the_app_wide_ui_setters_are_gone():
-    """Removed, not deprecated (ADR 0160): the web channel is configured through WebChannel only."""
+    """Removed, not deprecated (ADR 0168): the web channel is configured through WebChannel only."""
     for name in ("set_title", "set_welcome", "set_conversation_starters", "set_themes", "set_console_url"):
         assert not hasattr(rb2.RagbitsApp, name)
     assert not hasattr(rb2.RagbitsApp, "set_frontend") and not hasattr(rb2.RagbitsApp, "frontend_dir")
@@ -379,7 +379,7 @@ def test_api_config_serves_the_connections_catalog(db_conn, tenant, monkeypatch)
     monkeypatch.setenv("GOOGLE_CLIENT_ID", "test-client-id")
     monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "test-client-secret")
     monkeypatch.setenv("OPENAI_API_KEY", "test-openai-key")
-    app = web_app()  # /api/config is the web channel's (ADR 0160)
+    app = web_app()  # /api/config is the web channel's (ADR 0168)
     conns = _connections()
     conns.add("google-calendar", display_name="Google Calendar", description="calendar events", resolver=_resolver())
     app.use(conns)

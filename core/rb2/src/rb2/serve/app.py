@@ -15,14 +15,14 @@ Endpoints this layer serves itself, reachable by any deployment:
     POST /api/bug-reports             file a bug report — with or without a conversation attached.
     GET  /health                      liveness probe; reports which instance answered.
     POST /agui                        the AG-UI run endpoint — the common interface every client
-                                      and channel consumes (``rb2.serve.agui``, ADR 0160).
+                                      and channel consumes (``rb2.serve.agui``, ADR 0168).
 
 Client-supplied ids stay out of path segments (ADR 0054): requests without a JSON body carry them
 in the query, and requests with one carry them in that body.
 
 ``GET /api/config`` and the chat SPA are the **web channel's** (``rb2.web``, ADR 0034) — an
 extension part mounted here like any other channel's, and only when the application adds it
-(ADR 0160). A server with no channel at all serves a welcome screen at ``/`` instead
+(ADR 0168). A server with no channel at all serves a welcome screen at ``/`` instead
 (``rb2.serve.welcome``).
 
 Per-turn persistence keeps the history layer's guarantees: everything commits in one transaction
@@ -53,6 +53,7 @@ from rb2.db import Database
 
 from rb2.config import ConfigError, StorageConfig, base_url
 from rb2.core.adapter import AgentAdapter
+from rb2.core.after_reply import AfterReplyProducer
 from rb2.core.config import allowed_origins, base_url_is_local, cors_origins_defaulted
 from rb2.core.epilogue import DEFAULT_EPILOGUE_BUDGET_S, EpilogueProducer
 from rb2.core.extension import (
@@ -224,6 +225,7 @@ def build_fastapi_app(
     epilogue: list[EpilogueProducer] | None = None,
     classify_inline: bool = False,
     epilogue_budget_s: float = DEFAULT_EPILOGUE_BUDGET_S,
+    after_reply: list[AfterReplyProducer] | None = None,
     extensions: dict[str, Extension] | None = None,
     extra_routers: list[tuple[APIRouter, str]] | None = None,
     rosters: Mapping[str, ExtensionRoster] | None = None,
@@ -239,7 +241,7 @@ def build_fastapi_app(
     ``None`` opens the server's embedded database at startup — see
     ``rb2.history.db.resolve_db_path``). The chat UI's payload, the frontend dist and ``/agui``
     are the web channel's (``rb2.web``): add it to a ``RagbitsApp`` (``add_channel(WebChannel()...)``,
-    ADR 0160) or pass its extension here (``extensions={"web": WebChannel()...extension()}``).
+    ADR 0168) or pass its extension here (``extensions={"web": WebChannel()...extension()}``).
     ``/agui`` is served either way.
     ``erase_usage`` is the consumer's policy for a deleted conversation's billing rows —
     ``"tombstone"`` (anonymize, keep sums stable) or ``"delete"``
@@ -251,7 +253,7 @@ def build_fastapi_app(
     as ``(router, prefix)`` pairs — included after every ragbits route, so a path ragbits already owns
     is refused rather than silently shadowed. ``extensions`` pins the extension set (tests,
     ``RagbitsApp``); ``None`` discovers every installed one — no channel among them, since a channel
-    is only there when an application adds it (ADR 0160). ``rosters``
+    is only there when an application adds it (ADR 0168). ``rosters``
     is each agent's declared extension roster (``{agent name: ExtensionRoster}``, ADR 0038);
     ``None`` with no ``adapters`` reads the process-global ``init_agent`` registry's, and an agent
     without one gets every installed extension in id order. ``persistence_policy`` prepares
@@ -312,6 +314,7 @@ def build_fastapi_app(
         erase_usage=config.erase_usage,
         epilogue=epilogue or [],
         epilogue_budget_s=epilogue_budget_s,
+        after_reply=after_reply or [],
         memory_cipher=memory_cipher,
         persistence_policy=persistence_policy,
         defer_title=defer_title,
@@ -369,14 +372,14 @@ def build_fastapi_app(
         allow_headers=["*"],
     )
     for _ext in resolved_extensions.values():
-        # A flagged extension's routes answer 404 while it is switched off (ADR 0158).
+        # A flagged extension's routes answer 404 while it is switched off (ADR 0166).
         _gate = [Depends(route_gate(_ext.id))] if _ext.id in runtime.feature_flags.flagged else []
         for _router in _ext.routers:
             app.include_router(_router, dependencies=_gate)
     # The console's switch for them, launcher-only; served on every server, empty without flags.
     app.include_router(feature_flags_router())
     # The AG-UI run endpoint: the common interface every client and channel consumes, served
-    # whether or not any channel was added (ADR 0160).
+    # whether or not any channel was added (ADR 0168).
     app.include_router(agui_router(runtime))
 
     # The host's console-read surface (ADR 0127, T12), served only where this process *is* the
@@ -422,6 +425,19 @@ def build_fastapi_app(
         """When one conversation last changed — see ``AgentRuntime.conversation_activity``. A single
         row read, so a client can poll it; unreadable is a 404, same as ``replay``."""
         payload = await request.app.state.runtime.conversation_activity(principal, conversation_id)
+        if payload is None:
+            raise HTTPException(status_code=404, detail="unknown conversation")
+        return payload
+
+    @app.get("/api/conversations/usage")
+    async def get_conversation_usage(
+        conversation_id: Annotated[str, Query(min_length=1)],
+        request: Request,
+        principal: Principal = Depends(get_principal),
+    ) -> dict:
+        """Per-turn model usage of one conversation — see ``AgentRuntime.read_conversation_usage``.
+        Unreadable is a 404, same as ``replay``."""
+        payload = await request.app.state.runtime.read_conversation_usage(principal, conversation_id)
         if payload is None:
             raise HTTPException(status_code=404, detail="unknown conversation")
         return payload
@@ -510,7 +526,7 @@ def build_fastapi_app(
     # The channels (ADR 0034), last of all: the web channel's SPA catch-all must come after
     # every API route, the application's own included.
     _mount_channels(app, runtime, resolved_extensions)
-    # No channel at all is allowed (ADR 0160) — an app serving AG-UI to clients of its own, or one
+    # No channel at all is allowed (ADR 0168) — an app serving AG-UI to clients of its own, or one
     # not wired up yet — and `/` then says so instead of 404ing: what is running, the console, the
     # docs and how to add a channel. Unless the application's own routes already answer `/`.
     if not any(ext.channel is not None for ext in resolved_extensions.values()) and not any(

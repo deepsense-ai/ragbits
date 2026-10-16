@@ -27,6 +27,7 @@ import {
 import { createPortal } from 'react-dom'
 import { HoverTip, useHoverTip } from './HoverTip'
 import { Icon } from './Icon'
+import type { ConversationTitleRenderer } from '../registry'
 import {
     HistoryApiError,
     MAX_TITLE_LENGTH,
@@ -72,6 +73,8 @@ export interface ConversationSidebarProps {
      * lists them separately without any management affordance.
      */
     onShare?: (conversationId: string, title: string | null) => void
+    /** How a title reads (`AguiRenderers.conversationTitle`); plain text when absent. */
+    Title?: ConversationTitleRenderer
 }
 
 /** Where an open actions menu is pinned, in viewport coordinates. */
@@ -124,6 +127,7 @@ export function ConversationSidebar({
     onDeleted,
     onRenamed,
     onShare,
+    Title,
 }: ConversationSidebarProps) {
     const [conversations, setConversations] = useState<ConversationSummary[]>(
         []
@@ -344,6 +348,7 @@ export function ConversationSidebar({
     const renderOwnedRow = (conversation: ConversationSummary) => {
         const id = conversation.conversationId
         const label = conversation.title ?? id
+        const shownTitle = conversation.title !== null && Title ? <Title title={conversation.title} /> : label
         const reach = reachOf(conversation)
         const menuOpen = menuId === id
         const editing = editingId === id
@@ -390,7 +395,7 @@ export function ConversationSidebar({
                             closeTip()
                             onSelect(id)
                         }}
-                        title={id}
+                        title={conversation.title ?? id}
                     >
                         <span className="agui-sidebar-item-title">
                             {busy(id) && answeringMark}
@@ -406,7 +411,7 @@ export function ConversationSidebar({
                                     <Icon name="share" />
                                 </span>
                             )}
-                            {label}
+                            {shownTitle}
                         </span>
                         {conversation.updatedAt && (
                             <span className="agui-sidebar-item-date">
@@ -558,7 +563,7 @@ export function ConversationSidebar({
                         closeTip()
                         onSelect(conversation.conversationId)
                     }}
-                    title={conversation.conversationId}
+                    title={conversation.title ?? conversation.conversationId}
                 >
                     <span className="agui-sidebar-item-title">
                         {busy(conversation.conversationId) && answeringMark}
@@ -573,7 +578,11 @@ export function ConversationSidebar({
                                 &#9679;
                             </span>
                         )}
-                        {conversation.title ?? conversation.conversationId}
+                        {conversation.title !== null && Title ? (
+                            <Title title={conversation.title} />
+                        ) : (
+                            (conversation.title ?? conversation.conversationId)
+                        )}
                     </span>
                     <span className="agui-sidebar-item-subtitle">{subtitle}</span>
                 </button>

@@ -170,7 +170,7 @@ function SignIn({ session, error, onSignedIn }: { session: SessionInfo; error?: 
         history.replaceState(null, '', url.pathname + url.search)
     }, [bounced])
     const refusal = bounced ? (SIGNIN_REFUSALS[bounced] ?? 'That sign-in did not complete.') : ''
-    // The developer sign-in (ADR 0159): opened by its button, or by the launcher redirecting here
+    // The developer sign-in (ADR 0167): opened by its button, or by the launcher redirecting here
     // with `?developer=` from the application's own sign-in screen.
     const [developer, setDeveloper] = useState(() => developerMode(location.search))
     useEffect(() => {

@@ -62,12 +62,12 @@ describe('turn phase', () => {
             { type: 'TEXT_MESSAGE_END', messageId: 'm1' }
         )
         feed(store, { type: 'RUN_FINISHED', threadId: 'c1', runId: 'r1' })
-        // The server holds the stream open past RUN_FINISHED to commit the turn and run its
-        // post-turn work, and keeps the conversation gated for that whole window — so the
-        // composer must stay blocked. `finishing` is what lets the UI say that honestly
-        // instead of offering a Stop button for a reply that already finished.
+        // The server holds the stream open past RUN_FINISHED to commit the turn and stream its
+        // after-reply work. `finishing` is what lets the UI say that honestly instead of offering
+        // a Stop button for a reply that already finished — and `replyFinished` lets it send again.
         expect(store.getState().phase).toBe('finishing')
         expect(store.getState().connection).toBe('streaming')
+        expect(store.getState().replyFinished).toBe(true)
     })
 
     it('takes the last word in a batch that both produces and finishes', () => {
@@ -86,6 +86,24 @@ describe('turn phase', () => {
         store.sendMessage('hi')
         feed(store, { type: 'RUN_ERROR', message: 'nope', code: 'conversation_busy' })
         expect(store.getState().phase).toBe('finishing')
+    })
+
+    it('stays waiting through the context readings sent before the model answers', () => {
+        const store = newStore()
+        store.sendMessage('hi')
+        feed(store, { type: 'RUN_STARTED', threadId: 'c1', runId: 'r1' })
+        feed(store, { type: 'CUSTOM', name: 'ragbits.context_usage', value: { used_tokens: 1, budget_tokens: 10 } })
+        expect(store.getState().phase).toBe('waiting')
+    })
+
+    it('waits for the answer again once a compaction is done', () => {
+        const store = newStore()
+        store.sendMessage('hi')
+        feed(store, { type: 'CUSTOM', name: 'ragbits.compaction', value: { phase: 'started', reason: 'auto' } })
+        // The compaction's own status is on screen while it runs, so no pending row beside it.
+        expect(store.getState().phase).toBe('responding')
+        feed(store, { type: 'CUSTOM', name: 'ragbits.compaction', value: { phase: 'done', reason: 'auto' } })
+        expect(store.getState().phase).toBe('waiting')
     })
 
     it('returns to idle when the run is stopped', () => {

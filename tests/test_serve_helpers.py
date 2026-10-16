@@ -20,6 +20,7 @@ from rb2.core.events import (
     event_to_wire,
     last_user_message,
     newest_user_messages,
+    tool_display_event,
     usage_by_model_from_calls,
     user_message_event,
 )
@@ -405,3 +406,12 @@ def test_mask_email_keeps_domain_and_masks_local_part():
     # Malformed / missing never leaks whatever it was.
     assert mask_email(None) == "<redacted>"
     assert mask_email("not-an-email") == "<redacted>"
+
+
+def test_tool_display_event_sends_only_the_parts_it_is_given():
+    assert tool_display_event("c1", label="Drive", detail="Searching").value == {
+        "toolCallId": "c1",
+        "label": "Drive",
+        "detail": "Searching",
+    }
+    assert tool_display_event("c1", failed=True).value == {"toolCallId": "c1", "failed": True}

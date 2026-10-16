@@ -17,6 +17,8 @@ The response keeps each natural grain separate:
   dimensions has three-plus rows here, so a summed cost would charge it three times.
 - :class:`.turns.SubagentFact` — one row per sub-agent active in a turn, without duplicating that
   turn's usage.
+- :class:`.turns.SpendFact` — one row per ``(turn, purpose)``: the turn's model calls split by what
+  each was for (the agent's own answer, compaction, a title, ...).
 
 Access is launcher-only and intentionally covers every tenant in one project database. See
 :mod:`.access` and :mod:`.router`.
@@ -53,7 +55,7 @@ from .datasets import (
 from .facts import CURRENT_ROLES, ROLES, Fact, facts_for_conversation, labels_with_roles
 from .pulse import pulse_payload
 from .scan import ScanResult, ScanStats, scan
-from .turns import SubagentFact, TurnFact, turn_facts
+from .turns import SpendFact, SubagentFact, TurnFact, turn_facts
 
 #: What the frontend renders the panel from. Capability data only — ``/api/config`` is public and
 #: unauthenticated, so not a single number crosses it.
@@ -151,6 +153,7 @@ __all__ = [
     "Fact",
     "ScanResult",
     "ScanStats",
+    "SpendFact",
     "SubagentFact",
     "TurnFact",
     "conversation_fact",

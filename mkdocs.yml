@@ -174,6 +174,7 @@ nav:
           - "Create an app": how-to/serving/create_an_app.md
           - "Write an agent function": how-to/serving/write_an_agent_function.md
           - "Add a turn epilogue": how-to/serving/add_a_turn_epilogue.md
+          - "Add an after-reply producer": how-to/serving/add_an_after_reply_producer.md
           - "Run and deploy a server": how-to/serving/run_and_deploy_a_server.md
           - "Mount services next to the agents": how-to/serving/mount_services_next_to_the_agents.md
       - "Launcher":
@@ -204,6 +205,7 @@ nav:
           - "Extend the widget with host plugins": how-to/frontend/extend_the_widget_with_host_plugins.md
       - "Authentication":
           - "Sign users in": how-to/auth/sign_users_in.md
+          - "Sign in as a developer": how-to/auth/sign_in_as_a_developer.md
           - "Trust an OpenID Connect issuer": how-to/auth/trust_an_openid_connect_issuer.md
           - "Authenticate an embedded widget": how-to/auth/authenticate_an_embedded_widget.md
           - "Isolate tenants and owners": how-to/auth/isolate_tenants_and_owners.md

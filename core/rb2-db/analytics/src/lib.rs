@@ -443,31 +443,93 @@ struct Subagent {
     at: DateTime<FixedOffset>,
 }
 
+/// The purpose of a model call made by the agent's own run.
+const ANSWER_PURPOSE: &str = "answer";
+/// The `agent_id` compaction calls were recorded under before calls carried a `purpose`.
+const COMPACTION_PURPOSE: &str = "compaction";
+
+/// One turn's model calls made for one purpose: the agent's own answer, compaction, or a
+/// product-defined purpose such as a title.
+struct PurposeSpend {
+    turn_index: i64,
+    purpose: String,
+    at: DateTime<FixedOffset>,
+    calls: i64,
+    input_tokens: i64,
+    output_tokens: i64,
+    cached_tokens: i64,
+    priced_calls: i64,
+    unpriced_calls: i64,
+    cost_usd: Option<f64>,
+}
+
+impl PurposeSpend {
+    fn new(turn_index: i64, purpose: String, at: DateTime<FixedOffset>) -> Self {
+        Self {
+            turn_index,
+            purpose,
+            at,
+            calls: 0,
+            input_tokens: 0,
+            output_tokens: 0,
+            cached_tokens: 0,
+            priced_calls: 0,
+            unpriced_calls: 0,
+            cost_usd: None,
+        }
+    }
+
+    fn add(&mut self, call: &Value, cost_usd: Option<f64>) {
+        self.calls += 1;
+        self.input_tokens += int(call, "input_tokens");
+        self.output_tokens += int(call, "output_tokens");
+        self.cached_tokens += int(call, "cached_tokens");
+        match cost_usd {
+            Some(cost) => {
+                self.priced_calls += 1;
+                self.cost_usd = Some(self.cost_usd.unwrap_or(0.0) + cost);
+            }
+            None => self.unpriced_calls += 1,
+        }
+    }
+}
+
+/// A call's purpose: its own non-empty `purpose`, else `compaction` for a legacy compaction row,
+/// else the agent's own answer.
+fn call_purpose(call: &Value) -> &str {
+    string(call, "purpose").filter(|purpose| !purpose.is_empty()).unwrap_or(
+        match string(call, "agent_id") {
+            Some(COMPACTION_PURPOSE) => COMPACTION_PURPOSE,
+            _ => ANSWER_PURPOSE,
+        },
+    )
+}
+
 /// `ragbits_analytics.turns.turn_facts`: join the three core grains once per conversation.
 fn turn_facts(
     turn_rows: &[RowRead],
     call_rows: &[RowRead],
     event_rows: &[RowRead],
     stopped: &mut dyn FnMut() -> Result<bool>,
-) -> Result<(Vec<TurnFact>, Vec<Subagent>)> {
+) -> Result<(Vec<TurnFact>, Vec<Subagent>, Vec<PurposeSpend>)> {
     let mut turns: BTreeMap<i64, Vec<&Value>> = BTreeMap::new();
     let mut calls: BTreeMap<i64, Vec<&Value>> = BTreeMap::new();
     let mut events: BTreeMap<i64, Vec<&Value>> = BTreeMap::new();
     for row in turn_rows {
         if stopped()? {
-            return Ok((Vec::new(), Vec::new()));
+            return Ok(Default::default());
         }
         turns.entry(key_int(row, 2)).or_default().push(&row.value);
     }
     for row in call_rows {
         if stopped()? {
-            return Ok((Vec::new(), Vec::new()));
+            return Ok(Default::default());
         }
         calls.entry(key_int(row, 2)).or_default().push(&row.value);
     }
     for row in event_rows {
         if stopped()? {
-            return Ok((Vec::new(), Vec::new()));
+            return Ok(Default::default());
         }
         if let Some(index) = opt_int(&row.value, "turn_index") {
             events.entry(index).or_default().push(&row.value);
@@ -479,9 +541,10 @@ fn turn_facts(
 
     let mut facts = Vec::new();
     let mut subagents = Vec::new();
+    let mut spend = Vec::new();
     for turn_index in indexes {
         if stopped()? {
-            return Ok((Vec::new(), Vec::new()));
+            return Ok(Default::default());
         }
         let raw_turns = turns.get(&turn_index).unwrap_or(&empty);
         let raw_calls = calls.get(&turn_index).unwrap_or(&empty);
@@ -499,15 +562,27 @@ fn turn_facts(
         let latencies: Vec<i64> =
             raw_turns.iter().filter_map(|row| opt_int(row, "latency_ms")).collect();
         let mut costs = Vec::with_capacity(raw_calls.len());
+        let mut purposes: BTreeMap<&str, PurposeSpend> = BTreeMap::new();
         for row in raw_calls {
             if stopped()? {
-                return Ok((Vec::new(), Vec::new()));
+                return Ok(Default::default());
             }
-            costs.push(stored_cost_usd(row));
+            let cost = stored_cost_usd(row);
+            let purpose = call_purpose(row);
+            purposes
+                .entry(purpose)
+                .or_insert_with(|| PurposeSpend::new(turn_index, purpose.to_string(), at))
+                .add(row, cost);
+            costs.push(cost);
         }
+        spend.extend(purposes.into_values());
+        // A turn's provider and model are the agent's own: a product call on another model (a
+        // title, memory on a mini model) must not blur them. The `billed_*` totals and cost below
+        // still cover every call of the turn — that is what the turn really cost.
         let mut providers = BTreeSet::new();
         let mut models = BTreeSet::new();
-        for row in raw_turns.iter().chain(raw_calls.iter()) {
+        let answer_calls = raw_calls.iter().filter(|row| call_purpose(row) == ANSWER_PURPOSE);
+        for row in raw_turns.iter().chain(answer_calls) {
             if let Some(provider) = string(row, "provider") {
                 providers.insert(provider.to_string());
             }
@@ -530,7 +605,7 @@ fn turn_facts(
         let mut seen_subagents = BTreeSet::new();
         for event_row in raw_events {
             if stopped()? {
-                return Ok((Vec::new(), Vec::new()));
+                return Ok(Default::default());
             }
             let Some(event) = event_row.get("event").filter(|event| event.is_object()) else {
                 continue;
@@ -595,7 +670,7 @@ fn turn_facts(
             latency_samples: latencies.len() as i64,
         });
     }
-    Ok((facts, subagents))
+    Ok((facts, subagents, spend))
 }
 
 /// `ragbits_analytics.facts.labels_with_roles`: `(label, role)` pairs, each label once at its
@@ -676,6 +751,15 @@ impl Subagent {
     fn row(&self, tenant: &str, conversation_id: &str, agent: &str) -> Value {
         json!({"tenant_id": tenant, "conversation_id": conversation_id, "turn_index": self.turn_index,
             "agent": agent, "subagent": self.label, "at": iso(self.at)})
+    }
+}
+impl PurposeSpend {
+    fn row(&self, tenant: &str, conversation_id: &str, agent: &str) -> Value {
+        json!({"tenant_id": tenant, "conversation_id": conversation_id, "turn_index": self.turn_index,
+            "agent": agent, "purpose": self.purpose, "calls": self.calls,
+            "input_tokens": self.input_tokens, "output_tokens": self.output_tokens,
+            "cached_tokens": self.cached_tokens, "priced_calls": self.priced_calls,
+            "unpriced_calls": self.unpriced_calls, "cost_usd": self.cost_usd, "at": iso(self.at)})
     }
 }
 
@@ -947,6 +1031,7 @@ pub struct ScanResult {
     turn_points: Vec<TurnPoint>,
     annotations: Vec<Value>,
     subagents: Vec<Value>,
+    spend: Vec<Value>,
     dimensions: Vec<String>,
     agents: Vec<String>,
     summary: Value,
@@ -1005,7 +1090,7 @@ pub fn scan(reader: &dyn Reader, options: ScanOptions) -> Result<ScanResult> {
         let Some(created_at) = datetime(conversation, "created_at") else { continue };
         agents.insert(agent.to_string());
 
-        let (turn_facts, subagents) =
+        let (turn_facts, subagents, spend) =
             turn_facts(&turn_rows, &call_rows, &event_rows, &mut || control.stopped())?;
         if control.stopped()? {
             break;
@@ -1033,7 +1118,8 @@ pub fn scan(reader: &dyn Reader, options: ScanOptions) -> Result<ScanResult> {
         }
         annotated += i64::from(!annotations.is_empty());
 
-        let conversation_rows = 1 + turn_facts.len() + annotations.len() + subagents.len();
+        let conversation_rows =
+            1 + turn_facts.len() + annotations.len() + subagents.len() + spend.len();
         let keep = retaining && returned_rows + conversation_rows <= limit;
         if retaining && !keep {
             retaining = false;
@@ -1056,6 +1142,7 @@ pub fn scan(reader: &dyn Reader, options: ScanOptions) -> Result<ScanResult> {
                 }),
             );
             result.subagents.extend(subagents.iter().map(|sub| sub.row(&key.0, &key.1, agent)));
+            result.spend.extend(spend.iter().map(|group| group.row(&key.0, &key.1, agent)));
             result.conversations.push((conversation_row, main_labels));
             returned_conversations += 1;
             returned_annotation_facts += annotations.len() as i64;
@@ -1127,6 +1214,7 @@ pub fn facts_payload(result: &ScanResult, limit: usize) -> Value {
         "turns": result.turns,
         "annotations": result.annotations,
         "subagents": result.subagents,
+        "spend": result.spend,
     })
 }
 
@@ -1402,6 +1490,7 @@ impl ScanResult {
             turn_points: Vec::new(),
             annotations: Vec::new(),
             subagents: Vec::new(),
+            spend: Vec::new(),
             dimensions: Vec::new(),
             agents: Vec::new(),
             summary: Value::Null,

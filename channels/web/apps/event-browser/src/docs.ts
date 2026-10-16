@@ -62,7 +62,7 @@ export const EVENT_DOCS: Record<string, string> = {
 
 export const CUSTOM_DOCS: Record<string, string> = {
     [RAGBITS_CUSTOM.reference]:
-        'A source citation for the answer: title, snippet and optional URL. Rendered as a reference card under the message.',
+        'A source citation for the answer: title, snippet and optional URL. A run collects its references into one Sources card at its end.',
     [RAGBITS_CUSTOM.usage]:
         'Token usage and estimated cost per model for the run. Shown as a quiet footer line, not part of the conversation.',
     [RAGBITS_CUSTOM.followupMessages]:
@@ -71,6 +71,12 @@ export const CUSTOM_DOCS: Record<string, string> = {
         'A server-generated title for the conversation, used for history lists.',
     [RAGBITS_CUSTOM.image]:
         'An outbound image (AG-UI multimodal is input-only, so images ride on a custom event). url may be a data URI.',
+    [RAGBITS_CUSTOM.contextUsage]:
+        'How full the model context is against the compaction budget: used, budget and window tokens, and whether the window is known. Sent before every model request and after every run; the last one is the context gauge.',
+    [RAGBITS_CUSTOM.toolDisplay]:
+        'How to show a tool call, sent once it has started: a readable label in place of the function name, what the call was asked, and whether it failed. Merged into the call of that toolCallId; a display for a call the timeline has not seen is dropped.',
+    [RAGBITS_CUSTOM.compaction]:
+        'A compaction of the conversation history: phase "started" while it runs (a live status in the timeline), then phase "done" with the token counts either side and the summary, which turns the status into a divider.',
 }
 
 /**

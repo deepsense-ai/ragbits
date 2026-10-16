@@ -33,7 +33,7 @@ export interface FeedbackContribution {
 }
 
 /**
- * One entry of the composer's slash menu (ADR 0124): what `/name` the writer can type, shown
+ * One entry of the composer's slash menu (ADR 0126): what `/name` the writer can type, shown
  * with its argument hint and a line of description while the name is being typed.
  */
 export interface SlashCommand {
@@ -118,8 +118,9 @@ export interface ChatPluginUiContext {
     /** Thread a per-message feedback UI (thumbs) into the core timeline; `undefined` clears it.
      *  Single-slot by nature — the last plugin to set it wins. */
     setFeedback: (contribution: FeedbackContribution | undefined) => void
-    /** Contribute the composer's slash commands (ADR 0124); `undefined` withdraws them. Single-slot
-     *  like `setFeedback` — the last plugin to set it wins. */
+    /** Contribute this plugin's slash commands to the composer (ADR 0126); `undefined` withdraws
+     *  them. Each plugin holds its own share and the menu offers every plugin's together; a name
+     *  two plugins both contribute is the later plugin's (ADR 0158). */
     setSlashCommands: (commands: readonly SlashCommand[] | undefined) => void
     /** Route a rejected credential (HTTP 401) into the widget's auth-expiry flow. */
     onAuthError: () => void
@@ -134,6 +135,14 @@ export interface ChatPluginUiContext {
      * target). Resolves false when it could not be opened.
      */
     openConversation: (conversationId: string) => Promise<boolean>
+}
+
+/**
+ * The plugin context before it is sliced for one plugin: the widget binds each plugin's own
+ * feature config and its own share of the slash menu by the plugin's name. Widget-internal.
+ */
+export type SharedPluginContext = Omit<ChatPluginUiContext, 'featureConfig' | 'setSlashCommands'> & {
+    contributeSlashCommands: (plugin: string, commands: readonly SlashCommand[] | undefined) => void
 }
 
 export interface ChatPlugin {
@@ -205,6 +214,29 @@ export function renderersOf(plugins: ChatPlugin[]): AguiRenderers | undefined {
         if (plugin.renderers?.custom) {
             merged.custom = { ...merged.custom, ...plugin.renderers.custom }
         }
+        if (plugin.renderers?.conversationTitle) {
+            merged.conversationTitle = plugin.renderers.conversationTitle
+        }
     }
-    return merged.blocks || merged.custom ? merged : undefined
+    return merged.blocks || merged.custom || merged.conversationTitle ? merged : undefined
+}
+
+/**
+ * The composer's slash menu from every plugin's share (ADR 0158): in plugin order, a later plugin's
+ * entry replacing an earlier one of the same name in place. Undefined when no plugin contributes.
+ */
+export function mergeSlashCommands(
+    order: readonly string[],
+    contributions: Readonly<Record<string, readonly SlashCommand[]>>
+): SlashCommand[] | undefined {
+    const contributors = [
+        ...order.filter((name) => name in contributions),
+        ...Object.keys(contributions).filter((name) => !order.includes(name)),
+    ]
+    if (contributors.length === 0) return undefined
+    const byName = new Map<string, SlashCommand>()
+    for (const plugin of contributors) {
+        for (const command of contributions[plugin]) byName.set(command.name, command)
+    }
+    return [...byName.values()]
 }

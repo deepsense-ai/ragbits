@@ -432,18 +432,34 @@ class HistoryStore:
                 "cache_write_tokens": call.get("cache_write_tokens"),
                 "reported_cost_usd": call.get("reported_cost_usd"),
                 "raw": call.get("raw"),
+                "purpose": call.get("purpose"),
+                "at": call.get("at"),
+                "duration_ms": call.get("duration_ms"),
                 "created_at": now,
             }
             for call in calls
         ]
         stamps = price_calls(rows)
         with self._write(tenant_id, conversation_id) as txn:
-            for call_index, (row, (cost_usd, price_ref)) in enumerate(zip(rows, stamps, strict=True)):
+            # A later append to an already-committed turn continues after its last row.
+            last = txn.last(LLM_CALLS, tenant_id, conversation_id, turn_index)
+            start = (last[0][3] + 1) if last is not None else 0
+            for offset, (row, (cost_usd, price_ref)) in enumerate(zip(rows, stamps, strict=True)):
                 txn.put(
                     LLM_CALLS,
-                    (tenant_id, conversation_id, turn_index, call_index),
+                    (tenant_id, conversation_id, turn_index, start + offset),
                     {**row, "cost_usd": cost_usd, "price_ref": price_ref},
                 )
+
+    def llm_calls(self, tenant_id: str, conversation_id: str) -> list[dict]:
+        """Every ``llm_calls`` row of one conversation in key order, with its turn and call index."""
+        with self._view() as view:
+            rows = view.prefix(LLM_CALLS, tenant_id, conversation_id)
+        return self._llm_call_rows(rows)
+
+    @staticmethod
+    def _llm_call_rows(rows: list[tuple[tuple, dict]]) -> list[dict]:
+        return [{**row, "turn_index": key[2], "call_index": key[3]} for key, row in rows]
 
     # --- sequencing ------------------------------------------------------------------------------
 

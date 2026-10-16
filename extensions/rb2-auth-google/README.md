@@ -1,7 +1,7 @@
 # rb2-auth-google
 
 Google sign-in for [`rb2-auth`](../rb2-auth/README.md). Imports as `rb2.auth_google`
-([ADR 0157](../../docs/adr/0157-sign-in-issuers-are-distributions-of-their-own.md)).
+([ADR 0165](../../docs/adr/0165-sign-in-issuers-are-distributions-of-their-own.md)).
 
 Installing it offers a Google button wherever the environment configures a client and the app states
 no provider list of its own:

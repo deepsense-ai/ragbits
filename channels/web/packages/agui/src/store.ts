@@ -16,7 +16,8 @@
  * only on flush. React binds to it with `useSyncExternalStore` and selectors.
  */
 import { RunAgentError, runAgent } from './client'
-import type { AguiEvent } from './events'
+import type { AguiEvent, CompactionPayload } from './events'
+import { RAGBITS_CUSTOM, TURN_NOT_SAVED_EVENT, TURN_WAITING_EVENT } from './events'
 import { newId } from './input'
 import type { ResumeEntry, RunAgentInput } from './input'
 import {
@@ -47,10 +48,10 @@ export type ConnectionState = 'idle' | 'streaming'
  *
  *   - `waiting` — sent and accepted, nothing produced yet. Dominated by the model's time to
  *     first token, so it is seconds on every turn and not something the client can shorten.
- *   - `finishing` — the reply is complete (`RUN_FINISHED`) but the stream is still open while
- *     the server commits the turn and runs its post-turn work. The conversation stays gated
- *     for that window, so the composer must stay blocked — `finishing` is what lets the UI
- *     say so instead of showing a Stop button for a reply that already finished.
+ *   - `finishing` — the turn has ended (`RUN_FINISHED`, or a terminal error) but the stream is
+ *     still open while the server commits the turn and streams its after-reply work (follow-up
+ *     suggestions). There is no reply left to stop, so the UI shows no Stop button. After a
+ *     `RUN_FINISHED` the writer may send again straight away — see `ChatState.replyFinished`.
  */
 export type TurnPhase = 'idle' | 'waiting' | 'responding' | 'finishing'
 
@@ -70,11 +71,29 @@ const NON_OUTPUT_ENTRIES = new Set([
     'CONFIRMATION_RESPONSE',
 ])
 
+/**
+ * The phase a `ragbits.*` bookkeeping event leaves the turn in: `undefined` for agent output, null
+ * for the gauge (it says nothing about the phase), `waiting` after a compaction (ADR 0157).
+ */
+function bookkeepingPhase(entry: LogEntry): TurnPhase | null | undefined {
+    if (entry.type !== 'CUSTOM') return undefined
+    if (entry.name === RAGBITS_CUSTOM.contextUsage) return null
+    // The server's notes about the turn's admission, not agent output: a turn waiting on the
+    // previous one's commit is still waiting, and so is one told its predecessor was not saved.
+    if (entry.name === TURN_WAITING_EVENT || entry.name === TURN_NOT_SAVED_EVENT) return null
+    if (entry.name === RAGBITS_CUSTOM.compaction && (entry.value as CompactionPayload | undefined)?.phase === 'done') {
+        return 'waiting'
+    }
+    return undefined
+}
+
 /** The phase `entries` leave the turn in, or null when none of them say anything about it. */
 function phaseAfter(entries: readonly LogEntry[]): TurnPhase | null {
     let phase: TurnPhase | null = null
     for (const entry of entries) {
+        const bookkeeping = bookkeepingPhase(entry)
         if (TERMINAL_ENTRIES.has(entry.type)) phase = 'finishing'
+        else if (bookkeeping !== undefined) phase = bookkeeping ?? phase
         else if (!NON_OUTPUT_ENTRIES.has(entry.type)) phase = 'responding'
     }
     return phase
@@ -100,6 +119,13 @@ export interface ChatState {
     connection: ConnectionState
     /** How far the turn in flight has got; `idle` whenever `connection` is. */
     phase: TurnPhase
+    /**
+     * The open run has delivered its `RUN_FINISHED`: the reply is complete and the server commits
+     * it whether or not anyone is still listening, so what remains on the stream is after-reply
+     * work only (follow-up suggestions). A send now closes that stream and starts the next turn.
+     * False whenever no run is open, and for a run that ended in an error or a cancellation.
+     */
+    replyFinished: boolean
     /** The last refused message, or null when nothing is waiting to go back to the composer. */
     refusedDraft: RefusedDraft | null
 }
@@ -141,6 +167,7 @@ export class ChatStore {
     private conversation: Conversation = emptyConversation()
     private connection: ConnectionState = 'idle'
     private phase: TurnPhase = 'idle'
+    private replyFinished = false
     private snapshot: ChatState
 
     private buffer: LogEntry[] = []
@@ -238,6 +265,12 @@ export class ChatStore {
         // Assigned, not published: both callers publish immediately after folding.
         const phase = phaseAfter(entries)
         if (phase !== null) this.phase = phase
+        // Only a run still open has anything to close early. A terminal error after the reply (the
+        // turn was not saved, ADR 0056) ends that: the stream is about to close on its own.
+        for (const entry of entries) {
+            if (entry.type === 'RUN_FINISHED' && this.connection === 'streaming') this.replyFinished = true
+            else if (entry.type === 'RUN_ERROR') this.replyFinished = false
+        }
         if (entries.some(isRefusal)) this.retractRefusedSend()
     }
 
@@ -306,7 +339,13 @@ export class ChatStore {
     sendMessage(text: string, attachments?: UserAttachment[]): void {
         const trimmed = text.trim()
         // An upload with no text is still a real turn; only block a fully empty send.
-        if ((trimmed === '' && !attachments?.length) || this.connection === 'streaming') return
+        if (trimmed === '' && !attachments?.length) return
+        if (this.connection === 'streaming') {
+            // A run whose reply is still coming is never interrupted by a send; one whose reply is
+            // complete is only streaming after-reply work, and the next turn supersedes it.
+            if (!this.replyFinished) return
+            this.closeFinishedRun()
+        }
         const forwardedProps = this.config.getForwardedProps?.() ?? {}
         const id = newId()
         // Cleared so a previous refusal's draft cannot outlive the send that replaces it.
@@ -366,6 +405,28 @@ export class ChatStore {
         this.setConnection('idle')
     }
 
+    /**
+     * Close the open run's stream once its reply is complete, without recording a cancellation.
+     *
+     * Only ever after `RUN_FINISHED` — this is the invariant, not an optimisation. Up to that event
+     * a client disconnect cancels the turn server-side (ADR 0013) and the reply is lost; from it on
+     * the server commits the turn regardless and a disconnect cancels nothing but the after-reply
+     * work (follow-up suggestions) the next turn makes moot. So it refuses rather than aborts a run
+     * that has not finished; `stop` is the path that cancels on purpose.
+     *
+     * Settles exactly like the stream closing on its own: everything buffered is folded first, then
+     * the connection goes idle (and is published), so the post-turn bookkeeping keyed on that
+     * transition (`ConversationController.keepTurns`) sees the finished turn before the next begins.
+     */
+    private closeFinishedRun(): void {
+        if (!this.replyFinished || this.cancelRun === null) return
+        const cancel = this.cancelRun
+        this.cancelRun = null
+        cancel()
+        this.flushBuffer()
+        this.setConnection('idle')
+    }
+
     dispose(): void {
         this.stop()
         this.listeners.clear()
@@ -391,13 +452,21 @@ export class ChatStore {
         // On the send, not on RUN_STARTED: the round trip is short but never zero, and a turn
         // whose first ~100ms show nothing is exactly the gap this phase exists to cover.
         this.phase = 'waiting'
+        this.replyFinished = false
         this.setConnection('streaming')
+        // Whether this run is still the store's. An aborted fetch still reports its close, a beat
+        // later, and by then a send may have opened the next run — whose cancel handle and
+        // connection that late close must not touch.
+        let current = true
         const cancel = runAgent(
             this.config.url,
             input,
             {
-                onEvent: (event) => this.ingest(event),
+                onEvent: (event) => {
+                    if (current) this.ingest(event)
+                },
                 onError: (error) => {
+                    if (!current) return
                     this.flushBuffer()
                     this.append([
                         { type: 'RUN_ERROR', message: error.message, ...(error instanceof RunAgentError && [413, 415, 422].includes(error.status ?? 0) ? { code: 'request_rejected' } : {}) },
@@ -409,6 +478,8 @@ export class ChatStore {
                     }
                 },
                 onClose: () => {
+                    if (!current) return
+                    current = false
                     this.cancelRun = null
                     // Flush before going idle. This ordering used to be load-bearing: `sendMessage`
                     // is unblocked the moment connection is 'idle', and it set `pendingSendId`
@@ -423,16 +494,21 @@ export class ChatStore {
             },
             { headers: this.config.headers }
         )
-        this.cancelRun = cancel
+        this.cancelRun = () => {
+            current = false
+            cancel()
+        }
     }
 
     private setConnection(connection: ConnectionState): void {
         // No run open means no phase: going idle clears it here rather than at each of the three
         // call sites that end a run (stop, the stream closing, dispose).
         const phase = connection === 'idle' ? 'idle' : this.phase
-        if (this.connection === connection && this.phase === phase) return
+        const replyFinished = connection === 'idle' ? false : this.replyFinished
+        if (this.connection === connection && this.phase === phase && this.replyFinished === replyFinished) return
         this.connection = connection
         this.phase = phase
+        this.replyFinished = replyFinished
         this.publish()
     }
 
@@ -447,6 +523,7 @@ export class ChatStore {
             log: this.log.slice(),
             connection: this.connection,
             phase: this.phase,
+            replyFinished: this.replyFinished,
             refusedDraft: this.refusedDraft,
         }
     }

@@ -15,12 +15,12 @@ pub const ENV_AGENT_UDS: &str = "AGUI_UDS";
 /// set it. What authorizes a launcher call is [`ENV_LAUNCHER_PUBLIC_KEY`].
 pub const ENV_LAUNCHER: &str = "RAGBITS_LAUNCHER";
 /// A built chat UI handed to the agent server. The server never reads it by itself: the agent's
-/// main file passes it to `WebChannel.set_frontend` (ADR 0160) — the scaffolded `server.py` does —
+/// main file passes it to `WebChannel.set_frontend` (ADR 0168) — the scaffolded `server.py` does —
 /// so the launcher's chat links answer with a UI, not a 404.
 pub const ENV_FRONTEND_DIST: &str = "RAGBITS_FRONTEND_DIST";
 /// Where this launcher's console is, as a browser reaches it — what the widget's *Admin console*
 /// workspace entry links to (`/api/config.ui.console_url`, ADR 0142), once the agent's main file
-/// passes it to `WebChannel.set_console_url` (ADR 0160); an agent with no channel shows it on its
+/// passes it to `WebChannel.set_console_url` (ADR 0168); an agent with no channel shows it on its
 /// welcome screen. Set before the project's env file merges, so an application can still publish
 /// another URL or none.
 pub const ENV_CONSOLE_URL: &str = "RAGBITS_CONSOLE_URL";

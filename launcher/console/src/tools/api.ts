@@ -1,5 +1,5 @@
 /**
- * A project's declared tools (ADR 0161), through the launcher's relay at `/api/agents/{name}/tools`.
+ * A project's declared tools (ADR 0169), through the launcher's relay at `/api/agents/{name}/tools`.
  *
  * The list is the application's declarations: name, schemas and how to present each one. A call
  * sends only the arguments — the launcher stamps who is calling, and the project binds the tool for

@@ -8,6 +8,17 @@ import {
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SignInGate } from '../src/components/SignInGate'
 
+/**
+ * Focus the window until `assertion` holds. The gate attaches its focus listener in an effect that
+ * can run after the children are on screen, so a single focus right after they appear can be missed.
+ */
+async function refocusUntil(assertion: () => void) {
+    await waitFor(() => {
+        fireEvent.focus(window)
+        assertion()
+    })
+}
+
 afterEach(() => {
     cleanup()
     vi.unstubAllGlobals()
@@ -622,9 +633,8 @@ describe('SignInGate', () => {
         expect(await screen.findByText('the chat')).toBeInTheDocument()
 
         disabled = true
-        fireEvent.focus(window)
 
-        expect(await screen.findByRole('alertdialog')).toBeInTheDocument()
+        await refocusUntil(() => expect(screen.getByRole('alertdialog')).toBeInTheDocument())
     })
 
     it('keeps a signed-in session when the re-check cannot reach the server', async () => {
@@ -669,7 +679,6 @@ it.each([401, 403])('unmounts private children and clears host state after defin
     await screen.findByText('Private content')
     expect(changed).not.toHaveBeenCalled()
     admitted = false
-    fireEvent.focus(window)
-    await waitFor(() => expect(screen.queryByText('Private content')).not.toBeInTheDocument())
+    await refocusUntil(() => expect(screen.queryByText('Private content')).not.toBeInTheDocument())
     expect(changed).toHaveBeenCalledOnce()
 })

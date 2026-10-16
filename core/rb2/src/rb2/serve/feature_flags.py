@@ -1,4 +1,4 @@
-"""The HTTP side of runtime feature flags (ADR 0158): the route gate and the console's surface.
+"""The HTTP side of runtime feature flags (ADR 0166): the route gate and the console's surface.
 
 A flagged extension's routers are included with :func:`route_gate` as a dependency, so a request
 to any of its routes answers ``404`` while it is switched off — the same answer as a route that was

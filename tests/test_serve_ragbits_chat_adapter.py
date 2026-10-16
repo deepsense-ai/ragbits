@@ -413,7 +413,7 @@ async def test_serve_chat_interface_registers_the_agent_and_mirrors_the_v1_ui_co
 
 
 async def test_without_a_web_channel_the_v1_ui_config_is_not_served_and_says_so(caplog):
-    """A channel is only there when the main file adds it (ADR 0160): the adapter adds none, and
+    """A channel is only there when the main file adds it (ADR 0168): the adapter adds none, and
     warns rather than drop the interface's ui_customization silently."""
     import rb2
 

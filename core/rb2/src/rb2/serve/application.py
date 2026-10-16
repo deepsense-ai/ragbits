@@ -1,7 +1,7 @@
 """The application object: ``rb2.create_app()`` — agents plus the channels users reach them by.
 
 This is the primary way to build a ragbits server. The app owns its own agent registry (no
-process-global state), its channels (ADR 0160) and the application-wide policies every turn is
+process-global state), its channels (ADR 0168) and the application-wide policies every turn is
 judged by — uploads, the epilogue. A channel is only there when the app adds it: the web channel
 (``rb2.web``: the chat SPA and ``/api/config``) is one channel among others, and its dist and the
 UI payload it serves are its own configuration, not the app's. ``POST /agui`` is not a channel's —
@@ -37,6 +37,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, overload
 
+from rb2.core.after_reply import AfterReplyProducer
 from rb2.core.artifacts import UploadLimits
 from rb2.core.config import BackgroundTask, BackgroundTasks, TaskWork
 from rb2.core.epilogue import DEFAULT_EPILOGUE_BUDGET_S, EpilogueProducer
@@ -44,7 +45,7 @@ from rb2.core.extension import Extension, RestPlacement
 from rb2.core.feature_flags import refuse_unflaggable
 from rb2.core.registration import AgentFunction, AgentRegistration, build_adapters_for, register_agent, rosters_for
 
-# The web channel's UI payload, defined beside it and re-exported here (ADR 0160).
+# The web channel's UI payload, defined beside it and re-exported here (ADR 0168).
 from rb2.web.ui import UIConfig as UIConfig
 from rb2.web.ui import display_name as display_name
 
@@ -75,7 +76,7 @@ class Disabled:
 
 @dataclass(frozen=True)
 class FeatureFlagged:
-    """A ``configure`` entry that uses ``extension`` behind a runtime feature flag (ADR 0158)."""
+    """A ``configure`` entry that uses ``extension`` behind a runtime feature flag (ADR 0166)."""
 
     extension: Extension
     default: bool = True
@@ -100,7 +101,7 @@ def disabled(extension_id: str) -> Disabled:
 
 def behind_feature_flag(extension: Extension, *, default: bool = True) -> FeatureFlagged:
     """Use ``extension`` from a ``configure`` list behind a feature flag an operator can switch from
-    the launcher console at runtime (ADR 0158); ``default`` is its state until someone does.
+    the launcher console at runtime (ADR 0166); ``default`` is its state until someone does.
 
     Switched off, its routes answer 404, its hooks and capability sit out every turn, and
     ``/api/config`` publishes ``features[id]`` as ``{"enabled": false}``. Its schema, erase hooks,
@@ -128,6 +129,7 @@ class RagbitsApp:
         self._uploads: bool = False
         self._upload_limits: UploadLimits | None = None
         self._channels: dict[str, WebChannel | Extension] = {}
+        self._after_reply: list[AfterReplyProducer] = []
         self._extension_overrides: dict[str, Extension] = {}
         self._disabled_extensions: set[str] = set()
         self._routers: list[tuple[Any, str]] = []
@@ -253,7 +255,7 @@ class RagbitsApp:
             rb2.create_app().agent(name="travel", handler=travel).add_channel(WebChannel())
 
         ``channel=`` adds a handler to an agent already registered, serving only the turns that
-        channel admits — its channel id, ``"web"`` for ``/agui`` (ADR 0163). The agent's first
+        channel admits — its channel id, ``"web"`` for ``/agui`` (ADR 0171). The agent's first
         registration serves every other channel, and the handler shares the agent's framework,
         roster and conversations; ``user_context.channel_id`` says which channel a turn came by::
 
@@ -270,7 +272,7 @@ class RagbitsApp:
     def agents(self) -> dict[str, AgentRegistration]:
         return dict(self._registry)
 
-    # --- background tasks (ADR 0162) ----------------------------------------------------------
+    # --- background tasks (ADR 0170) ----------------------------------------------------------
 
     def background(self, name: str, work: TaskWork) -> RagbitsApp:
         """Run ``work`` alongside the server without holding up its startup.
@@ -301,10 +303,10 @@ class RagbitsApp:
     def tasks(self) -> dict[str, BackgroundTask]:
         return dict(self._background)
 
-    # --- channels (ADR 0160) -----------------------------------------------------------------
+    # --- channels (ADR 0168) -----------------------------------------------------------------
 
     def add_channel(self, channel: WebChannel | Extension) -> RagbitsApp:
-        """Serve one more way for a user to reach the agents: a **channel** (ADR 0034, ADR 0160).
+        """Serve one more way for a user to reach the agents: a **channel** (ADR 0034, ADR 0168).
 
         ``channel`` is the web channel's configuration (:class:`rb2.web.WebChannel` — the host
         app, its dist and the UI payload it serves), or any :class:`Extension` that contributes a
@@ -375,7 +377,7 @@ class RagbitsApp:
         """The channels added to this app by id, in the order they were added."""
         return dict(self._channels)
 
-    # --- uploads: the application's, judged on every channel's turns (ADR 0102, ADR 0160) ------
+    # --- uploads: the application's, judged on every channel's turns (ADR 0102, ADR 0168) ------
 
     def set_uploads(
         self,
@@ -456,6 +458,17 @@ class RagbitsApp:
         self._epilogue_budget_s = budget_s
         return self
 
+    def set_after_reply(self, *producers: AfterReplyProducer) -> RagbitsApp:
+        """Producers of events a turn adds once its reply is complete (see ``rb2.core.after_reply``).
+
+        Each is awaited with the completed reply as soon as the run ends, *beside* the turn's
+        commit rather than after it, and the events it returns go on the still-open stream —
+        suggested replies being the use it was made for (ADR 0164). They are the turn's optional
+        part: the writer's next message, or leaving, stops them. They share the epilogue budget.
+        """
+        self._after_reply = list(producers)
+        return self
+
     # --- serve extensions --------------------------------------------------------------------
 
     def use(self, extension: Extension) -> RagbitsApp:
@@ -474,7 +487,7 @@ class RagbitsApp:
         if not isinstance(extension, Extension):
             raise TypeError(f"use() takes a serve Extension, got {type(extension).__name__}")
         self._extension_overrides[extension.id] = extension
-        # An extension with a channel part is a channel of this app (ADR 0160): `channel(id)`
+        # An extension with a channel part is a channel of this app (ADR 0168): `channel(id)`
         # reads back what will be served, whichever of `use` and `add_channel` installed it.
         if extension.channel is not None:
             self._channels[extension.id] = extension
@@ -577,6 +590,7 @@ class RagbitsApp:
         epilogue: list[EpilogueProducer] | None = None,
         classify_inline: bool | None = None,
         epilogue_budget_s: float | None = None,
+        after_reply: list[AfterReplyProducer] | None = None,
         extensions: dict[str, Extension] | None = None,
         extra_routers: list[tuple[APIRouter, str]] | None = None,
         rosters: Mapping[str, ExtensionRoster] | None = None,
@@ -610,6 +624,7 @@ class RagbitsApp:
             epilogue=list(self._epilogue) if epilogue is None else epilogue,
             classify_inline=self._epilogue_classify_inline if classify_inline is None else classify_inline,
             epilogue_budget_s=self._epilogue_budget_s if epilogue_budget_s is None else epilogue_budget_s,
+            after_reply=list(self._after_reply) if after_reply is None else after_reply,
             cors_origins=cors_origins,
             persistence_policy=persistence_policy,
             defer_title=defer_title,
