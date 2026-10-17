@@ -627,10 +627,7 @@ pub(crate) fn admin_routes(state: &AppState) -> Router<AppState> {
         )
         // A project's declared tools (ADR 0169): listed under `tools.read`, called under
         // `tools.run` with the operator stamped as the caller.
-        .route(
-            "/api/agents/{name}/tools",
-            get(admin::project_tools.layer(need(perm::TOOLS_READ))),
-        )
+        .route("/api/agents/{name}/tools", get(admin::project_tools.layer(need(perm::TOOLS_READ))))
         .route(
             "/api/agents/{name}/tools/{tool}/call",
             post(admin::project_tool_call.layer(need(perm::TOOLS_RUN)))

@@ -191,6 +191,12 @@ layers = [
 ignore_imports = [
     "rb2.history.__main__ -> rb2.history_cli",
     "rb2.serve.adapters -> rb2.demo",
+    # The composition API names the built-in web channel and its configuration (ADR 0168).
+    # These concrete-channel bridges stay in serve; core and history remain channel-free.
+    "rb2.serve.application -> rb2.web",
+    "rb2.serve.application -> rb2.web.ui",
+    "rb2.serve.app -> rb2.web",
+    "rb2.serve.configuration -> rb2.web.surface",
 ]
 
 [[tool.importlinter.contracts]]

@@ -104,7 +104,10 @@ class ApplicationConfig:
         warn_unknown_surfaces(resolved, installed_extension_ids() | {WEB_CHANNEL_ID})
         identity = resolve_identity(resolved)
         providers = list(identity.providers if identity is not None else ())
-        no_auth = no_auth_enabled()
+        # With no identity extension installed nothing could ever authenticate a caller, so serve
+        # without sign-in rather than 401 every request. RAGBITS_AUTH_DISABLED still forces it on
+        # alongside installed providers.
+        no_auth = no_auth_enabled() or not providers
         if no_auth:
             providers.append(NoAuthProvider())
         return cls(

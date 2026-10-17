@@ -175,8 +175,8 @@ class IdentityContribution:
 
 # --- the no-auth escape hatch ----------------------------------------------------------------------
 
-#: Turns :class:`NoAuthProvider` on. Never a silent default: absent this variable, a server with no
-#: identity extension installed 401s every protected route rather than inventing a caller.
+#: Forces :class:`NoAuthProvider` on even when identity extensions are installed. A server with no
+#: identity extension installed uses it regardless.
 NO_AUTH_ENV = "RAGBITS_AUTH_DISABLED"
 
 

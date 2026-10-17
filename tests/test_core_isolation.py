@@ -167,8 +167,8 @@ def test_a_server_boots_with_no_identity_extension_installed():
     """Uninstalling the auth package must leave a server that still starts.
 
     The seam is only real if the thing behind it is genuinely removable: no ``/api/auth/*`` routes,
-    no ``auth/*`` tables, and every protected route answering 401 because nothing can name a
-    caller — rather than an ImportError at boot.
+    no ``auth/*`` tables, and conversation reads using the anonymous identity because no
+    sign-in provider is installed — rather than an ImportError at boot.
     """
     script = textwrap.dedent(
         """
@@ -195,8 +195,8 @@ def test_a_server_boots_with_no_identity_extension_installed():
 
         app = build_fastapi_app(adapters={}, extensions={"web": WebChannel().extension()})
         with TestClient(app) as client:
-            # Nothing can name a caller, so every protected route refuses one.
-            assert client.get("/api/conversations").status_code == 401
+            # Without an identity extension there is no sign-in flow; serve as anonymous.
+            assert client.get("/api/conversations").status_code == 200
             # The sharing routes are not here at all: they belong to rb2-shares, which this
             # pinned extension set does not install (ADR 0059). They used to 401 from core.
             assert client.get("/api/conversations/shares", params={"conversation_id": "x"}).status_code == 404

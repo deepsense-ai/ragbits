@@ -417,14 +417,9 @@ class ApplicationLifecycle:
     def _warn_identity(self) -> None:
         if self.config.no_auth:
             logger.warning(
-                "RAGBITS_AUTH_DISABLED is set — /agui and history endpoints accept unauthenticated "
-                "requests as a synthetic dev principal. Do not run like this in production."
-            )
-        elif not self.config.identity_providers:
-            logger.warning(
-                "no identity extension is installed and RAGBITS_AUTH_DISABLED is not set — nothing "
-                "can authenticate a caller, so /agui and history endpoints will 401 every request. "
-                "Install rb2-auth (or another identity extension) to enable sign-in."
+                "serving without sign-in — /agui and history endpoints accept unauthenticated "
+                "requests as a synthetic dev principal. Install rb2-auth (or another identity "
+                "extension) to enable sign-in."
             )
         if not self.config.no_auth and base_url_is_insecure():
             logger.warning(

@@ -3577,7 +3577,7 @@ pub(crate) async fn establish_session(
             }
         }
     }
-    let ttl = session_ttl(&state).await;
+    let ttl = session_ttl(state).await;
     let session = {
         let registry = state.registry.clone();
         let subject = account.subject.clone();
