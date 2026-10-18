@@ -75,8 +75,10 @@ its shape, and a surface for a channel that is not enabled is ignored.
 _Avoid_: API surface, HTTP surface, UI (bare)
 
 **Feature config**:
-The `/api/config` map of `features[id]` payloads — public, unauthenticated and therefore static
-but for a feature flag's on/off: it names where a feature's data lives, never the data.
+The runtime's map of `features[id]` payloads (`AgentRuntime.current_feature_config`) — static but
+for a feature flag's on/off: it names where a feature's data lives, never the data. Served to the
+launcher by core at `/api/console/feature-config` whatever channels the app has, and published
+publicly by the web channel in `/api/config` (ADR 0173), so nothing per-user goes in it.
 _Avoid_: config (bare), extension config
 
 **Feature flag**:

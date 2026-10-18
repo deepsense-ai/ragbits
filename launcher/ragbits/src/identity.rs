@@ -81,7 +81,9 @@ pub enum Scope {
     SimulationsRun,
     /// A project's runtime feature flags (`/api/console/features`, ADR 0166): list the extensions
     /// the application put behind a flag, or switch one. Two scopes, because seeing what is
-    /// switched off and switching it are two console permissions.
+    /// switched off and switching it are two console permissions. `FeaturesRead` also opens the
+    /// feature config the flags resulted in (`/api/console/feature-config`, ADR 0173), which the
+    /// launcher reads for the console whatever channels the agent serves.
     FeaturesRead,
     FeaturesManage,
     /// A project's declared tools (`/api/console/tools`, ADR 0169): list their declarations, or

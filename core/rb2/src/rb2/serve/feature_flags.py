@@ -12,6 +12,15 @@ under the operator's console permissions:
 
 ``updated_by`` is stamped by the launcher from the operator's session, never by the browser; the
 token check is what makes it trustworthy here.
+
+Beside them, the launcher reads what the flags resulted in (ADR 0173):
+
+    GET  /api/console/feature-config   ``{"features": {id: payload}}`` — the feature config with
+                                       the flags applied, under ``features-read``.
+
+It is core's, not a channel's: served on every server whatever channels the application added, so
+the console sees an agent's features whether or not it serves the web channel's ``/api/config``.
+Both read :meth:`~rb2.core.runtime.AgentRuntime.current_feature_config`, so the two cannot drift.
 """
 
 from __future__ import annotations
@@ -67,5 +76,16 @@ def feature_flags_router() -> APIRouter:
         except UnknownFeatureFlag:
             raise HTTPException(status_code=404, detail="no such feature flag") from None
         return state.to_payload()
+
+    return router
+
+
+def feature_config_router() -> APIRouter:
+    """The launcher's read of the feature config, launcher-only (ADR 0173)."""
+    router = APIRouter(tags=["console"])
+
+    @router.get("/api/console/feature-config", dependencies=[Depends(launcher_only(SCOPE_FEATURES_READ))])
+    async def feature_config(request: Request) -> dict:
+        return {"features": await request.app.state.runtime.current_feature_config()}
 
     return router

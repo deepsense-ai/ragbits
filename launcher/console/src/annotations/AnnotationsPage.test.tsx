@@ -27,7 +27,7 @@ const permissions = (...ids: string[]): Permissions => ({
 
 let sent: { url: string; method: string; body: unknown }[]
 let stored: AnnotationsDocument
-/** What the project's own `/api/config` reports, or null for a project that is not running. */
+/** What the launcher reports as the project's `live` config, or null for a project that is not running. */
 let live: unknown
 /** What the running instance answers for `/annotations/status`, or a status code to fail with —
  *  a stopped project, or an image whose annotations extension has no such route. */

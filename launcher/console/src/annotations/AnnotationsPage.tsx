@@ -4,8 +4,8 @@
  *
  * Two lists, and the difference between them is the whole shape of the page. Dimensions **declared**
  * in the agent's code are read-only here — the agent function may read their labels, so the console
- * must not be able to redefine them — and are listed first, greyed, from the project's public
- * `/api/config`. Dimensions **configured** here are the launcher's record, and every instance of the
+ * must not be able to redefine them — and are listed first, greyed, from the project's live feature
+ * config (ADR 0173). Dimensions **configured** here are the launcher's record, and every instance of the
  * project picks a change up within half a minute.
  *
  * The document saves whole: leaving a dimension out is how one is deleted, and merging two
@@ -140,7 +140,7 @@ export function AnnotationsPage({ project, held }: {
             setDoc(document)
         } catch (e) { setError(String(e)) }
         try {
-            // The project's own `/api/config`, relayed by the launcher. `live` is null whenever the
+            // The project's own feature config, relayed by the launcher. `live` is null whenever the
             // project is not running, which is why this is a second, separately-failing read: the
             // record is the launcher's and stays editable either way.
             const detail = await send<{ live?: { features?: { annotations?: { declared?: DeclaredDimension[] } } } }>(

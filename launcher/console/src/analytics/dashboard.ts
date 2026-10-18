@@ -15,8 +15,9 @@ import { ensureEngine } from "../analytics/engine";
  * while `agent` is a dimension you group by *within* one. The launcher's own API still says "agents"
  * for the former; this page does not follow it.
  *
- * How it finds data: the launcher surfaces each running project's live `/api/config` under
- * `/api/agents/{name}`. A project with `rb2-analytics` installed announces
+ * How it finds data: the launcher surfaces each running project's live feature config under
+ * `/api/agents/{name}` (`live.features`, served whether or not the project has a web channel,
+ * ADR 0173). A project with `rb2-analytics` installed announces
  * `features.analytics.panel`, naming the route to read. So the dashboard discovers what it can chart
  * rather than being configured with it — install the extension in a project and the project appears
  * here.

@@ -354,10 +354,7 @@ pub async fn plugins(
         let Some(instance) = state.provider.healthy_upstream(name, record).await else {
             continue;
         };
-        let Some(config) =
-            fetch_agent_config(&state.client, &instance.upstream, state.provider.timeouts().health)
-                .await
-        else {
+        let Some(config) = fetch_agent_live(&state, &instance).await else {
             continue;
         };
         let features = config.get("features").and_then(serde_json::Value::as_object);
@@ -388,10 +385,10 @@ pub async fn plugins(
     Json(serde_json::json!({ "plugins": plugins, "source": "live-project-config" }))
 }
 
-/// One agent in full: the registry record, live state, and — when the agent answers — its own
-/// `/api/config`, which is where installed serve extensions announce themselves (`features`),
-/// along with auth, connections, and UI configuration. The launcher reports it verbatim under
-/// `live`; a stopped or unreachable agent yields `live: null`.
+/// One agent in full: the registry record, live state, and — when the agent answers — what it
+/// announces about itself under `live` ([`fetch_agent_live`]): the installed serve extensions'
+/// `features`, whatever channels it serves, plus the web channel's `/api/config` verbatim where it
+/// serves one. A stopped or unreachable agent yields `live: null`.
 pub async fn agent_details(State(state): State<AppState>, Path(name): Path<String>) -> Response {
     let Some(record) = state.config.read().await.projects.get(&name).cloned() else {
         return (StatusCode::NOT_FOUND, "unknown agent\n").into_response();
@@ -401,14 +398,7 @@ pub async fn agent_details(State(state): State<AppState>, Path(name): Path<Strin
     let live = match agent_state {
         crate::provider::ProjectState::Healthy => {
             match state.provider.healthy_upstream(&name, record).await {
-                Some(instance) => {
-                    fetch_agent_config(
-                        &state.client,
-                        &instance.upstream,
-                        state.provider.timeouts().health,
-                    )
-                    .await
-                }
+                Some(instance) => fetch_agent_live(&state, &instance).await,
                 None => None,
             }
         }
@@ -1376,27 +1366,159 @@ async fn relay_raw(
     Ok(Relayed { status, bytes, instance: instance.id, headers })
 }
 
+/// The project's launcher-only feature config (ADR 0173): core's, served whatever channels the
+/// application added.
+const FEATURE_CONFIG_PATH: &str = "/api/console/feature-config";
+
+/// What a running agent announces about itself — the console's `live` and the Plugins page's
+/// source.
+///
+/// The features come from [`FEATURE_CONFIG_PATH`], so an agent with no web channel still shows
+/// them. The web channel's `/api/config` is read beside it where the agent serves one: it carries
+/// `ui.plugins`, and `live` has always been that payload verbatim, so an agent with the web channel
+/// reports what it did before. An older ragbits serves no feature-config route; its `/api/config`
+/// features stand.
+async fn fetch_agent_live(
+    state: &AppState,
+    instance: &crate::routing::Instance,
+) -> Option<serde_json::Value> {
+    let timeout = state.provider.timeouts().health;
+    let token = state.identity.mint(&instance.id, Scope::FeaturesRead);
+    let (feature_config, config) = tokio::join!(
+        fetch_agent_json(
+            &state.client,
+            &instance.upstream,
+            FEATURE_CONFIG_PATH,
+            Some(&token),
+            timeout
+        ),
+        fetch_agent_json(&state.client, &instance.upstream, "/api/config", None, timeout),
+    );
+    agent_live(feature_config, config)
+}
+
+/// `live` from the two reads: the feature config's `features` over the web channel's payload, or
+/// alone when the agent serves no web channel.
+fn agent_live(
+    feature_config: Option<serde_json::Value>,
+    config: Option<serde_json::Value>,
+) -> Option<serde_json::Value> {
+    let features = feature_config
+        .and_then(|body| body.get("features").filter(|features| features.is_object()).cloned());
+    match (features, config) {
+        (Some(features), Some(mut config)) if config.is_object() => {
+            config["features"] = features;
+            Some(config)
+        }
+        (Some(features), _) => Some(serde_json::json!({ "features": features })),
+        (None, config) => config,
+    }
+}
+
 /// `timeout` comes from the active provider: reaching a child process on loopback and reaching a
 /// pod across a cluster network are not the same budget (`provider::Timeouts`).
-async fn fetch_agent_config(
+async fn fetch_agent_json(
     client: &crate::proxy::HttpClient,
     upstream: &crate::upstream::Upstream,
+    path: &str,
+    token: Option<&str>,
     timeout: std::time::Duration,
 ) -> Option<serde_json::Value> {
     use http_body_util::BodyExt;
 
-    let uri: hyper::Uri = upstream.uri("/api/config").ok()?;
-    let request = hyper::Request::builder()
-        .method(hyper::Method::GET)
-        .uri(uri)
-        .body(axum::body::Body::empty())
-        .ok()?;
+    let uri: hyper::Uri = upstream.uri(path).ok()?;
+    let mut request = hyper::Request::builder().method(hyper::Method::GET).uri(uri);
+    if let Some(token) = token {
+        request = request.header(crate::brand::LAUNCHER_TOKEN_HEADER, token);
+    }
+    let request = request.body(axum::body::Body::empty()).ok()?;
     let response = tokio::time::timeout(timeout, client.request(request)).await.ok()?.ok()?;
     if !response.status().is_success() {
         return None;
     }
     let bytes = response.into_body().collect().await.ok()?.to_bytes();
     serde_json::from_slice(&bytes).ok()
+}
+
+#[cfg(all(test, unix))]
+mod agent_live_tests {
+    use axum::extract::State;
+    use axum::http::{HeaderMap, StatusCode};
+    use axum::routing::get;
+    use axum::{Json, Router};
+    use http_body_util::BodyExt;
+    use serde_json::json;
+
+    use super::agent_live;
+
+    #[test]
+    fn the_feature_config_wins_over_the_web_channels_copy() {
+        let live = agent_live(
+            Some(json!({"features": {"memory": {"enabled": false}}})),
+            Some(json!({"features": {"memory": {"mode": "full"}}, "ui": {"plugins": ["memory"]}})),
+        );
+        assert_eq!(
+            live,
+            Some(
+                json!({"features": {"memory": {"enabled": false}}, "ui": {"plugins": ["memory"]}})
+            )
+        );
+    }
+
+    #[test]
+    fn an_agent_with_no_web_channel_reports_its_features_alone() {
+        let live = agent_live(Some(json!({"features": {"analytics": {}}})), None);
+        assert_eq!(live, Some(json!({"features": {"analytics": {}}})));
+    }
+
+    #[test]
+    fn an_older_ragbits_without_the_route_keeps_its_api_config() {
+        let config = json!({"features": {"memory": {}}, "ui": {"plugins": []}});
+        assert_eq!(agent_live(None, Some(config.clone())), Some(config));
+        assert_eq!(agent_live(None, None), None);
+    }
+
+    /// An agent serving `/health` and the feature-config route only — no web channel, so no
+    /// `/api/config` — refusing a call that carries no launcher token.
+    async fn agent_with_no_web_channel() -> u16 {
+        let app = Router::new().route("/health", get(|| async { "ok" })).route(
+            super::FEATURE_CONFIG_PATH,
+            get(|headers: HeaderMap| async move {
+                if headers.get(crate::brand::LAUNCHER_TOKEN_HEADER).is_none() {
+                    return Err(StatusCode::UNAUTHORIZED);
+                }
+                Ok(Json(json!({"features": {"annotations": {"declared": []}}})))
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        port
+    }
+
+    #[tokio::test]
+    async fn the_detail_of_an_agent_with_no_web_channel_shows_its_features() {
+        let port = agent_with_no_web_channel().await;
+        let state = crate::admin_auth::test_state();
+        let record: crate::config::ProjectRecord = serde_json::from_value(json!({
+            "port": port, "path": ".", "framework": "pydantic_ai", "autostart": false
+        }))
+        .unwrap();
+        if let crate::provider::Provider::Local(local) = state.provider.as_ref() {
+            for instance in crate::routing::instances("shop", &record) {
+                local.attach_test_process(&instance.id).await;
+            }
+        }
+        state.config.write().await.projects.insert("shop".into(), record.clone());
+
+        let response =
+            super::agent_details(State(state.clone()), axum::extract::Path("shop".into())).await;
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let detail: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        state.provider.stop("shop", &record).await.unwrap();
+
+        assert_eq!(detail["live"], json!({"features": {"annotations": {"declared": []}}}));
+    }
 }
 
 pub async fn start_agent(State(state): State<AppState>, Path(name): Path<String>) -> Response {

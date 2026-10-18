@@ -282,7 +282,8 @@ class WebChannel:
             # request is already being handed the dev principal.
             payload["authentication"] = sign_in_description(request.app)
             # The build-time payload with the feature flags applied (ADR 0166): an extension an
-            # operator switched off reads `{"enabled": false}` and nothing else.
+            # operator switched off reads `{"enabled": false}` and nothing else. The same read core
+            # serves the launcher at `/api/console/feature-config`, so the two cannot drift (ADR 0173).
             features = await runtime.current_feature_config()
             # Catalog only (no per-user status) — this endpoint is unauthenticated and boot-time;
             # the frontend gets each user's connected state from GET /api/connections. The catalog

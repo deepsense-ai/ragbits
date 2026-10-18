@@ -3,8 +3,9 @@
  * `rb2-analytics` plugin, or an explicit "can't answer" — never an invented value.
  *
  * Discovery follows the analytics page's pattern: the launcher's per-project details route
- * reports the project's live `/api/config`, and a project with `rb2-analytics` installed
- * announces `features.analytics.pulse.endpoint` there — which is how the console tells a project
+ * reports the project's live feature config (`live.features`, read from the project's
+ * `/api/console/feature-config` whatever channels it serves, ADR 0173), and a project with
+ * `rb2-analytics` installed announces `features.analytics.pulse.endpoint` there — which is how the console tells a project
  * without the plugin from one that is simply unreachable. The pulse itself is read through the
  * launcher's own route, which signs the call the project requires (see `admin::relay_to_project`
  * on the launcher side); the public proxy path would reach the same handler with no credential.
