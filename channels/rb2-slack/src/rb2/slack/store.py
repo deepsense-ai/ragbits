@@ -1,7 +1,7 @@
 """Storage of the Slack channel: which Slack thread is which conversation, and which messages were
 already seen.
 
-Three tables under the ``slack/`` namespace (ADR 0020). ``threads`` is the channel's one durable fact
+Its tables live under the ``slack/`` namespace (ADR 0020). ``threads`` is the channel's one durable fact
 — a Slack thread *is* a ragbits conversation, owned by whoever started it — and it replicates like a
 conversation does. Its key is not tenant-led (Slack names a thread by workspace, channel and
 timestamp), so the row carries ``tenant_id`` in its value, which is what the aggregate resolves a
@@ -15,8 +15,10 @@ event id. Neither index nor guard replicates; both are rebuilt or irrelevant on 
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import secrets
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
+from typing import Literal
 
 from rb2.core.events import new_id
 from rb2.ext.channel import new_id
@@ -37,7 +39,22 @@ THREADS_BY_CONVERSATION = SLACK.table("threads_by_conversation", key=("tenant_id
 # -> {seen_at} — the message-level retry guard, swept after a day.
 MESSAGES_SEEN = SLACK.table("messages_seen", key=("team_id", "channel_id", "ts"), replicate=False)
 
-SCHEMA = Schema(version=1, tables=[THREADS, THREADS_BY_CONVERSATION, MESSAGES_SEEN])
+# -> {seen_at} — the event-level retry guard the listeners are handed events through (ADR 0178):
+# a listener hears every event once, so its key is Slack's event id; swept with `messages_seen`.
+EVENTS_SEEN = SLACK.table("events_seen", key=("team_id", "event_id"), replicate=False)
+# -> {kind, team_id, channel_id, channel_type, thread_ts, slack_user, tenant_id, user_id,
+#     conversation_id, user_text, data, expires_at}
+# What a button the channel posted stands for, behind the opaque token in its value (ADR 0178): a
+# turn waiting for its tool to be confirmed, memories waiting to be accepted. Claimed once — read and
+# deleted in one transaction, so two clicks (or two instances over a shared store) cannot both act —
+# and swept once expired. Does not replicate: a button outliving its instance's file just expires.
+PENDING = SLACK.table("pending", key=("token",), replicate=False)
+# -> {access_token, refresh_token, expires_at, seed} — the rotating bot token of one workspace
+# (`tokens.RotatingBotToken`, ADR 0178): written compare-and-swap on the refresh token, encrypted
+# when the provider has a key. Per instance: a fresh instance seeds it from its configuration.
+BOT_TOKENS = SLACK.table("bot_tokens", key=("team_id",), replicate=False)
+
+SCHEMA = Schema(version=1, tables=[THREADS, THREADS_BY_CONVERSATION, MESSAGES_SEEN, EVENTS_SEEN, PENDING, BOT_TOKENS])
 
 #: How long a seen-message row is kept. Slack retries within minutes; a day is generous.
 SEEN_TTL = timedelta(days=1)
@@ -57,6 +74,29 @@ class Thread:
     conversation_id: str
     tenant_id: str
     owner_user_id: str
+
+
+@dataclass(frozen=True)
+class Pending:
+    """What one of the channel's buttons stands for: who may click it (``slack_user``, and the
+    principal they were — ``tenant_id``/``user_id``), where it was offered, the conversation and the
+    asker's own words, and what the click acts on (``data``: the interrupt ids, or the memories)."""
+
+    kind: str
+    team_id: str
+    channel_id: str
+    channel_type: str | None
+    thread_ts: str
+    slack_user: str
+    tenant_id: str
+    user_id: str
+    conversation_id: str
+    user_text: str
+    data: dict = field(default_factory=dict)
+
+
+#: A claim on a button someone else was offered — nothing is spent.
+NOT_YOURS = "not_yours"
 
 
 def _thread(key: tuple, row: dict) -> Thread:
@@ -88,6 +128,18 @@ class ThreadStore:
             if txn.get(MESSAGES_SEEN, key) is not None:
                 return False
             txn.put(MESSAGES_SEEN, key, {"seen_at": now_utc()})
+            return True
+
+        return await self.db.awrite(body, SLACK.module_id, replicate=False)
+
+    async def first_event(self, team_id: str, event_id: str) -> bool:
+        """Record an event id as seen; ``True`` the first time — the listeners' retry guard."""
+
+        def body(txn: WriteView) -> bool:
+            key = (team_id, event_id)
+            if txn.get(EVENTS_SEEN, key) is not None:
+                return False
+            txn.put(EVENTS_SEEN, key, {"seen_at": now_utc()})
             return True
 
         return await self.db.awrite(body, SLACK.module_id, replicate=False)
@@ -133,17 +185,58 @@ class ThreadStore:
 
         return await self.db.awrite(body, SLACK.module_id, replicate=Context(tenant_id, new_conversation))
 
+    async def put_pending(self, pending: Pending, *, ttl: timedelta) -> str:
+        """Keep what a button stands for; returns the opaque token its value carries."""
+        token = secrets.token_urlsafe(24)
+        row = {**asdict(pending), "expires_at": now_utc() + ttl}
+        await self.db.awrite(lambda txn: txn.put(PENDING, (token,), row), SLACK.module_id, replicate=False)
+        return token
+
+    async def claim_pending(self, token: str, *, kind: str, slack_user: str) -> Pending | Literal["not_yours"] | None:
+        """Claim the button ``token`` stands for, once: the :class:`Pending` the first time its own
+        person clicks, ``NOT_YOURS`` (and nothing spent) for anyone else, ``None`` when it is unknown,
+        expired, already claimed or of another kind."""
+
+        def body(txn: WriteView) -> Pending | Literal["not_yours"] | None:
+            row = txn.get(PENDING, (token,))
+            if row is None or row.get("kind") != kind:
+                return None
+            if row["expires_at"] <= now_utc():
+                txn.delete(PENDING, (token,))
+                return None
+            if row["slack_user"] != slack_user:
+                return NOT_YOURS
+            txn.delete(PENDING, (token,))
+            return Pending(**{name: value for name, value in row.items() if name != "expires_at"})
+
+        return await self.db.awrite(body, SLACK.module_id, replicate=False)
+
+    async def sweep_pending(self) -> int:
+        """Delete expired buttons' rows; returns how many."""
+        now = now_utc()
+
+        def body(txn: WriteView) -> int:
+            doomed = [key for key, row in txn.prefix(PENDING) if row["expires_at"] <= now]
+            for key in doomed:
+                txn.delete(PENDING, key)
+            return len(doomed)
+
+        return await self.db.awrite(body, SLACK.module_id, replicate=False)
+
     async def sweep_seen(self, *, older_than: timedelta = SEEN_TTL) -> int:
-        """Delete seen-message rows older than ``older_than``; returns how many."""
+        """Delete seen-message and seen-event rows older than ``older_than``; returns how many."""
         cutoff = now_utc() - older_than
 
         def body(txn: WriteView) -> int:
-            doomed = [
-                key for key, row in txn.prefix(MESSAGES_SEEN) if row.get("seen_at") is None or row["seen_at"] < cutoff
-            ]
-            for key in doomed:
-                txn.delete(MESSAGES_SEEN, key)
-            return len(doomed)
+            swept = 0
+            for table in (MESSAGES_SEEN, EVENTS_SEEN):
+                doomed = [
+                    key for key, row in txn.prefix(table) if row.get("seen_at") is None or row["seen_at"] < cutoff
+                ]
+                for key in doomed:
+                    txn.delete(table, key)
+                swept += len(doomed)
+            return swept
 
         return await self.db.awrite(body, SLACK.module_id, replicate=False)
 

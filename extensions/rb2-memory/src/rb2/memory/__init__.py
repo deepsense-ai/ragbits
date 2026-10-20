@@ -34,7 +34,14 @@ from rb2.history.config import load_env
 from rb2.web.surface import WebSurface
 
 from .cipher import FernetMemoryCipher, MemoryCipher, MemoryCipherError, NoMemoryCipher
-from .hooks import MEMORY_SAVED_EVENT, MemoryCapability, MemoryHooks, memory_saved_event
+from .hooks import (
+    MEMORY_PROPOSED_EVENT,
+    MEMORY_SAVED_EVENT,
+    MemoryCapability,
+    MemoryHooks,
+    memory_proposed_event,
+    memory_saved_event,
+)
 from .model import (
     MAX_CONTENT_CHARS,
     MEMORY_TTL,
@@ -84,6 +91,30 @@ class MemoryExtension(Extension):
         if self._service is None or self._service.store.db is not db:
             self._service = MemoryService(MemoryStore(db, self.cipher), self.policy)
         return self._service
+
+    async def accept_proposal(
+        self,
+        db: Any,
+        *,
+        tenant_id: str,
+        user_id: str,
+        conversation_id: str,
+        user_text: str,
+        channel_id: str,
+        candidates: list[dict],
+    ) -> list[str]:
+        """Store what a person accepted from a ``memory.proposed`` event, by its payload — the seam a
+        channel reaches this extension through without importing it (ADR 0179). Returns what landed,
+        by content; validated and capped again inside :meth:`MemoryService.accept`."""
+        turn = MemoryTurn(
+            tenant_id=tenant_id,
+            user_id=user_id,
+            conversation_id=conversation_id,
+            user_text=user_text,
+            channel_id=channel_id,
+        )
+        accepted = [MemoryCandidate.from_payload(candidate) for candidate in candidates]
+        return [saved.content for saved in await self.service_for(db).accept(turn, accepted)]
 
 
 def _config(ext: MemoryExtension) -> dict:
@@ -159,6 +190,7 @@ __all__ = [
     "EXTENSION_ID",
     "KEY_ENV",
     "MAX_CONTENT_CHARS",
+    "MEMORY_PROPOSED_EVENT",
     "MEMORY_SAVED_EVENT",
     "MEMORY_TTL",
     "NOTES_BLOCK",
@@ -187,5 +219,6 @@ __all__ = [
     "explicit_request_extractor",
     "extension",
     "memory",
+    "memory_proposed_event",
     "memory_saved_event",
 ]

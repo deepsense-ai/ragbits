@@ -128,6 +128,31 @@ class MemoryCandidate:
     confidence: float = 1.0
     trigger: str = ""
 
+    def to_payload(self) -> dict:
+        """The candidate as plain JSON — what a ``memory.proposed`` event carries (ADR 0179)."""
+        return {
+            "content": self.content,
+            "type": self.type.value,
+            "action": self.action,
+            "target_id": self.target_id,
+            "confidence": self.confidence,
+            "trigger": self.trigger,
+        }
+
+    @classmethod
+    def from_payload(cls, payload: dict) -> MemoryCandidate:
+        """The candidate :meth:`to_payload` wrote. It is validated again when it is accepted, so a
+        payload that drifted on the way is refused there, not trusted here."""
+        action = payload.get("action")
+        return cls(
+            content=str(payload.get("content") or ""),
+            type=MemoryType(payload.get("type") or MemoryType.FACT.value),
+            action=action if action in ("create", "update", "reinforce") else "create",
+            target_id=payload.get("target_id"),
+            confidence=float(payload.get("confidence", 1.0)),
+            trigger=str(payload.get("trigger") or ""),
+        )
+
 
 @dataclass(frozen=True)
 class SavedMemory:

@@ -8,7 +8,7 @@ import hashlib
 import hmac
 import time
 
-from rb2.slack.events import InboundMessage, inbound_message, verify_signature
+from rb2.slack.events import InboundMessage, SlackFile, inbound_message, verify_signature
 
 TEAM = "T-test"
 BOT = "UBOT"
@@ -108,6 +108,20 @@ def test_a_message_with_files_passes_with_the_flag_and_may_carry_no_text():
     assert files_only is not None and files_only.has_files and files_only.text == ""
     plain = inbound_message(_envelope(_message()), team_id=TEAM, bot_user_id=BOT)
     assert plain is not None and not plain.has_files
+
+
+def test_a_files_description_is_kept_for_the_download():
+    raw = {
+        "id": "F1",
+        "name": "plan.pdf",
+        "mimetype": "application/pdf",
+        "size": 1234,
+        "mode": "hosted",
+        "url_private_download": "https://files.slack.com/files-pri/T/F1/download/plan.pdf",
+    }
+    msg = inbound_message(_envelope(_message(subtype="file_share", files=[raw])), team_id=TEAM, bot_user_id=BOT)
+    assert msg is not None
+    assert msg.files == (SlackFile("F1", "plan.pdf", "application/pdf", 1234, "hosted", raw["url_private_download"]),)
 
 
 def test_a_non_numeric_timestamp_is_an_unsigned_request_not_an_error():

@@ -150,6 +150,16 @@ class MemoryPolicy:
         """Whether turns on this channel may read or extract memory (ADR 0138)."""
         return True
 
+    #: Channels whose turns *propose* what they would remember instead of storing it (ADR 0179).
+    #: Slack's is one by default: it has no memory panel to undo a write in, and the notice of a
+    #: write is an ephemeral message gone on the next reload — so the person is asked first.
+    proposal_channels: frozenset[str] = frozenset({"slack"})
+
+    def proposes_on(self, channel_id: str) -> bool:
+        """Whether a turn on this channel proposes its candidates for the person to accept (a
+        ``memory.proposed`` event the channel turns into a question) rather than storing them."""
+        return channel_id in self.proposal_channels
+
     # --- 1. extract -------------------------------------------------------------------------------
 
     async def extract(self, turn: MemoryTurn, existing: Sequence[MemoryEntry]) -> list[MemoryCandidate]:

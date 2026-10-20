@@ -61,7 +61,9 @@ answering in the thread — refusals included — and vouching for nobody: who a
 identity seam's answer to the Slack user behind it. Off until the main file adds it —
 `add_channel(slack(signing_secret=..., bot_token=..., team_id=...))` — and configured only by what
 the main file passes (ADR 0175). Its turns are stamped `slack`, so a channel handler can serve them.
-One Slack app is one project.
+Replies stream as Markdown or post as Block Kit; clicks on its buttons arrive at its interactivity
+route; attached files ride the turn where the application takes uploads (ADR 0178). One Slack app is
+one project, and other bots of the same project share it as listeners.
 _Avoid_: Slack bot (the bot user is what people see, the channel is the part), Slack integration,
 Slack connector (the Slack *connection* — the account link and a user token — is the connection; the
 channel is not)
@@ -81,6 +83,32 @@ One conversation, owned by whoever started the thread — a DM's first message o
 write grantee where the application allows reply grants, and is refused otherwise; a person outside
 the thread is not addressed. Never the channel: a channel has many speakers and never ends.
 _Avoid_: session, room, channel conversation
+
+**Long answer**:
+A Slack reply past the channel's `long_answer_chars`: a lead in the thread — cut at a line, fences
+closed, with a note — and the whole answer uploaded beside it as a `.md` file; truncated with a note
+only where the upload is refused (ADR 0178). Not an artifact: the file is the answer's own text.
+_Avoid_: overflow document, attachment (an attachment is what a person sends), snippet
+
+**Slack listener**:
+An application's own bot on the Slack channel's app — handed every event of the workspace once,
+able to *claim* an event so the assistant does not answer it, and owning the clicks on its own
+buttons (`slack(..., listeners=[...])`, ADR 0178). Not a channel and not an agent: it runs no turn
+unless it starts one.
+_Avoid_: bot (bare — the bot user is the app's), workflow (what a listener may run), handler (a
+channel handler serves turns)
+
+**Pending button**:
+A button the Slack channel posts that stands for state — Confirm / Cancel, Remember / No thanks —
+whose value is an opaque token for a row in `slack/pending`: offered to the asker alone, claimed
+once, expiring (ADR 0178). The delete button is not one: its value is signed and needs no state.
+_Avoid_: action token, callback id, pending action
+
+**Bot token provider**:
+Where every Slack call takes the bot token from, at the moment of the call: the `xoxb-…` string, or a
+`TokenProvider` — `RotatingBotToken` for an app with token rotation, which refreshes and stores the
+token compare-and-swap on its refresh token (ADR 0178).
+_Avoid_: token store, Slack credential (bare), OAuth token (the account link's is a user's)
 
 **Headless**:
 An added web channel that names no dist — `/api/config` served, no SPA, for a client that brings

@@ -48,10 +48,19 @@ if TYPE_CHECKING:
 
 #: The CUSTOM event a turn emits per stored entry: ``{"memory_id", "summary", "action"}``.
 MEMORY_SAVED_EVENT = "memory.saved"
+#: The CUSTOM event a turn on a proposing channel emits instead (ADR 0179):
+#: ``{"candidates": [MemoryCandidate.to_payload(), ...]}``. Live only, like every after-commit event.
+MEMORY_PROPOSED_EVENT = "memory.proposed"
 
 
 def memory_saved_event(memory_id: str, summary: str, action: str = "create") -> CustomEvent:
     return CustomEvent(name=MEMORY_SAVED_EVENT, value={"memory_id": memory_id, "summary": summary, "action": action})
+
+
+def memory_proposed_event(candidates: list[MemoryCandidate]) -> CustomEvent:
+    return CustomEvent(
+        name=MEMORY_PROPOSED_EVENT, value={"candidates": [candidate.to_payload() for candidate in candidates]}
+    )
 
 
 def _scope(ctx: Any) -> tuple[str, str] | None:
@@ -123,7 +132,15 @@ class MemoryHooks(TurnHooks):
                     extraction.task.cancel()  # it read text the record no longer holds
             finally:
                 record_llm_calls(extraction.calls)
-        for saved in await service.remember(self._turn(ctx, scope), prepared.entries, candidates):
+        turn = self._turn(ctx, scope)
+        if self.extension.policy.proposes_on(ctx.channel_id):
+            # A channel with no panel to undo a write asks first (ADR 0179): the channel turns the
+            # proposal into a question and accepts it through `MemoryService.accept`.
+            proposals = await service.propose(turn, prepared.entries, candidates)
+            if proposals:
+                await emit(memory_proposed_event(proposals))
+            return
+        for saved in await service.remember(turn, prepared.entries, candidates):
             await emit(memory_saved_event(saved.memory_id, saved.content, saved.action))
 
     def on_turn_abandoned(self, ctx: Any) -> None:
@@ -183,4 +200,11 @@ class MemoryCapability:
         return Capability(context=list(prepared.blocks))
 
 
-__all__ = ["MEMORY_SAVED_EVENT", "MemoryCapability", "MemoryHooks", "memory_saved_event"]
+__all__ = [
+    "MEMORY_PROPOSED_EVENT",
+    "MEMORY_SAVED_EVENT",
+    "MemoryCapability",
+    "MemoryHooks",
+    "memory_proposed_event",
+    "memory_saved_event",
+]

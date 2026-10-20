@@ -12,7 +12,7 @@ from cryptography.fernet import Fernet
 from rb2.core.usage import bind_llm_call_sink, record_llm_calls, reset_llm_call_sink
 from rb2.db import Database
 from rb2.memory import FernetMemoryCipher, MemoryCandidate, MemoryEntry, MemoryPolicy, MemoryTurn, memory
-from rb2.memory.hooks import MEMORY_SAVED_EVENT, MemoryHooks
+from rb2.memory.hooks import MEMORY_PROPOSED_EVENT, MEMORY_SAVED_EVENT, MemoryHooks
 from rb2.memory.store import EXTENSION_ID
 
 KEY = Fernet.generate_key().decode()
@@ -187,3 +187,45 @@ async def test_an_extraction_of_text_the_policy_redacted_is_redone_on_the_commit
 
     assert policy.calls == ["my phone is 600100200", "my phone is [PHONE]"]
     assert [event.value["summary"] for event in emitted] == ["said: my phone is [PHONE]"]
+
+
+async def test_a_proposing_channel_gets_candidates_and_nothing_is_stored(
+    hooks: MemoryHooks, policy: RecordingPolicy, ctx: Any, db_conn: Database, tenant: str
+) -> None:
+    ctx.channel_id = "slack"
+    await hooks.before_turn(ctx, db_conn)
+    emitted = await _after_commit(hooks, ctx)
+
+    (event,) = emitted
+    assert event.name == MEMORY_PROPOSED_EVENT
+    assert [c["content"] for c in event.value["candidates"]] == ["said: I prefer tea"]
+    service = ctx.extras[EXTENSION_ID]["service"]
+    assert await service.store.alist(tenant, "alice") == []
+
+    turn = MemoryTurn(tenant_id=tenant, user_id="alice", conversation_id="conv-1", user_text="I prefer tea")
+    accepted = [MemoryCandidate.from_payload(c) for c in event.value["candidates"]]
+    saved = await service.accept(turn, accepted)
+    assert [s.content for s in saved] == ["said: I prefer tea"]
+    assert [e.content for e in await service.store.alist(tenant, "alice")] == ["said: I prefer tea"]
+
+
+async def test_a_proposal_applies_a_reinforcement_and_proposes_only_new_content(
+    hooks: MemoryHooks, ctx: Any, db_conn: Database, tenant: str
+) -> None:
+    ctx.channel_id = "slack"
+    await hooks.before_turn(ctx, db_conn)
+    await _after_commit(hooks, ctx)
+    service = ctx.extras[EXTENSION_ID]["service"]
+    turn = MemoryTurn(tenant_id=tenant, user_id="alice", conversation_id="conv-1", user_text="I prefer tea")
+    await service.accept(turn, [MemoryCandidate(content="said: I prefer tea")])
+    (stored,) = await service.store.alist(tenant, "alice")
+
+    proposals = await service.propose(turn, [stored], [MemoryCandidate(content="said: I prefer tea")])
+    assert proposals == []
+    (again,) = await service.store.alist(tenant, "alice")
+    assert again.reinforce_count == stored.reinforce_count + 1
+
+
+def test_a_candidate_survives_its_payload() -> None:
+    candidate = MemoryCandidate(content="x", action="update", target_id="m1", confidence=0.9, trigger="t")
+    assert MemoryCandidate.from_payload(candidate.to_payload()) == candidate

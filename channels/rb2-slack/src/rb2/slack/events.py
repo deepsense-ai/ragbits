@@ -25,6 +25,31 @@ _MENTION = re.compile(r"<@([A-Z0-9]+)(?:\|[^>]*)?>")
 
 
 @dataclass(frozen=True)
+class SlackFile:
+    """One file a message carried, as Slack describes it — read only when the application takes
+    uploads (``attachments.py``)."""
+
+    id: str
+    name: str
+    mimetype: str
+    size: int | None
+    mode: str | None
+    url_private_download: str | None
+
+    @classmethod
+    def of(cls, raw: dict) -> SlackFile:
+        size = raw.get("size")
+        return cls(
+            id=str(raw.get("id") or ""),
+            name=str(raw.get("name") or raw.get("title") or raw.get("id") or "attachment"),
+            mimetype=str(raw.get("mimetype") or ""),
+            size=size if isinstance(size, int) and not isinstance(size, bool) else None,
+            mode=raw.get("mode"),
+            url_private_download=raw.get("url_private_download") or raw.get("url_private"),
+        )
+
+
+@dataclass(frozen=True)
 class InboundMessage:
     """One message a person addressed to the bot, reduced to what a turn needs.
 
@@ -41,9 +66,10 @@ class InboundMessage:
     thread_ts: str
     text: str
     is_mention: bool
-    #: The message carried files (``subtype=file_share``). They are not read; the text is answered
-    #: and the person is told so. ``text`` may be empty then.
+    #: The message carried files (``subtype=file_share``). ``text`` may be empty then.
     has_files: bool = False
+    #: What Slack says about those files; read into the turn where the application takes uploads.
+    files: tuple[SlackFile, ...] = ()
 
     @property
     def is_direct(self) -> bool:
@@ -113,4 +139,5 @@ def inbound_message(envelope: dict, *, team_id: str, bot_user_id: str | None) ->
         text=text,
         is_mention=is_mention,
         has_files=has_files,
+        files=tuple(SlackFile.of(raw) for raw in event.get("files") or () if isinstance(raw, dict)),
     )

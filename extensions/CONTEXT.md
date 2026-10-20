@@ -365,6 +365,13 @@ The seam a memory's text passes through on the way to and from the database; con
 what turns the feature on, and enabling without one refuses to boot.
 _Avoid_: encryption key (bare), codec (that is ADR 0082's whole-record seam)
 
+**Memory proposal**:
+What a turn on a channel the policy *proposes on* (Slack) would remember — validated and
+deduplicated, emitted as one live `memory.proposed` event instead of stored — and stored only when
+the person accepts it, validated again then (ADR 0179). The web channel stores and shows an undo;
+a channel with no memory panel asks first.
+_Avoid_: pending memory, suggestion, candidate (one entry of a proposal is a candidate)
+
 **Memory switch**:
 The user's own on/off, and a per-conversation opt-out beneath it; off stops injection and
 extraction together and deletes nothing.

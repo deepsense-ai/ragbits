@@ -12,11 +12,14 @@ turn's identity in the history the web UI reads.
 from __future__ import annotations
 
 import asyncio
+import base64
 import uuid
 
 import pytest
 from ag_ui.core import (
+    Interrupt,
     RunFinishedEvent,
+    RunFinishedInterruptOutcome,
     RunStartedEvent,
     TextMessageContentEvent,
     TextMessageEndEvent,
@@ -24,19 +27,25 @@ from ag_ui.core import (
     ToolCallEndEvent,
     ToolCallStartEvent,
 )
+from cryptography.fernet import Fernet
 from rb2.core.adapter import AppCut, MemoryStamp
+from rb2.core.artifacts import UploadLimits
 from rb2.core.extension import Extension
 from rb2.core.identity import Absent, IdentityOutcome, Principal, Rejected, Resolved
 from rb2.core.limits import FixedWindowLimit
 from rb2.core.runtime import AgentRuntime
 from rb2.core.store import Permission
+from rb2.memory import FernetMemoryCipher, MemoryPolicy, explicit_request_extractor, memory
 from rb2.shares import shares
 from rb2.shares.store import ConversationShareStore
 from rb2.slack import InboundMessage, SlackApiUnsupported, SlackSettings, ThreadStore, slack
 from rb2.slack.account_link import slack_subject
+from rb2.slack.client import Download, DownloadTooLarge
+from rb2.slack.events import SlackFile
 from rb2.slack.handler import (
     ATTACHMENTS_ONLY,
     ATTACHMENTS_SKIPPED,
+    ATTACHMENTS_UNREADABLE,
     BUSY,
     DEACTIVATED,
     NOT_FOUND,
@@ -46,6 +55,22 @@ from rb2.slack.handler import (
     OTHER_TENANT,
     TOO_MANY,
     MessageHandler,
+)
+from rb2.slack.interactions import (
+    CANCEL_TOOL,
+    CONFIRM_TOOL,
+    CONFIRMATION_EXPIRED,
+    CONFIRMED,
+    DECLINED,
+    DELETE_ANSWER,
+    FORGET,
+    MEMORY_DISMISSED,
+    MEMORY_EXPIRED,
+    NOT_THE_ASKER,
+    REMEMBER,
+    delete_answer,
+    delete_value,
+    read_delete_value,
 )
 
 TEAM = "T-handler"
@@ -81,6 +106,18 @@ class StubAdapter:
         yield RunFinishedEvent(thread_id=ctx.run_input.thread_id, run_id=ctx.run_input.run_id)
 
 
+class RecordingAdapter(StubAdapter):
+    """The stub that keeps every run input it was handed."""
+
+    def __init__(self, reply: str = "Hello from the agent.") -> None:
+        super().__init__(reply)
+        self.inputs: list = []
+
+    def stream(self, ctx):
+        self.inputs.append(ctx.run_input)
+        return self._gen(ctx)
+
+
 class SlowAdapter(StubAdapter):
     """Holds the turn open until released — for the one-turn-at-a-time gate."""
 
@@ -102,18 +139,58 @@ class SlowAdapter(StubAdapter):
 class RecordingSlack:
     """Records everything the channel says; can refuse to stream."""
 
-    def __init__(self, *, streaming: bool = True, fail_append: bool = False) -> None:
+    def __init__(self, *, streaming: bool = True, fail_append: bool = False, uploads: bool = True) -> None:
         self.streaming = streaming
         self.fail_append = fail_append
+        self.uploads_work = uploads
         self.posts: list[tuple[str, str, str]] = []  # (channel, thread_ts, text)
+        self.blocks: list[list[dict] | None] = []  # the blocks of each post, in order
+        self.uploads: list[dict] = []  # {channel, thread_ts, content, filename, title}
         self.streams: list[dict] = []  # {channel, thread_ts, recipient, chunks: [...], stopped}
         self.statuses: list[str] = []
+        self.files: dict[str, Download] = {}  # url -> what a download of it answers
+        self.downloads: list[str] = []
+        self.ephemerals: list[dict] = []
+        self.deleted: list[tuple[str, str]] = []
+        self.responses: list[dict] = []
+
+    def buttons(self, index: int = -1) -> dict[str, str]:
+        """``{action_id: value}`` of the buttons in one ephemeral control."""
+        actions = [block for block in self.ephemerals[index]["blocks"] if block["type"] == "actions"]
+        return {element["action_id"]: element["value"] for block in actions for element in block["elements"]}
 
     async def bot_user_id(self) -> str:
         return "UBOT"
 
-    async def post_message(self, *, channel, thread_ts, text) -> None:
+    async def post_message(self, *, channel, thread_ts, text, blocks=None) -> str:
         self.posts.append((channel, thread_ts, text))
+        self.blocks.append(blocks)
+        return f"post-{len(self.posts)}"
+
+    async def post_ephemeral(self, *, channel, user, thread_ts, text, blocks=None) -> None:
+        self.ephemerals.append(
+            {"channel": channel, "user": user, "thread_ts": thread_ts, "text": text, "blocks": blocks}
+        )
+
+    async def delete_message(self, *, channel, ts) -> None:
+        self.deleted.append((channel, ts))
+
+    async def respond(self, response_url, *, text, replace_original=True) -> None:
+        self.responses.append({"url": response_url, "text": text, "replace_original": replace_original})
+
+    async def download_file(self, url, *, max_bytes) -> Download:
+        self.downloads.append(url)
+        download = self.files[url]
+        if len(download.data) > max_bytes:
+            raise DownloadTooLarge(url)
+        return download
+
+    async def upload_file(self, *, channel, thread_ts, content, filename, title) -> None:
+        if not self.uploads_work:
+            raise RuntimeError("missing_scope")
+        self.uploads.append(
+            {"channel": channel, "thread_ts": thread_ts, "content": content, "filename": filename, "title": title}
+        )
 
     async def start_stream(self, *, channel, thread_ts, recipient_team_id, recipient_user_id, text) -> str:
         if not self.streaming:
@@ -230,6 +307,7 @@ def _msg(
     *,
     ts: str,
     has_files: bool = False,
+    files: tuple = (),
     thread_ts: str | None = None,
     channel: str | None = None,
     channel_type: str = "im",
@@ -244,7 +322,8 @@ def _msg(
         thread_ts=thread_ts or ts,
         text=text,
         is_mention=mention,
-        has_files=has_files,
+        has_files=has_files or bool(files),
+        files=files,
     )
 
 
@@ -499,8 +578,8 @@ async def test_a_stream_that_breaks_is_closed_and_the_rest_is_posted_plainly(wor
     await _handle(world, _msg(world, user, "hi", ts="1.0"), slack=slack)
     (stream,) = slack.streams
     assert stream["stopped"]
-    delivered = "".join(stream["chunks"]) + "".join(text for _, _, text in slack.posts)
-    assert delivered == "Hello from the agent."
+    parts = ["".join(stream["chunks"]), *(text for _, _, text in slack.posts)]
+    assert " ".join(part.strip() for part in parts if part.strip()) == "Hello from the agent."
     assert slack.posts, "the remainder must arrive as a plain message"
 
 
@@ -513,3 +592,449 @@ async def test_a_message_with_attachments_is_answered_for_its_text_and_says_so(w
     await _handle(world, _msg(world, user, "", ts="2.0", has_files=True))
     assert [text for _, _, text in world["slack"].posts][-1] == ATTACHMENTS_ONLY
     assert len(world["slack"].streams) == 1  # nothing to run
+
+
+# --- Block Kit and long answers (ADR 0178) ------------------------------------------------------------
+
+LONG_REPLY = "\n".join(f"Step {i}: " + "do the thing carefully " * 4 for i in range(120))
+
+
+def _with_reply(db_conn, world, reply: str) -> None:
+    world["runtime"] = AgentRuntime(
+        db=db_conn,
+        adapters={"stub": StubAdapter(reply)},
+        extensions={"scopes": SCOPES},
+        linked_identities=[world["linked"]],
+    )
+
+
+async def _handle_with(world, msg: InboundMessage, slack: RecordingSlack, **settings) -> None:
+    custom = SlackSettings(
+        signing_secret="sig", bot_token="xoxb", team_id=TEAM, agent="stub", required_scope=GATE, **settings
+    )
+    await world["handler"](world["runtime"], world["store"], slack, custom, msg)
+
+
+async def test_a_posted_reply_is_block_kit_with_its_table_rendered_natively(db_conn, world):
+    _with_reply(db_conn, world, "Plan:\n\n| Day | City |\n|---|---|\n| 1 | Kraków |\n\n**Enjoy**")
+    user, _ = _person(world, "alice")
+    slack = RecordingSlack(streaming=False)
+    await _handle(world, _msg(world, user, "plan?", ts="1.0"), slack=slack)
+    (blocks,) = slack.blocks
+    assert [block["type"] for block in blocks] == ["section", "markdown", "section"]
+    assert blocks[2]["text"]["text"] == "*Enjoy*"
+    assert "*Enjoy*" in slack.posts[0][2]  # the mrkdwn fallback for notifications
+
+
+async def test_a_long_streamed_answer_stops_at_a_lead_and_attaches_the_whole(db_conn, world):
+    _with_reply(db_conn, world, LONG_REPLY)
+    user, _ = _person(world, "alice")
+    slack = RecordingSlack()
+    await _handle_with(world, _msg(world, user, "steps?", ts="1.0"), slack, long_answer_chars=2000)
+    (upload,) = slack.uploads
+    assert upload["content"] == LONG_REPLY.strip() and upload["thread_ts"] == "1.0"
+    streamed = slack.streamed_text()
+    assert len(streamed) <= 2000 and upload["filename"] in streamed
+    assert LONG_REPLY.startswith(streamed.split("…")[0])
+    assert slack.posts == []
+
+
+async def test_a_long_answer_is_truncated_with_a_note_when_the_upload_is_refused(db_conn, world):
+    _with_reply(db_conn, world, LONG_REPLY)
+    user, _ = _person(world, "alice")
+    slack = RecordingSlack(uploads=False)
+    await _handle_with(world, _msg(world, user, "steps?", ts="1.0"), slack, long_answer_chars=2000)
+    assert slack.uploads == []
+    assert slack.streamed_text().endswith("cut here)_")
+
+
+async def test_a_long_posted_answer_is_a_lead_plus_the_file(db_conn, world):
+    _with_reply(db_conn, world, LONG_REPLY)
+    user, _ = _person(world, "alice")
+    slack = RecordingSlack(streaming=False)
+    await _handle_with(world, _msg(world, user, "steps?", ts="1.0"), slack, long_answer_chars=2000)
+    (upload,) = slack.uploads
+    (blocks,) = slack.blocks
+    assert upload["filename"] in blocks[-1]["text"]["text"]
+    assert sum(len(block["text"]["text"]) for block in blocks) <= 2000
+
+
+def test_long_answer_chars_is_bounded():
+    with pytest.raises(ValueError, match="long_answer_chars"):
+        SlackSettings(signing_secret="s", bot_token="x", team_id=TEAM, long_answer_chars=20_000)
+
+
+# --- attachments (ADR 0178) -----------------------------------------------------------------------
+
+
+def _file(name: str, *, mimetype: str = "text/plain", size: int | None = 5, mode: str | None = "hosted") -> SlackFile:
+    return SlackFile(
+        id=f"F-{name}",
+        name=name,
+        mimetype=mimetype,
+        size=size,
+        mode=mode,
+        url_private_download=f"https://files.slack.com/{name}",
+    )
+
+
+def _uploads_world(db_conn, world, **limits) -> RecordingAdapter:
+    adapter = RecordingAdapter()
+    world["runtime"] = AgentRuntime(
+        db=db_conn,
+        adapters={"stub": adapter},
+        extensions={"scopes": SCOPES},
+        linked_identities=[world["linked"]],
+        upload_limits=UploadLimits(**limits) if limits else None,
+    )
+    return adapter
+
+
+async def test_attached_files_ride_the_user_message_and_the_skipped_ones_are_named(db_conn, world):
+    adapter = _uploads_world(db_conn, world, max_bytes=1024, max_total_bytes=4096)
+    user, _ = _person(world, "alice")
+    slack = RecordingSlack()
+    slack.files = {
+        "https://files.slack.com/notes.txt": Download(200, "text/plain", b"hello"),
+        "https://files.slack.com/login.pdf": Download(200, "text/html; charset=utf-8", b"<html>sign in</html>"),
+    }
+    files = (
+        _file("notes.txt"),
+        _file("huge.bin", size=10_000),
+        _file("gdrive.doc", mode="external"),
+        _file("login.pdf", mimetype="application/pdf"),
+    )
+    msg = _msg(world, user, "summarise", ts="1.0", files=files)
+    await _handle_with(world, msg, slack, uploads=True)
+
+    assert slack.downloads == ["https://files.slack.com/notes.txt", "https://files.slack.com/login.pdf"]
+    (run_input,) = adapter.inputs
+    text, document = run_input.messages[-1].content
+    assert text.text == "summarise"
+    assert (document.type, document.metadata, document.source.mime_type) == (
+        "document",
+        {"name": "notes.txt"},
+        "text/plain",
+    )
+    assert base64.b64decode(document.source.value) == b"hello"
+    said = slack.streamed_text()
+    assert said.startswith("Hello from the agent.")
+    assert "`huge.bin` (too large" in said and "`gdrive.doc`" in said and "`login.pdf` (download failed)" in said
+    assert "notes.txt" not in said
+
+
+async def test_files_only_and_none_readable_is_told_and_costs_no_turn(db_conn, world):
+    _uploads_world(db_conn, world)
+    world["handler"] = MessageHandler(turn_cap=FixedWindowLimit(1), append_interval_s=0.0)
+    user, _ = _person(world, "alice")
+    slack = RecordingSlack()
+    await _handle_with(
+        world, _msg(world, user, "", ts="1.0", files=(_file("x", mode="tombstone"),)), slack, uploads=True
+    )
+    assert slack.posts[0][2].startswith(ATTACHMENTS_UNREADABLE) and "`x`" in slack.posts[0][2]
+    assert slack.streams == []
+    await _handle_with(world, _msg(world, user, "and now?", ts="2.0", thread_ts="1.0"), slack, uploads=True)
+    assert len(slack.streams) == 1  # the refused message gave its turn back
+
+
+async def test_the_file_count_cap_is_the_applications(db_conn, world):
+    adapter = _uploads_world(db_conn, world, max_count=1)
+    user, _ = _person(world, "alice")
+    slack = RecordingSlack()
+    slack.files = {f"https://files.slack.com/{n}": Download(200, "text/plain", b"x") for n in ("a", "b")}
+    await _handle_with(world, _msg(world, user, "two", ts="1.0", files=(_file("a"), _file("b"))), slack, uploads=True)
+    (run_input,) = adapter.inputs
+    assert len(run_input.messages[-1].content) == 2  # the text and one file
+    assert "`b` (a message carries at most 1 files)" in slack.streamed_text()
+
+
+# --- the delete button (ADR 0178) -----------------------------------------------------------------
+
+
+async def test_an_answer_in_a_shared_channel_offers_the_asker_a_delete_button(world):
+    user, _ = _person(world, "alice")
+    channel = f"C-{world['tag']}"
+    await _handle(world, _msg(world, user, "hi", ts="1.0", channel=channel, channel_type="channel", mention=True))
+    (control,) = world["slack"].ephemerals
+    assert (control["channel"], control["user"], control["thread_ts"]) == (channel, user, "1.0")
+    value = world["slack"].buttons()[DELETE_ANSWER]
+    assert read_delete_value("sig", value) == (channel, "stream-1", user)
+
+
+async def test_a_direct_message_answer_offers_no_delete_button(world):
+    user, _ = _person(world, "alice")
+    await _handle(world, _msg(world, user, "hi", ts="1.0"))
+    assert world["slack"].ephemerals == []
+
+
+@pytest.mark.parametrize(
+    ("who", "tamper", "deleted", "said"),
+    [
+        ("U-alice", False, True, "Deleted."),
+        ("U-mallory", False, False, "Only the person who asked can do that."),
+        ("U-alice", True, False, "I couldn't tell which answer that was."),
+    ],
+)
+async def test_only_the_asker_deletes_and_only_with_a_value_the_channel_signed(who, tamper, deleted, said):
+    slack = RecordingSlack()
+    value = delete_value("sig", "C1", "9.9", "U-alice")
+    if tamper:
+        value = value.replace("9.9", "1.1")
+    payload = {"user": {"id": who}, "response_url": "https://hooks.slack.com/actions/x"}
+    await delete_answer(slack, "sig", payload, {"action_id": DELETE_ANSWER, "value": value})
+    assert slack.deleted == ([("C1", "9.9")] if deleted else [])
+    assert [r["text"] for r in slack.responses] == [said]
+
+
+# --- tool confirmation (ADR 0178) ---------------------------------------------------------------------
+
+
+class ConfirmingAdapter(StubAdapter):
+    """Stops for a confirmation on a fresh turn; on a resume, books — or not — as the answer says."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.inputs: list = []
+
+    def stream(self, ctx):
+        self.inputs.append(ctx.run_input)
+        return self._confirming(ctx)
+
+    async def _confirming(self, ctx):
+        run_input = ctx.run_input
+        yield RunStartedEvent(thread_id=run_input.thread_id, run_id=run_input.run_id)
+        yield TextMessageStartEvent(message_id="m1", role="assistant")
+        if run_input.resume:
+            approved = run_input.resume[0].payload["approved"]
+            yield TextMessageContentEvent(message_id="m1", delta="Booked." if approved else "Not booked.")
+            outcome = None
+        else:
+            yield TextMessageContentEvent(message_id="m1", delta="I'd like to book the flight.")
+            outcome = RunFinishedInterruptOutcome(
+                interrupts=[
+                    Interrupt(
+                        id="int-1",
+                        reason="tool_call",
+                        message="Book LOT 123 to Gdańsk",
+                        metadata={"tool_name": "book_flight"},
+                    )
+                ]
+            )
+        yield TextMessageEndEvent(message_id="m1")
+        ctx.memory_outcome = AppCut(full=b"[]", stamp=MemoryStamp(sdk="stub", version="1"))
+        yield RunFinishedEvent(thread_id=run_input.thread_id, run_id=run_input.run_id, outcome=outcome)
+
+
+@pytest.fixture
+def confirming(db_conn, world) -> ConfirmingAdapter:
+    adapter = ConfirmingAdapter()
+    world["runtime"] = AgentRuntime(
+        db=db_conn, adapters={"stub": adapter}, extensions={"scopes": SCOPES}, linked_identities=[world["linked"]]
+    )
+    return adapter
+
+
+def _clicked(user: str) -> dict:
+    return {"user": {"id": user}, "response_url": "https://hooks.slack.com/actions/x"}
+
+
+async def _click(world, slack: RecordingSlack, user: str, token: str, *, approved: bool) -> None:
+    await world["handler"].resume(
+        world["runtime"], world["store"], slack, SETTINGS, _clicked(user), {"value": token}, approved=approved
+    )
+
+
+async def test_a_turn_that_stops_for_a_tool_asks_the_asker_and_resumes_on_confirm(world, confirming):
+    user, _ = _person(world, "alice")
+    slack = world["slack"]
+    await _handle(world, _msg(world, user, "book me a flight", ts="1.0"))
+
+    assert slack.streamed_text() == "I'd like to book the flight."
+    (summary,) = [text for _, _, text in slack.posts]
+    assert "book_flight" in summary and "Book LOT 123 to Gdańsk" in summary
+    (control,) = slack.ephemerals
+    assert control["user"] == user
+    buttons = slack.buttons()
+    assert buttons[CONFIRM_TOOL] == buttons[CANCEL_TOOL]
+
+    await _click(world, slack, user, buttons[CONFIRM_TOOL], approved=True)
+    assert [r["text"] for r in slack.responses] == [CONFIRMED]
+    resumed = confirming.inputs[-1]
+    assert [(e.interrupt_id, e.status, e.payload) for e in resumed.resume] == [
+        ("int-1", "resolved", {"approved": True})
+    ]
+    assert resumed.thread_id == confirming.inputs[0].thread_id
+    assert resumed.messages[-1].content == "book me a flight"
+    assert slack.streamed_text(1) == "Booked."
+
+    await _click(world, slack, user, buttons[CONFIRM_TOOL], approved=True)  # a second click spends nothing
+    assert slack.responses[-1]["text"] == CONFIRMATION_EXPIRED
+    assert len(slack.streams) == 2
+
+
+async def test_a_turn_and_its_resume_are_told_where_in_slack_they_happened(world, confirming):
+    user, _ = _person(world, "alice")
+    msg = _msg(world, user, "book me a flight", ts="1.0")
+    await _handle(world, msg)
+    await _click(world, world["slack"], user, world["slack"].buttons()[CONFIRM_TOOL], approved=True)
+
+    asked, resumed = (run_input.forwarded_props["slack"] for run_input in confirming.inputs)
+    assert asked == {
+        "team_id": msg.team_id,
+        "channel_id": msg.channel_id,
+        "channel_type": msg.channel_type,
+        "user_id": user,
+        "thread_ts": msg.thread_ts,
+        "ts": "1.0",
+    }
+    assert resumed == {**asked, "ts": None}
+
+
+async def test_cancel_resumes_with_a_rejection(world, confirming):
+    user, _ = _person(world, "alice")
+    slack = world["slack"]
+    await _handle(world, _msg(world, user, "book me a flight", ts="1.0"))
+    await _click(world, slack, user, slack.buttons()[CANCEL_TOOL], approved=False)
+    assert slack.responses[-1]["text"] == DECLINED
+    assert confirming.inputs[-1].resume[0].payload == {"approved": False}
+    assert slack.streamed_text(1) == "Not booked."
+
+
+async def test_only_the_asker_can_confirm_and_a_strangers_click_spends_nothing(world, confirming):
+    alice, _ = _person(world, "alice")
+    bob, _ = _person(world, "bob")
+    slack = world["slack"]
+    await _handle(world, _msg(world, alice, "book me a flight", ts="1.0"))
+    token = slack.buttons()[CONFIRM_TOOL]
+    await _click(world, slack, bob, token, approved=True)
+    assert slack.responses[-1] == {
+        "url": "https://hooks.slack.com/actions/x",
+        "text": NOT_THE_ASKER,
+        "replace_original": False,
+    }
+    assert len(confirming.inputs) == 1
+    await _click(world, slack, alice, token, approved=True)
+    assert slack.streamed_text(1) == "Booked."
+
+
+async def test_an_expired_confirmation_is_refused(world, confirming):
+    user, _ = _person(world, "alice")
+    slack = world["slack"]
+    settings = SlackSettings(
+        signing_secret="sig", bot_token="xoxb", team_id=TEAM, agent="stub", required_scope=GATE, pending_ttl_s=0
+    )
+    await world["handler"](world["runtime"], world["store"], slack, settings, _msg(world, user, "book", ts="1.0"))
+    await _click(world, slack, user, slack.buttons()[CONFIRM_TOOL], approved=True)
+    assert slack.responses[-1]["text"] == CONFIRMATION_EXPIRED
+    assert await world["store"].sweep_pending() >= 0
+
+
+# --- memory, asked first (ADR 0179) ---------------------------------------------------------------
+
+
+@pytest.fixture
+def remembering(db_conn, world):
+    extension = memory(
+        cipher=FernetMemoryCipher(Fernet.generate_key().decode()),
+        policy=MemoryPolicy(extractor=explicit_request_extractor),
+    )
+    world["runtime"] = AgentRuntime(
+        db=db_conn,
+        adapters={"stub": StubAdapter()},
+        extensions={"scopes": SCOPES, "memory": extension},
+        linked_identities=[world["linked"]],
+    )
+    return extension
+
+
+async def _remember_click(world, slack: RecordingSlack, user: str, token: str, *, accepted: bool) -> None:
+    await world["handler"].remember(
+        world["runtime"], world["store"], slack, SETTINGS, _clicked(user), {"value": token}, accepted=accepted
+    )
+
+
+async def test_a_slack_turn_proposes_its_memory_and_stores_it_only_when_accepted(world, remembering, db_conn):
+    user, principal = _person(world, "alice")
+    slack = world["slack"]
+    await _handle(world, _msg(world, user, "remember that I work from Kraków on Fridays", ts="1.0"))
+    store = remembering.service_for(db_conn).store
+    assert await store.alist(principal.tenant_key, principal.user_id) == []  # nothing kept yet
+
+    (control,) = slack.ephemerals
+    assert control["user"] == user and "I work from Kraków on Fridays" in control["blocks"][0]["text"]["text"]
+    buttons = slack.buttons()
+    await _remember_click(world, slack, f"U-mallory-{world['tag']}", buttons[REMEMBER], accepted=True)
+    assert slack.responses[-1]["text"] == NOT_THE_ASKER
+    await _remember_click(world, slack, user, buttons[REMEMBER], accepted=True)
+    assert "I work from Kraków on Fridays" in slack.responses[-1]["text"]
+    assert [e.content for e in await store.alist(principal.tenant_key, principal.user_id)] == [
+        "I work from Kraków on Fridays"
+    ]
+    await _remember_click(world, slack, user, buttons[REMEMBER], accepted=True)
+    assert slack.responses[-1]["text"] == MEMORY_EXPIRED
+
+
+async def test_no_thanks_stores_nothing(world, remembering, db_conn):
+    user, principal = _person(world, "alice")
+    slack = world["slack"]
+    await _handle(world, _msg(world, user, "remember that I like window seats", ts="1.0"))
+    await _remember_click(world, slack, user, slack.buttons()[FORGET], accepted=False)
+    assert slack.responses[-1]["text"] == MEMORY_DISMISSED
+    assert await remembering.service_for(db_conn).store.alist(principal.tenant_key, principal.user_id) == []
+
+
+async def test_where_the_policy_stores_directly_the_asker_is_told_what_was_kept(world, remembering, db_conn):
+    remembering.policy.proposal_channels = frozenset()
+    user, principal = _person(world, "alice")
+    slack = world["slack"]
+    await _handle(world, _msg(world, user, "remember that I fly LOT", ts="1.0"))
+    (notice,) = slack.ephemerals
+    assert "I fly LOT" in notice["blocks"][0]["text"]["text"] and slack.buttons() == {}
+    stored = await remembering.service_for(db_conn).store.alist(principal.tenant_key, principal.user_id)
+    assert [e.content for e in stored] == ["I fly LOT"]
+
+
+# --- the turn cap and reply grants, refused paths ----------------------------------------------------
+
+
+async def test_repeated_busy_refusals_leave_the_quota_available(db_conn, world):
+    slow = SlowAdapter()
+    world["runtime"] = AgentRuntime(
+        db=db_conn, adapters={"stub": slow}, extensions={"scopes": SCOPES}, linked_identities=[world["linked"]]
+    )
+    world["handler"] = MessageHandler(turn_cap=FixedWindowLimit(2), append_interval_s=0.0)
+    user, _ = _person(world, "alice")
+    first = asyncio.create_task(_handle(world, _msg(world, user, "one", ts="1.0")))
+    await asyncio.wait_for(slow.started.wait(), timeout=5)
+    for n in range(3):
+        await _handle(world, _msg(world, user, "again?", ts=f"2.{n}", thread_ts="1.0"))
+    assert [text for _, _, text in world["slack"].posts] == [BUSY, BUSY, BUSY]
+    slow.release.set()
+    await asyncio.wait_for(first, timeout=5)
+
+    await _handle(world, _msg(world, user, "now?", ts="3.0", thread_ts="1.0"))
+    assert TOO_MANY not in [text for _, _, text in world["slack"].posts]
+    assert len(world["slack"].streams) == 2
+
+
+async def test_a_second_person_is_refused_when_reply_grants_are_off(db_conn, world):
+    world["runtime"] = AgentRuntime(
+        db=db_conn,
+        adapters={"stub": StubAdapter()},
+        extensions={"scopes": SCOPES, "shares": shares()},  # allow_reply_grants defaults to off (ADR 0152)
+        linked_identities=[world["linked"]],
+    )
+    alice, _ = _person(world, "alice")
+    bob, bob_p = _person(world, "bob")
+    channel = f"C-{world['tag']}"
+    await _handle(world, _msg(world, alice, "start", ts="1.0", channel=channel, channel_type="channel", mention=True))
+    await _handle(world, _msg(world, bob, "me too", ts="2.0", thread_ts="1.0", channel=channel, channel_type="channel"))
+
+    assert [text for _, _, text in world["slack"].posts] == [NOT_YOURS]
+    assert len(world["slack"].streams) == 1
+    thread = await world["store"].get_thread(TEAM, channel, "1.0")
+    shares_store = ConversationShareStore(db_conn)
+    assert (
+        shares_store.effective_permission(thread.tenant_id, thread.conversation_id, bob_p.user_id, is_owner=False)
+        is not Permission.WRITE
+    )

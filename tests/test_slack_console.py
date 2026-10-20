@@ -11,7 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 from rb2.serve.app import build_fastapi_app
 from rb2.connections import connections
-from rb2.slack import DEFAULT_USER_SCOPES, LINK_USER_SCOPES, declare_connection, slack
+from rb2.slack import DEFAULT_USER_SCOPES, LINK_USER_SCOPES, Listener, RotatingBotToken, declare_connection, slack
 
 CHANNELS = "/api/console/channels"
 BASE = "https://ragbits.example.com/travel"
@@ -78,8 +78,23 @@ def test_a_configured_channel_shows_its_credentials_as_set_and_the_link_in_the_m
     assert manifest["oauth_config"]["scopes"]["user"] == list(dict.fromkeys([*LINK_USER_SCOPES, *DEFAULT_USER_SCOPES]))
     assert {endpoint["url"] for endpoint in entry["endpoints"]} == {
         f"{BASE}/slack/events",
+        f"{BASE}/slack/interactions",
         f"{BASE}/api/connections/callback",
     }
+    assert manifest["settings"]["interactivity"]["request_url"] == f"{BASE}/slack/interactions"
+    assert manifest["settings"]["token_rotation_enabled"] is False
+
+
+def test_a_channel_with_a_rotating_bot_token_generates_an_app_with_rotation_on(db_conn, launcher) -> None:
+    tokens = RotatingBotToken(client_id="client-id", client_secret="client-secret", refresh_token="xoxe-1")
+    channel = slack(
+        signing_secret="sig-value", bot_token=tokens, team_id="T1", client_factory=lambda _: FakeSlackClient()
+    )
+    with serve(db_conn, slack=channel) as client:
+        entry = described(client, launcher)
+
+    assert {fact["label"]: fact for fact in entry["facts"]}["Bot token"]["value"] == "set"
+    assert manifest_of(entry)["settings"]["token_rotation_enabled"] is True
 
 
 def test_the_create_app_link_carries_the_manifest(db_conn, launcher) -> None:
@@ -94,3 +109,24 @@ def test_the_create_app_link_carries_the_manifest(db_conn, launcher) -> None:
 def test_some_credentials_but_not_all_are_refused(given: dict[str, str]) -> None:
     with pytest.raises(ValueError, match="the Slack channel needs"):
         slack(**given)
+
+
+class Reactions(Listener):
+    bot_events = ("reaction_added", "message.channels")
+    bot_scopes = ("reactions:read",)
+
+
+def test_a_listeners_events_and_scopes_are_asked_for_in_the_manifest(db_conn, launcher) -> None:
+    channel = slack(
+        signing_secret="sig-value",
+        bot_token="xoxb-value",
+        team_id="T1",
+        listeners=[Reactions()],
+        client_factory=lambda _: FakeSlackClient(),
+    )
+    with serve(db_conn, slack=channel) as client:
+        manifest = manifest_of(described(client, launcher))
+
+    events = manifest["settings"]["event_subscriptions"]["bot_events"]
+    assert "reaction_added" in events and events.count("message.channels") == 1
+    assert "reactions:read" in manifest["oauth_config"]["scopes"]["bot"]

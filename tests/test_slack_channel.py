@@ -10,11 +10,14 @@ import hmac
 import json
 import threading
 import time
+from types import SimpleNamespace
+from urllib.parse import urlencode
 
 import pytest
 from fastapi.testclient import TestClient
 from rb2.serve.app import build_fastapi_app
-from rb2.slack import SCHEMA, InboundMessage, slack
+from rb2.slack import SCHEMA, InboundMessage, Listener, SlackChannel, SlackSettings, slack
+from rb2.slack.interactions import CONFIRM_TOOL, CONFIRMATION_EXPIRED, DELETE_ANSWER, delete_value
 from rb2.slack.store import ThreadStore
 
 SECRET = "test-signing-secret"
@@ -24,12 +27,30 @@ TEAM = "T-webhook"
 class FakeSlackClient:
     def __init__(self) -> None:
         self.posts: list[dict] = []
+        self.deleted: list[tuple[str, str]] = []
+        self.responses: list[str] = []
+        self.acted = threading.Event()
+
+    web = "the-web-client"
 
     async def bot_user_id(self) -> str:
         return "UBOT"
 
-    async def post_message(self, *, channel, thread_ts, text) -> None:
+    async def post_message(self, *, channel, thread_ts, text, blocks=None) -> str:
         self.posts.append({"channel": channel, "thread_ts": thread_ts, "text": text})
+        return "8.000"
+
+    async def upload_file(self, *, channel, thread_ts, content, filename, title) -> None: ...
+
+    async def post_ephemeral(self, *, channel, user, thread_ts, text, blocks=None) -> None: ...
+
+    async def delete_message(self, *, channel, ts) -> None:
+        self.deleted.append((channel, ts))
+        self.acted.set()
+
+    async def respond(self, response_url, *, text, replace_original=True) -> None:
+        self.responses.append(text)
+        self.acted.set()
 
     async def start_stream(self, *, channel, thread_ts, recipient_team_id, recipient_user_id, text) -> str:
         return "9.000"
@@ -76,6 +97,7 @@ def channel_app(db_conn, monkeypatch):
         db=db_conn,
     )
     with TestClient(app) as client:
+        client.fake = fake
         yield client, recorder
 
 
@@ -197,3 +219,167 @@ def test_a_missing_setting_is_refused_at_the_call_and_named(missing, monkeypatch
     settings = {"signing_secret": "s", "bot_token": "xoxb", "team_id": TEAM, missing: ""}
     with pytest.raises(ValueError, match=missing):
         slack(**settings)
+
+
+def test_whether_attachments_are_read_is_the_applications_upload_policy():
+    """Read off the RagbitsApp at build, like the web composer's (ADR 0102); a bare build reads none."""
+    channel = SlackChannel(SlackSettings(signing_secret="s", bot_token="xoxb", team_id=TEAM))
+    assert channel.settings.uploads is False
+    channel.extension().configure(SimpleNamespace(uploads_enabled=lambda: True))
+    assert channel.settings.uploads is True
+
+
+def _interaction(payload: dict, *, secret: str = SECRET) -> tuple[bytes, dict[str, str]]:
+    raw = urlencode({"payload": json.dumps(payload)}).encode()
+    body, headers = _signed(raw, secret=secret)
+    headers["Content-Type"] = "application/x-www-form-urlencoded"
+    return body, headers
+
+
+def _click(*, team: str = TEAM, user: str = "U1", value: str) -> dict:
+    return {
+        "type": "block_actions",
+        "team": {"id": team},
+        "user": {"id": user, "team_id": team},
+        "response_url": "https://hooks.slack.com/actions/T/1/x",
+        "actions": [{"action_id": DELETE_ANSWER, "value": value}],
+    }
+
+
+def test_a_click_is_verified_like_an_event_and_handled_off_the_request(channel_app):
+    client, _ = channel_app
+    body, headers = _interaction(_click(value=delete_value(SECRET, "C1", "5.0", "U1")), secret="wrong")
+    assert client.post("/slack/interactions", content=body, headers=headers).status_code == 401
+    body, headers = _signed(b"payload=not-json")
+    assert client.post("/slack/interactions", content=body, headers=headers).status_code == 400
+
+    body, headers = _interaction(_click(value=delete_value(SECRET, "C1", "5.0", "U1")))
+    assert client.post("/slack/interactions", content=body, headers=headers).status_code == 200
+    assert client.fake.acted.wait(timeout=5)
+    assert client.fake.deleted == [("C1", "5.0")]
+
+
+def test_a_click_from_another_workspace_is_silence(channel_app):
+    client, _ = channel_app
+    body, headers = _interaction(_click(team="T-other", value=delete_value(SECRET, "C1", "5.0", "U1")))
+    assert client.post("/slack/interactions", content=body, headers=headers).status_code == 200
+    # Flushed by a real click: handlers run in order, so the ignored one would already show.
+    body, headers = _interaction(_click(value=delete_value(SECRET, "C2", "6.0", "U1")))
+    assert client.post("/slack/interactions", content=body, headers=headers).status_code == 200
+    assert client.fake.acted.wait(timeout=5)
+    assert client.fake.deleted == [("C2", "6.0")]
+
+
+# --- listeners on the same app (ADR 0178) -----------------------------------------------------------
+
+
+class Standup(Listener):
+    """Claims mentions about the standup, hears everything, and has one button."""
+
+    def __init__(self) -> None:
+        self.heard: list[tuple[str, str]] = []  # (event_id, the client it was handed)
+        self.clicks: list[tuple[str, str]] = []
+        self.done = threading.Event()
+        self.actions = {"standup_approve": self.approve}
+
+    def claims(self, event) -> bool:
+        return "standup" in (event.get("text") or "")
+
+    async def handle(self, envelope, slack) -> None:
+        self.heard.append((envelope["event_id"], slack))
+        self.done.set()
+
+    async def approve(self, payload, action, slack) -> None:
+        self.clicks.append((action["value"], slack))
+        self.done.set()
+
+
+@pytest.fixture
+def with_listener(db_conn, monkeypatch):
+    monkeypatch.delenv("RAGBITS_AUTH_DISABLED", raising=False)
+    recorder, listener, fake = Recorder(), Standup(), FakeSlackClient()
+    app = build_fastapi_app(
+        adapters={},
+        extensions={
+            "slack": slack(
+                signing_secret=SECRET,
+                bot_token="xoxb-test",
+                team_id=TEAM,
+                client_factory=lambda token: fake,
+                handler=recorder,
+                listeners=[listener],
+            ),
+        },
+        db=db_conn,
+    )
+    with TestClient(app) as client:
+        yield client, recorder, listener
+
+
+def test_a_listener_hears_every_event_once_and_may_claim_one_from_the_assistant(with_listener):
+    client, recorder, listener = with_listener
+    reaction = {
+        "type": "event_callback",
+        "team_id": TEAM,
+        "event_id": f"Ev-r-{time.time()}",
+        "event": {"type": "reaction_added", "user": "U1"},
+    }
+    body, headers = _signed(reaction)
+    assert client.post("/slack/events", content=body, headers=headers).status_code == 200
+    assert client.post("/slack/events", content=body, headers=headers).status_code == 200  # Slack's retry
+    assert listener.done.wait(timeout=5)
+
+    claimed = _event(ts=f"{time.time():.6f}", text="post the standup")
+    body, headers = _signed(claimed)
+    assert client.post("/slack/events", content=body, headers=headers).status_code == 200
+    question = _event(ts=f"{time.time() + 1:.6f}", text="what is the plan?")
+    body, headers = _signed(question)
+    assert client.post("/slack/events", content=body, headers=headers).status_code == 200
+
+    assert recorder.handled.wait(timeout=5)
+    assert [m.text for m in recorder.messages] == ["what is the plan?"]  # the claimed mention is not answered
+    deadline = time.time() + 5
+    while len(listener.heard) < 3 and time.time() < deadline:
+        time.sleep(0.01)
+    assert sorted(event_id for event_id, _ in listener.heard) == sorted(
+        [reaction["event_id"], claimed["event_id"], question["event_id"]]
+    )
+    assert {web for _, web in listener.heard} == {"the-web-client"}
+
+
+def test_a_listeners_button_is_dispatched_to_it(with_listener):
+    client, _, listener = with_listener
+    payload = {
+        "type": "block_actions",
+        "team": {"id": TEAM},
+        "user": {"id": "U1", "team_id": TEAM},
+        "actions": [{"action_id": "standup_approve", "value": "v1"}],
+    }
+    body, headers = _interaction(payload)
+    assert client.post("/slack/interactions", content=body, headers=headers).status_code == 200
+    assert listener.done.wait(timeout=5)
+    assert listener.clicks == [("v1", "the-web-client")]
+
+
+@pytest.mark.parametrize("action_id", ["ragbits_slack_mine", "dup"])
+def test_a_reserved_or_doubled_action_id_is_refused_at_the_call(action_id):
+    first, second = Listener(), Listener()
+    first.actions = {action_id: Standup().approve}
+    second.actions = {"dup": Standup().approve}
+    with pytest.raises(ValueError, match=action_id):
+        slack(signing_secret="s", bot_token="xoxb", team_id=TEAM, listeners=[first, second])
+
+
+def test_a_confirm_click_reaches_the_resume_and_an_unknown_token_is_expired(channel_app):
+    client, _ = channel_app
+    payload = {
+        "type": "block_actions",
+        "team": {"id": TEAM},
+        "user": {"id": "U1", "team_id": TEAM},
+        "response_url": "https://hooks.slack.com/actions/T/1/x",
+        "actions": [{"action_id": CONFIRM_TOOL, "value": "no-such-token"}],
+    }
+    body, headers = _interaction(payload)
+    assert client.post("/slack/interactions", content=body, headers=headers).status_code == 200
+    assert client.fake.acted.wait(timeout=5)
+    assert client.fake.responses == [CONFIRMATION_EXPIRED]

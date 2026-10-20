@@ -104,6 +104,58 @@ class MemoryService:
             logger.exception("[memory] turn contributed no memories")
             return []
 
+    async def propose(
+        self,
+        turn: MemoryTurn,
+        existing: Sequence[MemoryEntry],
+        candidates: Sequence[MemoryCandidate] | None = None,
+    ) -> list[MemoryCandidate]:
+        """What one turn *would* remember, for the person to accept (ADR 0179): extracted, validated
+        and deduplicated as :meth:`remember` does, capped the same, but nothing new is written. A
+        reinforce adds no content — it raises the weight of an entry the person already keeps — so
+        there is nothing to consent to, and it is applied here; only creates and updates are
+        proposed. Accepted later through :meth:`accept`.
+
+        Never raises, for the reason :meth:`remember` does not."""
+        try:
+            if not turn.user_text.strip():
+                return []
+            if not await self.applies(turn.tenant_id, turn.user_id, turn.conversation_id):
+                return []
+            if candidates is None:
+                candidates = await self.extract(turn, existing)
+            proposals: list[MemoryCandidate] = []
+            for candidate in candidates:
+                if len(proposals) >= self.policy.max_candidates_per_turn:
+                    break
+                reason = self.policy.validate(candidate, existing)
+                if reason is not None:
+                    logger.info("[memory] rejected candidate: %s", reason)
+                    continue
+                resolved = self.policy.deduplicate(candidate, existing)
+                if resolved is None:
+                    continue
+                if resolved.action == "reinforce":
+                    await self.policy.persist(self.store, turn, resolved, existing)
+                    continue
+                proposals.append(resolved)
+            return proposals
+        except Exception:
+            logger.exception("[memory] turn proposed no memories")
+            return []
+
+    async def accept(self, turn: MemoryTurn, candidates: Sequence[MemoryCandidate]) -> list[SavedMemory]:
+        """Store what the person accepted from :meth:`propose` — validated, deduplicated and capped
+        again against the corpus as it stands *now* (an entry may have been deleted, memory switched
+        off, the corpus filled since). Returns what actually landed, which may be less than was
+        offered."""
+        try:
+            existing = await self.store.alist(turn.tenant_id, turn.user_id)
+        except Exception:
+            logger.exception("[memory] accepting proposed memories failed")
+            return []
+        return await self.remember(turn, existing, list(candidates))
+
     async def create_note(self, tenant_id: str, user_id: str, content: str, memory_type: MemoryType) -> MemoryEntry:
         """Store an entry the user typed by hand. Skips the policy's validation beyond what the
         request schema enforces — this is the user's own text — but not the cap: storage is

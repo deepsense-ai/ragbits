@@ -11,6 +11,7 @@ dependencies = [
     "fastapi>=0.115",
     "httpx>=0.27",
     "slack_sdk>=3.44",
+    "cryptography>=42",
 ]
 
 [build-system]

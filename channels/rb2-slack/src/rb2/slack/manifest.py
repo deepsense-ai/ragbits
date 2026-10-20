@@ -16,7 +16,8 @@ from rb2.config import base_url
 from .config import connections_callback_url
 
 #: Post replies; hear DMs and mentions; hear replies inside the bot's threads in public channels,
-#: private channels and group DMs without a second mention; the assistant status line.
+#: private channels and group DMs without a second mention; the assistant status line; read files
+#: attached to a message and attach a long answer as one (ADR 0178).
 BOT_SCOPES = (
     "app_mentions:read",
     "channels:history",
@@ -25,6 +26,8 @@ BOT_SCOPES = (
     "chat:write",
     "im:history",
     "assistant:write",
+    "files:read",
+    "files:write",
 )
 
 #: DMs, mentions, thread replies in public and private channels, group DMs.
@@ -42,11 +45,25 @@ def events_url() -> str:
     return base_url().rstrip("/") + "/slack/events"
 
 
-def app_manifest(*, name: str, user_scopes: Sequence[str]) -> dict[str, Any]:
-    """The manifest for an app named ``name`` whose user token carries ``user_scopes``.
+def interactions_url() -> str:
+    """The Interactivity Request URL: where Slack posts a button click (ADR 0178)."""
+    return base_url().rstrip("/") + "/slack/interactions"
 
-    Token rotation is off: the channel answers with the bot token it is given, and with rotation on
-    that token expires after twelve hours. Slack does not let rotation be turned off again.
+
+def app_manifest(
+    *,
+    name: str,
+    user_scopes: Sequence[str],
+    token_rotation: bool = False,
+    bot_events: Sequence[str] = (),
+    bot_scopes: Sequence[str] = (),
+) -> dict[str, Any]:
+    """The manifest for an app named ``name`` whose user token carries ``user_scopes``, with the
+    assistant's bot events and scopes plus ``bot_events`` and ``bot_scopes`` (the listeners').
+
+    Token rotation is on only for a channel given a :class:`~rb2.slack.tokens.RotatingBotToken`: a
+    static bot token expires twelve hours after rotation is turned on, and Slack does not let
+    rotation be turned off again.
     """
     return {
         "display_information": {"name": name, "description": "Talk to this project's agent from Slack."},
@@ -59,13 +76,17 @@ def app_manifest(*, name: str, user_scopes: Sequence[str]) -> dict[str, Any]:
         },
         "oauth_config": {
             "redirect_urls": [connections_callback_url()],
-            "scopes": {"bot": list(BOT_SCOPES), "user": list(user_scopes)},
+            "scopes": {"bot": list(dict.fromkeys([*BOT_SCOPES, *bot_scopes])), "user": list(user_scopes)},
         },
         "settings": {
-            "event_subscriptions": {"request_url": events_url(), "bot_events": list(BOT_EVENTS)},
+            "interactivity": {"is_enabled": True, "request_url": interactions_url()},
+            "event_subscriptions": {
+                "request_url": events_url(),
+                "bot_events": list(dict.fromkeys([*BOT_EVENTS, *bot_events])),
+            },
             "org_deploy_enabled": False,
             "socket_mode_enabled": False,
-            "token_rotation_enabled": False,
+            "token_rotation_enabled": token_rotation,
         },
     }
 

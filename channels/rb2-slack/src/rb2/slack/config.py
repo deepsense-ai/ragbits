@@ -20,6 +20,13 @@ from dataclasses import dataclass, field
 
 from rb2.config import base_url
 
+from .tokens import TokenProvider, as_provider
+
+#: Slack takes at most 12,000 characters of Markdown in one streamed chunk or ``markdown`` block.
+MAX_LONG_ANSWER_CHARS = 12_000
+MIN_LONG_ANSWER_CHARS = 1_000
+DEFAULT_LONG_ANSWER_CHARS = MAX_LONG_ANSWER_CHARS
+
 
 @dataclass(frozen=True)
 class SlackSettings:
@@ -38,13 +45,33 @@ class SlackSettings:
     """
 
     signing_secret: str
-    bot_token: str
+    #: A ``xoxb-…`` string, or a :class:`~rb2.slack.tokens.TokenProvider` asked on every call —
+    #: :class:`~rb2.slack.tokens.RotatingBotToken` for an app with token rotation (ADR 0178).
+    bot_token: str | TokenProvider
     team_id: str
     agent: str | None = None
+    #: Over this many characters an answer is posted as a lead plus the whole as a ``.md`` file in
+    #: the thread (ADR 0178). At most 12,000 — what one streamed or ``markdown`` block carries.
+    long_answer_chars: int = DEFAULT_LONG_ANSWER_CHARS
+    #: Whether an answer in a shared channel is followed by a delete button, for the asker only.
+    offer_delete: bool = True
+    #: How long a button that stands for state (Confirm / Cancel, Remember / No thanks) stays valid.
+    pending_ttl_s: float = 900.0
     required_scope: str | None = field(default=None, compare=False)
+    #: Whether files a person attaches are read into the turn — not configured here either: it is
+    #: the application's upload policy (``RagbitsApp.set_uploads``), read when the app is built.
+    uploads: bool = field(default=False, compare=False)
+    #: What every Slack call takes its token from — ``bot_token``, as a provider.
+    tokens: TokenProvider = field(init=False, compare=False, repr=False)
 
     def __post_init__(self) -> None:
-        missing = [name for name in ("signing_secret", "bot_token", "team_id") if not _present(getattr(self, name))]
+        missing = [
+            name
+            for name in ("signing_secret", "bot_token", "team_id")
+            if not (
+                _present(getattr(self, name)) or (name == "bot_token" and isinstance(self.bot_token, TokenProvider))
+            )
+        ]
         if missing:
             raise ValueError(
                 "the Slack channel needs " + ", ".join(missing) + " — pass them to rb2.slack.slack(...); "
@@ -52,6 +79,18 @@ class SlackSettings:
             )
         if self.agent is not None and not _present(self.agent):
             raise ValueError("agent= must name a registered agent, or be None for the server's default")
+        if (
+            not isinstance(self.long_answer_chars, int)
+            or isinstance(self.long_answer_chars, bool)
+            or not MIN_LONG_ANSWER_CHARS <= self.long_answer_chars <= MAX_LONG_ANSWER_CHARS
+        ):
+            raise ValueError(
+                f"long_answer_chars must be an integer from {MIN_LONG_ANSWER_CHARS} to {MAX_LONG_ANSWER_CHARS}, "
+                f"got {self.long_answer_chars!r}"
+            )
+        if not isinstance(self.pending_ttl_s, (int, float)) or self.pending_ttl_s < 0:
+            raise ValueError(f"pending_ttl_s must be a non-negative number of seconds, got {self.pending_ttl_s!r}")
+        object.__setattr__(self, "tokens", as_provider(self.bot_token))
 
 
 def _present(value: object) -> bool:

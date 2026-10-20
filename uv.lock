@@ -4639,6 +4639,7 @@ name = "rb2-slack"
 version = "0.1.0"
 source = { editable = "channels/rb2-slack" }
 dependencies = [
+    { name = "cryptography" },
     { name = "fastapi" },
     { name = "httpx" },
     { name = "rb2" },
@@ -4649,6 +4650,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "cryptography", specifier = ">=42" },
     { name = "fastapi", specifier = ">=0.115" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "rb2", editable = "core/rb2" },
