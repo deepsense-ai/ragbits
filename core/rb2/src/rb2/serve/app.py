@@ -310,7 +310,7 @@ def build_fastapi_app(
     # no feature distribution (ADR 0037, ADR 0039).
     runtime = AgentRuntime(
         extensions=resolved_extensions,
-        identity=IdentityContribution(config.identity_providers, config.user_directory),
+        identity=IdentityContribution(config.identity_providers, config.user_directory, config.linked_identities),
         rosters=rosters,
         erase_usage=config.erase_usage,
         epilogue=epilogue or [],

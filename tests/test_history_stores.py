@@ -453,6 +453,26 @@ def test_a_null_token_count_from_an_sdk_lands_as_zero_not_as_null(db_conn, tenan
     assert turn["raw"]["input_tokens"] is None
 
 
+def test_conversation_row_records_the_channel_it_started_in_and_never_changes_it(db_conn, tenant):
+    """The first turn's channel lands on the conversation row (like ``sdk``), so a listing can say
+    where a conversation came from without opening its turns; a later turn through another channel
+    keeps its own row's channel and leaves the conversation's alone. Rows created with no channel —
+    a runner's, or older than the field — read ``None``."""
+    store = PydanticAIStore(db_conn)
+    with store.turn(tenant, "started-in-slack", owner_user_id="alice", channel="slack"):
+        pass
+    with store.turn(tenant, "started-in-slack", owner_user_id="alice", channel="web"):
+        pass
+    store.ensure_conversation(tenant, "started-in-web", channel="web")
+    store.ensure_conversation(tenant, "no-channel")
+    with db_conn.read() as view:
+        assert view.get(CONVERSATIONS, (tenant, "started-in-slack"))["channel"] == "slack"
+        assert view.get(CONVERSATIONS, (tenant, "started-in-web"))["channel"] == "web"
+        assert view.get(CONVERSATIONS, (tenant, "no-channel"))["channel"] is None
+    by_id = {row["conversation_id"]: row for row in list_conversations(db_conn, tenant)}
+    assert by_id["started-in-slack"].get("channel") == "slack"
+
+
 def test_second_append_to_a_turn_continues_call_index(db_conn, tenant: str) -> None:
     store = AguiStore(db_conn)
     store.append_llm_calls(tenant, "c", 0, [{"model": "m", "input_tokens": 1, "output_tokens": 1}])

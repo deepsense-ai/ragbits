@@ -533,7 +533,9 @@ class HostCommitPipeline:
         self._recheck_permission(txn, scope)
         store = AguiStore(self.db, sdk=turn.sdk or self.sdk)
         try:
-            with store.turn_in(txn, scope.tenant, scope.conversation_id, owner_user_id=self._owner(txn, scope)):
+            with store.turn_in(
+                txn, scope.tenant, scope.conversation_id, owner_user_id=self._owner(txn, scope), channel=turn.channel
+            ):
                 return self._write(store, txn, scope, prepared)
         except ConversationErasedError as exc:
             raise hs.CommitRefused(REFUSED_ERASED) from exc

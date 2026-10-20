@@ -351,6 +351,7 @@ class ApplicationLifecycle:
         app.state.epilogue_budget_s = self.runtime.epilogue_budget_s
         app.state.identity_providers = list(self.config.identity_providers)
         app.state.user_directory = self.config.user_directory
+        app.state.linked_identities = self.config.linked_identities
         app.state.connections = {}
         # Compatibility alias for routes and extensions using app.state.
         app.state.erase_usage = self.config.erase_usage

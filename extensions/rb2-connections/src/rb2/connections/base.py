@@ -126,6 +126,22 @@ class Connectable(Protocol):
 
 
 @runtime_checkable
+class Disconnectable(Protocol):
+    """Resolvers whose grant stands for something *beside* the stored credential implement this too.
+
+    ``DELETE /api/connections/{id}`` forgets the grant row itself — that half is the store's and is
+    the same for every resolver. What the router cannot know is whether the grant meant anything
+    else: a resolver whose "credential" is an identity link recorded elsewhere (a Slack account bound
+    to the signed-in user, ADR 0174) has a second row to forget, and it is the only thing that knows
+    where. Optional and ``isinstance``-checked like ``Connectable``. The router calls it *after* the
+    grant is gone, whether or not a grant was actually there — a link can outlive its grant — and a
+    failure here is logged, never turned into an error on a disconnect that has already happened.
+    """
+
+    async def on_disconnect(self, *, scope_key: str, connection_id: str, store: ConnectionGrantStore) -> None: ...
+
+
+@runtime_checkable
 class BundleConnectable(Protocol):
     """Connectable resolvers whose consent screens can be merged into **one** round trip.
 
@@ -231,6 +247,11 @@ class ConnectionSpec:
     It names a **scope**, never a group: a scope is resolved from what this project's own
     administrator granted (ADR 0103), a group is whatever the identity provider says, and only the
     first is safe to gate on (ADR 0073).
+
+    ``prompt_to_connect`` decides what the model sees of this connection's tools while the user
+    has not connected it yet (ADR 0176). On, the default, the turn still offers them as
+    *placeholder tools*: same names and schemas, but calling one asks the user to connect instead
+    of running. Off, they are absent until the user connects, as every connection was before.
     """
 
     id: str
@@ -239,6 +260,7 @@ class ConnectionSpec:
     description: str | None = field(default=None)
     credential_only: bool = field(default=False)
     required_scope: str | None = field(default=None)
+    prompt_to_connect: bool = field(default=True)
 
 
 class ConnectionCatalog(Protocol):

@@ -64,14 +64,18 @@ __all__ = [
     "IdentityContribution",
     "IdentityOutcome",
     "IdentityProvider",
+    "LinkRefused",
+    "LinkedIdentities",
     "NoAuthProvider",
     "Principal",
     "Rejected",
     "Resolved",
     "UserDirectory",
     "dev_principal",
+    "linked_identities",
     "no_auth_enabled",
     "no_auth_installed",
+    "resolve_linked_identity",
     "sign_in_description",
     "user_directory",
 ]
@@ -155,6 +159,82 @@ class IdentityProvider(Protocol):
     async def resolve(self, request: Request) -> IdentityOutcome: ...
 
 
+# --- a linked identity, resolved with no request in hand -----------------------------------------
+
+
+class LinkRefused(Exception):
+    """A link the identity contributor will not record — carrying a reason for the person who asked.
+
+    Raised from :meth:`LinkedIdentities.link` when the account is unknown, disabled or in another
+    tenant, when the subject already proves a *different* account, or when the asserted address is
+    not one the account holds (the contributor's own rule). ``str(exc)`` is shown to the user by
+    whatever surface ran the link — write it for them, and never quote a secret in it.
+    """
+
+
+class LinkedIdentities(Protocol):
+    """The identity seam's request-free half: who a *linked identity* is, and recording one (ADR 0174).
+
+    A channel with no HTTP request from the person — a Slack message, a webhook — still holds a
+    credential of a kind: the transport's signed statement that ``(provider, subject)`` said
+    something. Whether that subject is an account this project admits is the identity contributor's
+    question, asked here without a ``Request``; the channel vouches for nothing (ADR 0034). The
+    outcome is the same three-valued one as :meth:`IdentityProvider.resolve`, for the same reason:
+    ``Absent`` (no such link — offer to connect), ``Rejected`` (a link to an account this project no
+    longer admits — a disabled user is a 403 here exactly as on the HTTP chain), ``Resolved`` (the
+    principal, tenant and roles included).
+
+    ``link`` records a subject against an account the caller has *already* authenticated by other
+    means — a signed-in browser completing a connection's consent round trip, typically. The
+    contributor owns the rule for what it will record; a refusal is :class:`LinkRefused` with a
+    reason. ``unlink`` forgets every subject of ``provider`` that proves ``user_id`` and returns how
+    many it forgot.
+    """
+
+    async def principal_for(self, provider: str, subject: str) -> IdentityOutcome: ...
+
+    async def link(
+        self,
+        *,
+        user_id: str,
+        tenant_key: str,
+        provider: str,
+        subject: str,
+        email: str | None,
+        email_verified: bool,
+    ) -> None: ...
+
+    async def unlink(self, *, user_id: str, provider: str) -> int: ...
+
+
+async def resolve_linked_identity(
+    resolvers: Sequence[LinkedIdentities], provider: str, subject: str
+) -> IdentityOutcome:
+    """Walk ``resolvers`` in order for ``(provider, subject)`` — the request-free twin of the HTTP
+    chain in :func:`rb2.serve.identity.get_principal`, with the same load-bearing rule: a
+    ``Rejected`` answer ends the walk, so a link to a disabled account can never fall through to a
+    later resolver (the no-auth hatch, when installed, is last). Falling off the end is ``Absent``:
+    nobody knows this subject, which is the answer that makes a channel offer to connect.
+    """
+    for resolver in resolvers:
+        match await resolver.principal_for(provider, subject):
+            case Resolved() as resolved:
+                return resolved
+            case Rejected() as rejected:
+                return rejected
+            case Absent():
+                continue
+            case unexpected:
+                # The same refusal `get_principal` makes, for the same reason: a resolver returning
+                # `None` would otherwise slip past every case, and with the hatch installed the
+                # caller would be handed the dev principal.
+                raise TypeError(
+                    f"{type(resolver).__name__}.principal_for returned {unexpected!r}, which is not an "
+                    "IdentityOutcome (Resolved, Absent or Rejected)"
+                )
+    return Absent()
+
+
 @dataclass(frozen=True)
 class IdentityContribution:
     """Everything one extension contributes to identity, as a unit.
@@ -167,10 +247,15 @@ class IdentityContribution:
     tables and core holds the one database handle. It rides here rather than in a slot of its own
     so that an extension cannot register a principal resolver and a user table that disagree about
     who exists.
+
+    ``linked_identities`` is the request-free half (ADR 0174), a factory over the database for the
+    same reason, and in the same unit for the same reason again: who a linked subject *is* must be
+    answered by the tables that say who exists, not by a second extension's opinion of them.
     """
 
     providers: Sequence[IdentityProvider]
     directory: Callable[[Database], UserDirectory] | None = None
+    linked_identities: Callable[[Database], LinkedIdentities] | None = None
 
 
 # --- the no-auth escape hatch ----------------------------------------------------------------------
@@ -220,6 +305,30 @@ class NoAuthProvider:
 
     async def resolve(self, request: Request) -> IdentityOutcome:
         return Resolved(dev_principal())
+
+    # The request-free half (ADR 0174), so the hatch is one object in both chains rather than a
+    # branch in either: a channel with no request gets the same synthetic caller a browser does.
+    async def principal_for(self, provider: str, subject: str) -> IdentityOutcome:
+        return Resolved(dev_principal())
+
+    async def link(
+        self,
+        *,
+        user_id: str,
+        tenant_key: str,
+        provider: str,
+        subject: str,
+        email: str | None,
+        email_verified: bool,
+    ) -> None:
+        # Honest rather than silent: under the hatch every caller is the one dev principal, so a
+        # link would record nothing anyone could later be told apart by.
+        raise LinkRefused(
+            f"This server does not tell users apart ({NO_AUTH_ENV} is set), so there is no account to link to."
+        )
+
+    async def unlink(self, *, user_id: str, provider: str) -> int:
+        return 0
 
 
 # --- what an app can answer without authenticating anyone ---------------------------------------
@@ -282,4 +391,12 @@ def user_directory(app: Any) -> UserDirectory | None:
     users, and the routes that would need to (sharing) refuse the request rather than guess.
     """
     factory = getattr(app.state, "user_directory", None)
+    return factory(app.state.db) if factory is not None else None
+
+
+def linked_identities(app: Any) -> LinkedIdentities | None:
+    """This app's request-free identity resolver (ADR 0174), or ``None`` when no installed extension
+    contributes one — the same shape as :func:`user_directory`, for the same off-request callers.
+    The runtime holds the resolved chain (hatch included); this is the contributor's object alone."""
+    factory = getattr(app.state, "linked_identities", None)
     return factory(app.state.db) if factory is not None else None

@@ -27,6 +27,7 @@ Or just run ``mise r examples:pydantic-travel`` to start both at once.
 
 from __future__ import annotations
 
+import os
 import sys
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -42,6 +43,7 @@ from agent import FlightSearchDeps, flight_agent
 from pydantic import BaseModel, Field
 from pydantic_ai import AgentRunResultEvent
 from pydantic_ai.messages import AgentStreamEvent, ModelMessage
+from rb2.adapters.pydantic import build_context, build_tools
 from rb2.auth import auth
 from rb2.auth.config import declared_roles
 from rb2.config import configured, load_env
@@ -49,6 +51,8 @@ from rb2.connections import GOOGLE, OAuth2Resolver, connections
 from rb2.connections.config import google_client_id, google_client_secret
 from rb2.skills import skills
 from rb2.slack import declare_connection as declare_slack_link
+from rb2.slack import slack
+from rb2.web import WebChannel
 
 # The connected tool classes are shared verbatim across the travel examples — add examples/_shared
 # to the path. None of them imports an agent SDK; each is a plain httpx client the framework
@@ -159,6 +163,44 @@ else:
         "      Drive connections are disabled and the agent runs without their tools. Set them in\n"
         "      .env to enable them.",
         flush=True,
+    )
+
+# --- Slack -------------------------------------------------------------------------------------
+#
+# The Slack channel (rb2-slack, docs/how-to/channels/answer_in_slack.md): one Slack app answers for
+# this project — a DM to the bot, or an @mention in a channel, is a turn of this agent, and each
+# Slack thread is one conversation, the same one the web UI lists. Like every channel it is off until
+# the main file adds it (ADR 0168), and the library reads none of its settings from the environment:
+# this file does, and passes them on. Off unless one of the three is set; a partial set fails the
+# boot naming what is missing, rather than serving a webhook that can verify a request and not answer
+# it.
+#
+# Beside it, the Slack *connection* — the "Slack" entry in the connections panel above. One consent
+# links the person's Slack account, so the channel knows whom a message is from, and stores their
+# Slack user token, which unlocks the read-only `slack__*` tools (search, channel history, threads,
+# message links, people, text files) for this agent on every turn of that person, web or Slack
+# (ADR 0177) — `build_tools()` below renders them with the rest. The Slack app lists the user scopes
+# (docs/how-to/channels/slack-app-manifest.yaml). Restricted by default, so it gates on
+# `connections:slack` (ADR 0143) — which reaches the role builder through `conns.scopes()` below —
+# and the channel holds every message to the same scope: one administrator grant opens all three.
+load_env()
+SLACK = {
+    name: configured(os.environ.get(name))
+    for name in ("SLACK_SIGNING_SECRET", "SLACK_BOT_TOKEN", "SLACK_TEAM_ID", "SLACK_CLIENT_ID", "SLACK_CLIENT_SECRET")
+}
+if SLACK["SLACK_SIGNING_SECRET"] or SLACK["SLACK_BOT_TOKEN"] or SLACK["SLACK_TEAM_ID"]:
+    app.add_channel(
+        slack(
+            signing_secret=SLACK["SLACK_SIGNING_SECRET"] or "",
+            bot_token=SLACK["SLACK_BOT_TOKEN"] or "",
+            team_id=SLACK["SLACK_TEAM_ID"] or "",
+        )
+    )
+    if conns is None:
+        conns = connections()
+        app.use(conns)
+    declare_slack_link(
+        conns, client_id=SLACK["SLACK_CLIENT_ID"] or "", client_secret=SLACK["SLACK_CLIENT_SECRET"] or ""
     )
 
 # Sign-in: who the caller is. What they may *reach* is the scope catalog registered below — two

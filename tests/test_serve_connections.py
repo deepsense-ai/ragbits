@@ -1024,6 +1024,71 @@ def test_disconnect_removes_grant(conn_client, db_conn, conn_user):
     assert after[0]["connected"] is False
 
 
+class _FakeDisconnectableResolver(_FakeInteractiveResolver):
+    """The fake, plus the optional ``Disconnectable`` half: records what it was told, and can be
+    made to fail so the route's promise — a disconnect that happened stays happened — is testable."""
+
+    def __init__(self, *, fail: bool = False) -> None:
+        super().__init__()
+        self.fail = fail
+        self.disconnects: list[tuple[str, str]] = []
+
+    async def on_disconnect(self, *, scope_key: str, connection_id: str, store) -> None:
+        self.disconnects.append((scope_key, connection_id))
+        if self.fail:
+            raise RuntimeError("the link store is down")
+
+
+def _disconnectable_client(monkeypatch, tenant, db_conn, resolver):
+    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
+    monkeypatch.setenv("EMBED_SIGNING_SECRET", _EMBED_SECRET)
+    monkeypatch.delenv("RAGBITS_AUTH_DISABLED", raising=False)
+    catalog = {"fake": ConnectionSpec(id="fake", display_name="Fake", resolver=resolver)}
+    app = build_fastapi_app(
+        adapters={},
+        db=db_conn,
+        extensions=_with_identity({"connections": _catalog_extension(catalog)}),
+    )
+    return TestClient(app)
+
+
+def test_disconnect_tells_a_disconnectable_resolver_after_the_grant_is_gone(monkeypatch, tenant, db_conn, conn_user):
+    """The grant row is the store's to forget; whatever else the grant stood for is the resolver's,
+    and it is told after the fact — grant or no grant, because a link can outlive its grant."""
+    resolver = _FakeDisconnectableResolver()
+    with _disconnectable_client(monkeypatch, tenant, db_conn, resolver) as client:
+        # The fake keys its grant on the bare user id (see _FakeInteractiveResolver.scope_key_for).
+        asyncio.run(
+            ConnectionGrantStore(db_conn, tenant_id=conn_user).upsert_grant(
+                scope_key=conn_user, connection_id="fake", credential_data={"token": "t"}, expires_at=None
+            )
+        )
+        first = client.request("DELETE", "/api/connections/fake", headers=_bearer(conn_user))
+        assert first.json() == {"success": True}
+        assert resolver.disconnects == [(conn_user, "fake")]
+        assert asyncio.run(ConnectionGrantStore(db_conn).get_grant(conn_user, "fake")) is None
+
+        second = client.request("DELETE", "/api/connections/fake", headers=_bearer(conn_user))
+        assert second.json() == {"success": False}  # nothing left to forget in the store...
+        assert resolver.disconnects == [(conn_user, "fake"), (conn_user, "fake")]  # ...the resolver is still told
+
+
+def test_a_failing_on_disconnect_does_not_undo_the_disconnect(monkeypatch, tenant, db_conn, conn_user, caplog):
+    resolver = _FakeDisconnectableResolver(fail=True)
+    with _disconnectable_client(monkeypatch, tenant, db_conn, resolver) as client:
+        asyncio.run(
+            ConnectionGrantStore(db_conn, tenant_id=conn_user).upsert_grant(
+                scope_key=conn_user, connection_id="fake", credential_data={"token": "t"}, expires_at=None
+            )
+        )
+        with caplog.at_level("ERROR"):
+            resp = client.request("DELETE", "/api/connections/fake", headers=_bearer(conn_user))
+    assert resp.status_code == 200
+    assert resp.json() == {"success": True}
+    assert asyncio.run(ConnectionGrantStore(db_conn).get_grant(conn_user, "fake")) is None
+    assert "on_disconnect failed" in caplog.text
+
+
 def test_list_reports_a_non_connectable_connection_as_not_connectable(monkeypatch, tenant, db_conn, conn_user):
     """The widget renders a Connect/Disconnect button for anything it lists — and both routes 404 for a
     connection with no consent flow. Without this flag it cannot tell, so it offers an action the API

@@ -75,7 +75,7 @@ from .credential_status import CredentialStatus, credential_status_router
 from .credentials import PASSWORD_PROVIDER, Credential, InvalidCredentialError
 from .developer import DEVELOPER_PROVIDER, DeveloperRecord, DeveloperSignInProvider, developer_user
 from .embed_tokens import mint_embed_token, verify_embed_token
-from .identity import EmbedTokenProvider, SessionCookieProvider
+from .identity import EmbedTokenProvider, LinkedIdentityDirectory, SessionCookieProvider
 from .launcher_login import (  # noqa: F401 — LauncherLogin and VerifiedLogin are re-exported for apps
     ConsoleRole,
     LauncherLogin,
@@ -443,6 +443,10 @@ def auth(
                 # AuthSessionStore satisfies rb2.serve.identity.UserDirectory structurally — same two
                 # methods, already returning DirectoryUser. No adapter needed.
                 directory=AuthSessionStore,
+                # The request-free half (ADR 0174): who a linked subject is, for a channel with no
+                # request from the person, and the recording of one for a caller who already proved
+                # themselves the ordinary way.
+                linked_identities=LinkedIdentityDirectory,
             )
         )
         if contribute_identity
@@ -489,6 +493,7 @@ __all__ = [
     "GroupResolver",
     "InvalidCredentialError",
     "LauncherSignInProvider",
+    "LinkedIdentityDirectory",
     "LoginThrottles",
     "OAuth2AuthenticationBackend",
     "OAuth2Provider",

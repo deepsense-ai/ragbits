@@ -129,9 +129,11 @@ for a per-workspace one.
 _Avoid_: owner, account, `scope_key` (as a term for OAuth scopes)
 
 **Credential-only**:
-A connection with no consent round trip — a static key the operator configured — offered to the
-model without a connect flow.
-_Avoid_: static connection, unauthenticated
+A connection whose credential is consumed by the application itself, not by tools the framework
+builds — a static key the operator configured and the app's own client reads, or a Slack connection
+declared without its tools (`tools=False`), whose user token nothing consumes. Says nothing about
+whether a consent round trip exists.
+_Avoid_: static connection (one case of it), unauthenticated, no-consent connection
 
 **Merged consent**:
 One consent round trip covering several connections that share a provider and a client (the
@@ -139,6 +141,19 @@ panel's *Connect all*), stored as one grant per connection so each is thereafter
 connection; a narrowed screen connects the members it covers and names the rest.
 _Avoid_: bulk connect, all-scopes login, incremental authorization (the provider feature this
 deliberately does not use)
+
+**Placeholder tool**:
+A tool of a connection this user may use but has not connected, offered to the model under the
+real tool's name and schema: calling it runs nothing, puts a *connection prompt* in the turn and
+tells the model the user must connect first
+([ADR 0176](../docs/adr/0176-an-unconnected-connection-offers-placeholder-tools-that-ask-the-user-to-connect.md)).
+_Avoid_: stub tool, fake tool, disabled tool
+
+**Connection prompt**:
+The `connections.required` event a placeholder tool emits, and the connect card the web channel
+renders from it: *Connect X*, then *Continue* once it is connected. One per connection per turn;
+`prompt_to_connect=False` on the connection turns both off.
+_Avoid_: connect popup (the popup is the consent window), connection error
 
 **Restricted**:
 Declared by `restricted=True` on a connection, or `metadata: {restricted: true}` in a skill's

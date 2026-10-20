@@ -19,6 +19,7 @@ function row(over: Partial<ConversationRow> = {}): ConversationRow {
         tenant_id: 'acme.example',
         title: 'spend last week',
         sdk: 'claude',
+        channel: 'web',
         status: 'active',
         user_id: 'ada',
         created_at: '2026-08-20T12:00:00Z',
@@ -141,6 +142,34 @@ describe('the page', () => {
         render(<ConversationsPage openConversation={() => {}} />)
 
         expect(await screen.findByText('flights to Tokyo')).toBeInTheDocument()
+    })
+
+    /** Where a conversation was started is a column, read off the row the launcher already lists
+     *  (the first turn's channel); a row older than the field shows a dash, not a guess. */
+    it('shows the channel a conversation was started in', async () => {
+        vi.stubGlobal(
+            'fetch',
+            serving({ projects: [{ name: 'billing', registered: true }] }, {
+                conversations: [
+                    row({ conversation_id: 'c1', title: 'asked from Slack', channel: 'slack' }),
+                    row({ conversation_id: 'c2', title: 'older than the field', channel: null }),
+                ],
+                total: 2,
+                offset: 0,
+                limit: 50,
+            })
+        )
+
+        render(<ConversationsPage openConversation={() => {}} />)
+
+        expect(await screen.findByText('asked from Slack')).toBeInTheDocument()
+        expect(screen.getByRole('columnheader', { name: 'Channel' })).toBeInTheDocument()
+        const cells = (label: string) =>
+            Array.from(screen.getByText(label).closest('tr')?.querySelectorAll('td') ?? []).map(
+                (cell) => cell.textContent
+            )
+        expect(cells('asked from Slack')).toContain('slack')
+        expect(cells('older than the field')).toContain('—')
     })
 
     /** The record outlives the registration, and an operator looking for a deleted project's

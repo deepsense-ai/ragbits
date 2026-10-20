@@ -24,7 +24,7 @@ from rb2.core.extension import (
     resolve_identity,
     warn_unknown_surfaces,
 )
-from rb2.core.identity import IdentityProvider, UserDirectory
+from rb2.core.identity import IdentityProvider, LinkedIdentities, UserDirectory
 from rb2.core.schemas import installed_schemas, schema_owners
 
 from .identity import NoAuthProvider, no_auth_enabled
@@ -62,6 +62,7 @@ class ApplicationConfig:
     schema_owners: dict[str, str]
     identity_providers: tuple[IdentityProvider, ...]
     user_directory: Callable[[Database], UserDirectory] | None
+    linked_identities: Callable[[Database], LinkedIdentities] | None
     no_auth: bool
     adapters: dict[str, AgentAdapter] | None
     erase_usage: str
@@ -116,6 +117,7 @@ class ApplicationConfig:
             schema_owners=schema_owners(resolved),
             identity_providers=tuple(providers),
             user_directory=identity.directory if identity is not None else None,
+            linked_identities=identity.linked_identities if identity is not None else None,
             no_auth=no_auth,
             adapters=dict(adapters) if adapters is not None else None,
             erase_usage=erase_usage,

@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ChatWidget } from '../src/ChatWidget'
 import { AuthedFetchError, apiBase, useAuthedFetch, useRequestScope } from '../src/extension/authedFetch'
 import { featureAvailability, featureEnabled, useFeature } from '../src/extension/features'
-import { ShellSurface, ShellSurfaces, useOpenSurface } from '../src/extension/surfaces'
+import { ShellSurface, ShellSurfaces, useCanOpen, useOpenRequest, useOpenSurface } from '../src/extension/surfaces'
 import { HeaderAction, HeaderActionPortal, WorkspaceItem, WorkspacePortal, workspaceSlot } from '../src/extension/workspace'
 import type { ChatPlugin, ChatPluginUiContext } from '../src/plugins'
 
@@ -219,6 +219,24 @@ describe('shell surfaces', () => {
         expect(shell.top()).toBe('b')
         shell.closeAll()
         expect(closeB).toHaveBeenCalledTimes(1)
+    })
+
+    it('a surface opens on request through the owner it registered, while it is mounted', () => {
+        const shell = new ShellSurfaces()
+        const opened: unknown[] = []
+        expect(shell.requestOpen('a.panel')).toBe(false)
+
+        const { result, unmount } = renderHook(() => {
+            useOpenRequest(shell, 'a.panel', (detail) => opened.push(detail))
+            return useCanOpen(shell, 'a.panel')
+        })
+        expect(result.current).toBe(true)
+        expect(shell.requestOpen('a.panel', { focus: 'row' })).toBe(true)
+        expect(opened).toEqual([{ focus: 'row' }])
+
+        unmount()
+        expect(shell.canOpen('a.panel')).toBe(false)
+        expect(shell.requestOpen('a.panel')).toBe(false)
     })
 
     it('useOpenSurface follows claims', () => {

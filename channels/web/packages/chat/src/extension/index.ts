@@ -31,6 +31,8 @@ export {
 export {
     ShellSurface,
     ShellSurfaces,
+    useCanOpen,
+    useOpenRequest,
     useOpenSurface,
     type ShellSurfaceProps,
     type SurfaceKind,

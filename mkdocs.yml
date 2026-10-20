@@ -203,6 +203,8 @@ nav:
           - "Add a chat popup": how-to/frontend/add_a_chat_popup.md
           - "Drive the UI from the server": how-to/frontend/drive_the_ui_from_the_server.md
           - "Extend the widget with host plugins": how-to/frontend/extend_the_widget_with_host_plugins.md
+      - "Channels":
+          - "Answer in Slack": how-to/channels/answer_in_slack.md
       - "Authentication":
           - "Sign users in": how-to/auth/sign_users_in.md
           - "Sign in as a developer": how-to/auth/sign_in_as_a_developer.md

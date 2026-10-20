@@ -1,9 +1,13 @@
-"""What this package contributes to :mod:`rb2.serve.identity`: two ways to recognize a caller.
+"""What this package contributes to :mod:`rb2.serve.identity`: two ways to recognize a caller,
+and the request-free half of the seam for a channel that has no request from the person (ADR 0174).
 
 An embedded widget presents ``Authorization: Bearer <embed-token>``; a signed-in browser presents
 the ``session_id`` cookie. Bearer is checked first — the widget case needs no login round trip of
 its own, and a page that sends both means the host minted a token for a specific user, which is
-more specific than whatever session the browser happens to be carrying.
+more specific than whatever session the browser happens to be carrying. A Slack message presents
+neither: the channel hands the runtime the transport's ``(provider, subject)`` and
+:class:`LinkedIdentityDirectory` answers from ``auth/identities`` — the same table a sign-in links
+through — with the same three outcomes.
 
 This replaced a hand-written ``get_principal`` that walked the same two mechanisms and then fell
 back to the dev principal. The walk is core's now; what is left here is the two mechanisms, each
@@ -21,14 +25,20 @@ from __future__ import annotations
 
 import logging
 from dataclasses import replace
+from typing import TYPE_CHECKING
 
 from fastapi import Request
-from rb2.serve.identity import Absent, IdentityOutcome, Principal, Rejected, Resolved
+from rb2.serve.identity import Absent, IdentityOutcome, LinkRefused, Principal, Rejected, Resolved
 
 from .config import embed_signing_secret
+from .credentials import normalize_email
 from .embed_tokens import verify_embed_token
 from .providers import claim_is_true
 from .session_store import AuthSessionStore, session_store
+from .tables import AUTH, IDENTITIES, USERS
+
+if TYPE_CHECKING:
+    from rb2.db import Database, ReadView, WriteView
 
 logger = logging.getLogger(__name__)
 
@@ -36,12 +46,24 @@ _BEARER_PREFIX = "bearer "
 
 
 async def _with_project_access(request: Request, principal: Principal) -> IdentityOutcome:
+    """The request-shaped entry to :func:`_project_access` — the only thing it takes off the request
+    is the app's database. Both HTTP providers end here; the request-free path ends in the body."""
+    return await _project_access(AuthSessionStore(request.app.state.db), principal)
+
+
+async def _project_access(
+    store: AuthSessionStore, principal: Principal, *, access: tuple[list[str], bool] | None = None
+) -> IdentityOutcome:
     """Apply this project's own record of the user — the operator-managed half of who they are.
 
-    Shared by both providers on purpose. Authenticating a caller and deciding whether this project
-    still admits them are separate questions, and the second one has the same answer however the
-    first was answered: an operator who disables someone means it for every credential they hold.
-    Each provider having its own copy of that rule is how the rule ends up on only one of them.
+    ``access`` is the ``(roles, disabled)`` pair when the caller already holds the user's row (the
+    request-free resolver reads it in the same snapshot as the link); otherwise it is read here.
+
+    Shared by both providers on purpose, and by the request-free resolver (ADR 0174). Authenticating
+    a caller and deciding whether this project still admits them are separate questions, and the
+    second one has the same answer however the first was answered: an operator who disables someone
+    means it for every credential they hold — a Slack message included. Each provider having its own
+    copy of that rule is how the rule ends up on only one of them.
 
     ``disabled`` refuses outright, so a revocation lands on the next request rather than whenever
     the caller's session or token happens to expire.
@@ -53,7 +75,7 @@ async def _with_project_access(request: Request, principal: Principal) -> Identi
     them, and the copy runs in the safe direction, since it cannot put an IdP's group name into
     ``roles``.
     """
-    roles, disabled = await AuthSessionStore(request.app.state.db).get_user_access(principal.user_id)
+    roles, disabled = access if access is not None else await store.get_user_access(principal.user_id)
     if disabled:
         # A real, valid credential belonging to someone an administrator switched off. 403 rather
         # than 401: the credential is fine, the person is not, and a client that retries the login
@@ -138,3 +160,137 @@ class SessionCookieProvider:
                 groups=list(user.groups),
             ),
         )
+
+
+class LinkedIdentityDirectory:
+    """The request-free half of the identity seam (ADR 0174), over this project's own tables.
+
+    A channel that holds no request from the person — a Slack message names the workspace and user
+    that sent it, and nothing else — asks the runtime who ``(provider, subject)`` is. The answer comes
+    from ``auth/identities``, the table a sign-in links through, so a subject someone linked
+    deliberately and one linked at first verified sight are the same thing to this read; and it ends
+    in :func:`_project_access`, so the disabled bit and the roles hold on this path exactly as they do
+    for a cookie or an embed token. The principal carries no identity-provider ``groups``: there is
+    no ID token in hand, only the project's own record.
+
+    ``link`` records a subject for an account the caller has already authenticated by other means —
+    a signed-in browser finishing a connection's consent round trip. The rule is this project's:
+    a live, same-tenant account, and an address the provider calls verified that the account already
+    holds (ADR 0069's trust statement about an issuer's verified address, applied to a link). A
+    refusal is :class:`~rb2.serve.identity.LinkRefused` with a reason the surface shows the person.
+    """
+
+    def __init__(self, db: Database) -> None:
+        self._db = db
+
+    # --- who a subject is ----------------------------------------------------------------------
+
+    async def principal_for(self, provider: str, subject: str) -> IdentityOutcome:
+        # One snapshot per message: the link, the account row and its access are read together, and
+        # the access rule is still the one function every provider ends in (ADR 0073).
+        found = await self._db.aread(lambda view: self._principal_in(view, provider, subject))
+        if found is None:
+            return Absent()
+        principal, access = found
+        return await _project_access(AuthSessionStore(self._db), principal, access=access)
+
+    @staticmethod
+    def _principal_in(view: ReadView, provider: str, subject: str) -> tuple[Principal, tuple[list[str], bool]] | None:
+        user_id = AuthSessionStore._resolve_identity_in(view, provider, subject)
+        if user_id is None:
+            return None
+        row = view.get(USERS, (user_id,))
+        if row is None or row.get("pending"):
+            # A pending row is an operator's grant nobody has claimed yet; nothing can be linked to
+            # it, so a link pointing there is stale, and "nobody" is the honest answer.
+            return None
+        email = row.get("email")
+        principal = Principal(
+            user_id=user_id,
+            # The account's stored tenant, decided once at creation (ADR 0045) — the same fallback
+            # SessionCookieProvider applies to a row from before the column existed.
+            tenant_key=str(row.get("tenant_key") or user_id),
+            email=email,
+            # From the address row, not a copy on the account: one place decides whether an address
+            # is proven (the same read `list_users` makes).
+            email_verified=AuthSessionStore._address_verified_in(view, email),
+            groups=[],
+        )
+        return principal, (list(row.get("roles", [])), bool(row.get("disabled")))
+
+    # --- recording and forgetting a subject ------------------------------------------------------
+
+    async def link(
+        self,
+        *,
+        user_id: str,
+        tenant_key: str,
+        provider: str,
+        subject: str,
+        email: str | None,
+        email_verified: bool,
+    ) -> None:
+        await self._db.awrite(
+            lambda txn: self._link_in(
+                txn,
+                user_id=user_id,
+                tenant_key=tenant_key,
+                provider=provider,
+                subject=subject,
+                email=email,
+                email_verified=email_verified,
+            ),
+            AUTH.module_id,
+        )
+
+    @staticmethod
+    def _link_in(
+        txn: WriteView,
+        *,
+        user_id: str,
+        tenant_key: str,
+        provider: str,
+        subject: str,
+        email: str | None,
+        email_verified: bool,
+    ) -> None:
+        """Check and write in one transaction, so the subject cannot be claimed between them."""
+        issuer = provider.capitalize()
+        row = txn.get(USERS, (user_id,))
+        if row is None or row.get("pending"):
+            raise LinkRefused("Sign in to this project first, then connect your account.")
+        if row.get("disabled"):
+            raise LinkRefused("Your access to this project has been deactivated — contact your IT team.")
+        if str(row.get("tenant_key") or user_id) != tenant_key:
+            raise LinkRefused("That account belongs to a different organisation than the one you are signed in to.")
+        # The address rule: the provider must call it verified, and it must already be one of this
+        # account's own, current addresses. Whether it is held by *someone else* is not said — "not
+        # one of yours" is the whole answer, and it does not confirm the address exists here.
+        normalized = normalize_email(email) if email else ""
+        if not normalized or not email_verified:
+            raise LinkRefused(
+                f"{issuer} did not vouch for a verified e-mail address, so that account cannot be matched to yours."
+            )
+        holder = AuthSessionStore._account_for_address_in(txn, normalized)
+        if holder != user_id or not AuthSessionStore._address_verified_in(txn, normalized):
+            raise LinkRefused(
+                f"The e-mail on that {issuer} account ({normalized}) is not one of the addresses on your account "
+                "here. Use the account with the same e-mail, or ask an administrator to add the address."
+            )
+        linked = AuthSessionStore._resolve_identity_in(txn, provider, subject)
+        if linked is not None and linked != user_id:
+            raise LinkRefused(f"That {issuer} account is already linked to a different user of this project.")
+        if linked is None:
+            AuthSessionStore._link_identity_in(txn, provider, subject, user_id)
+
+    async def unlink(self, *, user_id: str, provider: str) -> int:
+        return await self._db.awrite(lambda txn: self._unlink_in(txn, user_id, provider), AUTH.module_id)
+
+    @staticmethod
+    def _unlink_in(txn: WriteView, user_id: str, provider: str) -> int:
+        # A prefix scan over one provider's subjects — bounded by the users who linked that provider —
+        # rather than a second index whose only reader would be this occasional call.
+        doomed = [key for key, row in txn.prefix(IDENTITIES, provider) if row.get("user_id") == user_id]
+        for key in doomed:
+            txn.delete(IDENTITIES, key)
+        return len(doomed)

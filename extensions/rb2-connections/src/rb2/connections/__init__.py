@@ -34,6 +34,11 @@ framework) skips ``tools`` and reads the credential directly instead::
 ``credential_only=True`` is what tells the boot check that connection *is* consumed; without it, a
 connection with no tools is reported at startup as a Connect button that unlocks nothing.
 
+Until the user connects, a connection's tools still reach the model as *placeholder tools*
+(ADR 0176): same names and schemas, but a call emits ``connections.required`` into the turn, which
+the chat renders as a Connect card, and tells the model to wait. ``add(..., prompt_to_connect=False)``
+keeps them hidden instead.
+
 Nothing is handed to an adapter by hand any more — neither ``connections=`` on a class adapter nor
 a catalog argument in an agent function. The two methods the tool builder ever calls —
 ``connections()`` and ``connection_tool_classes()`` — live on this object, and the runtime is the
@@ -68,6 +73,7 @@ from .base import (
     ConnectionGrant,
     ConnectionSpec,
     CredentialResolver,
+    Disconnectable,
     GrantRefused,
     Validatable,
     connection_scope,
@@ -76,6 +82,7 @@ from .oauth2 import GOOGLE, NormalizedToken, OAuth2ProviderConfig, OAuth2Resolve
 from .static_key import StaticApiKeyResolver
 from .store import EXTENSION_ID, SCHEMA, ConnectionGrantStore, PendingAuthorization
 from .tools import (
+    CONNECTION_REQUIRED_EVENT,
     ConnectedTool,
     ToolDescriptor,
     ToolSpec,
@@ -83,6 +90,7 @@ from .tools import (
     authorized_for,
     connection_credential,
     describe_tools,
+    placeholder_tools,
     resolve_connected_tools,
     validation_errors,
 )
@@ -112,7 +120,10 @@ class _ConnectionsCapability:
         self._catalog = catalog
 
     async def for_turn(self, ctx: TurnContext, db: Database) -> Capability:
-        resolved = await resolve_connected_tools(self._catalog, user_context_from(ctx))
+        # Placeholder tools (ADR 0176) only for a real person: under the no-auth escape hatch
+        # every connections route answers 503, so a Connect card could only fail.
+        prompting = ctx.principal is not None and not ctx.principal.anonymous
+        resolved = await resolve_connected_tools(self._catalog, user_context_from(ctx), placeholders=prompting)
         return Capability(tools=[spec for connected in resolved for spec in connected.specs])
 
 
@@ -143,6 +154,7 @@ class ConnectionsExtension(Extension):
         credential_only: bool = False,
         restricted: bool = False,
         required_role: str | None = None,
+        prompt_to_connect: bool = True,
     ) -> ConnectionsExtension:
         """Declare an optional capability a signed-in user (or their tenant) can opt into later
         from the widget.
@@ -169,6 +181,13 @@ class ConnectionsExtension(Extension):
         and the name an operator grants cannot drift apart; hand :meth:`scopes` to
         ``rb2.permissions.register(app, scopes=...)`` and the scope is one a role can be built out
         of.
+
+        ``prompt_to_connect`` (default on) keeps the connection's tools in front of the model while
+        this user has not connected it yet, as *placeholder tools* (ADR 0176): calling one runs
+        nothing, puts a ``connections.required`` event in the turn so the chat shows a Connect
+        card, and tells the model the user has to connect first. It applies only where connecting
+        would help: the user may use the connection (``restricted``) and its resolver runs a
+        consent flow (``Connectable``). Pass ``False`` to keep the tools hidden until connected.
 
         ``required_role`` is the deprecated spelling ADR 0074 shipped. Any value is treated as
         ``restricted=True``: every use of it in practice named the connection's own id, which is
@@ -199,6 +218,7 @@ class ConnectionsExtension(Extension):
             resolver=resolver,
             credential_only=credential_only,
             required_scope=(connection_scope(connection_id) if restricted or required_role is not None else None),
+            prompt_to_connect=prompt_to_connect,
         )
         return self
 
@@ -398,6 +418,7 @@ __all__ = [
     "ConnectionSpec",
     "ConnectionsExtension",
     "CredentialResolver",
+    "Disconnectable",
     "GrantRefused",
     "NormalizedToken",
     "OAuth2ProviderConfig",
@@ -408,12 +429,14 @@ __all__ = [
     "ToolSpec",
     "UnsupportedAnnotation",
     "Validatable",
+    "CONNECTION_REQUIRED_EVENT",
     "authorized_for",
     "connection_scope",
     "connection_credential",
     "connections",
     "describe_tools",
     "extension",
+    "placeholder_tools",
     "resolve_connected_tools",
     "validation_errors",
 ]

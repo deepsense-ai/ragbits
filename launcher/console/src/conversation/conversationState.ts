@@ -15,6 +15,8 @@ export interface ConversationPayload {
     agent: string
     title: string | null
     sdk: string | null
+    /** The channel the conversation was started through (`web`, `slack`); null on older rows. */
+    channel: string | null
     status: string | null
     user_id: string | null
     /** The person behind `user_id`, resolved by the project's host — see `listState.ownerLabel`. */

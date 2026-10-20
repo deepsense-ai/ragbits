@@ -89,7 +89,15 @@ from .events import (
 from .extension import Extension, ExtensionRoster, resolve_identity
 from .feature_flags import FeatureFlags, FeatureFlagState, refuse_unflaggable
 from .hooks import TurnHooks
-from .identity import IdentityContribution, UserDirectory
+from .identity import (
+    IdentityContribution,
+    IdentityOutcome,
+    LinkedIdentities,
+    LinkRefused,
+    NoAuthProvider,
+    UserDirectory,
+    resolve_linked_identity,
+)
 from .persistence import (
     PersistencePolicy,
     PersistencePolicyError,
@@ -100,8 +108,10 @@ from .persistence import (
 from .principal import Principal
 from .registration import user_context_from
 from .schemas import installed_schemas, schema_owners
+from .scopes import ScopeSource, resolve_scopes
 from .session_store import RedbSessionStore, delete_sessions
 from .store import UNSAVED_TURN_KEY, AguiStore, Permission, owned_by, redacted_events
+from .turn_events import TurnEvents, reset_turn_events, set_turn_events
 from .usage import bind_llm_call_sink, reset_llm_call_sink
 
 logger = logging.getLogger("serve")
@@ -467,6 +477,7 @@ class AgentRuntime:
         defer_title: bool = False,
         user_names: UserNames | None = None,
         access: AccessPolicy | None = None,
+        linked_identities: Sequence[LinkedIdentities] | None = None,
         erase_usage: str = "tombstone",
         upload_limits: UploadLimits | None = None,
         identity: IdentityContribution | None = None,
@@ -517,6 +528,15 @@ class AgentRuntime:
         # composer refuses what this gate would refuse.
         self.upload_limits: UploadLimits = upload_limits or UploadLimits()
         self._user_names: UserNames = user_names or _no_user_names
+        # The request-free half of the identity seam (ADR 0174), in precedence order — the
+        # contributor's resolver first, the no-auth hatch (when installed) last. Built per lifespan
+        # from `identity`, like the directory, unless a caller passes the chain outright (tests).
+        self._linked_override = list(linked_identities) if linked_identities is not None else None
+        self._linked: list[LinkedIdentities] | None = None
+        # Resolved on first use, not here: a caller building a runtime over hand-made extensions
+        # (every test that does) should not pay for — or trip over — a seam it never asks.
+        self._scope_source: ScopeSource | None = None
+        self._scope_source_resolved = False
         # The one access decision (ADR 0017, ADR 0059), resolved once at construction: which
         # extension answers "may this caller reach a conversation they do not own". Resolved from
         # the extension set unless a caller passes one outright (tests, an embedding host); with
@@ -568,6 +588,7 @@ class AgentRuntime:
         self._db = None
         self._adapters = None
         self._directory = None
+        self._linked = None
 
     @property
     def identity(self) -> IdentityContribution | None:
@@ -582,6 +603,24 @@ class AgentRuntime:
         if self._directory is None and self._identity is not None and self._identity.directory is not None:
             self._directory = self._identity.directory(database)
         return self._directory
+
+    @property
+    def linked_identities(self) -> list[LinkedIdentities]:
+        """The current lifespan's request-free identity chain (ADR 0174), in precedence order: the
+        identity contributor's resolver, then the no-auth hatch when it is one of the providers —
+        the same hatch object the HTTP chain ends in, so a channel with no request resolves a
+        principal by exactly the rules a browser is held to."""
+        database = self.db
+        if self._linked_override is not None:
+            return self._linked_override
+        if self._linked is None:
+            chain: list[LinkedIdentities] = []
+            if self._identity is not None:
+                if self._identity.linked_identities is not None:
+                    chain.append(self._identity.linked_identities(database))
+                chain.extend(p for p in self._identity.providers if isinstance(p, NoAuthProvider))
+            self._linked = chain
+        return self._linked
 
     @contextlib.asynccontextmanager
     async def lifespan(
@@ -743,6 +782,72 @@ class AgentRuntime:
         """The hooks and capability providers ``agent_name``'s turns run, in its declared order;
         every installed extension, alphabetically, for an agent that declared no roster."""
         return self._agent_spaces.get(agent_name, self._every_extension) if agent_name else self._every_extension
+
+    # --- who a message is for, when there is no request (ADR 0174) --------------------------------
+
+    async def held_scopes(self, principal: Principal) -> frozenset[str] | None:
+        """What ``principal`` holds, asked of the extension that decides scopes (ADR 0103, ADR 0143)
+        — the request-free twin of :func:`rb2.core.scopes.held_scopes`, for a channel that holds
+        the runtime and no app. ``None`` when no installed extension decides scopes, or when the one
+        that does fails to answer; every gate reads that as holding nothing (fail closed)."""
+        if not self._scope_source_resolved:
+            self._scope_source = resolve_scopes(self.extensions)
+            self._scope_source_resolved = True
+        if self._scope_source is None:
+            return None
+        try:
+            return await self._scope_source.scopes_for(principal, self.db)
+        except Exception:
+            logger.exception("the scope source could not answer — this caller is treated as holding none")
+            return None
+
+    async def principal_for_identity(self, provider: str, subject: str) -> IdentityOutcome:
+        """Who a linked identity is — how a channel with no HTTP request from the person (a Slack
+        message, a webhook) learns which principal a message is for.
+
+        The channel presents the transport's authenticated ``(provider, subject)`` and vouches for
+        nothing (ADR 0034); the identity contributor answers, with the same three outcomes as the HTTP
+        chain: ``Absent`` (nobody linked this subject — offer to connect), ``Rejected`` (linked, but
+        this project no longer admits the account — say so and stop), ``Resolved`` (the principal to
+        hand :meth:`run_turn`, tenant and roles included).
+        """
+        return await resolve_linked_identity(self.linked_identities, provider, subject)
+
+    async def link_identity(
+        self,
+        *,
+        user_id: str,
+        tenant_key: str,
+        provider: str,
+        subject: str,
+        email: str | None,
+        email_verified: bool,
+    ) -> None:
+        """Record ``(provider, subject)`` as one more way to prove ``user_id`` — for a caller the
+        channel has *already* authenticated by other means (a signed-in browser finishing a connection's
+        consent round trip). The contributor decides what it records; a refusal is
+        :class:`~rb2.core.identity.LinkRefused` with a reason written for the user."""
+        await self._linker().link(
+            user_id=user_id,
+            tenant_key=tenant_key,
+            provider=provider,
+            subject=subject,
+            email=email,
+            email_verified=email_verified,
+        )
+
+    async def unlink_identity(self, *, user_id: str, provider: str) -> int:
+        """Forget every ``provider`` subject that proves ``user_id``; returns how many were forgotten."""
+        return await self._linker().unlink(user_id=user_id, provider=provider)
+
+    def _linker(self) -> LinkedIdentities:
+        # Links go to the contributor alone — the first resolver. The hatch, when installed, is last
+        # and refuses to link on its own account, so with no contributor at all the answer is the
+        # same honest refusal rather than a silently dropped write.
+        chain = self.linked_identities
+        if not chain:
+            raise LinkRefused("No identity extension is installed on this server, so there is no account to link to.")
+        return chain[0]
 
     # --- the turn --------------------------------------------------------------------------------
 
@@ -1240,6 +1345,23 @@ class AgentRuntime:
             # adapter shape, so bring-your-own-agent tools get them too.
             context_token = set_turn_context(user_context_from(ctx))
             capabilities_token = set_turn_capabilities(ctx.capabilities)
+            # What agent code emits mid-turn (rb2.emit_event, ADR 0176): streamed and logged by
+            # this loop ahead of the next adapter event, so it lands before RUN_FINISHED on every
+            # adapter without one of them knowing.
+            outbox = TurnEvents()
+            outbox_token = set_turn_events(outbox)
+            terminal_seen = False
+
+            async def flush_outbox() -> None:
+                for emitted in outbox.take():
+                    if terminal_seen:
+                        logger.warning(
+                            "dropped %s emitted after the run finished (conversation=%s)", emitted.name, conversation_id
+                        )
+                        continue
+                    buffered.append(event_to_wire(emitted))
+                    await emit(emitted)
+
             # Extension turn scopes (e.g. an observability span) wrap the whole stream so their
             # duration is the turn's latency; ctx outputs (usage, model) are filled by exit time.
             with contextlib.ExitStack() as turn_scopes:
@@ -1254,6 +1376,7 @@ class AgentRuntime:
                                 "dropped an agent-emitted %s event (conversation=%s)", event.name, conversation_id
                             )
                             continue
+                        await flush_outbox()
                         # An adapter may *yield* a terminal RUN_ERROR instead of raising: the
                         # Pydantic SDK swallows its run exception into an event, and the ragbits
                         # ChatInterface path turns a v1 ``ErrorResponse`` into one. Either way the
@@ -1273,6 +1396,8 @@ class AgentRuntime:
                         # turn is written; a reload in between must wait for the write, not miss it.
                         if saving is None and isinstance(event, RunFinishedEvent | RunErrorEvent):
                             saving = self._begin_save(tenant_id, conversation_id)
+                        if isinstance(event, RunFinishedEvent | RunErrorEvent):
+                            terminal_seen = True
                         await emit(event)  # backpressure: a slow consumer paces the run
                         if isinstance(event, RunFinishedEvent) and error is None:
                             # From the moment the consumer takes this, the reply is whole and the
@@ -1320,6 +1445,13 @@ class AgentRuntime:
                         saving = self._begin_save(tenant_id, conversation_id)
                     reset_turn_capabilities(capabilities_token)
                     reset_turn_context(context_token)
+                    reset_turn_events(outbox_token)
+                    if outbox.items:
+                        logger.warning(
+                            "dropped %d event(s) emitted after the agent's last event (conversation=%s)",
+                            len(outbox.items),
+                            conversation_id,
+                        )
                     # Close the adapter generator chain so each SDK's own cleanup runs now (kill the CLI
                     # subprocess / abort the httpx stream) rather than lingering until GC finalization.
                     try:
@@ -1840,7 +1972,7 @@ def _register_conversation(db: Database, sdk: str, ctx: TurnContext, title_hint:
     # ownership violation and lose the row this function exists to create.
     owner_user_id = ctx.owner_user_id or (ctx.principal.user_id if ctx.principal else None)
     try:
-        with store.turn(ctx.tenant_id, ctx.conversation_id, owner_user_id=owner_user_id):
+        with store.turn(ctx.tenant_id, ctx.conversation_id, owner_user_id=owner_user_id, channel=ctx.channel_id):
             # turn() itself does the create-if-missing and the guarded erased/ownership checks;
             # the title is the only extra write, so a run killed mid-stream leaves a conversation
             # the user can recognise in the sidebar instead of an untitled empty one. Idempotent
@@ -1900,7 +2032,7 @@ def _persist_turn(
     # exclusive writer, and the credential scan over a large turn must not hold it (ADR 0057).
     wire_events = redacted_events(wire_events, ctx.conversation_id)
     try:
-        with store.turn(ctx.tenant_id, ctx.conversation_id, owner_user_id=owner_user_id) as txn:
+        with store.turn(ctx.tenant_id, ctx.conversation_id, owner_user_id=owner_user_id, channel=ctx.channel_id) as txn:
             if ctx.owner_user_id is not None and ctx.principal is not None:
                 # A write grantee's run was authorized at turn start, minutes ago. Re-check
                 # inside the persist transaction: an owner who revokes mid-stream expects that to

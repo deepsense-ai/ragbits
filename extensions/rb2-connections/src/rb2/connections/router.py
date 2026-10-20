@@ -46,7 +46,7 @@ from rb2.config import allowed_origins, validate_return_to
 from rb2.core.scopes import held_scopes
 from rb2.serve.identity import Principal, get_principal, no_auth_installed
 
-from .base import BundleConnectable, Connectable, ConnectionSpec, GrantRefused
+from .base import BundleConnectable, Connectable, ConnectionSpec, Disconnectable, GrantRefused
 from .store import ConnectionGrantStore, PendingAuthorization
 from .tools import authorized_for
 
@@ -500,6 +500,10 @@ async def disconnect_connection(
     withdrawing your own third-party credential is not a use of it. Gating this would strand a user
     whose role was revoked with a live grant at the provider and no way to take it back — the
     opposite of what revoking the role was for.
+
+    A ``Disconnectable`` resolver is told afterwards, grant or no grant: its grant may have stood for
+    something the store does not hold (an identity link, ADR 0174), and that something must go too.
+    Its failure is logged and does not undo a disconnect that has already happened.
     """
     spec = _connection_or_404(request, connection_id)
     if not isinstance(spec.resolver, Connectable):
@@ -507,6 +511,11 @@ async def disconnect_connection(
     scope_key = _scope_key(spec, principal)
     store = ConnectionGrantStore(request.app.state.db, tenant_id=principal.tenant_key)
     deleted = await store.delete_grant(scope_key, connection_id)
+    if isinstance(spec.resolver, Disconnectable):
+        try:
+            await spec.resolver.on_disconnect(scope_key=scope_key, connection_id=connection_id, store=store)
+        except Exception:
+            logger.exception("Connection %s on_disconnect failed for %s", connection_id, scope_key)
     return {"success": deleted}
 
 

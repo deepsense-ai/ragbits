@@ -20,7 +20,7 @@ which words, which other directories each speaks for, and how the contexts touch
   extension, spaces, roster, capability, slots, surfaces, hooks — plus each shipped extension's
   own vocabulary
 - [Channels](./channels/CONTEXT.md): what a user talks to an agent *through* — the channel seam,
-  the web channel, host app, web surface, widget, popup
+  the web channel, host app, web surface, widget, popup, and the Slack channel
 - [Analytics](./analytics/CONTEXT.md): the launcher-only read model and the labelling vocabulary
   it exists to count — annotations, dimensions, labels, facts, pulse, spend
 

@@ -60,10 +60,26 @@ _Avoid_: email as id, account key, alias
 
 **Identity** (linked):
 One way a person can prove they are an account: a provider's opaque subject, mapped to the
-account in `auth/identities` / `admin/identities`. Linked on first verified sight, authoritative
-ever after — it survives the address changing at the issuer, and the new address is recorded
-against the same account rather than opening a second one.
+account in `auth/identities` / `admin/identities`. Linked on first verified sight or by an
+**account link**, authoritative ever after — it survives the address changing at the issuer, and
+the new address is recorded against the same account rather than opening a second one. Presented
+by a sign-in, or by a channel that carries no sign-in of its own and names the subject that spoke;
+resolved to a principal either way, by the same rules.
 _Avoid_: login (bare), alias, federation
+
+**Account link**:
+The act by which a signed-in person adds a linked identity from another provider to their own
+account — proving the other account is theirs without signing in through it, and making no
+session. What a channel with no sign-in of its own relies on to know who is speaking; undone by
+unlinking. The provider's own verified address must be one the account already holds (ADR 0174).
+The Slack account link records `<team>:<user>`; the `rb2-auth-slack` issuer's sign-in records
+Slack's bare user id, so the two are not yet the same identity. The Slack *connection* makes the
+link and, in the same consent, stores a user token the agent's Slack tools use (ADR 0177): the link
+is the identity half of it, and outlives the token if Slack revokes it.
+_Avoid_: "sign in with X" as the name of what a link does (a sign-in makes a session; a link makes
+none — and "Sign in with Slack" names the `rb2-auth-slack` issuer, not the link), connection
+(bare — a link may be *offered* in the connections panel, and the Slack connection also carries a
+token, but the link itself records an identity, not a credential), federation
 
 **Sign-in provider**:
 One named entry in the registry an application declares — the thing that owns a sign-in flow, its

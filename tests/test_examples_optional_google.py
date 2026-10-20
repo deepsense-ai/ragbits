@@ -89,3 +89,43 @@ def test_the_credentials_come_from_the_connections_package(example):
         f"{example}/server.py imports {borrowed} — a connection's client credentials come from "
         "rb2.connections.config, not from the sign-in package"
     )
+
+
+def test_every_name_an_example_imports_from_a_ragbits_package_exists():
+    """The shape tests above never import an example, so a `from ragbits_x import name` naming something
+    the package does not export slipped through once (`rb2.slack.slack_client_credentials`) and
+    surfaced as an ImportError at `mise run ragbits:demo`. Resolve every such import for real."""
+    import importlib
+
+    missing: list[str] = []
+    for server in sorted(EXAMPLES.glob("*/server.py")):
+        for node in ast.walk(ast.parse(server.read_text())):
+            if not isinstance(node, ast.ImportFrom) or node.level or not node.module:
+                continue
+            if node.module.split(".")[0] not in ("rb2", *_RAGBITS_DISTRIBUTIONS):
+                continue
+            module = importlib.import_module(node.module)
+            for alias in node.names:
+                if not hasattr(module, alias.name):
+                    missing.append(f"{server.parent.name}: from {node.module} import {alias.name}")
+    assert missing == []
+
+
+#: First-party import packages an example may import from (the workspace's distributions).
+_RAGBITS_DISTRIBUTIONS = (
+    "rb2.auth",
+    "rb2.connections",
+    "rb2.slack",
+    "rb2.shares",
+    "rb2.feedback",
+    "rb2.settings",
+    "rb2.bugreports",
+    "rb2.otel",
+    "rb2.annotations",
+    "rb2.analytics",
+    "rb2.adapters.pydantic",
+    "rb2.adapters.claude",
+    "rb2.adapters.openai",
+    "rb2.adapters.ragbits",
+    "rb2.db",
+)

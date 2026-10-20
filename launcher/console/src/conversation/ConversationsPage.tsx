@@ -212,6 +212,7 @@ export function ConversationsPage({
                                 <th>Conversation</th>
                                 <th>Tenant</th>
                                 <th>Owner</th>
+                                <th>Channel</th>
                                 <th>State</th>
                             </tr>
                         </thead>
@@ -291,6 +292,7 @@ function Row({
                     {ownerHint(row) && <small>{ownerHint(row)}</small>}
                 </span>
             </td>
+            <td>{row.channel ?? '—'}</td>
             <td>{label && <span className="reportKind">{label}</span>}</td>
         </tr>
     )

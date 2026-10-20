@@ -275,6 +275,7 @@ class AguiStore(HistoryStore):
             "conversation_id": conversation_id,
             "tenant_id": tenant_id,
             "sdk": row.get("sdk"),
+            "channel": row.get("channel"),
             "status": row.get("status"),
             "title": row.get("title"),
             "provider_session_id": row.get("provider_session_id"),
@@ -417,6 +418,7 @@ class AguiStore(HistoryStore):
         return {
             "conversation_id": conversation_id,
             "sdk": row.get("sdk"),
+            "channel": row.get("channel"),
             "status": row.get("status"),
             "title": row.get("title"),
             "created_at": row["created_at"],

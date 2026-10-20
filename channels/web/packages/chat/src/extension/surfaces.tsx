@@ -15,6 +15,10 @@
  * clicked in, and no plugin has to know another exists. The plugin still owns the open/closed
  * state — `open` and `onClose` are its props — the registry only arbitrates.
  *
+ * Something other than the owner can still ask a surface to open by its id: the owner answers
+ * `useOpenRequest(shell, id, open)` and anyone with the registry calls `shell.requestOpen(id)`
+ * (ADR 0176, a connect card in the conversation opening the Connections panel).
+ *
  * The component renders where `Ui` mounts: inside the widget root, which is positioned, so the
  * overlay is scoped to the widget and never the host page. Esc closes, focus is trapped while
  * open and returned to the opener on close — unless another surface took over, which keeps it.
@@ -43,6 +47,41 @@ export class ShellSurfaces {
     /** Claims in the order they were made — the last one is the topmost surface. */
     private readonly stack: Claim[] = []
     private readonly listeners = new Set<() => void>()
+    /** What opens each surface on request, by surface id — registered by the plugin that owns it. */
+    private readonly openers = new Map<string, (detail?: unknown) => void>()
+
+    /**
+     * Ask the surface `id` to open, from anywhere holding `ctx.shell`: a card in the conversation
+     * opening a feature's panel, one plugin pointing at another's. `detail` is passed through to
+     * the owner, which decides what it means (e.g. which row to show). Returns whether anything
+     * answers for `id`: false when its plugin is not active, so the caller can hide its link.
+     */
+    requestOpen(id: string, detail?: unknown): boolean {
+        const open = this.openers.get(id)
+        if (!open) return false
+        open(detail)
+        return true
+    }
+
+    /** Whether a plugin answers `requestOpen(id)` right now. */
+    canOpen(id: string): boolean {
+        return this.openers.has(id)
+    }
+
+    /**
+     * Answer `requestOpen(id)` — the owner sets its own `open` state here, the registry stays an
+     * arbiter. Returns the unregister; a later registration for the same id replaces this one.
+     */
+    onOpenRequest(id: string, open: (detail?: unknown) => void): () => void {
+        this.openers.set(id, open)
+        this.notify()
+        return () => {
+            if (this.openers.get(id) === open) {
+                this.openers.delete(id)
+                this.notify()
+            }
+        }
+    }
 
     /**
      * Claim `kind` for `id`. A different holder is closed first (its `close` runs). Returns the
@@ -93,6 +132,23 @@ export class ShellSurfaces {
 /** Which surface id holds `kind` right now — re-renders as claims change. */
 export function useOpenSurface(shell: ShellSurfaces, kind: SurfaceKind): string | null {
     const read = useCallback(() => shell.current(kind), [shell, kind])
+    return useSyncExternalStore(shell.subscribe, read, read)
+}
+
+/**
+ * Answer `shell.requestOpen(id)` while mounted: `open` runs with the request's `detail`. Read
+ * through a ref, so a new callback each render never re-registers. A `null` id answers nothing —
+ * for a plugin whose surface is not offered right now (wrong variant, feature off).
+ */
+export function useOpenRequest(shell: ShellSurfaces, id: string | null, open: (detail?: unknown) => void): void {
+    const openRef = useRef(open)
+    openRef.current = open
+    useEffect(() => (id === null ? undefined : shell.onOpenRequest(id, (detail) => openRef.current(detail))), [shell, id])
+}
+
+/** Whether a plugin answers `shell.requestOpen(id)` — re-renders as owners mount and unmount. */
+export function useCanOpen(shell: ShellSurfaces, id: string): boolean {
+    const read = useCallback(() => shell.canOpen(id), [shell, id])
     return useSyncExternalStore(shell.subscribe, read, read)
 }
 

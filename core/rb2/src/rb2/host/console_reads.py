@@ -521,6 +521,9 @@ def _summary(tenant_id: str, conversation_id: str, row: dict) -> dict:
         "tenant_id": tenant_id,
         "title": row.get("title"),
         "sdk": row.get("sdk"),
+        # The channel the conversation was started through (`web`, `slack`; ADR 0034), stamped on
+        # the row by the first turn. None on rows older than the field, and on a runner's.
+        "channel": row.get("channel"),
         "status": row.get("status"),
         "user_id": row.get("user_id"),
         "agent_id": row.get("agent_id"),
@@ -678,6 +681,7 @@ def _transcript(tenant_id: str, conversation_id: str, row: dict, turns: list[dic
         "tenant_id": tenant_id,
         "title": row.get("title"),
         "sdk": row.get("sdk"),
+        "channel": row.get("channel"),
         "status": row.get("status"),
         "user_id": row.get("user_id"),
         "agent_id": row.get("agent_id"),

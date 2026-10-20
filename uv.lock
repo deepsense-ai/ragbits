@@ -39,6 +39,7 @@ members = [
     "rb2-shares",
     "rb2-simulations",
     "rb2-skills",
+    "rb2-slack",
     "rb2-vector-store",
     "rb2-workflows",
 ]
@@ -1027,7 +1028,7 @@ name = "exceptiongroup"
 version = "1.3.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "typing-extensions", marker = "python_full_version < '3.11'" },
+    { name = "typing-extensions" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/50/79/66800aadf48771f6b62f7eb014e352e5d06856655206165d775e675a02c9/exceptiongroup-1.3.1.tar.gz", hash = "sha256:8b412432c6055b0b7d14c310000ae93352ed6754f70fa8f7c34141f91c4e3219", size = 30371, upload-time = "2025-11-21T23:01:54.787Z" }
 wheels = [
@@ -1673,8 +1674,8 @@ name = "httpcore2"
 version = "2.13.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "h11", marker = "python_full_version != '3.12.*' or sys_platform != 'emscripten'" },
-    { name = "truststore", marker = "python_full_version != '3.12.*' or sys_platform != 'emscripten'" },
+    { name = "h11" },
+    { name = "truststore" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/cb/f3/1db7aa2bc2524062192bb0e0323969492d1883152a232fe36eea65f4e35c/httpcore2-2.13.1.tar.gz", hash = "sha256:e0aa977abe17e69a3b820a24542a6fa88702676d83880b8d194dcd18408e5103", size = 68071, upload-time = "2026-09-23T07:47:22.372Z" }
 wheels = [
@@ -3704,6 +3705,7 @@ dependencies = [
     { name = "rb2-shares" },
     { name = "rb2-simulations" },
     { name = "rb2-skills" },
+    { name = "rb2-slack" },
     { name = "rb2-vector-store" },
     { name = "rb2-workflows" },
 ]
@@ -3758,6 +3760,7 @@ requires-dist = [
     { name = "rb2-shares", editable = "extensions/rb2-shares" },
     { name = "rb2-simulations", editable = "extensions/rb2-simulations" },
     { name = "rb2-skills", editable = "extensions/rb2-skills" },
+    { name = "rb2-slack", editable = "channels/rb2-slack" },
     { name = "rb2-vector-store", editable = "extensions/rb2-vector-store" },
     { name = "rb2-workflows", editable = "extensions/rb2-workflows" },
 ]
@@ -4632,6 +4635,29 @@ requires-dist = [
 ]
 
 [[package]]
+name = "rb2-slack"
+version = "0.1.0"
+source = { editable = "channels/rb2-slack" }
+dependencies = [
+    { name = "fastapi" },
+    { name = "httpx" },
+    { name = "rb2" },
+    { name = "rb2-connections" },
+    { name = "rb2-db" },
+    { name = "slack-sdk" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "fastapi", specifier = ">=0.115" },
+    { name = "httpx", specifier = ">=0.27" },
+    { name = "rb2", editable = "core/rb2" },
+    { name = "rb2-connections", editable = "extensions/rb2-connections" },
+    { name = "rb2-db", editable = "core/rb2-db" },
+    { name = "slack-sdk", specifier = ">=3.44" },
+]
+
+[[package]]
 name = "rb2-vector-store"
 version = "0.1.0"
 source = { editable = "extensions/rb2-vector-store" }
@@ -4989,6 +5015,15 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/94/e7/b2c673351809dca68a0e064b6af791aa332cf192da575fd474ed7d6f16a2/six-1.17.0.tar.gz", hash = "sha256:ff70335d468e7eb6ec65b95b99d3a2836546063f63acc5171de367e834932a81", size = 34031, upload-time = "2024-12-04T17:35:28.174Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/b7/ce/149a00dd41f10bc29e5921b496af8b574d8413afcd5e30dfa0ed46c2cc5e/six-1.17.0-py2.py3-none-any.whl", hash = "sha256:4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274", size = 11050, upload-time = "2024-12-04T17:35:26.475Z" },
+]
+
+[[package]]
+name = "slack-sdk"
+version = "3.45.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/24/74/a4b30685bc76846b70baa9edaa45ba577ce5a28fc9e474b51524bb2aa932/slack_sdk-3.45.0.tar.gz", hash = "sha256:1ab794452f238b59db0d8a4d346263d65190288add53ec67a05751d8e7402486", size = 259739, upload-time = "2026-10-01T22:24:56.998Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/af/58/d54e4564946a9a3276f3de2905d18b66977977d4ba0fd7d11164df3c73cb/slack_sdk-3.45.0-py2.py3-none-any.whl", hash = "sha256:6356d4486d1a3ad156462c5544ab1b9c076ff426a250495c08f51b7ad71eb8fb", size = 322681, upload-time = "2026-10-01T22:24:55.133Z" },
 ]
 
 [[package]]

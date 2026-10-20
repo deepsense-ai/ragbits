@@ -71,6 +71,16 @@ names are `reference`, `usage`, `followup_messages`, `conversation_summary`, `im
 is called.
 _Avoid_: app event, signal
 
+**Turn event**:
+A CUSTOM wire event agent code adds to the turn it runs in with `rb2.emit_event`, named after
+the emitting extension's id (`connections.required`), never `ragbits.*`. The runtime
+streams and logs it ahead of the adapter's next event, so it lands before `RUN_FINISHED` and
+replays like any streamed event
+([ADR 0176](../docs/adr/0176-an-unconnected-connection-offers-placeholder-tools-that-ask-the-user-to-connect.md)).
+Not a custom event (those are core's reserved names), and not an `after_commit` emit, which is
+live only.
+_Avoid_: side event, notification, artifact (that carries bytes)
+
 **Log-only record**:
 A CUSTOM entry the runtime stores at the head of a turn and never streams: `ragbits.user_message`
 (what the user sent) and `ragbits.resume_decisions` (which interrupts a resume answered, and how —

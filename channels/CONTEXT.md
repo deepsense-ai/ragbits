@@ -1,9 +1,10 @@
 # Channels
 
-What a user talks to an agent *through*: the channel seam, the web channel that ships, and the
-things it composes — host app, web surfaces, widget, popup, starters. Home of `channels/web`;
-also speaks for `rb2.core.channel` and `rb2.web`. The fold and the timeline items the widget
-renders are Conversation's words.
+What a user talks to an agent *through*: the channel seam, the web channel that ships, the things
+it composes — host app, web surfaces, widget, popup, starters — and the Slack channel. Home of
+`channels/web` and `channels/rb2-slack`; also speaks for `rb2.core.channel` and `rb2.web`.
+The fold and the timeline items the widget renders are Conversation's words; the *account link* a
+Slack user makes is Identity's.
 
 ## Language
 
@@ -53,6 +54,33 @@ on. Off until an application adds it (`add_channel(WebChannel()...)`, ADR 0168);
 holds its dist and its UI payload, and nothing in the environment configures it. It publishes the
 application's upload policy but does not own it, and it does not own the AG-UI endpoint.
 _Avoid_: the frontend, chat backend, HTTP channel, UI config (as the app's)
+
+**Slack channel**:
+The channel that carries a project's agent into one Slack workspace: a bot people DM or `@mention`,
+answering in the thread — refusals included — and vouching for nobody: who a message is for is the
+identity seam's answer to the Slack user behind it. Off until the main file adds it —
+`add_channel(slack(signing_secret=..., bot_token=..., team_id=...))` — and configured only by what
+the main file passes (ADR 0175). Its turns are stamped `slack`, so a channel handler can serve them.
+One Slack app is one project.
+_Avoid_: Slack bot (the bot user is what people see, the channel is the part), Slack integration,
+Slack connector (the Slack *connection* — the account link and a user token — is the connection; the
+channel is not)
+
+**Slack tools**:
+The agent's tools over Slack — `slack__search_messages`, `slack__channel_messages`,
+`slack__read_message_link` and the rest — built per turn from the user token the person's Slack
+connection holds, so they reach exactly what that person can see in Slack and are absent for anyone
+who has not connected it (ADR 0177). Read-only; independent of the channel — they serve a turn from
+the web as much as one from Slack.
+_Avoid_: Slack bot tools (they never use the bot token), channel history (the channel reads nothing
+for the agent), Slack MCP
+
+**Slack thread**:
+One conversation, owned by whoever started the thread — a DM's first message or a channel
+`@mention` — and continued by replies inside it. Another linked person replying joins it as a
+write grantee where the application allows reply grants, and is refused otherwise; a person outside
+the thread is not addressed. Never the channel: a channel has many speakers and never ends.
+_Avoid_: session, room, channel conversation
 
 **Headless**:
 An added web channel that names no dist — `/api/config` served, no SPA, for a client that brings

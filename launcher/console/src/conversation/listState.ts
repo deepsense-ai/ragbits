@@ -27,6 +27,8 @@ export interface ConversationRow {
   tenant_id: string;
   title: string | null;
   sdk: string | null;
+  /** The channel the conversation was started through (`web`, `slack`); null on rows older than the field. */
+  channel: string | null;
   status: string | null;
   user_id: string | null;
   /** The person behind `user_id`, as the project's host resolved it from its own directory. Either

@@ -49,6 +49,15 @@ export interface ConnectionsListing {
     connectAll: string[]
 }
 
+/**
+ * The connections this user could connect right now with one click: an administrator lets them
+ * (`authorized`), there is a consent flow to run (`connectable`), and they have not run it yet.
+ * What the Connections entry counts, and the only rows a Connect button can help with.
+ */
+export function awaitingConnection(connections: readonly ConnectionStatus[]): ConnectionStatus[] {
+    return connections.filter((connection) => connection.authorized && connection.connectable && !connection.connected)
+}
+
 /** The `connectionId` a merged consent's popup result carries; never a real connection's id. */
 export const CONNECT_ALL_ID = '*'
 

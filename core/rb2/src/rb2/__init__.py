@@ -63,6 +63,7 @@ _PUBLIC: dict[str, str] = {
     "registered_agents": "rb2.core.registration",
     "Artifact": "rb2.core.artifacts",
     "emit_artifact": "rb2.core.artifacts",
+    "emit_event": "rb2.core.turn_events",
     "current_context": "rb2.core.context",
     "current_capabilities": "rb2.core.capability",
     "record_llm_calls": "rb2.core.usage",

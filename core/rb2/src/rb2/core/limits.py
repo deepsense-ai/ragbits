@@ -84,6 +84,15 @@ class FixedWindowLimit:
         window.spent += 1
         return 0
 
+    def refund(self, key: str, *, now: float | None = None) -> None:
+        """Give back one unit :meth:`check` spent for ``key`` — for a request that was counted and
+        then turned away before it cost anything (a turn the conversation's busy gate refused). A
+        no-op when ``key`` has no live window, so a refund can never open a window or go negative."""
+        now = time.monotonic() if now is None else now
+        window = self._live_window(key, now)
+        if window is not None and window.spent > 0:
+            window.spent -= 1
+
     def clear(self) -> None:
         """Forget every window. For tests and for an app that rebuilds its routes in-process."""
         self._windows.clear()

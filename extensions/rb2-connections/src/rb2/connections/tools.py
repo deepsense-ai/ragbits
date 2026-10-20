@@ -18,10 +18,12 @@ from here by ADR 0038) and is re-exported below for producers that learned the o
 
 from __future__ import annotations
 
+import functools
 import logging
+import types
 from collections.abc import Collection
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from rb2.core.tools import (
     ToolDescriptor,
@@ -29,8 +31,10 @@ from rb2.core.tools import (
     UnsupportedAnnotation,
     bind,
     describe_tools,
+    guarded,
     validation_errors,
 )
+from rb2.core.turn_events import emit_event
 
 from .base import Connectable, ConnectionCatalog, ConnectionSpec
 from .store import ConnectionGrantStore
@@ -41,6 +45,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "CONNECTION_REQUIRED_EVENT",
     "ConnectedTool",
     "authorized_for",
     "ToolDescriptor",
@@ -48,17 +53,89 @@ __all__ = [
     "UnsupportedAnnotation",
     "connection_credential",
     "describe_tools",
+    "placeholder_tools",
     "resolve_connected_tools",
     "validation_errors",
 ]
 
 
+#: The CUSTOM event a placeholder tool puts in the turn (ADR 0176): the user has to connect a
+#: connection before the model can use it. Its ``value`` is ``{connection_id, display_name,
+#: tool_name}``; the web channel renders it as a Connect card, another channel ignores it.
+CONNECTION_REQUIRED_EVENT = "connections.required"
+
+
 @dataclass(frozen=True)
 class ConnectedTool:
-    """Every tool one connection contributes for this turn, already authenticated."""
+    """Every tool one connection contributes for this turn.
+
+    ``connected`` is ``False`` for a connection the user has not connected yet: its ``specs`` are
+    then placeholder tools (:func:`placeholder_tools`), not authenticated ones.
+    """
 
     connection_id: str
     specs: list[ToolSpec]
+    connected: bool = True
+
+
+#: What a placeholder's signature is read through: a bound method needs *an* instance, and the
+#: real one cannot exist without a credential. Nothing on it is ever called.
+_NO_INSTANCE = object()
+
+
+def placeholder_tools(cls: type, spec: ConnectionSpec, *, prompted: set[str] | None = None) -> list[ToolSpec]:
+    """``cls``'s tools for a connection the user has not connected yet: placeholder tools (ADR 0176).
+
+    Each has the real tool's name, description and JSON Schema, and a handler the Pydantic AI and
+    OpenAI edges infer the same schema from: it wraps the method bound to a stand-in, so
+    ``inspect.signature`` reports the real parameters without ``self``, which is what :func:`bind`
+    hands those edges for a connected tool. Nothing of ``cls`` runs, and no credential is involved.
+
+    Calling one emits :data:`CONNECTION_REQUIRED_EVENT` into the running turn and answers the model
+    with a short text saying the user must connect first. ``prompted`` is the turn's record of the
+    connections already announced, so a model calling three tools of one connection shows one card;
+    leave it ``None`` and every call announces.
+    """
+    announced = prompted if prompted is not None else set()
+    return [_placeholder(tool, cls, spec, announced) for tool in describe_tools(cls, spec.id)]
+
+
+def _placeholder(tool: ToolDescriptor, cls: type, spec: ConnectionSpec, prompted: set[str]) -> ToolSpec:
+    shape = types.MethodType(getattr(cls, tool.method_name), _NO_INSTANCE)
+    reply = (
+        f"{spec.display_name} is not connected for this user, so {tool.name} did not run. The user "
+        f"has been asked to connect {spec.display_name}: tell them to use the Connect button (or "
+        "Connections in the sidebar) and to let you know when they are done, then call the tool again."
+    )
+
+    async def ask_to_connect(*_args: Any, **_kwargs: Any) -> str:
+        if spec.id not in prompted:
+            prompted.add(spec.id)
+            emit_event(
+                CONNECTION_REQUIRED_EVENT,
+                {"connection_id": spec.id, "display_name": spec.display_name, "tool_name": tool.name},
+            )
+        return reply
+
+    functools.update_wrapper(ask_to_connect, shape)
+    return ToolSpec(
+        name=tool.name,
+        method_name=tool.method_name,
+        description=tool.description,
+        parameters=tool.parameters,
+        output_schema=tool.output_schema,
+        handler=guarded(ask_to_connect, tool_name=tool.name),
+        raw_handler=ask_to_connect,
+    )
+
+
+def _promptable(spec: ConnectionSpec, user_context: UserContext) -> bool:
+    """Whether asking this user to connect ``spec`` could help: they are identified (a grant needs
+    a key), the app did not opt out, and the resolver runs a consent flow. A static key that is
+    missing is the operator's to fix, and a Connect card would offer the user nothing."""
+    if not spec.prompt_to_connect or not isinstance(spec.resolver, Connectable):
+        return False
+    return bool(spec.resolver.scope_key_for(user_id=user_context.user_id or "", tenant_id=user_context.tenant_id))
 
 
 def authorized_for(spec: ConnectionSpec, scopes: Collection[str] | None) -> bool:
@@ -178,7 +255,7 @@ async def connection_credential(
 
 
 async def resolve_connected_tools(
-    catalog: ConnectionCatalog | None, user_context: UserContext | None
+    catalog: ConnectionCatalog | None, user_context: UserContext | None, *, placeholders: bool = False
 ) -> list[ConnectedTool]:
     """Resolve every currently-usable connection for this identity into neutral tool descriptors.
 
@@ -203,6 +280,11 @@ async def resolve_connected_tools(
 
     The credential is never returned — it lives only for the duration of ``cls(credential)`` and is
     then closed over inside each spec's ``handler``.
+
+    ``placeholders=True`` (the capability's turn path, ADR 0176) also returns, for each connection
+    this identity may use but has not connected, its tools as :func:`placeholder_tools`, marked
+    ``connected=False``, when the connection prompts to connect and runs a consent flow. A
+    connection the identity is not authorized for stays absent either way.
     """
     if catalog is None or user_context is None:
         return []
@@ -218,6 +300,7 @@ async def resolve_connected_tools(
     # written mid-turn names its scope (ADR 0033) — but never the conversation: a grant outlives
     # every conversation, and naming one would put it inside that conversation's erase.
     store = ConnectionGrantStore(catalog.database(), tenant_id=user_context.tenant_id)
+    prompted: set[str] = set()  # this turn's announced connections: one card per connection
     for connection_id, cls in classes.items():
         spec = declared.get(connection_id)
         if spec is not None and not authorized_for(spec, user_context.scopes if user_context else None):
@@ -244,7 +327,16 @@ async def resolve_connected_tools(
                 spec, connection_id=connection_id, user_context=user_context, store=store
             )
             if credential is None:
-                continue  # not connected: the helper already logged why
+                # Not connected: the helper already logged why.
+                if placeholders and _promptable(spec, user_context):
+                    resolved.append(
+                        ConnectedTool(
+                            connection_id=connection_id,
+                            specs=placeholder_tools(cls, spec, prompted=prompted),
+                            connected=False,
+                        )
+                    )
+                continue
             instance = cls(credential)
             specs = [bind(tool, instance) for tool in describe_tools(cls, connection_id)]
         except Exception:

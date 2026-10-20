@@ -151,7 +151,7 @@ description = "Rebuild the rb2-db native extension into the venv after Rust chan
 run = "uv sync --reinstall-package rb2-db"
 
 [tasks."ragbits:wheelhouse"]
-description = "Build the ragbits, rb2-auth (and its issuer distributions), rb2-db and rb2-analytics wheels the launcher embeds for `ragbits submit --remote` (native rb2-db: linux/amd64 — build on x86_64 Linux/Debian for an image-compatible wheel)"
+description = "Build the ragbits, rb2-auth (and its issuer distributions), rb2-db, rb2-analytics, rb2-connections and rb2-slack wheels the launcher embeds for `ragbits submit --remote` (native rb2-db: linux/amd64 — build on x86_64 Linux/Debian for an image-compatible wheel)"
 run = """
 #!/usr/bin/env bash
 set -euo pipefail
@@ -166,6 +166,10 @@ uv build --wheel --package rb2-db --out-dir "$wheels"
 # Configured annotation dimensions (ADR 0078) are read by the extension in this wheel; without it
 # an operator can save dimensions in the console that no instance will ever run.
 uv build --wheel --package rb2-analytics --out-dir "$wheels"
+# The Slack channel (ADR 0175) and the connections extension its account link is built on; a
+# submitted project that adds the channel lists rb2-slack in its requirements.
+uv build --wheel --package rb2-connections --out-dir "$wheels"
+uv build --wheel --package rb2-slack --out-dir "$wheels"
 """
 
 [tasks."ragbits:build"]

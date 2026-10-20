@@ -125,6 +125,7 @@ export function ConversationPage({
                         title={payload?.user_id ?? undefined}
                     />
                     <Field label="SDK" value={payload?.sdk ?? null} />
+                    <Field label="Channel" value={payload?.channel ?? null} />
                     <Field label="Started" value={when(payload?.created_at ?? null)} />
                     <Field label="Last activity" value={when(payload?.updated_at ?? null)} />
                     <Field label="Turns" value={payload ? String(payload.turns.length) : null} />
