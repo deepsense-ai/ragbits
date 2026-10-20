@@ -4,6 +4,7 @@ import { CustomNamePage } from './pages/CustomNamePage'
 import { EventTypePage } from './pages/EventTypePage'
 import { OverviewPage } from './pages/OverviewPage'
 import { ScenarioPage } from './pages/ScenarioPage'
+import { SelectionPage } from './pages/SelectionPage'
 
 function subscribeHash(callback: () => void) {
     window.addEventListener('hashchange', callback)
@@ -27,6 +28,8 @@ export function App() {
         page = <EventTypePage type={decodeURIComponent(id)} />
     } else if (section === 'custom' && id) {
         page = <CustomNamePage name={decodeURIComponent(id)} />
+    } else if (section === 'selection') {
+        page = <SelectionPage />
     } else if (section === 'scenarios' && id) {
         page = <ScenarioPage key={id} scenarioKey={decodeURIComponent(id)} />
     }

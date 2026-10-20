@@ -74,6 +74,9 @@ export interface UserMessageEntry {
      *  write access has more than one possible author (ADR 0017). Absent means the owner, which
      *  is also how every turn recorded before write sharing reads. */
     authorName?: string
+    /** `false` when `id` was made up on the client because the replay carried none, so the server
+     *  has no message under it. Absent means the id is the one the server stores. */
+    stored?: boolean
 }
 
 export interface ConfirmationResponseEntry {
@@ -107,6 +110,9 @@ export interface UserItem {
     /** Who wrote this turn, when it wasn't the conversation's owner (ADR 0017). Absent means
      *  the owner — which is also how every turn recorded before write sharing reads. */
     authorName?: string
+    /** `false` when `id` was made up on the client (a replay or a snapshot that carried none), so
+     *  the server has no message stored under it. Absent means the id is the stored one. */
+    stored?: boolean
 }
 
 export interface TextItem {
@@ -141,6 +147,8 @@ export interface ToolItem {
     detail?: string
     /** From `ragbits.tool_display`: the call returned an error. */
     failed?: boolean
+    /** From `ragbits.tool_display`: the call this one runs under; the grouped timeline shows it nested in it. */
+    parentToolCallId?: string
 }
 
 export interface PlanItem {
@@ -609,6 +617,7 @@ export function reduceEntry(
                     ...(entry.authorName
                         ? { authorName: entry.authorName }
                         : {}),
+                    ...(entry.stored === false ? { stored: false } : {}),
                 }
             )
 
@@ -1087,10 +1096,11 @@ function applyMessagesSnapshot(
 
 function itemsOfMessage(message: AguiMessage, seq: number): TimelineItem[] {
     const id = message.id ?? `snapshot-${seq}`
+    const stored = message.id !== undefined
     const content = typeof message.content === 'string' ? message.content : ''
     switch (message.role) {
         case 'user':
-            return [{ kind: 'user', key: `user:${id}`, id, text: content }]
+            return [{ kind: 'user', key: `user:${id}`, id, text: content, ...(stored ? {} : { stored: false }) }]
         case 'assistant': {
             const items: TimelineItem[] = []
             if (content) {
@@ -1162,6 +1172,9 @@ function applyCustom(conv: Conversation, event: CustomEvent): Conversation {
                 ...(typeof payload.label === 'string' && payload.label !== '' && { label: payload.label }),
                 ...(typeof payload.detail === 'string' && payload.detail !== '' && { detail: payload.detail }),
                 ...(typeof payload.failed === 'boolean' && { failed: payload.failed }),
+                ...(typeof payload.parentToolCallId === 'string' &&
+                    payload.parentToolCallId !== '' &&
+                    payload.parentToolCallId !== toolCallId && { parentToolCallId: payload.parentToolCallId }),
             }))
         }
 

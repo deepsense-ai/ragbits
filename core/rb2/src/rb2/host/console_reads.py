@@ -744,6 +744,10 @@ def _report_row(tenant_id: str, key: tuple, value: dict) -> dict:
         # The filer's consent for a reviewer to read the conversation — a hint for the console's
         # link, never the gate (ADR 0062). An erasure forces it false and nulls the id with it.
         "include_conversation": value.get("include_conversation"),
+        # How many messages the filer selected to share, 0 for the whole conversation (ADR 0173).
+        # A count, not the ids: the console only has to say the share is partial, and a page holds
+        # up to REPORTS_PAGE_MAX rows. A row filed before the field existed counts 0.
+        "selected_message_count": len(value.get("message_ids") or []),
         "diagnostics": jsonable(value.get("diagnostics")),
         "created_at": _iso(value.get("created_at")),
         "updated_at": _iso(value.get("updated_at")),
@@ -769,6 +773,7 @@ def _rating_row(tenant_id: str, key: tuple, value: dict) -> dict:
         "conversation_id": conversation_id,
         "message_id": message_id,
         "include_conversation": None,
+        "selected_message_count": 0,
         "diagnostics": None,
         "created_at": _iso(value.get("created_at")),
         "updated_at": _iso(value.get("updated_at")),

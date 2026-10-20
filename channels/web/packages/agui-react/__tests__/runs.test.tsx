@@ -67,6 +67,16 @@ describe('segmentsOf', () => {
         expect(segments[1].kind === 'run' && segments[1].key).toBe(runKeyAfter(user('u1')))
     })
 
+    it('puts a nested call into the group of its parent across other steps', () => {
+        const segments = segmentsOf(
+            [user('u'), tool('agent'), text('t'), tool('a', { parentToolCallId: 'agent' })],
+            grouped
+        )
+        const run = segments[1]
+        expect(run.kind === 'run' && run.steps.map((step) => step.kind)).toEqual(['tools', 'item'])
+        expect(run.kind === 'run' && run.steps[0].kind === 'tools' && run.steps[0].tools).toHaveLength(2)
+    })
+
     it('keeps one step per item when grouping is off', () => {
         const [run] = segmentsOf([tool('a'), tool('b'), reference('r1', 'roster')], {
             groupTools: false,
@@ -111,6 +121,58 @@ describe('ToolGroupBlock', () => {
     it('counts failed calls in its header while closed', () => {
         render(<ToolGroupBlock tools={[tool('a'), tool('b', { failed: true })]} />)
         expect(screen.getByRole('button', { expanded: false })).toHaveTextContent('1 failed')
+    })
+
+    it('shows nested calls under their parent, the latest three and the rest on request', () => {
+        const tools = [
+            tool('agent', { phase: 'executing' }),
+            ...['a', 'b', 'c', 'd'].map((id) => tool(id, { parentToolCallId: 'agent' })),
+        ]
+        const { container } = render(<ToolGroupBlock tools={tools} />)
+        expect(screen.getByRole('button', { expanded: true })).toHaveTextContent('1 call · 4 nested')
+        const top = container.querySelectorAll('.agui-tools-body > .agui-tools-list > .agui-tools-call')
+        expect(top).toHaveLength(1)
+        const nested = () => top[0].querySelectorAll('.agui-tools-nested .agui-tools-call')
+        expect(nested()).toHaveLength(3)
+        fireEvent.click(screen.getByRole('button', { name: 'Show 1 earlier' }))
+        expect(nested()).toHaveLength(4)
+    })
+
+    it('nests a call under a nested call', () => {
+        const tools = [
+            tool('agent'),
+            tool('inner', { parentToolCallId: 'agent' }),
+            tool('deep', { parentToolCallId: 'inner' }),
+        ]
+        const { container } = render(<ToolGroupBlock tools={tools} />)
+        const deepest = container.querySelectorAll('.agui-tools-nested .agui-tools-nested .agui-tools-call')
+        expect(deepest).toHaveLength(1)
+    })
+
+    it('keeps a call whose parent starts after it at the top, so a cycle hides nothing', () => {
+        const tools = [tool('a', { parentToolCallId: 'b' }), tool('b', { parentToolCallId: 'a' })]
+        const { container } = render(<ToolGroupBlock tools={tools} />)
+        expect(container.querySelectorAll('.agui-tools-call')).toHaveLength(2)
+        expect(screen.getByRole('button', { expanded: false })).toHaveTextContent('1 call · 1 nested')
+    })
+
+    it('shows the nested calls of a call behind "Show earlier" once it is revealed', () => {
+        const tools = [
+            tool('agent'),
+            tool('inner', { parentToolCallId: 'agent' }),
+            ...['b', 'c', 'd'].map((id) => tool(id)),
+        ]
+        const { container } = render(<ToolGroupBlock tools={tools} />)
+        fireEvent.click(screen.getByRole('button', { expanded: false }))
+        expect(container.querySelectorAll('.agui-tools-nested')).toHaveLength(0)
+        fireEvent.click(screen.getByRole('button', { name: 'Show 1 earlier' }))
+        expect(container.querySelectorAll('.agui-tools-nested .agui-tools-call')).toHaveLength(1)
+    })
+
+    it('shows a call whose parent is not in the group as a call of its own', () => {
+        const { container } = render(<ToolGroupBlock tools={[tool('a', { parentToolCallId: 'gone' })]} />)
+        expect(screen.getByRole('button', { expanded: false })).toHaveTextContent('1 call')
+        expect(container.querySelectorAll('.agui-tools-call')).toHaveLength(1)
     })
 })
 

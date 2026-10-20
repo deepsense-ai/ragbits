@@ -74,7 +74,7 @@ export const CUSTOM_DOCS: Record<string, string> = {
     [RAGBITS_CUSTOM.contextUsage]:
         'How full the model context is against the compaction budget: used, budget and window tokens, and whether the window is known. Sent before every model request and after every run; the last one is the context gauge.',
     [RAGBITS_CUSTOM.toolDisplay]:
-        'How to show a tool call, sent once it has started: a readable label in place of the function name, what the call was asked, and whether it failed. Merged into the call of that toolCallId; a display for a call the timeline has not seen is dropped.',
+        'How to show a tool call, sent once it has started: a readable label in place of the function name, what the call was asked, whether it failed, and the call it runs under (parentToolCallId: a sub-agent call under its delegation, shown nested in it). Merged into the call of that toolCallId; a display for a call the timeline has not seen is dropped.',
     [RAGBITS_CUSTOM.compaction]:
         'A compaction of the conversation history: phase "started" while it runs (a live status in the timeline), then phase "done" with the token counts either side and the summary, which turns the status into a divider.',
 }

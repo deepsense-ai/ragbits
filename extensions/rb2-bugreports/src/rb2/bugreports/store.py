@@ -13,6 +13,7 @@ the context allows.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 
 from rb2.core.store import owned_by
@@ -25,12 +26,16 @@ from rb2.db import Context, Database, KeyColumn, ModuleHandle, Schema, WriteView
 EXTENSION_ID = "bugreports"
 BUGREPORTS_MODULE = ModuleHandle(EXTENSION_ID)
 
-# -> {kind, conversation_id, message_id, user_id, category, description, include_conversation,
-#     diagnostics, status, external_ref, created_at, updated_at}
+# -> {kind, conversation_id, message_id, message_ids, user_id, category, description,
+#     include_conversation, diagnostics, status, external_ref, created_at, updated_at}
 # report_id replaces the SQL identity column: last key in the tenant prefix + 1, allocated inside
-# the insert's write transaction. `message_id`/`category` are legacy (never written, kept for
-# shape parity with shipped rows); `status` is the triage lifecycle (new | triaged | closed, open
-# set); `external_ref` is reserved for a tracker issue id.
+# the insert's write transaction. `message_id` is the one message the report is about; it is
+# written with a conversation (ADR 0115) and read back by the console. `message_ids` is the
+# selection the filer chose to share — empty is no selection, so consent covers the whole
+# conversation; non-empty, only those messages' turns (ADR 0173). A row filed before the field
+# existed has no key: read it with `.get("message_ids")`. `category` is legacy (always `None`,
+# kept for shape parity with shipped rows); `status` is the triage lifecycle (new | triaged |
+# closed, open set); `external_ref` is the tracker handle the first delivery produced.
 REPORTS = BUGREPORTS_MODULE.table("bug_reports", key=("tenant_id", KeyColumn("report_id", "int")))
 # (index) -> {} — the per-user flood-guard range count (user_id "" buckets ownerless reports,
 # mirroring user_id IS NULL). Maintained ONLY by insert_bug_report and erase_conversation.
@@ -69,8 +74,8 @@ def erase_conversation(view: WriteView, tenant_id: str, conversation_id: str) ->
     triage lifecycle, filed *to* the team, so it is SCRUBBED and kept — and, unlike a rating
     (ADR 0064), it keeps the filer's own words. Every
     conversation-linking/identifying field is cleared (``conversation_id``, ``message_id``,
-    ``include_conversation`` — the reviewer's consent to read the transcript dies with the
-    transcript — and ``user_id``), same as the old retention pass. The flood-guard index entry
+    ``message_ids``, ``include_conversation`` and ``user_id``), same as the old retention pass:
+    the reviewer's consent, whole or partial, dies with the transcript. The flood-guard index entry
     moves to the ownerless bucket to match the nulled ``user_id``; the by-conversation index rows
     are deleted outright (their key IS the link being erased)."""
     index_rows = view.prefix(BY_CONV, tenant_id, conversation_id)
@@ -87,6 +92,7 @@ def erase_conversation(view: WriteView, tenant_id: str, conversation_id: str) ->
             row.update(
                 conversation_id=None,
                 message_id=None,
+                message_ids=[],
                 include_conversation=False,
                 user_id=None,
                 updated_at=now,
@@ -123,6 +129,7 @@ class BugReportStore:
         hourly_limit: int,
         allow_null_owner: bool,
         message_id: str | None = None,
+        message_ids: Sequence[str] = (),
         created_at: datetime | None = None,
         check_ownership: bool = True,
     ) -> int | None:
@@ -160,6 +167,10 @@ class BugReportStore:
                 # Only ever set alongside a conversation: a message with no conversation is a
                 # client bug, and the request model already coerced it away.
                 "message_id": message_id if conversation_id is not None else None,
+                # A selection is a share of that conversation, so it needs the conversation and
+                # the consent; the request model coerces both away already, this keeps the store
+                # from recording a share its row does not consent to.
+                "message_ids": list(message_ids) if conversation_id is not None and include_conversation else [],
                 "user_id": user_id,
                 "category": None,
                 "description": description,
@@ -225,6 +236,7 @@ class BugReportStore:
         hourly_limit: int = 0,
         allow_null_owner: bool = False,
         message_id: str | None = None,
+        message_ids: Sequence[str] = (),
     ) -> int | None:
         """File a header report (a bug or a feature idea); returns its id, or ``None`` when a
         named conversation isn't ``user_id``'s. This is the report handler: it validates
@@ -254,6 +266,7 @@ class BugReportStore:
                 hourly_limit=hourly_limit,
                 allow_null_owner=allow_null_owner,
                 message_id=message_id,
+                message_ids=message_ids,
             )
 
     async def ainsert_bug_report(
@@ -269,6 +282,7 @@ class BugReportStore:
         hourly_limit: int = 0,
         allow_null_owner: bool = False,
         message_id: str | None = None,
+        message_ids: Sequence[str] = (),
     ) -> int | None:
         return await self.db.awrite(
             lambda txn: self._insert_in(
@@ -283,6 +297,7 @@ class BugReportStore:
                 hourly_limit=hourly_limit,
                 allow_null_owner=allow_null_owner,
                 message_id=message_id,
+                message_ids=message_ids,
             ),
             BUGREPORTS_MODULE.module_id,
             replicate=Context(tenant_id, conversation_id),

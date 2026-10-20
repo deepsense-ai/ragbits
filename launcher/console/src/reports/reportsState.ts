@@ -34,6 +34,11 @@ export interface Report {
    * which is the case for a rating — not the same as having been asked and declined.
    */
   include_conversation: boolean | null;
+  /**
+   * How many messages the filer chose to share instead of the whole conversation (ADR 0173); 0 or
+   * absent is no selection. A project on an older revision does not send it.
+   */
+  selected_message_count?: number;
   diagnostics: Record<string, unknown> | null;
   created_at: string | null;
   updated_at: string | null;
@@ -138,9 +143,14 @@ export function reportsEndpoint(
  * false while nulling the id — so a scrubbed report links nowhere. It is a hint about what the
  * filer wanted, not the authorization: the operator's role is that (ADR 0062). Showing a link
  * against a report whose filer declined would put the console at odds with what they were asked.
+ *
+ * A filer who selected messages shared part of the conversation, and a link to the source would
+ * present that as the whole of it, so a selection offers none (ADR 0173). An administrator can
+ * still find the conversation in the index (ADR 0062).
  */
 export function reportOpensConversation(report: ReportRow): boolean {
   if (!report.conversation_id || !report.tenant_id) return false;
+  if (selectedMessages(report) > 0) return false;
   // Only an explicit yes opens it. Filing a report puts the question to the person — "let the
   // team read this conversation" — and rating a message never does, so a thumb carries no answer
   // and the console does not supply one on their behalf. An operator who needs that conversation
@@ -148,9 +158,18 @@ export function reportOpensConversation(report: ReportRow): boolean {
   return report.include_conversation === true;
 }
 
-/** Why a row offers no link: a refusal, a question never put, or nothing to link to. */
+/** How many messages the filer selected to share; 0 when they shared none in particular. */
+export function selectedMessages(report: ReportRow): number {
+  return report.selected_message_count ?? 0;
+}
+
+/** Why a row offers no link: a refusal, a selection, a question never put, or nothing to link to. */
 export function noLinkReason(report: ReportRow): string {
   if (!report.conversation_id) return "filed without one";
+  const selected = selectedMessages(report);
+  if (report.include_conversation === true && selected > 0) {
+    return `${selected} ${selected === 1 ? "message" : "messages"} selected`;
+  }
   if (report.include_conversation === false) return "not shared by the filer";
   return "not offered for review";
 }

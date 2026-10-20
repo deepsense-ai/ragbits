@@ -25,7 +25,7 @@ from typing import Any, Protocol
 
 import httpx
 
-from .delivery import ConversationUrl, DeliveryResult, FiledReport, Transcript
+from .delivery import SHARED_CONVERSATION_ID, ConversationUrl, DeliveryResult, FiledReport, Transcript
 
 logger = logging.getLogger("serve")
 
@@ -39,6 +39,27 @@ def _label(report: FiledReport) -> str:
     return "Bug report" if report.kind == "bug" else "Feedback"
 
 
+def _shared(report: FiledReport) -> str:
+    """How much of the conversation the filer shared, in the words an issue states it."""
+    if not report.include_conversation:
+        return "no"
+    if report.message_ids:
+        return f"partly ({len(report.message_ids)} selected message(s))"
+    return "yes"
+
+
+def can_share_selection(deliveries: Sequence[Any]) -> bool:
+    """Whether a report that selects messages can be delivered anywhere.
+
+    A server whose every delivery is a :class:`ReviewerShare` shares the conversation whole, so a
+    selection reaches nobody; with no deliveries at all the row is the whole outcome and a selection
+    is stored as the filer's record of it. The route refuses a selection where this is false, and
+    ``features.bugreports.selection`` publishes the same answer, so a client never offers a picker
+    the route would answer 422 to.
+    """
+    return not deliveries or not all(isinstance(d, ReviewerShare) for d in deliveries)
+
+
 # --- share the conversation with the reviewers -------------------------------------------------------
 
 
@@ -48,6 +69,10 @@ class ReviewerShare:
     Consent is ``include_conversation``; without it this delivery does nothing at all, and with it
     the invites go through ``rb2.shares`` exactly as an owner's own invite would — parked as a
     pending share per address, claimed on that address's first verified sign-in, tenant-scoped.
+    A share is of the *whole* conversation, so a report that selected messages (``message_ids``,
+    ADR 0173) is not shared at all: consent to some turns is not consent to the rest, and this
+    delivery has no way to share part of one. It is skipped with a warning.
+
     The sharing extension is an *optional* dependency, imported when the delivery runs: an app
     without it configured this delivery by mistake, and is told so in the log rather than at boot.
 
@@ -67,6 +92,14 @@ class ReviewerShare:
         self, report: FiledReport, transcript: Transcript | None, *, prior: Sequence[DeliveryResult | None]
     ) -> DeliveryResult | None:
         if not report.include_conversation or report.conversation_id is None:
+            return None
+        if report.message_ids:
+            logger.warning(
+                "report %s: conversation not shared with reviewers — the filer selected %d message(s) and an "
+                "invite shares the whole conversation, which they did not consent to",
+                report.report_id,
+                len(report.message_ids),
+            )
             return None
         filer = report.filer
         if filer.anonymous or not filer.email_verified:
@@ -98,7 +131,11 @@ class ReviewerShare:
                 Permission.READ,
             )
             shared += int(parked)
-        return DeliveryResult(summary=f"conversation shared with {shared} reviewer(s)", extra={"shared": shared})
+        # Only a parked invite shares anything; the whole conversation is what it shares (ADR 0173).
+        extra: dict[str, Any] = {"shared": shared}
+        if shared:
+            extra[SHARED_CONVERSATION_ID] = report.conversation_id
+        return DeliveryResult(summary=f"conversation shared with {shared} reviewer(s)", extra=extra)
 
     def bind(self, db: Any) -> ReviewerShare:
         """Hand the delivery the app's database — the extension does this in its lifespan, so the
@@ -131,20 +168,22 @@ class IssueDrafter(Protocol):
 def template_draft(
     report: FiledReport, transcript: Transcript | None, conversation_url: ConversationUrl | None
 ) -> IssueDraft:
-    """The deterministic draft: the filer's own words, the metadata, and the link if consented."""
+    """The deterministic draft: the filer's own words, the metadata, and the link if consented. A
+    report that selected messages states a partial share and links nothing to the source: the link
+    opens the whole conversation (ADR 0173)."""
     title = textwrap.shorten(f"{_label(report)}: {' '.join(report.description.split())}", width=100, placeholder="...")
     sections = [
         "## Report metadata",
         f"- Type: {report.kind}",
         f"- Reporter: {report.filer.email or report.filer.user_id}",
-        f"- Conversation shared: {'yes' if report.include_conversation else 'no'}",
+        f"- Conversation shared: {_shared(report)}",
         "",
         "## Description",
         report.description,
     ]
     if report.diagnostics:
         sections += ["", "## Diagnostics", *[f"- {k}: {v}" for k, v in sorted(report.diagnostics.items())]]
-    if transcript is not None and report.conversation_id and conversation_url is not None:
+    if transcript is not None and report.conversation_id and conversation_url is not None and not report.message_ids:
         sections += ["", "## Shared conversation", f"- {conversation_url(report.conversation_id)}"]
     return IssueDraft(title=title, body="\n".join(sections))
 
@@ -280,7 +319,10 @@ class SlackMessage:
 
     def _text(self, report: FiledReport, reporter: str, prior: Sequence[DeliveryResult | None]) -> str:
         icon = ":warning:" if report.kind == "bug" else ":speech_balloon:"
-        if report.include_conversation and report.conversation_id and self._conversation_url is not None:
+        if report.include_conversation and report.conversation_id and report.message_ids:
+            # The link opens the whole conversation; the filer shared only some of it (ADR 0173).
+            conversation = f"_Part of the conversation was shared ({len(report.message_ids)} selected message(s))_"
+        elif report.include_conversation and report.conversation_id and self._conversation_url is not None:
             conversation = f"<{self._conversation_url(report.conversation_id)}|View conversation>"
         elif report.conversation_id:
             conversation = "_Conversation was not shared_"

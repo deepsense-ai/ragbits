@@ -3,6 +3,7 @@ import type { ConversationStatus } from '@ragbits/agui'
 import { Icon } from '@ragbits/agui-react'
 import { HeaderPlaceholders, WorkspacePlaceholders } from './Placeholders'
 import { useDismissableDetails } from './useDismissableDetails'
+import { useInert } from './useInert'
 
 const STATUS: Record<
     ConversationStatus | 'streaming',
@@ -36,6 +37,7 @@ export function Header({
     actionsSlotRef,
     centerSlotRef,
     menuSlotRef,
+    recede,
 }: {
     title?: string
     subtitle?: string
@@ -67,10 +69,16 @@ export function Header({
      *  button opens a popover the workspace plugins land in — the stand-in for the sidebar rail
      *  where the rail does not fit. Withheld (undefined) while the rail is up. */
     menuSlotRef?: (el: HTMLElement | null) => void
+    /** Selecting turns: the header recedes and stops taking input (see `.agui-recede`). */
+    recede?: boolean
 }) {
+    const inertRef = useInert<HTMLElement>(recede === true)
     const state = STATUS[streaming ? 'streaming' : status]
     return (
-        <header className="agui-header z-10 shrink-0 border-b border-line bg-paper/90 backdrop-blur">
+        <header
+            ref={inertRef}
+            className="agui-header agui-recede z-10 shrink-0 border-b border-line bg-paper/90 backdrop-blur"
+        >
             <div
                 className={
                     compact

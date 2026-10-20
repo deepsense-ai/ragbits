@@ -8,6 +8,7 @@ and, for the reviewer share, against the real sharing store — no network anywh
 from __future__ import annotations
 
 import json
+import logging
 
 import httpx
 import pytest
@@ -34,8 +35,10 @@ from rb2.bugreports import (
     ReviewerShare,
     SlackMessage,
     bugreports,
+    shared_conversation_id,
 )
 from rb2.bugreports.store import REPORTS
+from rb2.bugreports.transcript import TurnSelection
 from rb2.shares.store import PENDING_SHARES
 
 _STUB_STAMP = MemoryStamp(sdk="stub", version="1")
@@ -68,6 +71,61 @@ def _run(thread_id: str, text: str) -> dict:
         "state": None,
         "forwardedProps": {"agent": "stub"},
     }
+
+
+class TurnsAdapter:
+    """Answers each turn under ids derived from the user's own message id, so every turn of a
+    conversation has ids a report can select by: user `u1`, reply `a-u1`."""
+
+    sdk = "stub"
+
+    def stream(self, ctx):
+        return self._gen(ctx)
+
+    async def _gen(self, ctx):
+        user = ctx.run_input.messages[-1]
+        yield RunStartedEvent(thread_id=ctx.run_input.thread_id, run_id=ctx.run_input.run_id)
+        yield TextMessageStartEvent(message_id=f"a-{user.id}", role="assistant")
+        yield TextMessageContentEvent(message_id=f"a-{user.id}", delta=f"answer to {user.content}")
+        yield TextMessageEndEvent(message_id=f"a-{user.id}")
+        ctx.memory_outcome = AppCut(full=b"[]", stamp=_STUB_STAMP)
+        ctx.usage = {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}
+        ctx.provider, ctx.model = "stub", "stub-1"
+        yield RunFinishedEvent(thread_id=ctx.run_input.thread_id, run_id=ctx.run_input.run_id)
+
+
+def _turn(thread_id: str, message_id: str, text: str) -> dict:
+    return {
+        **_run(thread_id, text),
+        "runId": f"run-{message_id}",
+        "messages": [{"id": message_id, "role": "user", "content": text}],
+    }
+
+
+def _file(client: TestClient, conversation_id: str, message_ids: list[str], **extra) -> int:
+    response = client.post(
+        "/api/bug-reports",
+        json={
+            "description": "wrong",
+            "conversation_id": conversation_id,
+            "include_conversation": True,
+            "message_ids": message_ids,
+            **extra,
+        },
+    )
+    assert response.status_code == 201
+    return response.json()["id"]
+
+
+@pytest.fixture
+def selecting(db_conn, anon_env):
+    """An app whose only delivery records what it is handed, over a conversation of four turns."""
+    recorder = Recorder()
+    app = _app(db_conn, {"stub": TurnsAdapter()}, deliveries=[recorder], max_transcript_turns=2)
+    with TestClient(app) as client:
+        for n in range(1, 5):
+            client.post("/agui", json=_turn("conv-s", f"u{n}", f"question {n}"))
+        yield client, recorder
 
 
 class Recorder:
@@ -194,6 +252,133 @@ def test_with_consent_a_delivery_sees_the_tail_of_the_transcript(db_conn, tenant
     assert _report_row(db_conn, tenant, response.json()["id"])["message_id"] == "m1"
 
 
+def test_a_selection_shares_exactly_the_selected_turns_in_order(db_conn, tenant, selecting):
+    client, recorder = selecting
+    report_id = _file(client, "conv-s", ["a-u4", "u2"])
+    report, transcript, _ = recorder.calls[0]
+    assert report.message_ids == ("a-u4", "u2") and report.report_id == report_id
+    assert [(t.user, t.assistant) for t in transcript.turns] == [
+        ("question 2", "answer to question 2"),
+        ("question 4", "answer to question 4"),
+    ]
+    assert _report_row(db_conn, tenant, report_id)["message_ids"] == ["a-u4", "u2"]
+
+
+def test_a_selection_never_shows_a_turn_outside_it(selecting):
+    client, recorder = selecting
+    _file(client, "conv-s", ["u2"])
+    _, transcript, _ = recorder.calls[0]
+    text = transcript.as_text()
+    assert "question 2" in text
+    assert all(f"question {n}" not in text for n in (1, 3, 4))
+
+
+def test_a_selection_that_resolves_to_nothing_shares_an_empty_transcript_never_the_tail(selecting):
+    client, recorder = selecting
+    _file(client, "conv-s", ["no-such-message", "answer to question 4"])
+    report, transcript, _ = recorder.calls[0]
+    assert report.message_ids == ("no-such-message", "answer to question 4")
+    assert transcript is not None and transcript.turns == () and transcript.as_text() == ""
+
+
+def test_a_selection_is_not_truncated_to_max_transcript_turns(selecting):
+    client, recorder = selecting
+    _file(client, "conv-s", ["u1", "u2", "a-u3", "u4"])  # the fixture allows only 2 tail turns
+    _, transcript, _ = recorder.calls[0]
+    assert len(transcript.turns) == 4
+
+
+def test_a_selection_over_the_character_cap_is_refused_and_not_filed(db_conn, tenant, anon_env):
+    recorder = Recorder()
+    app = _app(db_conn, {"stub": TurnsAdapter()}, deliveries=[recorder], max_transcript_chars=60)
+    with TestClient(app) as client:
+        for n in range(1, 4):
+            client.post("/agui", json=_turn("conv-c", f"u{n}", f"question {n}"))
+        over = client.post(
+            "/api/bug-reports",
+            json={
+                "description": "wrong",
+                "conversation_id": "conv-c",
+                "include_conversation": True,
+                "message_ids": ["u1", "u2", "u3"],
+            },
+        )
+        within = client.post(
+            "/api/bug-reports",
+            json={
+                "description": "wrong",
+                "conversation_id": "conv-c",
+                "include_conversation": True,
+                "message_ids": ["u1"],
+            },
+        )
+    assert over.status_code == 422 and within.status_code == 201
+    assert len(recorder.calls) == 1
+    with db_conn.read() as view:
+        assert len(view.prefix(REPORTS, tenant)) == 1
+
+
+def test_a_selection_is_refused_where_every_delivery_shares_the_whole_conversation(db_conn, tenant, anon_env):
+    app = _app(db_conn, {"stub": TurnsAdapter()}, deliveries=[ReviewerShare(["a@example.com"])])
+    with TestClient(app) as client:
+        client.post("/agui", json=_turn("conv-r", "u1", "question 1"))
+        response = client.post(
+            "/api/bug-reports",
+            json={
+                "description": "wrong",
+                "conversation_id": "conv-r",
+                "include_conversation": True,
+                "message_ids": ["u1"],
+            },
+        )
+    assert response.status_code == 422
+    with db_conn.read() as view:
+        assert view.prefix(REPORTS, tenant) == []
+
+
+def test_without_a_selection_the_tail_rule_is_unchanged(selecting):
+    client, recorder = selecting
+    _file(client, "conv-s", [])
+    report, transcript, _ = recorder.calls[0]
+    assert report.message_ids == ()
+    assert [t.user for t in transcript.turns] == ["question 3", "question 4"]
+
+
+def test_a_selection_is_dropped_without_consent_and_no_delivery_sees_a_transcript(selecting):
+    client, recorder = selecting
+    _file(client, "conv-s", ["u1"], include_conversation=False)
+    report, transcript, _ = recorder.calls[0]
+    assert report.message_ids == () and report.include_conversation is False and transcript is None
+
+
+def test_turn_selection_resolves_user_and_assistant_ids_and_ignores_unknown_ones():
+    rows = [
+        {"turn_index": 0, "event": {"type": "CUSTOM", "name": "ragbits.user_message", "value": {"message_id": "u0"}}},
+        {"turn_index": 0, "event": {"type": "TEXT_MESSAGE_START", "messageId": "a0"}},
+        {"turn_index": 1, "event": {"type": "CUSTOM", "name": "ragbits.user_message", "value": {"message_id": "u1"}}},
+        {"turn_index": 1, "event": {"type": "REASONING_MESSAGE_START", "messageId": "r1"}},
+        {"turn_index": 1, "event": {"type": "TEXT_MESSAGE_START", "messageId": ""}},
+    ]
+    assert TurnSelection.resolve(rows, ["r1", "a0", "u0", "nope"]) == [0, 1]
+    assert TurnSelection.resolve(rows, [""]) == []
+    assert TurnSelection.resolve(rows, []) == []
+
+
+def test_turn_selection_takes_the_resumed_run_of_a_turn_with_it():
+    user = {"type": "CUSTOM", "name": "ragbits.user_message"}
+    rows = [
+        {"turn_index": 0, "event": {**user, "value": {"message_id": "u0"}}},
+        {"turn_index": 1, "event": {**user, "value": {"message_id": "u1"}}},
+        {"turn_index": 1, "event": {"type": "RUN_FINISHED"}},
+        {"turn_index": 2, "event": {"type": "CUSTOM", "name": "ragbits.resume_decisions"}},
+        {"turn_index": 2, "event": {"type": "TEXT_MESSAGE_START", "messageId": "a1"}},
+        {"turn_index": 3, "event": {**user, "value": {"message_id": "u3"}}},
+    ]
+    assert TurnSelection.resolve(rows, ["u1"]) == [1, 2]
+    assert TurnSelection.resolve(rows, ["a1"]) == [1, 2]
+    assert TurnSelection.resolve(rows, ["u0", "u3"]) == [0, 3]
+
+
 def test_a_message_id_without_a_conversation_is_dropped_like_consent(db_conn, tenant, anon_env):
     app = _app(db_conn, {"stub": StubAdapter()})
     with TestClient(app) as client:
@@ -207,11 +392,28 @@ def test_the_default_extension_has_no_delivery_and_publishes_its_wording(db_conn
     with TestClient(app) as client:
         config = client.get("/api/config").json()["features"]["bugreports"]
         response = client.post("/api/bug-reports", json={"description": "plain"})
-    assert response.json()["external_ref"] is None
+    assert response.json() == {
+        "id": response.json()["id"],
+        "status": "new",
+        "external_ref": None,
+        "shared_conversation_id": None,
+    }
     assert config["consent_label"] == "I confirm nothing here is confidential."
     assert config["default_include_conversation"] is True
     assert config["max_chars"] == 10_000
     assert config["kinds"] == ["bug", "feedback"]
+    assert config["selection"] is True
+
+
+def test_selection_is_published_only_where_a_delivery_can_share_one(db_conn, tenant, anon_env):
+    def published(deliveries) -> bool:
+        app = _app(db_conn, {"stub": StubAdapter()}, deliveries=deliveries)
+        with TestClient(app) as client:
+            return client.get("/api/config").json()["features"]["bugreports"]["selection"]
+
+    assert published([]) is True
+    assert published([ReviewerShare(["qa@acme.com"])]) is False
+    assert published([ReviewerShare(["qa@acme.com"]), SlackMessage("#feedback", token="t")]) is True
 
 
 def test_bugreports_refuses_a_delivery_that_is_not_callable():
@@ -224,7 +426,14 @@ def test_bugreports_refuses_a_delivery_that_is_not_callable():
 # --- the shipped deliveries ------------------------------------------------------------------------------
 
 
-def _filed(tenant: str, *, consent: bool, email: str | None = "alice@acme.com", verified: bool = True) -> FiledReport:
+def _filed(
+    tenant: str,
+    *,
+    consent: bool,
+    email: str | None = "alice@acme.com",
+    verified: bool = True,
+    message_ids: tuple[str, ...] = (),
+) -> FiledReport:
     from rb2.history.tables import now_utc
 
     return FiledReport(
@@ -238,6 +447,7 @@ def _filed(tenant: str, *, consent: bool, email: str | None = "alice@acme.com", 
         diagnostics={"url": "https://app/chat"},
         filer=Principal(user_id="alice", tenant_key=tenant, email=email, email_verified=verified),
         created_at=now_utc(),
+        message_ids=message_ids,
     )
 
 
@@ -284,6 +494,53 @@ async def test_github_issue_posts_the_template_and_reports_the_issue(tenant):
     assert payload["title"].startswith("Bug report: The export button")
     assert "https://app/conversation/conv-x" in payload["body"]
     assert "- url: https://app/chat" in payload["body"]
+
+
+@pytest.mark.asyncio
+async def test_github_issue_states_a_partial_share_and_links_nothing_to_the_source(tenant):
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(201, json={"number": 3, "html_url": "u", "title": "t"})
+
+    async def token():
+        return "t"
+
+    delivery = GitHubIssue(
+        "acme/app",
+        token,
+        conversation_url=lambda cid: f"https://app/conversation/{cid}",
+        transport=httpx.MockTransport(handler),
+    )
+    from rb2.bugreports.delivery import Transcript, TranscriptTurn
+
+    transcript = Transcript(conversation_id="conv-x", title=None, turns=(TranscriptTurn("hi", "hello"),))
+    await delivery(_filed(tenant, consent=True, message_ids=("m1", "m2")), transcript, prior=())
+    body = json.loads(seen[0].content)["body"]
+    assert "- Conversation shared: partly (2 selected message(s))" in body
+    assert "https://app/conversation" not in body and "## Shared conversation" not in body
+
+
+@pytest.mark.asyncio
+async def test_github_issue_drafter_sees_the_selection_it_was_given(tenant):
+    async def token():
+        return "t"
+
+    handed: list[FiledReport] = []
+
+    async def drafter(report, transcript):
+        handed.append(report)
+        return IssueDraft(title="t", body="b")
+
+    delivery = GitHubIssue(
+        "acme/app",
+        token,
+        draft=drafter,
+        transport=httpx.MockTransport(lambda r: httpx.Response(201, json={"number": 1, "html_url": "u"})),
+    )
+    await delivery(_filed(tenant, consent=True, message_ids=("m1",)), None, prior=())
+    assert handed[0].message_ids == ("m1",)
 
 
 @pytest.mark.asyncio
@@ -357,6 +614,26 @@ async def test_slack_message_mentions_the_reporter_and_links_the_prior_issue(ten
 
 
 @pytest.mark.asyncio
+async def test_slack_message_says_part_was_shared_and_never_links_the_source(tenant):
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"ok": True, "ts": "1.2", "user": {"id": "U1"}})
+
+    async def token():
+        return "xoxb"
+
+    delivery = SlackMessage(
+        "feedback", token, conversation_url=lambda cid: f"https://app/c/{cid}", transport=httpx.MockTransport(handler)
+    )
+    await delivery(_filed(tenant, consent=True, message_ids=("m1",)), None, prior=())
+    text = json.loads(seen[-1].content)["text"]
+    assert "Part of the conversation was shared" in text
+    assert "https://app/c/" not in text and "View conversation" not in text
+
+
+@pytest.mark.asyncio
 async def test_slack_message_reports_a_refusal_as_a_failure(tenant):
     async def token():
         return "xoxb"
@@ -383,11 +660,25 @@ async def test_reviewer_share_parks_a_read_invite_per_reviewer_only_with_consent
         assert view.prefix(PENDING_SHARES, tenant, "conv-x") == []
 
     result = await delivery(_filed(tenant, consent=True), None, prior=())
-    assert result.extra == {"shared": 2}  # the filer's own address is skipped
+    assert result.extra == {"shared": 2, "shared_conversation_id": "conv-x"}  # the filer's own address is skipped
     with db_conn.read() as view:
         parked = {key[2]: row for key, row in view.prefix(PENDING_SHARES, tenant, "conv-x")}
     assert set(parked) == {"qa@acme.com", "dev@acme.com"}
     assert all(row["permission"] == "read" and row["granted_by"] == "alice" for row in parked.values())
+
+
+@pytest.mark.asyncio
+async def test_reviewer_share_never_shares_the_whole_conversation_for_a_selection(db_conn, tenant, caplog):
+    from rb2.core.store import AguiStore
+
+    AguiStore(db_conn, sdk="stub").ensure_conversation(tenant, "conv-x", user_id="alice")
+    delivery = ReviewerShare(["qa@acme.com"]).bind(db_conn)
+    with caplog.at_level(logging.WARNING, logger="serve"):
+        result = await delivery(_filed(tenant, consent=True, message_ids=("m1",)), None, prior=())
+    assert result is None
+    assert "report 7" in caplog.text and "selected 1 message" in caplog.text
+    with db_conn.read() as view:
+        assert view.prefix(PENDING_SHARES, tenant, "conv-x") == []
 
 
 @pytest.mark.asyncio
@@ -421,3 +712,48 @@ def test_reviewer_share_is_bound_by_the_extension_lifespan(db_conn, tenant, monk
     assert response.status_code == 201
     with db_conn.read() as view:
         assert [key[2] for key, _ in view.prefix(PENDING_SHARES, tenant, "conv-r")] == ["qa@acme.com"]
+
+
+def test_the_route_answers_the_conversation_a_delivery_shared(db_conn, tenant, anon_env):
+    shared = Recorder(DeliveryResult(extra={"shared_conversation_id": "copy-1"}))
+    later = Recorder(DeliveryResult(extra={"shared_conversation_id": "copy-2"}))
+    app = _app(db_conn, {"stub": StubAdapter()}, deliveries=[Recorder(fail=True), shared, later])
+    with TestClient(app) as client:
+        client.post("/agui", json=_run("conv-r", "hello"))
+        response = client.post(
+            "/api/bug-reports",
+            json={"description": "broken", "conversation_id": "conv-r", "include_conversation": True},
+        )
+    assert response.json()["shared_conversation_id"] == "copy-1"
+
+
+@pytest.mark.parametrize(
+    "results",
+    [
+        [],
+        [None, DeliveryResult(), DeliveryResult(extra={"shared": 1})],
+        [DeliveryResult(extra={"shared_conversation_id": ""}), DeliveryResult(extra={"shared_conversation_id": 7})],
+    ],
+    ids=["no-results", "no-key", "not-a-conversation-id"],
+)
+def test_no_delivery_sharing_a_conversation_leaves_shared_conversation_id_null(results):
+    assert shared_conversation_id(results) is None
+
+
+def test_reviewer_share_answers_the_source_conversation_for_a_whole_share_and_null_for_a_declined_one(
+    db_conn, tenant, monkeypatch
+):
+    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
+    monkeypatch.delenv("RAGBITS_AUTH_DISABLED", raising=False)
+    app = _app(db_conn, {"stub": TurnsAdapter()}, deliveries=[ReviewerShare(["qa@acme.com"])])
+    verified = Principal(user_id="alice", tenant_key=tenant, email="alice@acme.com", email_verified=True)
+    app.dependency_overrides[get_principal] = lambda: verified
+    with TestClient(app) as client:
+        client.post("/agui", json=_turn("conv-w", "u1", "hello"))
+        whole = client.post(
+            "/api/bug-reports",
+            json={"description": "broken", "conversation_id": "conv-w", "include_conversation": True},
+        )
+        declined = client.post("/api/bug-reports", json={"description": "broken", "conversation_id": "conv-w"})
+    assert whole.json()["shared_conversation_id"] == "conv-w"
+    assert declined.json()["shared_conversation_id"] is None

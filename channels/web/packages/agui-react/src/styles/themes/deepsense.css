@@ -133,8 +133,8 @@
 }
 
 /* Assistant copy: same measure, tighter leading than the console default. */
-[data-agui-theme='deepsense'] .agui-text {
-    line-height: 1.65rem;
+[data-agui-theme='deepsense'] .agui-timeline {
+    --agui-text-line: 1.65rem;
 }
 
 /* Block labels ("reasoning", "reference", "connections") in the sans face. They keep the

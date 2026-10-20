@@ -1,6 +1,6 @@
 /**
- * MessageActions — the thumbs under a finished assistant message, and the note a thumbs-down can
- * carry.
+ * MessageActions — the actions under a finished assistant message: the thumbs, the note a
+ * thumbs-down can carry, and any further actions a host adds (`messageActions`).
  *
  * Two deliberate shapes here:
  *
@@ -13,10 +13,15 @@
  * `pending` disables both thumbs while a write is in flight, so a double-click can't race itself.
  * The lit state is owned by the caller (it reflects what the *server* holds), so an optimistic
  * update that fails is reverted by the caller and the button honestly goes back out.
+ *
+ * Feedback and extra actions are independent: with no `feedback` there are no thumbs, with no
+ * `actions` the area is exactly the thumbs, and the caller renders this only when it has one.
  */
 import { useEffect, useRef, useState } from 'react'
 import type { MessageFeedback, Rating } from '@ragbits/agui'
 import type { FeedbackApi } from '../../feedback'
+import type { MessageActionItem } from '../../messageActions'
+import { Icon } from '../Icon'
 
 const CATEGORY_LABELS: Record<string, string> = {
     incorrect: 'Incorrect',
@@ -34,12 +39,15 @@ export function MessageActions({
     feedback,
     rating,
     pending = false,
+    actions,
 }: {
     messageId: string
-    feedback: FeedbackApi
+    feedback?: FeedbackApi
     /** The rating the server currently holds for this message, if any. */
     rating?: MessageFeedback
     pending?: boolean
+    /** Further actions for this message, already filtered to the ones visible on it. */
+    actions?: readonly MessageActionItem[]
 }) {
     // The note form opens when the user just pressed 👎 — not on a down-rating restored from the
     // server (they already had their chance to elaborate; re-opening it on every reload is nagging).
@@ -53,6 +61,7 @@ export function MessageActions({
     }, [noteOpen])
 
     const press = (next: Rating) => {
+        if (feedback === undefined) return
         if (rating?.rating === next) {
             // Pressing the lit thumb again takes the rating back.
             setNoteOpen(false)
@@ -66,7 +75,7 @@ export function MessageActions({
     }
 
     const saveNote = () => {
-        feedback.onRate(messageId, 'down', {
+        feedback?.onRate(messageId, 'down', {
             category: category || null,
             comment: comment.trim() || null,
         })
@@ -76,7 +85,7 @@ export function MessageActions({
     return (
         <div className="agui-actions">
             <div className="agui-actions-row">
-                {feedback.allowUp && (
+                {feedback?.allowUp && (
                     <button
                         type="button"
                         className="agui-action"
@@ -88,7 +97,7 @@ export function MessageActions({
                         <ThumbIcon />
                     </button>
                 )}
-                {feedback.allowDown && (
+                {feedback?.allowDown && (
                     <button
                         type="button"
                         className="agui-action"
@@ -100,14 +109,26 @@ export function MessageActions({
                         <ThumbIcon down />
                     </button>
                 )}
-                {rating?.comment && !noteOpen && (
+                {actions?.map((action) => (
+                    <button
+                        key={action.id}
+                        type="button"
+                        className={action.icon ? 'agui-action' : 'agui-action agui-action-text'}
+                        aria-label={action.icon ? action.label : undefined}
+                        title={action.label}
+                        onClick={() => action.onSelect(messageId)}
+                    >
+                        {typeof action.icon === 'string' ? <Icon name={action.icon} /> : (action.icon ?? action.label)}
+                    </button>
+                ))}
+                {feedback !== undefined && rating?.comment && !noteOpen && (
                     <span className="agui-action-note" title={rating.comment}>
                         note saved
                     </span>
                 )}
             </div>
 
-            {noteOpen && (
+            {feedback !== undefined && noteOpen && (
                 <div className="agui-note">
                     {feedback.categories.length > 0 && (
                         <div className="agui-note-categories">

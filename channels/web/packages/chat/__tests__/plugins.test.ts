@@ -84,6 +84,10 @@ describe('mergeSlashCommands', () => {
         expect(mergeSlashCommands(['skills'], {})).toBeUndefined()
     })
 
+    it('reads only what was contributed, whatever a plugin is called', () => {
+        expect(mergeSlashCommands(['constructor', 'toString'], {})).toBeUndefined()
+    })
+
     it("offers every plugin's commands together, in plugin order", () => {
         expect(
             mergeSlashCommands(['app', 'skills'], { skills: [skill], app: [compact] })

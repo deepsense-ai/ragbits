@@ -153,9 +153,18 @@ def context_usage_event(*, used_tokens: int, budget_tokens: int, window_tokens: 
 
 
 def tool_display_event(
-    tool_call_id: str, *, label: str | None = None, detail: str | None = None, failed: bool | None = None
+    tool_call_id: str,
+    *,
+    label: str | None = None,
+    detail: str | None = None,
+    failed: bool | None = None,
+    parent_tool_call_id: str | None = None,
 ) -> CustomEvent:
-    """``ragbits.tool_display`` for a call that has started; the parts left out keep what an earlier one said."""
+    """``ragbits.tool_display`` for a call that has started; the parts left out keep what an earlier one said.
+
+    ``parent_tool_call_id`` names the call this one runs under — a sub-agent's call under its
+    delegation (ADR 0174).
+    """
     value: dict[str, Any] = {"toolCallId": tool_call_id}
     if label is not None:
         value["label"] = label
@@ -163,6 +172,8 @@ def tool_display_event(
         value["detail"] = detail
     if failed is not None:
         value["failed"] = failed
+    if parent_tool_call_id is not None:
+        value["parentToolCallId"] = parent_tool_call_id
     return CustomEvent(name=TOOL_DISPLAY_EVENT, value=value)
 
 

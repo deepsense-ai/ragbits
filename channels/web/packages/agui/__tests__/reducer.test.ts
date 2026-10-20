@@ -19,6 +19,7 @@ import type {
     SubagentsItem,
     TextItem,
     ToolItem,
+    UserItem,
 } from '../src/reducer'
 import type { CustomEvent } from '../src/events'
 import { scenarioByKey, SCENARIOS } from '../src/fixtures'
@@ -423,6 +424,32 @@ describe('foldLog', () => {
         expect(messagesOfConversation(conv)).toHaveLength(4)
     })
 
+    it('marks a user message of a snapshot that carries no id as not stored', () => {
+        const conv = foldLog([
+            {
+                type: 'MESSAGES_SNAPSHOT',
+                messages: [
+                    { id: 'u1', role: 'user', content: 'has an id' },
+                    { role: 'user', content: 'has none' },
+                ],
+            } as never,
+        ])
+        const [named, anonymous] = conv.items as UserItem[]
+        expect(named.stored).toBeUndefined()
+        expect(anonymous.stored).toBe(false)
+        expect(anonymous.id).toMatch(/^snapshot-/)
+    })
+
+    it('carries a USER_MESSAGE entry\'s stored flag onto its item only when false', () => {
+        const conv = foldLog([
+            { type: 'USER_MESSAGE', id: 'a', content: 'x' },
+            { type: 'USER_MESSAGE', id: 'b', content: 'y', stored: false },
+        ])
+        const [a, b] = conv.items as UserItem[]
+        expect(a).not.toHaveProperty('stored')
+        expect(b.stored).toBe(false)
+    })
+
     it('keeps unknown event types visible as fallback items', () => {
         const conv = foldLog([
             { type: 'SOME_FUTURE_EVENT', payload: 42 } as never,
@@ -783,6 +810,13 @@ describe('ragbits.tool_display', () => {
         const items = foldLog([display({ toolCallId: 'c1', label: 'Google Drive' }), start]).items
         expect(items).toHaveLength(1)
         expect(items[0]).not.toHaveProperty('label')
+    })
+
+    it('keeps the call a nested call runs under, but never the call itself', () => {
+        const nested = foldLog([start, display({ toolCallId: 'c1', parentToolCallId: 'agent' })]).items
+        expect(nested[0]).toMatchObject({ parentToolCallId: 'agent' })
+        const own = foldLog([start, display({ toolCallId: 'c1', parentToolCallId: 'c1' })]).items
+        expect(own[0]).not.toHaveProperty('parentToolCallId')
     })
 
     it('ignores an empty label or detail', () => {

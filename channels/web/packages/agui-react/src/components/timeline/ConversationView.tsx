@@ -17,7 +17,7 @@
  * centred on the first line of its block. Consecutive tool calls are one node
  * and the run's references one Sources node, so a busy turn stays short.
  */
-import { memo, useMemo, type ReactNode } from 'react'
+import { memo, useMemo, useRef, type ReactNode } from 'react'
 import type {
     ConfirmationDecision,
     CustomEvent,
@@ -27,9 +27,12 @@ import type {
     ReferenceItem,
     ToolItem,
     TurnPhase,
+    UserItem,
 } from '@ragbits/agui'
 import { categoryOfEvent } from '@ragbits/agui'
 import type { FeedbackApi } from '../../feedback'
+import type { MessageActionItem } from '../../messageActions'
+import type { TurnSelectionApi } from '../../selection'
 import { useAguiRenderers } from '../../registry'
 import { EventCard } from '../events/EventCard'
 import { MessageActions } from './MessageActions'
@@ -65,6 +68,20 @@ export interface ConversationViewProps {
     ratings?: ReadonlyMap<string, MessageFeedback>
     /** Message ids whose rating is mid-flight; their thumbs are disabled against double-clicks. */
     pendingRatings?: ReadonlySet<string>
+    /**
+     * Further actions beside the thumbs under every finished assistant answer; they render with or
+     * without `feedback`. Keep each action's identity stable: a row re-renders when the actions
+     * visible on its answer change (`isVisible`, called per finished answer per render, so keep it
+     * O(1)), not for the others'; the array itself may be rebuilt.
+     */
+    messageActions?: readonly MessageActionItem[]
+    /**
+     * Let the reader pick turns: while `selection.active`, every user turn gets a checkbox in the
+     * gutter. Omit for the plain timeline, which renders exactly as without the seam.
+     */
+    selection?: TurnSelectionApi
+    /** The selected turns, by user item id. A selected turn is marked with the run that answers it. */
+    selected?: ReadonlySet<string>
     /**
      * How far the turn in flight has got, which decides whether a pending row trails the
      * timeline. Omitted — every read-only render: replay, fixtures, the event browser — shows
@@ -252,16 +269,27 @@ function Node({
     category,
     live,
     className,
+    gutter,
+    selected,
     children,
 }: {
     kind: string
     category: string | undefined
     live: boolean
     className?: string
+    /** The selection checkbox: its presence is what turns the row's third column on. */
+    gutter?: ReactNode
+    selected?: boolean
     children: ReactNode
 }) {
     return (
-        <li className={className ? `agui-row ${className}` : 'agui-row'} data-kind={kind}>
+        <li
+            className={className ? `agui-row ${className}` : 'agui-row'}
+            data-kind={kind}
+            data-selecting={gutter ? 'true' : undefined}
+            data-selected={gutter && selected ? 'true' : undefined}
+        >
+            {gutter}
             <span aria-hidden className="agui-spine">
                 <SpineIcon category={category} live={live} />
             </span>
@@ -270,11 +298,50 @@ function Node({
     )
 }
 
+/** Longest stretch of the turn's own words an unnamed checkbox is labelled with. */
+const SELECT_LABEL_WORDS = 60
+
 /**
- * Feedback hangs off the ROW, not off TextBlock: block renderers are overridable through the
- * registry, and an app that ships its own text renderer must not silently lose the thumbs. A
- * message can only be rated once it is finished — a half-streamed reply is not a thing anyone has
- * an opinion about yet.
+ * The checkbox in a user row's free left column. It lives here, not in `UserBlock`, so an app that
+ * overrides the `user` block keeps it. A click carries Shift for a range; Space on the focused
+ * checkbox is a click, so the keyboard gets the same two gestures. The tick is the selected state
+ * on its own: the highlight around the turn is a second cue, never the only one.
+ */
+function TurnCheckbox({
+    item,
+    selection,
+    selected,
+}: {
+    item: UserItem
+    selection: TurnSelectionApi
+    selected: boolean
+}) {
+    const selectable = item.stored !== false && (selection.isSelectable?.(item.id) ?? true)
+    const label =
+        selection.describe?.(item.id) ??
+        `Select turn: ${item.text.slice(0, SELECT_LABEL_WORDS)}`
+    return (
+        <span className="agui-select">
+            <input
+                type="checkbox"
+                className="agui-select-box"
+                checked={selected}
+                disabled={!selectable}
+                aria-label={label}
+                onChange={noop}
+                onClick={(event) => selection.onToggle(item.id, { range: event.shiftKey })}
+            />
+        </span>
+    )
+}
+
+function noop(): void {}
+
+/**
+ * Feedback and message actions hang off the ROW, not off TextBlock: block renderers are
+ * overridable through the registry, and an app that ships its own text renderer must not silently
+ * lose the thumbs. A message can only be rated or acted on once it is finished — a half-streamed
+ * reply is not a thing anyone has an opinion about yet.
  *
  * A failed run gets no thumbs — an error has no answer quality to rate. Reporting a crash goes
  * through the widget's header Report button, not an inline affordance here.
@@ -285,29 +352,43 @@ const Row = memo(function Row({
     feedback,
     rating,
     ratingPending,
+    actions,
+    selection,
+    selected,
 }: {
     item: TimelineItem
     onRespondToConfirmation?: (id: string, confirmed: boolean) => void
     feedback?: FeedbackApi
     rating?: MessageFeedback
     ratingPending?: boolean
+    /** The actions visible on this message, already filtered; absent when there are none. */
+    actions?: readonly MessageActionItem[]
+    selection?: TurnSelectionApi
+    selected?: boolean
 }) {
-    const showRating =
-        feedback !== undefined && item.kind === 'text' && !item.streaming
+    const showActions =
+        item.kind === 'text' && !item.streaming && (feedback !== undefined || actions !== undefined)
     return (
         <Node
             kind={item.kind}
             category={categoryOf(item)}
             live={isLive(item)}
             className={item.kind === 'user' ? 'agui-row-user' : undefined}
+            gutter={
+                item.kind === 'user' && selection !== undefined ? (
+                    <TurnCheckbox item={item} selection={selection} selected={selected === true} />
+                ) : undefined
+            }
+            selected={selected}
         >
             <ItemBody item={item} onRespondToConfirmation={onRespondToConfirmation} />
-            {showRating && (
+            {showActions && item.kind === 'text' && (
                 <MessageActions
                     messageId={item.messageId}
                     feedback={feedback}
                     rating={rating}
                     pending={ratingPending}
+                    actions={actions}
                 />
             )}
         </Node>
@@ -361,12 +442,37 @@ interface RowProps {
     feedback?: FeedbackApi
     ratings?: ReadonlyMap<string, MessageFeedback>
     pendingRatings?: ReadonlySet<string>
+    messageActions?: readonly MessageActionItem[]
+    /** Only while the selection seam is active: inactive reads as absent all the way down. */
+    selection?: TurnSelectionApi
+    selected?: ReadonlySet<string>
+}
+
+/** `list`, or the list this hook returned last time when that one holds the same items: a row
+ *  handed it re-renders only when what it shows changes. Writing the ref while rendering is safe
+ *  here — the value it settles on is a pure function of `list` and the previous value. */
+function useSameList<T>(list: readonly T[] | undefined): readonly T[] | undefined {
+    const held = useRef(list)
+    const previous = held.current
+    if (list !== previous && !(list && previous && sameItems(list, previous))) held.current = list
+    return held.current
 }
 
 function ItemRow({ item, rowProps }: { item: TimelineItem; rowProps: RowProps }) {
     // Index the maps HERE, not inside the row: a memoized row that received the whole map would
     // re-render every time any message anywhere got rated.
     const messageId = item.kind === 'text' ? item.messageId : undefined
+    const selectable = item.kind === 'user' && rowProps.selection ? item : undefined
+    // The same for the actions: ask `isVisible` HERE and hand the row only the actions visible on
+    // ITS message, kept as the same list while they are the same objects — so a change that
+    // touches one message (or a rebuilt array around unchanged actions) re-renders that row, not
+    // every row. `isVisible` runs for every finished message on every render of the view: keep it
+    // O(1).
+    const visible =
+        item.kind === 'text' && !item.streaming
+            ? rowProps.messageActions?.filter((action) => action.isVisible?.(item.messageId) ?? true)
+            : undefined
+    const actions = useSameList(visible?.length ? visible : undefined)
     return (
         <Row
             item={item}
@@ -374,6 +480,9 @@ function ItemRow({ item, rowProps }: { item: TimelineItem; rowProps: RowProps })
             feedback={rowProps.feedback}
             rating={messageId ? rowProps.ratings?.get(messageId) : undefined}
             ratingPending={messageId ? rowProps.pendingRatings?.has(messageId) : false}
+            actions={actions}
+            selection={selectable ? rowProps.selection : undefined}
+            selected={selectable ? rowProps.selected?.has(selectable.id) === true : undefined}
         />
     )
 }
@@ -389,16 +498,19 @@ function pendingOf(run: Run, phase: TurnPhase | undefined): TurnPhase | undefine
 function RunView({
     run,
     pending,
+    selected,
     waitingReason,
     rowProps,
 }: {
     run: Run
     pending?: TurnPhase
+    /** The turn this run answers is selected. */
+    selected?: boolean
     waitingReason?: string | null
     rowProps: RowProps
 }) {
     return (
-        <li className="agui-run">
+        <li className="agui-run" data-selected={selected ? 'true' : undefined}>
             <ol className="agui-run-steps">
                 {run.steps.map((step) =>
                     step.kind === 'tools' ? (
@@ -424,6 +536,9 @@ export function ConversationView({
     feedback,
     ratings,
     pendingRatings,
+    messageActions,
+    selection,
+    selected,
     phase,
     waitingReason,
 }: ConversationViewProps) {
@@ -434,7 +549,17 @@ export function ConversationView({
         () => segmentsOf(items, { groupTools, groupReferences }),
         [items, groupTools, groupReferences]
     )
-    const rowProps: RowProps = { onRespondToConfirmation, feedback, ratings, pendingRatings }
+    // An inactive seam is an absent one: no prop below ever sees it, so rows stay as they were.
+    const selecting = selection?.active ? selection : undefined
+    const rowProps: RowProps = {
+        onRespondToConfirmation,
+        feedback,
+        ratings,
+        pendingRatings,
+        messageActions,
+        selection: selecting,
+        selected,
+    }
     const busy = phase !== undefined && phase !== 'idle'
     // A turn waiting on its first event still gets its run, keyed as its events' run will be and
     // in the same list, so the run the events fill is this one rather than a new mount.
@@ -444,21 +569,29 @@ export function ConversationView({
             ? [...segments, emptyRun(runKeyAfter(lastSegment?.item))]
             : segments
     const last = shown[shown.length - 1]
+    // A run belongs to the turn whose user item came last before it (a compaction between them
+    // does not end the turn); a run before any user item answers no turn.
+    let turnId: string | undefined
     return (
         <ol className="agui-timeline">
-            {shown.map((segment) =>
-                segment.kind === 'run' ? (
+            {shown.map((segment) => {
+                if (segment.kind === 'item') {
+                    if (segment.item.kind === 'user') turnId = segment.item.id
+                    return <ItemRow key={segment.item.key} item={segment.item} rowProps={rowProps} />
+                }
+                return (
                     <RunView
                         key={segment.key}
                         run={segment}
                         pending={busy && segment === last ? pendingOf(segment, phase) : undefined}
+                        selected={
+                            selecting !== undefined && turnId !== undefined && selected?.has(turnId)
+                        }
                         waitingReason={waitingReason}
                         rowProps={rowProps}
                     />
-                ) : (
-                    <ItemRow key={segment.item.key} item={segment.item} rowProps={rowProps} />
                 )
-            )}
+            })}
         </ol>
     )
 }

@@ -24,6 +24,7 @@ app.use(
 
 The row is the record; deliveries are outlets it is handed to afterwards, in order, each
 best-effort and none retried. A delivery sees the conversation's transcript only with the filer's
-consent. The entry point configures none. See
+consent, and only the turns the filer selected when the report names `message_ids`
+([ADR 0173](../../docs/adr/0173-a-report-may-select-the-turns-it-shares-and-no-delivery-widens-that-consent.md)). The entry point configures none. See
 [ADR 0115](../../docs/adr/0115-a-filed-report-is-handed-to-configured-deliveries-after-the-row.md)
 and [Bug reports](../../docs/how-to/extensions/accept_bug_reports.md).

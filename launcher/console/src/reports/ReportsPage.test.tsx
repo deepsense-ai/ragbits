@@ -138,6 +138,25 @@ describe("whether a report opens its conversation", () => {
     ).toBe(false);
   });
 
+  /** A selection is consent to part of the conversation: the link opens the whole of it, so the
+   *  row says how many messages were shared instead of offering it. */
+  it("offers no link to a conversation the filer shared only in part", () => {
+    const partial = report({ selected_message_count: 3 });
+
+    expect(reportOpensConversation(partial)).toBe(false);
+    expect(noLinkReason(partial)).toBe("3 messages selected");
+    expect(noLinkReason(report({ selected_message_count: 1 }))).toBe(
+      "1 message selected",
+    );
+  });
+
+  it("treats a row from a project that sends no count as a whole share", () => {
+    expect(reportOpensConversation(report({ selected_message_count: 0 }))).toBe(
+      true,
+    );
+    expect(reportOpensConversation(report())).toBe(true);
+  });
+
   /** An erasure nulls the id and forces the flag false, so a scrubbed report links nowhere. */
   it("offers nothing once the conversation is erased away", () => {
     expect(
@@ -173,6 +192,31 @@ describe("whether a report opens its conversation", () => {
 });
 
 describe("the page", () => {
+  it("offers the link to a whole share and the count to a partial one", async () => {
+    const { fetcher } = serving(
+      listing([
+        { ...report(), description: "whole share" },
+        {
+          ...report({ id: "2", selected_message_count: 2 }),
+          description: "partial share",
+        },
+      ]),
+    );
+    vi.stubGlobal("fetch", fetcher);
+
+    render(<ReportsPage openConversation={() => {}} />);
+    fireEvent.click(await screen.findByRole("button", { name: "whole share" }));
+    expect(screen.getByText("open the conversation →")).toBeInTheDocument();
+    cleanup();
+
+    render(<ReportsPage openConversation={() => {}} />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "partial share" }),
+    );
+    expect(screen.queryByText("open the conversation →")).toBeNull();
+    expect(screen.getByText("2 messages selected")).toBeInTheDocument();
+  });
+
   it("lists the page the launcher answered with", async () => {
     const { fetcher } = serving(
       listing([

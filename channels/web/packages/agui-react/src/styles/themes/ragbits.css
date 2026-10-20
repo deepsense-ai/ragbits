@@ -100,11 +100,10 @@
 }
 
 /* Assistant text is plain full-width copy on the page background. */
-[data-agui-theme='ragbits'] .agui-text {
-    font-size: 1rem;
-    line-height: 1.5rem;
+[data-agui-theme='ragbits'] .agui-timeline {
+    --agui-text-size: 1rem;
+    --agui-text-line: 1.5rem;
 }
-
 /* Follow-up suggestions: HeroUI flat-button pills (12 px radius, soft gray). */
 [data-agui-theme='ragbits'] .agui-chip {
     border: none;
@@ -191,7 +190,7 @@
 /* Node offsets for this theme's line heights and padded plan and bubble (base.css, "Where each
    block's first line sits"). */
 [data-agui-theme='ragbits'] .agui-timeline {
-    --agui-node-offset-text: 0;
+    --agui-node-offset-text: 0px;
     --agui-node-offset-user: 0.875rem;
     --agui-node-offset-plan: 1.09rem;
 }

@@ -415,3 +415,7 @@ def test_tool_display_event_sends_only_the_parts_it_is_given():
         "detail": "Searching",
     }
     assert tool_display_event("c1", failed=True).value == {"toolCallId": "c1", "failed": True}
+    assert tool_display_event("c1", parent_tool_call_id="agent").value == {
+        "toolCallId": "c1",
+        "parentToolCallId": "agent",
+    }

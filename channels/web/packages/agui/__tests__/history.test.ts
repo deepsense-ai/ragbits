@@ -98,6 +98,43 @@ describe('HistoryClient.rename', () => {
     })
 })
 
+describe('HistoryClient.reportBug', () => {
+    const bodyOf = (fetchMock: ReturnType<typeof mockFetch>) =>
+        JSON.parse(String((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body))
+
+    it('sends the selected message ids beside the consent', async () => {
+        const fetchMock = mockFetch(201, { id: 4 })
+        await new HistoryClient({ baseUrl: 'http://x' }).reportBug({
+            kind: 'bug',
+            description: 'wrong',
+            conversationId: 'c1',
+            includeConversation: true,
+            messageIds: ['u1', 'a1'],
+        })
+        expect(bodyOf(fetchMock)).toMatchObject({
+            conversation_id: 'c1',
+            include_conversation: true,
+            message_ids: ['u1', 'a1'],
+        })
+    })
+
+    it('hands back the conversation a delivery shared', async () => {
+        mockFetch(201, { id: 4, status: 'new', external_ref: null, shared_conversation_id: 'c-copy' })
+        const filed = await new HistoryClient({ baseUrl: 'http://x' }).reportBug({ kind: 'bug', description: 'wrong' })
+        expect(filed.shared_conversation_id).toBe('c-copy')
+    })
+
+    it('leaves message_ids out when nothing is selected, so an older server still takes the report', async () => {
+        const fetchMock = mockFetch(201, { id: 4 })
+        const client = new HistoryClient({ baseUrl: 'http://x' })
+        await client.reportBug({ kind: 'bug', description: 'wrong', conversationId: 'c1', includeConversation: true })
+        await client.reportBug({ kind: 'bug', description: 'wrong', messageIds: [] })
+        for (const call of fetchMock.mock.calls) {
+            expect(JSON.parse(String((call as unknown as [string, RequestInit])[1].body))).not.toHaveProperty('message_ids')
+        }
+    })
+})
+
 describe('HistoryClient.rate', () => {
     it('sends the rating without category or comment when no detail is given, so an in-flight note survives', async () => {
         const fetchMock = mockFetch(200)
@@ -225,6 +262,23 @@ describe('HistoryClient sharing (ADR 0017)', () => {
             { type: 'USER_MESSAGE', id: 'u1', content: 'from bob', authorName: 'Bob Chen' },
             { type: 'USER_MESSAGE', id: 'u2', content: 'from the owner' },
         ])
+    })
+
+    it('load marks a turn with no stored message id, whose id the client has to make up', async () => {
+        mockFetch(200, {
+            turns: [
+                { user: { message_id: 'u1', content: 'stored' }, events: [] },
+                { user: { content: 'recorded before message ids' }, events: [] },
+            ],
+            feedback: {},
+            owned: true,
+            permission: 'admin',
+        })
+        const replay = await new HistoryClient({ baseUrl: 'http://x' }).load('c1')
+        const [stored, legacy] = replay.entries as Array<{ id: string; stored?: boolean }>
+        expect(stored).not.toHaveProperty('stored')
+        expect(legacy.stored).toBe(false)
+        expect(legacy.id).not.toBe('u1')
     })
 
     it('invite returns a granted result for a known user', async () => {

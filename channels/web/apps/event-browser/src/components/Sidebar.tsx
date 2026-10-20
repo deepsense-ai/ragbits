@@ -126,6 +126,19 @@ export function Sidebar({ route }: { route: string[] }) {
                     ))}
                 </ul>
             </section>
+
+            <section className="mt-6">
+                <h2 className="mb-1.5 px-2 text-[11px] font-medium tracking-[0.08em] text-ink-faint uppercase">
+                    Seams
+                </h2>
+                <ul>
+                    <li>
+                        <NavLink href="#/selection" active={section === 'selection'} mono={false}>
+                            Turn selection
+                        </NavLink>
+                    </li>
+                </ul>
+            </section>
         </nav>
     )
 }

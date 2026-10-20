@@ -11,7 +11,8 @@ from rb2.serve.identity import Principal, get_principal
 # silently become a required *query* parameter. The package imports this module lazily, from
 # inside ``bugreports()``, so there is no cycle.
 from . import BugReportRequest, bug_reports_per_hour
-from .delivery import FiledReport, deliver_report, first_external_ref
+from .deliveries import can_share_selection
+from .delivery import FiledReport, deliver_report, first_external_ref, shared_conversation_id
 from .options import BugReportOptions
 from .store import BugReportStore, BugReportThrottled
 from .transcript import load_transcript
@@ -38,11 +39,37 @@ def bugreports_router(options: BugReportOptions) -> APIRouter:
 
         The row is the outcome. What follows it — the deliveries — runs after the commit and cannot
         undo it: a tracker that is down loses its copy and the report stays filed, answered 201, with
-        whatever ``external_ref`` the deliveries that did succeed produced.
+        whatever ``external_ref`` the deliveries that did succeed produced. ``shared_conversation_id``
+        names the conversation a delivery shared for the report (the source after a whole-conversation
+        share, a copy an application made of a selection), ``null`` when none did.
         """
         db = request.app.state.db
         if options.policy is not None:
             await options.policy.validate(db, principal, body)
+        if body.message_ids and not can_share_selection(options.deliveries):
+            raise HTTPException(
+                status_code=422,
+                detail="this server shares a report's conversation whole, by invite; it cannot share a selection",
+            )
+        # The transcript exists for a delivery only under consent — the same flag the row records.
+        # Without it nothing is even read. It is read before the row so a selection too large to
+        # deliver is refused (422) rather than filed and then dropped by every delivery.
+        transcript = None
+        if options.deliveries and body.include_conversation and body.conversation_id is not None:
+            transcript = await load_transcript(
+                db,
+                principal.tenant_key,
+                body.conversation_id,
+                principal.user_id,
+                max_turns=options.max_transcript_turns,
+                allow_null_owner=principal.anonymous,
+                message_ids=body.message_ids,
+            )
+            if body.message_ids and transcript is not None and transcript.chars > options.max_transcript_chars:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"the selection holds more than {options.max_transcript_chars} characters; select fewer",
+                )
         store = BugReportStore(db)
         try:
             report_id = await store.ainsert_bug_report(
@@ -56,6 +83,7 @@ def bugreports_router(options: BugReportOptions) -> APIRouter:
                 hourly_limit=bug_reports_per_hour(),
                 allow_null_owner=principal.anonymous,
                 message_id=body.message_id,
+                message_ids=body.message_ids,
             )
         except BugReportThrottled:
             raise HTTPException(
@@ -67,6 +95,7 @@ def bugreports_router(options: BugReportOptions) -> APIRouter:
             raise HTTPException(status_code=404, detail="unknown conversation")
 
         external_ref: str | None = None
+        shared_id: str | None = None
         if options.deliveries:
             row = await store.aget_report(principal.tenant_key, report_id)
             report = FiledReport(
@@ -80,23 +109,13 @@ def bugreports_router(options: BugReportOptions) -> APIRouter:
                 diagnostics=body.diagnostics.model_dump(exclude_none=True) if body.diagnostics else None,
                 filer=principal,
                 created_at=row["created_at"] if row is not None else None,  # type: ignore[arg-type]
+                message_ids=tuple(body.message_ids),
             )
-            # The transcript exists for a delivery only under consent — the same flag the row
-            # records. Without it nothing is even read.
-            transcript = None
-            if body.include_conversation and body.conversation_id is not None:
-                transcript = await load_transcript(
-                    db,
-                    principal.tenant_key,
-                    body.conversation_id,
-                    principal.user_id,
-                    max_turns=options.max_transcript_turns,
-                    allow_null_owner=principal.anonymous,
-                )
             results = await deliver_report(options.deliveries, report, transcript)
             external_ref = first_external_ref(results)
+            shared_id = shared_conversation_id(results)
             if external_ref is not None:
                 await store.aset_external_ref(principal.tenant_key, report_id, external_ref)
-        return {"id": report_id, "status": "new", "external_ref": external_ref}
+        return {"id": report_id, "status": "new", "external_ref": external_ref, "shared_conversation_id": shared_id}
 
     return router

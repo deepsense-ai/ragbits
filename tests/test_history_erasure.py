@@ -501,6 +501,29 @@ def test_erase_scrubs_but_keeps_bug_report(db_conn, tenant):
     assert other["user_id"] == "user-2"
 
 
+def test_erase_clears_the_message_selection_with_the_consent_it_belongs_to(db_conn, tenant):
+    _seed(db_conn, tenant, "c-selected")
+    report_id = BugReportStore(db_conn).insert_bug_report(
+        tenant,
+        user_id="user-1",
+        kind="bug",
+        description="this answer is wrong",
+        conversation_id="c-selected",
+        include_conversation=True,
+        message_ids=["m1", "m2"],
+    )
+    with db_conn.read() as view:
+        assert view.get(REPORTS, (tenant, report_id))["message_ids"] == ["m1", "m2"]
+
+    erase_conversation(db_conn, tenant, "c-selected", extension_erasers=EXTENSION_ERASERS)
+
+    with db_conn.read() as view:
+        report = view.get(REPORTS, (tenant, report_id))
+    assert report["message_ids"] == []
+    assert report["include_conversation"] is False and report["conversation_id"] is None
+    assert report["description"] == "this answer is wrong"
+
+
 def test_erased_gravestone_rejects_feedback_and_bug_reports_under_null_owner(db_conn, tenant):
     """Erasure nulls the gravestone's user_id, so under real auth the owner predicate already
     fails on None. But under RAGBITS_AUTH_DISABLED (allow_null_owner=True) a None owner passes

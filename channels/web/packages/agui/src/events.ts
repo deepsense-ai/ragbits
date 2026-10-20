@@ -457,6 +457,9 @@ export interface ToolDisplayPayload {
     detail?: string
     /** The call returned an error rather than a result. */
     failed?: boolean
+    /** The call this one runs under (a sub-agent's call under its delegation); shown nested in it.
+     *  Send it right after the call's `TOOL_CALL_START`: until it arrives the call shows on its own. */
+    parentToolCallId?: string
 }
 
 export interface ModelUsage {

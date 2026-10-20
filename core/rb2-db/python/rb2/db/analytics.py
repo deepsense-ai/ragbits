@@ -100,10 +100,15 @@ def calculation_row(row: dict, *, table: str = "conversations") -> dict:
             }
     event = row.get("event")
     if table == "agui_events" and isinstance(event, dict):
-        # The fact counts only the start marker, custom-event name, or subagent labels.
+        # The fact counts only the start marker, custom-event name, or subagent labels: a SUBAGENTS
+        # card's rows, or a tool display that names the call it runs under (ADR 0174).
         projected = {}
         if row.get("event_type") == "CUSTOM":
             projected = {"name": event.get("name")}
+            value = event.get("value")
+            parent = value.get("parentToolCallId") if isinstance(value, dict) else None
+            if event.get("name") == "ragbits.tool_display" and parent:
+                projected["value"] = {"label": value.get("label"), "parentToolCallId": parent}
         elif row.get("event_type") == "ACTIVITY_SNAPSHOT":
             projected = {"activityType": event.get("activityType")}
             if event.get("activityType") == "SUBAGENTS":

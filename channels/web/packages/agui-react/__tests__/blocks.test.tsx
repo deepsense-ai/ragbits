@@ -1,7 +1,13 @@
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { ImageItem, ReferenceItem, UserItem } from '@ragbits/agui'
-import { ImageBlock, ReferenceBlock, UserBlock } from '../src/components/timeline/blocks'
+import type { ImageItem, ReasoningItem, ReferenceItem, UserItem } from '@ragbits/agui'
+import {
+    ImageBlock,
+    ReasoningBlock,
+    ReferenceBlock,
+    UserBlock,
+} from '../src/components/timeline/blocks'
+import { plainText } from '../src/components/Markdown'
 import { AguiProvider } from '../src/registry'
 
 afterEach(() => {
@@ -89,5 +95,53 @@ describe('UserBlock text', () => {
         )
         expect(container.querySelector('.agui-user-text mark')).toHaveTextContent('client')
         expect(container.querySelector('.agui-user-text')).not.toHaveTextContent('⟦')
+    })
+})
+
+describe('ReasoningBlock renders its summary as markdown', () => {
+    const summary = '**Checking divisibility**\n\n- try `2`\n- try 3'
+
+    function reasoning(streaming: boolean): ReasoningItem {
+        return { kind: 'reasoning', key: 'k', messageId: 'm', text: summary, streaming }
+    }
+
+    it('formats the open body while streaming', async () => {
+        const { container } = render(<ReasoningBlock item={reasoning(true)} />)
+        await waitFor(() => {
+            const body = container.querySelector('.agui-reasoning-body')
+            expect(body?.querySelector('strong')?.textContent).toBe('Checking divisibility')
+            expect(body?.querySelectorAll('li')).toHaveLength(2)
+            expect(body?.querySelector('code')?.textContent).toBe('2')
+        })
+        expect(container.querySelector('.agui-caret')).not.toBeNull()
+    })
+
+    it('formats a replayed body once reopened', () => {
+        const { container } = render(<ReasoningBlock item={reasoning(false)} />)
+        fireEvent.click(screen.getByRole('button'))
+        expect(container.querySelector('.agui-reasoning-body strong')).not.toBeNull()
+        expect(container.querySelector('.agui-caret')).toBeNull()
+    })
+
+    it('shows the folded preview as plain text, with no markdown markers', () => {
+        const { container } = render(<ReasoningBlock item={reasoning(false)} />)
+        expect(container.querySelector('.agui-reasoning-preview')?.textContent).toBe(
+            'Checking divisibility try 2 try 3'
+        )
+    })
+})
+
+describe('plainText', () => {
+    it.each([
+        ['**Bold** and _em_ with `code`', 'Bold and em with code'],
+        ['## Heading\n\nBody text', 'Heading Body text'],
+        ['1. one\n2. two', 'one two'],
+        ['[a link](https://example.com) and ![alt](x.png)', 'a link and alt'],
+        ['a\nb', 'a b'],
+        ['```\nconst x = 1\n```', 'const x = 1'],
+        ['5 \\* 3 < 7 & <b>tag</b>', '5 * 3 < 7 & tag'],
+        ['AT&amp;T &copy; x &lt; y, but `&amp;` in code', 'AT&T © x < y, but &amp; in code'],
+    ])('strips %j to %j', (markdown, expected) => {
+        expect(plainText(markdown)).toBe(expected)
     })
 })

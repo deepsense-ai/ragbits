@@ -423,6 +423,7 @@ def test_config_flags_and_health(client, monkeypatch):
     bugreports = config["features"]["bugreports"]
     assert bugreports["enabled"] is True
     assert set(bugreports["kinds"]) == {"bug", "feedback"}
+    assert bugreports["selection"] is True
 
 
 def test_unknown_conversation_404s(client):
@@ -715,6 +716,113 @@ def test_bug_report_cannot_attach_a_same_tenant_strangers_conversation(client, m
         json={"kind": "bug", "description": "look at this", "conversation_id": "conv-secret"},
     )
     assert response.status_code == 201
+
+
+def test_bug_report_selection_is_stored_distinct_and_in_order(client, db_conn, tenant):
+    client.post("/agui", json=_run_payload("conv-sel", "hello"))
+    response = client.post(
+        "/api/bug-reports",
+        json={
+            "description": "this answer",
+            "conversation_id": "conv-sel",
+            "include_conversation": True,
+            "message_ids": ["m1", "u1", "m1"],
+        },
+    )
+    assert response.status_code == 201
+    assert _report_row(db_conn, tenant, response.json()["id"])["message_ids"] == ["m1", "u1"]
+
+
+@pytest.mark.parametrize(
+    "message_ids",
+    [["m"] * 101 + ["x"], [f"m{n}" for n in range(101)], ["x" * 201], [""], "m1", [1]],
+    ids=["too-many-duplicates", "too-many", "id-too-long", "empty-id", "not-a-list", "not-strings"],
+)
+def test_bug_report_selection_is_bounded_with_a_422(client, db_conn, tenant, message_ids):
+    client.post("/agui", json=_run_payload("conv-sel", "hello"))
+    response = client.post(
+        "/api/bug-reports",
+        json={
+            "description": "this answer",
+            "conversation_id": "conv-sel",
+            "include_conversation": True,
+            "message_ids": message_ids,
+        },
+    )
+    assert response.status_code == 422
+    with db_conn.read() as view:
+        assert view.prefix(REPORTS, tenant) == []
+
+
+def test_bug_report_selection_accepts_the_bounds_exactly(client, db_conn, tenant):
+    client.post("/agui", json=_run_payload("conv-sel", "hello"))
+    ids = ["x" * 200] + [f"m{n}" for n in range(99)]
+    response = client.post(
+        "/api/bug-reports",
+        json={
+            "description": "this answer",
+            "conversation_id": "conv-sel",
+            "include_conversation": True,
+            "message_ids": ids,
+        },
+    )
+    assert response.status_code == 201
+    assert _report_row(db_conn, tenant, response.json()["id"])["message_ids"] == ids
+
+
+def test_bug_report_still_forbids_unknown_fields(client):
+    response = client.post("/api/bug-reports", json={"description": "x", "message_ids": [], "tenant_id": "other"})
+    assert response.status_code == 422
+
+
+@pytest.mark.parametrize(
+    ("conversation_id", "include_conversation"),
+    [(None, True), ("conv-sel", False)],
+    ids=["no-conversation", "no-consent"],
+)
+def test_bug_report_selection_without_a_conversation_and_consent_is_coerced_away(
+    client, db_conn, tenant, conversation_id, include_conversation
+):
+    client.post("/agui", json=_run_payload("conv-sel", "hello"))
+    response = client.post(
+        "/api/bug-reports",
+        json={
+            "description": "this answer",
+            "conversation_id": conversation_id,
+            "include_conversation": include_conversation,
+            "message_ids": ["m1"],
+        },
+    )
+    assert response.status_code == 201
+    row = _report_row(db_conn, tenant, response.json()["id"])
+    assert row["message_ids"] == [] and row["include_conversation"] is False
+
+
+def test_bug_report_selection_cannot_reach_someone_elses_conversation(client, db_conn, tenant, monkeypatch):
+    monkeypatch.setenv("RAGBITS_USER_ID", "alice")
+    client.post("/agui", json=_run_payload("conv-secret", "my private question"))
+    monkeypatch.setenv("RAGBITS_USER_ID", "bob")
+    response = client.post(
+        "/api/bug-reports",
+        json={
+            "description": "look",
+            "conversation_id": "conv-secret",
+            "include_conversation": True,
+            "message_ids": ["u1"],
+        },
+    )
+    assert response.status_code == 404
+    with db_conn.read() as view:
+        assert view.prefix(REPORTS, tenant) == []
+
+
+def test_replayed_ids_are_the_ids_a_report_selects_by(client):
+    """The chat store holds the user message under the id it sent (`u1`) and a reply under its
+    `messageId` (`m1`); replay reads the same two back from the event log."""
+    client.post("/agui", json=_run_payload("conv-ids", "hello"))
+    (turn,) = _replay(client, "conv-ids").json()["turns"]
+    assert turn["user"]["message_id"] == "u1"
+    assert {event["messageId"] for event in turn["events"] if "messageId" in event} == {"m1"}
 
 
 def test_bug_report_kind_is_bug_or_feedback(client, db_conn, tenant):

@@ -48,15 +48,18 @@ import {
     useChatSelector,
     useMediaQuery,
     type AguiRenderers,
+    type MessageActionItem,
 } from '@ragbits/agui-react'
 import { ShareModal } from './components/ShareModal'
 import {
     activeChatPlugins,
+    mergeMessageActions,
     mergeSlashCommands,
     renderersOf,
     type ChatPlugin,
     type FeedbackContribution,
     type OpenedConversation,
+    type SelectionContribution,
     type SharedPluginContext,
     type SlashCommand,
 } from './plugins'
@@ -67,6 +70,7 @@ import { ConversationRouteBinding } from './components/ConversationRouteBinding'
 import { Composer, type UploadLimits } from './components/Composer'
 import { EmptyState } from './components/EmptyState'
 import { Header } from './components/Header'
+import { useInert } from './components/useInert'
 import { WorkspacePlaceholders } from './components/Placeholders'
 import { ToastProvider } from './components/Toast'
 import { ScopesLoader, ScopesProvider, type Scopes } from './scopes'
@@ -808,6 +812,112 @@ function Chat({
     // through it, so two features never stack two panels (see extension/surfaces.tsx).
     const shell = useMemo(() => new ShellSurfaces(), [])
 
+    // Whether a plugin's contribution still counts: given by an active plugin for the conversation on
+    // screen. Both seams below (selection, message actions) remember who gave theirs and for which
+    // store, and hand the timeline only what this says is live.
+    const activePluginNames = useMemo(
+        () => new Set(activePlugins.map((plugin) => plugin.name)),
+        [activePlugins]
+    )
+    const isLiveContribution = useCallback(
+        (plugin: string, givenFor: ChatStore) => givenFor === store && activePluginNames.has(plugin),
+        [store, activePluginNames]
+    )
+
+    // The turn-selection seam (a checkbox per turn), filled by a plugin through `ctx.setSelection`.
+    // The slot remembers who set it and for which conversation: what the timeline is handed is
+    // derived, so a switch of conversation, a plugin leaving the active list or a read-only
+    // conversation ends it on that very render — no effect has to win a race against the plugin's
+    // own effects, which run first.
+    const [selectionSlot, setSelectionSlot] = useState<{
+        plugin: string
+        store: ChatStore
+        contribution: SelectionContribution
+    }>()
+    const contributeSelection = useCallback(
+        (plugin: string, contribution: SelectionContribution | undefined) =>
+            setSelectionSlot((held) => {
+                if (contribution !== undefined) return { plugin, store, contribution }
+                return held?.plugin === plugin ? undefined : held
+            }),
+        [store]
+    )
+    const slotLive =
+        selectionSlot !== undefined && isLiveContribution(selectionSlot.plugin, selectionSlot.store)
+    const selectionLive = slotLive && !readOnly
+    const selection = selectionLive ? selectionSlot.contribution : undefined
+    // While turns are being selected the rail and the composer take no input (the header does the
+    // same for itself); the transcript and the plugin's own bar are what is left to act on.
+    const railInertRef = useInert<HTMLElement>(selection !== undefined)
+    const composerInertRef = useInert<HTMLDivElement>(selection !== undefined)
+    // The widget ends a selection on its own account (switch, sign-out, plugin gone, read-only):
+    // forget the slot, so a plugin that comes back does not resurrect it, and tell the plugin, whose
+    // own bar would otherwise stay up with no checkboxes behind it. Read through a ref so the
+    // handlers below, which end it outside a render, notify the same way.
+    const selectionSlotRef = useRef(selectionSlot)
+    useEffect(() => {
+        selectionSlotRef.current = selectionSlot
+    }, [selectionSlot])
+    const endSelection = useCallback(() => {
+        const held = selectionSlotRef.current
+        if (held === undefined) return
+        selectionSlotRef.current = undefined
+        setSelectionSlot(undefined)
+        held.contribution.onEnd?.()
+    }, [])
+    useEffect(() => {
+        if (selectionSlot !== undefined && !selectionLive) endSelection()
+    }, [selectionSlot, selectionLive, endSelection])
+
+    // The message-actions seam (extra buttons beside the thumbs), filled by every plugin through
+    // `ctx.setMessageActions`: one list per plugin, shown together in plugin order. Derived like the
+    // selection above — an entry remembers the conversation it was given for, and what the timeline
+    // is handed leaves out another conversation's, a plugin that left, and a read-only view.
+    const [actionSlots, setActionSlots] = useState<
+        Readonly<Record<string, { store: ChatStore; actions: readonly MessageActionItem[] }>>
+    >({})
+    const contributeMessageActions = useCallback(
+        (plugin: string, actions: readonly MessageActionItem[] | undefined) =>
+            setActionSlots((held) => {
+                if (actions !== undefined) return { ...held, [plugin]: { store, actions } }
+                if (!Object.hasOwn(held, plugin)) return held
+                const { [plugin]: _withdrawn, ...rest } = held
+                return rest
+            }),
+        [store]
+    )
+    const liveActionSlots = useMemo(
+        () =>
+            Object.fromEntries(
+                Object.entries(actionSlots)
+                    .filter(([plugin, slot]) => isLiveContribution(plugin, slot.store))
+                    .map(([plugin, slot]) => [plugin, slot.actions])
+            ),
+        [actionSlots, isLiveContribution]
+    )
+    const messageActions = useMemo(
+        () =>
+            readOnly
+                ? undefined
+                : mergeMessageActions(
+                      activePlugins.map((plugin) => plugin.name),
+                      liveActionSlots
+                  ),
+        [activePlugins, liveActionSlots, readOnly]
+    )
+    // Forget dead entries too, so a plugin that comes back does not resurrect them. Liveness is
+    // judged on the state the updater is given, not on a snapshot from this render: a plugin's own
+    // effect runs first and may already have contributed for the new conversation. `actionSlots` is
+    // a dependency on purpose: a plugin can still call a setter it kept from the last conversation
+    // (a request that resolved after the switch), and that conversation's store comes back on
+    // screen if it was retained mid-run — the entry must go when it lands, not when we switch back.
+    useEffect(() => {
+        setActionSlots((held) => {
+            const kept = Object.entries(held).filter(([plugin, slot]) => isLiveContribution(plugin, slot.store))
+            return kept.length === Object.keys(held).length ? held : Object.fromEntries(kept)
+        })
+    }, [actionSlots, isLiveContribution])
+
     // The context every active plugin's Ui gets (minus its per-plugin featureConfig, which
     // PluginUiHost slices off uiConfig.features).
     // The caller's scopes (`/api/permissions/me`), read once the sign-in gate admits them and
@@ -834,6 +944,9 @@ function Chat({
                 composerAbove: composerSlot,
             },
             setFeedback: onFeedbackContribution,
+            contributeSelection,
+            contributeMessageActions,
+            renderers: pluginRenderers,
             contributeSlashCommands: onSlashCommands,
             onAuthError: onAuthErrorSignal,
             shell,
@@ -855,6 +968,9 @@ function Chat({
             menuSlot,
             composerSlot,
             onFeedbackContribution,
+            contributeSelection,
+            contributeMessageActions,
+            pluginRenderers,
             onSlashCommands,
             onAuthErrorSignal,
             shell,
@@ -876,12 +992,19 @@ function Chat({
         setSharing(null)
         setScopes(null)
         onFeedbackContribution(undefined)
+        endSelection()
+        // No wipe of the message actions: resetSession puts a new store on screen, which retires
+        // every plugin's list on its own.
         onResetSession()
-    }, [onResetSession, onFeedbackContribution])
+    }, [onResetSession, onFeedbackContribution, endSelection])
     const handleSignOut = useCallback(async () => {
         shell.closeAll()
         setSharing(null)
         onFeedbackContribution(undefined)
+        endSelection()
+        // Now, not once the store is replaced after the request below: no action may be pressed
+        // for the session being ended while it is in flight.
+        setActionSlots({})
         const signOutUrl = await signOut(apiUrl)
         handleSessionChange()
         setAuthNonce((n) => n + 1)
@@ -893,7 +1016,7 @@ function Chat({
             window.location.assign(signOutUrl)
             return
         }
-    }, [apiUrl, handleSessionChange, shell])
+    }, [apiUrl, endSelection, handleSessionChange, shell])
 
     // The widget scrolls its own container so it can live inside any box.
     const scrollRef = useRef<HTMLDivElement | null>(null)
@@ -1005,7 +1128,7 @@ function Chat({
                     Shared with you · read-only
                 </p>
             ) : (
-                <>
+                <div ref={composerInertRef} className="agui-recede space-y-2.5">
                     {sharedWithMe && (
                         // Replying in someone else's conversation is not the usual case,
                         // and the composer alone looks identical to your own thread —
@@ -1038,7 +1161,7 @@ function Chat({
                         }
                         slashCommands={slashCommands}
                     />
-                </>
+                </div>
             )}
         </div>
     )
@@ -1068,7 +1191,8 @@ function Chat({
                 unlayered CSS, which outranks Tailwind's layered utilities. */}
             {railOpen && (
                 <aside
-                    className="agui-rail"
+                    ref={railInertRef}
+                    className="agui-rail agui-recede"
                     aria-label="Sidebar"
                     style={{ width: railWidth }}
                 >
@@ -1136,6 +1260,7 @@ function Chat({
             <div className="flex h-full min-w-0 flex-1 flex-col">
                 {showHeader && (
                     <Header
+                        recede={selection !== undefined}
                         title={headerTitle}
                         subtitle={headerSubtitle}
                         compact={compact}
@@ -1237,6 +1362,12 @@ function Chat({
                                             pendingRatings={
                                                 feedbackContribution?.pendingRatings
                                             }
+                                            // Every plugin's message actions, merged and derived above.
+                                            messageActions={messageActions}
+                                            // Contributed by a plugin that owns the set; derived above
+                                            // so it is never live for another conversation.
+                                            selection={selection?.api}
+                                            selected={selection?.selected}
                                             // Someone else's conversation is a transcript, not a
                                             // turn in flight: a read-only render never waits.
                                             phase={readOnly ? undefined : phase}
@@ -1331,6 +1462,7 @@ function Chat({
     return (
         <div
             data-agui-theme={themeBase ?? undefined}
+            data-selecting={selection ? '' : undefined}
             className={`relative flex overflow-hidden bg-paper font-sans text-[15px] text-ink antialiased ${
                 variant === 'full' ? 'h-dvh' : 'h-full'
             } ${dark ? 'dark' : ''} ${className}`}

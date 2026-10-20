@@ -22,7 +22,7 @@ import os
 from collections.abc import Sequence
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, Literal, get_args
+from typing import Annotated, Any, Literal, get_args
 from urllib.parse import urlsplit, urlunsplit
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -31,10 +31,17 @@ from rb2.history.config import load_env
 from rb2.web.surface import WebSurface
 
 from .deliveries import GitHubIssue, IssueDraft, IssueDrafter, ReviewerShare, SlackMessage, TokenProvider
-from .delivery import BugReportDelivery, DeliveryResult, FiledReport, Transcript, TranscriptTurn
+from .delivery import (
+    BugReportDelivery,
+    DeliveryResult,
+    FiledReport,
+    Transcript,
+    TranscriptTurn,
+    shared_conversation_id,
+)
 from .options import BugReportOptions, ReportPolicy
 from .store import EXTENSION_ID, SCHEMA, BugReportStore, BugReportThrottled, erase_conversation
-from .transcript import DEFAULT_MAX_TURNS
+from .transcript import DEFAULT_MAX_TRANSCRIPT_CHARS, DEFAULT_MAX_TURNS, TurnSelection
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +51,9 @@ BugKind = Literal["bug", "feedback"]
 
 DESCRIPTION_MAX_CHARS = 10_000
 _ID_MAX_CHARS = 200
+#: How many messages one report may select. The cap bounds what a selection can share, because an
+#: explicit selection is not truncated to ``max_transcript_turns`` (ADR 0173).
+MESSAGE_IDS_MAX = 100
 
 #: Bug reports are append-only and user-triggered, so an authenticated client can spam the table.
 #: The guard is a count over the last hour (database-backed, so it survives restarts — a bare
@@ -108,6 +118,13 @@ class BugReportRequest(BaseModel):
     #: filer's own report. Meaningless without a conversation, and coerced away like consent.
     message_id: str | None = Field(default=None, max_length=_ID_MAX_CHARS)
     include_conversation: bool = False
+    #: The messages whose turns the report shares, instead of the whole conversation (ADR 0173):
+    #: user or assistant message ids, resolved server-side to turns. Empty means no selection.
+    #: Unknown ids are not rejected here — they select nothing. Meaningless without a conversation
+    #: and consent, and coerced away like them.
+    message_ids: list[Annotated[str, Field(min_length=1, max_length=_ID_MAX_CHARS)]] = Field(
+        default_factory=list, max_length=MESSAGE_IDS_MAX
+    )
     diagnostics: Diagnostics | None = None
 
     @field_validator("description")
@@ -118,13 +135,21 @@ class BugReportRequest(BaseModel):
             raise ValueError("description must not be blank")
         return stripped
 
+    @field_validator("message_ids")
+    @classmethod
+    def _distinct_in_order(cls, value: list[str]) -> list[str]:
+        return list(dict.fromkeys(value))
+
     @model_validator(mode="after")
     def _no_conversation_no_consent(self) -> BugReportRequest:
-        """Without a conversation there is nothing to share. Silently coercing (rather than
-        422-ing) keeps a stale checkbox in the modal from failing an otherwise good report — the
-        field is meaningless here, not contradictory."""
+        """Without a conversation there is nothing to share, and without consent a selection has
+        nothing to select from. Silently coercing (rather than 422-ing) keeps a stale checkbox in
+        the modal from failing an otherwise good report — the field is meaningless here, not
+        contradictory."""
         if self.conversation_id is None:
-            return self.model_copy(update={"include_conversation": False, "message_id": None})
+            return self.model_copy(update={"include_conversation": False, "message_id": None, "message_ids": []})
+        if self.message_ids and not self.include_conversation:
+            return self.model_copy(update={"message_ids": []})
         return self
 
 
@@ -132,6 +157,7 @@ def bugreports(
     *,
     deliveries: Sequence[BugReportDelivery] = (),
     max_transcript_turns: int = DEFAULT_MAX_TURNS,
+    max_transcript_chars: int = DEFAULT_MAX_TRANSCRIPT_CHARS,
     consent_label: str | None = None,
     default_include_conversation: bool = True,
     policy: ReportPolicy | None = None,
@@ -148,7 +174,9 @@ def bugreports(
     ``deliveries`` are the outlets a stored report is handed to, in this order, each best-effort
     and none retried (:mod:`rb2.bugreports.delivery`). The store is not one of them and cannot
     be removed: the row is the record, the deliveries are copies. ``max_transcript_turns`` bounds
-    what a delivery sees of a consented conversation. ``consent_label`` and
+    what a delivery sees of a consented conversation; ``max_transcript_chars`` bounds the text of a
+    *selected* excerpt, which that cut does not reach — a larger selection is refused with a 422
+    (ADR 0173). ``consent_label`` and
     ``default_include_conversation`` shape the modal's consent line and are published under
     ``features.bugreports`` — the application's wording, never a fork of the dialog.
     ``policy.validate(db, principal, report)`` can reject a submission before any row,
@@ -161,16 +189,20 @@ def bugreports(
             raise TypeError(f"a delivery must be an async callable (see rb2.bugreports.delivery), got {delivery!r}")
     if not isinstance(max_transcript_turns, int) or isinstance(max_transcript_turns, bool) or max_transcript_turns < 1:
         raise ValueError("max_transcript_turns must be a positive integer")
+    if not isinstance(max_transcript_chars, int) or isinstance(max_transcript_chars, bool) or max_transcript_chars < 1:
+        raise ValueError("max_transcript_chars must be a positive integer")
     max_chars = getattr(policy, "max_description_chars", DESCRIPTION_MAX_CHARS)
     if not isinstance(max_chars, int) or isinstance(max_chars, bool) or not 1 <= max_chars <= DESCRIPTION_MAX_CHARS:
         raise ValueError("policy max_description_chars must fit the request schema's limit")
     options = BugReportOptions(
         deliveries=list(deliveries),
         max_transcript_turns=max_transcript_turns,
+        max_transcript_chars=max_transcript_chars,
         consent_label=consent_label,
         default_include_conversation=bool(default_include_conversation),
         policy=policy,
     )
+    from .deliveries import can_share_selection
     from .router import bugreports_router
 
     def _config() -> dict:
@@ -179,6 +211,10 @@ def bugreports(
             "kinds": list(get_args(BugKind)),
             "max_chars": max_chars,
             "default_include_conversation": options.default_include_conversation,
+            # The route takes `message_ids`; an older server answers 422 to the unknown field, and one
+            # whose deliveries all share the conversation whole answers 422 to any selection, so a
+            # client offers a selection only where this is true (ADR 0173).
+            "selection": can_share_selection(options.deliveries),
         }
         if options.consent_label is not None:
             payload["consent_label"] = options.consent_label
@@ -229,7 +265,9 @@ __all__ = [
     "TokenProvider",
     "Transcript",
     "TranscriptTurn",
+    "TurnSelection",
     "bug_reports_per_hour",
     "bugreports",
     "extension",
+    "shared_conversation_id",
 ]

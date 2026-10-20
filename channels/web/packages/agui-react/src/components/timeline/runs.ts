@@ -4,8 +4,10 @@
  * cards, the answer — drawn as one line of nodes.
  *
  * Inside a run, consecutive tool calls are one node, and every reference of the run is one
- * Sources node at its end, so neither grows a card per event. A host that registered its own
- * renderer for `tool` or `reference` keeps one row per item: grouping would bypass it.
+ * Sources node at its end, so neither grows a card per event. A call that names its parent
+ * (`parentToolCallId`) joins the node of that parent even when other items came between them.
+ * A host that registered its own renderer for `tool` or `reference` keeps one row per item:
+ * grouping would bypass it, and nested calls show flat.
  */
 import type {
     ConfirmationDecision,
@@ -14,10 +16,15 @@ import type {
     ToolItem,
 } from '@ragbits/agui'
 
-/** A node of a run: one item, or a run of consecutive tool calls. */
-export type RunStep =
-    | { kind: 'item'; item: TimelineItem }
-    | { kind: 'tools'; key: string; tools: ToolItem[] }
+/** A node of a run: one item, or a run of tool calls. */
+export type RunStep = { kind: 'item'; item: TimelineItem } | ToolsStep
+
+/** Consecutive tool calls, and the later calls that run under one of them. */
+export interface ToolsStep {
+    kind: 'tools'
+    key: string
+    tools: ToolItem[]
+}
 
 export interface Run {
     kind: 'run'
@@ -90,7 +97,16 @@ function addToRun(run: Run, item: TimelineItem, options: GroupOptions): void {
     }
     const last = run.steps[run.steps.length - 1]
     if (item.kind === 'tool' && options.groupTools) {
-        if (last?.kind === 'tools') {
+        // A nested call joins its parent's group, even when something came between them.
+        const parentGroup = item.parentToolCallId
+            ? run.steps.find(
+                  (step): step is ToolsStep =>
+                      step.kind === 'tools' && step.tools.some((tool) => tool.toolCallId === item.parentToolCallId)
+              )
+            : undefined
+        if (parentGroup) {
+            parentGroup.tools.push(item)
+        } else if (last?.kind === 'tools') {
             last.tools.push(item)
         } else {
             run.steps.push({ kind: 'tools', key: `tools:${item.key}`, tools: [item] })

@@ -421,6 +421,31 @@ def test_reports_say_uninstalled_rather_than_empty(db) -> None:
     assert report["id"] == "1"
 
 
+def test_a_report_row_counts_the_messages_its_filer_selected(db) -> None:
+    _seed_reports(db)
+    with db.write_sync() as txn:
+        row = txn.get(reads.BUG_REPORTS_TABLE, (TENANT, 1))
+        txn.put(reads.BUG_REPORTS_TABLE, (TENANT, 1), {**row, "message_ids": ["m1", "m2", "m3"]})
+        txn.put(reads.BUG_REPORTS_TABLE, (TENANT, 2), {**row, "message_ids": []})
+    rating, selected, whole = None, None, None
+    for listed in reads.list_reports(db, reads.ReportQuery())["reports"]:
+        if listed["source"] == "rating":
+            rating = listed
+        elif listed["id"] == "1":
+            selected = listed
+        else:
+            whole = listed
+    assert selected["selected_message_count"] == 3 and selected["include_conversation"] is True
+    assert whole["selected_message_count"] == 0
+    assert rating["selected_message_count"] == 0
+
+
+def test_a_report_filed_before_selections_existed_counts_no_messages(db) -> None:
+    _seed_reports(db)
+    (report,) = [row for row in reads.list_reports(db, reads.ReportQuery())["reports"] if row["source"] == "report"]
+    assert report["selected_message_count"] == 0
+
+
 def test_no_kind_filter_and_an_empty_one_are_different_filters(db) -> None:
     _seed_reports(db)
     assert reads.list_reports(db, reads.ReportQuery(kinds=None))["total"] == 2

@@ -16,6 +16,11 @@
 //! read the conversation, which is why the console shows a link only where it is set. It is not what
 //! authorizes the read: the operator's own role is (ADR 0062), and that decision does not belong to
 //! a checkbox on somebody's bug report.
+//!
+//! A filer may share only some messages (ADR 0173). The host's row then carries
+//! `selected_message_count`, and the console shows "N messages selected" where it would have linked
+//! the conversation, so a partial share is never presented as a whole one. The launcher passes a
+//! row through as JSON and reads none of these fields, so nothing here changes with them.
 
 /// How many reports one page carries when the caller names no limit, and the most it will carry
 /// however large a limit it names. A report holds free text up to 10k characters, so a page is a

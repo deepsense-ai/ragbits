@@ -349,6 +349,16 @@ export const CUSTOM_EXAMPLES: Record<string, AguiEvent[]> = {
             name: RAGBITS_CUSTOM.toolDisplay,
             value: { toolCallId: 'call-gmail-1', failed: true },
         },
+        {
+            type: 'CUSTOM',
+            name: RAGBITS_CUSTOM.toolDisplay,
+            value: {
+                toolCallId: 'call-crm-search-1',
+                label: 'HubSpot: Search objects',
+                detail: 'Searching deals: Acme',
+                parentToolCallId: 'call-query-hubspot-1',
+            },
+        },
     ],
     [RAGBITS_CUSTOM.annotations]: [
         {

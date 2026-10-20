@@ -20,7 +20,12 @@ import type {
     UiConfig,
 } from '@ragbits/agui'
 import type { MessageFeedback } from '@ragbits/agui'
-import type { AguiRenderers, FeedbackApi } from '@ragbits/agui-react'
+import type {
+    AguiRenderers,
+    FeedbackApi,
+    MessageActionItem,
+    TurnSelectionApi,
+} from '@ragbits/agui-react'
 import type { ShellSurfaces } from './extension/surfaces'
 
 /** What a plugin threads into the core timeline's per-message feedback seam (thumbs).
@@ -30,6 +35,22 @@ export interface FeedbackContribution {
     api: FeedbackApi
     ratings: ReadonlyMap<string, MessageFeedback>
     pendingRatings: ReadonlySet<string>
+}
+
+/** What a plugin threads into the core timeline's turn-selection seam (a checkbox per turn).
+ *  Keep `api`'s identity stable while the mode lasts; `selected` is the set, by user item id
+ *  (`groupTurns` in `@ragbits/agui`), and changes as the reader toggles. */
+export interface SelectionContribution {
+    api: TurnSelectionApi
+    selected: ReadonlySet<string>
+    /**
+     * The widget ended the selection — the conversation or session changed, the user signed out,
+     * the plugin left the active list, or the conversation is read-only. Drop the plugin's own
+     * selection UI (its bar) here. Not called when the plugin ends it itself with
+     * `setSelection(undefined)`, nor when it replaces the contribution with a new one. Keep it
+     * stable or not: the latest contribution's `onEnd` is the one called.
+     */
+    onEnd?: () => void
 }
 
 /**
@@ -118,6 +139,36 @@ export interface ChatPluginUiContext {
     /** Thread a per-message feedback UI (thumbs) into the core timeline; `undefined` clears it.
      *  Single-slot by nature — the last plugin to set it wins. */
     setFeedback: (contribution: FeedbackContribution | undefined) => void
+    /**
+     * Put the timeline into selection mode (a checkbox in the gutter of every turn) and own the
+     * selected set; `undefined` ends it. One slot, the last plugin to set it wins, and only the
+     * plugin that holds it can end it. The widget also ends it when the conversation or session
+     * changes, the user signs out, or the plugin leaves the active list, and refuses it in a
+     * read-only conversation (`readOnly`), whatever is contributed; each of those calls the
+     * contribution's `onEnd`, so the plugin can take its own bar down.
+     */
+    setSelection: (contribution: SelectionContribution | undefined) => void
+    /**
+     * Add actions beside the thumbs under every finished assistant answer ("report this", "pin");
+     * `undefined` or `[]` withdraws this plugin's. Unlike feedback it is not single-slot: each
+     * plugin holds its own list and the widget shows every plugin's, in plugin order. Keep each
+     * action's identity stable (build them once, not per render): a row re-renders when its own
+     * visible actions change, not for the others'. `isVisible` is asked only when the timeline
+     * renders, which your plugin's own state does not cause: when what it reads changes (a pin,
+     * a report sent), call `setMessageActions` again — the same list is fine — and only the rows
+     * whose answer changed re-render. The widget drops a plugin's list when the conversation
+     * or session changes, on sign-out and when the plugin leaves; a plugin that wants its actions
+     * on every conversation contributes again when `ctx` changes. Inert while `readOnly`.
+     */
+    setMessageActions: (actions: readonly MessageActionItem[] | undefined) => void
+    /**
+     * The merged renderers of every active plugin (the app's own blocks and custom-event cards).
+     * A plugin's `Ui` is mounted outside the widget's `AguiProvider`, so a view that shows
+     * timeline items — a preview of what will be sent — wraps them itself:
+     * `<AguiProvider renderers={ctx.renderers} assetBaseUrl={ctx.apiUrl} assetHeaders={ctx.authHeaders}>`.
+     * `undefined` when no plugin brings any, which `AguiProvider` reads as the built-ins.
+     */
+    renderers: AguiRenderers | undefined
     /** Contribute this plugin's slash commands to the composer (ADR 0126); `undefined` withdraws
      *  them. Each plugin holds its own share and the menu offers every plugin's together; a name
      *  two plugins both contribute is the later plugin's (ADR 0158). */
@@ -139,10 +190,19 @@ export interface ChatPluginUiContext {
 
 /**
  * The plugin context before it is sliced for one plugin: the widget binds each plugin's own
- * feature config and its own share of the slash menu by the plugin's name. Widget-internal.
+ * feature config, its own share of the slash menu and its claim on the selection slot by the
+ * plugin's name. Widget-internal.
  */
-export type SharedPluginContext = Omit<ChatPluginUiContext, 'featureConfig' | 'setSlashCommands'> & {
+export type SharedPluginContext = Omit<
+    ChatPluginUiContext,
+    'featureConfig' | 'setSlashCommands' | 'setSelection' | 'setMessageActions'
+> & {
     contributeSlashCommands: (plugin: string, commands: readonly SlashCommand[] | undefined) => void
+    contributeSelection: (plugin: string, contribution: SelectionContribution | undefined) => void
+    contributeMessageActions: (
+        plugin: string,
+        actions: readonly MessageActionItem[] | undefined
+    ) => void
 }
 
 export interface ChatPlugin {
@@ -230,7 +290,7 @@ export function mergeSlashCommands(
     contributions: Readonly<Record<string, readonly SlashCommand[]>>
 ): SlashCommand[] | undefined {
     const contributors = [
-        ...order.filter((name) => name in contributions),
+        ...order.filter((name) => Object.hasOwn(contributions, name)),
         ...Object.keys(contributions).filter((name) => !order.includes(name)),
     ]
     if (contributors.length === 0) return undefined
@@ -239,4 +299,33 @@ export function mergeSlashCommands(
         for (const command of contributions[plugin]) byName.set(command.name, command)
     }
     return [...byName.values()]
+}
+
+/** The namespaced copy of each contributed action, so merging again (another plugin contributed,
+ *  the list was handed in again) hands the timeline the same objects and no row re-renders. */
+const NAMESPACED = new WeakMap<MessageActionItem, MessageActionItem>()
+
+function namespaced(plugin: string, action: MessageActionItem): MessageActionItem {
+    const id = `${plugin}:${action.id}`
+    const held = NAMESPACED.get(action)
+    if (held?.id === id) return held
+    const copy = { ...action, id }
+    NAMESPACED.set(action, copy)
+    return copy
+}
+
+/**
+ * Every plugin's message actions as one list, in plugin order. An action's id is namespaced with
+ * its plugin's name, so two plugins that both call theirs `report` do not collide; an action
+ * merged again comes back as the same object. `undefined` when there is none, which the timeline
+ * reads as no seam at all.
+ */
+export function mergeMessageActions(
+    order: readonly string[],
+    contributions: Readonly<Record<string, readonly MessageActionItem[]>>
+): MessageActionItem[] | undefined {
+    const merged = order
+        .filter((name) => Object.hasOwn(contributions, name))
+        .flatMap((name) => contributions[name].map((action) => namespaced(name, action)))
+    return merged.length > 0 ? merged : undefined
 }

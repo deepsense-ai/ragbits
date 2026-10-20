@@ -217,8 +217,17 @@ _Avoid_: integration (bare), sink (that is feedback's), pipeline, queue
 
 **Consented transcript**:
 The text-only tail of an owned conversation a delivery sees only when the filer ticked
-"include this conversation"; `None` otherwise, and nothing is read.
+"include this conversation"; `None` otherwise, and nothing is read. When the filer also
+selected messages it is exactly the turns holding them — never the tail, and empty when none
+resolves.
 _Avoid_: excerpt (bare), conversation dump, attachment
+
+**Message selection**:
+The `message_ids` a report names to share part of a conversation: user or assistant message ids
+the server resolves to turns, the turn being the unit shared. It is consent to those turns only;
+a delivery or console link that would reach the rest does not act on it.
+_Avoid_: excerpt (that is an application's copy of the turns), partial transcript, `message_id`
+(the single message a report is *about*)
 
 ### files
 

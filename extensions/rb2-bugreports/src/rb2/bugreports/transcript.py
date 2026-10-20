@@ -4,10 +4,15 @@ Reads the authoritative event log (core tables — an extension may read them, n
 and folds each turn to its user text and assistant text. Owner-scoped like the filing route: a
 conversation the filer does not own, or one that was erased, yields nothing — the route already
 404'd such a report before any delivery ran, so this is defence in depth, not the gate.
+
+A report may select the turns it shares (ADR 0173). The selection is resolved here, from the log,
+by :class:`TurnSelection`, and it *replaces* the tail rule: it is never truncated to
+``max_turns``, and one that resolves to nothing yields an empty transcript, never the tail.
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 from rb2.core.events import USER_MESSAGE_EVENT, assistant_text_from_events
@@ -19,6 +24,9 @@ from .delivery import Transcript, TranscriptTurn
 
 #: How much of a conversation a delivery sees by default: the tail, not the whole.
 DEFAULT_MAX_TURNS = 10
+#: The most text a selected excerpt may hold. Sized under a GitHub issue body (65,536 characters)
+#: with room for the report's own description and metadata.
+DEFAULT_MAX_TRANSCRIPT_CHARS = 50_000
 
 
 def _read(
@@ -32,15 +40,71 @@ def _read(
     return row, [value for _, value in view.prefix(AGUI_EVENTS, tenant_id, conversation_id)]
 
 
-def _fold(rows: list[dict[str, Any]], max_turns: int) -> tuple[TranscriptTurn, ...]:
+class TurnSelection:
+    """Resolves the message ids a report selected to the turns that hold them.
+
+    The turn is the unit a report shares: a reply without its question, or a question without its
+    reply, says little to a reviewer. An id is a user message id (``ragbits.user_message``,
+    ``value.message_id``) or an assistant message id (the ``messageId`` of a reply or reasoning
+    event). An id the log does not hold selects nothing — it fails closed, because the lib does not
+    reject unknown ids (ADR 0173).
+    """
+
+    @staticmethod
+    def is_user_message(event: Mapping[str, Any]) -> bool:
+        """Whether ``event`` is the user's message, which opens a turn."""
+        return event.get("type") == "CUSTOM" and event.get("name") == USER_MESSAGE_EVENT
+
+    @staticmethod
+    def message_id(event: Mapping[str, Any]) -> str | None:
+        """The id of the message ``event`` belongs to, or ``None`` when it carries none."""
+        if TurnSelection.is_user_message(event):
+            message_id = (event.get("value") or {}).get("message_id")
+        else:
+            message_id = event.get("messageId")
+        return message_id if isinstance(message_id, str) and message_id else None
+
+    @staticmethod
+    def resolve(rows: Iterable[Mapping[str, Any]], message_ids: Sequence[str]) -> list[int]:
+        """The ``turn_index`` of every log turn of the turns holding one of ``message_ids``, oldest
+        first, no repeats.
+
+        A turn is what the reader sees: the user's message and everything up to the next one. A
+        run that waits for a confirmation or an answer is stored as two log turns, the second
+        (the resumed run, which holds the reply) opening with no user message; it belongs to the
+        turn before it, so selecting either selects both.
+
+        Args:
+            rows: The conversation's event log rows (``turn_index`` and ``event``).
+            message_ids: The selected message ids, user or assistant. Unknown ids are ignored.
+        """
+        rows = list(rows)
+        opens = {row["turn_index"] for row in rows if TurnSelection.is_user_message(row["event"])}
+        turn_of: dict[int, int] = {}
+        turn = 0
+        for index in sorted({row["turn_index"] for row in rows}):
+            turn += index in opens
+            turn_of[index] = turn
+        wanted = set(message_ids)
+        chosen = {turn_of[row["turn_index"]] for row in rows if TurnSelection.message_id(row["event"]) in wanted}
+        return sorted(index for index, turn in turn_of.items() if turn in chosen)
+
+
+def _fold(rows: list[dict[str, Any]], max_turns: int, message_ids: Sequence[str] = ()) -> tuple[TranscriptTurn, ...]:
     turns: dict[int, list[dict[str, Any]]] = {}
     for row in rows:
         turns.setdefault(row["turn_index"], []).append(row["event"])
+    if message_ids:
+        # The selection replaces the tail rule: no `max_turns` cut, and nothing selected means
+        # nothing shared. Falling back to the tail here would widen a partial consent.
+        chosen = [turns[index] for index in TurnSelection.resolve(rows, message_ids)]
+    else:
+        chosen = list(turns.values())[-max_turns:]
     folded: list[TranscriptTurn] = []
-    for events in list(turns.values())[-max_turns:]:
+    for events in chosen:
         user: str | None = None
         for event in events:
-            if event.get("type") == "CUSTOM" and event.get("name") == USER_MESSAGE_EVENT:
+            if TurnSelection.is_user_message(event):
                 content = (event.get("value") or {}).get("content")
                 if isinstance(content, str) and content:
                     user = content
@@ -58,13 +122,20 @@ async def load_transcript(
     *,
     max_turns: int = DEFAULT_MAX_TURNS,
     allow_null_owner: bool = False,
+    message_ids: Sequence[str] = (),
 ) -> Transcript | None:
-    """The last ``max_turns`` turns of an owned, live conversation as text; ``None`` otherwise."""
+    """The last ``max_turns`` turns of an owned, live conversation as text; ``None`` otherwise.
+
+    With ``message_ids``, exactly the turns holding those messages instead — all of them, however
+    many, and an empty transcript when none resolves (never the tail).
+    """
 
     def _in(view: ReadView) -> Transcript | None:
         row, rows = _read(view, tenant_id, conversation_id, user_id, allow_null_owner=allow_null_owner)
         if row is None:
             return None
-        return Transcript(conversation_id=conversation_id, title=row.get("title"), turns=_fold(rows, max_turns))
+        return Transcript(
+            conversation_id=conversation_id, title=row.get("title"), turns=_fold(rows, max_turns, message_ids)
+        )
 
     return await db.aread(_in)

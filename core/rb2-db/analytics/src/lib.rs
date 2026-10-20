@@ -48,6 +48,8 @@ pub const DEADLINE: Duration = Duration::from_secs(10);
 
 pub const USER_MESSAGE_EVENT: &str = "ragbits.user_message";
 const SUBAGENTS_ACTIVITY: &str = "SUBAGENTS";
+/// A display naming the call it runs under is a sub-agent's call (ADR 0174).
+const TOOL_DISPLAY_EVENT: &str = "ragbits.tool_display";
 const LABEL_COLUMN_PREFIX: &str = "ann_";
 
 // ---------------------------------------------------------------------------------------------
@@ -614,6 +616,14 @@ fn turn_facts(
                 Some("TEXT_MESSAGE_START") => assistant_messages += 1,
                 Some("CUSTOM") if string(event, "name") == Some(USER_MESSAGE_EVENT) => {
                     user_messages += 1
+                }
+                Some("CUSTOM") if string(event, "name") == Some(TOOL_DISPLAY_EVENT) => {
+                    let nested = event
+                        .get("value")
+                        .filter(|value| string(value, "parentToolCallId").is_some());
+                    if let Some(label) = nested.and_then(|value| string(value, "label")) {
+                        seen_subagents.insert(label.to_string());
+                    }
                 }
                 Some("ACTIVITY_SNAPSHOT")
                     if string(event, "activityType") == Some(SUBAGENTS_ACTIVITY) =>

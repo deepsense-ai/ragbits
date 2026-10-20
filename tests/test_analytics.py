@@ -170,6 +170,26 @@ def test_turn_fact_is_the_single_source_for_usage_cost_messages_and_duration() -
     assert [(row.agent, row.subagent) for row in subagents] == [("agent", "researcher")]
 
 
+def test_a_nested_tool_call_counts_as_a_subagent_and_a_top_level_one_does_not() -> None:
+    def display(sequence: int, value: dict) -> tuple:
+        event = {"name": "ragbits.tool_display", "value": value}
+        return (("t", "c", sequence), {"turn_index": 0, "event_type": "CUSTOM", "event": event, "created_at": NOW})
+
+    _, subagents, _ = turn_facts(
+        tenant_id="t",
+        conversation_id="c",
+        agent="agent",
+        turn_rows=[(("t", "c", 0, 0), _turn(latency_ms=750))],
+        call_rows=[],
+        event_rows=[
+            display(0, {"toolCallId": "query", "label": "HubSpot"}),
+            display(1, {"toolCallId": "inner", "label": "HubSpot: Search objects", "parentToolCallId": "query"}),
+        ],
+    )
+
+    assert [row.subagent for row in subagents] == ["HubSpot: Search objects"]
+
+
 def test_a_call_without_a_valid_timestamp_is_unpriced_not_fatal() -> None:
     calls = [
         (

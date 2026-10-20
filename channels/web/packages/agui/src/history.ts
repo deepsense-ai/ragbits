@@ -132,6 +132,14 @@ export interface FeedbackDetail {
     comment?: string | null
 }
 
+/** What `POST /api/bug-reports` answers. `shared_conversation_id` is absent from older servers. */
+export interface BugReportFiled {
+    id: number
+    status?: string
+    external_ref?: string | null
+    shared_conversation_id?: string | null
+}
+
 export interface BugReport {
     /** `bug` or `feedback` (a feature idea) — the header report's fork. */
     kind: string
@@ -139,6 +147,9 @@ export interface BugReport {
     conversationId?: string | null
     /** Consent for a reviewer to read this conversation's log — NOT a copy of it. */
     includeConversation?: boolean
+    /** The messages (user or assistant ids) whose turns the filer chose to share instead of the
+     *  whole conversation (ADR 0173). Only meaningful with a conversation and consent. */
+    messageIds?: string[]
     diagnostics?: Record<string, string | undefined>
 }
 
@@ -236,6 +247,9 @@ export function replayEntries(turns: readonly ReplayTurn[]): LogEntry[] {
             entries.push({
                 type: 'USER_MESSAGE',
                 id: turn.user.message_id ?? newId(),
+                // A turn recorded before message ids existed gets an id here that the server
+                // does not know; the timeline marks it so a host never names it back.
+                ...(turn.user.message_id === undefined ? { stored: false } : {}),
                 content: turn.user.content,
                 ...(attachments.length ? { attachments } : {}),
                 // Only turns written by someone other than the owner carry an author, so an
@@ -373,17 +387,24 @@ export class HistoryClient {
         await this.expectOk(await this.send('DELETE', path), 'DELETE /api/feedback')
     }
 
-    /** File a bug report. `conversationId` is optional — not every bug happens inside a conversation. */
-    async reportBug(report: BugReport): Promise<{ id: number }> {
+    /**
+     * File a bug report. `conversationId` is optional — not every bug happens inside a conversation.
+     * Answers the report's id, the tracker handle a delivery produced, and the conversation a
+     * delivery shared for it (`null` when none did).
+     */
+    async reportBug(report: BugReport): Promise<BugReportFiled> {
         const response = await this.send('POST', '/api/bug-reports', {
             kind: report.kind,
             description: report.description,
             conversation_id: report.conversationId ?? null,
             include_conversation: report.includeConversation ?? false,
+            // Left out when empty so a server that predates selections, which forbids unknown
+            // fields, still takes every report that selects nothing.
+            ...(report.messageIds?.length ? { message_ids: report.messageIds } : {}),
             diagnostics: report.diagnostics ?? null,
         })
         await this.expectOk(response, 'POST /api/bug-reports')
-        return (await response.json()) as { id: number }
+        return (await response.json()) as BugReportFiled
     }
 
     /**

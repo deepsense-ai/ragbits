@@ -180,6 +180,74 @@
     padding-top: 0;
 }
 
+/* Selection mode (ConversationView `selection`): a checkbox in the user row's free left column,
+   over the run rail's column. Only a row that renders the checkbox carries `data-selecting`, so
+   a timeline without the seam keeps the two-column grid above. */
+.agui-row-user[data-selecting] {
+    grid-template-columns: var(--agui-node) minmax(0, 1fr) var(--agui-node);
+}
+.agui-row-user[data-selecting] > .agui-select {
+    grid-column: 1;
+    grid-row: 1;
+}
+.agui-row-user[data-selecting] > .agui-row-body {
+    grid-column: 2;
+}
+.agui-row-user[data-selecting] > .agui-spine {
+    grid-column: 3;
+}
+.agui-select {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: var(--agui-node);
+    margin-top: var(--agui-node-offset, 0.125rem);
+    user-select: none;
+}
+.agui-select-box {
+    width: 1rem;
+    height: 1rem;
+    margin: 0;
+    cursor: pointer;
+    accent-color: var(--agui-accent);
+}
+.agui-select-box:disabled {
+    cursor: not-allowed;
+    opacity: 0.4;
+}
+.agui-select-box:focus-visible {
+    outline: 2px solid var(--agui-accent);
+    outline-offset: 2px;
+}
+/* Selecting turns is a mode, and the widget says so: while a plugin holds the turn selection
+   (`data-selecting` on the widget root), everything around the transcript — the rail, the header,
+   the composer — recedes and takes no input (the markup is `inert`), so the checkboxes and the
+   plugin's bar are all that is left to act on. */
+.agui-recede {
+    transition:
+        opacity 0.15s ease,
+        filter 0.15s ease;
+}
+[data-selecting] .agui-recede {
+    opacity: 0.45;
+    filter: grayscale(1);
+    user-select: none;
+}
+@media (prefers-reduced-motion: reduce) {
+    .agui-recede {
+        transition: none;
+    }
+}
+
+/* A selected turn: the user's message and the run that answers it, tinted. The tint spreads past
+   the content as a shadow, which takes no room, so selecting moves nothing. */
+.agui-row-user[data-selected] .agui-user,
+.agui-run[data-selected] > .agui-run-steps {
+    border-radius: var(--agui-radius, 0.375rem);
+    background: var(--agui-accent-soft);
+    box-shadow: 0 0 0 0.375rem var(--agui-accent-soft);
+}
+
 .agui-run {
     padding-top: 1.25rem;
 }
@@ -251,14 +319,17 @@
    padding and line heights; a theme that changes those sets its own (themes/*.css), and a change to
    a block's padding or line height here moves its token with it. */
 .agui-timeline {
+    /* the answer's type, which the text offset and the corrections below are measured against */
+    --agui-text-size: 15px;
+    --agui-text-line: 1.75rem;
     /* bubble padding-top + half its line */
     --agui-node-offset-user: 0.625rem;
     /* half the difference between the text line and the node */
     --agui-node-offset-text: 0.125rem;
     /* a header line as tall as the node: tool groups, steps, images */
-    --agui-node-offset-flush: 0;
+    --agui-node-offset-flush: 0px;
     /* the plan's eyebrow line (a padded card in ragbits) */
-    --agui-node-offset-plan: 0;
+    --agui-node-offset-plan: 0px;
     /* the reasoning toggle's line is shorter than the node */
     --agui-node-offset-reasoning: -0.28rem;
     /* artifact card padding + half its name line */
@@ -278,6 +349,30 @@
 }
 .agui-row[data-kind='plan'] {
     --agui-node-offset: var(--agui-node-offset-plan);
+}
+/* An answer whose first block is not a paragraph has its first line elsewhere: inside a table's
+   header cell (its border and padding), inside a code block (its padding), or on a heading's line,
+   which is shorter than the text's. */
+.agui-row[data-kind='text']:has(.agui-md > table:first-child) {
+    --agui-node-offset: calc(var(--agui-node-offset-text) + 1px + 0.25rem);
+}
+.agui-row[data-kind='text']:has(.agui-md > pre:first-child) {
+    --agui-node-offset: calc(var(--agui-node-offset-text) + 0.625rem);
+}
+.agui-row[data-kind='text']:has(.agui-md > h1:first-child) {
+    --agui-heading-size: 1.25;
+}
+.agui-row[data-kind='text']:has(.agui-md > h2:first-child) {
+    --agui-heading-size: 1.15;
+}
+.agui-row[data-kind='text']:has(.agui-md > h3:first-child) {
+    --agui-heading-size: 1.05;
+}
+.agui-row[data-kind='text']:has(.agui-md > :is(h1, h2, h3, h4, h5, h6):first-child) {
+    --agui-node-offset: calc(
+        var(--agui-node-offset-text) +
+            (1.3 * var(--agui-heading-size, 1) * var(--agui-text-size) - var(--agui-text-line)) / 2
+    );
 }
 .agui-row[data-kind='tools'],
 .agui-row[data-kind='step'],
@@ -347,6 +442,16 @@
 .agui-row-body {
     min-width: 0;
     padding-bottom: 1rem;
+    /* No block runs past the column: a word too long for its line (a URL, a file name, an
+       identifier) breaks, and counts as breakable when a grid or flex box sizes around it. */
+    overflow-wrap: anywhere;
+}
+/* A short label beside long content keeps its words whole: under `anywhere` a crowded flex row
+   would squeeze it into a broken word. Only a word longer than the whole line breaks. */
+.agui-eyebrow,
+.agui-artifact-type,
+.agui-artifact-error {
+    overflow-wrap: break-word;
 }
 
 /* The event-category tick (event cards). `data-category` selects the hue. */
@@ -682,8 +787,8 @@
 
 .agui-text {
     max-width: 72ch;
-    font-size: 15px;
-    line-height: 1.75rem;
+    font-size: var(--agui-text-size, 15px);
+    line-height: var(--agui-text-line, 1.75rem);
     overflow-wrap: break-word;
     margin: 0;
 }
@@ -692,8 +797,13 @@
 .agui-md > :first-child {
     margin-top: 0;
 }
-.agui-md > :last-child {
+.agui-md > :last-child,
+.agui-md blockquote > :last-child {
     margin-bottom: 0;
+}
+.agui-md blockquote > :first-child,
+.agui-md > :is(ul, ol):first-child > li:first-child {
+    margin-top: 0;
 }
 .agui-md p {
     margin: 0.5rem 0;
@@ -775,6 +885,8 @@
 .agui-md table {
     display: block;
     overflow-x: auto;
+    /* A table keeps its words whole and scrolls instead. */
+    overflow-wrap: normal;
     margin: 0.5rem 0;
     border-collapse: collapse;
     font-size: 0.875rem;
@@ -826,8 +938,21 @@
     font-size: 0.875rem;
     line-height: 1.5rem;
     overflow-wrap: break-word;
-    white-space: pre-wrap;
     color: var(--agui-ink-muted);
+}
+/* The summary's markdown stays an aside: headings no larger than the text, tighter gaps. */
+.agui-reasoning-body .agui-md > :is(p, ul, ol, pre, blockquote) {
+    margin: 0.25rem 0;
+}
+.agui-reasoning-body .agui-md > :is(h1, h2, h3, h4, h5, h6) {
+    margin: 0.5rem 0 0.125rem;
+    font-size: 1em;
+}
+.agui-reasoning-body .agui-md > :first-child {
+    margin-top: 0;
+}
+.agui-reasoning-body .agui-md > :last-child {
+    margin-bottom: 0;
 }
 .agui-reasoning-preview {
     margin: 0.125rem 0 0;
@@ -926,6 +1051,14 @@
     gap: 0.125rem;
     padding: 0.25rem 0 0.25rem;
 }
+/* A grid's implicit column grows to its content's min-content width, which for a nowrap call
+   line is the whole line: pin the column to the row so a long call ellipsizes instead. */
+.agui-tools-body,
+.agui-tools-list,
+.agui-tools-nested,
+.agui-tool-detail {
+    grid-template-columns: minmax(0, 1fr);
+}
 /* `display` above would otherwise override the attribute's own hiding. */
 .agui-tools-body[hidden] {
     display: none;
@@ -946,6 +1079,14 @@
     list-style: none;
     display: grid;
     gap: 0.125rem;
+}
+/* Calls that run under a call (a sub-agent's under its delegation), indented on a guide line. */
+.agui-tools-nested {
+    display: grid;
+    gap: 0.125rem;
+    margin: 0.125rem 0 0.25rem 0.4375rem;
+    padding-left: 0.875rem;
+    border-left: 1px solid var(--agui-line);
 }
 .agui-tools-call-head {
     display: flex;
@@ -976,15 +1117,16 @@ summary.agui-tools-call-head {
 .agui-tools-call-glyph[data-status='declined'] {
     color: var(--agui-alert);
 }
+/* The label stays whole (up to a cap); a line too long for the row cuts the detail instead. */
 .agui-tools-call-label {
-    flex: 0 1 auto;
-    min-width: 2rem;
+    flex: 0 0 auto;
+    max-width: 60%;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 .agui-tools-call-detail {
-    flex: 0 3 auto;
+    flex: 0 1 auto;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1044,6 +1186,7 @@ summary.agui-tools-call-head {
     font-size: 0.875rem;
     line-height: 1.5rem;
     white-space: pre-wrap;
+    overflow-wrap: anywhere;
     color: var(--agui-ink-muted);
 }
 .agui-tool-empty {
@@ -1203,13 +1346,15 @@ summary.agui-tools-call-head {
 
 /* Image */
 .agui-image {
+    box-sizing: border-box;
     max-width: 100%;
     border-radius: var(--agui-radius);
     border: 1px solid var(--agui-line);
 }
 @media (min-width: 640px) {
     .agui-image {
-        max-width: 28rem;
+        /* still no wider than the column: a compact widget can be narrower than the cap */
+        max-width: min(100%, 28rem);
     }
 }
 
@@ -1257,6 +1402,7 @@ summary.agui-tools-call-head {
 .agui-annotations-dimension {
     flex: 0 0 auto;
     min-width: 5rem;
+    max-width: 40%;
     font-size: 0.75rem;
     font-weight: 500;
     color: var(--agui-ink-muted);
@@ -1315,6 +1461,7 @@ summary.agui-tools-call-head {
     color: var(--agui-ink-faint);
 }
 .agui-artifact-error {
+    white-space: nowrap;
     font-size: 0.75rem;
     color: var(--agui-alert);
 }
@@ -1347,7 +1494,12 @@ summary.agui-tools-call-head {
 .agui-confirmation-actions {
     margin-top: 0.75rem;
     display: flex;
+    flex-wrap: wrap;
     gap: 0.5rem;
+}
+/* "Run <tool>" can be longer than a narrow row: the label wraps rather than overflowing. */
+.agui-confirmation-actions .agui-button {
+    white-space: normal;
 }
 .agui-confirmation-verdict {
     margin: 0.625rem 0 0;
@@ -2741,6 +2893,9 @@ summary.agui-tools-call-head {
     color: var(--agui-accent);
     border-color: color-mix(in srgb, var(--agui-accent) 35%, transparent);
     background: color-mix(in srgb, var(--agui-accent) 8%, transparent);
+}
+.agui-action .agui-icon {
+    font-size: 0.875rem;
 }
 .agui-action-text {
     padding: 0.25rem 0.5rem;

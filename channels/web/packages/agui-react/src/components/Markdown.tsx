@@ -3,11 +3,12 @@
  *
  * `marked` parses (GFM tables, task lists, autolinks), DOMPurify strips
  * anything executable before it reaches the DOM. Links open in a new tab.
- * Styling rides on the `agui-md` class in styles/base.css.
+ * Styling rides on the `agui-md` class in styles/base.css. `plainText` is
+ * the same markdown reduced to its words, for one-line previews.
  */
 import { useMemo } from 'react'
 import DOMPurify from 'dompurify'
-import { marked } from 'marked'
+import { marked, type Token } from 'marked'
 
 marked.use({ gfm: true, breaks: true })
 
@@ -43,4 +44,51 @@ export function Markdown({
             dangerouslySetInnerHTML={{ __html: html }}
         />
     )
+}
+
+// Tokens that end a block: a space after each keeps the words of adjacent blocks apart.
+const BLOCK_TOKENS = new Set([
+    'blockquote',
+    'code',
+    'heading',
+    'hr',
+    'list_item',
+    'paragraph',
+    'space',
+    'table',
+])
+
+// The lexer keeps an entity as written (`&amp;`); the rendered body shows its character.
+const ENTITY = /&(?:#\d+|#x[\da-f]+|[a-z][a-z\d]*);/gi
+
+function decodeEntities(text: string): string {
+    return text.replace(
+        ENTITY,
+        (entity) =>
+            new DOMParser().parseFromString(entity, 'text/html').body.textContent ?? entity
+    )
+}
+
+function tokenWords(tokens: Token[]): string {
+    return tokens
+        .map((token) => {
+            let words: string
+            if (token.type === 'html') words = ''
+            else if (token.type === 'br') words = ' '
+            else if (token.type === 'list') words = tokenWords(token.items)
+            else if (token.type === 'table')
+                words = [...token.header, ...token.rows.flat()]
+                    .map((cell) => tokenWords(cell.tokens))
+                    .join(' ')
+            else if ('tokens' in token && token.tokens) words = tokenWords(token.tokens)
+            else if (token.type === 'text') words = decodeEntities(token.text)
+            else words = 'text' in token ? token.text : ''
+            return BLOCK_TOKENS.has(token.type) ? `${words} ` : words
+        })
+        .join('')
+}
+
+/** `markdown` as plain text: markers and raw HTML dropped, whitespace collapsed to single spaces. */
+export function plainText(markdown: string): string {
+    return tokenWords(marked.lexer(markdown)).replace(/\s+/g, ' ').trim()
 }

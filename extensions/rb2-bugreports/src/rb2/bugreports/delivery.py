@@ -38,7 +38,9 @@ __all__ = [
     "FiledReport",
     "Transcript",
     "TranscriptTurn",
+    "SHARED_CONVERSATION_ID",
     "deliver_report",
+    "shared_conversation_id",
 ]
 
 
@@ -46,7 +48,9 @@ __all__ = [
 class FiledReport:
     """A report as the store wrote it, plus who filed it. ``diagnostics`` is the allowlisted client
     context (never anything the client was not asked for); ``conversation_id`` is ``None`` for a
-    report about the app itself."""
+    report about the app itself. ``message_ids`` are the messages whose turns the filer chose to
+    share (ADR 0173): empty means no selection, so consent covers the whole conversation; non-empty
+    means it covers *only* those turns, and a delivery must not reach beyond them."""
 
     tenant_id: str
     report_id: int
@@ -58,6 +62,7 @@ class FiledReport:
     diagnostics: dict[str, Any] | None
     filer: Principal
     created_at: datetime
+    message_ids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -70,13 +75,19 @@ class TranscriptTurn:
 
 @dataclass(frozen=True)
 class Transcript:
-    """The consented excerpt of a conversation — its last ``max_turns`` turns, text only. Built
+    """The consented excerpt of a conversation — its last ``max_turns`` turns, or, when the report
+    selected messages, exactly the selected turns (empty when none resolves), text only. Built
     from the authoritative event log, which is already redacted (ADR 0057), never from client
     state. Tool calls, artifacts and agent memory are not in it."""
 
     conversation_id: str
     title: str | None
     turns: tuple[TranscriptTurn, ...]
+
+    @property
+    def chars(self) -> int:
+        """How many characters of text the turns hold."""
+        return sum(len(turn.user or "") + len(turn.assistant or "") for turn in self.turns)
 
     def as_text(self) -> str:
         lines: list[str] = []
@@ -96,6 +107,12 @@ class DeliveryResult:
     external_ref: str | None = None
     summary: str | None = None
     extra: dict[str, Any] = field(default_factory=dict)
+
+
+#: The ``DeliveryResult.extra`` key a delivery sets to the id of the conversation it shared for this
+#: report: the source for a whole-conversation share, or a copy an application made of the selection
+#: (ADR 0173). It is what the route answers as ``shared_conversation_id``.
+SHARED_CONVERSATION_ID = "shared_conversation_id"
 
 
 class BugReportDelivery(Protocol):
@@ -138,4 +155,14 @@ def first_external_ref(results: Sequence[DeliveryResult | None]) -> str | None:
     for result in results:
         if result is not None and result.external_ref:
             return result.external_ref
+    return None
+
+
+def shared_conversation_id(results: Sequence[DeliveryResult | None]) -> str | None:
+    """The conversation a delivery shared for the report: the first non-empty
+    ``extra["shared_conversation_id"]``, ``None`` when none shared one."""
+    for result in results:
+        value = result.extra.get(SHARED_CONVERSATION_ID) if result is not None else None
+        if isinstance(value, str) and value:
+            return value
     return None

@@ -40,7 +40,7 @@ import { hostnameLabel, safeHref } from '../../url'
 import { useSmoothText } from '../../useSmoothText'
 import { Icon, type IconName } from '../Icon'
 import { JsonView, tryFormatJson } from '../JsonView'
-import { Markdown } from '../Markdown'
+import { Markdown, plainText } from '../Markdown'
 import { toolStatus, type ToolStatus } from './runs'
 
 export function StreamingCaret() {
@@ -118,6 +118,9 @@ export function ReasoningBlock({ item }: { item: ReasoningItem }) {
     }, [item.streaming])
     // Same token-by-token reveal as the main answer, so streamed reasoning doesn't jump in chunks.
     const shown = useSmoothText(item.text, item.streaming)
+    // The folded line has no room for formatting, so it shows the words without the markers.
+    // Only a folded block needs it; an open one would re-lex the summary on every delta.
+    const preview = open ? '' : plainText(item.text)
 
     return (
         <div className="agui-reasoning">
@@ -133,14 +136,14 @@ export function ReasoningBlock({ item }: { item: ReasoningItem }) {
                 </span>
             </button>
             {open ? (
-                <p className="agui-reasoning-body">
-                    {shown}
+                <div className="agui-reasoning-body">
+                    <Markdown text={shown} />
                     {item.streaming && <StreamingCaret />}
-                </p>
+                </div>
             ) : (
                 <p className="agui-reasoning-preview">
-                    {item.text.slice(0, 90)}
-                    {item.text.length > 90 ? '…' : ''}
+                    {preview.slice(0, 90)}
+                    {preview.length > 90 ? '…' : ''}
                 </p>
             )}
         </div>
@@ -218,7 +221,16 @@ function toolGroupTitle(tools: readonly ToolItem[]): string {
     return `${labels[0]}, ${labels[1]} and ${labels.length - 2} more`
 }
 
-function ToolCallRow({ item, status }: { item: ToolItem; status: ToolStatus }) {
+function ToolCallRow({
+    item,
+    status,
+    nested,
+}: {
+    item: ToolItem
+    status: ToolStatus
+    /** The calls that run under this one, shown indented below its row. */
+    nested?: ReactNode
+}) {
     const note = TOOL_STATUS_NOTE[status]
     const [open, setOpen] = useState(false)
     const head = (
@@ -257,14 +269,81 @@ function ToolCallRow({ item, status }: { item: ToolItem; status: ToolStatus }) {
                     {head}
                 </div>
             )}
+            {nested}
         </li>
     )
 }
 
+/** A call of a tool group, with the calls that run under it. */
+interface CallNode {
+    tool: ToolItem
+    status: ToolStatus
+    children: CallNode[]
+}
+
+/** The group's calls as a tree, in order. A call nests under its parent only when the parent
+ *  started before it, as a parent always does: a link to a later call, a missing one or a cycle
+ *  leaves the call at the top. */
+function callTree(tools: readonly ToolItem[], statuses: readonly ToolStatus[]): CallNode[] {
+    const top: CallNode[] = []
+    const started = new Map<string, CallNode>()
+    tools.forEach((tool, index) => {
+        const node: CallNode = { tool, status: statuses[index], children: [] }
+        const parent = tool.parentToolCallId ? started.get(tool.parentToolCallId) : undefined
+        ;(parent ? parent.children : top).push(node)
+        started.set(tool.toolCallId, node)
+    })
+    return top
+}
+
+/** Calls at one depth: the latest ones, the rest behind "Show earlier", each with its own nested
+ *  calls indented under it. */
+function CallList({ nodes, nested = false }: { nodes: readonly CallNode[]; nested?: boolean }) {
+    const [showAll, setShowAll] = useState(false)
+    const [revealed, setRevealed] = useState(0)
+    const listRef = useRef<HTMLOListElement>(null)
+    const hidden = showAll ? 0 : Math.max(0, nodes.length - VISIBLE_TOOL_CALLS)
+    // "Show earlier" removes itself: hand focus to the first call it revealed.
+    useEffect(() => {
+        if (revealed === 0) return
+        listRef.current
+            ?.querySelector<HTMLElement>('.agui-tools-call-head')
+            ?.focus()
+    }, [revealed])
+    const calls = (
+        <>
+            {hidden > 0 && (
+                <button
+                    type="button"
+                    className="agui-tools-more"
+                    onClick={() => {
+                        setShowAll(true)
+                        setRevealed(hidden)
+                    }}
+                >
+                    Show {hidden} earlier
+                </button>
+            )}
+            <ol ref={listRef} className="agui-tools-list">
+                {nodes.slice(hidden).map((node) => (
+                    <ToolCallRow
+                        key={node.tool.key}
+                        item={node.tool}
+                        status={node.status}
+                        nested={node.children.length > 0 && <CallList nodes={node.children} nested />}
+                    />
+                ))}
+            </ol>
+        </>
+    )
+    return nested ? <div className="agui-tools-nested">{calls}</div> : calls
+}
+
 /**
  * Consecutive tool calls as one node: a header that names and counts them, and the latest
- * calls under it, the rest behind "Show earlier". Open while a call runs or waits on the user,
- * closed once they are all settled, until the user toggles it.
+ * calls under it, the rest behind "Show earlier". A call that runs under another call of the
+ * group shows indented under it; the header counts it apart. Open while a call runs or waits on
+ * the user, closed once they are all settled, until the user toggles it.
  */
 export function ToolGroupBlock({
     tools,
@@ -274,28 +353,20 @@ export function ToolGroupBlock({
     confirmations?: Readonly<Record<string, ConfirmationDecision>>
 }) {
     const statuses = tools.map((tool) => toolStatus(tool, confirmations[tool.toolCallId]))
+    const top = callTree(tools, statuses)
+    const nestedCalls = tools.length - top.length
     const count = (wanted: ToolStatus) => statuses.filter((status) => status === wanted).length
     const running = count('running')
     const failed = count('failed')
     const awaiting = count('awaiting')
     const [toggled, setToggled] = useState<boolean | null>(null)
-    const [showAll, setShowAll] = useState(false)
-    const [revealed, setRevealed] = useState(0)
-    const listRef = useRef<HTMLOListElement>(null)
     const listId = useId()
     const open = toggled ?? (running > 0 || awaiting > 0)
-    const hidden = showAll ? 0 : Math.max(0, tools.length - VISIBLE_TOOL_CALLS)
-    // "Show earlier" removes itself: hand focus to the first call it revealed.
-    useEffect(() => {
-        if (revealed === 0) return
-        listRef.current
-            ?.querySelector<HTMLElement>('.agui-tools-call-head')
-            ?.focus()
-    }, [revealed])
-    const title = toolGroupTitle(tools)
+    const title = toolGroupTitle(top.map((node) => node.tool))
     const facts: Array<[tone: string, fact: string]> = [
-        ['count', `${tools.length} call${tools.length === 1 ? '' : 's'}`],
+        ['count', `${top.length} call${top.length === 1 ? '' : 's'}`],
     ]
+    if (nestedCalls > 0) facts.push(['nested', `${nestedCalls} nested`])
     if (running > 0) facts.push(['running', `${running} running`])
     if (awaiting > 0) facts.push(['awaiting', `${awaiting} waiting for approval`])
     if (failed > 0) facts.push(['failed', `${failed} failed`])
@@ -323,27 +394,7 @@ export function ToolGroupBlock({
                 </span>
             </button>
             <div id={listId} className="agui-tools-body" hidden={!open}>
-                {hidden > 0 && (
-                    <button
-                        type="button"
-                        className="agui-tools-more"
-                        onClick={() => {
-                            setShowAll(true)
-                            setRevealed(hidden)
-                        }}
-                    >
-                        Show {hidden} earlier
-                    </button>
-                )}
-                <ol ref={listRef} className="agui-tools-list">
-                    {tools.slice(hidden).map((tool, index) => (
-                        <ToolCallRow
-                            key={tool.key}
-                            item={tool}
-                            status={statuses[hidden + index]}
-                        />
-                    ))}
-                </ol>
+                <CallList nodes={top} />
             </div>
         </div>
     )
