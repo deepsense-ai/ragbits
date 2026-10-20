@@ -306,7 +306,7 @@ class SlackChannel:
             (spec.resolver.user_scopes for spec in links if isinstance(spec.resolver, SlackAccountLink)),
             tuple(dict.fromkeys([*LINK_USER_SCOPES, *DEFAULT_USER_SCOPES])),
         )
-        rotating = settings is not None and isinstance(settings.tokens, RotatingBotToken)
+        rotating = settings is not None and bool(getattr(settings.tokens, "rotates", False))
         bot_events, bot_scopes = listener_needs(self.listeners)
         manifest = json.dumps(
             app_manifest(

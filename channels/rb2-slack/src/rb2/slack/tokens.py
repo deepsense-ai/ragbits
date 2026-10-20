@@ -59,7 +59,12 @@ class BotTokenUnavailable(RuntimeError):
 
 @runtime_checkable
 class TokenProvider(Protocol):
-    """Where the channel gets the bot token for one Slack API call."""
+    """Where the channel gets the bot token for one Slack API call.
+
+    A provider whose token Slack rotates says so with ``rotates = True`` (read with ``getattr``, so a
+    provider without the attribute is a static one): the app manifest the Channels page generates
+    then keeps token rotation on (ADR 0182).
+    """
 
     async def token(self) -> str: ...
 
@@ -101,6 +106,8 @@ class RotatingBotToken:
     The channel binds the provider to its database and workspace when it starts (:meth:`bind`); a
     call before that is a programming error, not a missing token.
     """
+
+    rotates = True
 
     def __init__(
         self,

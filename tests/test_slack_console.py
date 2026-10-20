@@ -130,3 +130,21 @@ def test_a_listeners_events_and_scopes_are_asked_for_in_the_manifest(db_conn, la
     events = manifest["settings"]["event_subscriptions"]["bot_events"]
     assert "reaction_added" in events and events.count("message.channels") == 1
     assert "reactions:read" in manifest["oauth_config"]["scopes"]["bot"]
+
+
+class AppRotatedToken:
+    rotates = True
+
+    async def token(self) -> str:
+        return "xoxb-rotated"
+
+
+def test_any_provider_that_rotates_keeps_rotation_on_in_the_manifest(db_conn, launcher) -> None:
+    channel = slack(
+        signing_secret="sig-value",
+        bot_token=AppRotatedToken(),
+        team_id="T1",
+        client_factory=lambda _: FakeSlackClient(),
+    )
+    with serve(db_conn, slack=channel) as client:
+        assert manifest_of(described(client, launcher))["settings"]["token_rotation_enabled"] is True
