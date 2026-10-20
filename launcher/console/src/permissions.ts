@@ -237,6 +237,8 @@ export const SIMULATIONS_RUN = 'simulations.run'
 // Tools (ADR 0169): read lists a project's declared tools; run calls one for real, as the operator.
 export const TOOLS_READ = 'tools.read'
 export const TOOLS_RUN = 'tools.run'
+// Channels (ADR 0181): read lists the channels a project added, as each describes itself.
+export const CHANNELS_READ = 'channels.read'
 
 export const VECTOR_STORE_READ = 'vector_store.read'
 export const VECTOR_STORE_MANAGE = 'vector_store.manage'

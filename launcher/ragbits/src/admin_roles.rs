@@ -536,6 +536,8 @@ pub fn built_in_roles(now: &str) -> Vec<RoleRow> {
         p::PROJECT_SCOPES_READ,
         p::ANNOTATIONS_READ,
         p::FEATURES_READ,
+        // A channel's description says whether a credential is set, never what it is (ADR 0181).
+        p::CHANNELS_READ,
     ]);
     let mut manager = viewer.clone();
     manager.extend(unscoped(&[
@@ -996,6 +998,8 @@ mod tests {
         // A tool call can send, write or spend for real, so tools also start at admin.
         assert!(admin.allows(p::TOOLS_READ, None) && admin.allows(p::TOOLS_RUN, None));
         assert!(!manager.allows(p::TOOLS_READ, None));
+        // Reading a channel's description is reading the console: no credential is in it.
+        assert!(viewer.allows(p::CHANNELS_READ, None));
         // Every tier contains the one below it, which is what the old `>=` meant.
         for entry in p::CATALOGUE {
             if viewer.allows(entry.id, None) {

@@ -91,6 +91,8 @@ pub enum Scope {
     /// integrations — it can send, write or spend — and reading its declaration does not.
     ToolsRead,
     ToolsRun,
+    /// The channels a project added, as each describes itself (`/api/console/channels`, ADR 0181).
+    ChannelsRead,
     /// The launcher's per-project configuration, read *by* an instance — today the annotation
     /// dimensions an operator configured. Its audience is the launcher rather than an instance, and
     /// it is read-only: an instance asks what it was told to run, it never writes what it was told.
@@ -137,6 +139,7 @@ impl Scope {
             Self::FeaturesManage => "features-manage",
             Self::ToolsRead => "tools-read",
             Self::ToolsRun => "tools-run",
+            Self::ChannelsRead => "channels-read",
             Self::Project => "project",
             Self::HostAnalytics => "host-analytics",
             Self::HostConversations => "host-conversations",

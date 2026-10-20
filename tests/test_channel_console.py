@@ -1,0 +1,92 @@
+"""The console's channel list (ADR 0181): ``GET /api/console/channels`` lists every channel the
+application added, each as it describes itself, and only to a launcher call carrying ``channels-read``."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+import rb2
+from fastapi.testclient import TestClient
+from rb2.core.channel import Channel, ChannelDescription, ChannelFact
+from rb2.core.extension import Extension
+from rb2.core.registration import clear_registry
+from rb2.core.runtime import AgentRuntime
+from rb2.db import Database
+from rb2.web import WebChannel
+
+CHANNELS = "/api/console/channels"
+
+
+@pytest.fixture(autouse=True)
+def isolated_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    clear_registry()
+    for name in ("RAGBITS_DISABLE_EXTENSIONS", "RAGBITS_AGGREGATE_URL", "RAGBITS_AGGREGATE_TOKEN", "RAGBITS_FRONTEND_DIST"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("BASE_URL", "https://ragbits.example.com/travel")
+    monkeypatch.setenv("AGUI_ALLOWED_ORIGINS", "")
+    monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
+
+
+async def describe_bot(runtime: AgentRuntime) -> ChannelDescription:
+    return ChannelDescription(title="Bot", facts=(ChannelFact.credential("Token", "xoxb-secret"),))
+
+
+async def explode(runtime: AgentRuntime) -> ChannelDescription:
+    raise RuntimeError("token sk-proj-abcdefghijklmnopqrstuvwxyz0123456789ABCD refused")
+
+
+async def idle(runtime: AgentRuntime) -> None:
+    return None
+
+
+def serve(tmp_path: Path, *channels: WebChannel | Extension) -> TestClient:
+    app = rb2.create_app()
+    for channel in channels:
+        app.add_channel(channel)
+    return TestClient(app.fastapi(db_factory=lambda: Database.open(tmp_path / "channels.redb")))
+
+
+def test_an_app_with_no_channel_lists_none(tmp_path: Path, launcher) -> None:
+    with serve(tmp_path) as client:
+        answer = client.get(CHANNELS, headers=launcher.headers("channels-read"))
+        assert answer.status_code == 200
+        assert answer.json() == {"channels": []}
+        assert answer.headers["cache-control"] == "no-store"
+
+
+def test_each_channel_is_listed_as_it_describes_itself(tmp_path: Path, launcher) -> None:
+    bot = Extension(id="bot", channel=Channel(start=idle, describe=describe_bot))
+    bare = Extension(id="hook", channel=Channel(mount=lambda runtime, app: None))
+    with serve(tmp_path, WebChannel().set_title("Travel"), bot, bare) as client:
+        answer = client.get(CHANNELS, headers=launcher.headers("channels-read")).json()
+    listed = {entry["id"]: entry for entry in answer["channels"]}
+
+    assert list(listed) == ["bot", "hook", "web"]
+    assert listed["bot"]["parts"] == ["task"]
+    assert listed["bot"]["facts"] == [{"label": "Token", "value": "set", "help": None, "secret": True}]
+    assert "xoxb-secret" not in str(listed)
+    hook = listed["hook"]
+    assert (hook["title"], hook["parts"], hook["described"]) == ("hook", ["routes"], False)
+    web = listed["web"]
+    assert web["described"] and web["problems"] == []
+    facts = {fact["label"]: fact["value"] for fact in web["facts"]}
+    assert (facts["Title"], facts["Uploads"]) == ("Travel", "off")
+    assert web["endpoints"][0]["url"] == "https://ragbits.example.com/travel/api/config"
+
+
+def test_a_channel_that_fails_to_describe_itself_shows_the_failure_screened(tmp_path: Path, launcher) -> None:
+    broken = Extension(id="broken", channel=Channel(start=idle, describe=explode))
+    with serve(tmp_path, broken) as client:
+        (entry,) = client.get(CHANNELS, headers=launcher.headers("channels-read")).json()["channels"]
+
+    (problem,) = entry["problems"]
+    assert problem.startswith("Describing the channel failed: RuntimeError")
+    assert "sk-proj-abcdefghijklmnopqrstuvwxyz0123456789ABCD" not in problem
+
+
+def test_only_a_launcher_call_for_channels_read_is_served(tmp_path: Path, launcher) -> None:
+    with serve(tmp_path) as client:
+        assert client.get(CHANNELS).status_code == 401
+        for scope in ("admin", "features-read", "tools-read"):
+            assert client.get(CHANNELS, headers=launcher.headers(scope)).status_code == 401

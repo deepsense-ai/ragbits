@@ -11,12 +11,17 @@ A channel never touches ``app.state``, never imports ``build_fastapi_app`` and n
 route: the :class:`~rb2.core.runtime.AgentRuntime` it is handed is its entire import surface.
 Both callables take the runtime as a **parameter**, so a channel is constructible and testable
 with a runtime and no ASGI app at all.
+
+A channel may also ``describe`` itself to the launcher console's Channels page (ADR 0181): what it
+is configured with, the URLs another system must be told, the files it generates for that system
+(a Slack app manifest) and what is wrong with it. A description never carries a credential —
+:meth:`ChannelFact.credential` says whether one is set, nothing more.
 """
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -44,3 +49,67 @@ class Channel:
     mount: Callable[[AgentRuntime, FastAPI], Any] | None = None
     start: Callable[[AgentRuntime], Awaitable[None]] | None = None
     app_dir: Path | None = None
+    #: What the console shows about this channel (ADR 0181); a channel without one is listed by its id.
+    describe: Callable[[AgentRuntime], Awaitable[ChannelDescription]] | None = None
+
+
+@dataclass(frozen=True)
+class ChannelFact:
+    """One thing a channel is configured with, as text; ``None`` reads *not set*."""
+
+    label: str
+    value: str | None
+    help: str | None = None
+    #: The value says whether a credential is set, never what it is.
+    secret: bool = False
+
+    @classmethod
+    def credential(cls, label: str, value: str | None, help: str | None = None) -> ChannelFact:
+        """A credential's presence: ``set`` when ``value`` is non-empty, *not set* otherwise."""
+        return cls(label, "set" if value and value.strip() else None, help, secret=True)
+
+
+@dataclass(frozen=True)
+class ChannelEndpoint:
+    """A URL another system must be told — a webhook, an OAuth redirect."""
+
+    label: str
+    url: str
+    help: str | None = None
+
+
+@dataclass(frozen=True)
+class ChannelFile:
+    """A file the channel generates for the system it connects to — an app manifest."""
+
+    label: str
+    filename: str
+    content: str
+    media_type: str = "text/plain"
+    help: str | None = None
+
+
+@dataclass(frozen=True)
+class ChannelLink:
+    """A page to open elsewhere — where the other system is set up."""
+
+    label: str
+    url: str
+    help: str | None = None
+
+
+@dataclass(frozen=True)
+class ChannelDescription:
+    """What the console's Channels page shows about one channel (ADR 0181).
+
+    ``problems`` are what keeps the channel from working as configured, one sentence each; an empty
+    tuple means the channel knows of nothing wrong.
+    """
+
+    title: str
+    summary: str | None = None
+    facts: Sequence[ChannelFact] = field(default_factory=tuple)
+    endpoints: Sequence[ChannelEndpoint] = field(default_factory=tuple)
+    files: Sequence[ChannelFile] = field(default_factory=tuple)
+    links: Sequence[ChannelLink] = field(default_factory=tuple)
+    problems: Sequence[str] = field(default_factory=tuple)

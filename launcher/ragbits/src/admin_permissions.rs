@@ -46,6 +46,7 @@ pub const FEATURES_READ: &str = "features.read";
 pub const FEATURES_MANAGE: &str = "features.manage";
 pub const TOOLS_READ: &str = "tools.read";
 pub const TOOLS_RUN: &str = "tools.run";
+pub const CHANNELS_READ: &str = "channels.read";
 pub const LOGS_READ: &str = "logs.read";
 pub const CONVERSATIONS_READ: &str = "conversations.read";
 pub const REPORTS_TRIAGE: &str = "reports.triage";
@@ -139,6 +140,15 @@ pub const CATALOGUE: &[PermissionInfo] = &[
         label: "Run tools",
         help: "Call a project's tools directly with chosen arguments, as yourself. A call reaches \
                the tool's live integrations and can send, write or spend.",
+        scopable: true,
+    },
+    // The channels a project added (ADR 0181): what each is configured with, never a credential.
+    PermissionInfo {
+        id: CHANNELS_READ,
+        group: "Channels",
+        label: "Read channels",
+        help: "See the channels a project serves — web, Slack — how each is configured, the URLs \
+               and files another system must be given, and what is wrong with it.",
         scopable: true,
     },
     PermissionInfo {

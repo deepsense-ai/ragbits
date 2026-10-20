@@ -1280,6 +1280,7 @@ async fn relay_to_project(
             | Scope::VectorStoreManage
             | Scope::ToolsRead
             | Scope::ToolsRun
+            | Scope::ChannelsRead
     ) {
         response.headers_mut().insert(
             hyper::header::CACHE_CONTROL,
@@ -4966,6 +4967,21 @@ pub async fn project_tool_call(
         Some(tool_call_body(&principal, body)),
         Scope::ToolsRun,
         TOOL_CALL_TIMEOUT,
+    )
+    .await
+}
+
+/// The channels a project added, relayed (ADR 0181): each as it describes itself — what it is
+/// configured with, the URLs and files another system must be given, and what is wrong with it.
+pub async fn project_channels(State(state): State<AppState>, Path(name): Path<String>) -> Response {
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::GET,
+        "/api/console/channels",
+        None,
+        Scope::ChannelsRead,
+        TOOLS_TIMEOUT,
     )
     .await
 }

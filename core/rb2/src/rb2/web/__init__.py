@@ -39,8 +39,9 @@ from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from rb2.config import base_url
 from rb2.core.artifacts import UploadLimits
-from rb2.core.channel import Channel
+from rb2.core.channel import Channel, ChannelDescription, ChannelEndpoint, ChannelFact, ChannelLink
 from rb2.core.extension import Extension
 from rb2.core.runtime import AgentRuntime
 from rb2.serve.identity import sign_in_description
@@ -250,7 +251,38 @@ class WebChannel:
     def channel(self) -> Channel:
         # app_dir: the host SPA source `ragbits-ui build` composes extension UIs into — declared
         # here, resolved by the build (ADR 0034); see host_app.py for where it can be.
-        return Channel(mount=self.mount, app_dir=host_app_dir())
+        return Channel(mount=self.mount, app_dir=host_app_dir(), describe=self.describe)
+
+    async def describe(self, runtime: AgentRuntime) -> ChannelDescription:
+        """This channel on the console's Channels page (ADR 0181)."""
+        root = base_url().rstrip("/")
+        ui = self.ui
+        enabled, limits = self._uploads if self._uploads is not None else (False, None)
+        uploads = f"on, up to {(limits or UploadLimits()).max_bytes // 2**20} MB a file" if enabled else "off"
+        starters = len(ui.conversation_starters)
+        problems = []
+        if self.frontend_dir is not None and not (Path(self.frontend_dir) / "index.html").is_file():
+            problems.append(f"The dist {str(self.frontend_dir)!r} has no index.html — build the host app first.")
+        return ChannelDescription(
+            title="Web",
+            summary="The chat app in a browser, served same-origin with the API.",
+            facts=(
+                ChannelFact(
+                    "Host app",
+                    str(self.frontend_dir) if self.frontend_dir is not None else "headless — /api/config only",
+                    "The dist the main file names on the channel (set_frontend).",
+                ),
+                ChannelFact("Title", ui.title, "Unset, the header shows the name the launcher serves the agent under."),
+                ChannelFact("Welcome", ui.welcome_title),
+                ChannelFact("Conversation starters", str(starters) if starters else None),
+                ChannelFact("Themes", ", ".join(ui.themes) + f" (default {ui.default_theme})"),
+                ChannelFact("Uploads", uploads, "The application's policy (RagbitsApp.set_uploads), published here."),
+                ChannelFact("Console link", ui.console_url),
+            ),
+            endpoints=(ChannelEndpoint("Config", f"{root}/api/config", "What the host app boots on."),),
+            links=(ChannelLink("Open the app", f"{root}/"),) if self.frontend_dir is not None else (),
+            problems=tuple(problems),
+        )
 
     def mount(self, runtime: AgentRuntime, app: FastAPI) -> None:
         """Register ``/api/config`` on ``app``, then the SPA mount when a dist is

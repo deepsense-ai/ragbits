@@ -633,6 +633,11 @@ pub(crate) fn admin_routes(state: &AppState) -> Router<AppState> {
             post(admin::project_tool_call.layer(need(perm::TOOLS_RUN)))
                 .layer(axum::extract::DefaultBodyLimit::max(admin::TOOL_CALL_BODY_LIMIT)),
         )
+        // The channels a project added, as each describes itself (ADR 0181).
+        .route(
+            "/api/agents/{name}/channels",
+            get(admin::project_channels.layer(need(perm::CHANNELS_READ))),
+        )
         // A project's scopes, relayed to `rb2-permissions` (ADR 0107): the catalog is read-only
         // here, the mappings and assignments are edited under the manage permission.
         .route(

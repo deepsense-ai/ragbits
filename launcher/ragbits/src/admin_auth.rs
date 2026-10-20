@@ -2183,4 +2183,36 @@ mod gate {
             }
         }
     }
+
+    /// Channels (ADR 0181): listing passes `channels.read`, narrowed to the project in the path.
+    #[tokio::test]
+    async fn the_channel_route_enforces_read_and_project() {
+        let state = state();
+        settled_account(&state, "root@corp", "admin");
+        scoped_role(&state, "channel-reader", crate::admin_permissions::CHANNELS_READ, &["visible"]);
+        scoped_role(&state, "tool-reader", crate::admin_permissions::TOOLS_READ, &["visible"]);
+        let reader = settled_account(&state, "reader@corp", "channel-reader");
+        let other = settled_account(&state, "other@corp", "tool-reader");
+        let cases = [
+            (&reader, "/api/agents/visible/channels", StatusCode::NOT_FOUND),
+            (&reader, "/api/agents/secret/channels", StatusCode::FORBIDDEN),
+            (&other, "/api/agents/visible/channels", StatusCode::FORBIDDEN),
+        ];
+        for (session, path, expected) in cases {
+            let mut request = Request::builder()
+                .uri(path)
+                .header("cookie", format!("{}={session}", admin_accounts::SESSION_COOKIE))
+                .body(Body::empty())
+                .unwrap();
+            request
+                .extensions_mut()
+                .insert(ConnectInfo(std::net::SocketAddr::from(([203, 0, 113, 9], 4444))));
+            let response = crate::server::admin_routes(&state)
+                .with_state(state.clone())
+                .oneshot(request)
+                .await
+                .unwrap();
+            assert_eq!(response.status(), expected, "{path}");
+        }
+    }
 }

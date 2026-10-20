@@ -67,6 +67,7 @@ from rb2.core.runtime import AgentRuntime, InvalidConversationTitle
 from rb2.history.memory_journal import PayloadCipher
 
 from .agui import agui_router
+from .channel_console import channel_console_router
 from .configuration import ApplicationConfig
 from .console_reads import console_reads_router
 from .feature_flags import feature_config_router, feature_flags_router, route_gate
@@ -381,6 +382,8 @@ def build_fastapi_app(
     # What the flags resulted in, for the launcher: core's, so it is served whatever channels the
     # application added — the web channel's `/api/config` is not the only way to read it (ADR 0173).
     app.include_router(feature_config_router())
+    # The channels the application added, as each describes itself, for the console (ADR 0181).
+    app.include_router(channel_console_router())
     # The AG-UI run endpoint: the common interface every client and channel consumes, served
     # whether or not any channel was added (ADR 0168).
     app.include_router(agui_router(runtime))

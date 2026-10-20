@@ -37,8 +37,15 @@ _Avoid_: landing page, placeholder, default UI
 
 **Channel parts**:
 What a channel may contribute — `mount` (routes on the HTTP app) and `start` (a long-lived task
-for the server's lifetime, cancelled on shutdown); either or both.
+for the server's lifetime, cancelled on shutdown); either or both. Beside them a channel may
+`describe` itself for the console (ADR 0181).
 _Avoid_: capability, hooks, lifecycle
+
+**Channel description**:
+What a channel tells the console's Channels page about itself — facts, endpoints, generated files,
+links and problems (`ChannelDescription`, ADR 0181). Never a credential: a secret is shown as set
+or not set.
+_Avoid_: status, health check, channel config
 
 **Web channel**:
 The channel that ships in the wheel: the host app it serves and the `/api/config` that app boots

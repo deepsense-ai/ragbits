@@ -1,0 +1,40 @@
+/* --- Channels page: the added channels beside the selected one's configuration, endpoints and
+   generated files. Colour comes from the shell tokens; the layout follows the Tools page. */
+.channelsGap{margin:16px 0 0}
+.channelsGrid{display:grid;grid-template-columns:minmax(220px,300px) minmax(0,1fr);gap:16px;align-items:start;margin-top:26px}
+.channelsGrid .panel{margin:0}
+.channelDetail{display:grid;gap:16px;min-width:0}
+.channelsPage .pill.ok{background:var(--ok-bg);color:var(--ok)}
+.channelsPage .pill.warn{background:var(--warn-bg);color:var(--warn)}
+.channelsPage .pill.dim{background:var(--wash);color:var(--ink-dim)}
+/* --- The list. */
+.channelsPage .channelItem{display:grid;grid-template-columns:minmax(0,1fr);justify-content:stretch;justify-items:start;gap:2px;width:100%;min-height:0;height:auto;padding:8px 10px;margin-bottom:2px;border:1px solid transparent;border-radius:8px;background:none;text-align:left;color:var(--body)}
+.channelsPage .channelItem>span{display:flex;align-items:center;gap:8px;min-width:0}
+.channelsPage .channelItem b{font-size:13px;font-weight:600;color:var(--ink)}
+.channelsPage .channelItem code{font-size:11.5px;color:var(--ink-dim)}
+.channelsPage .channelItem .pill{padding:1px 7px;font-size:10.5px}
+.channelsPage .channelItem:hover:not(:disabled){background:var(--wash);border-color:transparent}
+.channelsPage .channelItem[aria-pressed=true]{background:var(--accent-soft);border-color:var(--accent-line)}
+/* --- The selected channel. */
+.channelSummary{margin:0 0 18px;font-size:13.5px;line-height:1.6;color:var(--body);max-width:80ch}
+.channelNote{margin:0 0 12px;font-size:13px;line-height:1.5;color:var(--ink-dim)}
+.channelProblems{margin:0 0 18px;padding:12px 16px 12px 32px;border-radius:8px;background:var(--warn-bg);color:var(--warn);font-size:13px;line-height:1.5}
+.channelFacts{display:grid;gap:0;margin:0}
+.channelFacts>div{display:grid;grid-template-columns:minmax(140px,220px) minmax(0,1fr);gap:16px;padding:10px 0;border-top:1px solid var(--line-soft)}
+.channelFacts dt{font-size:13px;font-weight:600;color:var(--ink)}
+.channelFacts dd{display:grid;gap:3px;margin:0;font-size:13px;color:var(--body);overflow-wrap:anywhere}
+.channelFacts dd .pill{justify-self:start;padding:1px 8px;font-size:11px}
+.channelFacts small,.channelRow small{font-size:12px;color:var(--ink-dim)}
+.channelUnset{color:var(--ink-dim);font-style:italic}
+.channelRows{display:grid}
+.channelRow{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:10px 0;border-top:1px solid var(--line-soft)}
+.channelRow>div{display:grid;gap:3px;min-width:0}
+.channelRow b{font-size:13px;color:var(--ink)}
+.channelRow code{overflow-wrap:anywhere;color:var(--body)}
+.channelLinks{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}
+.channelFile{border-top:1px solid var(--line-soft);padding:12px 0 0}
+.channelFile+.channelFile{margin-top:12px}
+.channelFile summary{cursor:pointer;font-size:13px;color:var(--ink);margin-bottom:10px}
+.channelFileActions{display:flex;gap:8px;margin-bottom:10px}
+.channelJson{margin:0;max-height:480px;overflow:auto;padding:12px 14px;background:var(--wash);border:1px solid var(--line-soft);border-radius:8px;font:12px/1.5 var(--font-mono);color:var(--body);white-space:pre-wrap;overflow-wrap:anywhere}
+@media (max-width:900px){.channelsGrid{grid-template-columns:minmax(0,1fr)}.channelFacts>div{grid-template-columns:minmax(0,1fr);gap:4px}}

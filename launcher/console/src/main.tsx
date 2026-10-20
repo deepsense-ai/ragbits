@@ -28,6 +28,7 @@ const VectorStorePage = lazy(() => import('./vectorStore/VectorStorePage').then(
 const WorkflowsPage = lazy(() => import('./workflows/WorkflowsPage').then(module => ({ default: module.WorkflowsPage })))
 const SimulationsPage = lazy(() => import('./simulations/SimulationsPage').then(module => ({ default: module.SimulationsPage })))
 const ToolsPage = lazy(() => import('./tools/ToolsPage').then(module => ({ default: module.ToolsPage })))
+const ChannelsPage = lazy(() => import('./channels/ChannelsPage').then(module => ({ default: module.ChannelsPage })))
 const PluginsPage = lazy(() => import('./plugins/PluginsPage').then(module => ({ default: module.PluginsPage })))
 
 const BASE = '/admin'
@@ -38,8 +39,8 @@ const BASE = '/admin'
  * picked in the sidebar when several are. `/projects/{name}/...` paths still resolve, so an old
  * bookmark lands on the same page with that project selected; new links carry no project segment.
  */
-export type Route = 'overview' | 'analytics' | 'conversations' | 'conversation' | 'reports' | 'vector-store' | 'workflows' | 'simulations' | 'tools' | 'access' | 'annotations' | 'scopes' | 'plugins' | 'users' | 'roles'
-const ROUTE_PATHS: Record<Route, string> = { overview: '/', analytics: '/analytics', conversations: '/conversations', conversation: '/conversation', reports: '/reports', 'vector-store': '/vector-store', workflows: '/workflows', simulations: '/simulations', tools: '/tools', access: '/access', annotations: '/annotations', scopes: '/scopes', plugins: '/plugins', users: '/users', roles: '/roles' }
+export type Route = 'overview' | 'analytics' | 'conversations' | 'conversation' | 'reports' | 'vector-store' | 'workflows' | 'simulations' | 'tools' | 'channels' | 'access' | 'annotations' | 'scopes' | 'plugins' | 'users' | 'roles'
+const ROUTE_PATHS: Record<Route, string> = { overview: '/', analytics: '/analytics', conversations: '/conversations', conversation: '/conversation', reports: '/reports', 'vector-store': '/vector-store', workflows: '/workflows', simulations: '/simulations', tools: '/tools', channels: '/channels', access: '/access', annotations: '/annotations', scopes: '/scopes', plugins: '/plugins', users: '/users', roles: '/roles' }
 const LEGACY: Record<string, Route> = { 'business-analytics': 'analytics', admins: 'users' }
 
 /** The route and, for a legacy `/projects/{name}` path, the project it names. */
@@ -79,7 +80,7 @@ const BaseChip = ({base}:{base:Base}) => base.kind==='stale' ? <span className="
 class HttpError extends Error { constructor(readonly status:number, message:string){ super(message) } }
 async function json<T>(url:string, init?:RequestInit):Promise<T> { const response=await fetch(url, init); if(!response.ok) throw new HttpError(response.status, (await response.text()).trim() || `${response.status}`); return response.json() }
 /** What the transcript's back button says, by the page it returns to. */
-const BACK_LABEL: Record<Route,string> = {overview:'Overview', analytics:'Analytics', conversations:'Conversations', conversation:'Back', reports:'Reports', 'vector-store':'Vector store', workflows:'Workflows', simulations:'Simulations', tools:'Tools', access:'User access', annotations:'Annotation dimensions', scopes:'Scopes & permissions', plugins:'Plugins', users:'Users', roles:'Roles'}
+const BACK_LABEL: Record<Route,string> = {overview:'Overview', analytics:'Analytics', conversations:'Conversations', conversation:'Back', reports:'Reports', 'vector-store':'Vector store', workflows:'Workflows', simulations:'Simulations', tools:'Tools', channels:'Channels', access:'User access', annotations:'Annotation dimensions', scopes:'Scopes & permissions', plugins:'Plugins', users:'Users', roles:'Roles'}
 const displayTime = (seconds?:number) => seconds ? new Date(seconds * 1000).toLocaleString([], { dateStyle:'medium', timeStyle:'short' }) : 'No launcher activity recorded'
 
 /** A local project has a process on this host: a port or a socket. A remote one has no local transport — the provider it runs on is the honest label. */
@@ -214,6 +215,7 @@ function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(
     const seeConversations=perm.allowsAnywhere(held,perm.CONVERSATIONS_READ)
     const seeSimulations=perm.allows(held,perm.SIMULATIONS_READ,project)
     const seeTools=perm.allows(held,perm.TOOLS_READ,project)
+    const seeChannels=perm.allows(held,perm.CHANNELS_READ,project)
     const seeAnnotations=perm.allows(held,perm.ANNOTATIONS_READ,project), seeScopes=perm.allows(held,perm.PROJECT_SCOPES_READ,project)
     type Item = {route:Route;label:string;icon:IconName;show:boolean}
     const groups: {cap:string; items:Item[]}[] = [
@@ -229,6 +231,7 @@ function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(
         ]},
         {cap:'Configuration', items:[
             {route:'access',label:'User access',icon:'users',show:true},
+            {route:'channels',label:'Channels',icon:'channel',show:seeChannels},
             {route:'annotations',label:'Annotation dimensions',icon:'tag',show:seeAnnotations},
             {route:'scopes',label:'Scopes & permissions',icon:'shield',show:seeScopes},
             {route:'plugins',label:'Plugins',icon:'plug',show:true},
@@ -254,6 +257,7 @@ function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(
         if (!project) return overview ? <main><div className="empty"><b>No project configured</b><code>Configure [project] and restart Ragbits</code></div></main> : null
         if (route==='simulations') return <SimulationsPage project={project} permissions={held}/>
         if (route==='tools') return <ToolsPage project={project} permissions={held}/>
+        if (route==='channels') return <ChannelsPage project={project} permissions={held}/>
         if (route==='annotations') return seeAnnotations ? <AnnotationsPage project={project} held={held}/> : <main><p className="error">Annotation access is required to configure a project's dimensions.</p></main>
         if (route==='scopes') return seeScopes ? <ScopesPage project={project} held={held}/> : <main><p className="error">Project scope access is required to read a project's scopes and permissions.</p></main>
         if (route==='access') return <AccessPage project={project}/>
