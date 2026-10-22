@@ -2189,7 +2189,12 @@ mod gate {
     async fn the_channel_route_enforces_read_and_project() {
         let state = state();
         settled_account(&state, "root@corp", "admin");
-        scoped_role(&state, "channel-reader", crate::admin_permissions::CHANNELS_READ, &["visible"]);
+        scoped_role(
+            &state,
+            "channel-reader",
+            crate::admin_permissions::CHANNELS_READ,
+            &["visible"],
+        );
         scoped_role(&state, "tool-reader", crate::admin_permissions::TOOLS_READ, &["visible"]);
         let reader = settled_account(&state, "reader@corp", "channel-reader");
         let other = settled_account(&state, "other@corp", "tool-reader");
