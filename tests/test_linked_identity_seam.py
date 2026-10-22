@@ -1,4 +1,4 @@
-"""The request-free half of the identity seam (ADR 0174): a channel with no HTTP request from the
+"""The request-free half of the identity seam (ADR 0186): a channel with no HTTP request from the
 person — a Slack message, a webhook — resolves who a message is for through the runtime, and the
 identity contributor answers with the same three-valued outcome the HTTP chain uses.
 

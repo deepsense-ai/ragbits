@@ -2,7 +2,7 @@
 
 The order is the order of cost and of consent. First, is this even ours (a reply inside a channel
 thread the bot was never named in is not)? Then who is speaking — the runtime resolves the Slack
-user through the identity seam and the channel vouches for nothing (ADR 0174); a person nobody
+user through the identity seam and the channel vouches for nothing (ADR 0186); a person nobody
 linked is told how to link, a deactivated one is told so, and both are told *in the thread*, because
 that is where they spoke. Then the administrator's half: the account link's connection scope
 (``connections:slack``, ADR 0143), checked on every message so a revocation lands on the next one.
@@ -493,7 +493,7 @@ def _message_of(pending: Pending) -> InboundMessage:
 async def _who(
     runtime: AgentRuntime, settings: SlackSettings, msg: InboundMessage, reply: _Replier
 ) -> Principal | None:
-    """Who is speaking (ADR 0174) — the seam answers, the channel vouches for nothing — and whether
+    """Who is speaking (ADR 0186) — the seam answers, the channel vouches for nothing — and whether
     the administrator lets them in from Slack (ADR 0143). ``None`` after telling them why not."""
     outcome = await runtime.principal_for_identity(PROVIDER, slack_subject(msg.team_id, msg.user_id))
     match outcome:

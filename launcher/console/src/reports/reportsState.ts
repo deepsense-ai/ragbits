@@ -35,7 +35,7 @@ export interface Report {
    */
   include_conversation: boolean | null;
   /**
-   * How many messages the filer chose to share instead of the whole conversation (ADR 0173); 0 or
+   * How many messages the filer chose to share instead of the whole conversation (ADR 0180); 0 or
    * absent is no selection. A project on an older revision does not send it.
    */
   selected_message_count?: number;
@@ -145,7 +145,7 @@ export function reportsEndpoint(
  * against a report whose filer declined would put the console at odds with what they were asked.
  *
  * A filer who selected messages shared part of the conversation, and a link to the source would
- * present that as the whole of it, so a selection offers none (ADR 0173). An administrator can
+ * present that as the whole of it, so a selection offers none (ADR 0180). An administrator can
  * still find the conversation in the index (ADR 0062).
  */
 export function reportOpensConversation(report: ReportRow): boolean {

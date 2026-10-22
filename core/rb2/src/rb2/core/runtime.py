@@ -528,7 +528,7 @@ class AgentRuntime:
         # composer refuses what this gate would refuse.
         self.upload_limits: UploadLimits = upload_limits or UploadLimits()
         self._user_names: UserNames = user_names or _no_user_names
-        # The request-free half of the identity seam (ADR 0174), in precedence order — the
+        # The request-free half of the identity seam (ADR 0186), in precedence order — the
         # contributor's resolver first, the no-auth hatch (when installed) last. Built per lifespan
         # from `identity`, like the directory, unless a caller passes the chain outright (tests).
         self._linked_override = list(linked_identities) if linked_identities is not None else None
@@ -606,7 +606,7 @@ class AgentRuntime:
 
     @property
     def linked_identities(self) -> list[LinkedIdentities]:
-        """The current lifespan's request-free identity chain (ADR 0174), in precedence order: the
+        """The current lifespan's request-free identity chain (ADR 0186), in precedence order: the
         identity contributor's resolver, then the no-auth hatch when it is one of the providers —
         the same hatch object the HTTP chain ends in, so a channel with no request resolves a
         principal by exactly the rules a browser is held to."""
@@ -783,7 +783,7 @@ class AgentRuntime:
         every installed extension, alphabetically, for an agent that declared no roster."""
         return self._agent_spaces.get(agent_name, self._every_extension) if agent_name else self._every_extension
 
-    # --- who a message is for, when there is no request (ADR 0174) --------------------------------
+    # --- who a message is for, when there is no request (ADR 0186) --------------------------------
 
     async def held_scopes(self, principal: Principal) -> frozenset[str] | None:
         """What ``principal`` holds, asked of the extension that decides scopes (ADR 0103, ADR 0143)

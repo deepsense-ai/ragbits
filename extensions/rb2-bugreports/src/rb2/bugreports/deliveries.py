@@ -70,7 +70,7 @@ class ReviewerShare:
     the invites go through ``rb2.shares`` exactly as an owner's own invite would — parked as a
     pending share per address, claimed on that address's first verified sign-in, tenant-scoped.
     A share is of the *whole* conversation, so a report that selected messages (``message_ids``,
-    ADR 0173) is not shared at all: consent to some turns is not consent to the rest, and this
+    ADR 0180) is not shared at all: consent to some turns is not consent to the rest, and this
     delivery has no way to share part of one. It is skipped with a warning.
 
     The sharing extension is an *optional* dependency, imported when the delivery runs: an app
@@ -131,7 +131,7 @@ class ReviewerShare:
                 Permission.READ,
             )
             shared += int(parked)
-        # Only a parked invite shares anything; the whole conversation is what it shares (ADR 0173).
+        # Only a parked invite shares anything; the whole conversation is what it shares (ADR 0180).
         extra: dict[str, Any] = {"shared": shared}
         if shared:
             extra[SHARED_CONVERSATION_ID] = report.conversation_id
@@ -170,7 +170,7 @@ def template_draft(
 ) -> IssueDraft:
     """The deterministic draft: the filer's own words, the metadata, and the link if consented. A
     report that selected messages states a partial share and links nothing to the source: the link
-    opens the whole conversation (ADR 0173)."""
+    opens the whole conversation (ADR 0180)."""
     title = textwrap.shorten(f"{_label(report)}: {' '.join(report.description.split())}", width=100, placeholder="...")
     sections = [
         "## Report metadata",
@@ -320,7 +320,7 @@ class SlackMessage:
     def _text(self, report: FiledReport, reporter: str, prior: Sequence[DeliveryResult | None]) -> str:
         icon = ":warning:" if report.kind == "bug" else ":speech_balloon:"
         if report.include_conversation and report.conversation_id and report.message_ids:
-            # The link opens the whole conversation; the filer shared only some of it (ADR 0173).
+            # The link opens the whole conversation; the filer shared only some of it (ADR 0180).
             conversation = f"_Part of the conversation was shared ({len(report.message_ids)} selected message(s))_"
         elif report.include_conversation and report.conversation_id and self._conversation_url is not None:
             conversation = f"<{self._conversation_url(report.conversation_id)}|View conversation>"

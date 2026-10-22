@@ -71,7 +71,7 @@ _Avoid_: login (bare), alias, federation
 The act by which a signed-in person adds a linked identity from another provider to their own
 account — proving the other account is theirs without signing in through it, and making no
 session. What a channel with no sign-in of its own relies on to know who is speaking; undone by
-unlinking. The provider's own verified address must be one the account already holds (ADR 0174).
+unlinking. The provider's own verified address must be one the account already holds (ADR 0186).
 The Slack account link records `<team>:<user>`; the `rb2-auth-slack` issuer's sign-in records
 Slack's bare user id, so the two are not yet the same identity. The Slack *connection* makes the
 link and, in the same consent, stores a user token the agent's Slack tools use (ADR 0177): the link

@@ -1,5 +1,5 @@
 """What this package contributes to :mod:`rb2.serve.identity`: two ways to recognize a caller,
-and the request-free half of the seam for a channel that has no request from the person (ADR 0174).
+and the request-free half of the seam for a channel that has no request from the person (ADR 0186).
 
 An embedded widget presents ``Authorization: Bearer <embed-token>``; a signed-in browser presents
 the ``session_id`` cookie. Bearer is checked first — the widget case needs no login round trip of
@@ -59,7 +59,7 @@ async def _project_access(
     ``access`` is the ``(roles, disabled)`` pair when the caller already holds the user's row (the
     request-free resolver reads it in the same snapshot as the link); otherwise it is read here.
 
-    Shared by both providers on purpose, and by the request-free resolver (ADR 0174). Authenticating
+    Shared by both providers on purpose, and by the request-free resolver (ADR 0186). Authenticating
     a caller and deciding whether this project still admits them are separate questions, and the
     second one has the same answer however the first was answered: an operator who disables someone
     means it for every credential they hold — a Slack message included. Each provider having its own
@@ -163,7 +163,7 @@ class SessionCookieProvider:
 
 
 class LinkedIdentityDirectory:
-    """The request-free half of the identity seam (ADR 0174), over this project's own tables.
+    """The request-free half of the identity seam (ADR 0186), over this project's own tables.
 
     A channel that holds no request from the person — a Slack message names the workspace and user
     that sent it, and nothing else — asks the runtime who ``(provider, subject)`` is. The answer comes

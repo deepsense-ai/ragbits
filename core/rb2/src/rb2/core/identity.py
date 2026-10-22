@@ -173,7 +173,7 @@ class LinkRefused(Exception):
 
 
 class LinkedIdentities(Protocol):
-    """The identity seam's request-free half: who a *linked identity* is, and recording one (ADR 0174).
+    """The identity seam's request-free half: who a *linked identity* is, and recording one (ADR 0186).
 
     A channel with no HTTP request from the person — a Slack message, a webhook — still holds a
     credential of a kind: the transport's signed statement that ``(provider, subject)`` said
@@ -248,7 +248,7 @@ class IdentityContribution:
     so that an extension cannot register a principal resolver and a user table that disagree about
     who exists.
 
-    ``linked_identities`` is the request-free half (ADR 0174), a factory over the database for the
+    ``linked_identities`` is the request-free half (ADR 0186), a factory over the database for the
     same reason, and in the same unit for the same reason again: who a linked subject *is* must be
     answered by the tables that say who exists, not by a second extension's opinion of them.
     """
@@ -306,7 +306,7 @@ class NoAuthProvider:
     async def resolve(self, request: Request) -> IdentityOutcome:
         return Resolved(dev_principal())
 
-    # The request-free half (ADR 0174), so the hatch is one object in both chains rather than a
+    # The request-free half (ADR 0186), so the hatch is one object in both chains rather than a
     # branch in either: a channel with no request gets the same synthetic caller a browser does.
     async def principal_for(self, provider: str, subject: str) -> IdentityOutcome:
         return Resolved(dev_principal())
@@ -395,7 +395,7 @@ def user_directory(app: Any) -> UserDirectory | None:
 
 
 def linked_identities(app: Any) -> LinkedIdentities | None:
-    """This app's request-free identity resolver (ADR 0174), or ``None`` when no installed extension
+    """This app's request-free identity resolver (ADR 0186), or ``None`` when no installed extension
     contributes one — the same shape as :func:`user_directory`, for the same off-request callers.
     The runtime holds the resolved chain (hatch included); this is the contributor's object alone."""
     factory = getattr(app.state, "linked_identities", None)

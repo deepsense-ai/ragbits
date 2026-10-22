@@ -52,7 +52,7 @@ BugKind = Literal["bug", "feedback"]
 DESCRIPTION_MAX_CHARS = 10_000
 _ID_MAX_CHARS = 200
 #: How many messages one report may select. The cap bounds what a selection can share, because an
-#: explicit selection is not truncated to ``max_transcript_turns`` (ADR 0173).
+#: explicit selection is not truncated to ``max_transcript_turns`` (ADR 0180).
 MESSAGE_IDS_MAX = 100
 
 #: Bug reports are append-only and user-triggered, so an authenticated client can spam the table.
@@ -118,7 +118,7 @@ class BugReportRequest(BaseModel):
     #: filer's own report. Meaningless without a conversation, and coerced away like consent.
     message_id: str | None = Field(default=None, max_length=_ID_MAX_CHARS)
     include_conversation: bool = False
-    #: The messages whose turns the report shares, instead of the whole conversation (ADR 0173):
+    #: The messages whose turns the report shares, instead of the whole conversation (ADR 0180):
     #: user or assistant message ids, resolved server-side to turns. Empty means no selection.
     #: Unknown ids are not rejected here — they select nothing. Meaningless without a conversation
     #: and consent, and coerced away like them.
@@ -176,7 +176,7 @@ def bugreports(
     be removed: the row is the record, the deliveries are copies. ``max_transcript_turns`` bounds
     what a delivery sees of a consented conversation; ``max_transcript_chars`` bounds the text of a
     *selected* excerpt, which that cut does not reach — a larger selection is refused with a 422
-    (ADR 0173). ``consent_label`` and
+    (ADR 0180). ``consent_label`` and
     ``default_include_conversation`` shape the modal's consent line and are published under
     ``features.bugreports`` — the application's wording, never a fork of the dialog.
     ``policy.validate(db, principal, report)`` can reject a submission before any row,
@@ -213,7 +213,7 @@ def bugreports(
             "default_include_conversation": options.default_include_conversation,
             # The route takes `message_ids`; an older server answers 422 to the unknown field, and one
             # whose deliveries all share the conversation whole answers 422 to any selection, so a
-            # client offers a selection only where this is true (ADR 0173).
+            # client offers a selection only where this is true (ADR 0180).
             "selection": can_share_selection(options.deliveries),
         }
         if options.consent_label is not None:

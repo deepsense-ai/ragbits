@@ -443,7 +443,7 @@ def auth(
                 # AuthSessionStore satisfies rb2.serve.identity.UserDirectory structurally — same two
                 # methods, already returning DirectoryUser. No adapter needed.
                 directory=AuthSessionStore,
-                # The request-free half (ADR 0174): who a linked subject is, for a channel with no
+                # The request-free half (ADR 0186): who a linked subject is, for a channel with no
                 # request from the person, and the recording of one for a caller who already proved
                 # themselves the ordinary way.
                 linked_identities=LinkedIdentityDirectory,

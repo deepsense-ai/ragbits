@@ -132,7 +132,7 @@ class Disconnectable(Protocol):
     ``DELETE /api/connections/{id}`` forgets the grant row itself — that half is the store's and is
     the same for every resolver. What the router cannot know is whether the grant meant anything
     else: a resolver whose "credential" is an identity link recorded elsewhere (a Slack account bound
-    to the signed-in user, ADR 0174) has a second row to forget, and it is the only thing that knows
+    to the signed-in user, ADR 0186) has a second row to forget, and it is the only thing that knows
     where. Optional and ``isinstance``-checked like ``Connectable``. The router calls it *after* the
     grant is gone, whether or not a grant was actually there — a link can outlive its grant — and a
     failure here is logged, never turned into an error on a disconnect that has already happened.

@@ -24,7 +24,7 @@ It owns what assumes Slack:
   and on shutdown drains the handler tasks still in flight while the database is still open;
 - the **account link** as a connection (``account_link.py``), by which a signed-in person proves
   which Slack user they are, so a message can be resolved to a principal through the identity seam
-  (``runtime.principal_for_identity``, ADR 0174) — the channel vouches for nothing.
+  (``runtime.principal_for_identity``, ADR 0186) — the channel vouches for nothing.
 
 A turn is started like any other: a ``RunAgentInput`` handed to ``runtime.run_turn`` — AG-UI is the
 language every channel speaks to the runtime, as ``/agui`` speaks it for HTTP clients — and stamped

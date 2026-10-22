@@ -148,7 +148,7 @@ export interface BugReport {
     /** Consent for a reviewer to read this conversation's log — NOT a copy of it. */
     includeConversation?: boolean
     /** The messages (user or assistant ids) whose turns the filer chose to share instead of the
-     *  whole conversation (ADR 0173). Only meaningful with a conversation and consent. */
+     *  whole conversation (ADR 0180). Only meaningful with a conversation and consent. */
     messageIds?: string[]
     diagnostics?: Record<string, string | undefined>
 }

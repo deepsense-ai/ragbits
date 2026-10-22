@@ -49,7 +49,7 @@ class FiledReport:
     """A report as the store wrote it, plus who filed it. ``diagnostics`` is the allowlisted client
     context (never anything the client was not asked for); ``conversation_id`` is ``None`` for a
     report about the app itself. ``message_ids`` are the messages whose turns the filer chose to
-    share (ADR 0173): empty means no selection, so consent covers the whole conversation; non-empty
+    share (ADR 0180): empty means no selection, so consent covers the whole conversation; non-empty
     means it covers *only* those turns, and a delivery must not reach beyond them."""
 
     tenant_id: str
@@ -111,7 +111,7 @@ class DeliveryResult:
 
 #: The ``DeliveryResult.extra`` key a delivery sets to the id of the conversation it shared for this
 #: report: the source for a whole-conversation share, or a copy an application made of the selection
-#: (ADR 0173). It is what the route answers as ``shared_conversation_id``.
+#: (ADR 0180). It is what the route answers as ``shared_conversation_id``.
 SHARED_CONVERSATION_ID = "shared_conversation_id"
 
 

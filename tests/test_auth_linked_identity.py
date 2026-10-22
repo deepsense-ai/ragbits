@@ -1,4 +1,4 @@
-"""[ADR 0174] rb2-auth's half of the request-free identity seam: who a linked subject is, and what
+"""[ADR 0186] rb2-auth's half of the request-free identity seam: who a linked subject is, and what
 this project will record as a link.
 
 ``LinkedIdentityDirectory`` reads ``auth/identities`` — the table a sign-in links through — and ends

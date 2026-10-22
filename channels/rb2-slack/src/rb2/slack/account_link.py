@@ -4,7 +4,7 @@ Offered in the connections panel beside every other tool, because that is where 
 to connect something. One consent records two things (ADR 0177):
 
 - the **account link** — which Slack user the person is, recorded through the identity seam
-  (``runtime.link_identity``, ADR 0174) under the subject ``<team>:<user>``, which is what the Slack
+  (``runtime.link_identity``, ADR 0186) under the subject ``<team>:<user>``, which is what the Slack
   channel resolves every inbound message by. The identity contributor owns the rule — a live,
   same-tenant account whose own verified address Slack asserts — and its refusal is shown in the
   popup verbatim;

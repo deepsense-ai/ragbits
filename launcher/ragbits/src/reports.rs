@@ -17,7 +17,7 @@
 //! authorizes the read: the operator's own role is (ADR 0062), and that decision does not belong to
 //! a checkbox on somebody's bug report.
 //!
-//! A filer may share only some messages (ADR 0173). The host's row then carries
+//! A filer may share only some messages (ADR 0180). The host's row then carries
 //! `selected_message_count`, and the console shows "N messages selected" where it would have linked
 //! the conversation, so a partial share is never presented as a whole one. The launcher passes a
 //! row through as JSON and reads none of these fields, so nothing here changes with them.

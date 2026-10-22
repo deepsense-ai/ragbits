@@ -27,7 +27,7 @@ class BugReportOptions:
 
     ``deliveries`` run in order after the row is stored. ``max_transcript_turns`` bounds the
     consented excerpt a delivery sees; ``max_transcript_chars`` bounds a *selected* excerpt, which
-    ``max_transcript_turns`` does not cut — a larger selection is refused with a 422 (ADR 0173).
+    ``max_transcript_turns`` does not cut — a larger selection is refused with a 422 (ADR 0180).
     ``consent_label`` is what the modal prints next to the
     "include this conversation" checkbox — published, so an application can state its own terms
     ("I confirm this conversation contains no confidential information…") without forking the UI.

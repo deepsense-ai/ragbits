@@ -204,7 +204,7 @@ def test_another_workspace_is_refused_with_the_reason_and_nothing_is_recorded(li
 
 
 def test_the_identity_seams_refusal_reaches_the_popup_verbatim(link_app, account, db_conn):
-    """The e-mail rule is rb2-auth's (ADR 0174); the connector only relays what it was told."""
+    """The e-mail rule is rb2-auth's (ADR 0186); the connector only relays what it was told."""
     client, app, link = link_app
     callback = _consent(client, account["headers"], slack=_slack(email="someone.else@example.com"))
     assert "not one of the addresses on your account" in callback.text

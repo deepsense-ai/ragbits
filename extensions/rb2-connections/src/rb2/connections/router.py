@@ -502,7 +502,7 @@ async def disconnect_connection(
     opposite of what revoking the role was for.
 
     A ``Disconnectable`` resolver is told afterwards, grant or no grant: its grant may have stood for
-    something the store does not hold (an identity link, ADR 0174), and that something must go too.
+    something the store does not hold (an identity link, ADR 0186), and that something must go too.
     Its failure is logged and does not undo a disconnect that has already happened.
     """
     spec = _connection_or_404(request, connection_id)

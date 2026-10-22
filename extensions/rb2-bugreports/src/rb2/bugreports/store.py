@@ -32,7 +32,7 @@ BUGREPORTS_MODULE = ModuleHandle(EXTENSION_ID)
 # the insert's write transaction. `message_id` is the one message the report is about; it is
 # written with a conversation (ADR 0115) and read back by the console. `message_ids` is the
 # selection the filer chose to share — empty is no selection, so consent covers the whole
-# conversation; non-empty, only those messages' turns (ADR 0173). A row filed before the field
+# conversation; non-empty, only those messages' turns (ADR 0180). A row filed before the field
 # existed has no key: read it with `.get("message_ids")`. `category` is legacy (always `None`,
 # kept for shape parity with shipped rows); `status` is the triage lifecycle (new | triaged |
 # closed, open set); `external_ref` is the tracker handle the first delivery produced.
