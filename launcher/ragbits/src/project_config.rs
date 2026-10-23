@@ -12,9 +12,9 @@
 //! with — but nothing else rides it yet, and a second reader should be a second field rather than a
 //! second credential.
 //!
-//! **This is not the console's API.** These routes sit outside `require_admin`, before the
-//! `/{agent}` proxy, and they authenticate a *project* rather than an
-//! operator: the bearer is the project-scope token the launcher minted into the instance's
+//! **This is not the console's API.** These routes sit outside `require_admin`, in the
+//! launcher's `/ragbits` namespace the proxy never claims, and they authenticate a *project* rather
+//! than an operator: the bearer is the project-scope token the launcher minted into the instance's
 //! environment (`crate::identity`). An instance is not an administrator, and the console's edge
 //! never sees these calls.
 

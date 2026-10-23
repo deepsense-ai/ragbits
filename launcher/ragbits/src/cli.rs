@@ -24,11 +24,15 @@ pub struct Cli {
 pub enum Command {
     /// Fuzzy-search local launcher users and change their console role (including admin access).
     Users,
-    /// Start the launcher and its configured project.
+    /// Start the launcher and its project.
     Up {
         /// Detach and run in the background (stop with `down`; logs land in the state dir).
         #[arg(short, long)]
         daemon: bool,
+        /// Set on the process `--daemon` detaches: nobody is watching its terminal, so the
+        /// project's log is not echoed into it.
+        #[arg(long, hide = true)]
+        detached: bool,
     },
     /// Stop the background launcher and its project.
     Down,
@@ -46,9 +50,8 @@ pub enum Command {
         #[arg(long)]
         dir: Option<PathBuf>,
     },
-    /// Open your coding agent in an agent's project dir, with skills refreshed.
+    /// Open your coding agent in the project dir, with skills refreshed.
     Dev {
-        name: String,
         /// claude | codex | pi (default: first one found on PATH)
         #[arg(long)]
         tool: Option<String>,
@@ -67,21 +70,18 @@ pub enum Command {
         #[command(flatten)]
         remote: RemoteArg,
     },
-    /// Start one project (needs a running `up` server).
+    /// Start the project (needs a running `up` server).
     Start {
-        name: String,
         #[command(flatten)]
         remote: RemoteArg,
     },
-    /// Stop one project (needs a running `up` server).
+    /// Stop the project (needs a running `up` server).
     Stop {
-        name: String,
         #[command(flatten)]
         remote: RemoteArg,
     },
-    /// Browse logs in a terminal, or print them when piped.
+    /// Browse the project's logs in a terminal, or print them when piped.
     Logs {
-        name: String,
         #[command(flatten)]
         browser: crate::log_browser::Options,
         #[arg(short, long)]
@@ -240,14 +240,26 @@ fn sign_in_hint() -> String {
     )
 }
 
-/// What the CLI can see of the launcher's projects.
-pub struct Known {
-    pub projects: std::collections::BTreeMap<String, config::ProjectRecord>,
+/// The launcher's one project, from configuration — authoritative even when it is stopped.
+fn project(cfg: &config::Config) -> Result<(&String, &config::ProjectRecord)> {
+    cfg.projects.first_key_value().with_context(|| {
+        format!(
+            "no project here — run `{}` in a directory with a server.py, or configure [project]",
+            brand::BRAND
+        )
+    })
 }
 
-/// Configuration is authoritative even when the launcher is stopped.
-pub async fn known(cfg: &config::Config) -> Result<Known> {
-    Ok(Known { projects: cfg.projects.clone() })
+/// A remote launcher's one project, as its console lists it.
+async fn remote_project(client: &RemoteClient) -> Result<String> {
+    let answer = client.get("/api/agents").await?;
+    if !answer.status.is_success() {
+        bail!("{}: {}: {}", client.remote.name, answer.status, answer.text());
+    }
+    answer.json()?["agents"][0]["name"]
+        .as_str()
+        .map(str::to_owned)
+        .with_context(|| format!("{} serves no project", client.remote.name))
 }
 
 pub async fn list(remote: &RemoteArg) -> Result<()> {
@@ -255,9 +267,8 @@ pub async fn list(remote: &RemoteArg) -> Result<()> {
     if let Some(remote) = remote.resolve(&cfg)? {
         return list_remote(RemoteClient::open(remote)?).await;
     }
-    let known = known(&cfg).await?;
-    if known.projects.is_empty() {
-        println!("no project configured — add [project] to the {} configuration", brand::BRAND);
+    if cfg.projects.is_empty() {
+        println!("no project here — run `{}` in a directory with a server.py", brand::BRAND);
         return Ok(());
     }
     // Only the deployment can attest to process ownership. An unrelated listener on a
@@ -270,7 +281,7 @@ pub async fn list(remote: &RemoteArg) -> Result<()> {
         None => serde_json::Value::Null,
     };
     println!("{:<20} {:<15} {:<6} {:<9} {:<40} path", "NAME", "FRAMEWORK", "PORT", "STATE", "URL");
-    for (name, record) in &known.projects {
+    for (name, record) in &cfg.projects {
         let state = live["agents"]
             .as_array()
             .and_then(|agents| {
@@ -284,7 +295,8 @@ pub async fn list(remote: &RemoteArg) -> Result<()> {
             record.framework,
             record.port,
             state,
-            config::chat_url_at(name, record, cfg.server.port, cfg.server.public_url.as_deref()),
+            // `up` serves its one project at the launcher's root.
+            format!("{}/", cfg.instance_facing_url()),
             record.path.display()
         );
     }
@@ -318,10 +330,11 @@ pub async fn list_remote(client: RemoteClient) -> Result<()> {
 }
 
 /// POST the running server's admin API; a clear error when `up` isn't running.
-pub async fn server_action(name: &str, action: &str, remote: &RemoteArg) -> Result<()> {
+pub async fn server_action(action: &str, remote: &RemoteArg) -> Result<()> {
     let cfg = config::load()?;
     if let Some(remote) = remote.resolve(&cfg)? {
         let client = RemoteClient::open(remote)?;
+        let name = remote_project(&client).await?;
         let answer = client.post(&format!("/api/agents/{name}/{action}")).await?;
         if answer.status == reqwest::StatusCode::NOT_FOUND {
             bail!("no project named {name:?} on {}", client.remote.name);
@@ -337,6 +350,7 @@ pub async fn server_action(name: &str, action: &str, remote: &RemoteArg) -> Resu
         println!("{action} {name} on {}: ok", client.remote.name);
         return Ok(());
     }
+    let (name, _) = project(&cfg)?;
     let client = proxy::http_client();
     let uri: hyper::Uri =
         format!("http://127.0.0.1:{}/api/agents/{name}/{action}", cfg.server.port).parse()?;
@@ -381,14 +395,14 @@ pub async fn server_action(name: &str, action: &str, remote: &RemoteArg) -> Resu
     Ok(())
 }
 
-pub async fn logs(name: &str, follow: bool, tail: usize, remote: &RemoteArg) -> Result<()> {
+pub async fn logs(follow: bool, tail: usize, remote: &RemoteArg) -> Result<()> {
     let cfg = config::load()?;
     if let Some(remote) = remote.resolve(&cfg)? {
-        return logs_remote(RemoteClient::open(remote)?, name, follow, tail).await;
+        let client = RemoteClient::open(remote)?;
+        let name = remote_project(&client).await?;
+        return logs_remote(client, &name, follow, tail).await;
     }
-    if !known(&cfg).await?.projects.contains_key(name) {
-        bail!("no project named {name:?}");
-    }
+    let (name, _) = project(&cfg)?;
     let path = agent_log_path(name)?;
     let content = std::fs::read_to_string(&path)
         .with_context(|| format!("no log yet at {}", path.display()))?;
@@ -609,12 +623,9 @@ pub async fn logout(selector: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-pub async fn dev(name: &str, tool: Option<&str>) -> Result<()> {
+pub async fn dev(tool: Option<&str>) -> Result<()> {
     let cfg = config::load()?;
-    let known = known(&cfg).await?;
-    let Some(record) = known.projects.get(name) else {
-        bail!("no project named {name:?}");
-    };
+    let (_, record) = project(&cfg)?;
     let tool = match tool {
         Some(raw) => {
             crate::skills::Tool::parse(raw).with_context(|| format!("unknown tool {raw:?}"))?

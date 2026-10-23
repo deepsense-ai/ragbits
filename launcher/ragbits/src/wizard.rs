@@ -91,7 +91,6 @@ pub async fn create_new() -> Result<()> {
             autostart: true,
             env_file: Some(".env".into()),
             env: Default::default(),
-            domain: None,
             revisions: Vec::new(),
         },
     );
@@ -163,7 +162,6 @@ pub async fn create_scripted(name: &str, framework: &str, dir: Option<PathBuf>) 
             autostart: true,
             env_file: Some(".env".into()),
             env: Default::default(),
-            domain: None,
             revisions: Vec::new(),
         },
     );

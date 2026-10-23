@@ -24,8 +24,8 @@ use serde::{Deserialize, Serialize};
 use crate::scheduler::{PlacementRequest, Refusal};
 use crate::server::AppState;
 
-/// Where these routes live. Mounted ahead of the `/{agent}` proxy, like the
-/// project configuration's, so a project named `ragbits` never shadows them.
+/// Where these routes live: the launcher's `/ragbits` namespace, like the project configuration's,
+/// which the proxy never claims.
 pub const ROUTE_PREFIX: &str = "/ragbits/runtime";
 
 /// The project a verified token speaks for.

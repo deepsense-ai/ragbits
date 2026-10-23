@@ -49,10 +49,6 @@ fn asset_response(path: String) -> Response {
     ([(header::CONTENT_TYPE, mime.as_ref())], file.contents()).into_response()
 }
 
-pub async fn home() -> Response {
-    Redirect::temporary("/admin/").into_response()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

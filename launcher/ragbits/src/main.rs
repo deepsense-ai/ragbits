@@ -63,9 +63,9 @@ async fn main() -> Result<()> {
     }
     match cli.command {
         Some(Command::Users) => cli::users::run().await,
-        None => server::up(config::load()?).await,
-        Some(Command::Up { daemon: false }) => server::up(config::load()?).await,
-        Some(Command::Up { daemon: true }) => daemon::up_detached(config::load()?).await,
+        None => server::up(config::load()?, true).await,
+        Some(Command::Up { daemon: true, .. }) => daemon::up_detached(config::load()?).await,
+        Some(Command::Up { detached, .. }) => server::up(config::load()?, !detached).await,
         Some(Command::Down) => daemon::down().await,
         Some(Command::Schema) => cli::schema().await,
         Some(Command::New { name: Some(name), framework: Some(framework), dir }) => {
@@ -75,17 +75,17 @@ async fn main() -> Result<()> {
         Some(Command::New { .. }) => {
             bail!("non-interactive `new` needs both --name and --framework")
         }
-        Some(Command::Dev { name, tool }) => cli::dev(&name, tool.as_deref()).await,
+        Some(Command::Dev { tool }) => cli::dev(tool.as_deref()).await,
         Some(Command::Skills { path, tool }) => cli::skills_install(path, tool.as_deref()),
         Some(Command::Status { remote }) => cli::list(&remote).await,
-        Some(Command::Start { name, remote }) => cli::server_action(&name, "start", &remote).await,
-        Some(Command::Stop { name, remote }) => cli::server_action(&name, "stop", &remote).await,
-        Some(Command::Logs { name, follow, tail, remote, browser }) => {
+        Some(Command::Start { remote }) => cli::server_action("start", &remote).await,
+        Some(Command::Stop { remote }) => cli::server_action("stop", &remote).await,
+        Some(Command::Logs { follow, tail, remote, browser }) => {
             if browser.enabled() {
-                log_browser::run(&name, tail, &remote, browser).await
+                log_browser::run(tail, &remote, browser).await
             } else {
                 browser.validate_plain()?;
-                cli::logs(&name, follow, tail, &remote).await
+                cli::logs(follow, tail, &remote).await
             }
         }
         Some(Command::Login { local, subject, .. }) if local => cli::login_local(subject).await,

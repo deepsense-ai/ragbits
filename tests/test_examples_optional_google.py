@@ -94,7 +94,7 @@ def test_the_credentials_come_from_the_connections_package(example):
 def test_every_name_an_example_imports_from_a_ragbits_package_exists():
     """The shape tests above never import an example, so a `from ragbits_x import name` naming something
     the package does not export slipped through once (`rb2.slack.slack_client_credentials`) and
-    surfaced as an ImportError at `mise run ragbits:demo`. Resolve every such import for real."""
+    surfaced as an ImportError at `mise run dev`. Resolve every such import for real."""
     import importlib
 
     missing: list[str] = []

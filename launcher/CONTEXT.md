@@ -14,10 +14,17 @@ Configuration and state are project-local by default. The optional `extensions/r
 independent server addresses and centrally manages them through authenticated remote APIs.
 _Avoid_: server, orchestrator, control plane, daemon (bare)
 
+**Project directory**:
+The nearest ancestor of the working directory holding `ragbits.toml`, `pyproject.toml`, `server.py`,
+`.ragbits/`, `Cargo.toml` or `.git`. Its `ragbits.toml` is the configuration file when `RAGBITS_CONFIG`
+names none; one with a `server.py` is a project with no configuration at all (ADR 0187).
+_Avoid_: project root, workspace
+
 **Project configuration**:
 The single `[project]` table in the launcher's configuration file. Read on every start, never
 consumed or copied into durable operator state. It names the project, its command, environment
-file and provider settings. The project's stable name still scopes its history and permissions.
+file and provider settings; every field has a default for a local project, and the table itself
+may be absent (ADR 0187). The project's stable name still scopes its history and permissions.
 _Avoid_: registration, declaration, submission, project registry
 
 **Agent image**:
@@ -34,8 +41,8 @@ The OCI registry an agent image is pushed to and pulled from.
 _Avoid_: registry (bare), repository
 
 **Revision**:
-One named image (or path) of an agent with a routing weight; today the table is fixed at
-registration.
+One named image (or path) of an agent with a routing weight, declared in the project
+configuration; a weight change is an edit of the file and a restart.
 _Avoid_: version, release, deployment
 
 **Instance**:
@@ -54,7 +61,9 @@ instance.
 _Avoid_: session, sticky session, affinity
 
 **Agent URL**:
-The public origin of an agent, `{public_url}/{agent}/` or its `domain` override.
+The public origin of the project: the launcher's root, `{public_url}/` (or
+`http://127.0.0.1:<port>/` on loopback) — the launcher serves its one project there, at no path
+prefix.
 _Avoid_: `chat_url` (the code name), endpoint address
 
 **Deployment**:

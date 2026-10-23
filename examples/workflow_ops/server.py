@@ -9,7 +9,7 @@ this is the whole integration::
 
 The in-memory adapters keep the example self-contained; they forget everything on restart and are
 per process, so a real deployment passes adapters over its own database. The routes are
-launcher-only: register the project with a running launcher (``mise run server``) and open
+launcher-only: run this directory behind a launcher (``mise run dev workflow_ops``) and open
 Workflows in the console, or ``curl`` any route and get the fail-closed 401.
 
 ``RAGBITS_DISABLE_EXTENSIONS=workflows`` (or ``app.disable("workflows")``) removes the routes; the

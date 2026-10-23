@@ -940,7 +940,6 @@ mod tests {
             autostart: false,
             env_file: None,
             env: Default::default(),
-            domain: None,
             revisions: Vec::new(),
         }
     }

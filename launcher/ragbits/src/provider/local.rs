@@ -184,8 +184,7 @@ impl LocalProvider {
 
         // The address users chat with this agent at — its BASE_URL, and the one origin the browser
         // calls it from (see the export below, and `same_origin_allowlist_for`).
-        let chat_url =
-            crate::config::chat_url_at(name, record, self.server_port, self.public_url.as_deref());
+        let chat_url = crate::config::chat_url_at(self.server_port, self.public_url.as_deref());
 
         let mut cmd = Command::new(program);
         cmd.args(args)

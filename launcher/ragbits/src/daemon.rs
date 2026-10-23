@@ -61,7 +61,7 @@ pub async fn up_detached(cfg: config::Config) -> Result<()> {
     let log = fs::OpenOptions::new().create(true).append(true).open(&log_path)?;
     let exe = std::env::current_exe().context("resolving the launcher binary path")?;
     let mut child = std::process::Command::new(exe)
-        .arg("up")
+        .args(["up", "--detached"])
         .stdin(Stdio::null())
         .stdout(Stdio::from(log.try_clone()?))
         .stderr(Stdio::from(log))
@@ -82,7 +82,7 @@ pub async fn up_detached(cfg: config::Config) -> Result<()> {
                 log_path.display()
             );
             println!(
-                "stop it with `{} down`; submit agents with `{} submit`",
+                "stop it with `{} down`; follow the project with `{} logs -f`",
                 brand::BRAND,
                 brand::BRAND
             );

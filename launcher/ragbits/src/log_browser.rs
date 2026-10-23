@@ -38,9 +38,9 @@ impl Options {
 
 /// Unreachable while [`Options::enabled`] is false; present so `main.rs` compiles against the
 /// interface the real module owes.
-pub async fn run(_name: &str, _tail: usize, _remote: &RemoteArg, _options: Options) -> Result<()> {
+pub async fn run(_tail: usize, _remote: &RemoteArg, _options: Options) -> Result<()> {
     anyhow::bail!(
-        "the terminal log browser is not built into this binary — `{} logs <name>` prints instead",
+        "the terminal log browser is not built into this binary — `{} logs` prints instead",
         crate::brand::BRAND
     )
 }

@@ -1,15 +1,16 @@
 //! The launcher server: operator console + reverse proxy for one configured project.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use axum::middleware;
-use axum::routing::{any, get, post};
+use axum::routing::{get, post};
 use axum::Router;
 use tokio::sync::RwLock;
 use tracing::{info, warn};
 
-use crate::config::Config;
+use crate::config::{Config, ProjectRecord, ProviderConfig};
 use crate::provider::local::LocalProvider;
 use crate::provider::{InstanceView, Provider, REFRESH_INTERVAL};
 
@@ -56,8 +57,9 @@ pub struct AppState {
 /// `ragbits up`: start autostart agents, serve admin + proxy, tear every child down on ctrl-c or
 /// SIGTERM. The foreground of `ragbits up` and the child of `ragbits up --daemon` are the same code
 /// path — the daemon variant only detaches the process (see `daemon`), it does not change what
-/// runs.
-pub async fn up(mut config: Config) -> Result<()> {
+/// runs. `foreground` only adds what a terminal is for: the project's log echoed into it, and the
+/// addresses to open once the project answers.
+pub async fn up(mut config: Config, foreground: bool) -> Result<()> {
     // Validate the declarations first, so a bad hand-edit or a bad `values.yaml` fails with a
     // message about the file it came from.
     crate::config::validate_project_names(config.projects.keys())?;
@@ -84,13 +86,21 @@ pub async fn up(mut config: Config) -> Result<()> {
     })?;
 
     // Only operator/session state is durable here. Project settings always come from the file.
-    anyhow::ensure!(
-        config.projects.len() == 1,
-        "configure one [project] before running ragbits up; saved registrations are no longer used"
-    );
+    if config.projects.len() != 1 {
+        let file = crate::config::config_path()?;
+        let file = if file.exists() {
+            file
+        } else {
+            crate::config::project_dir()?.join(crate::config::PROJECT_CONFIG_FILE)
+        };
+        anyhow::bail!(
+            "no project here: run `{} up` in a directory with a server.py, or give [project] a \
+             command in {}",
+            brand::BRAND,
+            file.display()
+        );
+    }
     let registry = Arc::new(Registry::open()?);
-    let root = config.projects.keys().next().unwrap().clone();
-    std::env::set_var("RAGBITS_ROOT_PROJECT", &root);
     crate::config::validate_ports(&config)?;
     crate::config::validate_storage_execution(&config, None)?;
     crate::config::ensure_revision_ports(&mut config)?;
@@ -267,6 +277,11 @@ pub async fn up(mut config: Config) -> Result<()> {
         }
     }
 
+    if foreground && matches!(state.config.read().await.provider, ProviderConfig::Local) {
+        for (name, record) in &autostart {
+            mirror_project_log(name, record)?;
+        }
+    }
     for (name, record) in &autostart {
         match provider.start(name, record).await {
             Ok(()) => {
@@ -276,12 +291,16 @@ pub async fn up(mut config: Config) -> Result<()> {
                     // The launcher route, not the upstream — a unix-socket agent has no port of
                     // its own to browse to.
                     info!(agent = %name, "chat at {}", crate::config::chat_url_at(
-                        name, record, server_port, state.config.read().await.server.public_url.as_deref()
+                        server_port, state.config.read().await.server.public_url.as_deref()
                     ));
                 }
             }
             Err(err) => warn!(agent = %name, "failed to start: {err:#}"),
         }
+    }
+
+    if foreground {
+        print_addresses(&*state.config.read().await)?;
     }
 
     // Seed the routing view before the listener opens, so the very first request routes from a
@@ -305,17 +324,7 @@ pub async fn up(mut config: Config) -> Result<()> {
     // sign-in screen. Behind the gate, a browser with no session gets a 401 body instead of the
     // page that would let it get one. The assets carry no data; every byte the console displays
     // comes from `/api/*`, which is gated.
-    let console_router = Router::new()
-        // The launcher's own home page lives at the root; agents are one path segment deep, so
-        // the routes never collide.
-        .route("/", if std::env::var_os("RAGBITS_ROOT_PROJECT").is_some() {
-            any(|state: axum::extract::State<AppState>, request: axum::extract::Request| async move {
-                proxy::proxy_to_agent(state, axum::extract::Path(Vec::new()), request).await
-            })
-        } else {
-            get(crate::admin_ui::home)
-        })
-        .merge(crate::admin_ui::routes());
+    let console_router = crate::admin_ui::routes();
 
     let deployment_id = crate::deployment::id()?;
     let reported_id = deployment_id.clone();
@@ -396,16 +405,14 @@ pub async fn up(mut config: Config) -> Result<()> {
         .merge(console_router)
         .merge(admin_router)
         // What an instance reads back about its own project (`crate::project_config`): a
-        // project-scoped bearer check of its own, never the operator console's, and mounted ahead
-        // of the proxy so `/ragbits/project/*` is never mistaken for a project named `ragbits`.
+        // project-scoped bearer check of its own, never the operator console's.
         .merge(crate::project_config::router(state.clone()))
         // The placement handoff a project's host calls (ADR 0127 §6, `crate::scheduler::api`):
-        // the same project credential as the two above, mounted for the same reason.
+        // the same project credential as the two above.
         .merge(crate::scheduler::api::router(state.clone()))
-        // Everything else is an agent route: /{agent} and /{agent}/{*rest}.
-        .route("/{agent}", any(proxy::proxy_to_agent))
-        .route("/{agent}/", any(proxy::proxy_to_agent))
-        .route("/{agent}/{*rest}", any(proxy::proxy_to_agent))
+        // Everything else, `/` included, is the project's: the launcher serves its one project at
+        // its own root (ADR 0130).
+        .fallback(proxy::proxy_to_agent)
         .layer(middleware::from_fn_with_state(deployment_id, crate::deployment::guard))
         .with_state(state.clone());
 
@@ -437,6 +444,70 @@ pub async fn up(mut config: Config) -> Result<()> {
     // line would leak exactly what the graceful-shutdown path above exists to prevent.
     provider.stop_all().await;
     served?;
+    Ok(())
+}
+
+/// Echo a project's log into this terminal from where it ends now, one follower per instance.
+///
+/// The local provider writes a project's output to `state/agents/<instance>.log` and nowhere else,
+/// which a daemon needs and a developer at a foreground `up` does not: without this, the app's
+/// tracebacks are in a file they have to know to tail.
+fn mirror_project_log(name: &str, record: &ProjectRecord) -> Result<()> {
+    let instances = crate::routing::instances(name, record);
+    let prefixed = instances.len() > 1;
+    for instance in instances {
+        let path = crate::config::agent_log_path(&instance.id)?;
+        let end = std::fs::metadata(&path).map_or(0, |meta| meta.len());
+        let prefix = if prefixed { format!("[{}] ", instance.id) } else { String::new() };
+        tokio::spawn(follow_log(path, end, prefix));
+    }
+    Ok(())
+}
+
+/// Print every complete line appended to `path` after `position`. Polled, like `ragbits logs -f`,
+/// and reopened each time, so a log created or truncated by a restart is followed too.
+async fn follow_log(path: PathBuf, mut position: u64, prefix: String) {
+    use std::io::Write;
+    use tokio::io::{AsyncReadExt, AsyncSeekExt};
+
+    let mut pending = Vec::new();
+    loop {
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        let Ok(mut file) = tokio::fs::File::open(&path).await else { continue };
+        let Ok(len) = file.metadata().await.map(|meta| meta.len()) else { continue };
+        if len < position {
+            position = 0;
+        }
+        if len == position || file.seek(std::io::SeekFrom::Start(position)).await.is_err() {
+            continue;
+        }
+        if file.take(len - position).read_to_end(&mut pending).await.is_err() {
+            continue;
+        }
+        position = len;
+        let Some(last) = pending.iter().rposition(|byte| *byte == b'\n') else { continue };
+        let lines: Vec<u8> = pending.drain(..=last).collect();
+        let mut out = std::io::stdout().lock();
+        for line in String::from_utf8_lossy(&lines).lines() {
+            let _ = writeln!(out, "{prefix}{line}");
+        }
+        let _ = out.flush();
+    }
+}
+
+/// What a developer opens next: the chat, the console, and the log the terminal is echoing.
+fn print_addresses(config: &Config) -> Result<()> {
+    println!();
+    for name in config.projects.keys() {
+        let chat =
+            crate::config::chat_url_at(config.server.port, config.server.public_url.as_deref());
+        println!("  chat      {chat}");
+        println!("  console   {}{}", config.instance_facing_url(), brand::CONSOLE_PATH);
+        if matches!(config.provider, ProviderConfig::Local) {
+            println!("  log       {}", crate::config::agent_log_path(name)?.display());
+        }
+    }
+    println!();
     Ok(())
 }
 
@@ -869,7 +940,7 @@ mod tests {
         config.server.bind = std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST);
         config.server.port = port;
 
-        let err = up(config).await.expect_err("binding an occupied port must fail");
+        let err = up(config, false).await.expect_err("binding an occupied port must fail");
         let registry = crate::registry::path().unwrap();
         let created = registry.exists();
         std::env::remove_var(crate::brand::ENV_HOME);

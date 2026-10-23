@@ -226,12 +226,7 @@ impl RemoteProvider {
         };
         contract::ProjectSpec {
             project_id: name.to_string(),
-            base_url: crate::config::chat_url_at(
-                name,
-                record,
-                self.server_port,
-                self.public_url.as_deref(),
-            ),
+            base_url: crate::config::chat_url_at(self.server_port, self.public_url.as_deref()),
             revisions,
         }
     }

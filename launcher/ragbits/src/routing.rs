@@ -191,7 +191,6 @@ mod tests {
             autostart: true,
             env_file: None,
             env: Default::default(),
-            domain: None,
             revisions,
         }
     }

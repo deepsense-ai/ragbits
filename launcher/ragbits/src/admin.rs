@@ -225,9 +225,9 @@ pub async fn overview(
             "config_path": config_path,
         },
         "docs_url": brand::DOCS_URL,
-        // The project this launcher fronts at `/` when it was started for one (`RAGBITS_ROOT_PROJECT`):
-        // the console then presents itself as that project's console rather than as a fleet view.
-        "root_project": std::env::var("RAGBITS_ROOT_PROJECT").ok(),
+        // The project this launcher fronts at `/` — its one configured project (ADR 0130), which
+        // the console presents itself as the console of (ADR 0108).
+        "root_project": state.config.read().await.projects.keys().next(),
     }))
 }
 
@@ -288,12 +288,8 @@ pub async fn list_agents(
             "autostart": record.autostart,
             "state": agent_state,
             "owner": project_owner(&record.path),
-            "chat_url": crate::config::chat_url_at(name, record, state.server_port, public_url.as_deref()),
-            "chat_label": match &record.domain {
-                _ if std::env::var("RAGBITS_ROOT_PROJECT").as_deref() == Ok(name.as_str()) => "/".to_owned(),
-                Some(domain) => domain.clone(),
-                None => format!("/{name}/"),
-            },
+            "chat_url": crate::config::chat_url_at(state.server_port, public_url.as_deref()),
+            "chat_label": "/",
             "activity": agent_activity(name),
         }));
     }
@@ -435,8 +431,6 @@ pub async fn agent_details(State(state): State<AppState>, Path(name): Path<Strin
         "instances": instances,
         "owner": project_owner(&record.path),
         "chat_url": crate::config::chat_url_at(
-            &name,
-            record,
             state.server_port,
             state.config.read().await.server.public_url.as_deref(),
         ),
@@ -449,7 +443,6 @@ pub async fn agent_details(State(state): State<AppState>, Path(name): Path<Strin
             "socket": record.socket,
             "autostart": record.autostart,
             "env_file": record.env_file,
-            "domain": record.domain,
             "revisions": record.revisions,
         },
         "live": live,
@@ -2022,7 +2015,6 @@ mod tests {
             autostart: true,
             env_file: None,
             env: std::collections::BTreeMap::new(),
-            domain: None,
             revisions: Vec::new(),
         };
         record.env.insert("OPENAI_API_KEY".into(), "sk-secret".into());
@@ -4141,7 +4133,6 @@ mod annotation_tests {
             autostart: true,
             env_file: None,
             env: Default::default(),
-            domain: None,
             revisions: Vec::new(),
         }
     }

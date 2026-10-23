@@ -178,7 +178,7 @@ nav:
           - "Run and deploy a server": how-to/serving/run_and_deploy_a_server.md
           - "Mount services next to the agents": how-to/serving/mount_services_next_to_the_agents.md
       - "Launcher":
-          - "Register a project": how-to/launcher/register_a_project.md
+          - "Configure the project": how-to/launcher/configure_the_project.md
           - "Serve projects behind the launcher": how-to/launcher/serve_projects_behind_the_launcher.md
           - "Roll out a revision": how-to/launcher/roll_out_a_revision.md
           - "Run the launcher as a daemon": how-to/launcher/run_the_launcher_as_a_daemon.md

@@ -15,7 +15,7 @@ your own project. Copy the *file* you need.
 | [`gmail_tools.py`](gmail_tools.py) | `GmailTools` — search the mailbox, read a message, save a **draft** (never sends) | `pydantic_travel`, `openai_travel`, `claude_travel` |
 | [`drive_tools.py`](drive_tools.py) | `GoogleDriveTools` — save, list, read, revise and deliver documents, scoped to `drive.file` | `pydantic_travel`, `openai_travel`, `claude_travel` |
 | [`sign_in.py`](sign_in.py) | `sign_in_providers()` — the four ways into the app, as a list | `pydantic_travel`, `openai_travel`, `claude_travel` |
-| [`dev_oidc_issuer.py`](dev_oidc_issuer.py) | A throwaway OIDC issuer on `:9000`, standing in for a company IdP | started by `mise run server`; the `corp` provider in `sign_in.py` points at it |
+| [`dev_oidc_issuer.py`](dev_oidc_issuer.py) | A throwaway OIDC issuer on `:9000`, standing in for a company IdP | started by `mise run dev`; the `corp` provider in `sign_in.py` points at it |
 
 Two groups, and it is worth being clear which is which, because they are often confused:
 

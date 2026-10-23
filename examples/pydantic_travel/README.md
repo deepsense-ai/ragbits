@@ -92,7 +92,7 @@ URLs, and
 | Provider | Comes from | On when |
 |---|---|---|
 | Google | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | those are set |
-| Company SSO (`corp`) | the dev issuer on `:9000`, started by `mise run server` | always — no account needed anywhere |
+| Company SSO (`corp`) | the dev issuer on `:9000`, started by `mise run dev` | always — no account needed anywhere |
 | Cognito (or any OIDC issuer) | `OIDC_ISSUER` / `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` | those are set |
 | Username and password | accounts created in the console's Access tab | always |
 

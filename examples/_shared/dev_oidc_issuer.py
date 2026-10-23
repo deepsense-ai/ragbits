@@ -2,7 +2,7 @@
 
 Stands in for a company IdP (Okta, Auth0, Keycloak, Entra) so the generic OIDC provider
 (`OidcSignInProvider`, ADR 0050) can be exercised end to end with no Docker, no cloud tenant and no
-account. `mise run server` starts it; nothing else depends on it.
+account. `mise run dev` starts it; nothing else depends on it.
 
 **Not a product, and not a reference.** No PKCE, no consent screen, and the login form lets the
 caller type their own subject and email — which is the point: it makes the directory rules (who

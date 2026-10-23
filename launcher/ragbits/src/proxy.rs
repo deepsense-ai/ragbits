@@ -1,5 +1,6 @@
-//! Path-per-agent reverse proxy: `/{agent}/{*rest}` → the agent's upstream (loopback TCP port,
-//! or a unix socket when the record is registered with one) at `/{rest}`.
+//! The reverse proxy to the launcher's one project (ADR 0130), served at the launcher's root: every
+//! path no launcher route claims → the project's upstream (loopback TCP port, or a unix socket when
+//! the record names one) at the same path.
 //!
 //! The passthrough must cover the Python server's full surface — `POST /agui` (SSE), `/api/*`,
 //! `/blobs/*` (streamed bodies both ways), `/health`, and the statically hosted chat UI — so both
@@ -9,7 +10,7 @@
 //! existing cancellation path fires (the constitution's cancellation rule, end to end).
 
 use axum::body::Body;
-use axum::extract::{Path, Request, State};
+use axum::extract::{Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use hyper_util::client::legacy::Client;
@@ -38,7 +39,7 @@ const HOP_BY_HOP: &[&str] = &[
 
 /// The console's cookies are launcher identity and must never cross into an agent. The sessions
 /// are root-scoped and the setup cookie rides every `/api` request (ADR 0148), so browsers send
-/// them on agent routes too — a root project serves its own `/api/*` — and forwarding any of them
+/// them on agent routes too — the project serves its own `/api/*` — and forwarding any of them
 /// would hand an agent backend a credential for the launcher's own admin surface: the session is
 /// a bearer, and the OIDC state is the only thing binding a sign-in to the browser that began it.
 /// Exactly those names are removed; the rest of the cookie header — an agent's own session, the
@@ -103,7 +104,7 @@ fn strip_hop_by_hop(headers: &mut HeaderMap) {
     }
 }
 
-/// Console API namespaces stay local; the root project's remaining API routes are proxied.
+/// Console API namespaces stay local; the project's remaining API routes are proxied.
 fn is_launcher_api(path: &str) -> bool {
     const PREFIXES: &[&str] = &[
         "/api/admins",
@@ -125,7 +126,7 @@ fn is_launcher_api(path: &str) -> bool {
         "/api/setup",
         "/api/users",
     ];
-    // Claimed as exact paths only: a root project's permissions extension serves
+    // Claimed as exact paths only: the project's permissions extension serves
     // `/api/permissions/{me,scopes,roles,users}` beneath the console's catalog read, and the
     // widget's scope-gated controls stay shut when `/me` never reaches it.
     const EXACT: &[&str] = &["/api", "/api/permissions"];
@@ -135,29 +136,14 @@ fn is_launcher_api(path: &str) -> bool {
         })
 }
 
-pub async fn proxy_to_agent(
-    State(state): State<AppState>,
-    Path(params): Path<Vec<(String, String)>>,
-    request: Request,
-) -> Response {
-    let root_agent = std::env::var("RAGBITS_ROOT_PROJECT").ok();
-    let agent =
-        params.iter().find(|(k, _)| k == "agent").map(|(_, v)| v.clone()).unwrap_or_default();
-    let rest = params.iter().find(|(k, _)| k == "rest").map(|(_, v)| v.clone()).unwrap_or_default();
-    let (agent, rest) = match &root_agent {
-        Some(root) => (root.clone(), request.uri().path().trim_start_matches('/').to_owned()),
-        None => (agent, rest),
-    };
-
-    // Console namespaces must not fall through to the project's SPA. A root project also
-    // owns API routes (config, conversations, and application extensions), so `/api/*` as
-    // a whole cannot be reserved for the launcher. Explicit launcher routes take precedence.
+pub async fn proxy_to_agent(State(state): State<AppState>, request: Request) -> Response {
+    // Console namespaces must not fall through to the project's SPA. The project also owns API
+    // routes (config, conversations, and application extensions), so `/api/*` as a whole cannot
+    // be reserved for the launcher. Explicit launcher routes take precedence.
     let path = request.uri().path();
-    let is_legacy_launcher_path = (path == "/ragbits" || path.starts_with("/ragbits/"))
-        && !state.config.read().await.projects.contains_key("ragbits");
-    if is_legacy_launcher_path
+    if path == "/ragbits"
+        || path.starts_with("/ragbits/")
         || is_launcher_api(path)
-        || (root_agent.is_none() && path.starts_with("/api/"))
         || path == "/admin"
         || path.starts_with("/admin/")
     {
@@ -166,16 +152,11 @@ pub async fn proxy_to_agent(
 
     // Clone the record out of the read lock: the proxied request (an SSE stream, a blob
     // download) can live for minutes, and must not hold the registry locked for its duration.
-    let Some(record) = state.config.read().await.projects.get(&agent).cloned() else {
-        return (StatusCode::NOT_FOUND, format!("unknown agent {agent:?}\n")).into_response();
+    let Some((agent, record)) =
+        state.config.read().await.projects.iter().next().map(|(n, r)| (n.clone(), r.clone()))
+    else {
+        return (StatusCode::NOT_FOUND, "no project configured\n").into_response();
     };
-
-    // The chat UI is built with relative asset URLs, so the agent's root must carry its
-    // trailing slash — `/travel` would resolve `./assets/...` against `/`, not `/travel/`.
-    if root_agent.is_none() && rest.is_empty() && !request.uri().path().ends_with('/') {
-        let query = request.uri().query().map(|q| format!("?{q}")).unwrap_or_default();
-        return axum::response::Redirect::permanent(&format!("/{agent}/{query}")).into_response();
-    }
 
     // Which instance answers: the cohort's assigned revision and rendezvous replica when
     // reachable, else the nearest reachable sibling (fail-safe over refusal). The choice is made
@@ -198,6 +179,7 @@ pub async fn proxy_to_agent(
         return (StatusCode::NOT_FOUND, format!("unknown agent {agent:?}\n")).into_response();
     };
 
+    let rest = request.uri().path().trim_start_matches('/');
     let query = request.uri().query().map(|q| format!("?{q}")).unwrap_or_default();
     let uri: Uri = match instance.upstream.uri(&format!("/{rest}{query}")) {
         Ok(uri) => uri,
@@ -224,10 +206,7 @@ pub async fn proxy_to_agent(
     strip_hop_by_hop(&mut parts.headers);
     strip_console_session(&mut parts.headers);
     parts.headers.remove(hyper::header::HOST); // hyper sets the upstream host itself
-    let prefix = if root_agent.is_some() { String::new() } else { format!("/{agent}") };
-    if let Ok(prefix) = HeaderValue::from_str(&prefix) {
-        parts.headers.insert("x-forwarded-prefix", prefix);
-    }
+    parts.headers.insert("x-forwarded-prefix", HeaderValue::from_static(""));
 
     let mut upstream = hyper::Request::builder().method(parts.method).uri(uri);
     if let Some(headers) = upstream.headers_mut() {
@@ -299,7 +278,7 @@ async fn pick_reachable(
 
 /// Response stamps: which revision/instance served this request (observability, and the handle
 /// tests grab), plus the cohort cookie when this request minted one. Path=/ on purpose — the
-/// cohort is a launcher-wide identity for routing, unlike the per-agent session cookie.
+/// cohort is a launcher-wide identity for routing.
 fn stamp_instance(
     headers: &mut HeaderMap,
     instance: &crate::routing::Instance,
@@ -409,16 +388,12 @@ mod tests {
     }
 
     async fn proxied(state: &AppState, cookie: Option<&str>) -> Response {
-        let mut request = Request::builder().method("GET").uri("/travel/health");
+        let mut request = Request::builder().method("GET").uri("/health");
         if let Some(cookie) = cookie {
             request = request.header(COOKIE, cookie);
         }
         let request = request.body(Body::empty()).unwrap();
-        let params = Path(vec![
-            ("agent".to_string(), "travel".to_string()),
-            ("rest".into(), "health".into()),
-        ]);
-        proxy_to_agent(State(state.clone()), params, request).await
+        proxy_to_agent(State(state.clone()), request).await
     }
 
     async fn body_text(response: Response) -> String {
@@ -427,7 +402,7 @@ mod tests {
     }
 
     #[test]
-    fn root_project_api_routes_are_not_launcher_namespaces() {
+    fn project_api_routes_are_not_launcher_namespaces() {
         for path in [
             "/api/release-notes/latest",
             "/api/config",
@@ -436,7 +411,7 @@ mod tests {
             "/api/user/preferences",
             "/api/scheduled-tasks",
             "/api/auth/config",
-            // A root project's own OAuth flow; the launcher mounts these only with a console
+            // The project's own OAuth flow; the launcher mounts these only with a console
             // provider configured, so they must otherwise fall through to the project.
             "/api/auth/login/google",
             "/api/auth/callback/google",
@@ -465,8 +440,8 @@ mod tests {
     /// and handed a cohort cookie; replaying the cookie lands on the same instance every time;
     /// and when that instance dies, the same cookie fails over to the surviving replica instead
     /// of surfacing a 502.
-    /// A console API path no launcher route claimed is the launcher's own 404 — not the root
-    /// project's chat page, and not `unknown agent`. That mix-up is what made a stale console
+    /// A console API path no launcher route claimed is the launcher's own 404 — not the project's
+    /// chat page, and not `unknown agent`. That mix-up is what made a stale console
     /// bundle look like a broken project.
     #[tokio::test]
     async fn a_launcher_path_is_never_handed_to_an_agent() {
@@ -476,11 +451,7 @@ mod tests {
             .uri("/api/aggregate/projects")
             .body(Body::empty())
             .unwrap();
-        let params = Path(vec![
-            ("agent".to_string(), "ragbits".to_string()),
-            ("rest".into(), "api/aggregate/projects".into()),
-        ]);
-        let response = proxy_to_agent(State(state.clone()), params, request).await;
+        let response = proxy_to_agent(State(state.clone()), request).await;
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
         let body = response.into_body().collect().await.unwrap().to_bytes();
         assert_eq!(
@@ -507,7 +478,6 @@ mod tests {
                 autostart: false,
                 env_file: None,
                 env: Default::default(),
-                domain: None,
                 revisions: vec![RevisionRecord {
                     config: serde_json::Value::Null,
                     id: "v1".into(),
@@ -629,7 +599,6 @@ mod tests {
                 autostart: false,
                 env_file: None,
                 env: Default::default(),
-                domain: None,
                 revisions: Vec::new(),
             },
         );

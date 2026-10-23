@@ -71,6 +71,9 @@ mod single_project {
 
     #[derive(Serialize, Deserialize)]
     struct Project {
+        /// Optional for a local project: `load_at` names an unnamed one after its directory
+        /// (`infer_name`), and until then it is keyed by the empty string.
+        #[serde(default)]
         name: String,
         #[serde(flatten)]
         record: ProjectRecord,
@@ -80,7 +83,9 @@ mod single_project {
         deserializer: D,
     ) -> std::result::Result<BTreeMap<String, ProjectRecord>, D::Error> {
         let project = Project::deserialize(deserializer)?;
-        validate_name(&project.name).map_err(serde::de::Error::custom)?;
+        if !project.name.is_empty() {
+            validate_name(&project.name).map_err(serde::de::Error::custom)?;
+        }
         Ok(BTreeMap::from([(project.name, project.record)]))
     }
 
@@ -922,11 +927,6 @@ pub struct ProjectRecord {
     /// at registration and at load (`provider::contract::RESERVED_ENV`).
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub env: std::collections::BTreeMap<String, String>,
-    /// Optional domain of its own (e.g. `support.acme.com`). When unset, the project is reached
-    /// at the launcher's path route `/{name}/`. A bare host becomes an `https://` origin (see
-    /// [`chat_url_at`]); write a scheme to say otherwise.
-    #[serde(default)]
-    pub domain: Option<String>,
     /// Explicit deployment revisions with per-revision replicas and traffic weights. Empty means
     /// today's single implicit revision: one process on `port`, all traffic. `skip_serializing_if`
     /// keeps the field out of every existing config.toml that never asked for revisions.
@@ -998,45 +998,24 @@ fn default_true() -> bool {
     true
 }
 
-/// The address users chat with an agent at: its own domain when configured, otherwise the
-/// launcher's path route — never the upstream port, which is an internal detail.
-pub fn chat_url_at(
-    name: &str,
-    record: &ProjectRecord,
-    server_port: u16,
-    public_url: Option<&str>,
-) -> String {
-    if std::env::var("RAGBITS_ROOT_PROJECT").as_deref() == Ok(name) {
-        return match public_url {
-            Some(origin) => format!("{}/", origin.trim_end_matches('/')),
-            None => format!("http://127.0.0.1:{server_port}/"),
-        };
-    }
-    match &record.domain {
-        // A registered domain is a real, externally-reachable origin, so it defaults to https.
-        // Plain http was never serviceable there: a browser will not return a `Secure` session
-        // cookie to it, Google refuses a non-localhost http `redirect_uri`, and ragbits refuses to
-        // boot the no-auth escape hatch on one (ADR 0039) — a project on its own domain got a
-        // BASE_URL that broke all three. An operator genuinely fronting a plain-http internal host
-        // says so with an explicit scheme, which is honoured as written.
-        Some(domain) if domain.contains("://") => format!("{}/", domain.trim_end_matches('/')),
-        Some(domain) => format!("https://{domain}/"),
-        None => match public_url {
-            Some(origin) => format!("{}/{name}/", origin.trim_end_matches('/')),
-            None => format!("http://127.0.0.1:{server_port}/{name}/"),
-        },
+/// The address users chat with the project at: the launcher's root, where it is always served —
+/// never the upstream port, which is an internal detail.
+pub fn chat_url_at(server_port: u16, public_url: Option<&str>) -> String {
+    match public_url {
+        Some(origin) => format!("{}/", origin.trim_end_matches('/')),
+        None => format!("http://127.0.0.1:{server_port}/"),
     }
 }
 
-/// The CORS allowlist to hand an agent whose chat URL a browser reaches from somewhere other than
+/// The CORS allowlist to hand a project whose chat URL a browser reaches from somewhere other than
 /// the developer's own machine — `None` on a local one, where the serve layer's dev default is
 /// already right and nothing needs saying.
 ///
-/// The launcher proxies every agent onto one origin, so same-origin is the whole truth here and the
-/// answer is that origin. ragbits refuses to boot with the allowlist left at its localhost dev default
-/// off a local `BASE_URL` (ADR 0052) — credential-allowing two ports anything on a signed-in user's
-/// machine can bind — and this is the launcher answering for the deployment whose URL it just
-/// computed, rather than handing every domain-backed agent a boot error. Exported before the
+/// The launcher serves its one project at its own root, so same-origin is the whole truth here and
+/// the answer is that origin. ragbits refuses to boot with the allowlist left at its localhost dev
+/// default off a local `BASE_URL` (ADR 0052) — credential-allowing two ports anything on a
+/// signed-in user's machine can bind — and this is the launcher answering for the deployment whose
+/// URL it just computed, rather than handing every publicly-reached project a boot error. Exported before the
 /// project's env file merges, like `BASE_URL` itself, so a project that also embeds its widget on
 /// another origin replaces it with the full list.
 pub fn same_origin_allowlist_for(chat_url: &str) -> Option<String> {
@@ -1047,7 +1026,7 @@ pub fn same_origin_allowlist_for(chat_url: &str) -> Option<String> {
     }
     let scheme = uri.scheme_str()?;
     // An ORIGIN, not the URL: scheme, host and a port only when it is not the scheme's default.
-    // `Uri::port_u16` reports the port as written and normalizes nothing, so a domain registered as
+    // `Uri::port_u16` reports the port as written and normalizes nothing, so a public URL written as
     // `https://host:443` would otherwise be allowlisted as `https://host:443` while the browser
     // sends `Origin: https://host` — no match, a rejected preflight, and a page that is told
     // nothing at all. The path is dropped for the same reason: an origin has none.
@@ -1156,17 +1135,35 @@ pub fn home_dir() -> Result<PathBuf> {
 }
 
 fn project_home(cwd: &Path) -> PathBuf {
+    project_dir_from(cwd).join(".ragbits")
+}
+
+/// The project directory the launcher was started in: the nearest ancestor of the working
+/// directory that holds a project, or the working directory itself.
+pub fn project_dir() -> Result<PathBuf> {
+    Ok(project_dir_from(&std::env::current_dir()?))
+}
+
+fn project_dir_from(cwd: &Path) -> PathBuf {
     for dir in cwd.ancestors() {
         if dir.join(".ragbits").is_dir()
+            || dir.join(PROJECT_CONFIG_FILE).is_file()
             || dir.join("pyproject.toml").is_file()
+            || dir.join(IMPLICIT_MAIN_FILE).is_file()
             || dir.join("Cargo.toml").is_file()
             || dir.join(".git").exists()
         {
-            return dir.join(".ragbits");
+            return dir.to_path_buf();
         }
     }
-    cwd.join(".ragbits")
+    cwd.to_path_buf()
 }
+
+/// The configuration a project checks in beside its code, found without `RAGBITS_CONFIG`.
+pub const PROJECT_CONFIG_FILE: &str = "ragbits.toml";
+/// The main file whose presence makes a directory a project with no configuration at all: the
+/// default `command` runs it.
+const IMPLICIT_MAIN_FILE: &str = "server.py";
 
 /// Validate the complete set, including declarations and persisted registrations, before writes.
 pub fn validate_project_names<'a>(names: impl IntoIterator<Item = &'a String>) -> Result<()> {
@@ -1180,11 +1177,19 @@ pub fn validate_project_names<'a>(names: impl IntoIterator<Item = &'a String>) -
     Ok(())
 }
 
+/// `RAGBITS_CONFIG` when set, else the project's own `ragbits.toml`, else `$RAGBITS_HOME/config.toml`.
+/// None of them has to exist (`load`).
 pub fn config_path() -> Result<PathBuf> {
     match std::env::var_os("RAGBITS_CONFIG") {
         Some(path) if path.is_empty() => bail!("RAGBITS_CONFIG must not be empty"),
         Some(path) => Ok(std::env::current_dir()?.join(path)),
-        None => Ok(home_dir()?.join("config.toml")),
+        None => {
+            let checked_in = project_dir()?.join(PROJECT_CONFIG_FILE);
+            if checked_in.is_file() {
+                return Ok(checked_in);
+            }
+            Ok(home_dir()?.join("config.toml"))
+        }
     }
 }
 
@@ -1254,8 +1259,69 @@ fn refuse_context_store(raw: &str) -> Result<()> {
     Ok(())
 }
 
+/// The configuration, with its project. A local launcher needs no file to have one: with no
+/// `[project]`, a project directory holding a `server.py` is the project (`implicit_project`).
 pub fn load() -> Result<Config> {
-    load_at(&config_path()?)
+    let mut config = load_at(&config_path()?)?;
+    if config.projects.is_empty() && matches!(config.provider, ProviderConfig::Local) {
+        if let Some((name, record)) = implicit_project(&project_dir()?)? {
+            config.projects.insert(name, record);
+        }
+    }
+    Ok(config)
+}
+
+/// The project a directory is on its own: every `[project]` field at its default, which runs
+/// `uv run server.py` there. `None` when it has no `server.py` — then the defaults would start
+/// nothing, and only a configured `command` can say what does.
+fn implicit_project(dir: &Path) -> Result<Option<(String, ProjectRecord)>> {
+    if !dir.join(IMPLICIT_MAIN_FILE).is_file() {
+        return Ok(None);
+    }
+    // An empty table: every field at its serde default, exactly as an empty `[project]` reads.
+    let mut record: ProjectRecord = toml::from_str("")?;
+    record.path = dir.canonicalize().context("resolving the project directory")?;
+    complete_local_project(&mut record);
+    let name = infer_name(&record.path)?;
+    Ok(Some((name, record)))
+}
+
+/// Fill the local `[project]` fields left unset with what the directory says: the framework its
+/// dependencies name, its `.env` when there is one, the first upstream port.
+fn complete_local_project(record: &mut ProjectRecord) {
+    if record.framework.is_empty() {
+        record.framework = sniff_framework(&record.path).unwrap_or_default();
+    }
+    if record.env_file.is_none() && record.path.join(".env").is_file() {
+        record.env_file = Some(".env".into());
+    }
+    if record.port == 0 {
+        record.port = FIRST_PROJECT_PORT;
+    }
+}
+
+/// An unnamed project's name: its `pyproject.toml`'s `[project] name`, else its directory's, both
+/// folded into the name charset (`internal_rag` → `internal-rag`).
+fn infer_name(dir: &Path) -> Result<String> {
+    let declared = fs::read_to_string(dir.join("pyproject.toml"))
+        .ok()
+        .and_then(|raw| toml::from_str::<toml::Table>(&raw).ok())
+        .and_then(|table| table.get("project")?.get("name")?.as_str().map(str::to_owned));
+    let raw = declared
+        .or_else(|| dir.file_name().map(|name| name.to_string_lossy().into_owned()))
+        .unwrap_or_default();
+    let mut name = String::new();
+    for c in raw.to_ascii_lowercase().chars() {
+        let c = if c.is_ascii_lowercase() || c.is_ascii_digit() { c } else { '-' };
+        if !(c == '-' && (name.is_empty() || name.ends_with('-'))) {
+            name.push(c);
+        }
+    }
+    name.truncate(MAX_NAME_LEN);
+    let name = name.trim_end_matches('-').to_string();
+    validate_name(&name)
+        .with_context(|| format!("naming the project in {} — set [project] name", dir.display()))?;
+    Ok(name)
 }
 
 fn load_at(path: &Path) -> Result<Config> {
@@ -1265,7 +1331,11 @@ fn load_at(path: &Path) -> Result<Config> {
     let raw = fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
     let table: toml::Table = toml::from_str(&raw)?;
     if table.contains_key("projects") || table.contains_key("agents") {
-        bail!("replace [projects.<name>] / [agents.<name>] with [project] and name = \"<name>\"; project registration is no longer supported");
+        bail!(
+            "{}: replace [projects.<name>] / [agents.<name>] with [project] and name = \"<name>\"; \
+             project registration is no longer supported",
+            path.display()
+        );
     }
     let mut config: Config =
         toml::from_str(&raw).with_context(|| format!("parsing {}", path.display()))?;
@@ -1298,10 +1368,13 @@ fn load_at(path: &Path) -> Result<Config> {
                 validate_socket_path(&socket)?;
                 record.socket = Some(socket);
             }
-            if record.port == 0 {
-                record.port = FIRST_PROJECT_PORT;
-            }
+            complete_local_project(record);
         }
+        if let Some(record) = config.projects.remove("") {
+            config.projects.insert(infer_name(&record.path)?, record);
+        }
+    } else if config.projects.contains_key("") {
+        bail!("[project] name is required: a remote project has no directory to be named after");
     }
     validate_project_names(config.projects.keys())?;
     validate_revisions(&config)?;
@@ -1826,7 +1899,7 @@ mod tests {
         assert!(super::validate_project_names([&one, &two]).is_err());
         assert!(super::validate_project_names(std::iter::empty()).is_ok());
         let mut config = super::Config::default();
-        config.projects.insert(one.clone(), record_on_port(8101, None));
+        config.projects.insert(one.clone(), record_on_port(8101));
     }
 
     use super::*;
@@ -1890,10 +1963,10 @@ mod tests {
     #[test]
     fn two_projects_may_not_reserve_one_port() {
         let mut config = Config::default();
-        config.projects.insert("travel".into(), record_on_port(8101, None));
+        config.projects.insert("travel".into(), record_on_port(8101));
         assert!(validate_ports(&config).is_ok());
 
-        config.projects.insert("aaa".into(), record_on_port(8101, None));
+        config.projects.insert("aaa".into(), record_on_port(8101));
         let err = validate_ports(&config).unwrap_err().to_string();
         assert!(err.contains("8101") && err.contains("travel") && err.contains("aaa"), "{err}");
     }
@@ -1902,7 +1975,7 @@ mod tests {
     #[test]
     fn a_revision_port_collides_with_another_project_s_port() {
         let mut config = Config::default();
-        let mut revisioned = record_on_port(8101, None);
+        let mut revisioned = record_on_port(8101);
         revisioned.revisions.push(RevisionRecord {
             config: serde_json::Value::Null,
             id: "canary".into(),
@@ -1914,7 +1987,7 @@ mod tests {
             env_file: None,
         });
         config.projects.insert("travel".into(), revisioned);
-        config.projects.insert("other".into(), record_on_port(8102, None));
+        config.projects.insert("other".into(), record_on_port(8102));
         assert!(validate_ports(&config).unwrap_err().to_string().contains("8102"));
     }
 
@@ -1935,7 +2008,7 @@ mod tests {
         );
     }
 
-    fn record_on_port(port: u16, domain: Option<String>) -> ProjectRecord {
+    fn record_on_port(port: u16) -> ProjectRecord {
         ProjectRecord {
             config: serde_json::Value::Null,
             path: PathBuf::from("/tmp/x"),
@@ -1946,58 +2019,22 @@ mod tests {
             autostart: true,
             env_file: None,
             env: Default::default(),
-            domain,
             revisions: Vec::new(),
         }
     }
 
-    /// The supervisor exports this (trailing slash trimmed) as each agent's `BASE_URL`, and an agent
-    /// builds its OAuth2 redirect_uri and scopes its session cookie from it. A trailing slash would
-    /// make the redirect `//api/auth/callback/google` — a different string to the provider than the
-    /// one registered, i.e. `redirect_uri_mismatch`.
+    /// The supervisor exports this (trailing slash trimmed) as the project's `BASE_URL`, and the
+    /// project builds its OAuth2 redirect_uri and scopes its session cookie from it. A trailing
+    /// slash would make the redirect `//api/auth/callback/google` — a different string to the
+    /// provider than the one registered, i.e. `redirect_uri_mismatch`.
     #[test]
-    fn chat_url_is_the_proxied_agent_prefix() {
-        let record = record_on_port(8102, None);
-
-        assert_eq!(
-            chat_url_at("trip-concierge", &record, 8000, None),
-            "http://127.0.0.1:8000/trip-concierge/"
-        );
-        assert_eq!(
-            chat_url_at("trip-concierge", &record, 8000, None).trim_end_matches('/'),
-            "http://127.0.0.1:8000/trip-concierge"
-        );
-    }
-
-    /// A bare domain is https. It is the address a browser reaches the project at, and plain http
-    /// there breaks the `Secure` session cookie, Google's `redirect_uri` check, and the no-auth
-    /// hatch's boot refusal all at once.
-    #[test]
-    fn a_domain_backed_agent_keeps_its_own_origin() {
-        let record = record_on_port(8102, Some("chat.example.com".into()));
-
-        assert_eq!(
-            chat_url_at("x", &record, 8000, None).trim_end_matches('/'),
-            "https://chat.example.com"
-        );
-    }
-
-    /// ...unless the operator wrote a scheme, which is the escape hatch for a plain-http internal
-    /// host. Stated explicitly, so it cannot be arrived at by forgetting to configure TLS.
-    #[test]
-    fn an_explicit_scheme_on_a_domain_is_honoured_as_written() {
-        for (domain, expected) in [
-            ("http://box.internal:9000", "http://box.internal:9000"),
-            ("https://chat.example.com", "https://chat.example.com"),
-            ("http://box.internal/", "http://box.internal"),
-        ] {
-            let record = record_on_port(8102, Some(domain.into()));
-            assert_eq!(chat_url_at("x", &record, 8000, None).trim_end_matches('/'), expected);
-        }
+    fn chat_url_is_the_launcher_root() {
+        assert_eq!(chat_url_at(8000, None), "http://127.0.0.1:8000/");
+        assert_eq!(chat_url_at(8000, None).trim_end_matches('/'), "http://127.0.0.1:8000");
     }
 
     /// The allowlist rides the same computed URL: nothing on a laptop, this origin off one. Without
-    /// it every domain-backed agent would meet ADR 0052's boot refusal on the launcher's own
+    /// it every publicly-reached project would meet ADR 0052's boot refusal on the launcher's own
     /// `BASE_URL`, which is the one address the launcher knows is right.
     #[test]
     fn the_cors_allowlist_answers_only_for_a_reachable_chat_url() {
@@ -2062,7 +2099,7 @@ mod tests {
     #[test]
     fn a_legacy_record_serializes_without_a_revisions_key() {
         let mut config = Config::default();
-        config.projects.insert("travel".into(), record_on_port(8101, None));
+        config.projects.insert("travel".into(), record_on_port(8101));
         let raw = toml::to_string_pretty(&config).unwrap();
         assert!(!raw.contains("revisions"), "unexpected revisions key in:\n{raw}");
         let parsed: Config = toml::from_str(&raw).unwrap();
@@ -2099,7 +2136,7 @@ mod tests {
     fn unroutable_revision_configs_are_refused() {
         let with = |revisions: Vec<RevisionRecord>| {
             let mut config = Config::default();
-            let mut record = record_on_port(8101, None);
+            let mut record = record_on_port(8101);
             record.revisions = revisions;
             config.projects.insert("travel".into(), record);
             config
@@ -2131,7 +2168,7 @@ mod tests {
     #[test]
     fn revision_replicas_get_persisted_ports_once() {
         let mut config = Config::default();
-        let mut record = record_on_port(8101, None);
+        let mut record = record_on_port(8101);
         record.revisions = vec![RevisionRecord {
             config: serde_json::Value::Null,
             id: "v1".into(),
@@ -2205,7 +2242,7 @@ mod tests {
         // for no revision id at all, so this keeps testing what its name claims if MAX_NAME_LEN
         // ever moves.
         let name = "a".repeat(MAX_NAME_LEN);
-        let mut record = record_on_port(8101, None);
+        let mut record = record_on_port(8101);
         record.revisions = vec![RevisionRecord {
             config: serde_json::Value::Null,
             id: "b".into(),

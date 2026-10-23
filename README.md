@@ -11,7 +11,7 @@ Three layers:
 
 | Layer | Where | What it is |
 | --- | --- | --- |
-| **Launcher** | `launcher/ragbits` | A Rust CLI that registers one project per deployment, supervises its server processes, reverse-proxies them at `/{agent}/…` (SSE-safe, cancellation-propagating), and serves an admin dashboard. |
+| **Launcher** | `launcher/ragbits` | A Rust CLI that runs one project per deployment, supervises its server processes, reverse-proxies them at the launcher's root (SSE-safe, cancellation-propagating), and serves an admin dashboard. |
 | **Serving core + extensions** | `core/rb2`, `extensions/`, `identity/`, `analytics/` | `rb2.create_app()`: agent registration behind the adapter seam, conversation history in an embedded redb database file (via the `rb2-db` wheel), and installable features (sign-in, feedback, bug reports, connections, OpenTelemetry, annotations) as `rb2.extensions` distributions — each shipping its server half *and* its frontend plugin as one package. |
 | **Frontend** | `channels/web/` | npm workspace: `@ragbits/agui` (protocol core + pure fold), `@ragbits/agui-react` (timeline components), `@ragbits/chat` (the embeddable `ChatWidget`/`ChatPopup`), and the stock chat app composed from the installed extensions at build time (`ragbits-ui build`). |
 
@@ -25,24 +25,36 @@ Additional projects run in separate deployments. The optional [ragbits-hub](exte
 CLI registers server addresses and manages those deployments centrally; it is not required to run them.
 
 The default launcher home is `.ragbits/` in the nearest project directory, discovered from an existing
-`.ragbits/`, `pyproject.toml`, `Cargo.toml`, or Git root. Commands from subdirectories use the same home.
-Without a project marker, the current directory is used. `RAGBITS_HOME` explicitly overrides this
-location. Config, registry, logs, credentials, signing keys, and daemon PID files all stay under
-that deployment home. The old user-wide ragbits directory is no longer read implicitly.
+`ragbits.toml`, `.ragbits/`, `pyproject.toml`, `server.py`, `Cargo.toml`, or Git root. Commands from
+subdirectories use the same home. Without a project marker, the current directory is used.
+`RAGBITS_HOME` explicitly overrides this location. Registry, logs, credentials, signing keys, and
+daemon PID files all stay under that deployment home. The old user-wide ragbits directory is no
+longer read implicitly.
+
+A directory with a `server.py` needs no configuration: `ragbits up` names the project after its
+`pyproject.toml` (or the directory), runs `uv run server.py`, loads `.env` when there is one,
+echoes the app's log and prints where the chat and the console are.
 
 ```sh
 cd /path/to/support-project
-ragbits add --name support --set path=.
 ragbits up
 ```
 
-On a shared host, give each deployment a different `[server] port` in its `.ragbits/config.toml`
+Anything else — another `command`, a socket, console sign-in — goes in a checked-in `ragbits.toml`
+beside the code, found without `RAGBITS_CONFIG`
+([ADR 0187](docs/adr/0187-a-project-directory-runs-without-configuration.md)):
+
+```toml
+[project]
+command = ["uv", "run", "python", "-m", "support.app"]
+```
+
+On a shared host, give each deployment a different `[server] port` in its `ragbits.toml`
 (the default is 8000). Local commands verify deployment identity before sending credentials or
 mutations; an occupied port belonging to another deployment is refused. Local project processes
-use a project-specific Unix socket by default. Explicit TCP transport (`--set uds=false`) needs
-its own port; only children owned by this launcher are routed or treated as healthy. Use TCP for
-revision replicas, which require separate ports. Very long project paths may need a shorter,
-explicit `RAGBITS_HOME` to fit the Unix socket path limit.
+listen on loopback TCP (`[project] port`, default 8101); only children owned by this launcher are
+routed or treated as healthy. `[project] socket` moves a project onto a Unix socket instead, which
+rules out revision replicas, since each needs its own port.
 
 For containers, mount a separate `RAGBITS_HOME` volume per project. For Kubernetes, use a separate
 namespace and execution-provider deployment per project; do not point independent launchers at
