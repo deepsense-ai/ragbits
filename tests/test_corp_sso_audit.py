@@ -24,14 +24,13 @@ Run: `uv run pytest tests/test_corp_sso_audit.py -q`
 from __future__ import annotations
 
 import asyncio
-import time
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
-import jwt
 import pytest
 import respx
 import signing_issuer
+from auth_protocol import complete_provider, principal_route, start_provider
 from fastapi.testclient import TestClient
 from rb2.auth import AuthSessionStore, OidcSignInProvider, PasswordSignInProvider, auth
 from rb2.auth.oidc import OidcDiscoveryError
@@ -105,6 +104,7 @@ def client(_clean_env, db_conn):
             "web": WebChannel().extension(),
         },
     )
+    principal_route(app)
     with TestClient(app) as test_client:
         yield test_client
 
@@ -161,30 +161,13 @@ def nonce_of(authorize_url: str) -> str:
     return parse_qs(urlsplit(authorize_url).query)["nonce"][0]
 
 
-def authorized(client: TestClient, provider: str, claims: dict, *, issuer: str = ISSUER, **params):
-    """Start a flow and teach the test issuer the nonce it minted. Returns the authorize body.
-
-    For the tests that drive the callback themselves — replay, open redirect, escalation — where
-    `sign_in`'s single round trip is not enough.
-    """
-    started = client.get(f"/api/auth/authorize/{provider}", params=params).json()
-    mock_token(claims, issuer=issuer, nonce=nonce_of(started["authorize_url"]))
-    return started
-
-
 def sign_in(client: TestClient, provider: str, claims: dict, *, issuer: str = ISSUER, **grant):
     """One full browser round trip: authorize -> issuer -> callback. Returns the callback response."""
     with respx.mock:
         mock_idp(claims, issuer=issuer)
-        started = client.get(f"/api/auth/authorize/{provider}").json()
-        # Re-minted now that the flow's nonce is known — the issuer copies it into the ID token, and
-        # the callback refuses a token carrying anything else.
+        started = start_provider(client, provider)
         mock_token(claims, issuer=issuer, nonce=nonce_of(started["authorize_url"]), **grant)
-        return client.get(
-            f"/api/auth/callback/{provider}",
-            params={"code": "the-code", "state": started["state"]},
-            follow_redirects=False,
-        )
+        return complete_provider(client, provider)
 
 
 async def directory(store: AuthSessionStore) -> dict[str, dict]:
@@ -518,40 +501,6 @@ async def test_e5_concurrent_first_sign_ins_land_on_one_account(store, db_conn):
 
 
 @pytest.mark.asyncio
-async def test_f1_discovery_issuer_mismatch_is_rejected(client):
-    """The document's own issuer must be the one configured — the check that makes the endpoints in
-    it trustworthy at all."""
-    with respx.mock:
-        respx.get(DISCOVERY).mock(return_value=httpx.Response(200, json=_document(issuer="https://evil.example")))
-        assert client.get("/api/auth/authorize/corp").status_code == 502  # noqa: PLR2004
-
-
-@pytest.mark.asyncio
-async def test_f2_a_trailing_slash_is_the_same_issuer_a_path_is_not(client):
-    """Trailing slash: the same issuer, and refusing it would be a false negative. A different
-    *path* is a different issuer and must be refused."""
-    with respx.mock:
-        respx.get(DISCOVERY).mock(return_value=httpx.Response(200, json=_document(issuer=f"{ISSUER}/")))
-        assert client.get("/api/auth/authorize/corp").status_code == 200  # noqa: PLR2004
-
-    provider = corp()
-    with respx.mock:
-        respx.get(DISCOVERY).mock(return_value=httpx.Response(200, json=_document(issuer=f"{ISSUER}/tenant-2")))
-        with pytest.raises(OidcDiscoveryError, match="issuer mismatch"):
-            await provider.endpoints()
-
-
-@pytest.mark.asyncio
-async def test_f3_a_redirecting_discovery_endpoint_cannot_smuggle_another_issuer(client):
-    """Following a redirect must not change which issuer we end up trusting: the document that
-    finally answers still has to name the configured issuer."""
-    with respx.mock:
-        respx.get(DISCOVERY).mock(return_value=httpx.Response(302, headers={"location": f"{GOOGLE_ISSUER}/meta"}))
-        respx.get(f"{GOOGLE_ISSUER}/meta").mock(return_value=httpx.Response(200, json=_document(issuer=GOOGLE_ISSUER)))
-        assert client.get("/api/auth/authorize/corp").status_code == 502  # noqa: PLR2004
-
-
-@pytest.mark.asyncio
 async def test_f4_plaintext_endpoints_from_discovery_are_refused(client):
     """A token and an access token travel over these. HTTPS discovery does not license an http
     endpoint inside the document."""
@@ -563,44 +512,6 @@ async def test_f4_plaintext_endpoints_from_discovery_are_refused(client):
             provider = corp()
             with pytest.raises(OidcDiscoveryError, match="not https"):
                 await provider.endpoints()
-
-
-def test_f5_the_callback_requires_the_state_the_router_minted(client):
-    """CSRF: a callback carrying a code but no state this server issued is refused outright."""
-    with respx.mock:
-        mock_idp({"sub": "x", "email": "x@corp.example", "email_verified": True})
-        forged = client.get(
-            "/api/auth/callback/corp", params={"code": "stolen", "state": "never-minted"}, follow_redirects=False
-        )
-    assert forged.status_code == 400  # noqa: PLR2004
-
-
-def test_f6_a_state_is_single_use(client):
-    """Replaying a callback must not mint a second session from one authorization."""
-    with respx.mock:
-        claims = {"sub": "replay-1", "email": "r@corp.example", "email_verified": True}
-        mock_idp(claims)
-        started = authorized(client, "corp", claims)
-        params = {"code": "the-code", "state": started["state"]}
-        first = client.get("/api/auth/callback/corp", params=params, follow_redirects=False)
-        second = client.get("/api/auth/callback/corp", params=params, follow_redirects=False)
-    assert first.status_code == 302  # noqa: PLR2004
-    assert second.status_code == 400, "a consumed state must not be accepted again"  # noqa: PLR2004
-
-
-def test_f7_return_to_cannot_become_an_open_redirect(client):
-    """`return_to` is attacker-controllable on the authorize call and is echoed by the callback."""
-    with respx.mock:
-        claims = {"sub": "redir-1", "email": "rd@corp.example", "email_verified": True}
-        mock_idp(claims)
-        started = authorized(client, "corp", claims, return_to="https://evil.example/steal")
-        landed = client.get(
-            "/api/auth/callback/corp",
-            params={"code": "the-code", "state": started["state"]},
-            follow_redirects=False,
-        )
-    assert landed.status_code == 302  # noqa: PLR2004
-    assert "evil.example" not in landed.headers["location"], "an unrecognized origin must be dropped, not honoured"
 
 
 def test_f8_grant_creation_is_launcher_only(client, launcher):
@@ -620,17 +531,8 @@ def test_f8_grant_creation_is_launcher_only(client, launcher):
 
 def test_f9_a_signed_in_user_cannot_grant_themselves_roles(client, launcher):
     """Privilege escalation: an ordinary session, however valid, is not a launcher token."""
-    with respx.mock:
-        claims = {"sub": "esc-1", "email": "esc@corp.example", "email_verified": True}
-        mock_idp(claims)
-        started = authorized(client, "corp", claims)
-        client.get(
-            "/api/auth/callback/corp",
-            params={"code": "the-code", "state": started["state"]},
-            follow_redirects=False,
-        )
-    # The client now carries the session cookie.
-    assert client.get("/api/auth/user").status_code == 200  # noqa: PLR2004
+    sign_in(client, "corp", {"sub": "esc-1", "email": "esc@corp.example", "email_verified": True})
+    assert client.get("/test/principal").status_code == 200
     escalation = client.post(
         "/api/auth/admin/users",
         json={"provider": "corp", "email": "esc@corp.example", "name": "E", "roles": ["admin"]},
@@ -660,40 +562,15 @@ def test_f11_a_grant_against_an_unserved_provider_is_refused(client, launcher):
 
 
 @pytest.mark.asyncio
-async def test_f12_the_client_secret_never_reaches_a_log_or_a_response(client, caplog):
-    """A token endpoint that echoes the request back is the realistic leak: the body carries the
-    client_secret, and an error path that logs it verbatim publishes it."""
-    caplog.set_level("DEBUG")
-    with respx.mock:
-        respx.get(DISCOVERY).mock(return_value=httpx.Response(200, json=_document()))
-        # A hostile/broken issuer replying with the request it received.
-        respx.post(TOKEN).mock(
-            return_value=httpx.Response(
-                400,
-                text="error: client_id=corp-client&client_secret=corp-secret&code=the-code&grant_type=x",
-            )
-        )
-        started = client.get("/api/auth/authorize/corp").json()
-        failed = client.get(
-            "/api/auth/callback/corp",
-            params={"code": "the-code", "state": started["state"]},
-            follow_redirects=False,
-        )
-    assert failed.status_code == 400  # noqa: PLR2004
-    assert "corp-secret" not in failed.text, "the secret must not reach the client"
-    assert "corp-secret" not in caplog.text, "the secret must not reach the log"
-
-
-@pytest.mark.asyncio
 async def test_f13_roles_and_the_disabled_bit_are_re_read_per_request(client, store):
     """A session must not carry a stale copy of access: disabling someone has to land on their next
     request, not whenever their cookie happens to expire."""
     sign_in(client, "corp", {"sub": "rev-1", "email": "rev@corp.example", "email_verified": True})
-    assert client.get("/api/auth/user").status_code == 200  # noqa: PLR2004
+    assert client.get("/test/principal").status_code == 200  # noqa: PLR2004
 
     revoked = await store.account_for_address("rev@corp.example")
     await store.update_user_access(revoked, roles=[], disabled=True)
-    assert client.get("/api/auth/user").status_code == 403, "revocation must take effect immediately"  # noqa: PLR2004
+    assert client.get("/test/principal").status_code == 403, "revocation must take effect immediately"  # noqa: PLR2004
 
 
 @pytest.mark.asyncio
@@ -708,11 +585,11 @@ async def test_f14_a_disabled_account_is_refused_at_the_redirect_door(client, st
     sign_in(client, "corp", {"sub": "off-1", "email": "off@corp.example", "email_verified": True})
     account = await store.account_for_address("off@corp.example")
     await store.update_user_access(account, roles=[], disabled=True)
-    client.cookies.clear()
+    client.headers.pop("x-ragbits-user-token", None)
 
     refused = sign_in(client, "corp", {"sub": "off-1", "email": "off@corp.example", "email_verified": True})
     assert refused.status_code == 401  # noqa: PLR2004
-    assert client.get("/api/auth/user").status_code == 401, "no session was minted"  # noqa: PLR2004
+    assert client.get("/test/principal").status_code == 401, "no session was minted"  # noqa: PLR2004
 
 
 def _forged(client, *, key=None, kid=signing_issuer.KID, audience="corp-client", issuer=ISSUER, **claims):
@@ -747,196 +624,9 @@ def _forged(client, *, key=None, kid=signing_issuer.KID, audience="corp-client",
         )
 
 
-def test_f15_an_id_token_signed_by_a_key_the_issuer_never_published_is_refused(client):
-    """The whole point of fetching a key set: a signature is only worth checking against *their* key."""
-    assert _forged(client, key=signing_issuer.unpublished_key()).status_code == 401  # noqa: PLR2004
-
-
-def test_f16_an_id_token_naming_a_key_the_issuer_does_not_hold_is_refused(client):
-    """And it is refused rather than answered from whichever key happens to be lying around."""
-    assert _forged(client, kid="a-key-that-was-never-published").status_code == 401  # noqa: PLR2004
-
-
-def test_f17_an_alg_none_id_token_is_refused(client):
-    """RFC 8725 §3.1. The oldest JWT attack there is, and free to try."""
-    identity = {"sub": "none-1", "email": "none@corp.example", "email_verified": True}
-    with respx.mock:
-        mock_idp(identity)
-        started = client.get("/api/auth/authorize/corp").json()
-        nonce = nonce_of(started["authorize_url"])
-        unsigned = jwt.encode(
-            {
-                "iss": ISSUER,
-                "aud": "corp-client",
-                "exp": int(time.time()) + 300,
-                "iat": int(time.time()),
-                "nonce": nonce,
-                **identity,
-            },
-            key="",
-            algorithm="none",
-        )
-        mock_token(identity, nonce=nonce, id_token=unsigned)
-        refused = client.get(
-            "/api/auth/callback/corp",
-            params={"code": "the-code", "state": started["state"]},
-            follow_redirects=False,
-        )
-    assert refused.status_code == 401  # noqa: PLR2004
-
-
-def test_f18_an_id_token_minted_for_another_client_signs_nobody_in(client):
-    """The sibling-client attack: the same issuer, a token this deployment was never the audience of."""
-    assert _forged(client, audience="some-other-clients-id").status_code == 401  # noqa: PLR2004
-
-
-def test_f19_an_id_token_from_another_issuer_signs_nobody_in(client):
-    """Signed, well-formed, current — and not by the issuer this provider is pinned to."""
-    assert _forged(client, issuer="https://evil.example").status_code == 401  # noqa: PLR2004
-
-
-def test_f20_a_callback_cannot_replay_another_flows_nonce(client):
-    """Replay (OIDC Core §15.5.2): a token minted for one sign-in must not complete a different one."""
-    assert _forged(client, nonce="a-nonce-from-some-other-flow").status_code == 401  # noqa: PLR2004
-
-
-@pytest.mark.asyncio
-async def test_f21_an_unknown_kid_cannot_be_used_to_hammer_the_issuers_key_set(client):
-    """A forged `kid` is three attacker-chosen bytes, so "cache miss ⇒ fetch" is an amplifier.
-
-    Ten forged sign-ins cost the issuer one key-set request, not ten. The floor counts attempts, so
-    this holds whether the issuer is answering or not.
-    """
-    identity = {"sub": "flood-1", "email": "flood@corp.example", "email_verified": True}
-    with respx.mock:
-        mock_idp(identity)
-        jwks_route = respx.get(JWKS).mock(return_value=httpx.Response(200, json=signing_issuer.jwks()))
-        for _ in range(10):
-            started = client.get("/api/auth/authorize/corp").json()
-            nonce = nonce_of(started["authorize_url"])
-            mock_token(
-                identity,
-                nonce=nonce,
-                id_token=signing_issuer.id_token(
-                    issuer=ISSUER, audience="corp-client", nonce=nonce, claims=identity, kid="nope"
-                ),
-            )
-            refused = client.get(
-                "/api/auth/callback/corp",
-                params={"code": "the-code", "state": started["state"]},
-                follow_redirects=False,
-            )
-            assert refused.status_code == 401  # noqa: PLR2004
-    assert jwks_route.call_count == 1, "an unknown kid must not be a request per forged token"
-
-
-def test_f22_the_id_token_never_reaches_a_log_or_a_response(client, caplog):
-    """F12's redaction claim, extended to the field that now carries the identity.
-
-    An issuer that echoes the request back is the realistic leak, and `_SECRET_PARAMS` has always
-    listed `id_token` — this is what makes that listing load-bearing rather than aspirational.
-    """
-    caplog.set_level("DEBUG")
-    identity = {"sub": "leak-1", "email": "leak@corp.example", "email_verified": True}
-    with respx.mock:
-        mock_idp(identity)
-        started = client.get("/api/auth/authorize/corp").json()
-        token = signing_issuer.id_token(
-            issuer=ISSUER,
-            audience="corp-client",
-            nonce=nonce_of(started["authorize_url"]),
-            claims=identity,
-        )
-        respx.post(TOKEN).mock(return_value=httpx.Response(400, text=f"error: id_token={token}&grant_type=x"))
-        failed = client.get(
-            "/api/auth/callback/corp",
-            params={"code": "the-code", "state": started["state"]},
-            follow_redirects=False,
-        )
-    assert failed.status_code == 400  # noqa: PLR2004
-    assert token not in failed.text, "the token must not reach the client"
-    assert token not in caplog.text, "the token must not reach the log"
-
-
 # =================================================================================================
 # G. Resilience — fail closed, never open
 # =================================================================================================
-
-
-@pytest.mark.parametrize(
-    "response",
-    [
-        httpx.Response(500),
-        httpx.Response(200, text="not json"),
-        httpx.Response(200, json={"issuer": ISSUER}),  # no endpoints
-        httpx.Response(200, json=["a list"]),
-        httpx.Response(204),
-    ],
-)
-def test_g1_a_broken_discovery_document_denies_sign_in(client, response):
-    with respx.mock:
-        respx.get(DISCOVERY).mock(return_value=response)
-        assert client.get("/api/auth/authorize/corp").status_code == 502  # noqa: PLR2004
-
-
-@pytest.mark.parametrize("failure", [httpx.ConnectError("down"), httpx.ReadTimeout("slow")])
-def test_g2_an_unreachable_or_slow_issuer_denies_sign_in(client, failure):
-    with respx.mock:
-        respx.get(DISCOVERY).mock(side_effect=failure)
-        assert client.get("/api/auth/authorize/corp").status_code == 502  # noqa: PLR2004
-
-
-def test_g3_an_id_token_that_does_not_verify_is_a_401_not_a_session(client):
-    """The exchange worked and the assertion did not survive checking. No row, no cookie."""
-    claims = {"sub": "g3", "email": "g3@corp.example", "email_verified": True}
-    with respx.mock:
-        mock_idp(claims)
-        started = client.get("/api/auth/authorize/corp").json()
-        mock_token(
-            claims,
-            nonce=nonce_of(started["authorize_url"]),
-            id_token=signing_issuer.id_token(
-                issuer=ISSUER,
-                audience="corp-client",
-                nonce=nonce_of(started["authorize_url"]),
-                claims=claims,
-                key=signing_issuer.unpublished_key(),
-            ),
-        )
-        response = client.get(
-            "/api/auth/callback/corp",
-            params={"code": "the-code", "state": started["state"]},
-            follow_redirects=False,
-        )
-    assert response.status_code == 401  # noqa: PLR2004
-    assert "session_id" not in response.cookies
-
-
-def test_g4_an_id_token_without_a_subject_is_refused(client):
-    """`sub` is the identity. Without it there is nothing to key a row on, and falling back to the
-    address would key it on something the user can change."""
-    with respx.mock:
-        mock_idp({"email": "nosub@corp.example", "email_verified": True})
-        started = client.get("/api/auth/authorize/corp").json()
-        response = client.get(
-            "/api/auth/callback/corp",
-            params={"code": "the-code", "state": started["state"]},
-            follow_redirects=False,
-        )
-    assert response.status_code == 401  # noqa: PLR2004
-
-
-def test_g5_a_token_response_without_an_id_token_is_an_exchange_failure(client):
-    with respx.mock:
-        respx.get(DISCOVERY).mock(return_value=httpx.Response(200, json=_document()))
-        respx.post(TOKEN).mock(return_value=httpx.Response(200, json={"token_type": "Bearer"}))
-        started = client.get("/api/auth/authorize/corp").json()
-        response = client.get(
-            "/api/auth/callback/corp",
-            params={"code": "the-code", "state": started["state"]},
-            follow_redirects=False,
-        )
-    assert response.status_code == 400  # noqa: PLR2004
 
 
 # =================================================================================================
@@ -944,117 +634,6 @@ def test_g5_a_token_response_without_an_id_token_is_an_exchange_failure(client):
 # =================================================================================================
 
 
-def _pkce_of(url: str) -> dict[str, str]:
-    import urllib.parse
-
-    query = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
-    return {k: v[0] for k, v in query.items()}
-
-
-def test_h1_the_authorize_url_carries_an_s256_challenge_never_the_verifier(client):
-    """`plain` would put the verifier in the URL, which is the thing PKCE exists to keep out of it."""
-    with respx.mock:
-        respx.get(DISCOVERY).mock(return_value=httpx.Response(200, json=_document()))
-        started = client.get("/api/auth/authorize/corp").json()
-    params = _pkce_of(started["authorize_url"])
-    assert params["code_challenge_method"] == "S256"
-    assert params["code_challenge"], "a challenge must be present"
-    assert "code_verifier" not in params, "the verifier must never reach the browser"
-    assert "=" not in params["code_challenge"], "base64url, unpadded (RFC 7636 §4.2)"
-
-
-def test_h2_the_verifier_presented_matches_the_challenge_sent(client):
-    """The pair has to actually correspond, or PKCE is decoration: S256(verifier) == challenge."""
-    import base64
-    import hashlib
-
-    seen: dict[str, str] = {}
-
-    def capture(request: httpx.Request) -> httpx.Response:
-        body = dict(pair.split("=", 1) for pair in request.content.decode().split("&"))
-        seen.update(body)
-        return httpx.Response(200, json={"access_token": "at-1"})
-
-    with respx.mock:
-        respx.get(DISCOVERY).mock(return_value=httpx.Response(200, json=_document()))
-        respx.post(TOKEN).mock(side_effect=capture)
-        respx.get(USERINFO).mock(
-            return_value=httpx.Response(200, json={"sub": "pkce-1", "email": "p@corp.example", "email_verified": True})
-        )
-        started = client.get("/api/auth/authorize/corp").json()
-        challenge = _pkce_of(started["authorize_url"])["code_challenge"]
-        client.get(
-            "/api/auth/callback/corp",
-            params={"code": "the-code", "state": started["state"]},
-            follow_redirects=False,
-        )
-
-    verifier = seen["code_verifier"]
-    recomputed = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
-    assert recomputed == challenge, "the token exchange must present the verifier for the challenge sent"
-
-
-def test_h3_each_sign_in_gets_a_fresh_verifier(client):
-    """A reused verifier would let one intercepted code be replayed against the next flow."""
-    with respx.mock:
-        respx.get(DISCOVERY).mock(return_value=httpx.Response(200, json=_document()))
-        first = _pkce_of(client.get("/api/auth/authorize/corp").json()["authorize_url"])["code_challenge"]
-        second = _pkce_of(client.get("/api/auth/authorize/corp").json()["authorize_url"])["code_challenge"]
-    assert first != second
-
-
-def test_h4_an_issuer_offering_only_plain_is_given_no_pkce(client):
-    """`plain` is worse than nothing: it puts the verifier in the URL while looking like PKCE."""
-    with respx.mock:
-        respx.get(DISCOVERY).mock(
-            return_value=httpx.Response(200, json=_document(code_challenge_methods_supported=["plain"]))
-        )
-        started = client.get("/api/auth/authorize/corp").json()
-    params = _pkce_of(started["authorize_url"])
-    assert "code_challenge" not in params
-    assert "code_challenge_method" not in params
-
-
-def test_h5_an_issuer_advertising_s256_gets_pkce(client):
-    with respx.mock:
-        respx.get(DISCOVERY).mock(
-            return_value=httpx.Response(200, json=_document(code_challenge_methods_supported=["S256", "plain"]))
-        )
-        started = client.get("/api/auth/authorize/corp").json()
-    assert _pkce_of(started["authorize_url"])["code_challenge_method"] == "S256"
-
-
-def test_h6_a_verifier_is_only_presented_when_a_challenge_was_sent(client):
-    """An issuer that got no challenge must not be handed a verifier — that is a token request it
-    is entitled to refuse, and it would break sign-in against a `plain`-only issuer."""
-    seen: dict[str, str] = {}
-
-    def capture(request: httpx.Request) -> httpx.Response:
-        seen.update(dict(pair.split("=", 1) for pair in request.content.decode().split("&")))
-        return httpx.Response(200, json={"access_token": "at-1"})
-
-    with respx.mock:
-        respx.get(DISCOVERY).mock(
-            return_value=httpx.Response(200, json=_document(code_challenge_methods_supported=["plain"]))
-        )
-        respx.post(TOKEN).mock(side_effect=capture)
-        respx.get(USERINFO).mock(
-            return_value=httpx.Response(200, json={"sub": "h6-1", "email": "h6@corp.example", "email_verified": True})
-        )
-        started = client.get("/api/auth/authorize/corp").json()
-        client.get(
-            "/api/auth/callback/corp",
-            params={"code": "the-code", "state": started["state"]},
-            follow_redirects=False,
-        )
-    assert "code_verifier" not in seen
-
-
-def test_h7_the_verifier_never_leaves_the_server_via_the_callback(client):
-    """The stolen-code scenario: an attacker holding the code and the state still cannot produce the
-    verifier, because it was never sent anywhere it could be observed."""
-    with respx.mock:
-        respx.get(DISCOVERY).mock(return_value=httpx.Response(200, json=_document()))
-        started = client.get("/api/auth/authorize/corp").json()
-    assert "code_verifier" not in started, "the authorize response body carries only state + URL"
-    assert "code_verifier" not in started["authorize_url"]
+@pytest.fixture(autouse=True)
+def launcher_application_identity(application_launcher):
+    return application_launcher

@@ -8,27 +8,17 @@ clean up their own rows by id rather than relying on the ``tenant`` fixture.
 from __future__ import annotations
 
 import json
-import logging
 import pathlib
 import uuid
 from datetime import datetime, timedelta, timezone
-from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
 import respx
-import signing_issuer
 from conftest import SIGN_IN_ENV
 from fastapi.testclient import TestClient
 from launcher_credential import Launcher
 from rb2.config import validate_return_to
-from rb2.history.tables import (
-    AGUI_EVENTS,
-    CONVERSATIONS,
-    CONVERSATIONS_BY_UPDATED,
-    LLM_CALLS,
-    TURNS,
-)
 from rb2.serve.app import build_fastapi_app
 from rb2.serve.configuration import resolve_extensions
 from rb2.serve.launcher import (
@@ -426,60 +416,6 @@ def test_agui_rejects_invalid_bearer_token(app_client):
     assert response.status_code == 401
 
 
-def test_agui_accepts_valid_embed_token(app_client):
-    token = mint_embed_token(user_id="embed-u1", tenant_key="embed-tenant", secret="test-embed-secret")
-    response = app_client.get("/api/conversations", headers={"Authorization": f"Bearer {token}"})
-    assert response.status_code == 200
-    assert response.json() == {"conversations": []}
-
-
-def test_disabling_a_user_revokes_their_embed_token_immediately(app_client, db_conn):
-    """A revocation has to reach the widget, not wait for the host to stop minting.
-
-    An embed token says the host authenticated this user *at mint time* and nothing about now. The
-    bearer path used to return as soon as the signature checked out, so a user an operator had
-    disabled kept working for as long as the host kept handing out tokens — a delay, not a
-    revocation. The cookie path already read the project's record; now both do.
-    """
-    import asyncio
-
-    store = AuthSessionStore(db_conn)
-    account = asyncio.run(store.upsert_user(email="revoked@example.com", name="Revoked")).user_id
-    ids = {"user_id": account, "session_id": "unused"}
-    token = mint_embed_token(user_id=ids["user_id"], tenant_key="t", secret="test-embed-secret")
-    headers = {"Authorization": f"Bearer {token}"}
-    try:
-        assert app_client.get("/api/conversations", headers=headers).status_code == 200
-
-        asyncio.run(store.update_user_access(ids["user_id"], roles=[], disabled=True))
-
-        response = app_client.get("/api/conversations", headers=headers)
-        # 403, not 401: the token is perfectly valid and re-minting one would change nothing.
-        assert response.status_code == 403
-        assert "disabled" in response.json()["detail"].lower()
-    finally:
-        _cleanup_auth_rows(db_conn, ids)
-
-
-def test_project_roles_reach_an_embed_principal_too(app_client, db_conn):
-    """Roles are the project's own vocabulary, delivered as ``UserContext.groups``. Granting one and
-    having it apply to a browser session but not an embedded widget would make the same grant mean
-    two different things depending on how the person arrived."""
-    import asyncio
-
-    store = AuthSessionStore(db_conn)
-    account = asyncio.run(store.upsert_user(email="roled@example.com", name="Roled")).user_id
-    ids = {"user_id": account, "session_id": "unused"}
-    asyncio.run(store.update_user_access(ids["user_id"], roles=["reviewer"], disabled=False))
-    token = mint_embed_token(user_id=ids["user_id"], tenant_key="t", secret="test-embed-secret")
-    try:
-        response = app_client.get("/api/conversations", headers={"Authorization": f"Bearer {token}"})
-        assert response.status_code == 200
-        assert asyncio.run(store.get_user_access(ids["user_id"])) == (["reviewer"], False)
-    finally:
-        _cleanup_auth_rows(db_conn, ids)
-
-
 def test_dev_escape_hatch_used_only_when_explicitly_enabled(monkeypatch, tenant, db_conn):
     monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
     monkeypatch.delenv("EMBED_SIGNING_SECRET", raising=False)
@@ -493,39 +429,8 @@ def test_dev_escape_hatch_used_only_when_explicitly_enabled(monkeypatch, tenant,
 
 
 def test_no_auth_configured_and_no_cookie_is_401(app_client):
-    response = app_client.get("/api/auth/user")
+    response = app_client.get("/api/conversations")
     assert response.status_code == 401
-
-
-def test_warns_at_startup_when_no_sign_in_flow_is_configured_and_escape_hatch_unset(
-    monkeypatch, tenant, db_conn, caplog
-):
-    """No sign-in flow at all, with no ``RAGBITS_AUTH_DISABLED``, means every authenticated endpoint
-    silently 401s for real users — that must be loud at startup, not just discovered when someone
-    tries to log in.
-
-    "No flow" now takes two switches rather than one: a deployment can now sign
-    users in with a local password and no Google client at all, so the warning fires only when
-    *neither* provider is available and names both."""
-    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
-    monkeypatch.delenv("RAGBITS_AUTH_DISABLED", raising=False)
-    monkeypatch.delenv("LOCAL_PASSWORD_AUTH", raising=False)
-    for var in SIGN_IN_ENV:
-        monkeypatch.delenv(var, raising=False)
-
-    app = build_fastapi_app(
-        adapters={}, db=db_conn, extensions={**resolve_extensions(), "web": WebChannel().extension()}
-    )
-    with caplog.at_level(logging.WARNING, logger="serve"), TestClient(app):
-        pass
-
-    warning = next(
-        (record.message for record in caplog.records if "No sign-in flow is configured" in record.message), None
-    )
-    assert warning is not None
-    assert "google" in warning  # the installed issuers are named, so the operator knows what to configure
-    assert "OIDC_ISSUER" in warning
-    assert "LOCAL_PASSWORD_AUTH" in warning
 
 
 def test_no_auth_configured_but_cookie_present_is_401(app_client):
@@ -538,169 +443,6 @@ def test_no_auth_configured_but_cookie_present_is_401(app_client):
 
 
 # --- the full cookie-based OAuth2 flow, end to end ------------------------------------------------
-
-
-def test_google_oauth2_flow_authorize_callback_agui_and_history(monkeypatch, db_conn, tenant):
-    """authorize -> (mocked Google) callback -> Secure cookie -> /agui -> /api/conversations, all
-    through the real app. Exercises the exact bug this test would have caught: a session cookie set
-    with a hardcoded `Secure` flag is never sent back over this test client's plain-HTTP origin —
-    `cookies_secure()` must derive from `BASE_URL`'s scheme instead."""
-    monkeypatch.setenv("GOOGLE_CLIENT_ID", "test-client-id")
-    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "test-client-secret")
-    monkeypatch.setenv("BASE_URL", "http://localhost:8100")
-    monkeypatch.delenv("RAGBITS_AUTH_DISABLED", raising=False)
-    monkeypatch.delenv("EMBED_SIGNING_SECRET", raising=False)
-
-    # The address names the account; the account's own id is allocated (ADR 0071), so the test
-    # asks for it after the sign-in rather than predicting it.
-    sub = uuid.uuid4().hex[:8]
-    email = f"user-{sub}@acme-corp.example"
-
-    class StubAdapter:
-        sdk = "stub"
-
-        def stream(self, ctx):
-            return self._gen(ctx)
-
-        async def _gen(self, ctx):
-            from ag_ui.core import RunFinishedEvent, RunStartedEvent
-
-            yield RunStartedEvent(thread_id=ctx.run_input.thread_id, run_id=ctx.run_input.run_id)
-            ctx.usage = {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}
-            ctx.provider, ctx.model = "stub", "stub-1"
-            yield RunFinishedEvent(thread_id=ctx.run_input.thread_id, run_id=ctx.run_input.run_id)
-
-    app = build_fastapi_app(
-        adapters={"stub": StubAdapter()},
-        db=db_conn,
-        extensions={**resolve_extensions(), "web": WebChannel().extension()},
-    )
-
-    # Google's identity comes from the ID token now, not `oauth2/v2/userinfo` (ADR 0072) — so the
-    # double signs, and the claim spellings are the OIDC ones (`sub`, `email_verified`).
-    claims = {
-        "sub": sub,
-        "email": email,
-        "name": "E2E Test User",
-        "picture": "https://lh3.googleusercontent.com/e2e.jpg",
-        "email_verified": True,
-        "hd": "acme-corp.example",
-    }
-
-    with respx.mock(assert_all_called=False) as respx_mock:
-        respx_mock.get("https://www.googleapis.com/oauth2/v3/certs").mock(
-            return_value=httpx.Response(200, json=signing_issuer.jwks())
-        )
-        userinfo = respx_mock.get("https://www.googleapis.com/oauth2/v2/userinfo").mock(
-            return_value=httpx.Response(200, json={"id": sub, "email": email})
-        )
-
-        with TestClient(app) as client:
-            authorize = client.get("/api/auth/authorize/google", params={"return_to": "http://localhost:5173/chat"})
-            assert authorize.status_code == 200
-            state = authorize.json()["state"]
-            nonce = parse_qs(urlsplit(authorize.json()["authorize_url"]).query)["nonce"][0]
-            respx_mock.post("https://oauth2.googleapis.com/token").mock(
-                return_value=httpx.Response(
-                    200,
-                    json={
-                        "access_token": "fake-google-access-token",
-                        "id_token": signing_issuer.id_token(
-                            issuer="https://accounts.google.com",
-                            audience="test-client-id",
-                            nonce=nonce,
-                            claims=claims,
-                        ),
-                    },
-                )
-            )
-
-            callback = client.get(f"/api/auth/callback/google?code=fake-code&state={state}", follow_redirects=False)
-            assert callback.status_code == 302
-            # lands back on the frontend that initiated login, not the bare backend's "/"
-            assert callback.headers["location"] == "http://localhost:5173/chat"
-            set_cookie = callback.headers.get("set-cookie", "")
-            assert "session_id=" in set_cookie
-            # the actual bug this test guards against: over http://, the cookie must NOT be Secure
-            assert "Secure" not in set_cookie
-            # the session cookie must always be HttpOnly + SameSite=lax (XSS/CSRF hardening)
-            assert "httponly" in set_cookie.lower()
-            assert "samesite=lax" in set_cookie.lower()
-
-            me = client.get("/api/auth/user")
-            assert me.status_code == 200
-            assert me.json()["email"] == email
-            # The no-fallback rule, on the default provider: userinfo is not consulted at all.
-            assert userinfo.call_count == 0
-
-            run = client.post(
-                "/agui",
-                json={
-                    "threadId": "conv-e2e-oauth",
-                    "runId": "run-1",
-                    "messages": [{"id": "u1", "role": "user", "content": "hi"}],
-                    "tools": [],
-                    "context": [],
-                    "state": None,
-                    "forwardedProps": {"agent": "stub"},
-                },
-            )
-            assert run.status_code == 200
-
-            conversations = client.get("/api/conversations").json()["conversations"]
-            assert any(c["conversation_id"] == "conv-e2e-oauth" for c in conversations)
-
-    import asyncio
-
-    user_id = asyncio.run(AuthSessionStore(db_conn).account_for_address(email))
-    assert user_id is not None, "the sign-in created an account for that address"
-    try:
-        with db_conn.read() as view:
-            # The verified hd claim is what places the conversation in the Workspace tenant.
-            row = view.get(CONVERSATIONS, ("acme-corp.example", "conv-e2e-oauth"))
-            assert row is not None
-            assert row["user_id"] == user_id
-
-            profile = view.get(USERS, (user_id,))
-            assert profile["picture"] == "https://lh3.googleusercontent.com/e2e.jpg"
-            assert profile["hd"] == "acme-corp.example"
-
-            # The live Google access token must never be persisted — the mocked token above must
-            # not land in auth/sessions oauth_token (a plaintext credential at rest nothing reads).
-            session_rows = [r for _, r in view.prefix(SESSIONS) if r["user_id"] == user_id]
-            assert session_rows
-            for session_row in session_rows:
-                assert session_row["oauth_token"] == ""
-                assert "fake-google-access-token" not in session_row["oauth_token"]
-    finally:
-        with db_conn.write_sync() as txn:
-            for table in (AGUI_EVENTS, TURNS, LLM_CALLS, CONVERSATIONS, CONVERSATIONS_BY_UPDATED):
-                txn.delete_prefix(table, "acme-corp.example")
-            user = txn.get(USERS, (user_id,))
-            if user is not None:
-                txn.delete(USERS, (user_id,))
-            for key, row in txn.prefix(SESSIONS):
-                if row["user_id"] == user_id:
-                    txn.delete(SESSIONS, key)
-                    txn.delete(SESSIONS_BY_EXPIRY, (to_ms(row["expires_at"]), key[0]))
-
-
-def test_google_oauth2_callback_denied_consent_redirects_cleanly(monkeypatch, db_conn):
-    """Google's "user denied consent" redirect carries `error=access_denied` and no `code` at all
-    (RFC 6749 §4.1.2.1) — the callback must bounce the browser back to `/`, not 422 on a missing
-    required query param."""
-    monkeypatch.setenv("GOOGLE_CLIENT_ID", "test-client-id")
-    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "test-client-secret")
-    monkeypatch.setenv("BASE_URL", "http://localhost:8100")
-    monkeypatch.delenv("RAGBITS_AUTH_DISABLED", raising=False)
-
-    app = build_fastapi_app(
-        adapters={}, db=db_conn, extensions={**resolve_extensions(), "web": WebChannel().extension()}
-    )
-    with TestClient(app) as client:
-        response = client.get("/api/auth/callback/google?error=access_denied&state=whatever", follow_redirects=False)
-        assert response.status_code == 302
-        assert response.headers["location"] == "/"
 
 
 # --- audit hardening: insecure-BASE_URL detection, tenant-key derivation, GGG fail-closed ---------
@@ -808,102 +550,6 @@ def test_a_standalone_server_keeps_the_root_cookie_path(monkeypatch):
         assert cookie_path() == "/", base
 
 
-def test_a_legacy_root_cookie_cannot_shadow_a_fresh_sign_in(monkeypatch, tenant, db_conn):
-    """A stale `/`-scoped session must not survive a *successful* login.
-
-    Logout already clears both paths, but a user holding a legacy root cookie can never reach logout:
-    the two cookies are distinct, browsers send the more specific path first (RFC 6265 §5.4), and
-    every dict-based parser — Starlette's included — keeps the last one. So the stale value wins on
-    every request, a sign-in that just issued a good cookie still 401s, and the loop has no exit from
-    inside the UI. The callback therefore expires the root cookie at the one moment a locked-out user
-    can still reach.
-    """
-    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
-    monkeypatch.setenv("GOOGLE_CLIENT_ID", "test-client-id")
-    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "test-client-secret")
-    monkeypatch.delenv("RAGBITS_AUTH_DISABLED", raising=False)
-    # Proxied behind the launcher: the cookie is scoped to the project's path, which is precisely
-    # when a legacy root cookie becomes a separate, shadowing cookie rather than one this overwrites.
-    monkeypatch.setenv("BASE_URL", "http://localhost:8000/travel")
-
-    sub = uuid.uuid4().hex[:8]
-    user_id = f"user-{sub}@acme-corp.example"
-    app = build_fastapi_app(
-        adapters={}, db=db_conn, extensions={**resolve_extensions(), "web": WebChannel().extension()}
-    )
-    with respx.mock(assert_all_called=False) as respx_mock:
-        respx_mock.get("https://www.googleapis.com/oauth2/v3/certs").mock(
-            return_value=httpx.Response(200, json=signing_issuer.jwks())
-        )
-        with TestClient(app) as client:
-            started = client.get("/api/auth/authorize/google").json()
-            state = started["state"]
-            nonce = parse_qs(urlsplit(started["authorize_url"]).query)["nonce"][0]
-            respx_mock.post("https://oauth2.googleapis.com/token").mock(
-                return_value=httpx.Response(
-                    200,
-                    json={
-                        "access_token": "tok",
-                        "id_token": signing_issuer.id_token(
-                            issuer="https://accounts.google.com",
-                            audience="test-client-id",
-                            nonce=nonce,
-                            claims={
-                                "sub": sub,
-                                "email": user_id,
-                                "name": "Shadow Test",
-                                "email_verified": True,
-                            },
-                        ),
-                    },
-                )
-            )
-            # The launcher strips /travel before forwarding; preserve the browser's scoped cookie.
-            callback = client.get(
-                f"/api/auth/callback/google?code=fake&state={state}",
-                headers={"cookie": f"ragbits_oauth_state={client.cookies.get('rb2.oauth_state')}"},
-                follow_redirects=False,
-            )
-            assert callback.status_code == 302
-
-            by_path = {
-                c.split("Path=")[1].split(";")[0]: c
-                for c in callback.headers.get_list("set-cookie")
-                if "session_id=" in c
-            }
-            # The scoped cookie carries the new session...
-            assert "/travel" in by_path and "session_id=;" not in by_path["/travel"]
-            # ...and the root one is expired in the same response, so it cannot outlive this login.
-            assert "/" in by_path, f"the legacy root cookie was not cleared: {by_path}"
-            assert "session_id=;" in by_path["/"] or "Max-Age=0" in by_path["/"]
-
-
-def test_logout_clears_the_legacy_root_cookie_alongside_the_scoped_one(monkeypatch, tenant, db_conn):
-    """Sessions issued before path scoping were set at `/`; a scoped-only delete would leave that
-    legacy cookie behind to shadow the next sign-in. Logout must expire the cookie at both paths —
-    and at exactly one path when the server owns its origin, where the two would be the same."""
-    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
-    monkeypatch.setenv("BASE_URL", "http://127.0.0.1:8000/trip-concierge")
-    app = build_fastapi_app(
-        adapters={}, db=db_conn, extensions={**resolve_extensions(), "web": WebChannel().extension()}
-    )
-    with TestClient(app) as client:
-        response = client.post("/api/auth/logout")
-        assert response.status_code == 200
-        cookies = response.headers.get_list("set-cookie")
-        assert sorted(c.split("Path=")[1].split(";")[0] for c in cookies if "session_id=" in c) == [
-            "/",
-            "/trip-concierge",
-        ]
-
-    monkeypatch.setenv("BASE_URL", "http://localhost:8100")
-    with TestClient(app) as client:
-        response = client.post("/api/auth/logout")
-        assert response.status_code == 200
-        cookies = [c for c in response.headers.get_list("set-cookie") if "session_id=" in c]
-        assert len(cookies) == 1 and "Path=/;" in cookies[0] + ";"
-
-
 # --- RAGBITS_AUTH_DISABLED must actually disable auth -------------------------------------------------
 #
 # The flag made `get_principal` hand every request a dev principal, so the API was open — but the UI
@@ -938,14 +584,6 @@ def test_the_config_reports_auth_off_so_the_ui_does_not_gate(disabled_auth_clien
     assert payload["authentication"]["enabled"] is False
 
 
-def test_the_current_user_is_the_dev_principal_rather_than_a_401(disabled_auth_client):
-    """`SignInGate` gates on this call, so a 401 here is a login screen no login can dismiss."""
-    response = disabled_auth_client.get("/api/auth/user")
-
-    assert response.status_code == 200
-    assert response.json()["user_id"] == "dev"
-
-
 def test_auth_still_reports_on_when_the_flag_is_absent(app_client, monkeypatch, db_conn, tenant):
     """The flag is the only thing that turns this off — a configured server must still gate."""
     monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
@@ -959,7 +597,7 @@ def test_auth_still_reports_on_when_the_flag_is_absent(app_client, monkeypatch, 
 
     with TestClient(app) as client:
         assert client.get("/api/config").json()["authentication"]["enabled"] is True
-        assert client.get("/api/auth/user").status_code == 401
+        assert client.get("/api/conversations").status_code == 401
 
 
 # --- the identity seam: the guarantees the provider chain has to keep (ADR 0039) -------------
@@ -1000,13 +638,12 @@ def test_a_tampered_embed_token_401s_rather_than_falling_through(disabled_auth_c
         ).status_code
         == 401
     )
-    # ...and the untouched token is genuinely good, or the assertion above proves only that some
-    # unrelated thing about the request was wrong.
+    # Even a correctly signed legacy token must authenticate through the launcher.
     assert (
         disabled_auth_client.get(
             "/api/conversations", headers={"Authorization": f"Bearer {body}.{signature}"}
         ).status_code
-        == 200
+        == 401
     )
 
 
@@ -1107,16 +744,17 @@ def test_app_use_auth_is_how_sign_in_gets_configured(monkeypatch, db_conn, tenan
             "enabled": True,
             # `providers` is the shape a client should read; `auth_types` and `oauth2_providers`
             # are derived from the same registry and kept for the clients that already parse them.
-            "providers": [{"name": "google", "display_name": "Google", "kind": "redirect"}],
-            "auth_types": ["oauth2"],
-            "oauth2_providers": ["google"],
+            "authority": "launcher",
+            "providers": [],
+            "auth_types": [],
+            "oauth2_providers": [],
             # A config that declares no roles still offers the one this package defines itself.
             "roles": ["admin"],
         }
         # ...and the config that reached app.state is the one handed over, not one from the env.
         assert app.state.auth_config.client_id == "explicit-client-id"
-        # The authorize URL is built from it, which is what "configured" has to mean in practice.
-        assert "explicit-client-id" in client.get("/api/auth/authorize/google").json()["authorize_url"]
+        assert app.state.auth_requires_hook is True
+        assert client.get("/api/auth/authorize/google").status_code == 404
 
 
 def test_without_an_explicit_config_the_extension_reads_the_environment(monkeypatch, db_conn, tenant):
@@ -1184,7 +822,7 @@ def test_a_second_identity_extension_describes_its_own_sign_in(monkeypatch, db_c
         assert client.get("/api/conversations").status_code == 401
 
 
-def test_an_identity_extension_with_no_sign_in_flow_says_so(monkeypatch, db_conn, tenant):
+def test_an_identity_extension_without_a_sign_in_description_uses_launcher_authority(monkeypatch, db_conn, tenant):
     """The other half: contributing identity and offering a sign-in flow are different claims.
 
     An extension that only *verifies* a credential it was handed — an embed token, a fronting
@@ -1210,7 +848,9 @@ def test_an_identity_extension_with_no_sign_in_flow_says_so(monkeypatch, db_conn
     with TestClient(app) as client:
         assert client.get("/api/conversations", headers={"x-forwarded-user": "alice"}).status_code == 200
         assert client.get("/api/config").json()["authentication"] == {
-            "enabled": False,
+            "enabled": True,
+            "authority": "launcher",
+            "providers": [],
             "auth_types": [],
             "oauth2_providers": [],
         }

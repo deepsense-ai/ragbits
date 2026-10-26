@@ -49,6 +49,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
+from rb2.core.console_permissions import ConsolePermission
 from rb2.core.extension import Extension
 from rb2.core.hooks import TurnHooks
 from rb2.web.surface import WebSurface
@@ -174,6 +175,10 @@ def extension(*, declarations: Declarations | None = None) -> Extension:
 
     return Extension(
         id=EXTENSION_ID,
+        console_permissions=(
+            ConsolePermission("admin:permissions:read", "Read project scopes"),
+            ConsolePermission("admin:permissions:manage", "Manage project scopes"),
+        ),
         schema=SCHEMA,
         # Who answers "what may this caller reach" for a route (ADR 0103, ADR 0143). The per-turn
         # half is the hook above; this is the same rule for code that holds a request rather than a

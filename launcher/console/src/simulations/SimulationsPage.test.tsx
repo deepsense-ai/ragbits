@@ -5,9 +5,9 @@ import { SimulationsPage } from './SimulationsPage'
 
 const RUN_ID = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
 const NEW_ID = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
-const readOnly: Permissions = { allow: [{ permission: 'simulations.read', projects: ['travel', 'shop'] }], deny: [] }
+const readOnly: Permissions = { allow: [{ permission: 'admin:simulations:read', projects: ['travel', 'shop'] }], deny: [] }
 const operator: Permissions = {
-  allow: [{ permission: 'simulations.read' }, { permission: 'simulations.run', projects: ['travel'] }],
+  allow: [{ permission: 'admin:simulations:read' }, { permission: 'admin:simulations:run', projects: ['travel'] }],
   deny: [],
 }
 const catalogue = {
@@ -64,7 +64,7 @@ afterEach(() => {
 })
 
 it('renders nothing but a refusal without read permission', () => {
-  render(<SimulationsPage project="travel" permissions={{ allow: [{ permission: 'simulations.run' }], deny: [] }} />)
+  render(<SimulationsPage project="travel" permissions={{ allow: [{ permission: 'admin:simulations:run' }], deny: [] }} />)
   expect(screen.getByRole('alert')).toHaveTextContent('Simulation read access is required')
   expect(sent).toEqual([])
 })

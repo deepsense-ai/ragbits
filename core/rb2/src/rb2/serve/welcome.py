@@ -29,14 +29,13 @@ from rb2.web import WebChannel
 app.add_channel(
     WebChannel()
     .set_frontend(os.environ.get("RAGBITS_FRONTEND_DIST"))  # the built chat UI; None is headless
-    .set_console_url(os.environ.get("RAGBITS_CONSOLE_URL"))
     .set_title("My assistant")
 )"""
 
 ADD_CHANNEL_COMMAND = (
     'claude "Add the web channel to this ragbits app: in its main file, after create_app(), call '
-    "app.add_channel(WebChannel()...) from rb2.web, passing the dist from RAGBITS_FRONTEND_DIST and "
-    f'the console URL from RAGBITS_CONSOLE_URL. See {CHANNELS_DOCS_URL}"'
+    "app.add_channel(WebChannel()...) from rb2.web, passing the dist from RAGBITS_FRONTEND_DIST. "
+    f'See {CHANNELS_DOCS_URL}"'
 )
 
 _PAGE = """<!doctype html>

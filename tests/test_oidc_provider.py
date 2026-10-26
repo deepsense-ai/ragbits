@@ -531,38 +531,9 @@ def test_the_config_describes_the_oidc_provider_beside_the_others(_clean_env, mo
     app = build_fastapi_app(adapters={}, db=db_conn, extensions={"auth": auth(), "web": WebChannel().extension()})
     with TestClient(app) as client:
         authentication = client.get("/api/config").json()["authentication"]
-    assert authentication["providers"] == [
-        {"name": "corp", "display_name": "Corp SSO", "kind": "redirect"},
-        {"name": "password", "display_name": "Email address and password", "kind": "credentials"},
-    ]
-    assert authentication["oauth2_providers"] == ["corp"]
-
-
-def test_authorize_sends_the_browser_to_the_discovered_endpoint(_clean_env, monkeypatch, db_conn):
-    monkeypatch.setenv("OIDC_ISSUER", ISSUER)
-    monkeypatch.setenv("OIDC_CLIENT_ID", "client-abc")
-    monkeypatch.setenv("OIDC_CLIENT_SECRET", "secret-xyz")
-    monkeypatch.setenv("OIDC_NAME", "corp")
-    app = build_fastapi_app(adapters={}, db=db_conn, extensions={"auth": auth(), "web": WebChannel().extension()})
-    with TestClient(app) as client, respx.mock:
-        respx.get(DISCOVERY).mock(return_value=httpx.Response(200, json=_document()))
-        body = client.get("/api/auth/authorize/corp").json()
-    assert body["authorize_url"].startswith(f"{AUTHORIZE}?")
-    assert f"state={body['state']}" in body["authorize_url"]
-
-
-def test_an_issuer_that_is_down_fails_the_sign_in_not_the_server(_clean_env, monkeypatch, db_conn):
-    """Discovery is lazy for exactly this: the app serves everything else, and the next attempt
-    tries again."""
-    monkeypatch.setenv("OIDC_ISSUER", ISSUER)
-    monkeypatch.setenv("OIDC_CLIENT_ID", "client-abc")
-    monkeypatch.setenv("OIDC_CLIENT_SECRET", "secret-xyz")
-    app = build_fastapi_app(adapters={}, db=db_conn, extensions={"auth": auth(), "web": WebChannel().extension()})
-    with TestClient(app, raise_server_exceptions=False) as client, respx.mock:
-        respx.get(DISCOVERY).mock(side_effect=httpx.ConnectError("boom"))
-        assert client.get("/api/auth/authorize/oidc").status_code == 502  # noqa: PLR2004
-        # The rest of the server is unaffected.
-        assert client.get("/api/config").status_code == 200  # noqa: PLR2004
+    assert authentication["authority"] == "launcher"
+    assert authentication["providers"] == []
+    assert authentication["oauth2_providers"] == []
 
 
 # -- a server whose only provider is an OIDC issuer ------------------------------------------------
@@ -594,9 +565,9 @@ def test_an_oidc_only_server_has_no_auth_config_and_still_declares_its_roles(_oi
 def test_an_oidc_only_server_reports_itself_correctly(_oidc_only, db_conn):
     with TestClient(_oidc_app(db_conn)) as client:
         authentication = client.get("/api/config").json()["authentication"]
-    assert authentication["providers"] == [{"name": "corp", "display_name": "Corp", "kind": "redirect"}]
-    assert authentication["auth_types"] == ["oauth2"]
-    assert authentication["oauth2_providers"] == ["corp"]
+    assert authentication["authority"] == "launcher"
+    assert authentication["providers"] == []
+    assert authentication["oauth2_providers"] == []
 
 
 def test_an_oidc_only_server_serves_the_rest_of_the_auth_surface(_oidc_only, db_conn):
@@ -604,17 +575,9 @@ def test_an_oidc_only_server_serves_the_rest_of_the_auth_surface(_oidc_only, db_
     for the flows this server does not offer."""
     with TestClient(_oidc_app(db_conn)) as client:
         assert client.get("/api/auth/authorize/google").status_code == 404  # noqa: PLR2004
-        assert client.post("/api/auth/login", json={"username": "a", "password": "b"}).status_code == 503  # noqa: PLR2004
-        assert client.post("/api/auth/logout").status_code == 200  # noqa: PLR2004
-        assert client.get("/api/auth/user").status_code == 401  # noqa: PLR2004
-
-
-def test_a_denied_consent_at_the_issuer_bounces_cleanly(_oidc_only, db_conn):
-    with TestClient(_oidc_app(db_conn)) as client:
-        denied = client.get("/api/auth/callback/corp?error=access_denied", follow_redirects=False)
-        forged = client.get("/api/auth/callback/corp?code=x&state=never-minted", follow_redirects=False)
-    assert (denied.status_code, denied.headers["location"]) == (302, "/")
-    assert forged.status_code == 400  # noqa: PLR2004
+        assert client.post("/api/auth/login", json={"username": "a", "password": "b"}).status_code == 404  # noqa: PLR2004
+        assert client.post("/api/auth/logout").status_code == 404  # noqa: PLR2004
+        assert client.get("/api/auth/user").status_code == 404  # noqa: PLR2004
 
 
 def test_an_oidc_name_that_collides_with_google_is_a_boot_error(_clean_env, monkeypatch, db_conn):

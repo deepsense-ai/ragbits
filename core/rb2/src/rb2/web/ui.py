@@ -58,10 +58,6 @@ class UIConfig:
     conversation_starters: list[str] = field(default_factory=list)
     themes: list[str] = field(default_factory=lambda: ["deepsense", "deepsense-dark", "deepsense-system", "default"])
     default_theme: str = "deepsense"
-    # Where the deployment's admin console lives (ADR 0142). ``None`` publishes nothing and the
-    # widget offers no console link. Never read from the environment (ADR 0168): the launcher hands
-    # a supervised project its console's URL as ``RAGBITS_CONSOLE_URL`` and the main file passes it.
-    console_url: str | None = None
 
     def to_payload(self) -> dict[str, Any]:
         from rb2.config import served_as
@@ -74,8 +70,6 @@ class UIConfig:
             "conversation_starters": list(self.conversation_starters),
             "themes": {"available": list(self.themes), "default": self.default_theme},
         }
-        if self.console_url:
-            payload["console_url"] = self.console_url
         return payload
 
 

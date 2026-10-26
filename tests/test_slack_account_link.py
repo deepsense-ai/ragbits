@@ -16,10 +16,10 @@ import httpx
 import pytest
 import respx
 from fastapi.testclient import TestClient
+from launcher_credential import signed_user_headers
 from rb2.auth import auth as auth_extension
 from rb2.auth.session_store import AuthSessionStore
 from rb2.auth.tables import ADDRESSES, IDENTITIES, USERS
-from rb2.auth import mint_embed_token
 from rb2.connections import connections
 from rb2.connections.store import ConnectionGrantStore, GrantRevoked
 from rb2.core.identity import Absent, Resolved
@@ -86,12 +86,12 @@ def account(db_conn):
     asyncio.run(
         PermissionStore(db_conn, _declarations()).aset_user_scopes(resolved.tenant_key, resolved.user_id, [GATE], [])
     )
-    token = mint_embed_token(user_id=resolved.user_id, tenant_key=resolved.tenant_key, secret=EMBED_SECRET)
+    headers = signed_user_headers(resolved.user_id, resolved.tenant_key)
     yield {
         "user_id": resolved.user_id,
         "tenant": resolved.tenant_key,
         "email": email,
-        "headers": {"Authorization": f"Bearer {token}"},
+        "headers": headers,
     }
     with db_conn.write_sync("auth") as txn:
         for key, row in txn.prefix(IDENTITIES, "slack"):
@@ -283,3 +283,8 @@ def test_the_scope_key_round_trips_any_tenant_and_user_and_refuses_anything_else
     for malformed in ("3:abcd", "2:ab", "2:ab:", "0::u", "x:ab:u", "", ":"):
         with pytest.raises(ValueError, match="not a scope key"):
             link.decode_scope_key(malformed)
+
+
+@pytest.fixture(autouse=True)
+def launcher_application_identity(application_launcher):
+    return application_launcher

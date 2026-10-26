@@ -45,101 +45,101 @@ const entry = (
 describe('resolution mirrors admin_roles::resolve', () => {
     it('a missing role grants nothing', () => {
         const resolved = effectivePermissions(undefined, [], NOW)
-        expect(allows(resolved, 'logs.read', 'travel')).toBe(false)
-        expect(allowsAnywhere(resolved, 'logs.read')).toBe(false)
+        expect(allows(resolved, 'admin:logs:read', 'travel')).toBe(false)
+        expect(allowsAnywhere(resolved, 'admin:logs:read')).toBe(false)
     })
 
     it('a scoped grant reaches its projects and nothing else', () => {
-        const resolved = effectivePermissions(role([{ permission: 'logs.read', projects: ['travel'] }]), [], NOW)
-        expect(allows(resolved, 'logs.read', 'travel')).toBe(true)
-        expect(allows(resolved, 'logs.read', 'trip-concierge')).toBe(false)
+        const resolved = effectivePermissions(role([{ permission: 'admin:logs:read', projects: ['travel'] }]), [], NOW)
+        expect(allows(resolved, 'admin:logs:read', 'travel')).toBe(true)
+        expect(allows(resolved, 'admin:logs:read', 'trip-concierge')).toBe(false)
         // Authority over one project is not authority over the launcher.
-        expect(allows(resolved, 'logs.read', null)).toBe(false)
-        expect(allowsAnywhere(resolved, 'logs.read')).toBe(true)
+        expect(allows(resolved, 'admin:logs:read', null)).toBe(false)
+        expect(allowsAnywhere(resolved, 'admin:logs:read')).toBe(true)
     })
 
     it('an unscoped grant reaches everywhere', () => {
-        const resolved = effectivePermissions(role([{ permission: 'logs.read' }]), [], NOW)
-        expect(allows(resolved, 'logs.read', 'anything')).toBe(true)
-        expect(allows(resolved, 'logs.read', null)).toBe(true)
+        const resolved = effectivePermissions(role([{ permission: 'admin:logs:read' }]), [], NOW)
+        expect(allows(resolved, 'admin:logs:read', 'anything')).toBe(true)
+        expect(allows(resolved, 'admin:logs:read', null)).toBe(true)
     })
 
     it('an allow override adds to the role', () => {
         const resolved = effectivePermissions(
-            role([{ permission: 'projects.read' }]),
-            [entry('allow', 'project_users.manage', ['travel'])],
+            role([{ permission: 'admin:projects:read' }]),
+            [entry('allow', 'admin:auth:users:manage', ['travel'])],
             NOW,
         )
-        expect(allows(resolved, 'project_users.manage', 'travel')).toBe(true)
-        expect(allows(resolved, 'project_users.manage', 'trip-concierge')).toBe(false)
+        expect(allows(resolved, 'admin:auth:users:manage', 'travel')).toBe(true)
+        expect(allows(resolved, 'admin:auth:users:manage', 'trip-concierge')).toBe(false)
     })
 
     it('a deny override removes what the role grants', () => {
         const resolved = effectivePermissions(
-            role([{ permission: 'project_users.manage' }]),
-            [entry('deny', 'project_users.manage', ['travel'])],
+            role([{ permission: 'admin:auth:users:manage' }]),
+            [entry('deny', 'admin:auth:users:manage', ['travel'])],
             NOW,
         )
-        expect(allows(resolved, 'project_users.manage', 'travel')).toBe(false)
-        expect(allows(resolved, 'project_users.manage', 'trip-concierge')).toBe(true)
+        expect(allows(resolved, 'admin:auth:users:manage', 'travel')).toBe(false)
+        expect(allows(resolved, 'admin:auth:users:manage', 'trip-concierge')).toBe(true)
     })
 
     it('a deny wins whatever the order', () => {
-        const entries = [entry('deny', 'projects.operate'), entry('allow', 'projects.operate')]
+        const entries = [entry('deny', 'admin:projects:operate'), entry('allow', 'admin:projects:operate')]
         for (const overrides of [entries, [...entries].reverse()]) {
             const resolved = effectivePermissions(role([]), overrides, NOW)
-            expect(allows(resolved, 'projects.operate', 'travel')).toBe(false)
+            expect(allows(resolved, 'admin:projects:operate', 'travel')).toBe(false)
         }
     })
 
     it('a launcher-wide deny beats a project-scoped allow', () => {
         const resolved = effectivePermissions(
             role([]),
-            [entry('allow', 'logs.read', ['travel']), entry('deny', 'logs.read')],
+            [entry('allow', 'admin:logs:read', ['travel']), entry('deny', 'admin:logs:read')],
             NOW,
         )
-        expect(allows(resolved, 'logs.read', 'travel')).toBe(false)
-        expect(allowsAnywhere(resolved, 'logs.read')).toBe(false)
+        expect(allows(resolved, 'admin:logs:read', 'travel')).toBe(false)
+        expect(allowsAnywhere(resolved, 'admin:logs:read')).toBe(false)
     })
 
     it('an expired override grants nothing and denies nothing', () => {
         const past = '2026-09-04T11:59:59Z'
         const future = '2026-09-04T13:00:00Z'
-        expect(allows(effectivePermissions(role([]), [entry('allow', 'projects.operate', null, past)], NOW), 'projects.operate')).toBe(false)
-        expect(allows(effectivePermissions(role([]), [entry('allow', 'projects.operate', null, future)], NOW), 'projects.operate')).toBe(true)
+        expect(allows(effectivePermissions(role([]), [entry('allow', 'admin:projects:operate', null, past)], NOW), 'admin:projects:operate')).toBe(false)
+        expect(allows(effectivePermissions(role([]), [entry('allow', 'admin:projects:operate', null, future)], NOW), 'admin:projects:operate')).toBe(true)
         // A lapsed deny stops denying, or a temporary revocation would be permanent.
         const resolved = effectivePermissions(
-            role([{ permission: 'projects.operate' }]),
-            [entry('deny', 'projects.operate', null, past)],
+            role([{ permission: 'admin:projects:operate' }]),
+            [entry('deny', 'admin:projects:operate', null, past)],
             NOW,
         )
-        expect(allows(resolved, 'projects.operate')).toBe(true)
+        expect(allows(resolved, 'admin:projects:operate')).toBe(true)
     })
 
     it('an unreadable expiry counts as expired', () => {
-        const resolved = effectivePermissions(role([]), [entry('allow', 'projects.operate', null, 'next tuesday')], NOW)
-        expect(allows(resolved, 'projects.operate')).toBe(false)
+        const resolved = effectivePermissions(role([]), [entry('allow', 'admin:projects:operate', null, 'next tuesday')], NOW)
+        expect(allows(resolved, 'admin:projects:operate')).toBe(false)
     })
 
     it('allowsAnywhere admits a scoped holder and refuses a fully cancelled one', () => {
-        const scoped = effectivePermissions(role([{ permission: 'projects.read', projects: ['travel'] }]), [], NOW)
-        expect(allowsAnywhere(scoped, 'projects.read')).toBe(true)
+        const scoped = effectivePermissions(role([{ permission: 'admin:projects:read', projects: ['travel'] }]), [], NOW)
+        expect(allowsAnywhere(scoped, 'admin:projects:read')).toBe(true)
 
         const cancelled = effectivePermissions(
-            role([{ permission: 'projects.read', projects: ['travel'] }]),
-            [entry('deny', 'projects.read', ['travel'])],
+            role([{ permission: 'admin:projects:read', projects: ['travel'] }]),
+            [entry('deny', 'admin:projects:read', ['travel'])],
             NOW,
         )
-        expect(allowsAnywhere(cancelled, 'projects.read')).toBe(false)
+        expect(allowsAnywhere(cancelled, 'admin:projects:read')).toBe(false)
     })
 })
 
 describe('canGovern', () => {
-    const governing = ['console.users.manage', 'console.roles.manage']
+    const governing = ['admin:console:users:manage', 'admin:console:roles:manage']
 
     it('needs both, launcher-wide', () => {
         expect(canGovern(governing.map((permission) => ({ permission })), governing)).toBe(true)
-        expect(canGovern([{ permission: 'console.users.manage' }], governing)).toBe(false)
+        expect(canGovern([{ permission: 'admin:console:users:manage' }], governing)).toBe(false)
         expect(canGovern([], governing)).toBe(false)
     })
 })
@@ -161,8 +161,8 @@ describe('byGroup', () => {
 
 describe('simulation permissions', () => {
     it('are the launcher ids the Rust catalogue checks', () => {
-        expect(SIMULATIONS_READ).toBe('simulations.read')
-        expect(SIMULATIONS_RUN).toBe('simulations.run')
+        expect(SIMULATIONS_READ).toBe('admin:simulations:read')
+        expect(SIMULATIONS_RUN).toBe('admin:simulations:run')
     })
 
     // Read and run are scoped independently: reading one project's results grants nothing for
@@ -199,5 +199,20 @@ describe('expiry rendering', () => {
         expect(fromLocalInput(toLocalInput(iso))).toBe(new Date(iso).toISOString())
         expect(toLocalInput(null)).toBe('')
         expect(fromLocalInput('')).toBeNull()
+    })
+})
+
+describe('hierarchical console permissions', () => {
+    it('matches branches at colon boundaries and lets a specific deny win', () => {
+        const permissions = { allow: [{ permission: 'admin:*' }], deny: [{ permission: 'admin:analytics:layouts:*' }] }
+        expect(allows(permissions, 'admin:analytics:read')).toBe(true)
+        expect(allows(permissions, 'admin:analytics:layouts:write')).toBe(false)
+        expect(allowsAnywhere(permissions, 'admin:analytics:layouts:write')).toBe(false)
+        expect(canGovern(permissions.allow, ['admin:console:users:manage', 'admin:console:roles:manage'])).toBe(true)
+        const branch = { allow: [{ permission: 'admin:analytics:*', projects: ['travel'] }], deny: [] }
+        expect(allows(branch, 'admin:analytics:read', 'travel')).toBe(true)
+        expect(allows(branch, 'admin:analytics:read', 'other')).toBe(false)
+        expect(allows(branch, 'admin:analytics_extra:read', 'travel')).toBe(false)
+        expect(allows(branch, 'admin:analytics', 'travel')).toBe(false)
     })
 })

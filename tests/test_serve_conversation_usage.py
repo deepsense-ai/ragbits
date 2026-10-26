@@ -12,11 +12,11 @@ from ag_ui.core import (
     TextMessageStartEvent,
 )
 from fastapi.testclient import TestClient
+from launcher_credential import signed_user_headers
 from rb2.core.adapter import AppCut, MemoryStamp
 from rb2.core.store import AguiStore, Permission
 from rb2.serve.app import build_fastapi_app
 from rb2.serve.configuration import resolve_extensions
-from rb2.connections import connections
 from rb2.shares.store import ConversationShareStore
 
 _SECRET = "test-usage-secret"
@@ -40,7 +40,7 @@ class SilentAdapter:
 
 
 def _bearer(user_id: str, tenant: str) -> dict[str, str]:
-    return {"Authorization": f"Bearer {mint_embed_token(user_id=user_id, tenant_key=tenant, secret=_SECRET)}"}
+    return signed_user_headers(user_id, tenant)
 
 
 def _run(text: str, run_id: str) -> dict:
@@ -124,3 +124,8 @@ def test_stranger_and_unknown_conversation_get_404(client, seeded, tenant) -> No
 
 def test_missing_conversation_id_is_a_validation_error(client, tenant) -> None:
     assert client.get("/api/conversations/usage", headers=_bearer("alice", tenant)).status_code == 422
+
+
+@pytest.fixture(autouse=True)
+def launcher_application_identity(application_launcher):
+    return application_launcher

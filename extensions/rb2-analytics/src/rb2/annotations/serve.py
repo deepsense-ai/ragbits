@@ -53,6 +53,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
 from rb2.core.capability import Capability, ContextBlock, current_capabilities
+from rb2.core.console_permissions import ConsolePermission
 from rb2.core.events import user_messages_from_log, user_messages_from_run_input
 from rb2.core.extension import Extension
 from rb2.core.hooks import TurnHooks
@@ -442,6 +443,10 @@ def _build(declared: dict[str, Annotator]) -> Extension:
 
     return Extension(
         id=EXTENSION_ID,
+        console_permissions=(
+            ConsolePermission("admin:annotations:read", "Read annotation dimensions"),
+            ConsolePermission("admin:annotations:manage", "Manage annotation dimensions"),
+        ),
         hooks=hooks,
         lifespan=hooks.lifespan,
         capability=_AnnotationsCapability(),

@@ -43,6 +43,7 @@ def test_web_channel_setters_shape_the_config_payload():
         "conversation_starters": ["one", "two"],
         "themes": {"available": ["ragbits", "ragbits-dark"], "default": "ragbits-dark"},
         "supports_upload": False,
+        "console_url": "/admin/",
     }
 
 
@@ -181,12 +182,11 @@ def test_the_environment_configures_no_channel(tmp_path, monkeypatch):
     app = rb2.create_app().add_channel(web)
     client = TestClient(app.fastapi(adapters={}, extensions={"web": web.extension()}))
     assert client.get("/").status_code == 404  # headless, the environment's dist ignored
-    assert "console_url" not in client.get("/api/config").json()["ui"]
+    assert client.get("/api/config").json()["ui"]["console_url"] == "/admin/"  # the default, not the env's
 
-    passed = WebChannel().set_frontend(dist).set_console_url("http://localhost:8000/admin/")
-    client = TestClient(
-        rb2.create_app().add_channel(passed).fastapi(adapters={}, extensions={"web": passed.extension()})
-    )
+    passed = WebChannel().set_frontend(dist)
+    application = rb2.create_app().set_console_url("http://localhost:8000/admin/").add_channel(passed)
+    client = TestClient(application.fastapi(adapters={}, extensions={"web": passed.extension()}))
     assert "launcher's" in client.get("/").text
     assert client.get("/api/config").json()["ui"]["console_url"] == "http://localhost:8000/admin/"
 
@@ -226,7 +226,7 @@ def test_use_keeps_the_channel_registry_in_step():
 
 def test_the_app_wide_ui_setters_are_gone():
     """Removed, not deprecated (ADR 0168): the web channel is configured through WebChannel only."""
-    for name in ("set_title", "set_welcome", "set_conversation_starters", "set_themes", "set_console_url"):
+    for name in ("set_title", "set_welcome", "set_conversation_starters", "set_themes"):
         assert not hasattr(rb2.RagbitsApp, name)
     assert not hasattr(rb2.RagbitsApp, "set_frontend") and not hasattr(rb2.RagbitsApp, "frontend_dir")
     assert not hasattr(rb2.create_app(), "ui")

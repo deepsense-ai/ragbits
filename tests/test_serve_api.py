@@ -1615,14 +1615,14 @@ def test_config_publishes_the_console_url_the_application_passes(db_conn, tenant
     monkeypatch.setenv("RAGBITS_CONSOLE_URL", "http://localhost:8000/admin/")
     silent = rb2.create_app().add_channel(WebChannel()).fastapi(adapters={"stub": StubAdapter()}, db=db_conn)
     with TestClient(silent) as client:
-        assert "console_url" not in client.get("/api/config").json()["ui"]
+        assert client.get("/api/config").json()["ui"]["console_url"] == "/admin/"  # the default, not the env's
 
-    application = rb2.create_app().add_channel(WebChannel().set_console_url("https://ops.example/console/"))
+    application = rb2.create_app().set_console_url("https://ops.example/console/").add_channel(WebChannel())
     app = application.fastapi(adapters={"stub": StubAdapter()}, db=db_conn)
     with TestClient(app) as client:
         assert client.get("/api/config").json()["ui"]["console_url"] == "https://ops.example/console/"
 
-    assert WebChannel().set_console_url("/x/").set_console_url(None).ui.console_url is None
+    assert rb2.create_app().set_console_url("/x/").set_console_url(None).console_url() is None
 
 
 def test_agui_enforces_the_applications_upload_limits_and_publishes_them(db_conn, tenant, monkeypatch):

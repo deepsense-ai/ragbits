@@ -330,50 +330,12 @@ def test_a_malformed_username_counts_against_the_address(db_conn):
 # --- the routes, end to end ---------------------------------------------------------------------
 
 
-def test_password_only_server_signs_in_and_reaches_a_protected_route(db_conn, password_client, local_user):
-    """The whole point of the task, and the `SessionCookieProvider` regression in one test: no
-    Google client is configured, yet a local login reaches `/api/auth/user`."""
-    assert password_client.get("/api/auth/user").status_code == 401
-
-    response = password_client.post("/api/auth/login", json={"username": local_user, "password": PASSWORD})
-    assert response.status_code == 200, response.text
-    assert response.json()["user_id"] == account_id_for(db_conn, local_user)
-    assert response.json()["must_change_password"] is False
-    assert "session_id" in response.cookies
-
-    me = password_client.get("/api/auth/user")
-    assert me.status_code == 200, me.text
-    assert me.json()["user_id"] == account_id_for(db_conn, local_user)
-    assert me.json()["must_change_password"] is False
-
-
 def test_the_config_advertises_password_without_an_oauth2_provider(password_client):
     authentication = password_client.get("/api/config").json()["authentication"]
     assert authentication["enabled"] is True
-    assert authentication["auth_types"] == ["password"]
+    assert authentication["authority"] == "launcher"
+    assert authentication["providers"] == []
     assert authentication["oauth2_providers"] == []
-
-
-def test_a_wrong_password_and_an_unknown_user_are_indistinguishable(password_client, local_user):
-    wrong = password_client.post("/api/auth/login", json={"username": local_user, "password": "nope-nope-nope"})
-    unknown = password_client.post("/api/auth/login", json={"username": "nosuchuser", "password": "nope-nope-nope"})
-    assert wrong.status_code == unknown.status_code == 401
-    assert wrong.json()["detail"] == unknown.json()["detail"]
-    assert "session_id" not in wrong.cookies
-
-
-def test_login_is_unavailable_when_the_provider_was_not_asked_for(no_password_client, local_user):
-    """A local provider needs no configuration to work, so "off" has to be an explicit answer —
-    otherwise every deployment silently grows a second way in."""
-    response = no_password_client.post("/api/auth/login", json={"username": local_user, "password": PASSWORD})
-    assert response.status_code == 503
-
-
-def test_a_disabled_user_is_refused_with_403_not_401(password_client, db_conn, local_user):
-    account = account_id_for(db_conn, local_user)
-    asyncio.run(AuthSessionStore(db_conn).update_user_access(account, roles=[], disabled=True))
-    response = password_client.post("/api/auth/login", json={"username": local_user, "password": PASSWORD})
-    assert response.status_code == 403
 
 
 # --- which provider a login names (ADR 0053) ------------------------------------------------------
@@ -430,73 +392,6 @@ def two_credentials_client(monkeypatch, tenant, db_conn, stub_provider):
         yield client
 
 
-def test_a_login_naming_its_provider_reaches_that_one_not_the_first(
-    db_conn, two_credentials_client, stub_provider, local_user
-):
-    """The regression this exists for: with the stub declared first, a `provider="password"` login
-    must still sign in. Resolving by position would hand the secret to the stub instead."""
-    response = two_credentials_client.post(
-        "/api/auth/login", json={"username": local_user, "password": PASSWORD, "provider": "password"}
-    )
-    assert response.status_code == 200, response.text
-    assert response.json()["user_id"] == account_id_for(db_conn, local_user)
-    assert stub_provider.calls == 0
-
-
-def test_naming_the_other_provider_reaches_it(two_credentials_client, stub_provider, local_user):
-    """The same account's real password, offered to the provider that does not hold it: refused,
-    and the stub is what refused it."""
-    response = two_credentials_client.post(
-        "/api/auth/login", json={"username": local_user, "password": PASSWORD, "provider": "stub"}
-    )
-    assert response.status_code == 401
-    assert stub_provider.calls == 1
-
-
-def test_omitting_the_provider_with_two_installed_is_refused_rather_than_picked(
-    two_credentials_client, stub_provider, local_user
-):
-    """A 400 naming both, not a silent pick — and refused before any provider is asked, so an
-    unresolvable request costs no hashing and touches nobody's throttle."""
-    response = two_credentials_client.post("/api/auth/login", json={"username": local_user, "password": PASSWORD})
-    assert response.status_code == 400
-    assert "stub" in response.json()["detail"] and "password" in response.json()["detail"]
-    assert stub_provider.calls == 0
-    assert "session_id" not in response.cookies
-
-
-def test_naming_a_redirect_provider_is_a_400_not_a_404(two_credentials_client, local_user):
-    """`google` is served here — it just cannot take a password. Answering 404 would deny the
-    existence of a provider `/api/config` advertises, which is the more confusing lie."""
-    response = two_credentials_client.post(
-        "/api/auth/login", json={"username": local_user, "password": PASSWORD, "provider": "google"}
-    )
-    assert response.status_code == 400
-    assert "google" in response.json()["detail"]
-
-
-def test_naming_an_unknown_provider_is_a_404(two_credentials_client, local_user):
-    response = two_credentials_client.post(
-        "/api/auth/login", json={"username": local_user, "password": PASSWORD, "provider": "nope"}
-    )
-    assert response.status_code == 404
-
-
-def test_omitting_the_provider_still_signs_in_when_there_is_only_one(password_client, local_user):
-    """The back-compatibility guard: every deployment that exists today serves one credentials
-    provider and sends no name, and this is the shape that must not break."""
-    response = password_client.post("/api/auth/login", json={"username": local_user, "password": PASSWORD})
-    assert response.status_code == 200, response.text
-    assert "session_id" in response.cookies
-
-
-def test_naming_the_only_provider_signs_in_too(password_client, local_user):
-    response = password_client.post(
-        "/api/auth/login", json={"username": local_user, "password": PASSWORD, "provider": "password"}
-    )
-    assert response.status_code == 200, response.text
-
-
 def test_set_password_is_launcher_only_and_creates_the_account(password_client, db_conn, launcher: Launcher):
     """A password user has never signed in, so this route is the only thing that can bring the
     `auth/users` row into existence — without that the provider has no first login."""
@@ -514,12 +409,12 @@ def test_set_password_is_launcher_only_and_creates_the_account(password_client, 
         assert created.status_code == 204, created.text
         assert created.content == b""  # nothing password-shaped is ever echoed back
 
-        signed_in = password_client.post("/api/auth/login", json={"username": username, "password": body["password"]})
-        assert signed_in.status_code == 200, signed_in.text
+        backend = PasswordAuthenticationBackend(AuthSessionStore(db_conn), LoginThrottles())
+        signed_in = asyncio.run(backend.authenticate(username, body["password"], address=None))
+        assert isinstance(signed_in, LoginAccepted)
         # An administrator-chosen password is one an administrator knows, so it is not the
         # holder's account until they replace it.
-        assert signed_in.json()["must_change_password"] is True
-        assert password_client.get("/api/auth/user").json()["must_change_password"] is True
+        assert signed_in.must_change_password is True
     finally:
         user_id = account_id_for(db_conn, username)
         with db_conn.write_sync("auth") as txn:
@@ -546,53 +441,6 @@ def test_set_password_enforces_the_length_floor(password_client, launcher: Launc
         json={"password": "x" * (MIN_PASSWORD_LENGTH - 1)},
     )
     assert response.status_code == 422
-
-
-def test_changing_a_password_needs_the_current_one_and_clears_the_forced_change(password_client, db_conn, local_user):
-    store = AuthSessionStore(db_conn)
-    asyncio.run(
-        store.set_password(
-            local_user,
-            username=local_user,
-            password_hash=asyncio.run(hash_password(PASSWORD)),
-            must_change_password=True,
-        )
-    )
-    assert (
-        password_client.post("/api/auth/login", json={"username": local_user, "password": PASSWORD}).status_code == 200
-    )
-    assert password_client.get("/api/auth/user").json()["must_change_password"] is True
-
-    # A valid session is not enough: whoever is at the keyboard must know the current secret.
-    refused = password_client.post(
-        "/api/auth/password", json={"current_password": "not-the-password", "new_password": "a-brand-new-password"}
-    )
-    assert refused.status_code == 401
-
-    changed = password_client.post(
-        "/api/auth/password", json={"current_password": PASSWORD, "new_password": "a-brand-new-password"}
-    )
-    assert changed.status_code == 204, changed.text
-    assert password_client.get("/api/auth/user").json()["must_change_password"] is False
-
-    # The caller stays signed in where they are, and the new secret is what works now.
-    password_client.post("/api/auth/logout")
-    assert (
-        password_client.post("/api/auth/login", json={"username": local_user, "password": PASSWORD}).status_code == 401
-    )
-    assert (
-        password_client.post(
-            "/api/auth/login", json={"username": local_user, "password": "a-brand-new-password"}
-        ).status_code
-        == 200
-    )
-
-
-def test_changing_a_password_without_a_session_is_401(password_client):
-    response = password_client.post(
-        "/api/auth/password", json={"current_password": PASSWORD, "new_password": "a-brand-new-password"}
-    )
-    assert response.status_code == 401
 
 
 # --- adding a local account from the operator console ---------------------------------------------
@@ -635,13 +483,11 @@ def test_the_console_creates_a_local_account_with_roles_in_one_call(password_cli
         # Not a pending grant: there is nothing to adopt, the account is real now.
         assert row["pending"] is False
 
-        # And it signs in immediately, with the roles the console set.
-        signed_in = password_client.post(
-            "/api/auth/login", json={"username": "ada.lovelace@example.com", "password": "a-long-enough-secret"}
-        )
-        assert signed_in.status_code == 200
-        assert signed_in.json()["must_change_password"] is True
-        assert password_client.get("/api/auth/user").json()["groups"] == ["admin"]
+        store = AuthSessionStore(db_conn)
+        credential = asyncio.run(store.get_credential(row["user_id"]))
+        assert credential is not None
+        assert asyncio.run(verify_password(credential.password_hash, "a-long-enough-secret"))[0]
+        assert asyncio.run(store.get_user_access(row["user_id"])) == (["admin"], False)
     finally:
         _cleanup_local(db_conn, "ada.lovelace@example.com")
 
@@ -670,12 +516,9 @@ def test_adding_an_existing_username_is_refused_rather_than_a_silent_reset(passw
         assert clash.status_code == 409
 
         # The original secret still works — nothing was overwritten.
-        assert (
-            password_client.post(
-                "/api/auth/login", json={"username": "ada.lovelace@example.com", "password": "the-first-secret"}
-            ).status_code
-            == 200
-        )
+        credential = asyncio.run(AuthSessionStore(db_conn).get_credential(first.json()["user_id"]))
+        assert credential is not None
+        assert asyncio.run(verify_password(credential.password_hash, "the-first-secret"))[0]
     finally:
         _cleanup_local(db_conn, "ada.lovelace@example.com")
 
@@ -726,9 +569,8 @@ def test_a_local_account_can_be_banned_and_its_roles_changed(password_client, la
         assert patched.json() == {**patched.json(), "roles": [], "disabled": True}
 
         # Banned means it cannot sign in — refused at the door, distinguishably from a bad password.
-        refused = password_client.post(
-            "/api/auth/login", json={"username": "ada.lovelace@example.com", "password": "a-long-enough-secret"}
-        )
-        assert refused.status_code == 403
+        backend = PasswordAuthenticationBackend(AuthSessionStore(db_conn), LoginThrottles())
+        refused = asyncio.run(backend.authenticate("ada.lovelace@example.com", "a-long-enough-secret", address=None))
+        assert refused == LoginRefused("disabled")
     finally:
         _cleanup_local(db_conn, "ada.lovelace@example.com")

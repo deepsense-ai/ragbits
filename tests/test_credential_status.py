@@ -7,6 +7,7 @@ import asyncio
 import pytest
 from conftest import SIGN_IN_ENV
 from fastapi.testclient import TestClient
+from launcher_credential import signed_user_headers
 from rb2.auth import AuthSessionStore, User, auth
 from rb2.auth.backends import new_session
 from rb2.auth.registry import PasswordSignInProvider
@@ -31,7 +32,7 @@ def _signed_in_client(db_conn, **kwargs) -> tuple[TestClient, str]:
     client = TestClient(app)
     session = new_session(User(user_id="status-user", username="ada"), provider="google", expiry_hours=1)
     session_id = asyncio.run(AuthSessionStore(db_conn).create_session(session))
-    client.cookies.set("session_id", session_id)
+    client.headers.update(signed_user_headers(session.user.user_id, "status-tenant", session_id=session_id))
     return client, session.user.user_id
 
 
@@ -58,5 +59,10 @@ def test_without_a_callback_or_a_session_there_is_no_answer(_clean_env, db_conn)
     client, _ = _signed_in_client(db_conn, providers=[PasswordSignInProvider()])
     with client:
         assert client.get("/api/auth/credentials/google/status").status_code == 404  # noqa: PLR2004
-        client.cookies.clear()
+        client.headers.pop("x-ragbits-user-token", None)
         assert client.get("/api/auth/credentials/google/status").status_code == 401  # noqa: PLR2004
+
+
+@pytest.fixture(autouse=True)
+def launcher_application_identity(application_launcher):
+    return application_launcher

@@ -23,21 +23,21 @@
 // buttons to offer. Only these few, and each is a compile-time constant so a typo is a type error
 // rather than a control that silently never appears. The *catalogue* is still server-driven: the
 // role builder renders whatever `GET /api/permissions` returns, never this list.
-export const PROJECTS_OPERATE = 'projects.operate'
-export const CONVERSATIONS_READ = 'conversations.read'
-export const CONSOLE_USERS_READ = 'console.users.read'
-export const CONSOLE_USERS_MANAGE = 'console.users.manage'
-export const CONSOLE_ROLES_MANAGE = 'console.roles.manage'
-export const ANNOTATIONS_READ = 'annotations.read'
-export const ANNOTATIONS_MANAGE = 'annotations.manage'
+export const PROJECTS_OPERATE = 'admin:projects:operate'
+export const CONVERSATIONS_READ = 'admin:conversations:read'
+export const CONSOLE_USERS_READ = 'admin:console:users:read'
+export const CONSOLE_USERS_MANAGE = 'admin:console:users:manage'
+export const CONSOLE_ROLES_MANAGE = 'admin:console:roles:manage'
+export const ANNOTATIONS_READ = 'admin:annotations:read'
+export const ANNOTATIONS_MANAGE = 'admin:annotations:manage'
 // A project's *scopes* (rb2-permissions, ADR 0103) as the console administers them (ADR 0107).
 // These gate the console page; what the page edits are the project's own permissions, which are
 // a different plane from anything in this file.
-export const PROJECT_SCOPES_READ = 'project_scopes.read'
-export const PROJECT_SCOPES_MANAGE = 'project_scopes.manage'
+export const PROJECT_SCOPES_READ = 'admin:permissions:read'
+export const PROJECT_SCOPES_MANAGE = 'admin:permissions:manage'
 // A project's runtime feature flags (ADR 0166): the switch on the Plugins page.
-export const FEATURES_READ = 'features.read'
-export const FEATURES_MANAGE = 'features.manage'
+export const FEATURES_READ = 'admin:features:read'
+export const FEATURES_MANAGE = 'admin:features:manage'
 
 /** One permission and how far it reaches. `projects` absent means every project, and launcher-wide. */
 export interface Grant {
@@ -99,6 +99,12 @@ export interface RolesListing {
     in_use: Record<string, number>
 }
 
+/** Colon hierarchy; only a terminal wildcard includes descendants. */
+export function permissionMatches(grant: string, permission: string): boolean {
+    return grant === permission || grant === '*' ||
+        (grant.endsWith(':*') && permission.startsWith(grant.slice(0, -1)))
+}
+
 const covers = (grant: Grant, project: string | null): boolean => {
     const named = grant.projects
     if (named === undefined || named === null) return true
@@ -107,7 +113,7 @@ const covers = (grant: Grant, project: string | null): boolean => {
 }
 
 const anyCovers = (grants: Grant[], permission: string, project: string | null): boolean =>
-    grants.some((grant) => grant.permission === permission && covers(grant, project))
+    grants.some((grant) => permissionMatches(grant.permission, permission) && covers(grant, project))
 
 /** Whether `permissions` holds `permission` for `project` — or, with `null`, launcher-wide. */
 export function allows(
@@ -134,11 +140,11 @@ export function allowsAnywhere(
 ): boolean {
     if (!permissions) return false
     const deniedEverywhere = permissions.deny.some(
-        (grant) => grant.permission === permission && (grant.projects === undefined || grant.projects === null),
+        (grant) => permissionMatches(grant.permission, permission) && (grant.projects === undefined || grant.projects === null),
     )
     if (deniedEverywhere) return false
     return permissions.allow
-        .filter((grant) => grant.permission === permission)
+        .filter((grant) => permissionMatches(grant.permission, permission))
         .some((grant) =>
             grant.projects === undefined || grant.projects === null
                 ? true
@@ -194,7 +200,7 @@ export function canGovern(grants: Grant[], governing: string[]): boolean {
     return governing.every((permission) =>
         grants.some(
             (grant) =>
-                grant.permission === permission &&
+                permissionMatches(grant.permission, permission) &&
                 (grant.projects === undefined || grant.projects === null),
         ),
     )
@@ -227,18 +233,18 @@ export const fromLocalInput = (value: string): string | null => {
     return Number.isNaN(at.getTime()) ? null : at.toISOString()
 }
 
-export const WORKFLOWS_READ = 'workflows.read'
-export const WORKFLOWS_MANAGE = 'workflows.manage'
-export const WORKFLOWS_RUN = 'workflows.run'
+export const WORKFLOWS_READ = 'admin:workflows:read'
+export const WORKFLOWS_MANAGE = 'admin:workflows:manage'
+export const WORKFLOWS_RUN = 'admin:workflows:run'
 // Simulations: read shows the page and its run history; run adds starting and cancelling. Each is
 // project-scoped on its own — run without read offers nothing, since the page cannot be opened.
-export const SIMULATIONS_READ = 'simulations.read'
-export const SIMULATIONS_RUN = 'simulations.run'
+export const SIMULATIONS_READ = 'admin:simulations:read'
+export const SIMULATIONS_RUN = 'admin:simulations:run'
 // Tools (ADR 0169): read lists a project's declared tools; run calls one for real, as the operator.
-export const TOOLS_READ = 'tools.read'
-export const TOOLS_RUN = 'tools.run'
+export const TOOLS_READ = 'admin:tools:read'
+export const TOOLS_RUN = 'admin:tools:run'
 // Channels (ADR 0181): read lists the channels a project added, as each describes itself.
-export const CHANNELS_READ = 'channels.read'
+export const CHANNELS_READ = 'admin:channels:read'
 
-export const VECTOR_STORE_READ = 'vector_store.read'
-export const VECTOR_STORE_MANAGE = 'vector_store.manage'
+export const VECTOR_STORE_READ = 'admin:vector_store:read'
+export const VECTOR_STORE_MANAGE = 'admin:vector_store:manage'

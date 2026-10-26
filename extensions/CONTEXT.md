@@ -21,6 +21,11 @@ The entry-point name that is also the `features[id]` key, the disable key, the s
 and the UI plugin name; durable, because it names tables on disk.
 _Avoid_: name, key, slug
 
+**Console action**:
+An administrative action contributed by an extension, named by a console permission in that
+extension's branch of the permission hierarchy.
+_Avoid_: capability (that is what reaches the model), console role
+
 **Extension space**:
 The classification of an extension's parts by who consumes them — *agent space* (what it adds to
 the turn and its record), *core space* (the channel-neutral API and the server's lifetime),

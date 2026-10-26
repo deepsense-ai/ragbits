@@ -22,13 +22,13 @@ from ag_ui.core import (
     TextMessageStartEvent,
 )
 from fastapi.testclient import TestClient
+from launcher_credential import signed_user_headers
 from rb2.core.capability import Capability, reset_turn_capabilities, set_turn_capabilities
 from rb2.core.registration import UserContext
 from rb2.core.turn_events import TurnEvents, emit_event, reset_turn_events, set_turn_events
 from rb2.serve.app import build_fastapi_app
 from rb2.web import WebChannel
 from rb2.auth import extension as auth_extension
-from rb2.connections import connections
 from rb2.connections import (
     CONNECTION_REQUIRED_EVENT,
     GOOGLE,
@@ -290,7 +290,7 @@ def served(monkeypatch, tenant, db_conn, google_creds):
 def test_a_turn_streams_and_records_the_connect_prompt_before_it_finishes(served):
     client, adapter = served
     user_id = _uid()
-    headers = {"Authorization": f"Bearer {mint_embed_token(user_id=user_id, tenant_key=user_id, secret=_SECRET)}"}
+    headers = signed_user_headers(user_id, user_id)
 
     events = _sse(client.post("/agui", json=_run("conv-prompt"), headers=headers).text)
 
@@ -319,3 +319,8 @@ def test_without_real_sign_in_the_turn_offers_no_placeholders(monkeypatch, tenan
     with TestClient(app) as client:
         client.post("/agui", json=_run("conv-anon"))
     assert adapter.offered == [[]]
+
+
+@pytest.fixture(autouse=True)
+def launcher_application_identity(application_launcher):
+    return application_launcher

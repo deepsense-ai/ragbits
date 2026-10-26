@@ -128,22 +128,8 @@ pub async fn up(mut config: Config, foreground: bool) -> Result<()> {
             extended.join(", ")
         );
     }
-    let roles_from_hook = config
-        .server
-        .console_auth
-        .as_ref()
-        .and_then(|auth| auth.shared.as_ref())
-        .is_some_and(|shared| shared.roles_from_hook);
-    if roles_from_hook {
-        // ADR 0151: administrators are expected through the application's login hook, the first
-        // one included, so there is no one-time link to print.
-        info!("owner setup link not offered: console roles come from the application's login hook");
-    } else if let Some(token) = crate::admin_accounts::owner_setup_token(&registry)? {
-        // The same base the console sign-in's redirect URI is built on (`console_oidc`), loopback
-        // included: a flow that starts on `localhost` and returns on `127.0.0.1` loses its
-        // host-bound state cookie, and the person reads "malformed" for what was two spellings
-        // of one address.
-        let base = config.instance_facing_url();
+    if let Some(token) = crate::admin_accounts::owner_setup_token(&registry)? {
+        let base = config.browser_url();
         warn!("Create the application owner (expires in 30 minutes): {base}/ragbits/setup?token={token}");
     }
     if !config.server.bind.is_loopback() && crate::admin_accounts::seeded_default_stands(&registry)?
@@ -186,9 +172,10 @@ pub async fn up(mut config: Config, foreground: bool) -> Result<()> {
     }
     let console_providers =
         Arc::new(crate::console_oidc::ConsoleProviders::build(&provider_configs)?);
-    if config.server.console_auth.as_ref().is_some_and(|auth| auth.shared.is_some()) {
-        let providers: Vec<_> = console_providers.describe().into_iter().map(|provider|
+    {
+        let mut providers: Vec<_> = console_providers.describe().into_iter().map(|provider|
             serde_json::json!({"name": provider["name"], "display_name": provider["display_name"], "kind": provider["kind"]})).collect();
+        providers.push(serde_json::json!({"name": "password", "display_name": "Email address and password", "kind": "credentials"}));
         for project in config.projects.values_mut() {
             project.env.insert("RAGBITS_AUTH_PROVIDERS".into(), serde_json::to_string(&providers)?);
         }
@@ -334,7 +321,7 @@ pub async fn up(mut config: Config, foreground: bool) -> Result<()> {
     // reason. The metrics themselves are mounted below, behind the console permission unless the
     // deployment scrapes this port itself.
     let open_metrics = crate::metrics::metrics_are_open();
-    let shared_routes = if crate::shared_auth::enabled(&state).await {
+    let shared_routes = {
         Router::new()
             .route("/api/auth/user", get(crate::shared_auth::user))
             .route("/api/auth/authorize/{provider}", get(crate::shared_auth::authorize))
@@ -347,8 +334,6 @@ pub async fn up(mut config: Config, foreground: bool) -> Result<()> {
                         crate::admin_auth::refuse_cross_site,
                     )),
             )
-    } else {
-        Router::new()
     };
     let router = Router::new()
         .merge(shared_routes)
@@ -414,6 +399,7 @@ pub async fn up(mut config: Config, foreground: bool) -> Result<()> {
         // its own root (ADR 0130).
         .fallback(proxy::proxy_to_agent)
         .layer(middleware::from_fn_with_state(deployment_id, crate::deployment::guard))
+        .layer(middleware::from_fn_with_state(state.clone(), admin::to_loopback_origin))
         .with_state(state.clone());
 
     info!(
@@ -502,7 +488,7 @@ fn print_addresses(config: &Config) -> Result<()> {
         let chat =
             crate::config::chat_url_at(config.server.port, config.server.public_url.as_deref());
         println!("  chat      {chat}");
-        println!("  console   {}{}", config.instance_facing_url(), brand::CONSOLE_PATH);
+        println!("  console   {}{}", config.browser_url(), brand::CONSOLE_PATH);
         if matches!(config.provider, ProviderConfig::Local) {
             println!("  log       {}", crate::config::agent_log_path(name)?.display());
         }
@@ -839,6 +825,7 @@ pub(crate) fn admin_routes(state: &AppState) -> Router<AppState> {
         // Changing your own password needs no permission either, and is exempt from the
         // must-change hold — it is the route that satisfies it.
         .route("/api/password", post(admin::change_own_password))
+        .route("/api/auth/password", post(admin::change_own_password))
         // The catalogue this binary enforces, and the roles built out of it. Both readable by any
         // authenticated principal, deliberately: they are the console's *vocabulary*, not anyone's
         // access — no permission here names a person, and `in_use` is a count. Gating them on

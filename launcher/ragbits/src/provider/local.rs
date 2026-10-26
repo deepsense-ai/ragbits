@@ -73,7 +73,7 @@ impl LocalProvider {
     fn console_url(&self) -> String {
         let origin = match self.public_url.as_deref() {
             Some(origin) => origin.trim_end_matches('/').to_string(),
-            None => format!("http://127.0.0.1:{}", self.server_port),
+            None => crate::config::loopback_origin(self.server_port),
         };
         format!("{origin}{}", brand::CONSOLE_PATH)
     }

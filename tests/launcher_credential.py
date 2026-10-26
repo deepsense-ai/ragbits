@@ -44,5 +44,41 @@ class Launcher:
         signed = f"{PREFIX}.{_b64(json.dumps(claims).encode())}"
         return f"{signed}.{_b64(self._key.sign(signed.encode()))}"
 
+    def application_headers(self, identity: dict, *, aud: str | None = None, lifetime: int = 60) -> dict[str, str]:
+        claims = {
+            "aud": aud or self.instance,
+            "scope": "application-user",
+            "exp": int(time.time()) + lifetime,
+            "identity": identity,
+        }
+        signed = f"{PREFIX}.{_b64(json.dumps(claims).encode())}"
+        return {"x-ragbits-user-token": f"{signed}.{_b64(self._key.sign(signed.encode()))}"}
+
     def headers(self, scope: str, **kwargs) -> dict[str, str]:
         return {HEADER: self.mint(scope, **kwargs)}
+
+
+_application_launcher: Launcher | None = None
+
+
+def use_application_launcher(launcher: Launcher) -> None:
+    global _application_launcher
+    _application_launcher = launcher
+
+
+def signed_user_headers(
+    user_id: str, tenant_key: str, *, session_id: str = "", email: str | None = None
+) -> dict[str, str]:
+    """A test launcher asserting a project identity; replaces old test embed-token credentials."""
+    if _application_launcher is None:
+        raise RuntimeError("Use the application_launcher fixture before minting application identities")
+    return _application_launcher.application_headers(
+        {
+            "user_id": user_id,
+            "tenant_key": tenant_key,
+            "session_id": session_id,
+            "email": email,
+            "email_verified": email is not None,
+            "permissions": {"allow": [], "deny": []},
+        }
+    )

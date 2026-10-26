@@ -15,6 +15,7 @@ import httpx
 import pytest
 import respx
 import signing_issuer
+from auth_protocol import complete_provider, principal_route, start_provider
 from conftest import SIGN_IN_ENV
 from fastapi.testclient import TestClient
 from rb2.auth import AuthConfig, AuthSessionStore, OAuth2Provider, OAuth2SignInProvider, auth
@@ -41,6 +42,7 @@ def _client(db_conn, **kwargs):
     app = build_fastapi_app(
         adapters={}, db=db_conn, extensions={"auth": auth(**kwargs), "web": WebChannel().extension()}
     )
+    principal_route(app)
     return TestClient(app)
 
 
@@ -57,13 +59,13 @@ def test_every_installed_and_configured_issuer_is_offered_in_entry_point_order(_
         monkeypatch.setenv(f"{prefix}_CLIENT_ID", f"{prefix.lower()}-id")
         monkeypatch.setenv(f"{prefix}_CLIENT_SECRET", f"{prefix.lower()}-secret")
     with _client(db_conn) as client:
-        assert [p["name"] for p in client.get("/api/auth/providers").json()] == ["github", "google", "slack"]
+        assert client.app.state.sign_in_providers.names() == ("github", "google", "slack")
 
 
 def test_an_installed_but_unconfigured_issuer_is_not_offered(_clean_env, db_conn, monkeypatch):
     monkeypatch.setenv("SLACK_CLIENT_ID", "slack-id")  # no secret: not configured
     with _client(db_conn) as client:
-        assert client.get("/api/auth/providers").json() == []
+        assert client.app.state.sign_in_providers.names() == ()
 
 
 def test_the_id_token_seat_refuses_an_issuer_that_mints_none():
@@ -98,7 +100,7 @@ def _slack_sign_in(client, respx_mock, *, claims):
     respx_mock.get("https://slack.com/openid/connect/keys").mock(
         return_value=httpx.Response(200, json=signing_issuer.jwks())
     )
-    started = client.get("/api/auth/authorize/slack").json()
+    started = start_provider(client, "slack")
     query = parse_qs(urlsplit(started["authorize_url"]).query)
     respx_mock.post("https://slack.com/api/openid.connect.token").mock(
         return_value=httpx.Response(
@@ -112,7 +114,7 @@ def _slack_sign_in(client, respx_mock, *, claims):
             },
         )
     )
-    landed = client.get(f"/api/auth/callback/slack?code=the-code&state={started['state']}", follow_redirects=False)
+    landed = complete_provider(client, "slack")
     return query, landed
 
 
@@ -124,7 +126,7 @@ def test_a_slack_sign_in_lands_in_its_workspaces_tenant(_clean_env, db_conn):
     with respx.mock(assert_all_called=False) as respx_mock, _client(db_conn, providers=[_slack()]) as client:
         _, landed = _slack_sign_in(client, respx_mock, claims=_slack_claims("T1"))
         assert landed.status_code == 302  # noqa: PLR2004
-        assert client.get("/api/auth/user").json()["email"] == "ada@slack-issuer.example"
+        assert client.get("/test/principal").json()["email"] == "ada@slack-issuer.example"
     assert _tenant_of(db_conn, "ada@slack-issuer.example") == "slack:T1"
 
 
@@ -162,8 +164,8 @@ def _github_sign_in(client, respx_mock, *, user_id: int, emails, membership: htt
     respx_mock.get("https://api.github.com/user/emails").mock(return_value=httpx.Response(200, json=emails))
     if membership is not None:
         respx_mock.get("https://api.github.com/user/memberships/orgs/acme").mock(return_value=membership)
-    started = client.get("/api/auth/authorize/github").json()
-    landed = client.get(f"/api/auth/callback/github?code=the-code&state={started['state']}", follow_redirects=False)
+    started = start_provider(client, "github")
+    landed = complete_provider(client, "github")
     return started, landed
 
 
@@ -181,7 +183,7 @@ def test_a_github_sign_in_reads_the_primary_address_and_is_a_tenant_of_one(_clea
         )
         assert "read:org" not in parse_qs(urlsplit(started["authorize_url"]).query)["scope"][0]
         assert landed.status_code == 302  # noqa: PLR2004
-        assert client.get("/api/auth/user").json()["email"] == "linus@github-issuer.example"
+        assert client.get("/test/principal").json()["email"] == "linus@github-issuer.example"
     assert _tenant_of(db_conn, "linus@github-issuer.example") == "linus@github-issuer.example"
 
 
@@ -215,3 +217,8 @@ def test_a_github_account_with_no_primary_address_is_not_signed_in(_clean_env, d
 
 def test_github_is_not_admitted_through_the_launchers_login_hook():
     assert not isinstance(_github(), ClaimsSignInProvider)
+
+
+@pytest.fixture(autouse=True)
+def launcher_application_identity(application_launcher):
+    return application_launcher

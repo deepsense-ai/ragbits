@@ -361,10 +361,9 @@ def sign_in_description(app: Any) -> dict[str, Any]:
     that an OAuth2 provider has a ``name`` — it used to read both, which was the last place core
     knew the Google package existed (ADR 0039).
 
-    Contributing identity and offering a sign-in flow are different claims, so they are different
-    slots. An extension that only *verifies* credentials it was handed — an embed token, a signed
-    header — contributes providers and publishes nothing here, and a client is correctly told there
-    is no sign-in to offer rather than being shown a screen with no button behind it.
+    Browser sign-in belongs to the launcher (ADR 0188). If an identity extension publishes no
+    description, the default still names launcher authority; it does not invent application-owned
+    browser flows. The launcher supplies the provider offers to the auth extension.
 
     Answers "no sign-in" whenever the no-auth escape hatch is installed, whatever an extension
     published: under the hatch every request is already the dev principal, so a client told auth is
@@ -378,7 +377,11 @@ def sign_in_description(app: Any) -> dict[str, Any]:
     if no_auth_installed(app):
         return dict(_NO_SIGN_IN)
     published = getattr(app.state, "authentication", None)
-    return dict(published) if published else dict(_NO_SIGN_IN)
+    return (
+        dict(published)
+        if published
+        else {"enabled": True, "authority": "launcher", "providers": [], "auth_types": [], "oauth2_providers": []}
+    )
 
 
 def user_directory(app: Any) -> UserDirectory | None:

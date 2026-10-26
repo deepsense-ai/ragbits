@@ -1,6 +1,6 @@
 """The launcher's login hook, hosted here (ADR 0144, ADR 0151, ADR 0154).
 
-When the Rust launcher owns browser sign-in, it verifies the person itself and then asks the
+The Rust launcher owns browser sign-in. It verifies the person itself and then asks the
 project — ``POST /api/launcher/auth/login``, signed for the ``authentication-hook`` scope — to map
 them to an application account and session. This module answers that call with the same machinery
 the redirect flow uses: the declared provider's ``user_factory`` builds the user, the store resolves
@@ -20,11 +20,20 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, SecretStr
+from rb2.config import default_tenant
 from rb2.serve.launcher import launcher_only
 
+from .backends import new_session
 from .developer import DeveloperRecord, DeveloperSignInProvider
-from .registry import ClaimsSignInProvider, SignInCompleted, SignInFailed, SignInUnavailableError, registry_of
-from .session_store import AuthSessionStore
+from .registry import (
+    ClaimsSignInProvider,
+    PasswordSignInProvider,
+    SignInCompleted,
+    SignInFailed,
+    SignInUnavailableError,
+    registry_of,
+)
+from .session_store import AuthSessionStore, session_store, user_model_of
 from .types import SignInRefused, User
 
 logger = logging.getLogger(__name__)
@@ -89,11 +98,11 @@ ConsoleRole = Callable[[User], "str | None"]
 OnLogin = Callable[[LauncherLogin], Awaitable[None]]
 
 
-def launcher_sign_in_providers() -> list[dict[str, str]] | None:
-    """The providers the launcher offers, from its environment; ``None`` when no launcher set them."""
+def launcher_sign_in_providers() -> list[dict[str, str]]:
+    """The providers the launcher offers, from its environment; empty until it supplies them."""
     raw = os.environ.get(PROVIDERS_ENV)
     if raw is None:
-        return None
+        return []
     try:
         declared = json.loads(raw)
     except ValueError:
@@ -113,31 +122,39 @@ def launcher_sign_in_providers() -> list[dict[str, str]] | None:
 
 
 def launcher_sign_in_description(providers: list[dict[str, str]], *, roles: list[str]) -> dict[str, Any]:
-    """What ``/api/config`` reports behind the launcher: the launcher's providers, under its authority."""
+    """The launcher's providers, including its own password form, under its authority."""
+    redirects = [provider for provider in providers if provider.get("kind") != "credentials"]
+    credentials = [provider for provider in providers if provider.get("kind") == "credentials"]
     return {
         "enabled": True,
         "authority": "launcher",
-        "auth_types": ["oauth2"],
-        "oauth2_providers": [provider["name"] for provider in providers],
+        "auth_types": [*(["oauth2"] if redirects else []), *(["password"] if credentials else [])],
+        "oauth2_providers": [provider["name"] for provider in redirects],
         # Every launcher provider is a button that starts at the launcher, whatever it is there.
-        "providers": [{**provider, "kind": "redirect"} for provider in providers],
+        "providers": [
+            {**provider, "kind": "credentials" if provider in credentials else "redirect"} for provider in providers
+        ],
         "roles": roles,
     }
 
 
-def launcher_login_router(*, console_role: ConsoleRole | None, on_login: OnLogin | None) -> APIRouter:
+def launcher_login_router(
+    *, console_role: ConsoleRole | None, on_login: OnLogin | None, admit_launcher_identity: bool = False
+) -> APIRouter:
     """The hook's route. Inert without a launcher: the signature check refuses every call."""
     hook = APIRouter()
 
     @hook.post(HOOK_PATH, dependencies=[Depends(launcher_only(HOOK_SCOPE))])
     async def login(request: Request, identity: VerifiedLogin) -> dict[str, str]:
-        # The launcher already refuses an unverified non-password identity; said again here because
-        # this host admits no password identity either, and an address nobody vouched for reaches no
-        # account (ADR 0069).
+        # A launcher-verified address is required even when it used its own password form:
+        # an address nobody vouched for reaches no application account (ADR 0069).
         if not identity.email_verified:
             raise HTTPException(status_code=403, detail="This application admits verified addresses only")
         provider = registry_of(request.app).by_name(identity.provider)
-        if not isinstance(provider, ClaimsSignInProvider):
+        default_identity = (provider is None and admit_launcher_identity) or isinstance(
+            provider, PasswordSignInProvider
+        )
+        if not isinstance(provider, ClaimsSignInProvider) and not default_identity:
             # Undeclared is unadmitted: the application said which issuers it takes by listing them.
             # A developer sign-in (ADR 0167) to an application that did not declare one ends here.
             raise HTTPException(status_code=403, detail="This application does not admit that provider")
@@ -145,7 +162,31 @@ def launcher_login_router(*, console_role: ConsoleRole | None, on_login: OnLogin
             # A description of a person is only ever believed by the provider that exists to take one.
             raise HTTPException(status_code=403, detail="Only the developer sign-in takes a developer record")
         try:
-            outcome = await provider.sign_in_with_claims(request.app.state.db, identity.claims())
+            if default_identity:
+                store = session_store(request.app)
+                account = await store.upsert_user(
+                    email=identity.email,
+                    name=identity.email,
+                    provider=identity.provider,
+                    subject=identity.subject,
+                    email_verified=True,
+                    tenant_key=default_tenant(),
+                )
+                _, disabled = await store.get_user_access(account.user_id)
+                if disabled:
+                    raise HTTPException(status_code=403, detail="User access is disabled")
+                user = user_model_of(request.app)(
+                    user_id=account.user_id,
+                    username=identity.email,
+                    email=identity.email,
+                    full_name=identity.email,
+                    metadata={"tenant_key": account.tenant_key, "verified_email": True},
+                )
+                session = new_session(user, provider=identity.provider, expiry_hours=24)
+                await store.create_session(session)
+                outcome = SignInCompleted(user=user, session_id=session.session_id)
+            else:
+                outcome = await provider.sign_in_with_claims(request.app.state.db, identity.claims())
         except SignInUnavailableError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
         match outcome:

@@ -18,11 +18,10 @@ pub const ENV_LAUNCHER: &str = "RAGBITS_LAUNCHER";
 /// main file passes it to `WebChannel.set_frontend` (ADR 0168) — the scaffolded `server.py` does —
 /// so the launcher's chat links answer with a UI, not a 404.
 pub const ENV_FRONTEND_DIST: &str = "RAGBITS_FRONTEND_DIST";
-/// Where this launcher's console is, as a browser reaches it — what the widget's *Admin console*
-/// workspace entry links to (`/api/config.ui.console_url`, ADR 0142), once the agent's main file
-/// passes it to `WebChannel.set_console_url` (ADR 0168); an agent with no channel shows it on its
-/// welcome screen. Set before the project's env file merges, so an application can still publish
-/// another URL or none.
+/// Where this launcher's console is, as a browser reaches it. An agent with no channel shows it on
+/// its welcome screen; the widget's *Admin console* entry (`/api/config.ui.console_url`, ADR 0142)
+/// links to [`CONSOLE_PATH`] relative to the app by default (`RagbitsApp.set_console_url`, ADR 0189)
+/// and needs it only when an application passes it on. Set before the project's env file merges.
 pub const ENV_CONSOLE_URL: &str = "RAGBITS_CONSOLE_URL";
 /// The console's mount, one segment the launcher owns; the trailing slash is the SPA's root.
 pub const CONSOLE_PATH: &str = "/admin/";

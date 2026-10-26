@@ -270,3 +270,8 @@ def test_the_published_feature_config_says_so(default_client, tenant):
     config = default_client.get("/api/config", headers=_bearer("alice", tenant))
     assert config.status_code == 200
     assert config.json()["features"]["shares"]["allow_reply_grants"] is False
+
+
+@pytest.fixture(autouse=True)
+def launcher_application_identity(application_launcher):
+    return application_launcher

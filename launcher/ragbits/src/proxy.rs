@@ -186,18 +186,14 @@ pub async fn proxy_to_agent(State(state): State<AppState>, request: Request) -> 
         Err(_) => return (StatusCode::BAD_REQUEST, "unroutable path\n").into_response(),
     };
 
-    let shared = crate::shared_auth::enabled(&state).await;
-    let application_identity = if shared {
-        match crate::shared_auth::current(&state, request.headers()) {
-            Ok(identity) => identity,
-            Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
-        }
-    } else {
-        None
+    let application_identity = match crate::shared_auth::current(&state, request.headers()) {
+        Ok(identity) => identity,
+        Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
     };
     let (mut parts, body) = request.into_parts();
     parts.headers.remove(crate::shared_auth::ASSERTION);
-    if let Some(identity) = application_identity {
+    if let Some(mut identity) = application_identity {
+        identity.permissions = identity.permissions.for_project(&agent);
         parts.headers.insert(
             crate::shared_auth::ASSERTION,
             state.identity.mint_user(&instance.id, &identity).parse().expect("signed assertion"),

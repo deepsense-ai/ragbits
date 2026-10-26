@@ -124,9 +124,10 @@ _Avoid_: frontend dir, bundle, build (bare)
 
 **UI payload**:
 What the web channel serves as `/api/config.ui` for the host app to render around the conversation
-— title, welcome text, conversation starters, themes, the console link (`UIConfig`), plus the
-upload policy it publishes for the application and the derived web-surface ids. The web channel's,
-not the application's (ADR 0168).
+— title, welcome text, conversation starters, themes (`UIConfig`), plus the upload policy and the
+console link it publishes for the application and the derived web-surface ids. The web channel's,
+not the application's (ADR 0168), except those two: the console is the launcher's, beside every
+channel (ADR 0189).
 _Avoid_: UI config (as the app's), app settings, frontend config
 
 **Host app**:

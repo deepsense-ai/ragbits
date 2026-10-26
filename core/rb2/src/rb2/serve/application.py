@@ -66,6 +66,11 @@ if TYPE_CHECKING:
 
 _EXTENSION_ID = re.compile(r"[a-z][a-z0-9_]*")
 
+#: Where the admin console is unless the application says otherwise: the launcher's console path,
+#: relative, because the launcher serves the console and the app it proxies at its root on one
+#: server — a link resolved against the app's API origin lands on the console (ADR 0189).
+DEFAULT_CONSOLE_URL = "/admin/"
+
 
 @dataclass(frozen=True)
 class Disabled:
@@ -128,6 +133,7 @@ class RagbitsApp:
         self._epilogue_budget_s: float = DEFAULT_EPILOGUE_BUDGET_S
         self._uploads: bool = False
         self._upload_limits: UploadLimits | None = None
+        self._console_url: str | None = DEFAULT_CONSOLE_URL
         self._channels: dict[str, WebChannel | Extension] = {}
         self._after_reply: list[AfterReplyProducer] = []
         self._extension_overrides: dict[str, Extension] = {}
@@ -424,6 +430,29 @@ class RagbitsApp:
     def upload_limits(self) -> UploadLimits | None:
         """The caps ``set_uploads`` named; ``None`` leaves core's defaults to the gate."""
         return self._upload_limits
+
+    # --- the admin console: the launcher's, linked from a channel (ADR 0142, ADR 0189) ---------
+
+    def set_console_url(self, url: str | None) -> RagbitsApp:
+        """Where the deployment's admin console lives, for a channel to link to.
+
+        The application's, not a channel's: the console is the launcher's, a surface of its own
+        beside every channel, served by the same launcher at ``/admin/`` next to the app at ``/``.
+        That is the default (:data:`DEFAULT_CONSOLE_URL`), relative so it holds behind any public
+        URL; set an absolute URL only for a console served somewhere else. The web channel
+        publishes it as ``/api/config["ui"]["console_url"]`` (the widget's *Admin console*
+        workspace entry, offered only to a signed-in user the permissions extension reports as
+        holding the admin scope).
+
+        ``None`` publishes no link. Never read from the environment (ADR 0168).
+        """
+        self._console_url = url or None
+        return self
+
+    def console_url(self) -> str | None:
+        """What ``set_console_url`` named, :data:`DEFAULT_CONSOLE_URL` unless it was called;
+        ``None`` when the application turned the link off."""
+        return self._console_url
 
     # --- epilogue ----------------------------------------------------------------------------
 

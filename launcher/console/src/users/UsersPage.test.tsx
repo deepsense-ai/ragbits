@@ -14,12 +14,12 @@ import type { Catalogue, RolesListing } from '../permissions'
 
 const CATALOGUE: Catalogue = {
     permissions: [
-        { id: 'logs.read', group: 'Logs', label: 'Read logs', help: '', scopable: true },
-        { id: 'project_users.manage', group: 'Project users', label: 'Manage project users', help: '', scopable: true },
-        { id: 'console.users.manage', group: 'Console', label: 'Manage console users', help: '', scopable: false },
-        { id: 'console.roles.manage', group: 'Console', label: 'Manage roles', help: '', scopable: false },
+        { id: 'admin:logs:read', group: 'Logs', label: 'Read logs', help: '', scopable: true },
+        { id: 'admin:auth:users:manage', group: 'Project users', label: 'Manage project users', help: '', scopable: true },
+        { id: 'admin:console:users:manage', group: 'Console', label: 'Manage console users', help: '', scopable: false },
+        { id: 'admin:console:roles:manage', group: 'Console', label: 'Manage roles', help: '', scopable: false },
     ],
-    governing: ['console.users.manage', 'console.roles.manage'],
+    governing: ['admin:console:users:manage', 'admin:console:roles:manage'],
 }
 
 const ROLES: RolesListing = {
@@ -28,7 +28,7 @@ const ROLES: RolesListing = {
             id: 'admin',
             display_name: 'Administrator',
             description: 'governs',
-            grants: [{ permission: 'console.users.manage' }, { permission: 'console.roles.manage' }],
+            grants: [{ permission: 'admin:console:users:manage' }, { permission: 'admin:console:roles:manage' }],
             built_in: true,
             created_at: '2026-09-04T00:00:00Z',
             updated_at: '2026-09-04T00:00:00Z',
@@ -37,7 +37,7 @@ const ROLES: RolesListing = {
             id: 'log-reader',
             display_name: 'Log reader',
             description: 'reads logs',
-            grants: [{ permission: 'logs.read', projects: ['travel'] }],
+            grants: [{ permission: 'admin:logs:read', projects: ['travel'] }],
             built_in: false,
             created_at: '2026-09-04T00:00:00Z',
             updated_at: '2026-09-04T00:00:00Z',
@@ -165,7 +165,7 @@ describe('the overrides editor', () => {
         expect(sent[0].method).toBe('PUT')
         expect(sent[0].body).toMatchObject({
             subject: 'scout@corp',
-            overrides: [{ effect: 'deny', permission: 'logs.read' }],
+            overrides: [{ effect: 'deny', permission: 'admin:logs:read' }],
         })
     })
 
@@ -186,7 +186,7 @@ describe('the overrides editor', () => {
         await waitFor(() => expect(sent).toHaveLength(1))
         const body = sent[0].body as { overrides: { permission: string; projects: string[]; expires_at: string }[] }
         expect(body.overrides).toHaveLength(1)
-        expect(body.overrides[0].permission).toBe('project_users.manage')
+        expect(body.overrides[0].permission).toBe('admin:auth:users:manage')
         expect(body.overrides[0].projects).toEqual(['travel'])
         expect(body.overrides[0].expires_at).toBeTruthy()
     })
@@ -220,7 +220,7 @@ describe('the overrides editor', () => {
     it('an expired exception is labelled as granting nothing', async () => {
         const lapsed = account('scout@corp', {
             role: 'log-reader',
-            overrides: [{ effect: 'allow', permission: 'logs.read', projects: null, expires_at: '2020-01-01T00:00:00Z' }],
+            overrides: [{ effect: 'allow', permission: 'admin:logs:read', projects: null, expires_at: '2020-01-01T00:00:00Z' }],
         })
         vi.stubGlobal('fetch', vi.fn(async (url: string) =>
             new Response(JSON.stringify(

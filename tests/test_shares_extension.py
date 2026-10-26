@@ -19,13 +19,13 @@ from ag_ui.core import (
     TextMessageStartEvent,
 )
 from fastapi.testclient import TestClient
+from launcher_credential import signed_user_headers
 from rb2.core.adapter import AppCut, MemoryStamp
 from rb2.core.store import AguiStore, Permission
 from rb2.history.blobs import RecordBlobStore, record_blob_refs
 from rb2.serve.app import build_fastapi_app
 from rb2.serve.configuration import resolve_extensions
 from rb2.serve.identity import Principal, get_principal
-from rb2.connections import connections
 from rb2.shares import store as store_module
 from rb2.shares.store import (
     CONVERSATION_SHARES,
@@ -73,7 +73,7 @@ def _run(thread_id: str, text: str = "hello") -> dict:
 
 
 def _bearer(user_id: str, tenant: str) -> dict[str, str]:
-    return {"Authorization": f"Bearer {mint_embed_token(user_id=user_id, tenant_key=tenant, secret=_EMBED_SECRET)}"}
+    return signed_user_headers(user_id, tenant)
 
 
 def _grant(db_conn, tenant, conversation_id="c1", grantee="bob", owner="alice", permission=Permission.READ):
@@ -416,3 +416,8 @@ async def test_org_links_can_be_disabled_without_removing_individual_grants(shar
     assert default.access().permission(db_conn, reader, "configured", is_owner=False) == Permission.READ
     enabled = rb2.shares.shares(allow_reply_grants=True)
     assert enabled.access().permission(db_conn, reader, "configured", is_owner=False) == Permission.WRITE
+
+
+@pytest.fixture(autouse=True)
+def launcher_application_identity(application_launcher):
+    return application_launcher

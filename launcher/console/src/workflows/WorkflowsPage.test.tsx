@@ -147,7 +147,7 @@ const mount = (...permissions: string[]) =>
   )
 
 it('restricts the project picker and actions independently', async () => {
-  mount('workflows.read')
+  mount('admin:workflows:read')
   expect(await screen.findByRole('button', { name: 'View Demo' })).toBeEnabled()
   expect(screen.getByRole('button', { name: 'Run Demo' })).toBeDisabled()
   expect(screen.getByRole('checkbox', { name: 'Enable Demo' })).toBeDisabled()
@@ -164,7 +164,7 @@ it('restricts the project picker and actions independently', async () => {
 })
 
 it('keeps the configuration draft after a failed save and excludes fixed properties', async () => {
-  mount('workflows.read', 'workflows.manage')
+  mount('admin:workflows:read', 'admin:workflows:manage')
   fireEvent.click(await screen.findByRole('button', { name: 'Configure Demo' }))
   const input = await screen.findByLabelText('Text')
   fireEvent.change(input, { target: { value: 'draft' } })
@@ -196,7 +196,7 @@ it('saves unrelated workflow edits while preserving inherited nullable configura
     },
   }]
   storedConfig = { ...storedConfig, command_channels: null, channel: null }
-  mount('workflows.read', 'workflows.manage')
+  mount('admin:workflows:read', 'admin:workflows:manage')
   fireEvent.click(await screen.findByRole('button', { name: 'Configure Demo' }))
   const input = await screen.findByLabelText('Text')
   expect(screen.getByRole('status', { name: 'Draft state' })).toHaveTextContent('No changes')
@@ -210,7 +210,7 @@ it('saves unrelated workflow edits while preserving inherited nullable configura
 })
 
 it('runs once and shows the result in the dialog', async () => {
-  mount('workflows.read', 'workflows.run')
+  mount('admin:workflows:read', 'admin:workflows:run')
   fireEvent.click(await screen.findByRole('button', { name: 'Run Demo' }))
   fireEvent.change(screen.getByLabelText('Message'), {
     target: { value: 'hello' },
@@ -232,7 +232,7 @@ it('runs once and shows the result in the dialog', async () => {
 })
 
 it('never polls after a legacy run: its result is final', async () => {
-  mount('workflows.read', 'workflows.run')
+  mount('admin:workflows:read', 'admin:workflows:run')
   fireEvent.click(await screen.findByRole('button', { name: 'Run Demo' }))
   fireEvent.click(screen.getByRole('button', { name: 'Run now' }))
   expect(await screen.findByText('Finished once')).toBeInTheDocument()
@@ -247,7 +247,7 @@ const runner = (pollMs = 5) =>
       projects={['hostapp']}
       pollMs={pollMs}
       permissions={{
-        allow: ['workflows.read', 'workflows.run'].map((permission) => ({
+        allow: ['admin:workflows:read', 'admin:workflows:run'].map((permission) => ({
           permission,
           projects: ['hostapp'],
         })),
@@ -360,7 +360,7 @@ it("shows the project's refusal and disables Run for a disabled workflow", async
 
 it('reports a project without the workflow feature as unavailable', async () => {
   listed = null
-  mount('workflows.read')
+  mount('admin:workflows:read')
   expect(await screen.findByRole('alert')).toHaveTextContent(
     'Workflows are unavailable on this project.',
   )
@@ -397,7 +397,7 @@ it('turns validation refusals into sentences', () => {
 it('tracks the draft: an unsaved indicator, Reset back to the saved values, and Close asks before discarding', async () => {
   const confirm = vi.fn(() => false)
   vi.stubGlobal('confirm', confirm)
-  mount('workflows.read', 'workflows.manage')
+  mount('admin:workflows:read', 'admin:workflows:manage')
   fireEvent.click(await screen.findByRole('button', { name: 'Configure Demo' }))
   const input = await screen.findByLabelText('Text')
   const indicator = screen.getByRole('status', { name: 'Draft state' })
@@ -421,7 +421,7 @@ it('tracks the draft: an unsaved indicator, Reset back to the saved values, and 
 })
 
 it('keeps fixed bindings behind one collapsed disclosure', async () => {
-  mount('workflows.read', 'workflows.manage')
+  mount('admin:workflows:read', 'admin:workflows:manage')
   fireEvent.click(await screen.findByRole('button', { name: 'Configure Demo' }))
   await screen.findByLabelText('Text')
   const disclosure = screen.getByRole('button', { name: /Fixed bindings/ })
@@ -435,7 +435,7 @@ it('keeps fixed bindings behind one collapsed disclosure', async () => {
 it('re-reads the run history only while the Runs tab is open', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true })
   try {
-    mount('workflows.read')
+    mount('admin:workflows:read')
     fireEvent.click(await screen.findByRole('button', { name: 'View Demo' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Runs' }))
     expect(await screen.findByText('Failed attempt')).toBeInTheDocument()
@@ -454,7 +454,7 @@ it('re-reads the run history only while the Runs tab is open', async () => {
 
 it('shows a run with nothing to add as a plain row rather than a disclosure', async () => {
   runsReply = [{ id: 'r2', status: 'success', started_at: '2026-09-09T10:00:00Z', summary: '', error: null }]
-  mount('workflows.read')
+  mount('admin:workflows:read')
   fireEvent.click(await screen.findByRole('button', { name: 'View Demo' }))
   fireEvent.click(await screen.findByRole('button', { name: 'Runs' }))
   const status = await screen.findByText('success')

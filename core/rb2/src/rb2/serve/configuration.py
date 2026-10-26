@@ -27,7 +27,7 @@ from rb2.core.extension import (
 from rb2.core.identity import IdentityProvider, LinkedIdentities, UserDirectory
 from rb2.core.schemas import installed_schemas, schema_owners
 
-from .identity import NoAuthProvider, no_auth_enabled
+from .identity import LauncherIdentityProvider, NoAuthProvider, no_auth_enabled
 
 if TYPE_CHECKING:
     from .application import RagbitsApp
@@ -105,12 +105,11 @@ class ApplicationConfig:
         warn_unknown_surfaces(resolved, installed_extension_ids() | {WEB_CHANNEL_ID})
         identity = resolve_identity(resolved)
         providers = list(identity.providers if identity is not None else ())
-        # With no identity extension installed nothing could ever authenticate a caller, so serve
-        # without sign-in rather than 401 every request. RAGBITS_AUTH_DISABLED still forces it on
-        # alongside installed providers.
-        no_auth = no_auth_enabled() or not providers
+        no_auth = no_auth_enabled()
         if no_auth:
             providers.append(NoAuthProvider())
+        elif not providers:
+            providers.append(LauncherIdentityProvider())
         return cls(
             extensions=resolved,
             schemas=installed_schemas(resolved),

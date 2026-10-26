@@ -14,15 +14,15 @@ import {
 } from './rolesState'
 
 const CATALOGUE: PermissionInfo[] = [
-    { id: 'logs.read', group: 'Logs', label: 'Read logs', help: '', scopable: true },
-    { id: 'console.roles.manage', group: 'Console', label: 'Manage roles', help: '', scopable: false },
+    { id: 'admin:logs:read', group: 'Logs', label: 'Read logs', help: '', scopable: true },
+    { id: 'admin:console:roles:manage', group: 'Console', label: 'Manage roles', help: '', scopable: false },
 ]
 
 const role = (id: string): Role => ({
     id,
     display_name: id,
     description: '',
-    grants: [{ permission: 'logs.read', projects: ['travel'] }],
+    grants: [{ permission: 'admin:logs:read', projects: ['travel'] }],
     built_in: false,
     created_at: '2026-09-04T00:00:00Z',
     updated_at: '2026-09-04T00:00:00Z',
@@ -30,13 +30,13 @@ const role = (id: string): Role => ({
 
 describe('the draft', () => {
     it('ticking a permission defaults it to every project', () => {
-        const draft = setPermission(emptyRoleDraft(), 'logs.read', true)
-        expect(draft.reach['logs.read']).toEqual({ all: true, projects: [] })
-        expect(draftGrants(draft)).toEqual([{ permission: 'logs.read' }])
+        const draft = setPermission(emptyRoleDraft(), 'admin:logs:read', true)
+        expect(draft.reach['admin:logs:read']).toEqual({ all: true, projects: [] })
+        expect(draftGrants(draft)).toEqual([{ permission: 'admin:logs:read' }])
     })
 
     it('unticking removes it entirely rather than leaving an empty reach', () => {
-        const draft = setPermission(setPermission(emptyRoleDraft(), 'logs.read', true), 'logs.read', false)
+        const draft = setPermission(setPermission(emptyRoleDraft(), 'admin:logs:read', true), 'admin:logs:read', false)
         expect(draft.reach).toEqual({})
         expect(draftGrants(draft)).toEqual([])
     })
@@ -44,22 +44,22 @@ describe('the draft', () => {
     // Toggling "all projects" on to compare, then back off, used to be a way to lose the list you
     // had just built. The projects ride along.
     it('narrowing and widening keeps the project list', () => {
-        let draft = setPermission(emptyRoleDraft(), 'logs.read', true)
-        draft = setReach(draft, 'logs.read', { all: false })
-        draft = toggleProject(draft, 'logs.read', 'travel')
-        draft = setReach(draft, 'logs.read', { all: true })
-        expect(draft.reach['logs.read'].projects).toEqual(['travel'])
-        draft = setReach(draft, 'logs.read', { all: false })
-        expect(draftGrants(draft)).toEqual([{ permission: 'logs.read', projects: ['travel'] }])
+        let draft = setPermission(emptyRoleDraft(), 'admin:logs:read', true)
+        draft = setReach(draft, 'admin:logs:read', { all: false })
+        draft = toggleProject(draft, 'admin:logs:read', 'travel')
+        draft = setReach(draft, 'admin:logs:read', { all: true })
+        expect(draft.reach['admin:logs:read'].projects).toEqual(['travel'])
+        draft = setReach(draft, 'admin:logs:read', { all: false })
+        expect(draftGrants(draft)).toEqual([{ permission: 'admin:logs:read', projects: ['travel'] }])
     })
 
     it('toggling a project adds then removes it, sorted', () => {
-        let draft = setReach(setPermission(emptyRoleDraft(), 'logs.read', true), 'logs.read', { all: false })
-        draft = toggleProject(draft, 'logs.read', 'zulu')
-        draft = toggleProject(draft, 'logs.read', 'alpha')
-        expect(draft.reach['logs.read'].projects).toEqual(['alpha', 'zulu'])
-        draft = toggleProject(draft, 'logs.read', 'zulu')
-        expect(draft.reach['logs.read'].projects).toEqual(['alpha'])
+        let draft = setReach(setPermission(emptyRoleDraft(), 'admin:logs:read', true), 'admin:logs:read', { all: false })
+        draft = toggleProject(draft, 'admin:logs:read', 'zulu')
+        draft = toggleProject(draft, 'admin:logs:read', 'alpha')
+        expect(draft.reach['admin:logs:read'].projects).toEqual(['alpha', 'zulu'])
+        draft = toggleProject(draft, 'admin:logs:read', 'zulu')
+        expect(draft.reach['admin:logs:read'].projects).toEqual(['alpha'])
     })
 
     it('a role round-trips through its draft', () => {
@@ -85,16 +85,16 @@ describe('validateRoleDraft', () => {
     })
 
     it('refuses a permission narrowed to no projects', () => {
-        let d = setPermission(draft({ id: 'log-reader' }), 'logs.read', true)
-        d = setReach(d, 'logs.read', { all: false })
+        let d = setPermission(draft({ id: 'log-reader' }), 'admin:logs:read', true)
+        d = setReach(d, 'admin:logs:read', { all: false })
         expect(validateRoleDraft(d, CATALOGUE, []).grants).toBeTruthy()
-        d = toggleProject(d, 'logs.read', 'travel')
+        d = toggleProject(d, 'admin:logs:read', 'travel')
         expect(validateRoleDraft(d, CATALOGUE, []).grants).toBeUndefined()
     })
 
     it('refuses narrowing a launcher-wide permission', () => {
-        let d = setPermission(draft({ id: 'governor' }), 'console.roles.manage', true)
-        d = setReach(d, 'console.roles.manage', { all: false, projects: ['travel'] })
+        let d = setPermission(draft({ id: 'governor' }), 'admin:console:roles:manage', true)
+        d = setReach(d, 'admin:console:roles:manage', { all: false, projects: ['travel'] })
         expect(validateRoleDraft(d, CATALOGUE, []).grants).toBeTruthy()
     })
 
@@ -106,12 +106,12 @@ describe('validateRoleDraft', () => {
 
 describe('roleBody', () => {
     it('lower-cases the id and sends the whole grant set', () => {
-        const d = setPermission({ ...emptyRoleDraft(), id: ' Log-Reader ', displayName: ' Log reader ' }, 'logs.read', true)
+        const d = setPermission({ ...emptyRoleDraft(), id: ' Log-Reader ', displayName: ' Log reader ' }, 'admin:logs:read', true)
         expect(roleBody(d)).toEqual({
             id: 'log-reader',
             display_name: 'Log reader',
             description: '',
-            grants: [{ permission: 'logs.read' }],
+            grants: [{ permission: 'admin:logs:read' }],
         })
     })
 })
@@ -127,8 +127,8 @@ describe('withRole', () => {
 
 describe('describeGrant', () => {
     it('names the projects, or says nothing when it reaches all of them', () => {
-        expect(describeGrant({ permission: 'logs.read' }, CATALOGUE[0])).toBe('Read logs')
-        expect(describeGrant({ permission: 'logs.read', projects: ['a', 'b'] }, CATALOGUE[0])).toBe('Read logs · a, b')
+        expect(describeGrant({ permission: 'admin:logs:read' }, CATALOGUE[0])).toBe('Read logs')
+        expect(describeGrant({ permission: 'admin:logs:read', projects: ['a', 'b'] }, CATALOGUE[0])).toBe('Read logs · a, b')
         // A permission the catalogue does not carry still renders — as its id, never as blank.
         expect(describeGrant({ permission: 'x.y' }, undefined)).toBe('x.y')
     })

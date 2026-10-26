@@ -10,12 +10,12 @@ import type { Catalogue, RolesListing } from '../permissions'
 
 const CATALOGUE: Catalogue = {
     permissions: [
-        { id: 'projects.read', group: 'Projects', label: 'Read projects', help: '', scopable: true },
-        { id: 'logs.read', group: 'Logs', label: 'Read logs', help: '', scopable: true },
-        { id: 'console.users.manage', group: 'Console', label: 'Manage console users', help: '', scopable: false },
-        { id: 'console.roles.manage', group: 'Console', label: 'Manage roles', help: '', scopable: false },
+        { id: 'admin:projects:read', group: 'Projects', label: 'Read projects', help: '', scopable: true },
+        { id: 'admin:logs:read', group: 'Logs', label: 'Read logs', help: '', scopable: true },
+        { id: 'admin:console:users:manage', group: 'Console', label: 'Manage console users', help: '', scopable: false },
+        { id: 'admin:console:roles:manage', group: 'Console', label: 'Manage roles', help: '', scopable: false },
     ],
-    governing: ['console.users.manage', 'console.roles.manage'],
+    governing: ['admin:console:users:manage', 'admin:console:roles:manage'],
 }
 
 const ROLES: RolesListing = {
@@ -24,7 +24,7 @@ const ROLES: RolesListing = {
             id: 'admin',
             display_name: 'Administrator',
             description: 'the launcher-wide role',
-            grants: [{ permission: 'console.users.manage' }, { permission: 'console.roles.manage' }],
+            grants: [{ permission: 'admin:console:users:manage' }, { permission: 'admin:console:roles:manage' }],
             built_in: true,
             created_at: '2026-09-04T00:00:00Z',
             updated_at: '2026-09-04T00:00:00Z',
@@ -33,7 +33,7 @@ const ROLES: RolesListing = {
             id: 'log-reader',
             display_name: 'Log reader',
             description: 'reads logs',
-            grants: [{ permission: 'logs.read', projects: ['travel'] }],
+            grants: [{ permission: 'admin:logs:read', projects: ['travel'] }],
             built_in: false,
             created_at: '2026-09-04T00:00:00Z',
             updated_at: '2026-09-04T00:00:00Z',
@@ -105,7 +105,7 @@ describe('editing a role', () => {
         expect(sent[0].url).toBe('/api/roles/log-reader')
         expect(sent[0].method).toBe('PATCH')
         const body = sent[0].body as { grants: { permission: string }[] }
-        expect(body.grants.map((g) => g.permission).sort()).toEqual(['logs.read', 'projects.read'])
+        expect(body.grants.map((g) => g.permission).sort()).toEqual(['admin:logs:read', 'admin:projects:read'])
     })
 
     it('the id cannot be retyped on an edit — it is the row\'s key', async () => {
@@ -203,7 +203,7 @@ describe('the listing', () => {
     it('searches by name, id, description and the permissions a role grants', async () => {
         await open()
         const search = screen.getByLabelText('Search roles')
-        fireEvent.change(search, { target: { value: 'logs.read' } })
+        fireEvent.change(search, { target: { value: 'admin:logs:read' } })
         expect(screen.queryByText('Administrator')).toBeNull()
         expect(screen.getByText('Log reader')).toBeTruthy()
 

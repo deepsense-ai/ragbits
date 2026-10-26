@@ -13,6 +13,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from .console_permissions import permits
+
 
 @dataclass
 class Principal:
@@ -63,3 +65,12 @@ class Principal:
     #: Validated application session, supplied only by the identity provider (ADR 0084).
     #: Distinct from the agent SDK session on TurnContext. Never put in public metadata.
     application_session_id: str | None = field(default=None, repr=False, compare=False)
+
+    #: Project-filtered grants from the launcher; upstream identity groups cannot populate these.
+    console_permissions: list[str] = field(default_factory=list)
+    console_denies: list[str] = field(default_factory=list)
+    console_role: str | None = None
+
+    def has_console_permission(self, permission: str) -> bool:
+        """Whether the launcher's current grants permit this console action."""
+        return permits(self.console_permissions, self.console_denies, permission)

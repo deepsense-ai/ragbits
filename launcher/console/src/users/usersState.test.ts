@@ -32,7 +32,7 @@ const role = (id: string, grants: Grant[]): Role => ({
 
 const ROLES: Role[] = [
     role('admin', GOVERNING.map((permission) => ({ permission }))),
-    role('manager', [{ permission: 'projects.operate' }]),
+    role('manager', [{ permission: 'admin:projects:operate' }]),
 ]
 
 const account = (subject: string, overrides: Partial<ConsoleAccount> = {}): ConsoleAccount => ({
@@ -49,17 +49,17 @@ const emptyDraft = () => emptyUserDraft('viewer')
 
 describe('what the console offers', () => {
     it('reads the resolved permission set, not the role name', () => {
-        const held = { allow: [{ permission: 'projects.operate', projects: ['travel'] }], deny: [] }
-        expect(allows(held, 'projects.operate', 'travel')).toBe(true)
-        expect(allows(held, 'projects.operate', 'trip-concierge')).toBe(false)
+        const held = { allow: [{ permission: 'admin:projects:operate', projects: ['travel'] }], deny: [] }
+        expect(allows(held, 'admin:projects:operate', 'travel')).toBe(true)
+        expect(allows(held, 'admin:projects:operate', 'trip-concierge')).toBe(false)
         // A grant narrowed to one project is not authority over the launcher.
-        expect(allows(held, 'projects.operate', null)).toBe(false)
+        expect(allows(held, 'admin:projects:operate', null)).toBe(false)
     })
 
     it('an unknown set offers nothing — it is the poll before /me lands, not a way in', () => {
         // Treating it as able flashed Start/Stop at a viewer on every page load; treating it as
         // unable costs an operator one poll.
-        expect(allows(undefined, 'projects.operate', 'travel')).toBe(false)
+        expect(allows(undefined, 'admin:projects:operate', 'travel')).toBe(false)
     })
 })
 
@@ -246,9 +246,9 @@ describe('matchesUser', () => {
 
     it('matches a permission somebody holds by exception, which is why they are hard to find', () => {
         const bo = account('bo@corp', {
-            overrides: [{ effect: 'allow', permission: 'project_users.manage' }],
+            overrides: [{ effect: 'allow', permission: 'admin:auth:users:manage' }],
         })
-        expect(matchesUser(bo, 'project_users', roles)).toBe(true)
+        expect(matchesUser(bo, 'auth:users', roles)).toBe(true)
     })
 
     it('an empty query keeps everyone', () => {

@@ -280,14 +280,15 @@ _Avoid_: role (bare, in launcher prose), permission (a role holds permissions, i
 tier, launcher role, access level
 
 **Console permission**:
-One thing a console user may do, named by a route gate: `logs.read`, `projects.operate`,
-`console.users.manage`. A closed set the binary declares — an operator builds roles out of them
-and cannot add to them, because a permission no route checks would read as access somebody has
-and grant nothing. Distinct from a *permission* on a share (`read` / `write`), which is agent
-vocabulary; the `console` qualifier is what tells them apart. A permission that names a project
-can be narrowed to projects; one that names the launcher cannot.
-_Avoid_: permission (bare, across the two planes), scope (that is a signed token's), capability,
-right, privilege
+One console action declared by the launcher or the extension that owns it, named hierarchically
+such as `admin:analytics:read`. A terminal wildcard grants descendants; a matching deny wins,
+and project reach can narrow the grant.
+_Avoid_: permission (bare, across the two planes), share permission, capability, flat permission
+
+**Console permission wildcard**:
+A grant covering every descendant of a console permission branch, including future actions,
+such as `admin:analytics:*` or `admin:*`.
+_Avoid_: role hierarchy, inherited role, glob
 
 **Console override**:
 One console permission granted to, or taken from, a single console user on top of their role,

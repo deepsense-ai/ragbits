@@ -7,12 +7,10 @@
 //! reach what. Roles, by contrast, are rows an operator writes freely (`crate::admin_roles`): they
 //! are combinations of these names, and a combination is exactly the thing that has no fixed set.
 //!
-//! Each entry declares whether it is **scopable** — narrowable to named projects. That is a fact
-//! about the routes behind it, not a preference: `logs.read` gates
-//! `/api/agents/{name}/logs`, whose project is in the path, while `console.users.manage`
-//! gates routes that have no project at all and could only ever be launcher-wide. The console
-//! reads this list from `GET /api/permissions` rather than carrying its own copy, so a
-//! permission added here reaches the role builder without a second edit in TypeScript.
+//! Built-in route gates below and signed extension declarations form one catalogue (ADR 0188).
+//! A terminal wildcard grants descendants. Each entry declares whether it can be narrowed to
+//! projects; a wildcard can be narrowed only if all of its declared descendants can be.
+//! `GET /api/permissions` publishes both actions and branches to the role and override editors.
 
 /// One permission: the id stored in a role or an override, and what the console shows for it.
 #[derive(Clone, Copy, Debug, serde::Serialize)]
@@ -33,35 +31,35 @@ pub struct PermissionInfo {
 // Route gates name these constants rather than string literals, so a typo is a compile error
 // instead of a route nobody can reach.
 
-pub const VECTOR_STORE_READ: &str = "vector_store.read";
-pub const VECTOR_STORE_MANAGE: &str = "vector_store.manage";
-pub const WORKFLOWS_READ: &str = "workflows.read";
-pub const WORKFLOWS_MANAGE: &str = "workflows.manage";
-pub const WORKFLOWS_RUN: &str = "workflows.run";
-pub const SIMULATIONS_READ: &str = "simulations.read";
-pub const SIMULATIONS_RUN: &str = "simulations.run";
-pub const PROJECTS_READ: &str = "projects.read";
-pub const PROJECTS_OPERATE: &str = "projects.operate";
-pub const FEATURES_READ: &str = "features.read";
-pub const FEATURES_MANAGE: &str = "features.manage";
-pub const TOOLS_READ: &str = "tools.read";
-pub const TOOLS_RUN: &str = "tools.run";
-pub const CHANNELS_READ: &str = "channels.read";
-pub const LOGS_READ: &str = "logs.read";
-pub const CONVERSATIONS_READ: &str = "conversations.read";
-pub const REPORTS_TRIAGE: &str = "reports.triage";
-pub const ANALYTICS_QUERY: &str = "analytics.query";
-pub const ANALYTICS_READ: &str = "analytics.read";
-pub const ANALYTICS_LAYOUTS_WRITE: &str = "analytics.layouts.write";
-pub const ANNOTATIONS_READ: &str = "annotations.read";
-pub const ANNOTATIONS_MANAGE: &str = "annotations.manage";
-pub const PROJECT_USERS_READ: &str = "project_users.read";
-pub const PROJECT_USERS_MANAGE: &str = "project_users.manage";
-pub const PROJECT_SCOPES_READ: &str = "project_scopes.read";
-pub const PROJECT_SCOPES_MANAGE: &str = "project_scopes.manage";
-pub const CONSOLE_USERS_READ: &str = "console.users.read";
-pub const CONSOLE_USERS_MANAGE: &str = "console.users.manage";
-pub const CONSOLE_ROLES_MANAGE: &str = "console.roles.manage";
+pub const VECTOR_STORE_READ: &str = "admin:vector_store:read";
+pub const VECTOR_STORE_MANAGE: &str = "admin:vector_store:manage";
+pub const WORKFLOWS_READ: &str = "admin:workflows:read";
+pub const WORKFLOWS_MANAGE: &str = "admin:workflows:manage";
+pub const WORKFLOWS_RUN: &str = "admin:workflows:run";
+pub const SIMULATIONS_READ: &str = "admin:simulations:read";
+pub const SIMULATIONS_RUN: &str = "admin:simulations:run";
+pub const PROJECTS_READ: &str = "admin:projects:read";
+pub const PROJECTS_OPERATE: &str = "admin:projects:operate";
+pub const FEATURES_READ: &str = "admin:features:read";
+pub const FEATURES_MANAGE: &str = "admin:features:manage";
+pub const TOOLS_READ: &str = "admin:tools:read";
+pub const TOOLS_RUN: &str = "admin:tools:run";
+pub const CHANNELS_READ: &str = "admin:channels:read";
+pub const LOGS_READ: &str = "admin:logs:read";
+pub const CONVERSATIONS_READ: &str = "admin:conversations:read";
+pub const REPORTS_TRIAGE: &str = "admin:reports:triage";
+pub const ANALYTICS_QUERY: &str = "admin:analytics:query";
+pub const ANALYTICS_READ: &str = "admin:analytics:read";
+pub const ANALYTICS_LAYOUTS_WRITE: &str = "admin:analytics:layouts:write";
+pub const ANNOTATIONS_READ: &str = "admin:annotations:read";
+pub const ANNOTATIONS_MANAGE: &str = "admin:annotations:manage";
+pub const PROJECT_USERS_READ: &str = "admin:auth:users:read";
+pub const PROJECT_USERS_MANAGE: &str = "admin:auth:users:manage";
+pub const PROJECT_SCOPES_READ: &str = "admin:permissions:read";
+pub const PROJECT_SCOPES_MANAGE: &str = "admin:permissions:manage";
+pub const CONSOLE_USERS_READ: &str = "admin:console:users:read";
+pub const CONSOLE_USERS_MANAGE: &str = "admin:console:users:manage";
+pub const CONSOLE_ROLES_MANAGE: &str = "admin:console:roles:manage";
 
 /// The two permissions that, together, can restore any other: managing console users and managing
 /// roles. A launcher may never be left without one enabled account holding both, which is the
@@ -309,21 +307,39 @@ pub const CATALOGUE: &[PermissionInfo] = &[
 ];
 
 /// The catalogue entry for `id`, or `None` when nothing declares it.
+#[cfg(test)]
 pub fn lookup(id: &str) -> Option<&'static PermissionInfo> {
     CATALOGUE.iter().find(|entry| entry.id == id)
-}
-
-/// Whether `id` is a permission this binary enforces. A role or an override naming anything else
-/// is refused at the API rather than stored: a stored name nothing gates would read, in the
-/// console, as access somebody has — and grant nothing.
-pub fn is_declared(id: &str) -> bool {
-    lookup(id).is_some()
 }
 
 /// Whether `id` may be narrowed to named projects. An unknown id answers `false`, which is the
 /// safe direction: the caller is about to refuse it anyway.
 pub fn is_scopable(id: &str) -> bool {
-    lookup(id).is_some_and(|entry| entry.scopable)
+    let entries: Vec<_> = CATALOGUE.iter().filter(|entry| matches(id, entry.id)).collect();
+    !entries.is_empty() && entries.iter().all(|entry| entry.scopable)
+}
+
+/// Read old stored grants without taking access away during the namespace migration.
+pub fn canonical(id: &str) -> String {
+    if id.starts_with("admin:") || id == "*" {
+        id.to_owned()
+    } else {
+        let id = id.replace('.', ":");
+        let id =
+            id.replace("project_users:", "auth:users:").replace("project_scopes:", "permissions:");
+        format!("admin:{id}")
+    }
+}
+
+/// A wildcard covers descendants at a colon boundary. Interior wildcards are never accepted.
+pub fn matches(grant: &str, permission: &str) -> bool {
+    let grant = canonical(grant);
+    let permission = canonical(permission);
+    grant == permission
+        || grant == "*"
+        || grant
+            .strip_suffix(":*")
+            .is_some_and(|prefix| permission.starts_with(&format!("{prefix}:")))
 }
 
 #[cfg(test)]
@@ -375,5 +391,196 @@ mod tests {
                 seen.push(entry.group);
             }
         }
+    }
+}
+
+/// An extension's wire declaration, or an owned copy of a built-in route gate.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct Declaration {
+    pub id: String,
+    pub group: String,
+    pub label: String,
+    pub help: String,
+    pub scopable: bool,
+}
+
+pub fn built_in_catalogue() -> Vec<Declaration> {
+    CATALOGUE
+        .iter()
+        .map(|entry| Declaration {
+            id: entry.id.into(),
+            group: entry.group.into(),
+            label: entry.label.into(),
+            help: entry.help.into(),
+            scopable: entry.scopable,
+        })
+        .collect()
+}
+
+/// The catalogue includes known wildcard branches, so both role and per-user editors offer them.
+pub fn with_wildcards(mut entries: Vec<Declaration>) -> Vec<Declaration> {
+    let mut branches = std::collections::BTreeSet::new();
+    for entry in &entries {
+        let mut prefix = entry.id.as_str();
+        while let Some((parent, _)) = prefix.rsplit_once(':') {
+            branches.insert(format!("{parent}:*"));
+            prefix = parent;
+        }
+    }
+    for id in branches {
+        let descendants: Vec<_> = entries
+            .iter()
+            .filter(|entry| !entry.id.ends_with(":*") && matches(&id, &entry.id))
+            .collect();
+        let scopable = descendants.iter().all(|entry| entry.scopable);
+        let group = if id == "admin:*" {
+            "All console permissions".to_owned()
+        } else {
+            descendants.first().map(|entry| entry.group.clone()).unwrap_or_default()
+        };
+        entries.push(Declaration {
+            label: id.clone(),
+            help: format!(
+                "Every permission under {} (including future actions).",
+                id.trim_end_matches('*')
+            ),
+            id,
+            group,
+            scopable,
+        });
+    }
+    entries.sort_by(|a, b| (&a.group, &a.id).cmp(&(&b.group, &b.id)));
+    entries
+}
+
+const EXTENSION_CATALOGUE: redb::TableDefinition<&str, &str> =
+    redb::TableDefinition::new("admin/extension_permissions");
+
+/// Refresh from the signed host surface; retain the last declarations while the project is stopped.
+pub async fn catalogue(state: &crate::server::AppState) -> anyhow::Result<Vec<Declaration>> {
+    let project = state
+        .config
+        .read()
+        .await
+        .projects
+        .iter()
+        .next()
+        .map(|(name, record)| (name.clone(), record.clone()));
+    let mut fresh = None;
+    if let Some((name, record)) = project {
+        if let Some(instance) = state.provider.healthy_upstream(&name, &record).await {
+            if let Some(body) = crate::admin::fetch_agent_json(
+                &state.client,
+                &instance.upstream,
+                "/api/console/feature-config",
+                Some(&state.identity.mint(&instance.id, crate::identity::Scope::FeaturesRead)),
+                std::time::Duration::from_secs(5),
+            )
+            .await
+            {
+                let entries: Vec<Declaration> = serde_json::from_value(
+                    body.get("permissions").cloned().unwrap_or_else(|| serde_json::json!([])),
+                )?;
+                let mut seen = std::collections::BTreeSet::new();
+                for entry in &entries {
+                    let parts: Vec<_> = entry.id.split(':').collect();
+                    anyhow::ensure!(
+                        parts.len() >= 3
+                            && parts[0] == "admin"
+                            && parts.iter().all(|part| !part.is_empty()
+                                && part.chars().all(|c| c.is_ascii_lowercase()
+                                    || c.is_ascii_digit()
+                                    || c == '_'
+                                    || c == '-'))
+                            && seen.insert(entry.id.clone())
+                            && entry.scopable,
+                        "invalid extension console permission {:?}",
+                        entry.id
+                    );
+                }
+                fresh = Some(entries);
+            }
+        }
+    }
+    let registry = state.registry.clone();
+    let extensions = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<Declaration>> {
+        if let Some(entries) = fresh {
+            let encoded = serde_json::to_string(&entries)?;
+            let txn = registry.database().begin_write()?;
+            txn.open_table(EXTENSION_CATALOGUE)?.insert("current", encoded.as_str())?;
+            txn.commit()?;
+            Ok(entries)
+        } else {
+            let txn = registry.database().begin_read()?;
+            let table = match txn.open_table(EXTENSION_CATALOGUE) {
+                Ok(table) => table,
+                Err(redb::TableError::TableDoesNotExist(_)) => return Ok(Vec::new()),
+                Err(error) => return Err(error.into()),
+            };
+            table
+                .get("current")?
+                .map(|value| serde_json::from_str(value.value()))
+                .transpose()
+                .map(|value| value.unwrap_or_default())
+                .map_err(Into::into)
+        }
+    })
+    .await??;
+    let mut entries = built_in_catalogue();
+    for entry in extensions {
+        // A built-in gate and its extension declare the same wire id. Keep its established group.
+        if !entries.iter().any(|known| known.id == entry.id) {
+            entries.push(entry);
+        }
+    }
+    Ok(with_wildcards(entries))
+}
+
+#[cfg(test)]
+mod extension_tests {
+    use super::*;
+    use axum::{routing::get, Json, Router};
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn the_extension_catalogue_is_discovered_and_survives_a_stopped_project() {
+        let server = Router::new().route("/health", get(|| async { "ok" })).route(
+            "/api/console/feature-config",
+            get(|headers: hyper::HeaderMap| async move {
+                assert!(headers.contains_key(crate::brand::LAUNCHER_TOKEN_HEADER));
+                Json(json!({"permissions": [{"id": "admin:custom:read", "group": "Custom",
+                    "label": "Read custom", "help": "Inspect custom records", "scopable": true}]}))
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let task = tokio::spawn(async move { axum::serve(listener, server).await.unwrap() });
+        let state = crate::admin_auth::test_state();
+        let record: crate::config::ProjectRecord = serde_json::from_value(json!({
+            "port": port, "path": ".", "framework": "pydantic_ai", "autostart": false
+        }))
+        .unwrap();
+        if let crate::provider::Provider::Local(local) = state.provider.as_ref() {
+            for instance in crate::routing::instances("travel", &record) {
+                local.attach_test_process(&instance.id).await;
+            }
+        }
+        state.config.write().await.projects.insert("travel".into(), record.clone());
+        let entries = catalogue(&state).await.unwrap();
+        assert!(entries.iter().any(|entry| entry.id == "admin:custom:read"));
+        assert!(entries.iter().any(|entry| entry.id == "admin:custom:*" && entry.scopable));
+        assert!(entries.iter().any(|entry| entry.id == "admin:*" && !entry.scopable));
+        crate::admin_roles::valid_grants_with_catalogue(
+            &[crate::admin_roles::Grant {
+                permission: "admin:custom:*".into(),
+                projects: Some(vec!["travel".into()]),
+            }],
+            &entries,
+        )
+        .unwrap();
+        state.provider.stop("travel", &record).await.unwrap();
+        task.abort();
+        let cached = catalogue(&state).await.unwrap();
+        assert!(cached.iter().any(|entry| entry.id == "admin:custom:read"));
     }
 }

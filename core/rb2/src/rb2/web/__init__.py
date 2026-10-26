@@ -145,7 +145,9 @@ class WebChannel:
     knowing what an ``AuthConfig`` is, which is what lets a deployment swap sign-in without the web
     channel hearing about it. Uploads are not here either: whether the application takes
     attachments, and under which caps, is the application's (``RagbitsApp.set_uploads``, ADR 0102),
-    because the request gate judges every turn against it; this channel publishes it.
+    because the request gate judges every turn against it; this channel publishes it. Neither is
+    the admin console: it is the launcher's, a surface beside every channel, and where it lives is
+    the application's (``RagbitsApp.set_console_url``, ADR 0189); this channel publishes the link.
     """
 
     frontend_dir: Path | None = None
@@ -154,6 +156,9 @@ class WebChannel:
     # application configured this channel — a bare `build_fastapi_app` caller's, which publishes
     # uploads off.
     _uploads: tuple[bool, UploadLimits | None] | None = field(default=None, init=False, repr=False)
+    # Where the application says the admin console lives, read at `configure`; `None` publishes no
+    # console link.
+    _console_url: str | None = field(default=None, init=False, repr=False)
 
     @property
     def id(self) -> str:
@@ -206,38 +211,30 @@ class WebChannel:
         ui.default_theme = chosen
         return self
 
-    def set_console_url(self, url: str | None) -> WebChannel:
-        """Where the widget's *Admin console* workspace entry links (ADR 0142).
-
-        Relative to the API origin or absolute; ``None`` publishes none and the widget offers no
-        console link. A project the launcher supervises is handed its console's URL as
-        ``RAGBITS_CONSOLE_URL`` — the main file passes it here; the channel never reads it itself.
-        The link is offered only to a signed-in user the permissions extension reports as holding
-        the admin scope.
-        """
-        self._ui_config().console_url = url or None
-        return self
-
     def _ui_config(self) -> UIConfig:
         return self.ui
 
     # --- configure (core space): read the application that builds the server -----------------
 
     def configure(self, ragbits_app: Any) -> None:
-        """Read the application's upload policy off the :class:`RagbitsApp` building this server —
-        the one setting this channel publishes but does not own. Called by ``RagbitsApp.fastapi()``;
-        a bare ``build_fastapi_app`` caller configures the channel entirely through
-        :func:`extension`."""
+        """Read the application's upload policy and console URL off the :class:`RagbitsApp` building
+        this server — the settings this channel publishes but does not own. Called by
+        ``RagbitsApp.fastapi()``; a bare ``build_fastapi_app`` caller configures the channel entirely
+        through :func:`extension`, and publishes no console link."""
         self._uploads = (ragbits_app.uploads_enabled(), ragbits_app.upload_limits())
+        self._console_url = ragbits_app.console_url()
 
     def ui_payload(self) -> dict[str, Any]:
         """``/api/config["ui"]`` before the derived ``plugins``: this channel's UI payload plus the
-        application's upload policy (uploads off for a channel no application configured)."""
+        application's upload policy (uploads off for a channel no application configured) and,
+        when the application named one, its admin console (ADR 0142)."""
         payload = self.ui.to_payload()
         enabled, limits = self._uploads if self._uploads is not None else (False, None)
         payload["supports_upload"] = enabled
         if enabled:
             payload["upload_limits"] = (limits or UploadLimits()).to_payload()
+        if self._console_url:
+            payload["console_url"] = self._console_url
         return payload
 
     def extension(self) -> Extension:
@@ -277,7 +274,9 @@ class WebChannel:
                 ChannelFact("Conversation starters", str(starters) if starters else None),
                 ChannelFact("Themes", ", ".join(ui.themes) + f" (default {ui.default_theme})"),
                 ChannelFact("Uploads", uploads, "The application's policy (RagbitsApp.set_uploads), published here."),
-                ChannelFact("Console link", ui.console_url),
+                ChannelFact(
+                    "Console link", self._console_url, "The application's (RagbitsApp.set_console_url), published here."
+                ),
             ),
             endpoints=(ChannelEndpoint("Config", f"{root}/api/config", "What the host app boots on."),),
             links=(ChannelLink("Open the app", f"{root}/"),) if self.frontend_dir is not None else (),

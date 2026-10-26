@@ -204,7 +204,7 @@ fn open_under_forced_change(path: &str) -> bool {
     // `/revocations` included: the handlers gate on `LoopbackPeer` themselves, and without the
     // exemption a stored must-change CLI session turned `ragbits revoke` into a 409 — the
     // convenience credential disabling the break-glass path it must never outrank (ADR 0036).
-    matches!(path, "/api/password" | "/api/me" | "/api/revocations")
+    matches!(path, "/api/password" | "/api/auth/password" | "/api/me" | "/api/revocations")
 }
 
 /// Refuse a cross-site browser call to the two state-changing routes that sit *outside*

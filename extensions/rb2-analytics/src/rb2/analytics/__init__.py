@@ -32,6 +32,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+from rb2.core.console_permissions import ConsolePermission
 from rb2.core.extension import Extension
 
 from .access import launcher_supervised
@@ -113,6 +114,11 @@ def analytics(
     scope = AgentScope()
     return Extension(
         id="analytics",
+        console_permissions=(
+            ConsolePermission("admin:analytics:read", "Read analytics"),
+            ConsolePermission("admin:analytics:query", "Ask the analytics agent"),
+            ConsolePermission("admin:analytics:layouts:write", "Save dashboard layouts"),
+        ),
         routers=[build_router(scope, native=native, datasets=checked, layout_import=layout_import)],
         config=lambda: _config(native=native, datasets=checked),
         configure=scope.adopt,

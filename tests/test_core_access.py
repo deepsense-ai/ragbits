@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import pytest
 from fastapi.testclient import TestClient
+from launcher_credential import signed_user_headers
 from rb2.core.access import AccessPolicy, OwnerOnlyAccess, resolve_access
 from rb2.core.extension import Extension
 from rb2.core.identity import Principal
@@ -22,7 +23,6 @@ from rb2.history.blobs import RecordBlobStore, record_blob_refs
 from rb2.history.retention import delete_tenant
 from rb2.serve.app import build_fastapi_app
 from rb2.serve.routes import api_endpoints
-from rb2.connections import connections
 
 _EMBED_SECRET = "test-access-secret"
 
@@ -121,7 +121,7 @@ def _run(thread_id: str, text: str = "hello") -> dict:
 
 
 def _bearer(user_id: str, tenant: str) -> dict[str, str]:
-    return {"Authorization": f"Bearer {mint_embed_token(user_id=user_id, tenant_key=tenant, secret=_EMBED_SECRET)}"}
+    return signed_user_headers(user_id, tenant)
 
 
 def _without_shares() -> dict[str, Extension]:
@@ -292,3 +292,8 @@ def test_disabling_shares_leaves_the_server_bootable_and_owner_only(db_conn, ten
             ).status_code
             == 404
         )
+
+
+@pytest.fixture(autouse=True)
+def launcher_application_identity(application_launcher):
+    return application_launcher

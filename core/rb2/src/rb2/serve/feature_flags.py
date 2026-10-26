@@ -86,6 +86,20 @@ def feature_config_router() -> APIRouter:
 
     @router.get("/api/console/feature-config", dependencies=[Depends(launcher_only(SCOPE_FEATURES_READ))])
     async def feature_config(request: Request) -> dict:
-        return {"features": await request.app.state.runtime.current_feature_config()}
+        runtime = request.app.state.runtime
+        return {
+            "features": await runtime.current_feature_config(),
+            "permissions": [
+                {
+                    "id": permission.id,
+                    "label": permission.label,
+                    "help": permission.help,
+                    "group": extension.id,
+                    "scopable": True,
+                }
+                for extension in runtime.extensions.values()
+                for permission in extension.console_permissions
+            ],
+        }
 
     return router

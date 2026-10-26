@@ -26,7 +26,6 @@ from rb2.web import WebChannel
 app.add_channel(
     WebChannel()
     .set_frontend(os.environ.get("RAGBITS_FRONTEND_DIST"))  # the launcher's built chat UI
-    .set_console_url(os.environ.get("RAGBITS_CONSOLE_URL"))
     .set_title("Travel")
     .set_welcome(title="Where to next?")
 )
@@ -43,10 +42,13 @@ with a welcome screen explaining how to add one.
 - `set_themes([...], default=...)` — the switcher's cycle order and the default.
 - `set_frontend(dist_dir)` — serve a built chat UI same-origin; `None` is headless. The launcher's
   `RAGBITS_FRONTEND_DIST` reaches it only when the main file passes it, as above.
-- `set_console_url(url)` — the widget's *Admin console* link; pass the launcher's
-  `RAGBITS_CONSOLE_URL`.
+Uploads and the console link stay on the app — uploads because the server enforces them on every
+turn, whichever channel started it, and the console because it is the launcher's, a surface beside
+every channel (ADR 0189):
 
-Uploads stay on the app, because the server enforces them on every turn, whichever channel started it:
+- `app.set_console_url(url)` — where the admin console lives; the web channel publishes it as the
+  widget's *Admin console* link. Defaults to the launcher's `/admin/` on the same server; `None`
+  turns the link off.
 
 - `app.set_uploads(True, max_bytes=..., max_count=..., max_total_bytes=..., allowed_mime_types=[...])`
   — the composer's attach button and the caps the server enforces on one message (ADR 0102);

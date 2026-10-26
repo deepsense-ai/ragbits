@@ -1,7 +1,7 @@
 """The two application seams around sharing — the user suggester behind ``GET /api/users/suggest``
 and the notifier told after a grant — plus the recipient's ``DELETE /api/conversations/shared``.
 
-Driven with real embed-token auth, as ``test_serve_shares.py`` is: every share route 503s under
+Driven with signed launcher identity, as ``test_serve_shares.py`` is: every share route 503s under
 the dev escape hatch, and the suggester is handed the caller's principal.
 """
 
@@ -18,12 +18,12 @@ from ag_ui.core import (
     TextMessageStartEvent,
 )
 from fastapi.testclient import TestClient
+from launcher_credential import signed_user_headers
 from rb2.core.adapter import AppCut, MemoryStamp
 from rb2.core.extension import discover_extensions
 from rb2.core.store import Permission
 from rb2.serve.app import build_fastapi_app
 from rb2.shares import ShareEvent, SuggestedUser, shares
-from rb2.connections import connections
 from rb2.shares.store import CONVERSATION_SHARES, ConversationShareStore
 from rb2.web import WebChannel
 
@@ -61,7 +61,7 @@ def _run(thread_id: str) -> dict:
 
 
 def _bearer(user_id: str, tenant: str) -> dict[str, str]:
-    return {"Authorization": f"Bearer {mint_embed_token(user_id=user_id, tenant_key=tenant, secret=_EMBED_SECRET)}"}
+    return signed_user_headers(user_id, tenant)
 
 
 class Suggester:
@@ -310,3 +310,8 @@ def test_recipient_domain_policy_blocks_invites_and_notifications(make_client, t
         assert allowed.status_code == 200
         _drain(client)
         assert len(notifier.events) == 1
+
+
+@pytest.fixture(autouse=True)
+def launcher_application_identity(application_launcher):
+    return application_launcher

@@ -5,6 +5,7 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 
 from rb2.config import default_tenant
+from rb2.core.console_permissions import ConsolePermission
 from rb2.core.extension import Extension
 
 from .embedding import EmbeddingStrategy, EmbeddingVectorStore, TextRecord, TextSearchQuery
@@ -53,6 +54,10 @@ def vector_store(
 
     return Extension(
         id="vector_store",
+        console_permissions=(
+            ConsolePermission("admin:vector_store:read", "Read vector indexes"),
+            ConsolePermission("admin:vector_store:manage", "Manage vector indexes"),
+        ),
         schema=SCHEMA if store is None else None,
         on_tenant_erase=erase_tenant if store is None else None,
         routers=[vector_router(tenants)],

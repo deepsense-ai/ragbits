@@ -159,7 +159,8 @@ def test_the_launchers_developer_button_is_offered_only_when_declared(
     assert {provider["kind"] for provider in described["providers"]} == {"redirect"}
 
 
-def test_without_the_launcher_the_developer_provider_offers_no_button(_clean_env, db_conn):
+def test_only_the_launcher_can_advertise_sign_in_buttons(_clean_env, db_conn):
     with TestClient(_app(db_conn, [_google(), DeveloperSignInProvider()])) as client:
         described = client.get("/api/config").json()["authentication"]
-    assert [provider["name"] for provider in described["providers"]] == ["google"]
+    assert described["authority"] == "launcher"
+    assert described["providers"] == []

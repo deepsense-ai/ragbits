@@ -1,39 +1,9 @@
-"""Sign-in for ragbits apps — a serve extension.
+"""Application identity and login hooks under the launcher's browser authentication authority.
 
-**Two different lists, and confusing them is the trap this docstring exists to avoid.**
-
-:mod:`rb2.auth.registry` holds the *sign-in providers*: the ways a caller can become signed in —
-an OAuth2/OIDC redirect to an issuer, a local username and password. They are this package's own,
-and the routes below dispatch across them.
-
-:class:`~rb2.serve.identity.IdentityProvider` is core's seam for *recognizing an already-
-authenticated caller* on each request — the session cookie, the HMAC embed token — and there are
-exactly two, contributed in precedence order (ADR 0039). Core walks them and knows nothing about
-any issuer, or about passwords.
-
-Every sign-in provider ends at the same session row, so the first list can grow without the second
-one changing at all.
-
-Installing this distribution is what turns sign-in on. The ``rb2.extensions`` entry point below
-contributes:
-
-- the ``auth/*`` tables (:data:`AUTH_SCHEMA`) — the deliberate tenant-exception namespace, since
-  identity precedes tenancy;
-- the ``/api/auth/*`` routes, including the launcher's private user-administration channel;
-- the two identity providers, in precedence order, the user directory core renders shares from,
-  and the sign-in description ``/api/config`` reports;
-- a cleanup loop that sweeps expired sessions and OAuth2 states.
-
-This package knows no issuer by name. Google, Slack and GitHub are distributions of their own —
-``rb2-auth-google``, ``rb2-auth-slack``, ``rb2-auth-github`` — each registering an environment
-factory under the :data:`PROVIDERS_ENTRY_POINT` group (ADR 0165). Which sign-in providers a project
-serves comes from those factories, ``OIDC_*`` and ``LOCAL_PASSWORD_AUTH`` unless the app states them
-itself, the way every other parameterized extension is configured::
-
-    app.use(auth([OAuth2SignInProvider(...), PasswordSignInProvider()]))
-
-With none of them, the extension still installs — the routes exist and report that sign-in is not
-configured — because the embed-token path is independently useful and needs no provider at all.
+The launcher signs every authenticated browser request. This extension resolves its assertion,
+checks an application session when a login hook created one, and supplies the user directory.
+Applications declare hook factories and callbacks with :func:`auth`; browser login, redirect,
+callback, logout and password changes are served by the launcher (ADR 0188).
 """
 
 from __future__ import annotations
@@ -48,6 +18,7 @@ from importlib.metadata import entry_points
 from typing import Any
 
 from pydantic import ValidationError
+from rb2.core.console_permissions import ConsolePermission
 from rb2.core.extension import Extension
 from rb2.serve.identity import IdentityContribution
 
@@ -75,7 +46,7 @@ from .credential_status import CredentialStatus, credential_status_router
 from .credentials import PASSWORD_PROVIDER, Credential, InvalidCredentialError
 from .developer import DEVELOPER_PROVIDER, DeveloperRecord, DeveloperSignInProvider, developer_user
 from .embed_tokens import mint_embed_token, verify_embed_token
-from .identity import EmbedTokenProvider, LinkedIdentityDirectory, SessionCookieProvider
+from .identity import EmbedTokenProvider, LauncherSessionProvider, LinkedIdentityDirectory, SessionCookieProvider
 from .launcher_login import (  # noqa: F401 — LauncherLogin and VerifiedLogin are re-exported for apps
     ConsoleRole,
     LauncherLogin,
@@ -99,7 +70,7 @@ from .registry import (
     SignInUnavailableError,
     outcome_of,
 )
-from .router import admin_router, router
+from .router import admin_router
 from .session_store import AuthSessionStore, session_store, user_model_of  # noqa: F401 — re-exported for apps
 from .tables import AUTH_SCHEMA
 from .throttle import LoginThrottles
@@ -261,57 +232,27 @@ def auth(
     contribute_identity: bool = True,
     credential_status: CredentialStatus | None = None,
 ) -> Extension:
-    """This package's :class:`~rb2.core.extension.Extension` — sign-in, however many ways.
+    """Configure the application's half of launcher-owned authentication.
 
-    Two ways to say what this project serves, and they are mutually exclusive because mixing them
-    would leave the resulting order and precedence to guesswork:
+    ``providers`` declares the factories that admit launcher-verified identities, in order.
+    An explicit list is mutually exclusive with ``auth_config`` / ``password_auth``. With no
+    list, installed issuer configuration supplies the hook registry. Neither path mounts a
+    browser sign-in route: the launcher is always the browser authentication authority.
 
-    - ``providers`` states the list outright, in the order a sign-in screen should offer them::
+    With no providers or callbacks supplied, ``auth()`` accepts the launcher's signed user
+    assertion directly. It exposes the current console role, permissions and denies on the
+    application's Principal; no application session is required.
 
-          app.use(auth([OAuth2SignInProvider(google), PasswordSignInProvider()]))
+    ``console_role`` and ``on_login`` declare the application's login hook. The launcher discovers
+    it automatically and applies any returned console role at sign-in: None preserves the current
+    role, an empty string removes it. ``on_login`` receives the application session and provider
+    tokens; a refusal takes back the session. An application with a hook requires its application
+    session on later requests.
 
-    - leaving it ``None`` builds the list from ``auth_config`` and ``password_auth``, either of
-      which falls back to the environment (each installed issuer distribution's variables —
-      ``GOOGLE_CLIENT_ID``, ``SLACK_CLIENT_ID``, ... — then ``OIDC_*`` and ``LOCAL_PASSWORD_AUTH``).
-      This is what installing the package alone does.
-
-    Provider instances passed in ``providers`` are the **caller's**, and some of them carry state —
-    a :class:`~rb2.auth.registry.PasswordSignInProvider` owns its failed-login windows. Handing
-    one extension to two apps therefore shares those windows between them. That is the caller's
-    choice to make and usually the wrong one; the environment path builds a fresh set per app.
-
-    ``user_model`` is the app's user type — :class:`~rb2.auth.types.User` or a subclass that adds the
-    fields the app needs. It is what a provider's ``user_factory`` returns, what ``auth/sessions``
-    rows are read back as, and what ``/api/auth/user`` reports beyond the base fields. Its extra fields
-    need defaults: a session a provider without an app factory wrote (the password login) is
-    restored as this model too.
-
-    ``console_role`` and ``on_login`` are the application's part of the launcher's login hook, which
-    this extension hosts at ``POST /api/launcher/auth/login`` (ADR 0144, ADR 0154): the role this
-    person holds in the console (ADR 0151), and what to do with the provider tokens once the
-    session exists. The hook builds the user with the declared provider's ``user_factory``; a
-    provider the app did not declare is refused. Without a launcher the route refuses every call.
-
-    ``credential_status`` answers ``GET /api/auth/credentials/{provider}/status`` for the signed-in
-    person: whether the credential the application keeps for that provider still works (a refresh
-    token for background runs, say), as a JSON object the browser reads, or ``None`` for a provider
-    the application holds nothing for. Without it the route answers 404 for every provider.
-
-    ``contribute_identity`` is for an application that resolves its own principals — behind the
-    launcher, one that reads the assertion itself and builds its ``Principal`` from the session it
-    gets back through ``session_store(app)``. The identity seam admits one contributor (ADR 0039),
-    so ``False`` leaves it to the application's extension, and the browser sign-in routes
-    (``/api/auth/login``, ``authorize``, ``callback``, ``logout``, ``user``, ...) are not mounted:
-    nobody reads a session they would create. The account administration under
-    ``/api/auth/admin/`` and the launcher's login hook stay; everything else here still applies.
-
-    ``password_auth`` is a separate switch from ``auth_config`` because the two are independent — a
-    deployment may want either, both, or neither — and because a local provider needs no
-    configuration to work, so nothing about the environment could imply consent to it.
-
-    This extension owns ``app.state.sign_in_providers`` outright, and publishes the sign-in
-    description core serves from ``/api/config`` (``app.state.authentication``): core has no
-    business knowing what an ``AuthConfig`` is or that a provider carries a ``name``.
+    ``user_model`` restores the application's User subclass from hook sessions. Extra fields need
+    defaults. ``credential_status`` reports the state of a credential retained by the application.
+    ``contribute_identity=False`` leaves principal resolution to the application's own identity
+    extension while retaining the signed hook and launcher-only user directory.
     """
     if providers is not None and (auth_config is not None or password_auth is not None):
         raise ValueError("auth(): pass either an explicit `providers` list or `auth_config`/`password_auth`, not both")
@@ -335,6 +276,8 @@ def auth(
     # Built here rather than in the lifespan when it is explicit, so a duplicate name is a
     # construction error at the call site instead of a startup failure three frames deep.
     declared = SignInRegistry(tuple(providers)) if providers is not None else None
+    login_hook = providers is not None or console_role is not None or on_login is not None or auth_config is not None
+    admit_launcher_identity = providers is None and auth_config is None
 
     @asynccontextmanager
     async def _lifespan(app: Any) -> AsyncIterator[None]:
@@ -348,6 +291,7 @@ def auth(
         # The type every session read on a request path restores (`session_store(app)`), published
         # beside the registry for the same reason: one place answers "what is a user here?".
         app.state.auth_user_model = user_model
+        app.state.auth_requires_hook = login_hook
 
         # A *view* of the registry, not a second source of truth: the routes that still need a whole
         # OAuth2 configuration (the project's declared `roles`) read it, and it must name the same
@@ -364,54 +308,24 @@ def auth(
         # *available* flow is what lets the SPA render a Google button, a password form, or both,
         # without a second endpoint to ask — and it is why an unconfigured Google client does not
         # suppress the whole description, only its own entry.
-        auth_types = [
-            *(["oauth2"] if registry.redirect_providers() else []),
-            *([PASSWORD_PROVIDER] if registry.credentials_providers() else []),
-        ]
-        launcher_providers = launcher_sign_in_providers()
-        if launcher_providers is not None:
-            # Behind the launcher the browser never reaches this extension's sign-in routes: the
-            # launcher owns the session (ADR 0144) and names the providers it offers. What a client
-            # is told reflects that authority; the registry's job here is the hook's factory lookup.
-            # The launcher's developer entry (ADR 0167) is offered only to an application that
-            # declares the provider it would land on — a non-debug build shows no button it refuses.
-            offered = [
-                provider
-                for provider in launcher_providers
-                if provider.get("kind") != "developer"
+        offered = [
+            provider
+            for provider in launcher_sign_in_providers()
+            if (
+                provider.get("kind") != "developer"
                 or isinstance(registry.by_name(provider["name"]), DeveloperSignInProvider)
-            ]
-            app.state.authentication = launcher_sign_in_description(
-                offered,
-                roles=list(app.state.auth_config.roles if app.state.auth_config is not None else declared_roles()),
             )
-        elif auth_types:
-            app.state.authentication = {
-                "enabled": True,
-                "auth_types": auth_types,
-                "providers": registry.descriptions(),
-                "oauth2_providers": [p.name for p in registry.redirect_providers()],
-                # The roles an operator may hand out, published for the same reason the provider
-                # list is: the launcher's console renders a checkbox per declared role when adding
-                # or editing a user, and it has no other way to learn what this project's roles are.
-                #
-                # Read off the OAuth2 config when there is one and from the environment otherwise —
-                # a password-only deployment has no `AuthConfig` at all, and its directory still
-                # hands out roles.
-                "roles": list(app.state.auth_config.roles if app.state.auth_config is not None else declared_roles()),
-            }
-        else:
-            # Nothing here can start a sign-in a browser could complete. Left unpublished, so a
-            # client is told there is no sign-in rather than shown a screen with no button behind
-            # it; the embed-token path is unaffected and still works.
-            installed = sorted(entry.name for entry in entry_points(group=PROVIDERS_ENTRY_POINT))
-            logger.warning(
-                "No sign-in flow is configured: no installed issuer is configured (installed: %s), "
-                f"OIDC_ISSUER is unset and {PASSWORD_AUTH_ENV} is off — cookie-based sign-in is "
-                "unavailable; protected endpoints will 401 for any request without a valid embed "
-                "bearer token.",
-                ", ".join(installed) or "none",
+            and (
+                provider.get("kind") != "credentials"
+                or not login_hook
+                or admit_launcher_identity
+                or isinstance(registry.by_name(provider["name"]), PasswordSignInProvider)
             )
+        ]
+        app.state.authentication = launcher_sign_in_description(
+            offered,
+            roles=list(app.state.auth_config.roles if app.state.auth_config is not None else declared_roles()),
+        )
         task = asyncio.create_task(_cleanup_loop(app.state.db))
         try:
             yield
@@ -422,24 +336,27 @@ def auth(
 
     return Extension(
         id=EXTENSION_ID,
+        console_permissions=(
+            ConsolePermission("admin:auth:users:read", "Read project users"),
+            ConsolePermission("admin:auth:users:manage", "Manage project users"),
+        ),
         schema=AUTH_SCHEMA,
+        config=lambda: {"login_hook": login_hook},
         routers=[
-            # The browser sign-in routes serve this package's own identity; an application that
-            # resolves its own principals is never signed in through them, so it does not get them.
-            # The account administration the launcher couriers to and the login hook stay.
-            *([router] if contribute_identity else []),
+            # Browser authentication belongs to the launcher; only its private hook and directory stay.
             admin_router,
-            launcher_login_router(console_role=console_role, on_login=on_login),
+            launcher_login_router(
+                console_role=console_role,
+                on_login=on_login,
+                admit_launcher_identity=admit_launcher_identity,
+            ),
             credential_status_router(credential_status),
         ],
         lifespan=_lifespan,
-        # Order is precedence and precedence is a security property, so it is stated here rather
-        # than left to the alphabetical ordering extensions get everywhere else. Bearer first: a
-        # host that minted a token for a specific user is more specific than whatever session the
-        # browser happens to be carrying.
+        # The launcher's assertion is the sole browser credential (ADR 0188).
         identity=(
             lambda: IdentityContribution(
-                providers=(EmbedTokenProvider(), SessionCookieProvider()),
+                providers=(LauncherSessionProvider(),),
                 # AuthSessionStore satisfies rb2.serve.identity.UserDirectory structurally — same two
                 # methods, already returning DirectoryUser. No adapter needed.
                 directory=AuthSessionStore,
@@ -506,6 +423,7 @@ __all__ = [
     "Principal",
     "RedirectProvider",
     "Session",
+    "LauncherSessionProvider",
     "SessionCookieProvider",
     "SessionStore",
     "SignInProvider",

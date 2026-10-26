@@ -27,6 +27,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Any
 
+from rb2.core.console_permissions import ConsolePermission
 from rb2.core.extension import Extension
 
 from .checks import expected_substring
@@ -107,7 +108,15 @@ def simulations(
         finally:
             await service.stop()
 
-    return Extension(id=EXTENSION_ID, routers=[simulations_router(service)], lifespan=_lifespan)
+    return Extension(
+        id=EXTENSION_ID,
+        console_permissions=(
+            ConsolePermission("admin:simulations:read", "Read simulations"),
+            ConsolePermission("admin:simulations:run", "Run simulations"),
+        ),
+        routers=[simulations_router(service)],
+        lifespan=_lifespan,
+    )
 
 
 __all__ = [

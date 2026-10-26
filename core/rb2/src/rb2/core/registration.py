@@ -90,6 +90,16 @@ class UserContext:
     #: ``/agui`` (``TurnContext.channel_id``, ADR 0171). ``None`` only on a context built by hand.
     channel_id: str | None = None
 
+    #: Launcher console access, resolved for the current project and request.
+    console_permissions: list[str] = field(default_factory=list)
+    console_denies: list[str] = field(default_factory=list)
+    console_role: str | None = None
+
+    def has_console_permission(self, permission: str) -> bool:
+        from .console_permissions import permits
+
+        return permits(self.console_permissions, self.console_denies, permission)
+
 
 @dataclass(frozen=True)
 class AgentRegistration:
@@ -348,6 +358,9 @@ def user_context_from(ctx: TurnContext) -> UserContext:
         email=principal.email if principal else None,
         groups=list(principal.groups) if principal else [],
         roles=list(principal.roles) if principal else [],
+        console_permissions=list(principal.console_permissions) if principal else [],
+        console_denies=list(principal.console_denies) if principal else [],
+        console_role=principal.console_role if principal else None,
         # Off the turn's own slot rather than the principal: a scope is resolved per turn by the
         # extension that owns the catalog, and core only carries the answer to whoever gates on it.
         scopes=sorted(scopes_of(ctx) or ()),

@@ -30,7 +30,9 @@ One Pydantic AI agent, every seam the framework offers. The guided tour, top to 
     this turn's after-phase labels.
 7.  **UI config** — welcome, starter chips, themes, the ``plan_tool`` frontend plugin (folds
     ``update_plan`` calls into a live plan card), and uploads — all served from ``GET /api/config``.
-8.  **Zero-code features** you get by serving at all: embedded-database-backed dual history + replay
+8.  **Console tools** (ADR 0169) — ``rb2.tool_console`` hands the concierge's own tools to the
+    launcher console's **Tools** page, where an operator reads each contract and calls it.
+9.  **Zero-code features** you get by serving at all: embedded-database-backed dual history + replay
     (ADR 0002), message feedback + bug reports (ADR 0016), Google SSO when
     ``GOOGLE_CLIENT_ID``/``GOOGLE_CLIENT_SECRET``/``BASE_URL`` are set, OpenTelemetry/Langfuse
     when ``rb2-otel`` is installed and ``OTEL_ENABLED`` is truthy (ADR 0012), reactive
@@ -62,7 +64,9 @@ import os
 import secrets
 import sys
 from collections.abc import AsyncIterator
+from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import rb2
@@ -81,15 +85,19 @@ from agent import (
     concierge_agent,
     concierge_brief,
     research_dimension,
+    save_itinerary,
+    update_plan,
+    web_search,
 )
 from pydantic_ai import AgentRunResultEvent
 from pydantic_ai.messages import AgentStreamEvent, BinaryContent, ModelMessage
-from rb2 import Epilogue, annotations_card, text_message
+from rb2 import ConsoleTool, Epilogue, ToolSpec, annotations_card, text_message
 from rb2.config import base_url
 from rb2.auth.embed_tokens import mint_embed_token
 from rb2.adapters.pydantic import build_tools
 from rb2.annotations import Annotator, TurnText, single_label
 from rb2.annotations.serve import annotations, before_labels
+from rb2.auth import DeveloperSignInProvider, auth, installed_providers_from_env
 from rb2.config import base_url, configured
 from rb2.connections import connections
 from rb2.connections import GOOGLE, OAuth2Resolver, connections
@@ -101,6 +109,25 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "_shared"))
 from calendar_tools import GoogleCalendarTools  # noqa: E402  # ty: ignore[unresolved-import]
 
 app = rb2.create_app()
+
+# Behind the launcher (`mise run dev`) sign-in is the launcher's, and this directory's `ragbits.toml`
+# offers a developer sign-in there (ADR 0167). Declaring `DeveloperSignInProvider` is the
+# application's half: undeclared, the login hook refuses it. Without a launcher it offers no button,
+# and it refuses every sign-in while BASE_URL is not local. The installed issuers (Google, when its
+# variables are set) stay as installing rb2-auth alone would configure them.
+#
+# The developer page's roles are the application's; the hook automatically
+# names the launcher console role (ADR 0188), so a developer described as `admin` administers
+# the console too. Everyone else gets no opinion, and the role an operator set stands.
+app.use(
+    auth(
+        providers=[*installed_providers_from_env(), DeveloperSignInProvider()],
+        console_role=lambda user: "admin" if "admin" in user.metadata.get("roles", ()) else None,
+    )
+)
+
+#: Set by the launcher on every process it supervises; there the developer sign-in is the way in.
+UNDER_LAUNCHER = os.environ.get("RAGBITS_LAUNCHER") == "1"
 
 # Every Google-backed piece (SSO sign-in, the calendar connection) needs GOOGLE_CLIENT_ID/
 # GOOGLE_CLIENT_SECRET. Declaring the connection without them would fail the framework's boot-time
@@ -128,13 +155,14 @@ if GOOGLE_CONFIGURED:
     app.use(conns)
 else:
     conns = None
-    print(
-        "WARNING: GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET are not set — starting without Google.\n"
-        "         Google SSO sign-in and the Google Calendar connection are disabled; use the\n"
-        "         invitation link printed below to open the app. Set the credentials in .env to\n"
-        "         enable sign-in and the calendar capability.",
-        file=sys.stderr,
-    )
+    if not UNDER_LAUNCHER:
+        print(
+            "WARNING: GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET are not set — starting without Google.\n"
+            "         Google SSO sign-in and the Google Calendar connection are disabled; use the\n"
+            "         invitation link printed below to open the app. Set the credentials in .env to\n"
+            "         enable sign-in and the calendar capability.",
+            file=sys.stderr,
+        )
 
 
 def _uploaded_files(agui_history: list[Any]) -> list[BinaryContent]:
@@ -280,6 +308,43 @@ async def booking_nudge(epilogue: Epilogue) -> list[BaseEvent]:
 app.set_epilogue(annotations_card, booking_nudge, classify_inline=True)
 
 
+# --- Console tools: the concierge's own tools on the console's Tools page (ADR 0169) ------------
+
+# `update_plan` reads its plan off the run's deps; a console call gets a fresh scratchpad.
+_DECLARATIONS = {
+    "web_search": rb2.declare_tool(web_search, name="web_search"),
+    "update_plan": rb2.declare_tool(update_plan, name="update_plan", hidden_parameters={"ctx"}),
+    "save_itinerary": rb2.declare_tool(save_itinerary, name="save_itinerary"),
+}
+_TITLES = {"web_search": "Search the web", "update_plan": "Update the plan", "save_itinerary": "Save the itinerary"}
+
+
+class ConciergeTools:
+    """The concierge agent's tools, listed and called from the launcher console.
+
+    The Google Calendar tools are left out: they act with one user's connected credential, and the
+    console's operator is not a user of this app with a grant to act on.
+    """
+
+    async def tools(self) -> list[ConsoleTool]:
+        return [
+            ConsoleTool(declaration, title=_TITLES[name], group="Concierge")
+            for name, declaration in _DECLARATIONS.items()
+        ]
+
+    async def bind(self, name: str, operator: str | None) -> ToolSpec | None:
+        declaration = _DECLARATIONS.get(name)
+        if declaration is None:
+            return None
+        if name == "update_plan":
+            return declaration.bind(partial(update_plan, SimpleNamespace(deps=TripDeps())))
+        # Outside a served turn `save_itinerary` delivers nothing: emit_artifact warns and ignores it.
+        return declaration.bind(web_search if name == "web_search" else save_itinerary)
+
+
+app.use(rb2.tool_console(ConciergeTools()))
+
+
 # --- UI config: the web channel's, served from GET /api/config (ADR 0168) -------------------------
 
 # Serve the built chat UI same-origin with the API: one host means the OAuth2 session cookie set
@@ -311,7 +376,6 @@ app.add_channel(
     )
     .set_themes(["deepsense", "deepsense-dark", "default"], default="deepsense")
     .set_frontend(CHAT_DIST if (CHAT_DIST / "index.html").is_file() else os.environ.get("RAGBITS_FRONTEND_DIST"))
-    .set_console_url(os.environ.get("RAGBITS_CONSOLE_URL"))
 )
 # The application's, not the web channel's: the request gate judges every turn against it, and the
 # web channel publishes it as the composer's file picker. Uploads ride the trailing user message.
@@ -350,6 +414,6 @@ def _print_invitation_link() -> None:
 
 
 if __name__ == "__main__":
-    if not GOOGLE_CONFIGURED:
+    if not GOOGLE_CONFIGURED and not UNDER_LAUNCHER:
         _print_invitation_link()
     app.run()

@@ -24,12 +24,12 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
+from launcher_credential import signed_user_headers
 from rb2.auth import extension as auth_extension
 from rb2.auth.session_store import AuthSessionStore
 from rb2.auth.tables import ADDRESSES, USERS
 from rb2.connections import GOOGLE, OAuth2Resolver, authorized_for, connection_scope
 from rb2.connections import connections as connections_catalog
-from rb2.connections import connections
 from rb2.connections.base import ConnectionSpec
 from rb2.connections.store import ConnectionGrantStore
 from rb2.connections.tools import connection_credential, resolve_connected_tools
@@ -162,7 +162,7 @@ def client(monkeypatch, tenant, db_conn, catalog):
 
 
 def _bearer(user_id: str) -> dict[str, str]:
-    return {"Authorization": f"Bearer {mint_embed_token(user_id=user_id, tenant_key=user_id, secret=_EMBED_SECRET)}"}
+    return signed_user_headers(user_id, user_id)
 
 
 def _request(db_conn):
@@ -454,3 +454,8 @@ async def test_an_idp_group_named_like_the_scope_unlocks_nothing(db_conn, direct
     assert principal.groups == [_GATE, "admin"]  # the IdP's names survive, untouched
     assert principal.roles == []  # and reach nothing that decides
     assert authorized_for(catalog.connections()["google-drive"], principal.roles) is False
+
+
+@pytest.fixture(autouse=True)
+def launcher_application_identity(application_launcher):
+    return application_launcher

@@ -21,12 +21,12 @@ import httpx
 import pytest
 import respx
 from fastapi.testclient import TestClient
+from launcher_credential import signed_user_headers
 from rb2.core.capability import Capability, reset_turn_capabilities, set_turn_capabilities
 from rb2.core.registration import UserContext
 from rb2.serve.app import build_fastapi_app
 from rb2.web import WebChannel
 from rb2.auth import extension as auth_extension
-from rb2.connections import connections
 from rb2.connections import (
     GOOGLE,
     ConnectionGrantStore,
@@ -625,8 +625,7 @@ def conn_client(monkeypatch, tenant, db_conn):
 
 
 def _bearer(user_id: str) -> dict[str, str]:
-    token = mint_embed_token(user_id=user_id, tenant_key=user_id, secret=_EMBED_SECRET)
-    return {"Authorization": f"Bearer {token}"}
+    return signed_user_headers(user_id, user_id)
 
 
 def test_list_connections_requires_auth(conn_client):
@@ -2495,7 +2494,7 @@ def test_an_unidentified_caller_is_refused_by_every_connections_route(conn_clien
     response = getattr(conn_client, method)(path, headers=_bearer(""))
 
     assert response.status_code == 401
-    assert "identified user" in response.json()["detail"]
+    assert "launcher" in response.json()["detail"].lower()
 
 
 def test_an_unidentified_caller_cannot_read_another_users_grant(conn_client, db_conn, conn_user):
@@ -2571,3 +2570,8 @@ async def test_every_adapter_edge_survives_an_app_with_no_connections(conn_user)
     assert await _under_capability(None, user, openai_tools) == []
     assert await _under_capability(None, user, ragbits_tools) == []
     assert await _under_capability(None, user, claude_tools) == (None, [])  # Claude's edge answers (server, allowed)
+
+
+@pytest.fixture(autouse=True)
+def launcher_application_identity(application_launcher):
+    return application_launcher

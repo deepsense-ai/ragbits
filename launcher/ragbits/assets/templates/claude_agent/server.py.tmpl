@@ -33,10 +33,9 @@ app = rb2.create_app()
 # channel is here because it is added here: none is on by default.
 app.add_channel(
     WebChannel()
-    # The launcher hands down the built chat UI and its console's URL; the web channel reads
-    # nothing from the environment itself, so pass them on (unset: headless, no console link).
+    # The launcher hands down the built chat UI; the web channel reads nothing from the
+    # environment itself, so pass it on (unset: headless).
     .set_frontend(os.environ.get("RAGBITS_FRONTEND_DIST"))
-    .set_console_url(os.environ.get("RAGBITS_CONSOLE_URL"))
     .set_welcome(
         title="{{name}} is up",
         message=(

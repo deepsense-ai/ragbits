@@ -1411,7 +1411,7 @@ fn agent_live(
 
 /// `timeout` comes from the active provider: reaching a child process on loopback and reaching a
 /// pod across a cluster network are not the same budget (`provider::Timeouts`).
-async fn fetch_agent_json(
+pub(crate) async fn fetch_agent_json(
     client: &crate::proxy::HttpClient,
     upstream: &crate::upstream::Upstream,
     path: &str,
@@ -2317,6 +2317,19 @@ pub async fn login(
                 return (StatusCode::FORBIDDEN, "application refused sign-in").into_response()
             }
         };
+    let account = match apply_login_role(
+        &state,
+        account,
+        application.as_ref().and_then(|profile| profile.console_role.clone()),
+    )
+    .await
+    {
+        Ok(account) => account,
+        Err("unavailable") => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+        Err(_) => {
+            return (StatusCode::FORBIDDEN, "application refused console role").into_response()
+        }
+    };
     let ttl = session_ttl(&state).await;
     let registry = state.registry.clone();
     let minted = {
@@ -2353,9 +2366,7 @@ pub async fn login(
     .into_response();
     let max_age = admin_accounts::max_age_secs(ttl);
     let mut response = set_session_cookie(response, &session, max_age, secure);
-    if crate::shared_auth::enabled(&state).await {
-        crate::shared_auth::cookie(&mut response, &session, max_age, secure);
-    }
+    crate::shared_auth::cookie(&mut response, &session, max_age, secure);
     response
 }
 
@@ -2586,9 +2597,7 @@ pub async fn change_own_password(
                 max_age,
                 secure,
             );
-            if crate::shared_auth::enabled(&state).await {
-                crate::shared_auth::cookie(&mut response, &session, max_age, secure);
-            }
+            crate::shared_auth::cookie(&mut response, &session, max_age, secure);
             response
         }
         Err(err) => {
@@ -3007,13 +3016,20 @@ pub async fn set_admin_password(
 /// Server-driven on purpose: the role builder renders whatever arrives here, so a permission added
 /// to `crate::admin_permissions` reaches the console without a second edit in TypeScript, and the
 /// console can never offer a tick-box for a permission no route checks.
-pub async fn list_permissions() -> Json<serde_json::Value> {
+pub async fn list_permissions(State(state): State<AppState>) -> Response {
+    let catalogue = match admin_permissions::catalogue(&state).await {
+        Ok(catalogue) => catalogue,
+        Err(error) => {
+            return (StatusCode::SERVICE_UNAVAILABLE, format!("{error:#}\n")).into_response()
+        }
+    };
     Json(serde_json::json!({
-        "permissions": admin_permissions::CATALOGUE,
+        "permissions": catalogue,
         // Which two a role needs before its holder can restore anyone else — what the console
         // warns about before an operator saves a role edit that would strand the launcher.
         "governing": admin_permissions::GOVERNING,
     }))
+    .into_response()
 }
 
 /// `GET /api/roles` — every role, with how many console users hold each.
@@ -3064,7 +3080,16 @@ pub async fn create_role(State(state): State<AppState>, Json(body): Json<RoleBod
             return (StatusCode::UNPROCESSABLE_ENTITY, format!("{err:#}\n")).into_response()
         }
     };
-    let grants = match admin_roles::valid_grants(&body.grants.unwrap_or_default()) {
+    let catalogue = match admin_permissions::catalogue(&state).await {
+        Ok(catalogue) => catalogue,
+        Err(error) => {
+            return (StatusCode::SERVICE_UNAVAILABLE, format!("{error:#}\n")).into_response()
+        }
+    };
+    let grants = match admin_roles::valid_grants_with_catalogue(
+        &body.grants.unwrap_or_default(),
+        &catalogue,
+    ) {
         Ok(grants) => grants,
         Err(err) => {
             return (StatusCode::UNPROCESSABLE_ENTITY, format!("{err:#}\n")).into_response()
@@ -3115,7 +3140,18 @@ pub async fn update_role(
     let Ok(id) = admin_roles::valid_id(&id) else {
         return (StatusCode::NOT_FOUND, "no console role with that id\n").into_response();
     };
-    let grants = match body.grants.as_deref().map(admin_roles::valid_grants).transpose() {
+    let catalogue = match admin_permissions::catalogue(&state).await {
+        Ok(catalogue) => catalogue,
+        Err(error) => {
+            return (StatusCode::SERVICE_UNAVAILABLE, format!("{error:#}\n")).into_response()
+        }
+    };
+    let grants = match body
+        .grants
+        .as_deref()
+        .map(|grants| admin_roles::valid_grants_with_catalogue(grants, &catalogue))
+        .transpose()
+    {
         Ok(grants) => grants,
         Err(err) => {
             return (StatusCode::UNPROCESSABLE_ENTITY, format!("{err:#}\n")).into_response()
@@ -3213,7 +3249,18 @@ pub async fn set_admin_overrides(
     Json(body): Json<OverridesBody>,
 ) -> Response {
     let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
-    let overrides = match admin_roles::valid_overrides(&body.overrides, &principal.subject, &now) {
+    let catalogue = match admin_permissions::catalogue(&state).await {
+        Ok(catalogue) => catalogue,
+        Err(error) => {
+            return (StatusCode::SERVICE_UNAVAILABLE, format!("{error:#}\n")).into_response()
+        }
+    };
+    let overrides = match admin_roles::valid_overrides_with_catalogue(
+        &catalogue,
+        &body.overrides,
+        &principal.subject,
+        &now,
+    ) {
         Ok(overrides) => overrides,
         Err(err) => {
             return (StatusCode::UNPROCESSABLE_ENTITY, format!("{err:#}\n")).into_response()
@@ -3267,9 +3314,43 @@ fn to_landing(query: &str, application: bool, secure: bool) -> Response {
     response
 }
 
-/// The loopback origin to restart a sign-in on, when this request arrived on another spelling of
-/// loopback (`localhost`, `[::1]`) than the one the redirect URI is built on. `None` when the
-/// deployment states a `public_url` — the edge owns the host there — or the host already matches.
+/// Send a browser that navigated to another spelling of loopback (`127.0.0.1`, `[::1]`) to the
+/// one this launcher publishes ([`crate::config::loopback_origin`]), path and query kept.
+///
+/// The two spellings are two cookie jars, so a session set on one is missing on the other, and a
+/// sign-in begun on one returns on the redirect URI's host without its state cookie. Only
+/// navigations move: a page served from the canonical host only ever fetches from it, and the
+/// calls from this machine's own processes — an instance reading its configuration, the CLI —
+/// keep `127.0.0.1`, the address the launcher binds. A deployment that states a `public_url`
+/// owns its host at the edge and is left alone.
+pub async fn to_loopback_origin(
+    State(state): State<AppState>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let navigation = matches!(*request.method(), hyper::Method::GET | hyper::Method::HEAD)
+        && match request.headers().get("sec-fetch-mode").and_then(|value| value.to_str().ok()) {
+            Some(mode) => mode == "navigate",
+            None => request
+                .headers()
+                .get(hyper::header::ACCEPT)
+                .and_then(|value| value.to_str().ok())
+                .is_some_and(|accept| accept.contains("text/html")),
+        };
+    if navigation {
+        if let Some(origin) =
+            canonical_loopback(request.headers(), state.public_url.as_deref(), state.server_port)
+        {
+            let path = request.uri().path_and_query().map_or("/", |path| path.as_str());
+            return axum::response::Redirect::temporary(&format!("{origin}{path}")).into_response();
+        }
+    }
+    next.run(request).await
+}
+
+/// The loopback origin to move this request to, when it arrived on another spelling of loopback
+/// than the one the launcher publishes. `None` when the deployment states a `public_url` — the
+/// edge owns the host there — or the host already matches.
 fn canonical_loopback(
     headers: &hyper::HeaderMap,
     public_url: Option<&str>,
@@ -3283,7 +3364,7 @@ fn canonical_loopback(
         Some((bracketed, _)) => bracketed.trim_start_matches('['),
         None => host.split(':').next().unwrap_or(host),
     };
-    matches!(name, "localhost" | "::1").then(|| format!("http://127.0.0.1:{port}"))
+    matches!(name, "127.0.0.1" | "::1").then(|| crate::config::loopback_origin(port))
 }
 
 #[cfg(test)]
@@ -3297,20 +3378,20 @@ mod canonical_loopback_tests {
     }
 
     #[test]
-    fn a_loopback_alias_restarts_on_the_redirect_uri_host() {
-        for alias in ["localhost:8000", "localhost", "[::1]:8000", "[::1]"] {
+    fn a_loopback_alias_moves_to_the_published_host() {
+        for alias in ["127.0.0.1:8000", "127.0.0.1", "[::1]:8000", "[::1]"] {
             assert_eq!(
                 canonical_loopback(&host(alias), None, 8000).as_deref(),
-                Some("http://127.0.0.1:8000"),
+                Some("http://localhost:8000"),
                 "{alias}"
             );
         }
     }
 
     #[test]
-    fn the_redirect_uri_host_or_a_public_url_is_left_alone() {
-        assert_eq!(canonical_loopback(&host("127.0.0.1:8000"), None, 8000), None);
-        assert_eq!(canonical_loopback(&host("localhost:8000"), Some("https://x.test"), 8000), None);
+    fn the_published_host_or_a_public_url_is_left_alone() {
+        assert_eq!(canonical_loopback(&host("localhost:8000"), None, 8000), None);
+        assert_eq!(canonical_loopback(&host("127.0.0.1:8000"), Some("https://x.test"), 8000), None);
     }
 }
 
@@ -3327,29 +3408,16 @@ pub async fn console_login(
     axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>,
     Path(provider): Path<String>,
     Query(query): Query<SignInQuery>,
-    axum::extract::RawQuery(query_string): axum::extract::RawQuery,
     headers: hyper::HeaderMap,
 ) -> Response {
     let Some(provider) = state.console_providers.by_name(&provider) else {
         return (StatusCode::NOT_FOUND, "no such sign-in provider\n").into_response();
     };
     let public_url = state.config.read().await.server.public_url.clone();
-    if let Some(canonical) = canonical_loopback(&headers, public_url.as_deref(), state.server_port)
-    {
-        // The state cookie is host-bound and the callback returns to the redirect URI's host: a
-        // flow begun on `localhost` would come back to `127.0.0.1` without it and be refused as
-        // malformed. Begin it on the callback's host instead.
-        let query = query_string.map(|q| format!("?{q}")).unwrap_or_default();
-        return axum::response::Redirect::to(&format!(
-            "{canonical}/api/auth/login/{}{query}",
-            provider.name()
-        ))
-        .into_response();
-    }
     if provider.is_developer() {
         // No issuer to send the browser to: the developer sign-in is the launcher's own page
         // (ADR 0167), which finishes at `POST /api/auth/developer/sign-in`.
-        let application = query.application && crate::shared_auth::enabled(&state).await;
+        let application = query.application;
         return axum::response::Redirect::to(crate::developer_sign_in::page_path(application))
             .into_response();
     }
@@ -3378,7 +3446,7 @@ pub async fn console_login(
         .await
     {
         Ok(authorization) => {
-            if query.application && crate::shared_auth::enabled(&state).await {
+            if query.application {
                 state.console_providers.pending.for_application(&authorization.state);
             }
             // Mirror the state into a cookie so the callback can prove the same browser began
@@ -3523,8 +3591,8 @@ pub async fn console_callback(
     .await
 }
 
-/// Hand a signed-in browser its session: the console cookie, the shared one when shared
-/// authentication is on, and the one-flow state and setup cookies cleared. One place, so the
+/// Hand a signed-in browser its shared application/console session, clearing the one-flow
+/// state and setup cookies. One place, so the
 /// redirect callback and the developer sign-in (ADR 0167) cannot drift in what they set.
 pub(crate) async fn with_session_cookies(
     state: &AppState,
@@ -3536,10 +3604,36 @@ pub(crate) async fn with_session_cookies(
     let mut response = set_session_cookie(response, session, max_age, secure);
     append_cookie(&mut response, &oidc_state_clear(secure));
     clear_setup_cookie(&mut response, secure);
-    if crate::shared_auth::enabled(state).await {
-        crate::shared_auth::cookie(&mut response, session, max_age, secure);
-    }
+    crate::shared_auth::cookie(&mut response, session, max_age, secure);
     response
+}
+
+/// Apply a hook role through the guarded account update for every sign-in method.
+async fn apply_login_role(
+    state: &AppState,
+    mut account: admin_accounts::Account,
+    role: Option<String>,
+) -> Result<admin_accounts::Account, &'static str> {
+    if let Some(role) = role.filter(|role| *role != account.role) {
+        let registry = state.registry.clone();
+        let subject = account.subject.clone();
+        let update = admin_accounts::AccountUpdate { role: Some(role), ..Default::default() };
+        match write_off_runtime(move || admin_accounts::update_account(&registry, &subject, update))
+            .await
+        {
+            Ok(admin_accounts::WriteOutcome::Done(updated)) => account = updated,
+            Ok(admin_accounts::WriteOutcome::LastAdmin) => tracing::warn!(
+                subject = %account.subject, "keeping the last governing console role despite the application's login hook"
+            ),
+            Ok(admin_accounts::WriteOutcome::NoSuchRole(_)) => return Err("application_refused"),
+            Ok(_) => return Err("application_refused"),
+            Err(error) => {
+                tracing::error!("cannot apply the login hook's console role: {error:#}");
+                return Err("unavailable");
+            }
+        }
+    }
+    Ok(account)
 }
 
 /// Everything after an identity is known, for every sign-in that ends at a launcher session: the
@@ -3577,22 +3671,8 @@ pub(crate) async fn establish_session(
             Err(_) => return Err("unavailable"),
         }
     }
-    // ADR 0151: under `roles_from_hook` the application's answer names the console role — for the
-    // first account too, which is how a deployment with nobody at the logs gets its owner.
-    let roles_from_hook = state
-        .config
-        .read()
-        .await
-        .server
-        .console_auth
-        .as_ref()
-        .and_then(|auth| auth.shared.as_ref())
-        .is_some_and(|shared| shared.roles_from_hook);
-    let hook_role = if roles_from_hook {
-        application.as_ref().and_then(|profile| profile.console_role.clone())
-    } else {
-        None
-    };
+    // ADR 0188: an application's hook role is authoritative whenever it supplies one.
+    let hook_role = application.as_ref().and_then(|profile| profile.console_role.clone());
     let mut claim = admin_accounts::account_for_claim(
         &state.registry,
         provider,
@@ -3666,32 +3746,7 @@ pub(crate) async fn establish_session(
             return Err("unavailable");
         }
     };
-    // The hook's role is applied through the same guarded write an operator's edit takes, so an
-    // unknown role is refused and the last governing account is never demoted (ADR 0151).
-    if let Some(role) = hook_role.filter(|role| *role != account.role) {
-        let registry = state.registry.clone();
-        let subject = account.subject.clone();
-        let update = admin_accounts::AccountUpdate { role: Some(role), ..Default::default() };
-        match write_off_runtime(move || admin_accounts::update_account(&registry, &subject, update))
-            .await
-        {
-            Ok(admin_accounts::WriteOutcome::Done(updated)) => account = updated,
-            Ok(admin_accounts::WriteOutcome::LastAdmin) => tracing::warn!(
-                subject = %account.subject,
-                "keeping the last governing console role despite the application's login hook"
-            ),
-            Ok(admin_accounts::WriteOutcome::NoSuchRole(role)) => tracing::warn!(
-                subject = %account.subject,
-                role = %role,
-                "the application's login hook named a console role this launcher does not hold"
-            ),
-            Ok(admin_accounts::WriteOutcome::Missing) => {}
-            Err(err) => {
-                tracing::error!("cannot apply the login hook's console role: {err:#}");
-                return Err("unavailable");
-            }
-        }
-    }
+    account = apply_login_role(state, account, hook_role).await?;
     let ttl = session_ttl(state).await;
     let session = {
         let registry = state.registry.clone();
@@ -3839,7 +3894,7 @@ mod cookie_tests {
                     .unwrap()
                     .projects;
             config.server.console_auth = Some(crate::config::ConsoleAuthConfig {
-                shared: Some(crate::shared_auth::Config::default()),
+                allowed_domains: vec![],
                 providers: vec![],
                 session_ttl_hours: Some(720),
             });
@@ -5769,9 +5824,7 @@ pub async fn setup_password(
                     if secure { "; Secure" } else { "" }
                 ),
             );
-            if crate::shared_auth::enabled(&state).await {
-                crate::shared_auth::cookie(&mut response, &session, max_age, secure);
-            }
+            crate::shared_auth::cookie(&mut response, &session, max_age, secure);
             response
         }
         Err(_) => (

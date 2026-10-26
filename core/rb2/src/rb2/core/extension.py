@@ -57,6 +57,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from .capability import CapabilityProvider
 from .channel import Channel
+from .console_permissions import ConsolePermission
 from .hooks import TurnHooks
 
 if TYPE_CHECKING:
@@ -177,6 +178,8 @@ class Extension:
     #: Lifespans that must start before this one (ADR 0137). Dependencies must be enabled
     #: extensions with lifespans. This affects resource ownership only, never turn-hook order.
     lifespan_after: tuple[str, ...] = ()
+    #: Console actions owned by this extension, published to the launcher's permission catalogue.
+    console_permissions: tuple[ConsolePermission, ...] = ()
 
 
 def normalize_extensions(extensions: Mapping[str, Extension]) -> dict[str, Extension]:
@@ -197,6 +200,13 @@ def normalize_extensions(extensions: Mapping[str, Extension]) -> dict[str, Exten
             )
         if registered_id != extension.id:
             raise ValueError(f"extension map key {registered_id!r} does not match Extension.id {extension.id!r}")
+        seen_permissions: set[str] = set()
+        for permission in extension.console_permissions:
+            if not permission.id.startswith(f"admin:{extension.id}:"):
+                raise ValueError(f"{extension.id}: console permission {permission.id!r} must belong to its extension")
+            if permission.id in seen_permissions:
+                raise ValueError(f"{extension.id}: duplicate console permission {permission.id!r}")
+            seen_permissions.add(permission.id)
         normalized[extension.id] = extension
     return dict(sorted(normalized.items()))
 

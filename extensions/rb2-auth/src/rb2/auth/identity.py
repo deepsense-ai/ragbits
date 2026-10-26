@@ -1,10 +1,11 @@
-"""What this package contributes to :mod:`rb2.serve.identity`: two ways to recognize a caller,
+"""What this package contributes to :mod:`rb2.serve.identity`: three ways to recognize a caller,
 and the request-free half of the seam for a channel that has no request from the person (ADR 0186).
 
-An embedded widget presents ``Authorization: Bearer <embed-token>``; a signed-in browser presents
-the ``session_id`` cookie. Bearer is checked first — the widget case needs no login round trip of
-its own, and a page that sends both means the host minted a token for a specific user, which is
-more specific than whatever session the browser happens to be carrying. A Slack message presents
+An embedded widget presents ``Authorization: Bearer <embed-token>``; a browser signed in through a
+launcher that owns sign-in arrives with the launcher's signed ``x-ragbits-user-token`` (ADR 0144); a
+browser signed in here presents the ``session_id`` cookie. Bearer is checked first — the widget case
+needs no login round trip of its own, and a page that sends both means the host minted a token for a
+specific user, which is more specific than whatever session the browser happens to be carrying. A Slack message presents
 neither: the channel hands the runtime the transport's ``(provider, subject)`` and
 :class:`LinkedIdentityDirectory` answers from ``auth/identities`` — the same table a sign-in links
 through — with the same three outcomes.
@@ -28,7 +29,15 @@ from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from fastapi import Request
-from rb2.serve.identity import Absent, IdentityOutcome, LinkRefused, Principal, Rejected, Resolved
+from rb2.serve.identity import (
+    Absent,
+    IdentityOutcome,
+    LauncherIdentityProvider,
+    LinkRefused,
+    Principal,
+    Rejected,
+    Resolved,
+)
 
 from .config import embed_signing_secret
 from .credentials import normalize_email
@@ -43,6 +52,11 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _BEARER_PREFIX = "bearer "
+
+#: Where the launcher's proxy names the signed-in person's application session (ADR 0144), and the
+#: scope it signs that assertion for — distinct from every launcher administration credential.
+LAUNCHER_USER_HEADER = "x-ragbits-user-token"
+LAUNCHER_USER_SCOPE = "application-user"
 
 
 async def _with_project_access(request: Request, principal: Principal) -> IdentityOutcome:
@@ -136,30 +150,84 @@ class SessionCookieProvider:
         session_id = request.cookies.get("session_id")
         if not session_id:
             return Absent()
-        try:
-            session = await session_store(request.app).get_session(session_id)
-        except Exception:
-            # Reported as unavailable rather than as a bad session, which is what the OAuth2
-            # backend's `validate_session` used to fold this into. A storage blip is not a reason
-            # to tell every signed-in browser its cookie is invalid — that reads as a mass sign-out
-            # and sends everyone back through a login that will fail the same way.
-            logger.exception("Session lookup failed")
-            return Rejected("Session storage is unavailable", status_code=503)
-        if session is None:
-            return Rejected("Invalid or expired session")
-        user = session.user
-        return await _with_project_access(
-            request,
-            Principal(
-                user_id=user.user_id,
-                # Decided once, at authentication time (see OAuth2Provider.tenant_key_for) — never
-                # re-derived here from a claim that may since have changed.
-                tenant_key=str(user.metadata.get("tenant_key") or user.user_id),
-                email=user.email,
-                email_verified=claim_is_true(user.metadata.get("verified_email")),
-                groups=list(user.groups),
-            ),
+        return await _session_principal(request, session_id)
+
+
+class LauncherSessionProvider:
+    """The browser signed in through a launcher that owns sign-in (ADR 0144).
+
+    The launcher keeps the browser's cookie to itself and hands this instance a short-lived Ed25519
+    assertion instead, naming the application session the login hook wrote here
+    (:mod:`rb2.auth.launcher_login`). Verified for this instance and the ``application-user``
+    scope before a byte of it is read; the session it names is then read like a cookie's. Without
+    this, the session every shared sign-in creates was unreachable: signed in at the launcher, then
+    401 from the application on the next request.
+
+    A presented assertion is verified against the launcher's public key. An invalid credential
+    is rejected rather than falling through to another identity.
+    """
+
+    async def resolve(self, request: Request) -> IdentityOutcome:
+        outcome = await LauncherIdentityProvider().resolve(request)
+        if not isinstance(outcome, Resolved):
+            return outcome
+        assertion = outcome.principal
+        if assertion.application_session_id:
+            outcome = await _session_principal(request, assertion.application_session_id)
+            if not isinstance(outcome, Resolved):
+                return outcome
+            principal = outcome.principal
+            if principal.user_id != assertion.user_id:
+                return Rejected("Launcher application account mismatch")
+        else:
+            if getattr(request.app.state, "auth_requires_hook", False):
+                return Rejected("This application requires its launcher login hook")
+            outcome = await _with_project_access(request, assertion)
+            if not isinstance(outcome, Resolved):
+                return outcome
+            principal = outcome.principal
+        return Resolved(
+            replace(
+                principal,
+                console_permissions=assertion.console_permissions,
+                console_denies=assertion.console_denies,
+                console_role=assertion.console_role,
+                application_session_id=assertion.application_session_id,
+            )
         )
+
+
+async def _session_principal(request: Request, session_id: str) -> IdentityOutcome:
+    """The person an ``auth/sessions`` row names, however the request came to name it.
+
+    Reads the row directly rather than routing through ``auth_config.backend(...)``: the OAuth2
+    callback, the password login and the launcher's login hook all write the same row and differ
+    only in how they decided to write it.
+    """
+    try:
+        session = await session_store(request.app).get_session(session_id)
+    except Exception:
+        # Reported as unavailable rather than as a bad session, which is what the OAuth2
+        # backend's `validate_session` used to fold this into. A storage blip is not a reason
+        # to tell every signed-in browser its cookie is invalid — that reads as a mass sign-out
+        # and sends everyone back through a login that will fail the same way.
+        logger.exception("Session lookup failed")
+        return Rejected("Session storage is unavailable", status_code=503)
+    if session is None:
+        return Rejected("Invalid or expired session")
+    user = session.user
+    return await _with_project_access(
+        request,
+        Principal(
+            user_id=user.user_id,
+            # Decided once, at authentication time (see OAuth2Provider.tenant_key_for) — never
+            # re-derived here from a claim that may since have changed.
+            tenant_key=str(user.metadata.get("tenant_key") or user.user_id),
+            email=user.email,
+            email_verified=claim_is_true(user.metadata.get("verified_email")),
+            groups=list(user.groups),
+        ),
+    )
 
 
 class LinkedIdentityDirectory:

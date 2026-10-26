@@ -123,7 +123,8 @@ def test_a_launcher_provider_needs_no_client_to_admit_the_launchers_sign_in(_cle
     restored = asyncio.run(AuthSessionStore(db_conn, user_model=_AcmeUser).get_session(response.json()["session_id"]))
     assert restored is not None
     assert (restored.user.department, restored.provider) == ("acme.example", "google")  # type: ignore[attr-defined]
-    assert "oauth2" not in config.get("authentication", {}).get("auth_types", [])
+    assert config["authentication"]["authority"] == "launcher"
+    assert config["authentication"]["providers"] == []
 
 
 def test_the_hook_is_inert_without_a_launcher_signature(_clean_env, db_conn, launcher):
@@ -136,7 +137,6 @@ def test_the_hook_is_inert_without_a_launcher_signature(_clean_env, db_conn, lau
 @pytest.mark.parametrize(
     ("login", "status"),
     [
-        (_login(provider="password"), 403),
         (_login(provider="corp"), 403),
         (_login(email_verified=False), 403),
         (_login(email="eve@blocked.example"), 403),
@@ -221,3 +221,29 @@ def test_two_identity_contributors_are_still_refused(_clean_env, db_conn):
         build_fastapi_app(
             adapters={}, db=db_conn, extensions={"auth": auth(providers=[_google()]), "app_identity": _app_identity()}
         )
+
+
+def test_a_role_callback_alone_uses_the_default_launcher_identity(_clean_env, db_conn, launcher):
+    seen = []
+
+    async def on_login(login):
+        seen.append(login.user.user_id)
+
+    with _client(db_conn, console_role=lambda user: "admin", on_login=on_login) as client:
+        profile = client.post(HOOK_PATH, json=_login(provider="company"), headers=launcher.headers(HOOK_SCOPE)).json()
+        assert profile["console_role"] == "admin"
+        assert profile["session_id"] and seen == [profile["user_id"]]
+
+
+def test_a_factory_may_build_the_hook_user_asynchronously(_clean_env, db_conn, launcher):
+    async def factory(claims):
+        return _acme_user(claims)
+
+    provider = LauncherSignInProvider(GoogleOAuth2Provider, user_factory=factory)
+    with _client(db_conn, providers=[provider], user_model=_AcmeUser) as client:
+        response = client.post(HOOK_PATH, json=_login(), headers=launcher.headers(HOOK_SCOPE))
+        assert response.status_code == 200
+        session = asyncio.run(
+            AuthSessionStore(db_conn, user_model=_AcmeUser).get_session(response.json()["session_id"])
+        )
+        assert session.user.department == "acme.example"

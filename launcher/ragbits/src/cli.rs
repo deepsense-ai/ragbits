@@ -296,7 +296,7 @@ pub async fn list(remote: &RemoteArg) -> Result<()> {
             record.port,
             state,
             // `up` serves its one project at the launcher's root.
-            format!("{}/", cfg.instance_facing_url()),
+            format!("{}/", cfg.browser_url()),
             record.path.display()
         );
     }

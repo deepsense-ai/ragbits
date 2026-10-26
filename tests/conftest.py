@@ -156,3 +156,12 @@ def storage_db(tmp_path, request):
             yield database
         finally:
             database.close()
+
+
+@pytest.fixture
+def application_launcher(launcher):
+    """Run application protocol tests with the same signed identity their launcher now supplies."""
+    from launcher_credential import use_application_launcher
+
+    use_application_launcher(launcher)
+    return launcher

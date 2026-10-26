@@ -5,9 +5,9 @@ Runs against the shared embedded database (``db_conn`` fixture). Three layers of
 
 * **Store level** — the access algebra itself: how owner, per-person grant and org link combine into
   one permission, and the pending-share claim.
-* **HTTP with embed tokens** — routing, ownership 404s, the auth-disabled 503, and the end-to-end
+* **HTTP with launcher assertions** — routing, ownership 404s, the auth-disabled 503, and the end-to-end
   "recipient can read (and reply in) a shared conversation, and stops when revoked" behaviour, driven
-  with real embed-token auth like ``test_serve_connections.py`` (sharing is 503'd under
+  with signed launcher identity like ``test_serve_connections.py`` (sharing is 503'd under
   ``RAGBITS_AUTH_DISABLED``, so the dev-principal shortcut ``test_serve_api.py`` uses is unavailable).
 * **HTTP with an email-bearing principal** — embed tokens deliberately carry no email, so the
   claim-on-sign-in flow is driven through a ``get_principal`` dependency override, which is the only
@@ -32,6 +32,7 @@ from ag_ui.core import (
     TextMessageStartEvent,
 )
 from fastapi.testclient import TestClient
+from launcher_credential import signed_user_headers
 from rb2.core.adapter import AppCut, MemoryStamp, TurnContext
 from rb2.core.store import AguiStore, Permission
 from rb2.history import aggregate
@@ -47,7 +48,6 @@ from rb2.history.tables import (
 from rb2.serve.app import build_fastapi_app
 from rb2.serve.configuration import resolve_extensions
 from rb2.serve.identity import Principal, get_principal
-from rb2.connections import connections
 from rb2.auth.session_store import AuthSessionStore
 from rb2.auth.tables import ADDRESSES, USERS
 from rb2.shares.store import (
@@ -799,7 +799,7 @@ def email_client(db_conn, tenant, monkeypatch, stub_adapter):
 
 
 def _bearer(user_id: str, tenant: str) -> dict[str, str]:
-    return {"Authorization": f"Bearer {mint_embed_token(user_id=user_id, tenant_key=tenant, secret=_EMBED_SECRET)}"}
+    return signed_user_headers(user_id, tenant)
 
 
 def _run(thread_id: str, text: str = "hello") -> dict:
@@ -2066,3 +2066,8 @@ def test_an_unverified_email_never_claims_a_pending_share(email_client, tenant):
     # The pending share is still intact for its real recipient.
     as_user("google_new", email="new@acme.com", verified=True)
     assert _replay(client, "c1").status_code == 200
+
+
+@pytest.fixture(autouse=True)
+def launcher_application_identity(application_launcher):
+    return application_launcher

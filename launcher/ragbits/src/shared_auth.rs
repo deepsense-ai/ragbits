@@ -15,38 +15,27 @@ use serde::{Deserialize, Serialize};
 
 pub const COOKIE: &str = "ragbits_session";
 pub const ASSERTION: &str = "x-ragbits-user-token";
+const HOOK_POLICY: TableDefinition<&str, &str> = TableDefinition::new("auth/hook_policy");
 const APPLICATIONS: TableDefinition<&str, &str> = TableDefinition::new("auth/application_sessions");
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct Config {
-    /// Invoke the project's signed /api/launcher/auth/login hook before accepting sign-in.
-    #[serde(default)]
-    pub python_hook: bool,
-    #[serde(default)]
-    pub allowed_domains: Vec<String>,
-    /// Console roles come from the application's login hook (ADR 0151): the `console_role` it
-    /// returns is applied to the account at every shared sign-in, and the first account is created
-    /// from it too. No owner setup link is offered — administrators are expected to arrive through
-    /// the hook. Requires `python_hook`.
-    #[serde(default)]
-    pub roles_from_hook: bool,
-}
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct ApplicationIdentity {
     pub user_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tenant_key: Option<String>,
     pub session_id: String,
     pub email: String,
+    #[serde(default)]
+    pub email_verified: bool,
     pub full_name: String,
-    /// The console role the application asserts for this sign-in (ADR 0151), read only under
-    /// `roles_from_hook`. Absent, the application has no opinion and the account's role stands;
+    /// The console role the application asserts for this sign-in (ADR 0188).
+    /// Absent, the application has no opinion and the account's role stands;
     /// empty, the person holds no console role.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub console_role: Option<String>,
-}
-
-pub async fn enabled(state: &AppState) -> bool {
-    state.config.read().await.server.console_auth.as_ref().is_some_and(|auth| auth.shared.is_some())
+    /// Resolved fresh from launcher accounts; a hook cannot supply these grants.
+    #[serde(default)]
+    pub permissions: crate::admin_roles::Permissions,
 }
 
 /// The hook is fixed to the owned project's host, not a browser-selected URL. OAuth tokens
@@ -57,28 +46,68 @@ pub async fn prepare(
     identity: &crate::console_oidc::ExternalIdentity,
 ) -> Result<Option<ApplicationIdentity>> {
     let config = state.config.read().await;
-    let Some(shared) = config.server.console_auth.as_ref().and_then(|auth| auth.shared.clone())
-    else {
-        return Ok(None);
-    };
-    let (project, record) = config.projects.iter().next().context("no project")?;
-    let (project, record) = (project.clone(), record.clone());
+    let allowed_domains = config
+        .server
+        .console_auth
+        .as_ref()
+        .map(|auth| auth.allowed_domains.clone())
+        .unwrap_or_default();
+    let project =
+        config.projects.iter().next().map(|(name, record)| (name.clone(), record.clone()));
     drop(config);
     if provider != "password" && !identity.email_verified {
         bail!("verified email required");
     }
     let domain = identity.email.rsplit_once('@').map(|(_, domain)| domain).unwrap_or("");
-    if !shared.allowed_domains.is_empty()
-        && !shared.allowed_domains.iter().any(|allowed| allowed.eq_ignore_ascii_case(domain))
+    if !allowed_domains.is_empty()
+        && !allowed_domains.iter().any(|allowed| allowed.eq_ignore_ascii_case(domain))
     {
         bail!("email domain is not admitted");
     }
-    let profile = if shared.python_hook {
-        let instance = state
-            .provider
-            .healthy_upstream(&project, &record)
-            .await
-            .context("authentication hook unavailable")?;
+    let instance = match project {
+        Some((project, record)) => state.provider.healthy_upstream(&project, &record).await,
+        None => None,
+    };
+    let discovered = if let Some(instance) = &instance {
+        let document = crate::admin::fetch_agent_json(
+            &state.client,
+            &instance.upstream,
+            "/api/console/feature-config",
+            Some(&state.identity.mint(&instance.id, crate::identity::Scope::FeaturesRead)),
+            std::time::Duration::from_secs(5),
+        )
+        .await
+        .context("authentication policy unavailable")?;
+        Some(
+            document
+                .pointer("/features/auth/login_hook")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false),
+        )
+    } else {
+        None
+    };
+    // Keep the last successful policy: a stopped hook must never become permission to bypass it.
+    let registry = state.registry.clone();
+    let hook = tokio::task::spawn_blocking(move || -> Result<bool> {
+        if let Some(hook) = discovered {
+            let txn = registry.database().begin_write()?;
+            txn.open_table(HOOK_POLICY)?.insert("required", if hook { "true" } else { "false" })?;
+            txn.commit()?;
+            return Ok(hook);
+        }
+        let txn = registry.database().begin_read()?;
+        let table = match txn.open_table(HOOK_POLICY) {
+            Ok(table) => table,
+            Err(redb::TableError::TableDoesNotExist(_)) => return Ok(false),
+            Err(error) => return Err(error.into()),
+        };
+        let required = table.get("required")?.is_some_and(|value| value.value() == "true");
+        Ok(required)
+    })
+    .await??;
+    let mut profile = if hook {
+        let instance = instance.context("authentication hook unavailable")?;
         let request = hyper::Request::builder()
             .method(hyper::Method::POST)
             .uri(instance.upstream.uri("/api/launcher/auth/login")?)
@@ -105,15 +134,21 @@ pub async fn prepare(
     } else {
         ApplicationIdentity {
             user_id: identity.email.clone(),
+            tenant_key: None,
             session_id: String::new(),
             email: identity.email.clone(),
+            email_verified: identity.email_verified,
             full_name: identity.email.clone(),
             console_role: None,
+            permissions: Default::default(),
         }
     };
+    // Only the launcher can vouch for the address and permissions in the final assertion.
+    profile.email_verified = identity.email_verified;
+    profile.permissions = Default::default();
     if profile.user_id.is_empty()
         || profile.email != identity.email
-        || (shared.python_hook && profile.session_id.is_empty())
+        || (hook && profile.session_id.is_empty())
     {
         bail!("invalid application identity");
     }
@@ -170,19 +205,45 @@ pub fn current(state: &AppState, headers: &HeaderMap) -> Result<Option<Applicati
     {
         return Ok(None);
     }
-    let admin_accounts::CookieLookup::One(id) = admin_accounts::cookie_value(headers, COOKIE)
-    else {
+    // resolve_cookie has already refused conflicts. Either cookie names the same shared session,
+    // including console sessions issued before shared authentication became unconditional.
+    let selected = match admin_accounts::cookie_value(headers, COOKIE) {
+        admin_accounts::CookieLookup::Absent => {
+            admin_accounts::cookie_value(headers, admin_accounts::SESSION_COOKIE)
+        }
+        selected => selected,
+    };
+    let admin_accounts::CookieLookup::One(id) = selected else {
         return Ok(None);
     };
     let txn = state.registry.database().begin_read()?;
     let table = match txn.open_table(APPLICATIONS) {
-        Ok(table) => table,
-        Err(redb::TableError::TableDoesNotExist(_)) => return Ok(None),
+        Ok(table) => Some(table),
+        Err(redb::TableError::TableDoesNotExist(_)) => None,
         Err(error) => return Err(error.into()),
     };
-    let profile =
-        table.get(id.as_str())?.map(|row| serde_json::from_str(row.value())).transpose()?;
-    Ok(profile)
+    let profile: Option<ApplicationIdentity> = match table {
+        Some(table) => {
+            table.get(id.as_str())?.map(|row| serde_json::from_str(row.value())).transpose()?
+        }
+        None => None,
+    };
+    let mut profile = profile.unwrap_or_else(|| ApplicationIdentity {
+        user_id: session.account.subject.clone(),
+        tenant_key: None,
+        session_id: String::new(),
+        email: session.account.subject.clone(),
+        email_verified: session.account.subject.contains('@'),
+        full_name: session.account.display_name.clone(),
+        console_role: None,
+        permissions: Default::default(),
+    });
+    if profile.session_id.is_empty() {
+        profile.user_id = session.account.subject.clone();
+    }
+    profile.console_role = Some(session.account.role);
+    profile.permissions = session.permissions;
+    Ok(Some(profile))
 }
 
 /// `ragbits_session`, beside the console cookie and with the same `Max-Age` — the lifetime the session
@@ -199,8 +260,31 @@ pub fn cookie(response: &mut Response, session: &str, max_age_secs: i64, secure:
 }
 
 pub async fn user(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    match admin_accounts::resolve_cookie(&state.registry, &headers) {
+        Ok(admin_accounts::SessionOutcome::Disabled) => {
+            return StatusCode::FORBIDDEN.into_response()
+        }
+        Ok(admin_accounts::SessionOutcome::Resolved(session))
+            if session.must_change_password
+                && crate::revocation::denied(&state.registry)
+                    .is_ok_and(|denied| !denied.contains(&session.account.subject)) =>
+        {
+            let mut response = Json(serde_json::json!({
+                "user_id": session.account.subject, "username": session.account.subject,
+                "must_change_password": true,
+            }))
+            .into_response();
+            response
+                .headers_mut()
+                .insert(hyper::header::CACHE_CONTROL, "no-store".parse().unwrap());
+            return response;
+        }
+        _ => {}
+    }
     let mut response = match current(&state, &headers) {
-        Ok(Some(profile)) => Json(serde_json::json!({"user_id": profile.user_id, "username": profile.email, "email": profile.email, "full_name": profile.full_name})).into_response(),
+        Ok(Some(profile)) => Json(serde_json::json!({"user_id": profile.user_id, "username": profile.email,
+            "email": profile.email, "email_verified": profile.email_verified, "full_name": profile.full_name,
+            "console_role": profile.console_role, "permissions": profile.permissions})).into_response(),
         Ok(None) => StatusCode::UNAUTHORIZED.into_response(),
         Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
     };
@@ -239,7 +323,7 @@ mod tests {
             toml::from_str("[project]\nname = 'test'\npath = '.'\n").unwrap();
         state.config.write().await.projects = config.projects;
         state.config.write().await.server.console_auth = Some(crate::config::ConsoleAuthConfig {
-            shared: Some(Config::default()),
+            allowed_domains: vec![],
             providers: vec![],
             session_ttl_hours: None,
         });
@@ -284,6 +368,12 @@ mod tests {
         let id = cookie.split(';').next().unwrap().split_once('=').unwrap().1;
         let request_headers = headers(id);
         assert!(current(&state, &request_headers).unwrap().is_some());
+        let mut console_only = HeaderMap::new();
+        console_only.insert(
+            COOKIE_HEADER,
+            format!("{}={id}", admin_accounts::SESSION_COOKIE).parse().unwrap(),
+        );
+        assert!(current(&state, &console_only).unwrap().is_some());
         let admin_accounts::SessionOutcome::Resolved(session) =
             admin_accounts::resolve_cookie(&state.registry, &request_headers).unwrap()
         else {
@@ -320,10 +410,13 @@ mod tests {
             &session,
             Some(ApplicationIdentity {
                 user_id: "member".into(),
+                tenant_key: None,
                 session_id: "python-session".into(),
                 email: account.subject.clone(),
+                email_verified: true,
                 full_name: "Member".into(),
                 console_role: None,
+                permissions: Default::default(),
             }),
         )
         .await
@@ -357,18 +450,8 @@ mod tests {
     #[tokio::test]
     async fn hook_failure_cannot_create_the_owner() {
         let state = state().await;
-        state
-            .config
-            .write()
-            .await
-            .server
-            .console_auth
-            .as_mut()
-            .unwrap()
-            .shared
-            .as_mut()
-            .unwrap()
-            .python_hook = true;
+        state.config.write().await.server.console_auth.as_mut().unwrap().allowed_domains =
+            vec!["blocked.example".into()];
         let token = admin_accounts::owner_setup_token(&state.registry).unwrap().unwrap();
         let router = Router::new()
             .route("/setup", post(crate::admin::setup_password))
@@ -390,5 +473,134 @@ mod tests {
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
         assert!(!admin_accounts::accounts_exist(&state.registry).unwrap());
         assert!(admin_accounts::owner_setup_valid(&state.registry, &token).unwrap());
+    }
+}
+
+#[cfg(test)]
+mod automatic_hook_tests {
+    use super::*;
+    use axum::{
+        routing::{get, post},
+        Router,
+    };
+
+    #[tokio::test]
+    async fn a_discovered_hook_sets_the_first_console_role_and_cannot_be_bypassed_when_stopped() {
+        let app = Router::new().route("/health", get(|| async { "ok" })).route(
+            "/api/console/feature-config", get(|| async { Json(serde_json::json!({
+                "features": {"auth": {"login_hook": true}}
+            })) }),
+        ).route("/api/launcher/auth/login", post(|Json(body): Json<serde_json::Value>| async move {
+            Json(serde_json::json!({"user_id": "application-owner", "session_id": "application-session",
+                "email": body["email"], "full_name": "Application Owner", "console_role": "admin"}))
+        }));
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let state = crate::admin_auth::test_state();
+        let record: crate::config::ProjectRecord = serde_json::from_value(serde_json::json!({
+            "port": port, "path": ".", "framework": "pydantic_ai", "autostart": false
+        }))
+        .unwrap();
+        if let crate::provider::Provider::Local(local) = state.provider.as_ref() {
+            for instance in crate::routing::instances("travel", &record) {
+                local.attach_test_process(&instance.id).await;
+            }
+        }
+        state.config.write().await.projects.insert("travel".into(), record.clone());
+        let identity = crate::console_oidc::ExternalIdentity {
+            subject: "issuer-subject".into(),
+            email: "owner@example.com".into(),
+            email_verified: true,
+            access_token: None,
+            refresh_token: None,
+            expires_in: None,
+            developer: None,
+        };
+        let session =
+            crate::admin::establish_session(&state, "company", &identity, &HeaderMap::new())
+                .await
+                .unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert(hyper::header::COOKIE, format!("{COOKIE}={session}").parse().unwrap());
+        let profile = current(&state, &headers).unwrap().unwrap();
+        assert_eq!(profile.console_role.as_deref(), Some("admin"));
+        assert_eq!(profile.user_id, "application-owner");
+        assert!(profile.permissions.allows("admin:future_extension:read", None));
+        state.provider.stop("travel", &record).await.unwrap();
+        task.abort();
+        assert!(prepare(&state, "company", &identity).await.is_err());
+    }
+
+    #[test]
+    fn retired_shared_auth_settings_are_refused_instead_of_ignored() {
+        assert!(toml::from_str::<crate::config::Config>(
+            "[server.console_auth.shared]\nroles_from_hook = true\npython_hook = true\n"
+        )
+        .is_err());
+        assert!(toml::from_str::<crate::config::Config>(
+            "[server.console_auth]\nallowed_domains = ['example.com']\n"
+        )
+        .is_ok());
+    }
+}
+
+#[cfg(test)]
+mod password_surface_tests {
+    use super::*;
+    use axum::{extract::ConnectInfo, http::Request};
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn the_application_password_surface_completes_a_forced_change() {
+        let state = crate::admin_auth::test_state();
+        let account: admin_accounts::Account = serde_json::from_value(serde_json::json!({
+            "subject": "password-owner@example.com", "display_name": "Owner", "role": "admin",
+            "disabled": false, "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z"
+        })).unwrap();
+        let hash = admin_accounts::hash_password_blocking("temporary test password").unwrap();
+        admin_accounts::create_account(&state.registry, &account, Some((&hash, true))).unwrap();
+        let session = admin_accounts::new_session(
+            &state.registry,
+            &account.subject,
+            admin_accounts::SessionOrigin::Password,
+            crate::config::DEFAULT_SESSION_TTL,
+        )
+        .unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert(hyper::header::COOKIE, format!("{COOKIE}={session}").parse().unwrap());
+        assert!(current(&state, &headers).unwrap().is_none());
+        let response = user(State(state.clone()), headers.clone()).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap()["must_change_password"],
+            true
+        );
+        let mut request = Request::builder().method("POST").uri("/api/auth/password")
+            .header(hyper::header::COOKIE, format!("{COOKIE}={session}"))
+            .header(hyper::header::CONTENT_TYPE, "application/json")
+            .body(Body::from(r#"{"current_password":"temporary test password","new_password":"permanent test password"}"#)).unwrap();
+        request
+            .extensions_mut()
+            .insert(ConnectInfo("127.0.0.1:1234".parse::<std::net::SocketAddr>().unwrap()));
+        let response = crate::server::admin_routes(&state)
+            .with_state(state.clone())
+            .oneshot(request)
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        let cookie = response
+            .headers()
+            .get_all(hyper::header::SET_COOKIE)
+            .iter()
+            .filter_map(|value| value.to_str().ok())
+            .find(|value| value.starts_with(&format!("{COOKIE}=")))
+            .unwrap();
+        let session = cookie.split(';').next().unwrap().split_once('=').unwrap().1;
+        headers.insert(hyper::header::COOKIE, format!("{COOKIE}={session}").parse().unwrap());
+        let profile = current(&state, &headers).unwrap().unwrap();
+        assert_eq!(profile.user_id, account.subject);
+        assert!(profile.permissions.allows("admin:analytics:read", None));
     }
 }

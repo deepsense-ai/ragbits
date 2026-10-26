@@ -23,6 +23,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Any
 
+from rb2.core.console_permissions import ConsolePermission
 from rb2.core.extension import Extension
 
 from .catalog import CONTRACT, TIMESERIES_RANGES, WorkflowCatalog, WorkflowError
@@ -69,7 +70,16 @@ def workflows(
         fastapi_app.state.workflows = catalog
         yield
 
-    return Extension(id=EXTENSION_ID, routers=[workflows_router(catalog)], lifespan=_lifespan)
+    return Extension(
+        id=EXTENSION_ID,
+        console_permissions=(
+            ConsolePermission("admin:workflows:read", "Read workflows"),
+            ConsolePermission("admin:workflows:manage", "Configure workflows"),
+            ConsolePermission("admin:workflows:run", "Run workflows"),
+        ),
+        routers=[workflows_router(catalog)],
+        lifespan=_lifespan,
+    )
 
 
 __all__ = [

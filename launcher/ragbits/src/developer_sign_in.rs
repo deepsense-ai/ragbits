@@ -244,8 +244,7 @@ async fn sign_in(
         // The person is signed in either way; the page only loses its shortcut.
         tracing::warn!("cannot remember developer user {}: {err:#}", record.email);
     }
-    let shared = crate::shared_auth::enabled(&state).await;
-    let landing = if body.application && shared { "/" } else { "/admin/" };
+    let landing = if body.application { "/" } else { "/admin/" };
     crate::admin::with_session_cookies(
         &state,
         Json(serde_json::json!({"redirect": landing})).into_response(),
@@ -299,7 +298,7 @@ mod tests {
             .unwrap()
     }
 
-    async fn state(shared: bool) -> AppState {
+    async fn state(_shared: bool) -> AppState {
         let mut state = crate::admin_auth::test_state();
         state.console_providers =
             Arc::new(crate::console_oidc::ConsoleProviders::build(&[developer()]).unwrap());
@@ -307,7 +306,7 @@ mod tests {
             toml::from_str("[project]\nname = 'test'\npath = '.'\n").unwrap();
         state.config.write().await.projects = config.projects;
         state.config.write().await.server.console_auth = Some(crate::config::ConsoleAuthConfig {
-            shared: shared.then(crate::shared_auth::Config::default),
+            allowed_domains: vec![],
             providers: vec![developer()],
             session_ttl_hours: None,
         });
@@ -436,18 +435,8 @@ mod tests {
     #[tokio::test]
     async fn an_application_refusal_is_reported_and_nobody_is_remembered() {
         let state = state(true).await;
-        state
-            .config
-            .write()
-            .await
-            .server
-            .console_auth
-            .as_mut()
-            .unwrap()
-            .shared
-            .as_mut()
-            .unwrap()
-            .python_hook = true;
+        state.config.write().await.server.console_auth.as_mut().unwrap().allowed_domains =
+            vec!["blocked.example".into()];
         // No project instance answers, so the hook cannot admit anyone.
         let response =
             call(&state, "POST", "/api/auth/developer/sign-in", Some(record("ada@example.com")))

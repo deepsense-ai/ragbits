@@ -72,7 +72,7 @@ are distributions under `extensions/` and contexts by vocabulary. Adapters live 
   of console permissions the launcher compares at its own route gates.
 - **Permission** is never bare, and both halves are Identity's: a *share permission* is `read` or
   `write` on one conversation, an agent-plane word; a *console permission* names a launcher route
-  gate (`logs.read`, `console.users.manage`) and is what a console role is built out of.
+  gate (`admin:logs:read`, `admin:console:users:manage`) and is what a console role is built out of.
 - **Provider** is never bare. Four things are called one and none of them is the same thing: an
   *execution provider* runs a project's instances (Serving & Ops); a *sign-in provider* issues a
   session to a person (Identity); an *identity provider* recognises a credential already presented

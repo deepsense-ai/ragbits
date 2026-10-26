@@ -402,7 +402,7 @@ impl ConsoleProvider {
     fn redirect_uri(&self, public_url: Option<&str>, port: u16) -> String {
         let base = public_url
             .map(|url| url.trim_end_matches('/').to_owned())
-            .unwrap_or_else(|| format!("http://127.0.0.1:{port}"));
+            .unwrap_or_else(|| crate::config::loopback_origin(port));
         format!("{base}/api/auth/callback/{}", self.config.name)
     }
 
@@ -942,7 +942,7 @@ mod tests {
         );
         assert_eq!(
             provider.redirect_uri(None, 8000),
-            "http://127.0.0.1:8000/api/auth/callback/google"
+            "http://localhost:8000/api/auth/callback/google"
         );
     }
 

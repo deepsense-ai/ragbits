@@ -124,13 +124,14 @@ pub struct ServerConfig {
 /// `[server.console_auth]` — the redirect providers the console offers, and how long a sign-in
 /// lasts.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ConsoleAuthConfig {
     #[serde(default)]
-    pub shared: Option<crate::shared_auth::Config>,
+    pub allowed_domains: Vec<String>,
     #[serde(default)]
     pub providers: Vec<ConsoleProviderConfig>,
     /// The lifetime of every launcher session, in hours — password and redirect sign-ins alike,
-    /// and under `shared` the application's session too, since it is the same one. Both the
+    /// and the application's session too, since it is the same one. Both the
     /// session row's expiry and every session cookie's `Max-Age` are this value, so the two cannot
     /// disagree. Defaults to [`DEFAULT_SESSION_TTL_HOURS`]; at most [`MAX_SESSION_TTL_HOURS`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -139,14 +140,6 @@ pub struct ConsoleAuthConfig {
 
 impl ConsoleAuthConfig {
     pub fn validate(&self) -> Result<()> {
-        if let Some(shared) = &self.shared {
-            if shared.roles_from_hook && !shared.python_hook {
-                bail!(
-                    "server.console_auth.shared.roles_from_hook requires python_hook = true: the \
-                     console role comes from the application's login hook"
-                );
-            }
-        }
         if let Some(hours) = self.session_ttl_hours {
             if hours == 0 || hours > MAX_SESSION_TTL_HOURS {
                 bail!(
@@ -274,6 +267,16 @@ pub fn refuse_remote_developer_sign_in(server: &ServerConfig) -> Result<()> {
 }
 
 impl Config {
+    /// Where a browser reaches this launcher: `[server] public_url`, else [`loopback_origin`].
+    pub fn browser_url(&self) -> String {
+        self.server
+            .public_url
+            .clone()
+            .unwrap_or_else(|| loopback_origin(self.server.port))
+            .trim_end_matches('/')
+            .to_string()
+    }
+
     /// Where an instance reaches this launcher — for the per-project configuration it reads at boot
     /// (`crate::project_config`) and the placement handoff its host calls (`crate::scheduler::api`).
     ///
@@ -1003,8 +1006,20 @@ fn default_true() -> bool {
 pub fn chat_url_at(server_port: u16, public_url: Option<&str>) -> String {
     match public_url {
         Some(origin) => format!("{}/", origin.trim_end_matches('/')),
-        None => format!("http://127.0.0.1:{server_port}/"),
+        None => format!("{}/", loopback_origin(server_port)),
     }
+}
+
+/// The origin a browser reaches a launcher at when the deployment states no `public_url`.
+///
+/// One spelling of loopback, because `localhost` and `127.0.0.1` are two cookie jars: a session set
+/// on one is never sent to the other, and a redirect URI built on one returns the browser to the
+/// other without its state cookie. `localhost`, because that is the spelling OAuth clients register
+/// for local development. Requests that navigate to another spelling are sent here
+/// (`admin::canonical_loopback`); calls from processes on this machine keep using `127.0.0.1`
+/// ([`Config::instance_facing_url`]), the address the launcher actually binds.
+pub fn loopback_origin(server_port: u16) -> String {
+    format!("http://localhost:{server_port}")
 }
 
 /// The CORS allowlist to hand a project whose chat URL a browser reaches from somewhere other than
@@ -2029,8 +2044,8 @@ mod tests {
     /// provider than the one registered, i.e. `redirect_uri_mismatch`.
     #[test]
     fn chat_url_is_the_launcher_root() {
-        assert_eq!(chat_url_at(8000, None), "http://127.0.0.1:8000/");
-        assert_eq!(chat_url_at(8000, None).trim_end_matches('/'), "http://127.0.0.1:8000");
+        assert_eq!(chat_url_at(8000, None), "http://localhost:8000/");
+        assert_eq!(chat_url_at(8000, None).trim_end_matches('/'), "http://localhost:8000");
     }
 
     /// The allowlist rides the same computed URL: nothing on a laptop, this origin off one. Without

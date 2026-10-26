@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { VectorStorePage } from './VectorStorePage'
 
-const permissions = { allow: [{ permission: 'vector_store.read' }, { permission: 'vector_store.manage' }], deny: [] }
+const permissions = { allow: [{ permission: 'admin:vector_store:read' }, { permission: 'admin:vector_store:manage' }], deny: [] }
 const index = { id: 'docs', dimensions: 2, metric: 'cosine', description: 'Knowledge', count: 1 }
 const record = { id: 'one', vector: [1, 0], text: 'A guide', metadata: { kind: 'guide' } }
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
@@ -46,7 +46,7 @@ it('shows counts, browses and searches the selected tenant and index', async () 
 
 it('hides writes for read-only operators', async () => {
   mockApi()
-  render(<VectorStorePage project="demo" permissions={{ allow: [{ permission: 'vector_store.read' }], deny: [] }} />)
+  render(<VectorStorePage project="demo" permissions={{ allow: [{ permission: 'admin:vector_store:read' }], deny: [] }} />)
   await screen.findByText('A guide')
   expect(screen.queryByText('Create index')).toBeNull()
   expect(screen.queryByText('Store records')).toBeNull()
