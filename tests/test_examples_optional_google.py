@@ -23,8 +23,14 @@ EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
 OPTIONAL_GOOGLE = ["pydantic_travel", "openai_travel", "claude_travel", "trip_concierge"]
 
 
+def _app_file(name: str) -> Path:
+    """The file that builds the example's application: `server.py`, or the `agent.py` it imports."""
+    server = EXAMPLES / name / "server.py"
+    return server if "create_app()" in server.read_text() else EXAMPLES / name / "agent.py"
+
+
 def _module(name: str) -> ast.Module:
-    return ast.parse((EXAMPLES / name / "server.py").read_text())
+    return ast.parse(_app_file(name).read_text())
 
 
 def _calls_at_module_scope(tree: ast.Module, func: str) -> bool:
@@ -48,7 +54,7 @@ def test_the_google_connection_is_declared_only_when_google_is_configured(exampl
     tree = _module(example)
 
     assert not _calls_at_module_scope(tree, "connections"), (
-        f"{example}/server.py declares its connection catalog unconditionally, so the server cannot "
+        f"{example}/{_app_file(example).name} declares its connection catalog unconditionally, so the server cannot "
         "start without GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET — guard it with `if GOOGLE_CONFIGURED:`"
     )
 
@@ -57,10 +63,10 @@ def test_the_google_connection_is_declared_only_when_google_is_configured(exampl
 def test_the_example_checks_whether_google_is_configured(example):
     """The other half: guarding on something that is not the credentials would pass the check above
     while still failing at boot."""
-    source = (EXAMPLES / example / "server.py").read_text()
+    source = _app_file(example).read_text()
 
     assert "google_client_id()" in source and "google_client_secret()" in source, (
-        f"{example}/server.py must decide on the real credentials "
+        f"{example}/{_app_file(example).name} must decide on the real credentials "
         "(rb2.connections.config.google_client_id / google_client_secret), since those are what "
         "the resolver validates against"
     )
@@ -86,7 +92,7 @@ def test_the_credentials_come_from_the_connections_package(example):
     borrowed = sorted(i for i in imports if i.startswith("rb2.auth.") and "google_client" in i)
 
     assert not borrowed, (
-        f"{example}/server.py imports {borrowed} — a connection's client credentials come from "
+        f"{example}/{_app_file(example).name} imports {borrowed} — a connection's client credentials come from "
         "rb2.connections.config, not from the sign-in package"
     )
 

@@ -22,19 +22,19 @@ Every framework feature, and where it lives in this example:
 
 | Feature | Where |
 | --- | --- |
-| `ragbits.create_app()` + `@app.agent` function path | `server.py` — `trip_concierge` |
-| Native Pydantic AI streaming (`run_stream_events`) | `server.py` — concierge run |
+| `ragbits.create_app()` + `@app.agent` function path | `agent.py` — `trip_concierge` |
+| Native Pydantic AI streaming (`run_stream_events`) | `agent.py` — concierge run |
 | Tools: `@tool` (deps), `@tool_plain`, shared plain function | `agent.py` — `update_plan`, `save_itinerary`, `web_search` |
-| Multi-run turn, usage accumulation (ADR 0008) | `server.py` — `AgentRunResultEvent` per researcher |
-| Live subagent-progress card (ADR 0009) | `server.py` — `ragbits.SubagentProgress` |
+| Multi-run turn, usage accumulation (ADR 0008) | `agent.py` — `AgentRunResultEvent` per researcher |
+| Live subagent-progress card (ADR 0009) | `agent.py` — `ragbits.SubagentProgress` |
 | Artifacts out: downloadable files (ADR 0011) | `agent.py` — `save_itinerary` → `emit_artifact` |
-| Artifacts in: file uploads (ADR 0011) | `server.py` — `set_uploads(True)` + `_uploaded_files` → `BinaryContent` |
-| Connections + per-user OAuth tools (ADR 0006) | `server.py` — `conns.add` + `conns.tools` + `build_tools()`; class in [`../_shared/calendar_tools.py`](../_shared/calendar_tools.py) |
-| Write-time annotations, `before` phase (ADR 0010) | `server.py` — `intent`; read from `before_labels()` to pick the turn's shape |
-| Write-time annotations, `after` phase (ADR 0010) | `server.py` — `topic` (ranked), `stage` (single label) |
-| Turn epilogue + custom producer (ADR 0018) | `server.py` — `annotations_card` + `booking_nudge`, `classify_inline=True` |
-| Inline `text_message` events | `server.py` — `booking_nudge` |
-| UI config from `GET /api/config` | `server.py` — the web channel's `set_welcome` / `set_conversation_starters` / `set_themes`, and the app's `set_uploads` |
+| Artifacts in: file uploads (ADR 0011) | `agent.py` — `set_uploads(True)` + `_uploaded_files` → `BinaryContent` |
+| Connections + per-user OAuth tools (ADR 0006) | `agent.py` — `conns.add` + `conns.tools` + `build_tools()`; class in [`../_shared/calendar_tools.py`](../_shared/calendar_tools.py) |
+| Write-time annotations, `before` phase (ADR 0010) | `agent.py` — `intent`; read from `before_labels()` to pick the turn's shape |
+| Write-time annotations, `after` phase (ADR 0010) | `agent.py` — `topic` (ranked), `stage` (single label) |
+| Turn epilogue + custom producer (ADR 0018) | `agent.py` — `annotations_card` + `booking_nudge`, `classify_inline=True` |
+| Inline `text_message` events | `agent.py` — `booking_nudge` |
+| UI config from `GET /api/config` | `server.py` — the web channel's `set_welcome` / `set_conversation_starters` / `set_themes`; `agent.py` — the app's `set_uploads` |
 | Structured outputs | `agent.py` — `ResearchFindings`, classifier `Literal` labels |
 
 And the features you get **without writing a line** just by serving: embedded-database-backed dual history
@@ -79,22 +79,25 @@ cost, latency and annotations from its embedded database.
 
 ## `agent.py`
 
-The standalone agent, runnable on its own — not wired into the `ragbits` workspace or its
-embedded-database-backed history store. Carries its own [PEP 723](https://peps.python.org/pep-0723/)
-inline dependency block, so `uv run` executes it directly with no prior `uv sync`:
+The agent and everything the framework does with it: the plain Pydantic AI agents (concierge,
+researchers, classifiers) first, then the ragbits application built on them — `create_app()`, sign-in,
+the calendar connection, the `@app.agent` function, uploads, annotations, the epilogue and the
+console tools. Its module docstring is the guided tour — each numbered section names the feature,
+the ADR that shaped it, and the code that wires it up.
+
+Run on its own (workspace venv), it is a terminal chatbot with no server: the first message triggers
+the research fan-out (printed instead of a card), follow-ups continue the conversation until you
+type "exit" or "quit" (or hit Ctrl-D). Outside a served turn `save_itinerary` has nowhere to deliver
+a file. Model defaults to `openai:gpt-4o-mini`; override with `PYDANTIC_AI_MODEL`.
 
 ```bash
 uv run examples/trip_concierge/agent.py "10 days in Japan in October, two of us, mid budget"
 ```
 
-Runs as an interactive chatbot: the first message triggers the research fan-out (printed to
-stdout instead of a card), follow-ups continue the conversation until you type "exit" or "quit"
-(or hit Ctrl-D). `save_itinerary` prints what would ship instead of emitting an artifact. Model
-defaults to `openai:gpt-4o-mini`; override with `PYDANTIC_AI_MODEL`.
-
 ## `server.py`
 
-The same agent served through the `ragbits` AG-UI stack — this one *does* use the workspace
+Imports the application from `agent.py`, adds the web channel — welcome, starter chips, themes and
+the built chat UI — prints the invitation link when Google is not configured, and serves it
 (run `uv sync` first — no database service needed; the server creates its embedded database file on first run):
 
 ```bash
@@ -105,6 +108,3 @@ uv run examples/trip_concierge/server.py             # API + chat UI on http://1
 For UI development with hot reload, `cd channels/web && npm run dev:chat` still works — the Vite dev
 server proxies `/agui`, `/api`, and `/blobs` to the backend — but Google sign-in redirects land on
 the backend origin, so use the consolidated server when exercising auth.
-
-The module docstring in `server.py` is the guided tour — each numbered section names the feature,
-the ADR that shaped it, and the exact lines that wire it up.
