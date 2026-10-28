@@ -61,6 +61,9 @@ class Channel:
     #: What the console may ask this channel to change (ADR 0198) — an operator's action, answered
     #: with a JSON-able result or refused with :class:`ChannelActionRefused`.
     administer: Callable[[AgentRuntime, ChannelAction], Awaitable[Mapping[str, Any]]] | None = None
+    #: What the console may read about one place, each behind its own launcher scope (ADR 0209) —
+    #: never part of :class:`ChannelDescription`, which carries no transcript and no memory.
+    place_reads: PlaceReads | None = None
 
 
 @dataclass(frozen=True)
@@ -139,6 +142,9 @@ class ChannelPlace:
     denied_scopes: Sequence[str] | None = None
     assignable_roles: Sequence[str] = field(default_factory=tuple)
     bindings: Sequence[Mapping[str, Any]] = field(default_factory=tuple)
+    #: Where each scope the place holds — or is denied — comes from (ADR 0209), for reading only:
+    #: ``{"scope", "sources": ["role slack-place", "direct grant", …], "denied", "effective"}``.
+    provenance: Sequence[Mapping[str, Any]] = field(default_factory=tuple)
 
 
 @dataclass(frozen=True)
@@ -152,6 +158,31 @@ class ChannelAction:
     by: str
     place: str | None = None
     arguments: Mapping[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class PlacePage:
+    """Which slice of a place's records the console asks for: ``offset``/``limit``, and a ``search``
+    the channel matches case-insensitively where it says it does."""
+
+    offset: int = 0
+    limit: int = 25
+    search: str = ""
+
+
+@dataclass(frozen=True)
+class PlaceReads:
+    """The console's reads about one place a channel administers (ADR 0209), kept apart from the
+    channel's description and its actions because each is its own authority: the place's
+    conversations (the index only — a transcript is read through the console's conversation viewer),
+    its memory, and forgetting one memory entry. Each callable takes the runtime and the place id as
+    the console named it; the channel resolves the place's own tenant and account from its records,
+    never from the request, and refuses with :class:`ChannelActionRefused`."""
+
+    conversations: Callable[[AgentRuntime, str, PlacePage], Awaitable[Mapping[str, Any]]] | None = None
+    memory: Callable[[AgentRuntime, str, PlacePage], Awaitable[Mapping[str, Any]]] | None = None
+    #: ``(runtime, place, memory_id, by)`` — ``by`` is the operator the launcher stamped.
+    forget_memory: Callable[[AgentRuntime, str, str, str], Awaitable[Mapping[str, Any]]] | None = None
 
 
 class ChannelActionRefused(Exception):

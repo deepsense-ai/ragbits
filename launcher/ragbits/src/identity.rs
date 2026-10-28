@@ -96,6 +96,13 @@ pub enum Scope {
     /// An operator's change to a channel's administration — enable a shared place, set its access,
     /// bind a connection to it (`/api/console/channels/{id}/actions`, ADR 0198).
     ChannelsManage,
+    /// A shared place's conversation index (`/api/console/channels/{id}/places/{place}/conversations`,
+    /// ADR 0209) — never a transcript, which the host's conversation scope serves.
+    ChannelsConversations,
+    /// A shared place's memory, and forgetting one entry of it (`.../memory`, `.../memory/forget`,
+    /// ADR 0209) — two scopes, because reading content and deleting it are two console permissions.
+    ChannelsMemoryRead,
+    ChannelsMemoryManage,
     /// The launcher's per-project configuration, read *by* an instance — today the annotation
     /// dimensions an operator configured. Its audience is the launcher rather than an instance, and
     /// it is read-only: an instance asks what it was told to run, it never writes what it was told.
@@ -144,6 +151,9 @@ impl Scope {
             Self::ToolsRun => "tools-run",
             Self::ChannelsRead => "channels-read",
             Self::ChannelsManage => "channels-manage",
+            Self::ChannelsConversations => "channels-conversations",
+            Self::ChannelsMemoryRead => "channels-memory-read",
+            Self::ChannelsMemoryManage => "channels-memory-manage",
             Self::Project => "project",
             Self::HostAnalytics => "host-analytics",
             Self::HostConversations => "host-conversations",

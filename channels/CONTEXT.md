@@ -94,6 +94,30 @@ however small, and is asked by name like a channel. Where someone asked and noth
 _Avoid_: enabled channel (a Slack channel is only one kind), shared channel (Slack Connect's word),
 room
 
+**Operator ask**:
+*Ask an operator* on a never-enabled place's refusal: one person's durable request for the place,
+recorded once, delivered to the console and to what the application configured
+(`operator_channel`, `notify_operators`), and answered with one DM once the place is on (ADR 0213).
+Never a DM to workspace members at large, never a Slack admin's role.
+_Avoid_: access request (a person's own), escalation, ping
+
+**Private follow-up**:
+A place's asker taking their own question to their DM, where it runs as them — a new conversation they
+own, with nothing of the place's — and deciding whether an exact text of the answer is shared back
+(`private_follow_ups`, ADR 0214). The share is a bot message, never a turn of the place.
+_Avoid_: private mode, DM handoff, personal turn (bare), escalation
+
+**Private share**:
+The exact text a person approved, posted from their private follow-up into the place's thread as a
+bot message with who shared it, parsing off, recorded in `slack/private_shares` (ADR 0214). Not
+automatically part of the place's conversation or memory.
+_Avoid_: summary (the text is the answer itself), cross-post, forward
+
+**Home tab** (Slack):
+The app's Home view for one person, published fresh on every open: whether they are linked, and the
+enabled places Slack says they are in, each with the connections it reaches by name (ADR 0213).
+_Avoid_: dashboard, App Home (Slack's name for the whole surface, Messages tab included)
+
 **Place administration**:
 What an operator changes about a channel's places from the console — enable, disable, the place's
 roles, direct grants and direct denies (each edited only when named, a deny kept), binding a
@@ -103,11 +127,26 @@ and, for roles and scopes, the project's users or scopes permission too, stamped
 (ADR 0198, ADR 0202, ADR 0204). Never from inside Slack.
 _Avoid_: channel settings, Slack admin, slash commands
 
+**Place reads**:
+What the console reads about one place apart from its description — its conversation index and its
+memory — and the one write beside them, forgetting a memory entry; each behind its own console
+permission and token scope, each for the place's own account as the channel's records name it
+(`Channel.place_reads`, ADR 0209). Never a transcript: that is the conversation viewer's.
+_Avoid_: place inspection, channel data, place export
+
 **Holds** (a place's):
 What a place's account reaches in effect — its roles' scopes plus its direct grants, minus its direct
 denies — shown for reading beside the three parts an editor changes (ADR 0204); never rebuilt into
 those parts.
 _Avoid_: permissions (bare), access (bare), scopes (bare, for the parts)
+
+**Automatic place**:
+A public or private Slack channel that became a place on the first message addressed to the bot
+there, because the application turned the policy on (`slack(auto_enable_channels=True)`, ADR 0207):
+created once, with the place role alone, its row saying *enabled by the automatic policy* and who
+wrote the message. Never a group DM, never a place that already has a row; from then on it is a
+place like any other.
+_Avoid_: auto-joined channel (the bot joins nothing), self-enabled place, default place
 
 **Place role**:
 The project role a newly enabled place starts with (`slack(place_role=...)`): a name from the
@@ -144,9 +183,17 @@ _Avoid_: artifact link, upload (bare — an upload is what a person sends), atta
 
 **Pick-list** / **Decline**:
 How the Slack channel asks a question an interrupt carries: a one-choice `response_schema` gets a
-pick-list read back against the schema kept with its token; anything else, Decline only, which
-resumes the interrupts as cancelled (ADR 0205). A pending button like Confirm / Cancel.
-_Avoid_: form, modal, choice button
+pick-list read back against the schema kept with its token; several questions, or fields Slack can
+collect, get the *answer form*; anything else, Decline only, which resumes the interrupts as
+cancelled (ADR 0205, ADR 0215). A pending button like Confirm / Cancel.
+_Avoid_: choice button
+
+**Answer form**:
+The modal in which the asker answers the questions a turn stopped on together — opened from *Answer
+in a form*, holding only the pending token, validated against the kept schemas in the submission's
+acknowledgement, spent once its resume is admitted and released for resubmission when it never
+starts (ADR 0215).
+_Avoid_: dialog (Slack's legacy dialogs), survey, modal (bare)
 
 **Follow-up question**:
 A next question the agent suggested (`ragbits.followup_messages`), offered to the asker as a button;
@@ -170,6 +217,18 @@ Who can read a Slack reply, as the handler tells the renderer: *personal* — a 
 where the reply may name their connections and the project — or *shared*, a place, where it names
 nobody's personal resources (ADR 0201). Decides what the reply says, never what the turn reaches.
 _Avoid_: visibility, privacy mode, channel type
+
+**Place context line**:
+The one line under a place's first answer in a Slack thread saying whose access it used — *Using
+#travel's access, not anyone's personal accounts* — owed until an answer reached the thread
+(ADR 0208). The channel writes it, never the model.
+_Avoid_: disclaimer, banner, identity notice
+
+**Recovery copy**:
+The channel's own sentence for a refusal — never enabled, disabled, removed, missing a Slack scope;
+unlinked, ungranted, deactivated — saying what happened, what still works and that *a ragbits operator*
+can fix it (ADR 0208). Never a Slack admin, never a person's connections, never the model's words.
+_Avoid_: error message, Slack admin (a Slack channel manager cannot turn the bot on)
 
 **Task card**:
 A tool call's or a subagent's progress as Slack's own `task_update` in the reply's chunk stream —

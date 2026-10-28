@@ -5,34 +5,34 @@
  * (credentials only as set or not set), the URLs another system must be told, the files it
  * generates for that system (a Slack app manifest) with links to where they go, and its problems.
  *
- * A channel with shared places (ADR 0198) lists them too: the Slack channels and group DMs the agent
- * is enabled in — each running as its own account, with its own roles, scopes and connections — and
- * where someone asked and nobody enabled it. Changing any of that needs `channels.manage`; changing a
- * place's roles also needs the project's users permission, and its scopes the project's scopes
- * permission — the launcher refuses either without it, and the editor does not offer it.
+ * A channel with shared places (ADR 0198) lists them too (`places.tsx`): the Slack channels and group
+ * DMs the agent is enabled in — each running as its own account — and where someone asked and nobody
+ * enabled it, with each place's access, connections, conversations and memory behind the permissions
+ * each needs.
  */
 import { useCallback, useEffect, useState } from 'react'
 
 import { I } from '../console/Icons'
 import {
   CHANNELS_MANAGE,
+  CHANNELS_MEMORY_MANAGE,
+  CHANNELS_MEMORY_READ,
   CHANNELS_READ,
+  CONVERSATIONS_READ,
   PROJECT_SCOPES_MANAGE,
   PROJECT_USERS_MANAGE,
   allows,
   type Permissions,
 } from '../permissions'
 import {
-  accessChanges,
-  bindingState,
   channelAction,
   channelState,
   listChannels,
   type ChannelActionRequest,
   type ChannelFile,
-  type ChannelPlace,
   type ConsoleChannel,
 } from './api'
+import { PlaceDetail, PlacesPanel, type PlaceRights } from './places'
 import './channels.css'
 
 function CopyButton({ text, label }: { text: string; label: string }) {
@@ -62,291 +62,27 @@ function download(file: ChannelFile) {
   URL.revokeObjectURL(url)
 }
 
-function names(text: string): string[] {
-  return text
-    .split(',')
-    .map((part) => part.trim())
-    .filter(Boolean)
-}
-
-/** What the operator may change about a place's access, beyond `channels.manage`. */
-interface AccessRights {
-  roles: boolean
-  scopes: boolean
-}
-
-/**
- * A place's roles and direct scopes, as stored, edited apart from what they come to in effect.
- * Remounted (by its `key`) whenever what is stored changes, so it always opens on the stored state.
- * Saves only the parts that differ; an emptied field clears that part on purpose.
- */
-function AccessEditor({
-  place,
-  rights,
-  act,
-}: {
-  place: ChannelPlace
-  rights: AccessRights
-  act: (action: ChannelActionRequest) => Promise<Record<string, unknown> | null>
-}) {
-  const recorded = place.direct_scopes !== null && place.direct_scopes !== undefined
-  const offered = [...new Set([...(place.assignable_roles ?? []), ...place.roles])].sort()
-  const [roles, setRoles] = useState<string[]>(place.roles)
-  const [granted, setGranted] = useState((place.direct_scopes ?? []).join(', '))
-  const [denied, setDenied] = useState((place.denied_scopes ?? []).join(', '))
-  if (place.direct_scopes === undefined)
-    return <small>This project is older than the access editor — change this place's access after upgrading it.</small>
-  const changes = accessChanges(place, {
-    roles,
-    direct_scopes: recorded && rights.scopes ? names(granted) : null,
-    denied_scopes: recorded && rights.scopes ? names(denied) : null,
-  })
-  const changed = Object.keys(changes).length > 0
-  return (
-    <fieldset className="placeAccess" aria-label={`Access of ${place.label}`}>
-      <legend>Access</legend>
-      {rights.roles && offered.length > 0 ? (
-        <div className="placeRoles" role="group" aria-label="Roles">
-          <span>Roles</span>
-          {offered.map((role) => (
-            <label key={role}>
-              <input
-                type="checkbox"
-                checked={roles.includes(role)}
-                onChange={(event) =>
-                  setRoles((current) =>
-                    event.target.checked ? [...current, role].sort() : current.filter((held) => held !== role),
-                  )
-                }
-              />{' '}
-              {role}
-            </label>
-          ))}
-        </div>
-      ) : (
-        <small>
-          Roles: {place.roles.join(', ') || 'none'}
-          {rights.roles ? ' — this project lists no roles to choose from.' : ' — changing them needs Manage project users.'}
-        </small>
-      )}
-      {!recorded ? (
-        <small>This project records no direct scopes — give the place a role instead.</small>
-      ) : rights.scopes ? (
-        <>
-          <label>
-            Granted directly <input value={granted} onChange={(event) => setGranted(event.target.value)} placeholder="reports:read" />
-          </label>
-          <label>
-            Denied directly <input value={denied} onChange={(event) => setDenied(event.target.value)} placeholder="none" />
-          </label>
-        </>
-      ) : (
-        <small>
-          Granted directly: {(place.direct_scopes ?? []).join(', ') || 'none'} · Denied directly:{' '}
-          {(place.denied_scopes ?? []).join(', ') || 'none'} — changing them needs Manage project scopes.
-        </small>
-      )}
-      <small>Holds is what these come to: every role's scopes and the direct grants, without the denies.</small>
-      {(rights.roles || (recorded && rights.scopes)) && (
-        <button
-          type="button"
-          className="btn"
-          disabled={!changed}
-          onClick={() => void act({ name: 'set_access', place: place.id, arguments: changes })}
-        >
-          {changed ? 'Save access' : 'No changes'}
-        </button>
-      )}
-    </fieldset>
-  )
-}
-
-function PlaceRow({
-  place,
-  manage,
-  rights,
-  connections,
-  act,
-}: {
-  place: ChannelPlace
-  manage: boolean
-  rights: AccessRights
-  connections: string[]
-  act: (action: ChannelActionRequest) => Promise<Record<string, unknown> | null>
-}) {
-  const [bind, setBind] = useState('')
-  const enabled = place.status === 'enabled'
-  const bindable = connections.filter((id) => !place.connections.includes(id))
-  return (
-    <div className="channelRow placeRow" data-testid={`place-${place.id}`}>
-      <div>
-        <b>{place.label}</b> <span className={`pill ${enabled ? 'ok' : place.status === 'requested' ? 'warn' : 'dim'}`}>{place.status}</span>
-        <small>
-          {place.kind} · <code className="mono">{place.id}</code>
-        </small>
-        {place.status !== 'requested' && (
-          <small>
-            Roles: {place.roles.join(', ') || 'none'} · Holds: {place.scopes.join(', ') || 'nothing'}
-            {place.direct_scopes && place.direct_scopes.length > 0 && <> · Granted directly: {place.direct_scopes.join(', ')}</>}
-            {place.denied_scopes && place.denied_scopes.length > 0 && <> · Denied directly: {place.denied_scopes.join(', ')}</>} ·
-            Connections: {place.connections.join(', ') || 'none'}
-          </small>
-        )}
-        {(place.bindings ?? [])
-          .filter((binding) => binding.bound)
-          .map((binding) => (
-            <small key={binding.connection} data-testid={`binding-${place.id}-${binding.connection}`}>
-              {binding.name}: {bindingState(binding)}
-            </small>
-          ))}
-        {place.facts
-          .filter((fact) => fact.value !== null)
-          .map((fact) => (
-            <small key={fact.label}>
-              {fact.label}: {fact.value}
-            </small>
-          ))}
-        {manage && enabled && (
-          <AccessEditor
-            key={JSON.stringify([place.roles, place.direct_scopes, place.denied_scopes, place.assignable_roles])}
-            place={place}
-            rights={rights}
-            act={act}
-          />
-        )}
-        {manage && enabled && (
-          <div className="placeForms">
-            {place.connections.map((id) => (
-              <button
-                type="button"
-                className="btn"
-                key={id}
-                onClick={() => void act({ name: 'unbind_connection', place: place.id, arguments: { connection: id } })}
-              >
-                Unbind {id}
-              </button>
-            ))}
-            {bindable.length > 0 && (
-              <>
-                <select aria-label="Connection to bind" value={bind} onChange={(event) => setBind(event.target.value)}>
-                  <option value="">Bind a connection…</option>
-                  {bindable.map((id) => (
-                    <option key={id} value={id}>
-                      {id}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  className="btn"
-                  disabled={!bind}
-                  onClick={async () => {
-                    const result = await act({ name: 'bind_connection', place: place.id, arguments: { connection: bind } })
-                    const url = result?.authorize_url
-                    if (typeof url === 'string') window.open(url, '_blank', 'noopener')
-                  }}
-                >
-                  Bind
-                </button>
-              </>
-            )}
-          </div>
-        )}
-      </div>
-      {manage && (
-        <div className="channelFileActions">
-          {enabled ? (
-            <button type="button" className="btn" onClick={() => void act({ name: 'disable', place: place.id })}>
-              Disable
-            </button>
-          ) : (
-            <button type="button" className="btn primary" onClick={() => void act({ name: 'enable', place: place.id })}>
-              Enable
-            </button>
-          )}
-          {place.status === 'requested' && (
-            <button type="button" className="btn" onClick={() => void act({ name: 'dismiss', place: place.id })}>
-              Dismiss
-            </button>
-          )}
-        </div>
-      )}
-    </div>
-  )
-}
-
-function PlacesPanel({
-  channel,
-  manage,
-  rights,
-  act,
-}: {
-  channel: ConsoleChannel
-  manage: boolean
-  rights: AccessRights
-  act: (action: ChannelActionRequest) => Promise<Record<string, unknown> | null>
-}) {
-  const [placeId, setPlaceId] = useState('')
-  const [kind, setKind] = useState('channel')
-  const places = channel.places ?? []
-  const connections = channel.options?.connections ?? []
-  return (
-    <section className="panel" aria-label="Places">
-      <div className="panelHead">
-        <div>
-          <h2>Places</h2>
-          <p>
-            Shared places the agent answers in. Each runs as its own account — its roles, scopes and connections — and
-            nobody in it needs a linked account. A 1:1 direct message always runs as the person.
-          </p>
-        </div>
-      </div>
-      {places.length === 0 && <div className="empty">No place is enabled, and nobody has asked in one yet.</div>}
-      <div className="channelRows">
-        {places.map((place) => (
-          <PlaceRow key={place.id} place={place} manage={manage} rights={rights} connections={connections} act={act} />
-        ))}
-      </div>
-      {manage && (
-        <form
-          className="placeForms"
-          onSubmit={(event) => {
-            event.preventDefault()
-            if (placeId.trim())
-              void act({ name: 'enable', place: placeId.trim(), arguments: { channel_type: kind } }).then((result) => {
-                if (result) setPlaceId('')
-              })
-          }}
-        >
-          <label>
-            Channel id <input value={placeId} onChange={(event) => setPlaceId(event.target.value)} placeholder="C0123456789" />
-          </label>
-          <select aria-label="Place kind" value={kind} onChange={(event) => setKind(event.target.value)}>
-            <option value="channel">Channel</option>
-            <option value="group">Private channel</option>
-            <option value="mpim">Group DM</option>
-          </select>
-          <button type="submit" className="btn primary">
-            Enable a place
-          </button>
-        </form>
-      )}
-    </section>
-  )
-}
-
 function ChannelDetail({
+  project,
   channel,
-  manage,
   rights,
   act,
 }: {
+  project: string
   channel: ConsoleChannel
-  manage: boolean
-  rights: AccessRights
+  rights: PlaceRights
   act: (action: ChannelActionRequest) => Promise<Record<string, unknown> | null>
 }) {
   const state = channelState(channel)
+  const [openPlace, setOpenPlace] = useState('')
+  const place = (channel.places ?? []).find((candidate) => candidate.id === openPlace)
+  if (place)
+    // A place's detail takes the whole pane: the channel's setup stays one click away, not above it.
+    return (
+      <div className="channelDetail">
+        <PlaceDetail project={project} channelId={channel.id} place={place} rights={rights} act={act} back={() => setOpenPlace('')} />
+      </div>
+    )
   return (
     <div className="channelDetail">
       <section className="panel">
@@ -427,7 +163,7 @@ function ChannelDetail({
           ))}
         </section>
       )}
-      {(channel.actions?.length ?? 0) > 0 && <PlacesPanel channel={channel} manage={manage} rights={rights} act={act} />}
+      {(channel.actions?.length ?? 0) > 0 && <PlacesPanel channel={channel} rights={rights} act={act} open={setOpenPlace} />}
       {channel.endpoints.length > 0 && (
         <section className="panel" aria-label="Endpoints">
           <div className="panelHead">
@@ -456,10 +192,13 @@ function ChannelDetail({
 
 export function ChannelsPage({ project, permissions }: { project: string; permissions?: Permissions }) {
   const read = allows(permissions, CHANNELS_READ, project)
-  const manage = allows(permissions, CHANNELS_MANAGE, project)
-  const rights: AccessRights = {
+  const rights: PlaceRights = {
+    manage: allows(permissions, CHANNELS_MANAGE, project),
     roles: allows(permissions, PROJECT_USERS_MANAGE, project),
     scopes: allows(permissions, PROJECT_SCOPES_MANAGE, project),
+    conversations: allows(permissions, CONVERSATIONS_READ, project),
+    memoryRead: allows(permissions, CHANNELS_MEMORY_READ, project),
+    memoryManage: allows(permissions, CHANNELS_MEMORY_MANAGE, project),
   }
   const [channels, setChannels] = useState<ConsoleChannel[] | null>(null)
   const [error, setError] = useState('')
@@ -561,7 +300,7 @@ export function ChannelsPage({ project, permissions }: { project: string; permis
             })}
           </section>
           {channel ? (
-            <ChannelDetail channel={channel} manage={manage} rights={rights} act={act} />
+            <ChannelDetail project={project} channel={channel} rights={rights} act={act} />
           ) : (
             <section className="panel">
               <div className="empty">{channels === null ? 'Loading…' : 'Pick a channel to read how it is set up.'}</div>

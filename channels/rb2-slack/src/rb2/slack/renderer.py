@@ -104,9 +104,11 @@ CONNECT_PERSONAL_NO_URL = (
     "*{name}* isn't connected for you yet — connect it in the project's Connections panel, then ask me again."
 )
 CONNECT_SHARED = (
-    "*{name}* isn't set up for this channel — an administrator of this agent can add it to the "
-    "channel's connections. Personal connections aren't used here."
+    "*{name}* isn't set up for {place} yet, so I can't use it here. A ragbits operator can connect it. "
+    "Personal accounts aren't used in channels."
 )
+#: The quiet line under a place's first reply in a thread: whose access the answer used (ADR 0201).
+PLACE_CONTEXT = "Using {place}'s access, not anyone's personal accounts."
 FILE_PERSONAL = "📎 *{name}*{kind} — open it from this conversation in <{url}|the project>."
 FILE_PERSONAL_NO_URL = "📎 *{name}*{kind} — kept with this conversation in the project."
 FILE_SHARED = "📎 *{name}*{kind} — kept with this conversation in the project, for the people it is shared with."
@@ -358,7 +360,9 @@ class SlackRenderer:
     ``chunks`` is how task cards reach Slack; left ``None`` the client is used when it is a
     :class:`ChunkStream` itself, and without one the reply streams plain Markdown. ``project_url``
     is where a person signs in — named only in a :attr:`Audience.PERSONAL` reply. ``notice`` is a
-    note the handler wants under the answer (the attachments that were skipped).
+    note the handler wants under the answer (the attachments that were skipped). ``place`` is how a
+    shared reply names its place; ``context`` is a line said under the answer first — the place's
+    context line on its first reply in a thread.
 
     After :meth:`render` the handler reads what the turn left for it: :attr:`answer_ts`,
     :attr:`failed`, :attr:`stopped`, :attr:`interrupts`, the memory outcomes, and what the reply
@@ -376,6 +380,8 @@ class SlackRenderer:
         project_url: str | None = None,
         chunks: ChunkStream | None = None,
         status: StatusSink | None = None,
+        place: str | None = None,
+        context: str | None = None,
     ) -> None:
         self._client, self._target = client, target
         self._status_sink = status
@@ -397,7 +403,10 @@ class SlackRenderer:
         self._tasks: dict[str, _Task] = {}
         self._dirty: dict[str, None] = {}  # task ids with an update not yet sent, in order
         self._subagents: dict[str, _Subagents] = {}
-        self._footer: list[str] = []  # mrkdwn lines under the answer, in order
+        #: How a shared reply names its place ("#travel", "this group DM") — never a person.
+        self._place = place or "this channel"
+        # mrkdwn lines under the answer, in order — the place's context line first, when given.
+        self._footer: list[str] = [f"_{escape_mrkdwn(context)}_"] if context else []
         self._stop_requested = False
         #: The streams Slack finalised at the Stop the channel accepted — nothing more is said to them.
         self._finalized: tuple[str, ...] = ()
@@ -431,6 +440,11 @@ class SlackRenderer:
     @property
     def audience(self) -> Audience:
         return self._audience
+
+    @property
+    def text(self) -> str:
+        """The answer's text as the turn produced it — what a private answer offers to share, exactly."""
+        return self._text.strip()
 
     def stop(self, *, finalized: tuple[str, ...] = ()) -> None:
         """End the turn early — a Stop the channel *accepted* (``sessions.py`` holds it to who may
@@ -568,7 +582,7 @@ class SlackRenderer:
         self.connections_needed.append(ConnectionNeeded(connection_id, name))
         shown = escape_mrkdwn(name)
         if self._audience is Audience.SHARED:
-            line = CONNECT_SHARED.format(name=shown)
+            line = CONNECT_SHARED.format(name=shown, place=escape_mrkdwn(self._place))
         elif self._project_url:
             line = CONNECT_PERSONAL.format(name=shown, url=self._project_url)
         else:

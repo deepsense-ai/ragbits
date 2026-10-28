@@ -58,11 +58,15 @@ from rb2.core.channel import (
     ChannelFact,
     ChannelFile,
     ChannelLink,
+    PlacePage,
+    PlaceReads,
 )
 from rb2.core.config import max_request_bytes
 from rb2.core.extension import Extension
 from rb2.core.runtime import AgentRuntime
+from starlette.background import BackgroundTask
 
+from . import place_reads
 from .account_link import (
     CONNECTION_ID,
     DEFAULT_USER_SCOPES,
@@ -96,8 +100,9 @@ from .client import (
     SlackClient,
     StreamNotOpen,
 )
-from .config import DEFAULT_LONG_ANSWER_CHARS, SlackSettings, connections_callback_url, project_url
+from .config import DEFAULT_LONG_ANSWER_CHARS, SlackSettings, connections_callback_url, project_url, validate_public_url
 from .events import (
+    HomeTabOpened,
     InboundMessage,
     MessagesTabOpened,
     SessionEvent,
@@ -110,7 +115,9 @@ from .events import (
     session_event,
     verify_signature,
 )
+from .forms import FORM_CALLBACK
 from .handler import MessageHandler
+from .home import HOME_LINK, home_view, memberships
 from .interactions import (
     ANSWER_CHOICE,
     CANCEL_TOOL,
@@ -118,6 +125,7 @@ from .interactions import (
     DECLINE_ANSWER,
     DELETE_ANSWER,
     FORGET,
+    OPEN_FORM,
     REMEMBER,
     choice_token,
     clicker,
@@ -126,6 +134,7 @@ from .interactions import (
     parse_payload,
     payload_team,
     picked,
+    respond,
 )
 from .listeners import ActionHandler, Listener, SlackListener, action_table, listener_needs
 from .manifest import (
@@ -140,6 +149,19 @@ from .manifest import (
     events_url,
     interactions_url,
 )
+from .operator_requests import (
+    ALREADY_ASKED,
+    ASK_EXPIRED,
+    ASK_NOT_MEMBER,
+    ASK_OPERATOR,
+    ASKED,
+    OperatorAsks,
+    OperatorNotifier,
+    OperatorRequest,
+    deliver_completion_dms,
+    read_ask_value,
+)
+from .private import ASK_PRIVATELY, KEEP_PRIVATE, NOT_PRIVATELY, SHARE_PRIVATE
 from .sessions import (
     STOP_NOT_YOURS,
     STOPPED_NOTE,
@@ -155,7 +177,7 @@ from .sessions import (
     session_title,
 )
 from .stops import StopRelay
-from .store import EXTENSION_ID, SCHEMA, Thread, ThreadStore, erase_conversation, erase_tenant
+from .store import EXTENSION_ID, SCHEMA, Pending, Thread, ThreadStore, erase_conversation, erase_tenant
 from .tokens import BotTokenUnavailable, RotatingBotToken, StaticToken, TokenProvider
 from .user_tools import SlackUserTools
 
@@ -198,6 +220,12 @@ class SlackChannel:
     suggested_prompts_title: str | None = None
     #: Who may stop a running turn with the native Stop (``sessions.py``).
     stop_policy: StopPolicy = requester_only
+    #: Public Slack delivery base; browser sign-in keeps the application URL (ADR 0206).
+    public_url: str | None = None
+    #: Where *Ask an operator* is delivered beside the console (ADR 0213): a Slack channel the
+    #: operators read, and/or an application's own notifier. Neither is guessed.
+    operator_channel: str | None = None
+    notify_operators: OperatorNotifier | None = None
     _turns: ActiveTurns = field(init=False, repr=False)
     _actions: dict[str, ActionHandler] = field(default_factory=dict, init=False, repr=False)
     _client: SlackClient | None = field(default=None, init=False, repr=False)
@@ -206,6 +234,11 @@ class SlackChannel:
     _inflight: set[asyncio.Task] = field(default_factory=set, init=False, repr=False)
 
     def __post_init__(self) -> None:
+        self.public_url = validate_public_url(
+            self.public_url if self.public_url is not None else (self.settings.public_url if self.settings else None)
+        )
+        if self.settings is not None:
+            self.settings = replace(self.settings, public_url=self.public_url)
         self.listeners = tuple(self.listeners)
         self._actions = action_table(self.listeners)
         self.suggested_prompts = tuple(self.suggested_prompts)
@@ -220,7 +253,18 @@ class SlackChannel:
         # A channel waiting for its Slack app has nothing to run: a start part that returned at once
         # would read as a channel that stopped.
         start = self.start if self.settings is not None else None
-        return Channel(mount=self.mount, start=start, describe=self.describe, administer=self.administer)
+        reads = (
+            PlaceReads(
+                conversations=self._place_conversations,
+                memory=self._place_memory,
+                forget_memory=self._forget_place_memory,
+            )
+            if self.settings is not None
+            else None
+        )
+        return Channel(
+            mount=self.mount, start=start, describe=self.describe, administer=self.administer, place_reads=reads
+        )
 
     def extension(self) -> Extension:
         """The channel as the extension ``add_channel`` installs: its part, its tables, and the erase
@@ -257,17 +301,19 @@ class SlackChannel:
     def mount(self, runtime: AgentRuntime, app: FastAPI) -> None:
         """Register the webhook, and hand the runtime and the channel's workspace to every account
         link declared on the connection catalog — the only way a person can link, so a server with
-        none is worth a line. The link's connection scope becomes the gate every message is held
-        to (ADR 0143): one administrator grant opens both. A channel waiting for its Slack app
-        mounts nothing."""
+        none is worth a line. The link's connection scope becomes the gate every *person's* message —
+        a 1:1 DM, a private follow-up — is held to (ADR 0143): one administrator grant opens both. A
+        place's message is the place's and needs no link (ADR 0197). A channel waiting for its Slack
+        app mounts nothing."""
         if self.settings is None:
             logger.info("Slack channel added without its Slack app — serving nothing until it is configured")
             return
         links = attach_runtime(runtime, self.settings)
         if not links:
             logger.info(
-                "Slack channel mounted with no account link on the connection catalog — "
-                "nobody can link a Slack account here (see rb2.slack.declare_connection)"
+                "Slack channel mounted with no account link on the connection catalog — nobody can link a "
+                "Slack account, so DMs go unanswered; enabled channels still answer "
+                "(see rb2.slack.declare_connection)"
             )
         scopes = {spec.required_scope for spec in links}
         if len(scopes) > 1:
@@ -353,6 +399,27 @@ class SlackChannel:
             if payload_team(payload) != self._live.team_id:
                 logger.info("Slack: ignored an interaction from team=%s", payload_team(payload))
                 return Response(status_code=200)
+            if payload.get("type") == "view_submission" and _callback(payload) == FORM_CALLBACK:
+                # Answered in the acknowledgement itself (ADR 0215): errors go back on their fields,
+                # and only a valid submission that claimed its row resumes — after this returns.
+                self._bind_tokens(runtime)
+                checked = (
+                    await self._message_handler().form_submission(ThreadStore(runtime.db), self._live, payload).check()
+                )
+                if checked.pending is None:
+                    return JSONResponse(checked.ack)
+                client = self._client_for()
+                pending, answers, token = checked.pending, checked.answers, checked.token
+
+                async def dispatch() -> None:
+                    # Starlette runs this once the acknowledgement is sent; the resume itself is a
+                    # task of the channel's own, so the request ends here and a drain still sees it.
+                    resume = self._message_handler().answer_form(
+                        runtime, ThreadStore(runtime.db), client, self._live, pending, answers, token=token
+                    )
+                    self._spawn(self._tracked_pending(runtime, pending, client, resume))
+
+                return JSONResponse(checked.ack, background=BackgroundTask(dispatch))
             if payload.get("type") != "block_actions":
                 logger.info("Slack: ignored interaction %s", payload.get("type"))
                 return Response(status_code=200)
@@ -379,6 +446,11 @@ class SlackChannel:
                     await ThreadStore(runtime.db).sweep_pending()
                 except Exception:
                     logger.exception("Slack channel: sweeping the retry guard failed")
+                try:
+                    store = ThreadStore(runtime.db)
+                    await deliver_completion_dms(runtime, store, self._client_for(), self._live.team_id)
+                except Exception:
+                    logger.exception("Slack channel: retrying the operator-request DMs failed")
         finally:
             await self.drain()
 
@@ -399,6 +471,7 @@ class SlackChannel:
         manifest = json.dumps(
             app_manifest(
                 name=self.app_name,
+                public_url=self.public_url,
                 user_scopes=user_scopes,
                 token_rotation=rotating,
                 bot_events=bot_events,
@@ -418,11 +491,14 @@ class SlackChannel:
             problems.append("The bot is not identified yet: auth.test has not answered — check the bot token.")
         if not links:
             problems.append(
-                "No account link is declared, so nobody can link a Slack account and no message is answered "
-                "— declare it with rb2.slack.declare_connection."
+                "No account link is declared, so nobody can link a Slack account: direct messages are not "
+                "answered, while enabled channels still answer with their own place access — declare it with "
+                "rb2.slack.declare_connection."
             )
-        if not events_url().startswith("https://"):
-            problems.append(f"Slack calls HTTPS URLs only, and BASE_URL gives {events_url()} — run behind a tunnel.")
+        if not events_url(self.public_url).startswith("https://"):
+            problems.append(
+                f"Slack calls HTTPS URLs only, and BASE_URL gives {events_url(self.public_url)} — run behind a tunnel."
+            )
         gate = next((spec.required_scope for spec in links), None)
         facts = [
             ChannelFact("Workspace", settings.team_id if settings else None, "The one workspace the channel trusts."),
@@ -447,9 +523,13 @@ class SlackChannel:
             ),
         ]
         endpoints = (
-            ChannelEndpoint("Events Request URL", events_url(), "Event Subscriptions → Request URL."),
-            ChannelEndpoint("Interactivity Request URL", interactions_url(), "Interactivity → Request URL."),
-            ChannelEndpoint("OAuth redirect URL", connections_callback_url(), "OAuth & Permissions → Redirect URLs."),
+            ChannelEndpoint("Events Request URL", events_url(self.public_url), "Event Subscriptions → Request URL."),
+            ChannelEndpoint(
+                "Interactivity Request URL", interactions_url(self.public_url), "Interactivity → Request URL."
+            ),
+            ChannelEndpoint(
+                "OAuth redirect URL", connections_callback_url(self.public_url), "OAuth & Permissions → Redirect URLs."
+            ),
         )
         places: list = []
         options: dict[str, list[str]] = {}
@@ -473,6 +553,37 @@ class SlackChannel:
                 "Default place role", settings.place_role if settings else None, "What a new place starts with."
             )
         )
+        auto = settings is not None and settings.auto_enable_channels
+        facts.append(
+            ChannelFact(
+                "Automatic places",
+                (
+                    f"on — a public or private channel becomes a place on its first mention, with {settings.place_role}"
+                    if auto and settings is not None
+                    else "off — an operator enables each place"
+                )
+                if settings is not None
+                else None,
+                "Group DMs are always enabled by an operator; switching this off changes no existing place.",
+            )
+        )
+        deliveries = ["the console's Requested places"]
+        if self.operator_channel:
+            deliveries.append(f"the Slack channel {self.operator_channel}")
+        if self.notify_operators is not None:
+            deliveries.append("the application's own notifier")
+        facts.append(
+            ChannelFact(
+                "Operator requests",
+                ", ".join(deliveries) if settings is not None else None,
+                "Where Ask an operator is delivered; whoever asked gets a DM once the place is enabled.",
+            )
+        )
+        if auto and runtime.is_open and not runtime.creates_places:
+            problems.append(
+                "Automatic places are on, but the identity extension cannot create a place without changing an "
+                "existing one — no place is created automatically; enable them here."
+            )
         return ChannelDescription(
             title="Slack",
             summary="A project's agent in Slack: mentions, DMs and threads, each thread one conversation.",
@@ -513,6 +624,17 @@ class SlackChannel:
         self._bind_tokens(runtime)
         administration = PlaceAdministration(runtime, ThreadStore(runtime.db), self.settings, self._client_for())
         return dict(await administration.act(action))
+
+    # --- the console's place reads (ADR 0209) ----------------------------------------------------
+
+    async def _place_conversations(self, runtime: AgentRuntime, place: str, page: PlacePage) -> dict:
+        return await place_reads.conversations(runtime, self._live, place, page)
+
+    async def _place_memory(self, runtime: AgentRuntime, place: str, page: PlacePage) -> dict:
+        return await place_reads.memory(runtime, self._live, place, page)
+
+    async def _forget_place_memory(self, runtime: AgentRuntime, place: str, memory_id: str, by: str) -> dict:
+        return await place_reads.forget_memory(runtime, self._live, place, memory_id, by)
 
     async def drain(self, *, grace_s: float = DRAIN_GRACE_S) -> None:
         """Wait for in-flight handlers up to ``grace_s``, then cancel what is left."""
@@ -588,6 +710,8 @@ class SlackChannel:
             )
         elif isinstance(event, MessagesTabOpened) and self.suggested_prompts:
             self._spawn(self._offer_prompts(runtime, event))
+        elif isinstance(event, HomeTabOpened):
+            self._spawn(self._publish_home(runtime, event))
 
     async def _after_stop(
         self, runtime: AgentRuntime, event: SessionStopped, outcome: StopOutcome, running: tuple[ActiveTurn, ...]
@@ -636,6 +760,95 @@ class SlackChannel:
             raise
         except Exception as exc:
             logger.info("Slack: suggested prompts not set for %s: %s", event.user.user_id, exc)
+
+    async def _publish_home(self, runtime: AgentRuntime, event: HomeTabOpened) -> None:
+        """The Home tab for whoever opened it, built from what is true now (``home.py``, ADR 0213)."""
+        self._bind_tokens(runtime)
+        client = self._client_for()
+        try:
+            view = await home_view(runtime, ThreadStore(runtime.db), self._live, client, event.user.user_id)
+            await client.web.views_publish(user_id=event.user.user_id, view=view)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.info("Slack: publishing the Home tab for %s failed: %s", event.user.user_id, exc)
+
+    async def _ask_privately(self, runtime: AgentRuntime, client: SlackClient, payload: dict, action: dict) -> None:
+        """The asker took their question private (ADR 0214): checked and set up by the handler, then run
+        as the DM thread's own active turn — the person's Stop there stops it; nothing of it touches the
+        place's thread."""
+        handler = self._message_handler()
+        store = ThreadStore(runtime.db)
+        prepared = await handler.prepare_private(runtime, store, client, self._live, payload, action)
+        if prepared is None:
+            return
+        pending, dm_msg, principal = prepared
+        work = handler.run_private(runtime, store, client, self._live, pending, dm_msg, principal)
+        async with self._turns.track(
+            dm_msg.thread_key, dm_msg.sender, client, title=session_title(dm_msg.text)
+        ) as turn:
+            turn.shared = False
+            await self._run_watched(runtime, turn, client, work)
+
+    async def _ask_operator(self, runtime: AgentRuntime, client: SlackClient, payload: dict, action: dict) -> None:
+        """Someone pressed *Ask an operator* (ADR 0213): registered once, the operators told at most
+        every few hours through what the application configured, the clicker told so privately."""
+        response_url = str(payload.get("response_url") or "")
+        target = read_ask_value(self._live.signing_secret, str(action.get("value") or ""))
+        user = clicker(payload)
+        if target is None or target[0] != self._live.team_id or not user:
+            await respond(client, response_url, ASK_EXPIRED, replace_original=False)
+            return
+        team, channel_id = target
+        # The click must come from the very place the button names, by someone Slack says is in it.
+        clicked = (payload.get("channel") or {}).get("id") or (payload.get("container") or {}).get("channel_id")
+        if clicked != channel_id:
+            await respond(client, response_url, ASK_EXPIRED, replace_original=False)
+            return
+        member_of = await memberships(client, user)
+        if member_of is None or channel_id not in member_of:
+            await respond(client, response_url, ASK_NOT_MEMBER, replace_original=False)
+            return
+        store = ThreadStore(runtime.db)
+        if await store.get_place(team, channel_id) is not None:
+            await respond(
+                client,
+                response_url,
+                "This channel already has its own access — mention me there.",
+                replace_original=False,
+            )
+            return
+        requests = {r.channel_id: r for r in await store.list_requests(team)}
+        channel_type = requests[channel_id].channel_type if channel_id in requests else None
+        registered = await OperatorAsks(store).register(team, channel_id, channel_type, user)
+        await respond(client, response_url, ASKED if registered.new else ALREADY_ASKED, replace_original=False)
+        if not registered.notify:
+            return
+        request = OperatorRequest(
+            team_id=team,
+            channel_id=channel_id,
+            channel_type=channel_type,
+            asks=registered.asks,
+            asked_by=user,
+            console_hint="Console → Channels → Slack → Places → Requested",
+        )
+        if self.operator_channel:
+            try:
+                await client.post_message(
+                    channel=self.operator_channel,
+                    thread_ts=None,
+                    text=(
+                        f"<@{user}> asked for the agent in <#{channel_id}> ({registered.asks} so far). "
+                        f"Review it in {request.console_hint}."
+                    ),
+                )
+            except Exception as exc:
+                logger.warning("Slack: telling the operator channel about %s failed: %s", channel_id, exc)
+        if self.notify_operators is not None:
+            try:
+                await self.notify_operators(request)
+            except Exception:
+                logger.exception("Slack: the application's operator notifier failed for %s", channel_id)
 
     async def _hand_to_listeners(self, runtime: AgentRuntime, envelope: dict, event: dict) -> bool:
         """Give the workspace's event to every listener — once per event id — and say whether one of
@@ -698,6 +911,26 @@ class SlackChannel:
                 )
                 token = str(action.get("value") or "") if action_id == DECLINE_ANSWER else choice_token(action)
                 await self._tracked(runtime, payload, client, answer, token=token)
+            elif action_id == ASK_PRIVATELY:
+                await self._ask_privately(runtime, client, payload, action)
+            elif action_id == NOT_PRIVATELY:
+                await self._message_handler().decline_private(ThreadStore(runtime.db), client, payload, action)
+            elif action_id in (SHARE_PRIVATE, KEEP_PRIVATE):
+                await self._message_handler().share_private(
+                    runtime,
+                    ThreadStore(runtime.db),
+                    client,
+                    self._live,
+                    payload,
+                    action,
+                    keep=action_id == KEEP_PRIVATE,
+                )
+            elif action_id == ASK_OPERATOR:
+                await self._ask_operator(runtime, client, payload, action)
+            elif action_id == HOME_LINK:
+                pass  # a link button: Slack opened the URL, nothing to do here
+            elif action_id == OPEN_FORM:
+                await self._message_handler().open_form(ThreadStore(runtime.db), client, self._live, payload, action)
             elif is_follow_up(action_id):
                 follow_up = self._message_handler().follow_up(
                     runtime, ThreadStore(runtime.db), client, self._live, payload, action
@@ -794,6 +1027,21 @@ class SlackChannel:
             turn.shared = bool(shared)
             await self._run_watched(runtime, turn, client, work)
 
+    async def _tracked_pending(
+        self, runtime: AgentRuntime, pending: Pending, client: SlackClient, work: Awaitable[None]
+    ) -> None:
+        """A resume whose row is already claimed (a form's), run as the thread's active turn — the
+        thread is the row's, written by this channel, never the submission's."""
+        thread = ThreadKey(pending.team_id, pending.channel_id, pending.thread_ts)
+        try:
+            async with self._turns.track(thread, SlackUser(pending.team_id, pending.slack_user), client) as turn:
+                turn.shared = pending.channel_type != "im"
+                await self._run_watched(runtime, turn, client, work)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Slack channel: resuming from a form in %s failed", pending.channel_id)
+
     def _client_for(self) -> SlackClient:
         if self._client is None:
             self._client = self.client_factory(self._live.tokens)
@@ -818,6 +1066,11 @@ class SlackChannel:
                     "Slack channel: auth.test failed (attempt %d): %s — retrying in %.0fs", attempt + 1, exc, backoff
                 )
                 await asyncio.sleep(backoff)
+
+
+def _callback(payload: dict) -> str | None:
+    view = payload.get("view")
+    return view.get("callback_id") if isinstance(view, dict) else None
 
 
 def _clicked_thread(payload: dict, team_id: str) -> tuple[ThreadKey, SlackUser] | None:
@@ -862,12 +1115,17 @@ def slack(
     team_id: str | None = None,
     agent: str | None = None,
     app_name: str = DEFAULT_APP_NAME,
+    public_url: str | None = None,
     long_answer_chars: int = DEFAULT_LONG_ANSWER_CHARS,
     offer_delete: bool = True,
     listeners: Sequence[SlackListener] = (),
     pending_ttl_s: float = 900.0,
     tenant: str | None = None,
     place_role: str | None = None,
+    auto_enable_channels: bool = False,
+    private_follow_ups: bool = False,
+    operator_channel: str | None = None,
+    notify_operators: OperatorNotifier | None = None,
     messaging_experience: MessagingExperience = "agent",
     suggested_prompts: Sequence[SuggestedPrompt | tuple[str, str]] = (),
     suggested_prompts_title: str | None = None,
@@ -885,6 +1143,8 @@ def slack(
     :class:`RotatingBotToken` when the app has token rotation on (ADR 0178).
     ``agent`` pins Slack conversations to one registered agent (the server's default otherwise);
     ``app_name`` names the app in the manifest.
+    ``public_url`` optionally names an HTTPS base for Slack webhooks and the account-link callback
+    (for example a tunnel). Browser links and sign-in still use ``BASE_URL`` (ADR 0206).
     ``long_answer_chars`` is where an answer stops being one message: past it the thread gets a lead
     and the whole answer as a ``.md`` file (scope ``files:write``; 1,000–12,000, default 12,000).
     ``offer_delete`` follows an answer in a shared channel with a button, for the asker alone, that
@@ -897,6 +1157,17 @@ def slack(
     project role a newly enabled place starts with (ADR 0197): a channel or group DM an administrator
     enables in the console runs as its own account there, and nobody in it needs a linked account.
     Without ``tenant`` the bot answers 1:1 DMs only.
+    ``auto_enable_channels`` (off by default; needs ``tenant`` and ``place_role``) lets the first
+    message addressed to the bot in a public or private channel of the workspace that is no place yet
+    create it with ``place_role`` alone and answer as it — never a group DM, never a place an operator
+    enabled, disabled or that was removed, and switching it off changes no place it made (ADR 0207).
+    ``private_follow_ups`` (off by default) offers a place's asker, alone, to take their question to
+    their own DM and have it run as them — a new conversation they own, nothing of the place's in it —
+    and then to share the exact text of the answer back, or keep it private (ADR 0214).
+    ``operator_channel`` (a Slack channel id the bot may post in) and ``notify_operators`` (an async
+    callable given an :class:`~rb2.slack.operator_requests.OperatorRequest`) are where *Ask an
+    operator* is delivered beside the console's list of requested places (ADR 0213) — nothing is sent
+    anywhere else, and whoever asked is DMed once the place is enabled.
     ``messaging_experience`` is the Slack experience the generated manifest declares — ``"agent"``
     (``agent_view``, the default and the only one a new Slack app can use) or ``"assistant"`` for an
     existing app still on ``assistant_view``; Slack never lets an app move back.
@@ -928,17 +1199,24 @@ def slack(
             pending_ttl_s=pending_ttl_s,
             tenant=tenant,
             place_role=place_role,
+            auto_enable_channels=auto_enable_channels,
+            private_follow_ups=private_follow_ups,
         )
+    elif auto_enable_channels:
+        raise ValueError("auto_enable_channels=True needs the Slack app's credentials as well")
     channel = SlackChannel(
         settings,
         client_factory=client_factory,
         handler=handler,
         listeners=listeners,
         app_name=app_name,
+        public_url=public_url,
         experience=messaging_experience,
         suggested_prompts=prompts,
         suggested_prompts_title=suggested_prompts_title,
         stop_policy=stop_policy,
+        operator_channel=operator_channel,
+        notify_operators=notify_operators,
     )
     return channel.extension()
 

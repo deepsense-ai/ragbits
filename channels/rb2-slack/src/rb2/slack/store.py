@@ -25,7 +25,7 @@ from __future__ import annotations
 import secrets
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
-from typing import Literal
+from typing import Any, Literal
 
 from rb2.core.events import new_id
 from rb2.ext.channel import new_id
@@ -68,6 +68,22 @@ BOT_TOKENS = SLACK.table("bot_tokens", key=("team_id",), replicate=False)
 PLACES = SLACK.table("places", key=("team_id", "channel_id"))
 # -> {channel_type, first_seen, last_seen, asks} — where someone asked and no place was enabled.
 PLACE_REQUESTS = SLACK.table("place_requests", key=("team_id", "channel_id"), replicate=False)
+# -> {key, tenant_id, channel_type, name, requested_by, claimed_at}
+# An automatic place creation in progress (ADR 0207): written before the place's account is created,
+# so a retry — the same message redelivered, a second message at once, another instance over the
+# shared store — presents the same creation key and adopts the account the first attempt made, and
+# nothing else. Deleted when the place row is written or the attempt is given up. Never replicates.
+PLACE_CLAIMS = SLACK.table("place_claims", key=("team_id", "channel_id"), replicate=False)
+# -> {askers: {slack_user: {asked_at, dm, …}}, channel_type, notified_at, enabled_at}
+# Who pressed *Ask an operator* in a place nobody enabled, and whether they have had their DM that it
+# is on (ADR 0213) — once per person, the operators told at most every few hours. Not replicated: a
+# request is this workspace's channel bookkeeping, like the place requests beside it.
+OPERATOR_ASKS = SLACK.table("operator_asks", key=("team_id", "channel_id"), replicate=False)
+# -> {tenant_id, account_id, private_conversation_id, shared_at}
+# One text a person shared into a place's thread from their private conversation (ADR 0214): the
+# Slack message it became, whose it was and which of their conversations it came from — the record
+# that a place's thread carries a person's words without the place ever having run them.
+PRIVATE_SHARES = SLACK.table("private_shares", key=("team_id", "channel_id", "thread_ts", "ts"))
 
 # -> {requester_team, requester_user, started_at}
 # One turn running in a thread on some process, registered by that process under a fresh run token for
@@ -97,6 +113,9 @@ SCHEMA = Schema(
         BOT_TOKENS,
         PLACES,
         PLACE_REQUESTS,
+        PLACE_CLAIMS,
+        OPERATOR_ASKS,
+        PRIVATE_SHARES,
         ACTIVE_RUNS,
         STOP_REQUESTS,
     ],
@@ -122,6 +141,12 @@ class Thread:
     conversation_id: str
     tenant_id: str
     owner_user_id: str
+    #: When the first answer of this conversation reached the thread — what decides whether a
+    #: place's reply still owes its context line (a first message refused as busy left none).
+    answered_at: datetime | None = None
+    #: For a person's private DM thread started from a place's thread (ADR 0214): where its answers
+    #: may be shared back — the place's channel, thread and account. Every turn of the thread offers it.
+    private_origin: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -158,6 +183,23 @@ class Place:
     enabled_at: datetime | None
     updated_by: str | None = None
     updated_at: datetime | None = None
+    #: How it was enabled: ``"operator"`` (the console) or ``"auto"`` (the channel's automatic policy,
+    #: ADR 0207) — and, for the second, the Slack person whose message created it.
+    enabled_via: str = "operator"
+    requested_by: str | None = None
+
+
+@dataclass(frozen=True)
+class PlaceClaim:
+    """An automatic place creation in progress (ADR 0207): the key its account is created under."""
+
+    team_id: str
+    channel_id: str
+    key: str
+    tenant_id: str
+    channel_type: str | None
+    name: str | None
+    requested_by: str
 
 
 @dataclass(frozen=True)
@@ -184,6 +226,8 @@ def _thread(key: tuple, row: dict) -> Thread:
         conversation_id=row["conversation_id"],
         tenant_id=row["tenant_id"],
         owner_user_id=row["owner_user_id"],
+        answered_at=row.get("answered_at"),
+        private_origin=row.get("private_origin"),
     )
 
 
@@ -301,6 +345,32 @@ class ThreadStore:
 
         return await self.db.awrite(body, SLACK.module_id, replicate=Context(tenant_id, fresh))
 
+    async def set_private_origin(self, thread: Thread, origin: dict) -> None:
+        """Remember, on a person's private DM thread, the place's thread it came from (ADR 0214)."""
+        key = (thread.team_id, thread.channel_id, thread.thread_ts)
+
+        def body(txn: WriteView) -> None:
+            row = txn.get(THREADS, key)
+            if row is not None and row["conversation_id"] == thread.conversation_id:
+                row["private_origin"] = dict(origin)
+                txn.put(THREADS, key, row)
+
+        await self.db.awrite(body, SLACK.module_id, replicate=Context(thread.tenant_id, thread.conversation_id))
+
+    async def mark_answered(self, thread: Thread) -> None:
+        """Record that ``thread``'s conversation reached Slack with an answer — once, and only while
+        the thread still names that conversation (a start-over since owes its own first answer)."""
+        key = (thread.team_id, thread.channel_id, thread.thread_ts)
+
+        def body(txn: WriteView) -> None:
+            row = txn.get(THREADS, key)
+            if row is None or row["conversation_id"] != thread.conversation_id or row.get("answered_at"):
+                return
+            row["answered_at"] = now_utc()
+            txn.put(THREADS, key, row)
+
+        await self.db.awrite(body, SLACK.module_id, replicate=Context(thread.tenant_id, thread.conversation_id))
+
     # --- places (ADR 0197) -----------------------------------------------------------------------
 
     async def get_place(self, team_id: str, channel_id: str) -> Place | None:
@@ -339,12 +409,94 @@ class ThreadStore:
                 "enabled_at": existing.get("enabled_at") or now,
                 "updated_by": by,
                 "updated_at": now,
+                "enabled_via": existing.get("enabled_via") or "operator",
+                "requested_by": existing.get("requested_by"),
             }
             txn.put(PLACES, key, row)
             txn.delete(PLACE_REQUESTS, key)
+            txn.delete(PLACE_CLAIMS, key)
             return _place(key, row)
 
         return await self.db.awrite(body, SLACK.module_id, replicate=Context(tenant_id))
+
+    async def claim_place(
+        self,
+        team_id: str,
+        channel_id: str,
+        *,
+        tenant_id: str,
+        channel_type: str | None,
+        name: str | None,
+        requested_by: str,
+    ) -> PlaceClaim | None:
+        """Begin an automatic place creation (ADR 0207), or rejoin the one in progress: ``None`` when
+        the place already has a row — enabled, disabled or left behind by an account removed since —
+        which the automatic policy never touches. One transaction, so two messages at once share one
+        claim and one key."""
+        key = (team_id, channel_id)
+
+        def body(txn: WriteView) -> PlaceClaim | None:
+            if txn.get(PLACES, key) is not None:
+                return None
+            row = txn.get(PLACE_CLAIMS, key)
+            if row is None:
+                row = {
+                    "key": secrets.token_urlsafe(18),
+                    "tenant_id": tenant_id,
+                    "channel_type": channel_type,
+                    "name": name,
+                    "requested_by": requested_by,
+                    "claimed_at": now_utc(),
+                }
+                txn.put(PLACE_CLAIMS, key, row)
+            return _claim(key, row)
+
+        return await self.db.awrite(body, SLACK.module_id, replicate=False)
+
+    async def complete_place(self, claim: PlaceClaim, *, account_id: str, by: str) -> Place | None:
+        """Write the automatically created place's row — only while ``claim`` is still the one in
+        progress and no row exists. A row written meanwhile (an operator enabled it, or another
+        attempt finished first) is answered as it is, never overwritten; a claim given up since is
+        ``None``."""
+        key = (claim.team_id, claim.channel_id)
+
+        def body(txn: WriteView) -> Place | None:
+            existing = txn.get(PLACES, key)
+            if existing is not None:
+                return _place(key, existing)
+            current = txn.get(PLACE_CLAIMS, key)
+            if current is None or current.get("key") != claim.key:
+                return None
+            now = now_utc()
+            row = {
+                "account_id": account_id,
+                "tenant_id": claim.tenant_id,
+                "channel_type": claim.channel_type,
+                "name": claim.name,
+                "enabled_by": by,
+                "enabled_at": now,
+                "updated_by": by,
+                "updated_at": now,
+                "enabled_via": "auto",
+                "requested_by": claim.requested_by,
+            }
+            txn.put(PLACES, key, row)
+            txn.delete(PLACE_CLAIMS, key)
+            txn.delete(PLACE_REQUESTS, key)
+            return _place(key, row)
+
+        return await self.db.awrite(body, SLACK.module_id, replicate=Context(claim.tenant_id))
+
+    async def drop_claim(self, claim: PlaceClaim) -> None:
+        """Give up an automatic creation — only the one ``claim`` names."""
+        key = (claim.team_id, claim.channel_id)
+
+        def body(txn: WriteView) -> None:
+            current = txn.get(PLACE_CLAIMS, key)
+            if current is not None and current.get("key") == claim.key:
+                txn.delete(PLACE_CLAIMS, key)
+
+        await self.db.awrite(body, SLACK.module_id, replicate=False)
 
     async def touch_place(self, place: Place, *, by: str) -> None:
         """Stamp who changed a place last — its access, its connections, its disabled bit."""
@@ -466,9 +618,50 @@ class ThreadStore:
         """Where a button was offered, read without claiming it — so a click on an ephemeral message
         can be tracked in its thread before the handler claims it (expired rows read as ``None``)."""
         row = await self.db.aread(lambda view: view.get(PENDING, (token,)))
-        if row is None or row["expires_at"] <= now_utc():
+        if row is None or row["expires_at"] <= now_utc() or row.get("held"):
             return None
-        return Pending(**{name: value for name, value in row.items() if name != "expires_at"})
+        return _pending_of(row)
+
+    async def record_share(
+        self,
+        team_id: str,
+        channel_id: str,
+        thread_ts: str,
+        ts: str,
+        *,
+        tenant_id: str,
+        account_id: str,
+        conversation_id: str,
+    ) -> None:
+        row = {
+            "tenant_id": tenant_id,
+            "account_id": account_id,
+            "private_conversation_id": conversation_id,
+            "shared_at": now_utc(),
+        }
+        await self.db.awrite(
+            lambda txn: txn.put(PRIVATE_SHARES, (team_id, channel_id, thread_ts, ts), row),
+            SLACK.module_id,
+            replicate=Context(tenant_id),
+        )
+
+    async def shares(self, team_id: str, channel_id: str) -> list[dict]:
+        rows = await self.db.aread(lambda view: list(view.prefix(PRIVATE_SHARES, team_id, channel_id)))
+        return [{"thread_ts": key[2], "ts": key[3], **row} for key, row in rows]
+
+    async def note_pending(self, token: str, **fields: Any) -> bool:
+        """Add ``fields`` to what an unexpired button's row stands for — the view a form was opened as
+        and where to answer its click (ADR 0212). ``False`` when the row is gone or expired."""
+
+        def body(txn: WriteView) -> bool:
+            row = txn.get(PENDING, (token,))
+            if row is None or row["expires_at"] <= now_utc() or row.get("held"):
+                return False
+            row["data"] = {**(row.get("data") or {}), **fields}
+            txn.put(PENDING, (token,), row)
+            return True
+
+        return await self.db.awrite(body, SLACK.module_id, replicate=False)
 
     async def claim_pending(self, token: str, *, kind: str, slack_user: str) -> Pending | Literal["not_yours"] | None:
         """Claim the button ``token`` stands for, once: the :class:`Pending` the first time its own
@@ -477,7 +670,7 @@ class ThreadStore:
 
         def body(txn: WriteView) -> Pending | Literal["not_yours"] | None:
             row = txn.get(PENDING, (token,))
-            if row is None or row.get("kind") != kind:
+            if row is None or row.get("kind") != kind or row.get("held"):
                 return None
             if row["expires_at"] <= now_utc():
                 txn.delete(PENDING, (token,))
@@ -485,9 +678,48 @@ class ThreadStore:
             if row["slack_user"] != slack_user:
                 return NOT_YOURS
             txn.delete(PENDING, (token,))
-            return Pending(**{name: value for name, value in row.items() if name != "expires_at"})
+            return _pending_of(row)
 
         return await self.db.awrite(body, SLACK.module_id, replicate=False)
+
+    async def hold_pending(
+        self, token: str, *, kind: str, slack_user: str, expect: dict[str, Any]
+    ) -> Pending | Literal["not_yours"] | None:
+        """Claim a form's row for the resume it stands for (ADR 0215), in one transaction: its asker,
+        unexpired, unheld, and its ``data`` still carrying every ``expect`` field — the view it was
+        opened as, so a second Open replacing the view between the check and this claim refuses the
+        first. Held rather than deleted: a resume that never starts is :meth:`release_pending`-d for
+        the asker to submit again, and one that started is :meth:`finish_pending`-d."""
+
+        def body(txn: WriteView) -> Pending | Literal["not_yours"] | None:
+            row = txn.get(PENDING, (token,))
+            if row is None or row.get("kind") != kind or row.get("held") or row["expires_at"] <= now_utc():
+                return None
+            if row["slack_user"] != slack_user:
+                return NOT_YOURS
+            data = row.get("data") or {}
+            if any(data.get(name) != value for name, value in expect.items()):
+                return None
+            row["held"] = True
+            txn.put(PENDING, (token,), row)
+            return _pending_of(row)
+
+        return await self.db.awrite(body, SLACK.module_id, replicate=False)
+
+    async def release_pending(self, token: str) -> None:
+        """A held row's resume did not start: it stands open again, for the asker to submit again."""
+
+        def body(txn: WriteView) -> None:
+            row = txn.get(PENDING, (token,))
+            if row is not None and row.get("held"):
+                row["held"] = False
+                txn.put(PENDING, (token,), row)
+
+        await self.db.awrite(body, SLACK.module_id, replicate=False)
+
+    async def finish_pending(self, token: str) -> None:
+        """A held row's resume started: the row is spent."""
+        await self.db.awrite(lambda txn: txn.delete(PENDING, (token,)), SLACK.module_id, replicate=False)
 
     async def sweep_pending(self) -> int:
         """Delete expired buttons' rows; returns how many."""
@@ -529,6 +761,10 @@ class ThreadStore:
         return await self.db.awrite(body, SLACK.module_id, replicate=False)
 
 
+def _pending_of(row: dict) -> Pending:
+    return Pending(**{name: value for name, value in row.items() if name not in ("expires_at", "held")})
+
+
 def _place(key: tuple, row: dict) -> Place:
     return Place(
         team_id=key[0],
@@ -541,6 +777,20 @@ def _place(key: tuple, row: dict) -> Place:
         enabled_at=row.get("enabled_at"),
         updated_by=row.get("updated_by"),
         updated_at=row.get("updated_at"),
+        enabled_via=row.get("enabled_via") or "operator",
+        requested_by=row.get("requested_by"),
+    )
+
+
+def _claim(key: tuple, row: dict) -> PlaceClaim:
+    return PlaceClaim(
+        team_id=key[0],
+        channel_id=key[1],
+        key=row["key"],
+        tenant_id=row["tenant_id"],
+        channel_type=row.get("channel_type"),
+        name=row.get("name"),
+        requested_by=row["requested_by"],
     )
 
 
@@ -552,6 +802,10 @@ def erase_conversation(view: WriteView, tenant_id: str, conversation_id: str) ->
     message in that Slack thread starts a fresh conversation — deliberately, because the erased one
     is gone on both sides (ADR 0041) and must not be silently continued under a new id."""
     counts = {THREADS.name: 0, THREADS_BY_CONVERSATION.name: 0}
+    # A share keeps the Slack message it became, but no longer names the private conversation erased.
+    for key, row in list(view.prefix(PRIVATE_SHARES)):
+        if row.get("tenant_id") == tenant_id and row.get("private_conversation_id") == conversation_id:
+            view.put(PRIVATE_SHARES, key, {**row, "private_conversation_id": None})
     index = view.get(THREADS_BY_CONVERSATION, (tenant_id, conversation_id))
     if index is not None:
         if view.delete(THREADS, (index["team_id"], index["channel_id"], index["thread_ts"])):
@@ -577,4 +831,12 @@ def erase_tenant(view: WriteView, tenant_id: str) -> dict[str, int]:
     for key in doomed:
         view.delete(PLACES, key)
     counts[PLACES.name] = len(doomed)
+    shares = [key for key, row in view.prefix(PRIVATE_SHARES) if row.get("tenant_id") == tenant_id]
+    for key in shares:
+        view.delete(PRIVATE_SHARES, key)
+    counts[PRIVATE_SHARES.name] = len(shares)
+    claims = [key for key, row in view.prefix(PLACE_CLAIMS) if row.get("tenant_id") == tenant_id]
+    for key in claims:
+        view.delete(PLACE_CLAIMS, key)
+    counts[PLACE_CLAIMS.name] = len(claims)
     return counts

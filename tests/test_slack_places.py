@@ -41,8 +41,8 @@ from rb2.permissions import permissions
 from rb2.slack import InboundMessage, SlackSettings, ThreadStore
 from rb2.slack.account_link import slack_subject
 from rb2.slack.admin import PlaceAdministration
-from rb2.slack.handler import NOT_ENABLED, NOT_LINKED, STARTING_OVER, MessageHandler
-from rb2.slack.interactions import CONFIRM_TOOL, CONFIRMATION_EXPIRED, CONFIRMED, NOT_THE_ASKER
+from rb2.slack.handler import DISABLED, NOT_ENABLED, NOT_LINKED, STARTING_OVER, MessageHandler
+from rb2.slack.interactions import CONFIRM_TOOL, CONFIRMATION_EXPIRED, CONFIRMED
 from rb2.slack.places import PLACE_PROVIDER, place_subject
 
 from tests.test_slack_handler import RecordingSlack
@@ -327,7 +327,7 @@ async def test_a_place_nobody_enabled_is_refused_and_offered_to_the_console(worl
     alice, _ = await _linked_person(world, "alice")
     channel = _channel(world, "X")
     await _handle(world, _msg(world, alice, "hello?", channel=channel, ts="1.0"))
-    assert _said(world) == [NOT_ENABLED] and world["agent"].turns == []  # linked, and still not personal
+    assert _said(world) == [NOT_ENABLED.format(place="this channel")] and world["agent"].turns == []  # not personal
 
     (listed,) = [p for p in await _admin(world).places() if p.id == channel]
     assert listed.status == "requested"
@@ -341,7 +341,7 @@ async def test_a_group_dm_is_a_place_asked_by_name_and_never_a_persons(world):
     await _handle(world, _msg(world, alice, "chatting", channel=group, ts="1.0", kind="mpim", mention=False))
     assert _said(world) == []  # not addressed: a group DM is asked by name
     await _handle(world, _msg(world, alice, "hey bot", channel=group, ts="2.0", kind="mpim"))
-    assert _said(world) == [NOT_ENABLED]
+    assert _said(world) == [NOT_ENABLED.format(place="this group DM")]
 
     await _enable(world, group, channel_type="mpim")
     await _handle(world, _msg(world, alice, "hey bot", channel=group, ts="3.0", kind="mpim"))
@@ -374,7 +374,7 @@ async def test_unbinding_a_role_or_disabling_lands_on_the_next_turn(world):
 
     await _act(world, "disable", channel)
     await _handle(world, _msg(world, speaker, "four", channel=channel, ts="4.0"))
-    assert _said(world)[-1] == NOT_ENABLED and len(world["agent"].turns) == 3
+    assert _said(world)[-1] == DISABLED.format(place=f"#room-{channel.lower()}") and len(world["agent"].turns) == 3
     listed = {p.id: p for p in await _admin(world).places()}
     assert listed[channel].status == "disabled"
 
@@ -419,7 +419,7 @@ async def test_a_places_confirmation_is_the_askers_once_and_dies_with_the_place(
         )
 
     await click(carol)  # another member of the place: not theirs, nothing spent
-    assert slack.responses[-1]["text"] == NOT_THE_ASKER and len(world["agent"].turns) == 1
+    assert slack.responses[-1]["text"].startswith("Only <@") and len(world["agent"].turns) == 1
     await click(bob)
     assert slack.responses[-1]["text"] == CONFIRMED and world["agent"].turns[-1]["resume"]
     assert world["agent"].turns[-1]["principal"].is_place
@@ -431,7 +431,7 @@ async def test_a_places_confirmation_is_the_askers_once_and_dies_with_the_place(
     token = slack.buttons()[CONFIRM_TOOL]
     await _act(world, "disable", channel)
     await click(bob)
-    assert _said(world)[-1] == NOT_ENABLED and len(world["agent"].turns) == 3
+    assert _said(world)[-1] == DISABLED.format(place=f"#room-{channel.lower()}") and len(world["agent"].turns) == 3
 
 
 async def test_an_expired_place_confirmation_is_refused(world):
@@ -634,7 +634,8 @@ async def test_a_native_stop_in_a_place_is_the_requesters_and_cancels_the_turn_h
 
     assert torn_down.is_set()  # the SDK run itself was torn down, through the bound TurnHandle
     (stream,) = slack.streams
-    assert stream["stopped"] and "".join(stream["chunks"]).endswith(STOPPED_NOTE)
+    # Ended with the note; the place context line of a first reply follows it.
+    assert stream["stopped"] and "".join(stream["chunks"]).split("\n\n_Using ")[0].endswith(STOPPED_NOTE)
     assert slack.ephemerals == []  # nothing is offered after a reply cut short
     thread = await world["store"].get_thread(world["team"], channel_id, "1.0")
     for _ in range(50):
@@ -670,7 +671,7 @@ async def test_a_places_question_slack_cannot_collect_is_declined_by_the_asker_a
         )
 
     await click(carol)
-    assert slack.responses[-1]["text"] == NOT_THE_ASKER and len(world["agent"].turns) == 1
+    assert slack.responses[-1]["text"].startswith("Only <@") and len(world["agent"].turns) == 1
     await click(bob)
     resumed = world["agent"].turns[-1]
     assert [(e.interrupt_id, e.status) for e in resumed["resume"]] == [("int-1", "cancelled")]

@@ -1275,6 +1275,9 @@ async fn relay_to_project(
             | Scope::ToolsRun
             | Scope::ChannelsRead
             | Scope::ChannelsManage
+            | Scope::ChannelsConversations
+            | Scope::ChannelsMemoryRead
+            | Scope::ChannelsMemoryManage
     ) {
         response.headers_mut().insert(
             hyper::header::CACHE_CONTROL,
@@ -5111,6 +5114,231 @@ pub async fn project_channel_action(
         TOOLS_TIMEOUT,
     )
     .await
+}
+
+/// Which page of a place's records the console asks for (ADR 0209).
+#[derive(Debug, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct PlacePageQuery {
+    #[serde(default)]
+    offset: usize,
+    #[serde(default)]
+    limit: Option<usize>,
+    #[serde(default)]
+    search: Option<String>,
+}
+
+/// The most rows one place read asks for, the project's own cap.
+const PLACE_PAGE_MAX: usize = 100;
+
+/// The relayed query: only the paging this route takes, clamped, the search percent-encoded.
+fn place_page_query(query: &PlacePageQuery, with_search: bool) -> String {
+    let limit = query.limit.unwrap_or(25).clamp(1, PLACE_PAGE_MAX);
+    let mut pairs = format!("offset={}&limit={limit}", query.offset);
+    if with_search {
+        if let Some(search) = query.search.as_deref().filter(|search| !search.is_empty()) {
+            let search: String = search.chars().take(200).collect();
+            pairs.push_str("&search=");
+            pairs.push_str(&percent_encode_query(&search));
+        }
+    }
+    pairs
+}
+
+fn percent_encode_query(value: &str) -> String {
+    value
+        .bytes()
+        .map(|byte| match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (byte as char).to_string()
+            }
+            other => format!("%{other:02X}"),
+        })
+        .collect()
+}
+
+/// A place read needs, beyond its route's own gate, `channels.read` on the same project: the place
+/// is reached through the channel's administration, which that permission opens (ADR 0209).
+fn place_read_refused(principal: &AdminPrincipal, project: &str) -> Option<Response> {
+    (!principal.permissions.allows(admin_permissions::CHANNELS_READ, Some(project))).then(|| {
+        (
+            StatusCode::FORBIDDEN,
+            format!(
+                "this needs the {:?} permission for {project:?} as well, and {} does not hold it \
+                 there\n",
+                admin_permissions::CHANNELS_READ,
+                principal.subject
+            ),
+        )
+            .into_response()
+    })
+}
+
+/// A path segment the place reads relay: a channel or place id, never anything to steer the path.
+fn is_place_segment(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 64
+        && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+}
+
+/// A shared place's conversation index (ADR 0209), gated on `conversations.read` (the route's
+/// layer) and `channels.read` here. The rows link to the conversation viewer, which serves the
+/// transcript under its own gate.
+pub async fn project_place_conversations(
+    State(state): State<AppState>,
+    Extension(principal): Extension<AdminPrincipal>,
+    Path((name, channel, place)): Path<(String, String, String)>,
+    Query(query): Query<PlacePageQuery>,
+) -> Response {
+    if !is_place_segment(&channel) || !is_place_segment(&place) {
+        return StatusCode::UNPROCESSABLE_ENTITY.into_response();
+    }
+    if let Some(refused) = place_read_refused(&principal, &name) {
+        return refused;
+    }
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::GET,
+        &format!(
+            "/api/console/channels/{channel}/places/{place}/conversations?{}",
+            place_page_query(&query, false)
+        ),
+        None,
+        Scope::ChannelsConversations,
+        TOOLS_TIMEOUT,
+    )
+    .await
+}
+
+/// What a shared place remembers (ADR 0209), gated on `channels.memory.read` and `channels.read`.
+pub async fn project_place_memory(
+    State(state): State<AppState>,
+    Extension(principal): Extension<AdminPrincipal>,
+    Path((name, channel, place)): Path<(String, String, String)>,
+    Query(query): Query<PlacePageQuery>,
+) -> Response {
+    if !is_place_segment(&channel) || !is_place_segment(&place) {
+        return StatusCode::UNPROCESSABLE_ENTITY.into_response();
+    }
+    if let Some(refused) = place_read_refused(&principal, &name) {
+        return refused;
+    }
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::GET,
+        &format!(
+            "/api/console/channels/{channel}/places/{place}/memory?{}",
+            place_page_query(&query, true)
+        ),
+        None,
+        Scope::ChannelsMemoryRead,
+        TOOLS_TIMEOUT,
+    )
+    .await
+}
+
+/// Which memory entry to forget; the operator is the session's answer, stamped on the relay.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ForgetPlaceMemoryBody {
+    memory_id: String,
+}
+
+/// Forget one entry of a shared place's memory (ADR 0209), gated on `channels.memory.manage` and
+/// `channels.read`, stamped with the operator.
+pub async fn project_forget_place_memory(
+    State(state): State<AppState>,
+    Extension(principal): Extension<AdminPrincipal>,
+    Path((name, channel, place)): Path<(String, String, String)>,
+    Json(body): Json<ForgetPlaceMemoryBody>,
+) -> Response {
+    if !is_place_segment(&channel)
+        || !is_place_segment(&place)
+        || !is_place_segment(&body.memory_id)
+    {
+        return StatusCode::UNPROCESSABLE_ENTITY.into_response();
+    }
+    if let Some(refused) = place_read_refused(&principal, &name) {
+        return refused;
+    }
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::POST,
+        &format!("/api/console/channels/{channel}/places/{place}/memory/forget"),
+        Some(serde_json::json!({"memory_id": body.memory_id, "by": principal.subject})),
+        Scope::ChannelsMemoryManage,
+        TOOLS_TIMEOUT,
+    )
+    .await
+}
+
+#[cfg(test)]
+mod place_read_tests {
+    use super::{
+        is_place_segment, place_page_query, place_read_refused, ForgetPlaceMemoryBody,
+        PlacePageQuery,
+    };
+    use crate::admin_auth::AdminPrincipal;
+    use crate::admin_permissions::{CHANNELS_MANAGE, CHANNELS_MEMORY_MANAGE, CHANNELS_READ};
+    use crate::admin_roles::Permissions;
+
+    fn holding(permissions: &[&str]) -> AdminPrincipal {
+        let allow: Vec<_> = permissions
+            .iter()
+            .map(|permission| serde_json::json!({"permission": permission, "projects": ["travel"]}))
+            .collect();
+        AdminPrincipal {
+            subject: "ada@example.com".into(),
+            display_name: "Ada".into(),
+            role: "custom".into(),
+            permissions: serde_json::from_value::<Permissions>(
+                serde_json::json!({ "allow": allow }),
+            )
+            .unwrap(),
+        }
+    }
+
+    #[test]
+    fn a_place_read_also_needs_channels_read_on_that_project() {
+        assert!(place_read_refused(&holding(&[CHANNELS_MEMORY_MANAGE]), "travel").is_some());
+        assert!(place_read_refused(&holding(&[CHANNELS_READ]), "travel").is_none());
+        assert!(place_read_refused(&holding(&[CHANNELS_READ]), "other").is_some());
+    }
+
+    #[test]
+    fn managing_a_place_does_not_open_its_memory() {
+        let manager = holding(&[CHANNELS_READ, CHANNELS_MANAGE]);
+        assert!(!manager
+            .permissions
+            .allows(crate::admin_permissions::CHANNELS_MEMORY_READ, Some("travel")));
+        assert!(!manager.permissions.allows(CHANNELS_MEMORY_MANAGE, Some("travel")));
+        let wildcard = holding(&["admin:channels:*"]);
+        assert!(wildcard.permissions.allows(CHANNELS_MEMORY_MANAGE, Some("travel")));
+    }
+
+    #[test]
+    fn only_paging_is_relayed_and_segments_cannot_steer_the_path() {
+        let query: PlacePageQuery = serde_json::from_value(
+            serde_json::json!({"offset": 5, "limit": 900, "search": "a b&c"}),
+        )
+        .unwrap();
+        assert_eq!(place_page_query(&query, true), "offset=5&limit=100&search=a%20b%26c");
+        assert_eq!(place_page_query(&query, false), "offset=5&limit=100");
+        assert!(
+            serde_json::from_value::<PlacePageQuery>(serde_json::json!({"tenant": "x"})).is_err()
+        );
+        assert!(serde_json::from_value::<ForgetPlaceMemoryBody>(
+            serde_json::json!({"memory_id": "m1", "by": "mallory"})
+        )
+        .is_err());
+        for bad in ["", "../x", "C1/../..", "a?b", "C1%2F"] {
+            assert!(!is_place_segment(bad), "{bad}");
+        }
+        assert!(is_place_segment("C0NEWCHAN") && is_place_segment("mem_01-a"));
+    }
 }
 
 #[cfg(test)]

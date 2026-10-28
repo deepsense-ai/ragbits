@@ -58,6 +58,42 @@ export interface ChannelPlace {
   assignable_roles?: string[]
   /** How the place holds each connection (ADR 0202); absent from a project older than this console. */
   bindings?: PlaceBinding[]
+  /** Where each scope comes from, as the scope source explains it (ADR 0209); `sources: null` is unknown. */
+  provenance?: ScopeProvenance[]
+}
+
+/** One scope the place holds or is denied, and where it comes from — for reading only. */
+export interface ScopeProvenance {
+  scope: string
+  /** `role <name>`, `direct grant`, `default` — or `null` when the scope source does not say. */
+  sources: string[] | null
+  denied: boolean
+  effective: boolean
+}
+
+/** A place connection's lifecycle state (ADR 0210). */
+export type ConnectionState =
+  | 'missing_permission'
+  | 'not_configured'
+  | 'unknown'
+  | 'unavailable'
+  | 'connected'
+  | 'pending'
+  | 'revoked'
+  | 'unbound'
+
+/** What a place's own turn last observed through a connection, while it still describes this credential. */
+export interface ObservedResult {
+  outcome: 'resolved' | 'unresolved' | 'answered' | 'raised' | string
+  error?: string | null
+  at: string | null
+}
+
+/** The last operator decision about a place's connection. */
+export interface PlaceEventRecord {
+  event: 'consent_started' | 'consent_cancelled' | 'bound' | 'revoked' | 'unbound' | string
+  by: string | null
+  at: string | null
 }
 
 /**
@@ -70,33 +106,49 @@ export interface PlaceBinding {
   credential: 'account' | 'shared' | null
   bound: boolean
   authorized: boolean
-  available: boolean
+  /** A credential is present — never that the provider answers; `null` when it cannot be told passively. */
+  available: boolean | null
   effective: boolean
+  /** Absent from a project older than ADR 0210. */
+  state?: ConnectionState
+  required_scope?: string | null
+  connectable?: boolean
+  pending_until?: string | null
+  /** The named shared credentials to choose from (ADR 0211), labels only; empty for one credential. */
+  choices?: SharedCredentialChoice[]
+  /** The named credential this place's binding chose. */
+  choice?: string | null
+  last_event?: PlaceEventRecord | null
+  last_credential?: ObservedResult | null
+  last_call?: ObservedResult | null
+  provider_health?: 'unknown'
 }
 
-/** A binding in a few words: whose credential, and why it is or is not in reach. */
-export function bindingState(binding: PlaceBinding): string {
-  const whose = binding.credential === 'shared' ? 'shared credential' : 'own grant'
-  if (binding.effective) return `${whose}, in reach`
-  if (!binding.authorized) return `${whose}, scope not held`
-  if (!binding.available) return binding.credential === 'shared' ? 'shared credential not set up' : 'consent not finished'
-  return whose
+/** One named shared credential a place may be bound to — never its value. */
+export interface SharedCredentialChoice {
+  id: string
+  label: string
+  /** `null`: whether it is set up cannot be told without asking its provider. */
+  configured: boolean | null
 }
 
-/** What changes when an access edit is saved: only the parts that differ from what was read. */
-export function accessChanges(
-  place: ChannelPlace,
-  edited: { roles: string[]; direct_scopes: string[] | null; denied_scopes: string[] | null },
-): Record<string, string[]> {
-  const same = (a: readonly string[] | null | undefined, b: readonly string[] | null) =>
-    JSON.stringify([...new Set(a ?? [])].sort()) === JSON.stringify([...new Set(b ?? [])].sort())
-  const changes: Record<string, string[]> = {}
-  if (!same(place.roles, edited.roles)) changes.roles = edited.roles
-  if (edited.direct_scopes !== null && !same(place.direct_scopes, edited.direct_scopes))
-    changes.direct_scopes = edited.direct_scopes
-  if (edited.denied_scopes !== null && !same(place.denied_scopes, edited.denied_scopes))
-    changes.denied_scopes = edited.denied_scopes
-  return changes
+/** The state of a binding, derived for a project older than ADR 0210 from what it did say. */
+export function connectionState(binding: PlaceBinding): ConnectionState {
+  if (binding.state) return binding.state
+  if (!binding.authorized) return 'missing_permission'
+  if (binding.bound) return binding.available === null ? 'unknown' : binding.available ? 'connected' : 'not_configured'
+  return 'unbound'
+}
+
+export const STATE_LABELS: Record<ConnectionState, string> = {
+  missing_permission: 'Permission missing',
+  not_configured: 'Not set up',
+  unknown: 'Presence unknown',
+  unavailable: 'Unavailable',
+  connected: 'Connected',
+  pending: 'Authorization pending',
+  revoked: 'Revoked',
+  unbound: 'Not bound',
 }
 
 /** One channel as the project's `/api/console/channels` lists it. */
@@ -174,4 +226,94 @@ export async function channelAction(
     throw new ChannelApiError(detail || describeRefusal(response.status, text, UNAVAILABLE), response.status)
   }
   return ((await response.json()) as { result: Record<string, unknown> }).result
+}
+
+// --- place reads (ADR 0209) ----------------------------------------------------------------------
+
+/** One conversation of a place, as its index says it — never a transcript. */
+export interface PlaceConversation {
+  conversation_id: string
+  title: string | null
+  status: string | null
+  channel: string | null
+  created_at: string | null
+  updated_at: string | null
+  turns: number
+  started_by: string | null
+  speakers: string[]
+  more_speakers: number
+}
+
+export interface PlaceConversationPage {
+  place: string
+  tenant_id: string
+  conversations: PlaceConversation[]
+  total: number
+  offset: number
+  limit: number
+}
+
+/** One entry of a place's memory. */
+export interface PlaceMemoryEntry {
+  id: string
+  type: string
+  content: string
+  created_at: string
+  updated_at: string
+  last_used_at: string
+  source_conversation_id: string | null
+  inactive: boolean
+}
+
+export type PlaceMemoryPage =
+  | { available: false; reason: string }
+  | { available: true; place: string; entries: PlaceMemoryEntry[]; total: number; offset: number; limit: number }
+
+async function readJson<T>(response: Response): Promise<T> {
+  if (!response.ok) {
+    const text = await response.text()
+    let detail = ''
+    try {
+      detail = String((JSON.parse(text) as { detail?: unknown }).detail ?? '')
+    } catch {
+      detail = ''
+    }
+    throw new ChannelApiError(detail || describeRefusal(response.status, text, UNAVAILABLE), response.status)
+  }
+  return (await response.json()) as T
+}
+
+function placeBase(project: string, channel: string, place: string): string {
+  return `/api/agents/${encodeURIComponent(project)}/channels/${encodeURIComponent(channel)}/places/${encodeURIComponent(place)}`
+}
+
+export async function placeConversations(
+  project: string,
+  channel: string,
+  place: string,
+  page: { offset: number; limit: number },
+): Promise<PlaceConversationPage> {
+  const query = new URLSearchParams({ offset: String(page.offset), limit: String(page.limit) })
+  return readJson(await fetch(`${placeBase(project, channel, place)}/conversations?${query}`))
+}
+
+export async function placeMemory(
+  project: string,
+  channel: string,
+  place: string,
+  page: { offset: number; limit: number; search: string },
+): Promise<PlaceMemoryPage> {
+  const query = new URLSearchParams({ offset: String(page.offset), limit: String(page.limit) })
+  if (page.search.trim()) query.set('search', page.search.trim())
+  return readJson(await fetch(`${placeBase(project, channel, place)}/memory?${query}`))
+}
+
+export async function forgetPlaceMemory(project: string, channel: string, place: string, memoryId: string): Promise<void> {
+  await readJson(
+    await fetch(`${placeBase(project, channel, place)}/memory/forget`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ memory_id: memoryId }),
+    }),
+  )
 }

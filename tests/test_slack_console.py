@@ -148,3 +148,51 @@ def test_any_provider_that_rotates_keeps_rotation_on_in_the_manifest(db_conn, la
     )
     with serve(db_conn, slack=channel) as client:
         assert manifest_of(described(client, launcher))["settings"]["token_rotation_enabled"] is True
+
+
+@pytest.mark.parametrize("configured", [False, True])
+def test_a_tunnel_changes_slack_urls_without_changing_local_sign_in(db_conn, launcher, monkeypatch, configured):
+    from rb2.config import base_url, base_url_is_local
+
+    monkeypatch.setenv("BASE_URL", "http://localhost:8000")
+    tunnel = "https://slack.example.com/dev"
+    conns = connections()
+    declare_connection(conns, client_id="client", client_secret="secret")
+    credentials = {"signing_secret": "sig", "bot_token": "xoxb", "team_id": "T1"} if configured else {}
+    channel = slack(
+        public_url=tunnel + "/", tenant="test-tenant", client_factory=lambda _: FakeSlackClient(), **credentials
+    )
+    with serve(db_conn, connections=conns, slack=channel) as client:
+        entry = described(client, launcher)
+    manifest = manifest_of(entry)
+    assert manifest["settings"]["event_subscriptions"]["request_url"] == tunnel + "/slack/events"
+    assert manifest["settings"]["interactivity"]["request_url"] == tunnel + "/slack/interactions"
+    assert manifest["oauth_config"]["redirect_urls"] == [tunnel + "/api/connections/callback"]
+    assert {endpoint["url"] for endpoint in entry["endpoints"]} == {
+        tunnel + "/slack/events",
+        tunnel + "/slack/interactions",
+        tunnel + "/api/connections/callback",
+    }
+    assert not any("HTTPS" in problem for problem in entry["problems"])
+    if configured:
+        assert entry["problems"] == []
+    assert base_url() == "http://localhost:8000"
+    assert base_url_is_local()
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "",
+        "http://tunnel.example",
+        "/relative",
+        "https://user:pass@host",
+        "https://host?x=1",
+        "https://host#x",
+        " https://host",
+        "https://host:bad",
+    ],
+)
+def test_an_invalid_slack_public_url_is_refused_even_before_credentials(url):
+    with pytest.raises(ValueError):
+        slack(public_url=url)

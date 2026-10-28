@@ -64,7 +64,7 @@ from rb2.slack.interactions import (
     FORGET,
     MEMORY_DISMISSED,
     MEMORY_EXPIRED,
-    NOT_THE_ASKER,
+    NOT_THE_ASKER_NAMED,
     REMEMBER,
     delete_answer,
     delete_value,
@@ -385,7 +385,7 @@ async def test_without_the_scope_an_administrator_grants_there_is_no_turn(world)
     user, _ = _person(world, "ungranted", roles=())
     msg = _msg(world, user, "hello", ts="1.0")
     await _handle(world, msg)
-    assert [text for _, _, text in world["slack"].posts] == [NOT_GRANTED]
+    assert [text for _, _, text in world["slack"].posts] == [NOT_GRANTED.format(scope="connections:slack")]
     assert await world["store"].get_thread(TEAM, msg.channel_id, "1.0") is None
 
 
@@ -397,7 +397,7 @@ async def test_with_no_scope_source_the_gate_holds_everyone_out(db_conn, world):
     )
     user, _ = _person(world, "alice")
     await _handle(world, _msg(world, user, "hello", ts="1.0"))
-    assert [text for _, _, text in world["slack"].posts] == [NOT_GRANTED]
+    assert [text for _, _, text in world["slack"].posts] == [NOT_GRANTED.format(scope="connections:slack")]
 
 
 async def test_the_turn_cap_is_the_web_channels_too(world):
@@ -918,7 +918,7 @@ async def test_only_the_asker_can_confirm_and_a_strangers_click_spends_nothing(w
     await _click(world, slack, bob, token, approved=True)
     assert slack.responses[-1] == {
         "url": "https://hooks.slack.com/actions/x",
-        "text": NOT_THE_ASKER,
+        "text": NOT_THE_ASKER_NAMED.format(user=alice),
         "replace_original": False,
     }
     assert len(confirming.inputs) == 1
@@ -973,7 +973,7 @@ async def test_a_slack_turn_proposes_its_memory_and_stores_it_only_when_accepted
     assert control["user"] == user and "I work from Kraków on Fridays" in control["blocks"][0]["text"]["text"]
     buttons = slack.buttons()
     await _remember_click(world, slack, f"U-mallory-{world['tag']}", buttons[REMEMBER], accepted=True)
-    assert slack.responses[-1]["text"] == NOT_THE_ASKER
+    assert slack.responses[-1]["text"].startswith("Only <@")
     await _remember_click(world, slack, user, buttons[REMEMBER], accepted=True)
     assert "I work from Kraków on Fridays" in slack.responses[-1]["text"]
     assert [e.content for e in await store.alist(principal.tenant_key, principal.user_id)] == [
@@ -1094,7 +1094,7 @@ async def test_a_choice_is_offered_as_a_pick_list_and_resumed_with_the_schemas_p
 
     stranger, _ = _person(world, "mallory")
     await _answer(world, slack, stranger, {"selected_option": select["options"][1]})
-    assert slack.responses[-1]["text"] == NOT_THE_ASKER and len(adapter.inputs) == 1
+    assert slack.responses[-1]["text"].startswith("Only <@") and len(adapter.inputs) == 1
 
     await _answer(world, slack, user, {"selected_option": select["options"][1]})
     resumed = adapter.inputs[-1]
@@ -1150,7 +1150,7 @@ async def test_follow_ups_are_offered_to_the_asker_and_a_pick_is_asked_once_as_t
 
     stranger, _ = _person(world, "mallory")
     await world["handler"].follow_up(world["runtime"], world["store"], slack, SETTINGS, _clicked(stranger), first)
-    assert slack.responses[-1]["text"] == NOT_THE_ASKER and len(adapter.inputs) == 1
+    assert slack.responses[-1]["text"].startswith("Only <@") and len(adapter.inputs) == 1
 
     await world["handler"].follow_up(world["runtime"], world["store"], slack, SETTINGS, _clicked(user), first)
     assert adapter.inputs[-1].messages[-1].content == "And the return flight?"

@@ -399,18 +399,18 @@ async def test_a_needed_connection_in_a_shared_space_asks_an_administrator_and_l
     slack = ChunkSlack()
     await render(slack, [NEEDED, *text("I need Google.")], audience=Audience.SHARED, project_url=PROJECT)
     footer = slack.footer_text()
-    assert "administrator" in footer and "Personal connections aren't used here" in footer
+    assert "ragbits operator" in footer and "Personal accounts aren't used in channels" in footer
     assert PROJECT not in slack.everything() and "http" not in footer
 
 
 async def test_a_plain_stream_carries_the_footer_as_markdown_and_a_post_as_blocks():
     plain = FakeSlack()
     await render(plain, [NEEDED, *text("Answer.")])
-    assert plain.streamed().startswith("Answer.\n\n🔌") and "administrator" in plain.streamed()
+    assert plain.streamed().startswith("Answer.\n\n🔌") and "ragbits operator" in plain.streamed()
     posted = FakeSlack(stream=False)
     await render(posted, [NEEDED, *text("Answer.")])
     (post,) = posted.named("post_message")
-    assert post["blocks"][-1]["type"] == "context" and "administrator" in json.dumps(post["blocks"][-1])
+    assert post["blocks"][-1]["type"] == "context" and "ragbits operator" in json.dumps(post["blocks"][-1])
 
 
 async def test_a_produced_file_is_named_and_never_linked():
@@ -589,7 +589,7 @@ async def test_a_failed_close_does_not_drop_the_tail(error):
     await renderer.render(FakeTurn([START, NEEDED, *text("Head. ", "and the tail."), FINISH]))
     (post,) = slack.named("post_message")
     assert post["text"].startswith("and the tail.")
-    assert "administrator" in json.dumps(post["blocks"], ensure_ascii=False)  # the footer came along
+    assert "ragbits operator" in json.dumps(post["blocks"], ensure_ascii=False)  # the footer came along
     assert not renderer.stopped
 
 
@@ -689,10 +689,11 @@ def test_the_audience_of_a_channel_type():
 async def test_a_footer_a_full_plain_stream_has_no_room_for_follows_as_its_own_message():
     long = "\n".join(f"Step {i}: " + "do the thing carefully " * 4 for i in range(200))
     slack = FakeSlack()
-    await render(slack, [NEEDED, *text(long)], long_answer_chars=12_000)
+    # A long place name keeps the footer past the room a full stream has left.
+    await render(slack, [NEEDED, *text(long)], long_answer_chars=12_000, place="#" + "offsite-planning-" * 6)
     assert len(slack.streamed()) <= 12_000
     (post,) = slack.named("post_message")
-    assert "administrator" in json.dumps(post["blocks"])
+    assert "ragbits operator" in json.dumps(post["blocks"])
 
 
 async def test_an_artifacts_blob_is_read_off_its_own_url_shape_only():

@@ -18,11 +18,14 @@ The actions:
   ``direct_scopes`` and ``denied_scopes`` are lists that replace what is stored, an empty list clears,
   and a field left out stays as it is. A role the project's catalog does not know, a scope it does
   not know, or a scope both granted and denied is refused before anything is written.
-- ``bind_connection`` — begin a connection's consent *for the place*: the answer is the provider's
+- ``bind_connection`` — (with ``credential`` naming one of a connection's named shared credentials,
+  ADR 0211, where it declares several) begin a connection's consent *for the place*: the answer is the provider's
   authorize URL, bound by the connections extension's single-use state row to the place's grant key,
   for the operator to complete with the account the place should use. Never the Slack connection: a
   Slack user token is one person's view of Slack, and a place holding it would read Slack as them.
 - ``unbind_connection`` — forget the place's grant for one connection; the next turn has no credential.
+- ``cancel_consent`` — drop a consent an operator began for the place's own grant and has not
+  finished, fenced so neither its callback nor a refresh in flight lands anything (ADR 0210).
 - ``dismiss`` — drop a place from the list of where someone asked.
 
 Every check that decides access happens on the turn, not here: what this module writes is read fresh
@@ -44,8 +47,9 @@ from rb2.ext.identity import SERVICE_ACCOUNT, LinkRefused, ServiceAccount
 from .account_link import CONNECTION_ID as SLACK_CONNECTION_ID
 from .client import SlackClient
 from .config import SlackSettings
-from .places import PLACE_PROVIDER, SHARED_CHANNEL_TYPES, place_subject
-from .store import Place, ThreadStore
+from .operator_requests import OperatorAsks, place_enabled
+from .places import PLACE_PROVIDER, SHARED_CHANNEL_TYPES, place_subject, read_conversation
+from .store import Place, PlaceRequest, ThreadStore, now_utc
 
 logger = logging.getLogger("serve")
 
@@ -54,8 +58,9 @@ DISABLE = "disable"
 SET_ACCESS = "set_access"
 BIND_CONNECTION = "bind_connection"
 UNBIND_CONNECTION = "unbind_connection"
+CANCEL_CONSENT = "cancel_consent"
 DISMISS = "dismiss"
-ACTIONS = (ENABLE, DISABLE, SET_ACCESS, BIND_CONNECTION, UNBIND_CONNECTION, DISMISS)
+ACTIONS = (ENABLE, DISABLE, SET_ACCESS, BIND_CONNECTION, UNBIND_CONNECTION, CANCEL_CONSENT, DISMISS)
 
 #: A Slack conversation id: a channel (``C…``), a private channel or older group DM (``G…``). A
 #: ``D…`` id is a 1:1 DM and never a place.
@@ -85,17 +90,38 @@ class PlaceAdministration:
         for place in await self.store.list_places(team):
             account = await self.runtime.place_account(PLACE_PROVIDER, place_subject(team, place.channel_id))
             listed.append(await self._listed(place, account))
-        for request in await self.store.list_requests(team):
+        asked = await OperatorAsks(self.store).summary(team)
+        requests = await self.store.list_requests(team)
+        enabled = {place.channel_id for place in await self.store.list_places(team)}
+        seen = {request.channel_id for request in requests}
+        # A request swept after thirty days quiet still has the people who asked an operator behind it:
+        # durable, so it stays on the list until the place is enabled or dismissed.
+        for channel_id, operator in asked.items():
+            if channel_id not in seen and channel_id not in enabled and operator["asks"] and operator["open"]:
+                last = operator["last"] or now_utc()
+                requests.append(PlaceRequest(team, channel_id, operator["channel_type"], last, last, 0))
+        for request in requests:
+            operator = asked.get(request.channel_id)
+            facts = [
+                ChannelFact("Asked", f"{request.asks} time(s)", "Messages addressed to the bot here."),
+                ChannelFact("Last asked", request.last_seen.isoformat()),
+            ]
+            if operator:
+                last = operator["last"]
+                facts.append(
+                    ChannelFact(
+                        "Asked an operator",
+                        f"{operator['asks']} person(s)",
+                        f"Last on {last.isoformat()}; each gets a DM once it is enabled." if last else None,
+                    )
+                )
             listed.append(
                 ChannelPlace(
                     id=request.channel_id,
                     label=request.channel_id,
                     kind=_KIND_LABELS.get(request.channel_type or "", "conversation"),
                     status="requested",
-                    facts=(
-                        ChannelFact("Asked", f"{request.asks} time(s)", "Messages addressed to the bot here."),
-                        ChannelFact("Last asked", request.last_seen.isoformat()),
-                    ),
+                    facts=tuple(facts),
                 )
             )
         return listed
@@ -107,6 +133,7 @@ class PlaceAdministration:
         direct = None
         assignable: Sequence[str] = ()
         bindings: list[dict[str, Any]] = []
+        provenance: list[dict[str, Any]] = []
         if account is not None:
             principal = place_principal_of(account)
             held = await self.runtime.held_scopes(principal)
@@ -117,6 +144,7 @@ class PlaceAdministration:
             assignable = sorted(await self._assignable_roles(account) or ())
             bindings = await self.bindings(principal)
             connections = sorted(entry["connection"] for entry in bindings if entry["bound"])
+            provenance = await self.provenance(principal, held or frozenset(), direct)
         return ChannelPlace(
             id=place.channel_id,
             label=f"#{place.name}" if place.name else place.channel_id,
@@ -129,13 +157,48 @@ class PlaceAdministration:
             assignable_roles=tuple(assignable),
             connections=tuple(connections),
             bindings=tuple(bindings),
+            provenance=tuple(provenance),
             facts=(
+                ChannelFact("Provider", PLACE_PROVIDER, "The identity the place's account is resolved by."),
+                ChannelFact("Subject", place_subject(place.team_id, place.channel_id), "Workspace and channel."),
+                ChannelFact("Workspace", place.team_id),
                 ChannelFact("Tenant", place.tenant_id, "The organisation this place's account belongs to."),
-                ChannelFact("Enabled by", place.enabled_by),
+                ChannelFact(
+                    "Enabled by",
+                    "the automatic policy" if place.enabled_via == "auto" else place.enabled_by,
+                    f"Created on the first mention, by Slack user {place.requested_by}."
+                    if place.enabled_via == "auto" and place.requested_by
+                    else None,
+                ),
                 ChannelFact("Enabled at", place.enabled_at.isoformat() if place.enabled_at else None),
                 ChannelFact("Last changed by", place.updated_by),
             ),
         )
+
+    async def provenance(self, principal: Principal, held: frozenset[str], direct: Any) -> list[dict[str, Any]]:
+        """Where each scope the place holds or is denied comes from (ADR 0209), as the scope source
+        itself explains it (``ScopeExplanation``). A source that does not explain — or fails to —
+        leaves every held scope's ``sources`` ``None`` (unknown), never a guess; ``effective`` is
+        always the exact answer of ``held_scopes`` and the denies those stored. Read only."""
+        try:
+            explained = await self.runtime.explain_scopes(principal)
+        except Exception:
+            logger.warning("Slack: the scope source could not explain a place's scopes", exc_info=True)
+            explained = None
+        denied = set(direct.denied) if direct is not None else set()
+        rows: dict[str, dict[str, Any]] = {}
+        for entry in explained or ():
+            rows[entry.scope] = {
+                "scope": entry.scope,
+                "sources": list(entry.sources),
+                "denied": entry.denied or entry.scope in denied,
+                "effective": entry.scope in held,
+            }
+        for scope in sorted(held | denied):
+            rows.setdefault(
+                scope, {"scope": scope, "sources": None, "denied": scope in denied, "effective": scope in held}
+            )
+        return [rows[scope] for scope in sorted(rows)]
 
     def connection_ids(self) -> list[str]:
         """The connections a place may be bound to: every declared one a place can hold (per account,
@@ -170,7 +233,9 @@ class PlaceAdministration:
             raise ChannelActionRefused(f"The Slack channel has no action {action.name!r}.")
         channel_id = _place_id(action.place)
         if action.name == DISMISS:
-            return {"dismissed": await self.store.drop_request(self.settings.team_id, channel_id)}
+            dropped = await self.store.drop_request(self.settings.team_id, channel_id)
+            await OperatorAsks(self.store).dismiss(self.settings.team_id, channel_id)
+            return {"dismissed": dropped}
         if action.name == ENABLE:
             return await self._enable(channel_id, action)
         place, account = await self._existing(channel_id)
@@ -188,7 +253,14 @@ class PlaceAdministration:
         if action.name == SET_ACCESS:
             return await self._set_access(place, account, action)
         if action.name == BIND_CONNECTION:
-            return await self._bind(account, channel_id, _connection_id(action.arguments), by=action.by)
+            credential = action.arguments.get("credential")
+            if credential is not None and (not isinstance(credential, str) or len(credential) > 40):
+                raise ChannelActionRefused("credential names one of the connection's shared credentials.")
+            return await self._bind(
+                account, channel_id, _connection_id(action.arguments), by=action.by, credential=credential
+            )
+        if action.name == CANCEL_CONSENT:
+            return await self._cancel_consent(place, account, _connection_id(action.arguments), by=action.by)
         return await self._unbind(place, account, _connection_id(action.arguments), by=action.by)
 
     async def _enable(self, channel_id: str, action: ChannelAction) -> Mapping[str, Any]:
@@ -226,6 +298,7 @@ class PlaceAdministration:
             by=action.by,
         )
         logger.info("Slack: place %s enabled by %s as %s", channel_id, action.by, account.user_id)
+        await place_enabled(self.runtime, self.store, self.client, team, channel_id)
         return {"status": "enabled", "place": place.channel_id}
 
     async def _set_access(self, place: Place, account: PlaceAccount, action: ChannelAction) -> Mapping[str, Any]:
@@ -288,7 +361,9 @@ class PlaceAdministration:
             raise ChannelActionRefused(f"Unknown role(s) {', '.join(unknown)} — not in this project's roles.")
         return sorted(set(roles))
 
-    async def _bind(self, account: PlaceAccount, channel_id: str, connection_id: str, *, by: str) -> Mapping[str, Any]:
+    async def _bind(
+        self, account: PlaceAccount, channel_id: str, connection_id: str, *, by: str, credential: str | None = None
+    ) -> Mapping[str, Any]:
         """A per-account credential: the consent for the place's own grant, ``{"authorize_url"}``. A
         shared one: the place's deliberate binding of it, ``{"bound": "shared"}`` (ADR 0202)."""
         if account.disabled:
@@ -318,6 +393,7 @@ class PlaceAdministration:
                 scopes=await self.runtime.held_scopes(principal),
                 by=by,
                 admitted=admitted,
+                **({"credential": credential} if credential is not None else {}),
             )
         except ValueError as refused:
             raise ChannelActionRefused(str(refused)) from refused
@@ -330,12 +406,36 @@ class PlaceAdministration:
             raise ChannelActionRefused("There are no connections on this server.")
         try:
             removed = await catalog.unbind_place(
-                self.runtime.db, tenant_id=account.tenant_key, account_id=account.user_id, connection_id=connection_id
+                self.runtime.db,
+                tenant_id=account.tenant_key,
+                account_id=account.user_id,
+                connection_id=connection_id,
+                by=by,
             )
         except ValueError as refused:
             raise ChannelActionRefused(str(refused)) from refused
         await self.store.touch_place(place, by=by)
         return {"removed": bool(removed)}
+
+    async def _cancel_consent(
+        self, place: Place, account: PlaceAccount, connection_id: str, *, by: str
+    ) -> Mapping[str, Any]:
+        """Drop the consent pending for the place's own grant of a connection (ADR 0210)."""
+        catalog = _catalog_extension(self.runtime)
+        if catalog is None or not callable(getattr(catalog, "cancel_place_consent", None)):
+            raise ChannelActionRefused("The connections on this server cannot cancel a pending consent.")
+        try:
+            cancelled = await catalog.cancel_place_consent(
+                self.runtime.db,
+                tenant_id=account.tenant_key,
+                account_id=account.user_id,
+                connection_id=connection_id,
+                by=by,
+            )
+        except ValueError as refused:
+            raise ChannelActionRefused(str(refused)) from refused
+        await self.store.touch_place(place, by=by)
+        return {"cancelled": bool(cancelled)}
 
     # --- helpers ---------------------------------------------------------------------------------
 
@@ -352,22 +452,14 @@ class PlaceAdministration:
         channel_type = arguments.get("channel_type")
         name = arguments.get("name")
         if (channel_type is None or name is None) and self.client is not None:
-            try:
-                info = await self.client.web.conversations_info(channel=channel_id)
-                found = info.get("channel") or {}
-                if channel_type is None:
-                    channel_type = (
-                        "im"
-                        if found.get("is_im")
-                        else "mpim"
-                        if found.get("is_mpim")
-                        else "group"
-                        if found.get("is_private")
-                        else "channel"
-                    )
-                name = name or found.get("name")
-            except Exception as exc:
-                logger.info("Slack: conversations.info for %s failed: %s", channel_id, exc)
+            found = await read_conversation(self.client, channel_id)
+            if found.missing_scope is not None:
+                logger.info("Slack: conversations.info for %s needs %s", channel_id, found.missing_scope)
+            elif found.error is not None:
+                logger.info("Slack: conversations.info for %s failed: %s", channel_id, found.error)
+            # Only a type Slack named: an answer with no recognisable flag is unknown, never "channel".
+            channel_type = channel_type if channel_type is not None else found.channel_type
+            name = name or found.name
         if channel_type is None:
             requests = {r.channel_id: r for r in await self.store.list_requests(self.settings.team_id)}
             if channel_id in requests:

@@ -54,7 +54,9 @@ __all__ = [
     "SCOPE_ID_PATTERN",
     "DirectScopes",
     "ScopeAdministration",
+    "ScopeExplanation",
     "ScopeGrants",
+    "ScopeProvenance",
     "ScopeSource",
     "TURN_SLOT",
     "grant_user_scopes",
@@ -131,6 +133,30 @@ class ScopeGrants(Protocol):
         """Make ``scopes`` the scopes ``user_id`` holds directly in ``tenant_key``, replacing any
         direct grant or deny recorded before. Raises ``ValueError`` for a scope the source does not
         know."""
+        ...
+
+
+@dataclass(frozen=True)
+class ScopeProvenance:
+    """Where one scope an account holds — or is denied — comes from, as the source itself decided it
+    (ADR 0209): ``sources`` such as ``"role slack-place"`` or ``"direct grant"``, and whether a deny
+    withholds it. Reading only; never an input to a decision."""
+
+    scope: str
+    sources: tuple[str, ...] = ()
+    denied: bool = False
+
+
+@runtime_checkable
+class ScopeExplanation(Protocol):
+    """A scope source that can say *why* an account holds what it holds — optional, like
+    :class:`ScopeAdministration` (ADR 0209). Only the source knows its own rule: a caller never
+    reconstructs one from :meth:`ScopeSource.scopes_for` answers to other questions. A source without
+    it leaves provenance unknown; what is held in effect is still ``scopes_for``'s answer."""
+
+    async def explain_scopes(self, principal: Principal, db: Database) -> Sequence[ScopeProvenance]:
+        """One entry per scope ``principal`` holds or is directly denied, from this source's own
+        role mappings, grants and denies."""
         ...
 
 

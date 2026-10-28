@@ -75,6 +75,22 @@ EPOCHS = CONNECTIONS_MODULE.table("epochs", key=("scope_key", "connection_id"))
 # by the resolver's scope key: that key is the tenant's for these credentials, and every place of the
 # tenant would share one row. Unbinding deletes this row and never the shared credential behind it.
 PLACE_BINDINGS = CONNECTIONS_MODULE.table("place_bindings", key=("tenant_id", "account_id", "connection_id"))
+# -> {event, by, at, tenant_id}
+# The last operator decision about one connection of one place (ADR 0210): ``consent_started``,
+# ``consent_cancelled``, ``bound`` (a shared credential), ``revoked`` (its own grant) or ``unbound``
+# (a shared binding) — what tells a connection revoked since from one never bound, and who did it.
+# Written in the very transaction that makes the change, so a later decision can never be overwritten
+# by an earlier one finishing last. Evidence for the console only; nothing decides access from it.
+PLACE_EVENTS = CONNECTIONS_MODULE.table("place_events", key=("tenant_id", "account_id", "connection_id"))
+# -> {outcome, error, at, fence, tenant_id}
+# What a place's turn last observed through one connection (ADR 0210), by ``kind``: ``credential`` —
+# its credential ``resolved`` or was ``unresolved`` (a refresh refused, a key gone) — and ``call`` —
+# its last tool call ``answered`` or ``raised`` (``error`` is the exception's type, never its
+# message). Neither is the provider's health: a tool may fail before reaching the provider, or answer
+# with an error value. ``fence`` is the authorization generations read before the turn resolved the
+# credential; the row is written only while they are current and read only while they still are, so
+# a result from before an unbind, a rebind or a reconnect says nothing about the credential after it.
+PLACE_RESULTS = CONNECTIONS_MODULE.table("place_results", key=("tenant_id", "account_id", "connection_id", "kind"))
 
 
 def _upgrade(view: WriteView, from_version: int) -> None:
@@ -106,7 +122,12 @@ def _upgrade(view: WriteView, from_version: int) -> None:
     )
 
 
-SCHEMA = Schema(version=2, tables=[GRANTS, OAUTH_STATES, EPOCHS, PLACE_BINDINGS], upgrade=_upgrade)
+SCHEMA = Schema(
+    version=2, tables=[GRANTS, OAUTH_STATES, EPOCHS, PLACE_BINDINGS, PLACE_EVENTS, PLACE_RESULTS], upgrade=_upgrade
+)
+
+#: A repeated outcome is written again only after this long, so a busy place does not write per call.
+RESULT_REFRESH = timedelta(minutes=5)
 
 
 class GrantRevoked(Exception):
@@ -124,6 +145,54 @@ _warned_plaintext = False  # module-level: the "storing plaintext" warning fires
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+@dataclass(frozen=True)
+class PlaceEvent:
+    """Who made an operator's change to a place's connection, for its event row (ADR 0210)."""
+
+    account_id: str
+    by: str | None
+
+
+def _pending_in(view: ReadView, scope_key: str, connection_id: str, now: datetime) -> datetime | None:
+    pending = [
+        row["expires_at"]
+        for _key, row in view.prefix(OAUTH_STATES)
+        if row.get("scope_key") == scope_key
+        and connection_id in (row.get("connection_ids") or [row.get("connection_id")])
+        and row["expires_at"] > now
+    ]
+    return max(pending) if pending else None
+
+
+def _current_in(view: ReadView, fence: Sequence[Sequence[Any]]) -> bool:
+    """Whether every entry of a place observation's fence still holds (ADR 0210)."""
+
+    def holds(entry: Sequence[Any]) -> bool:
+        if len(entry) != 4:
+            return False
+        kind, a, b, n = entry
+        if kind == "generation":
+            return _generation_in(view, str(a), str(b)) == int(n)
+        if kind == "revision":
+            row = view.get(GRANTS, (str(a), str(b)))
+            return (_revision_of(row) if row is not None else 0) == int(n)
+        return False
+
+    return bool(fence) and all(holds(entry) for entry in fence)
+
+
+def _revision_of(row: dict | None) -> int:
+    """Which credential a grant row is; rows from before revisions are revision 1."""
+    return int(row.get("revision", 1)) if row is not None else 0
+
+
+def erase_tenant(view: WriteView, tenant_id: str) -> dict[str, int]:
+    """The extension's ``on_tenant_erase`` for a place's connection evidence and bindings — every
+    table here keyed by tenant first (ADR 0210). Grants, keyed by the resolver's opaque key, are not
+    reached by a prefix and are left to their own erase, as before."""
+    return {table.name: view.delete_prefix(table, tenant_id) for table in (PLACE_BINDINGS, PLACE_EVENTS, PLACE_RESULTS)}
 
 
 def _generation_in(view: ReadView, scope_key: str, connection_id: str) -> int:
@@ -238,7 +307,9 @@ class ConnectionGrantStore:
         self.tenant_id = tenant_id
         self._fence = dict(fence or {})
         self._refresh_only = refresh_only
-        self._read: dict[tuple[str, str], int] = {}
+        #: ``(generation, revision)`` of each grant this store read — what a refresh-only write
+        #: must still find (ADR 0202, ADR 0210).
+        self._read: dict[tuple[str, str], tuple[int, int]] = {}
 
     # --- grant CRUD -------------------------------------------------------------------------
 
@@ -247,8 +318,8 @@ class ConnectionGrantStore:
         if found is None:
             self._read.pop((scope_key, connection_id), None)
             return None
-        grant, generation = found
-        self._read[(scope_key, connection_id)] = generation
+        grant, generation, revision = found
+        self._read[(scope_key, connection_id)] = (generation, revision)
         return grant
 
     async def list_grants(self, scope_key: str) -> list[ConnectionGrant]:
@@ -280,15 +351,34 @@ class ConnectionGrantStore:
             replicate=Context(self.tenant_id),
         )
 
-    async def delete_grant(self, scope_key: str, connection_id: str) -> bool:
+    async def delete_grant(self, scope_key: str, connection_id: str, *, place: PlaceEvent | None = None) -> bool:
         """Revoke: delete the grant, bump its authorization generation and drop every consent still
         pending for it, in one transaction (ADR 0202). Neither a consent minted before this nor a
-        refresh running across it can write the credential back."""
-        return await self.db.awrite(
-            lambda txn: self._revoke_in(txn, scope_key, connection_id),
-            GRANTS.module_id,
-            replicate=Context(self.tenant_id),
-        )
+        refresh running across it can write the credential back. ``place`` records the operator's
+        ``revoked`` in the same transaction, when a grant was there (ADR 0210)."""
+
+        def body(txn: WriteView) -> bool:
+            deleted = self._revoke_in(txn, scope_key, connection_id)
+            if deleted and place is not None:
+                self._event_in(txn, place, connection_id, "revoked")
+            return deleted
+
+        return await self.db.awrite(body, GRANTS.module_id, replicate=Context(self.tenant_id))
+
+    async def cancel_pending(self, scope_key: str, connection_id: str, *, place: PlaceEvent) -> bool:
+        """An operator's cancel of a place's pending consent (ADR 0210): what :meth:`revoke_pending`
+        does — every pending state dropped, the generation bumped, the grant kept — and the
+        ``consent_cancelled`` event, in one transaction. Whether a consent was pending."""
+        now = _now()
+
+        def body(txn: WriteView) -> bool:
+            pending = _pending_in(txn, scope_key, connection_id, now) is not None
+            self._suspend_in(txn, scope_key, connection_id)
+            if pending:
+                self._event_in(txn, place, connection_id, "consent_cancelled")
+            return pending
+
+        return await self.db.awrite(body, GRANTS.module_id, replicate=Context(self.tenant_id))
 
     async def revoke_pending(self, scope_key: str, connection_id: str) -> None:
         """Invalidate every consent pending for ``(scope_key, connection_id)`` and fence off refreshes
@@ -307,15 +397,21 @@ class ConnectionGrantStore:
 
     # --- a place's binding of a shared credential (ADR 0202) -------------------------------------
 
-    async def bind_shared(self, account_id: str, connection_id: str, *, by: str) -> None:
+    async def bind_shared(self, account_id: str, connection_id: str, *, by: str, choice: str | None = None) -> None:
         """Write the place's binding of a shared credential — fenced like a consent's state: a store
         built with the place's and the binding's generations (read before anything was checked)
-        refuses to land it once either has moved."""
+        refuses to land it once either has moved — and its ``bound`` event, in the same transaction."""
         key = (self._place_tenant(), account_id, connection_id)
 
         def body(txn: WriteView) -> None:
             self._check_fence_in(txn)
-            txn.put(PLACE_BINDINGS, key, {"bound_by": by, "bound_at": _now()})
+            existing = txn.get(PLACE_BINDINGS, key)
+            if existing is not None and existing.get("choice") != choice:
+                # Another named credential than the one bound (ADR 0211): a switch, fenced like an
+                # unbind, so nothing observed of the old credential is read about the new one.
+                self._bump_in(txn, *self.binding_fence_key(account_id, connection_id))
+            txn.put(PLACE_BINDINGS, key, {"bound_by": by, "bound_at": _now(), "choice": choice})
+            self._event_in(txn, PlaceEvent(account_id, by), connection_id, "bound", choice=choice)
 
         await self.db.awrite(body, PLACE_BINDINGS.module_id, replicate=Context(self.tenant_id))
 
@@ -331,15 +427,18 @@ class ConnectionGrantStore:
     def place_fence_key(self, account_id: str) -> tuple[str, str]:
         return (f"place:{len(self._place_tenant())}:{self._place_tenant()}:{account_id}", "*")
 
-    async def unbind_shared(self, account_id: str, connection_id: str) -> bool:
+    async def unbind_shared(self, account_id: str, connection_id: str, *, by: str | None = None) -> bool:
         """Delete the place's binding and bump the binding's own generation in one transaction, so a
-        bind that read the old one cannot land after this."""
+        bind that read the old one cannot land after this — with the ``unbound`` event, when there
+        was a binding."""
         key = (self._place_tenant(), account_id, connection_id)
         generation_key = self.binding_fence_key(account_id, connection_id)
 
         def body(txn: WriteView) -> bool:
             deleted = bool(txn.delete(PLACE_BINDINGS, key))
             self._bump_in(txn, *generation_key)
+            if deleted:
+                self._event_in(txn, PlaceEvent(account_id, by), connection_id, "unbound")
             return deleted
 
         return await self.db.awrite(body, PLACE_BINDINGS.module_id, replicate=Context(self.tenant_id))
@@ -351,6 +450,86 @@ class ConnectionGrantStore:
     async def shared_binding(self, account_id: str, connection_id: str) -> dict | None:
         key = (self._place_tenant(), account_id, connection_id)
         return await self.db.aread(lambda view: view.get(PLACE_BINDINGS, key))
+
+    # --- what the console says about a place's connection (ADR 0210) -----------------------------
+
+    async def pending_consent(self, scope_key: str, connection_id: str) -> datetime | None:
+        """When the latest unexpired consent begun for ``(scope_key, connection_id)`` expires — a
+        consent an operator started and has not finished — or ``None``."""
+        now = _now()
+        return await self.db.aread(lambda view: _pending_in(view, scope_key, connection_id, now))
+
+    async def place_event(self, account_id: str, connection_id: str) -> dict | None:
+        key = (self._place_tenant(), account_id, connection_id)
+        return await self.db.aread(lambda view: view.get(PLACE_EVENTS, key))
+
+    async def generations(
+        self, keys: Sequence[tuple[str, str]], *, grants: Sequence[tuple[str, str]] = ()
+    ) -> list[list[Any]]:
+        """The fence a place's turn observes a connection under, read in one snapshot:
+        ``["generation", scope_key, connection_id, n]`` for each of ``keys``, and
+        ``["revision", scope_key, connection_id, n]`` for each grant in ``grants`` (0 when absent) —
+        so a credential replaced by a new consent, without a revocation, moves the fence too."""
+
+        def body(view: ReadView) -> list[list[Any]]:
+            fence: list[list[Any]] = [["generation", a, b, _generation_in(view, a, b)] for a, b in keys]
+            for a, b in grants:
+                row = view.get(GRANTS, (a, b))
+                fence.append(["revision", a, b, _revision_of(row) if row is not None else 0])
+            return fence
+
+        return await self.db.aread(body)
+
+    async def observe_place_result(  # noqa: PLR0913 — one observation, field by field
+        self,
+        account_id: str,
+        connection_id: str,
+        *,
+        kind: str,
+        outcome: str,
+        error: str | None,
+        fence: list[list[Any]],
+    ) -> bool:
+        """Record what a place's turn observed — only while every generation in ``fence`` is still
+        current (a result from before an unbind, rebind or reconnect lands nothing), and skipped when
+        it repeats the stored one and that one is recent. Whether it was written."""
+        key = (self._place_tenant(), account_id, connection_id, kind)
+        now = _now()
+
+        def body(txn: WriteView) -> bool:
+            if not _current_in(txn, fence):
+                return False
+            current = txn.get(PLACE_RESULTS, key)
+            if (
+                current is not None
+                and (current.get("outcome"), current.get("error"), current.get("fence")) == (outcome, error, fence)
+                and current["at"] > now - RESULT_REFRESH
+            ):
+                return False
+            row = {"outcome": outcome, "error": error, "at": now, "fence": fence, "tenant_id": self.tenant_id}
+            txn.put(PLACE_RESULTS, key, row)
+            return True
+
+        return await self.db.awrite(body, PLACE_RESULTS.module_id, replicate=Context(self.tenant_id))
+
+    async def place_result(self, account_id: str, connection_id: str, kind: str) -> dict | None:
+        """The last observation of ``kind`` — ``None`` when there is none, or when its fence moved
+        since (it was about a credential that is no longer the one bound)."""
+        key = (self._place_tenant(), account_id, connection_id, kind)
+
+        def body(view: ReadView) -> dict | None:
+            row = view.get(PLACE_RESULTS, key)
+            return row if row is not None and _current_in(view, row.get("fence") or []) else None
+
+        return await self.db.aread(body)
+
+    def _event_in(
+        self, txn: WriteView, place: PlaceEvent, connection_id: str, event: str, *, choice: str | None = None
+    ) -> None:
+        row = {"event": event, "by": place.by, "at": _now(), "tenant_id": self.tenant_id}
+        if choice is not None:
+            row["choice"] = choice
+        txn.put(PLACE_EVENTS, (self._place_tenant(), place.account_id, connection_id), row)
 
     def _place_tenant(self) -> str:
         if not self.tenant_id:
@@ -367,8 +546,10 @@ class ConnectionGrantStore:
         connection_id: str,
         return_to: str | None,
         connection_ids: Sequence[str] | None = None,
+        place: PlaceEvent | None = None,
     ) -> None:
-        """Mint the single-use CSRF state, carrying this store's tenant to the callback.
+        """Mint the single-use CSRF state, carrying this store's tenant to the callback — and, for a
+        place's consent an operator began, its ``consent_started`` event in the same transaction.
 
         ``connection_ids`` names every connection a merged consent covers; it must be led by
         ``connection_id``, so the row's two fields can never disagree about what the round trip is for.
@@ -398,8 +579,12 @@ class ConnectionGrantStore:
                     "epochs": {cid: _generation_in(txn, scope_key, cid) for cid in ids},
                 },
             )
+            if place is not None:
+                self._event_in(txn, place, connection_id, "consent_started")
 
-        await self.db.awrite(body, OAUTH_STATES.module_id)
+        await self.db.awrite(
+            body, OAUTH_STATES.module_id, replicate=Context(self.tenant_id) if place is not None else True
+        )
 
     async def consume_oauth_state(self, state: str) -> PendingAuthorization | None:
         """What a valid, unconsumed ``state`` was minted for, else ``None``. Delete-on-read: a
@@ -418,11 +603,13 @@ class ConnectionGrantStore:
         row = view.get(GRANTS, (scope_key, connection_id))
         return None if row is None else self._row_to_grant(scope_key, connection_id, row)
 
-    def _read_grant_in(self, view: ReadView, scope_key: str, connection_id: str) -> tuple[ConnectionGrant, int] | None:
+    def _read_grant_in(
+        self, view: ReadView, scope_key: str, connection_id: str
+    ) -> tuple[ConnectionGrant, int, int] | None:
         row = view.get(GRANTS, (scope_key, connection_id))
         if row is None:
             return None
-        return self._row_to_grant(scope_key, connection_id, row), int(row.get("epoch", 0))
+        return self._row_to_grant(scope_key, connection_id, row), int(row.get("epoch", 0)), _revision_of(row)
 
     def _check_fence_in(self, view: ReadView) -> None:
         stale = [key for key, generation in self._fence.items() if _generation_in(view, *key) != generation]
@@ -483,10 +670,18 @@ class ConnectionGrantStore:
             # The row must still be the very generation this store read, and that must still be the
             # current one: a revocation since (row gone), a re-grant (row retagged by its callback) or
             # a suspension (row retagged by `revoke_pending`) each leave a stale refresh nothing to write.
+            # The revision too: a new consent that replaced the credential while this refresh ran
+            # (no revocation in between, so the generation did not move) is not overwritten by it.
             read = self._read.get((scope_key, connection_id))
             row_generation = int(existing.get("epoch", 0)) if existing is not None else None
-            if read is None or row_generation != read or generation != read:
-                raise GrantRevoked("the grant was revoked while it was being refreshed")
+            if (
+                read is None
+                or existing is None
+                or row_generation != read[0]
+                or generation != read[0]
+                or _revision_of(existing) != read[1]
+            ):
+                raise GrantRevoked("the grant was revoked or replaced while it was being refreshed")
         # The tenant this grant belongs to, so an erase of that tenant reaches the row on the
         # aggregate too (which matches a row by the row's own field, never by the envelope's). A
         # store with no tenant keeps what is already recorded rather than blanking it: a refresh
@@ -513,6 +708,11 @@ class ConnectionGrantStore:
                 # The generation this credential belongs to: a refresh that read an older one, or a
                 # row since revoked and granted again, does not overwrite it.
                 "epoch": generation,
+                # Which credential this is (ADR 0210): a refresh keeps it, any other write — a new
+                # consent replacing the grant, with or without a revocation first — is a new one.
+                "revision": _revision_of(existing)
+                if self._refresh_only and existing is not None
+                else (_revision_of(existing) + 1 if existing is not None else 1),
             },
         )
 

@@ -27,12 +27,12 @@ from typing import TYPE_CHECKING, Any
 from rb2.core.capability import Capability, CapabilityProvider
 from rb2.core.principal import Principal
 from rb2.core.runtime import AgentRuntime
-from rb2.core.scopes import DirectScopes
+from rb2.core.scopes import DirectScopes, ScopeProvenance
 from rb2.core.scopes import scopes_of as core_scopes_of
 from rb2.core.tools import ToolSpec
 from rb2.ext.identity import scopes_of as core_scopes_of
 
-from .store import EXTENSION_ID, Declarations, PermissionStore
+from .store import EXTENSION_ID, Declarations, PermissionStore, catalog_in, role_scopes_in, user_scopes_in
 
 if TYPE_CHECKING:
     from fastapi import Request
@@ -60,6 +60,25 @@ class PermissionEvaluator:
 
     async def has_scope(self, principal: Principal, scope: str) -> bool:
         return scope in await self.scopes_for(principal)
+
+
+def explain_in(view: Any, declared: Declarations, principal: Principal) -> list[ScopeProvenance]:
+    """Why ``principal`` holds each scope, by the same inputs :func:`effective_scopes_in` combines."""
+    catalog = catalog_in(view, declared, principal.tenant_key)
+    if principal.anonymous:
+        return [ScopeProvenance(scope, ("anonymous",)) for scope in catalog]
+    grants, denies = user_scopes_in(view, principal.tenant_key, principal.user_id) if principal.user_id else ((), ())
+    mappings = role_scopes_in(view, declared, principal.tenant_key)
+    explained = []
+    for scope in sorted(set(catalog) | set(denies)):
+        sources = [f"role {role}" for role in sorted(set(principal.roles)) if scope in mappings.get(role, ())]
+        if scope in grants:
+            sources.append("direct grant")
+        if scope not in catalog:
+            sources = []  # out of the catalog: nothing confers it
+        if sources or scope in denies:
+            explained.append(ScopeProvenance(scope, tuple(sources), denied=scope in denies))
+    return explained
 
 
 class DeclaredScopeSource:
@@ -114,6 +133,14 @@ class DeclaredScopeSource:
 
     async def role_names(self, tenant_key: str, db: Database) -> frozenset[str]:
         return await PermissionStore(db, self._declared()).aknown_roles(tenant_key)
+
+    async def explain_scopes(self, principal: Principal, db: Database) -> list[ScopeProvenance]:
+        """Core's :class:`rb2.core.scopes.ScopeExplanation` (ADR 0209): this extension's own rule
+        — :func:`~rb2.permissions.store.combine` over the role mappings in force and the stored
+        grants and denies — taken apart, read from one snapshot, so each entry says which role or
+        grant confers the scope and whether a deny withholds it."""
+        declared = self._declared()
+        return await db.aread(lambda view: explain_in(view, declared, principal))
 
     def _declared(self) -> Declarations:
         declared = getattr(self._hooks, "declared", None)

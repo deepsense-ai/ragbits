@@ -46,6 +46,10 @@ pub const TOOLS_READ: &str = "admin:tools:read";
 pub const TOOLS_RUN: &str = "admin:tools:run";
 pub const CHANNELS_READ: &str = "admin:channels:read";
 pub const CHANNELS_MANAGE: &str = "admin:channels:manage";
+/// What a shared place remembers, and forgetting one entry of it (ADR 0209) — each its own gate,
+/// apart from managing the place, because memory is content.
+pub const CHANNELS_MEMORY_READ: &str = "admin:channels:memory:read";
+pub const CHANNELS_MEMORY_MANAGE: &str = "admin:channels:memory:manage";
 pub const LOGS_READ: &str = "admin:logs:read";
 pub const CONVERSATIONS_READ: &str = "admin:conversations:read";
 pub const REPORTS_TRIAGE: &str = "admin:reports:triage";
@@ -159,6 +163,25 @@ pub const CATALOGUE: &[PermissionInfo] = &[
                bind or unbind the connections it uses. Everyone in an enabled place talks to the \
                agent as the place. Changing the place's roles also needs Manage project users, and \
                its scopes Manage project scopes, for the same project.",
+        scopable: true,
+    },
+    // A place's memory (ADR 0209): reading it is reading content the place's speakers left there,
+    // and forgetting an entry is a write — neither comes with managing the place.
+    PermissionInfo {
+        id: CHANNELS_MEMORY_READ,
+        group: "Channels",
+        label: "Read place memory",
+        help:
+            "See what a shared place — a Slack channel or group DM — remembers. Never a person's \
+               memory. Needs Read channels for the same project too.",
+        scopable: true,
+    },
+    PermissionInfo {
+        id: CHANNELS_MEMORY_MANAGE,
+        group: "Channels",
+        label: "Forget place memory",
+        help: "Delete entries from a shared place's memory. The agent no longer recalls them in \
+               that place. Needs Read place memory to find them.",
         scopable: true,
     },
     PermissionInfo {

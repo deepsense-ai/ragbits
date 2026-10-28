@@ -41,8 +41,27 @@ ANSWER_CHOICE = "ragbits_slack_answer"
 DECLINE_ANSWER = "ragbits_slack_decline"
 #: A suggested next question the asker picked (:func:`followup_control`).
 FOLLOW_UP = "ragbits_slack_follow_up"
+#: The asker's *Answer in a form*, which opens the combined answer form (``forms.py``, ADR 0212).
+OPEN_FORM = "ragbits_slack_open_form"
 BUILTIN_ACTIONS = frozenset(
-    {DELETE_ANSWER, CONFIRM_TOOL, CANCEL_TOOL, REMEMBER, FORGET, ANSWER_CHOICE, DECLINE_ANSWER, FOLLOW_UP}
+    {
+        DELETE_ANSWER,
+        CONFIRM_TOOL,
+        CANCEL_TOOL,
+        REMEMBER,
+        FORGET,
+        ANSWER_CHOICE,
+        DECLINE_ANSWER,
+        FOLLOW_UP,
+        OPEN_FORM,
+        # Ask an operator (ADR 0213) and the private follow-up (ADR 0214), spelled where they are defined.
+        "ragbits_slack_ask_operator",
+        "ragbits_slack_home_link",
+        "ragbits_slack_ask_privately",
+        "ragbits_slack_not_privately",
+        "ragbits_slack_share_private",
+        "ragbits_slack_keep_private",
+    }
 )
 
 #: The ``kind`` of a pending row behind a Confirm / Cancel pair, and behind Remember / No thanks.
@@ -57,6 +76,7 @@ DELETE_PROMPT = "Only you can see this. Delete my answer above if it shouldn't s
 DELETED = "Deleted."
 ALREADY_GONE = "That answer is already gone."
 NOT_THE_ASKER = "Only the person who asked can do that."
+NOT_THE_ASKER_NAMED = "Only <@{user}> can do that — it's their request. You can start your own by mentioning me."
 UNRECOGNISED = "I couldn't tell which answer that was."
 CONFIRMATION_NEEDED = "This needs your confirmation before I go on:"
 CONFIRM_PROMPT = "Only you can see this. Confirm so I can run it, or cancel."

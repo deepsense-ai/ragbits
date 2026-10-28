@@ -24,6 +24,10 @@ class StaticApiKeyResolver:
     def __init__(self, *, env_var: str) -> None:
         self._env_var = env_var
 
+    def configured(self) -> bool:
+        """Whether the variable is set — what a console listing asks instead of resolving (ADR 0211)."""
+        return bool(os.getenv(self._env_var))
+
     def scope_key_for(self, *, user_id: str, tenant_id: str) -> str:
         # Unused (never a grant row to key), but every user shares the same server-side key, so the
         # tenant is the more honest answer if anything ever inspects it.

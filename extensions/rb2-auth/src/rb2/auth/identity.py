@@ -30,7 +30,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from fastapi import Request
-from rb2.core.identity import PlaceAccount
+from rb2.core.identity import PlaceAccount, PlaceCreated
 from rb2.core.principal import PLACE
 from rb2.serve.identity import (
     Absent,
@@ -268,7 +268,9 @@ class LinkedIdentityDirectory:
     with ``kind: "place"``, no address and no credential, linked to the place's own identity
     (``<channel>-place``, ``<workspace>:<place>``). It is resolved by the same read, so its roles and
     disabled bit are the administrator's like anyone's, and every person path — a sign-in, a link, an
-    HTTP credential naming its id — refuses it.
+    HTTP credential naming its id — refuses it. ``create_place_if_absent`` is the create-only half an
+    automatic place policy uses (:class:`~rb2.core.identity.PlaceCreation`, ADR 0207): it never
+    re-enables, re-roles or renames an account that is already there.
     """
 
     def __init__(self, db: Database) -> None:
@@ -423,6 +425,73 @@ class LinkedIdentityDirectory:
 
     async def place(self, provider: str, subject: str) -> PlaceAccount | None:
         return await self._db.aread(lambda view: self._place_in(view, provider, subject))
+
+    async def create_place_if_absent(
+        self,
+        *,
+        provider: str,
+        subject: str,
+        tenant_key: str,
+        name: str | None,
+        roles: Sequence[str],
+        creation_key: str,
+    ) -> PlaceCreated:
+        wanted = list(roles)
+        return await self._db.awrite(
+            lambda txn: self._create_place_if_absent_in(txn, provider, subject, tenant_key, name, wanted, creation_key),
+            AUTH.module_id,
+        )
+
+    @staticmethod
+    def _create_place_if_absent_in(  # noqa: PLR0913 — one place, field by field
+        txn: WriteView,
+        provider: str,
+        subject: str,
+        tenant_key: str,
+        name: str | None,
+        roles: list[str],
+        creation_key: str,
+    ) -> PlaceCreated:
+        """Check and create in one transaction (ADR 0207). An account already linked to the identity
+        is answered exactly as it is stored — never re-enabled, never re-roled — and counts as this
+        creation's only when it carries the same ``creation_key`` (a retry after the caller's next
+        write failed)."""
+        if not provider.endswith(PLACE_PROVIDER_SUFFIX) or not subject or not tenant_key or not creation_key:
+            raise LinkRefused("A place is created under a place provider, with a subject, a tenant and a creation key.")
+        linked = AuthSessionStore._resolve_identity_in(txn, provider, subject)
+        if linked is not None:
+            row = txn.get(USERS, (linked,))
+            if row is None or account_kind(row) != PLACE_KIND:
+                raise LinkRefused("That place's identity already proves somebody's account.")
+            if str(row.get("tenant_key")) != tenant_key:
+                raise LinkRefused("That place is bound to a different organisation and cannot be moved.")
+            account = LinkedIdentityDirectory._place_in(txn, provider, subject)
+            assert account is not None
+            return PlaceCreated(account=account, created=row.get("creation_key") == creation_key)
+        now = now_utc()
+        user_id = new_account_id()
+        txn.put(
+            USERS,
+            (user_id,),
+            {
+                "kind": PLACE_KIND,
+                "email": None,
+                "name": name,
+                "picture": None,
+                "hd": None,
+                "provider": provider,
+                "tenant_key": tenant_key,
+                "created_at": now,
+                "updated_at": now,
+                "roles": sorted(set(roles)),
+                "disabled": False,
+                "creation_key": creation_key,
+            },
+        )
+        AuthSessionStore._link_identity_in(txn, provider, subject, user_id)
+        account = LinkedIdentityDirectory._place_in(txn, provider, subject)
+        assert account is not None
+        return PlaceCreated(account=account, created=True)
 
     @staticmethod
     def _place_in(view: ReadView, provider: str, subject: str) -> PlaceAccount | None:

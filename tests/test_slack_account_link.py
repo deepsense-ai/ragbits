@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from urllib.parse import parse_qs, urlparse
 
 import httpx
 import pytest
@@ -55,7 +56,7 @@ def link_env(monkeypatch):
 
 
 @pytest.fixture
-def link_app(db_conn, link_env):
+def link_app(db_conn, link_env, request):
     conns = connections()
     link = declare_connection(conns, **CLIENT)
     app = build_fastapi_app(
@@ -69,6 +70,7 @@ def link_app(db_conn, link_env):
                 signing_secret="sig",
                 bot_token="xoxb-test",
                 team_id=TEAM,
+                public_url=getattr(request, "param", None),
                 client_factory=lambda token: FakeSlackClient(),
             ),
         },
@@ -130,7 +132,14 @@ def _slack(*, team: str = TEAM, user: str = "U-alice", email: str, verified: boo
     }
 
 
-def _consent(client, headers, *, slack: dict, token_ok: bool = True):
+def _consent(
+    client,
+    headers,
+    *,
+    slack: dict,
+    token_ok: bool = True,
+    redirect_uri="http://localhost:8100/api/connections/callback",
+):
     """Authorize, then come back from Slack: the Web API answers as told. Returns the callback
     response and the respx router, so a test can ask what was called."""
     with respx.mock(assert_all_called=False) as mock:
@@ -152,9 +161,11 @@ def _consent(client, headers, *, slack: dict, token_ok: bool = True):
         assert (
             f"team={TEAM}" in url
             and "user_scope=users%3Aread%2Cusers%3Aread.email%2Csearch%3Aread" in url
-            and "redirect_uri=http%3A%2F%2Flocalhost%3A8100%2Fapi%2Fconnections%2Fcallback" in url
+            and parse_qs(urlparse(url).query)["redirect_uri"] == [redirect_uri]
         )
         callback = client.get(f"/api/connections/callback?code=fake-code&state={state}")
+        exchange = mock.calls[0].request
+        assert parse_qs(exchange.content.decode())["redirect_uri"] == [redirect_uri]
         callback.revoked = revoke.called
         return callback
 
@@ -288,3 +299,17 @@ def test_the_scope_key_round_trips_any_tenant_and_user_and_refuses_anything_else
 @pytest.fixture(autouse=True)
 def launcher_application_identity(application_launcher):
     return application_launcher
+
+
+@pytest.mark.parametrize("link_app", ["https://slack.example.com/dev/"], indirect=True)
+def test_the_tunnel_callback_is_used_for_consent_and_code_exchange(link_app, account):
+    client, app, link = link_app
+    callback = _consent(
+        client,
+        account["headers"],
+        slack=_slack(email=account["email"]),
+        redirect_uri="https://slack.example.com/dev/api/connections/callback",
+    )
+    assert callback.status_code == 200
+    assert "window.close()" in callback.text
+    assert isinstance(_runtime_outcome(app, f"{TEAM}:U-alice"), Resolved)

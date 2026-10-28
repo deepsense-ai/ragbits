@@ -49,8 +49,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import warnings
-from collections.abc import Awaitable, Callable, Collection
+from collections.abc import Awaitable, Callable, Collection, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -76,12 +77,15 @@ from .base import (
     CredentialResolver,
     Disconnectable,
     GrantRefused,
+    PassivePresence,
+    SharedCredential,
     Validatable,
     connection_scope,
+    credential_scope,
 )
 from .oauth2 import GOOGLE, NormalizedToken, OAuth2ProviderConfig, OAuth2Resolver
 from .static_key import StaticApiKeyResolver
-from .store import EXTENSION_ID, SCHEMA, ConnectionGrantStore, GrantRevoked, PendingAuthorization
+from .store import EXTENSION_ID, SCHEMA, ConnectionGrantStore, GrantRevoked, PendingAuthorization, erase_tenant
 from .tools import (
     CONNECTION_REQUIRED_EVENT,
     ConnectedTool,
@@ -97,6 +101,9 @@ from .tools import (
 )
 
 logger = logging.getLogger(__name__)
+
+#: A named shared credential's id (ADR 0211): what a place binding records, never a secret.
+_CHOICE_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
 
 
 #: How often the extension lifespan sweeps expired step-up CSRF state rows — an abandoned
@@ -156,6 +163,7 @@ class ConnectionsExtension(Extension):
         restricted: bool = False,
         required_role: str | None = None,
         prompt_to_connect: bool = True,
+        shared_credentials: Mapping[str, SharedCredential] | None = None,
     ) -> ConnectionsExtension:
         """Declare an optional capability a signed-in user (or their tenant) can opt into later
         from the widget.
@@ -190,6 +198,12 @@ class ConnectionsExtension(Extension):
         would help: the user may use the connection (``restricted``) and its resolver runs a
         consent flow (``Connectable``). Pass ``False`` to keep the tools hidden until connected.
 
+        ``shared_credentials`` names several shared credentials a *place* may be bound to — a
+        production key and a sandbox one, ``{"production": SharedCredential("Hotelbeds · production
+        key", StaticApiKeyResolver(env_var=...)), ...}`` — of which an operator picks one per place
+        (ADR 0211). Only for a shared ``resolver``, and each must be a shared, non-interactive
+        resolver itself; ``resolver`` still serves every person's turn, unchanged.
+
         ``required_role`` is the deprecated spelling ADR 0074 shipped. Any value is treated as
         ``restricted=True``: every use of it in practice named the connection's own id, which is
         exactly what the derived scope now is.
@@ -212,6 +226,24 @@ class ConnectionsExtension(Extension):
             raise ValueError(
                 f"connection id {connection_id!r} cannot name a scope: use lower-case letters, digits, '_', '-' and '.'"
             )
+        named = dict(shared_credentials or {})
+        if named:
+            if credential_scope(resolver) != "shared":
+                raise ValueError(f"connection {connection_id!r}: shared_credentials need a shared resolver")
+            for choice, credential in named.items():
+                if not isinstance(credential, SharedCredential) or not _CHOICE_ID.fullmatch(str(choice)):
+                    raise ValueError(
+                        f"connection {connection_id!r}: shared_credentials maps short ids (a-z, 0-9, '-', '_') "
+                        "to SharedCredential(label, resolver)"
+                    )
+                if not credential.label.strip() or len(credential.label) > 80:
+                    raise ValueError(
+                        f"connection {connection_id!r}: credential {choice!r} needs a label of 1-80 characters"
+                    )
+                if credential_scope(credential.resolver) != "shared" or isinstance(credential.resolver, Connectable):
+                    raise ValueError(
+                        f"connection {connection_id!r}: credential {choice!r} must be shared and non-interactive"
+                    )
         self._specs[connection_id] = ConnectionSpec(
             id=connection_id,
             display_name=display_name,
@@ -220,6 +252,7 @@ class ConnectionsExtension(Extension):
             credential_only=credential_only,
             required_scope=(connection_scope(connection_id) if restricted or required_role is not None else None),
             prompt_to_connect=prompt_to_connect,
+            shared_credentials=named,
         )
         return self
 
@@ -316,9 +349,11 @@ class ConnectionsExtension(Extension):
         scopes: Collection[str] | None,
         by: str,
         admitted: Callable[[], Awaitable[bool]],
+        credential: str | None = None,
     ) -> dict[str, Any]:
         """Bind a connection to a place (:func:`places.bind`); refusals are ``ValueError``s.
-        ``admitted`` re-reads whether the place is enabled, after the binding's generations are read."""
+        ``admitted`` re-reads whether the place is enabled, after the binding's generations are read.
+        ``credential`` picks one of the connection's named shared credentials (ADR 0211)."""
         return await places.bind(
             self._specs,
             db,
@@ -328,12 +363,23 @@ class ConnectionsExtension(Extension):
             scopes=scopes,
             by=by,
             admitted=admitted,
+            credential=credential,
         )
 
-    async def unbind_place(self, db: Database, *, tenant_id: str, account_id: str, connection_id: str) -> bool:
-        """Take a connection from a place (:func:`places.unbind`)."""
+    async def unbind_place(
+        self, db: Database, *, tenant_id: str, account_id: str, connection_id: str, by: str | None = None
+    ) -> bool:
+        """Take a connection from a place (:func:`places.unbind`), recorded as ``by``'s."""
         return await places.unbind(
-            self._specs, db, tenant_id=tenant_id, account_id=account_id, connection_id=connection_id
+            self._specs, db, tenant_id=tenant_id, account_id=account_id, connection_id=connection_id, by=by
+        )
+
+    async def cancel_place_consent(
+        self, db: Database, *, tenant_id: str, account_id: str, connection_id: str, by: str | None = None
+    ) -> bool:
+        """Drop a place's pending consent for a connection, fenced (:func:`places.cancel_consent`)."""
+        return await places.cancel_consent(
+            self._specs, db, tenant_id=tenant_id, account_id=account_id, connection_id=connection_id, by=by
         )
 
     async def suspend_place(self, db: Database, *, tenant_id: str, account_id: str) -> None:
@@ -441,6 +487,7 @@ def connections() -> ConnectionsExtension:
     ext = ConnectionsExtension(
         id=EXTENSION_ID,
         schema=SCHEMA,
+        on_tenant_erase=erase_tenant,
         surfaces={"web": WebSurface(ui_dir=Path(__file__).parent / "ui")},
     )
     from .router import router
@@ -476,7 +523,9 @@ __all__ = [
     "OAuth2ProviderConfig",
     "OAuth2Resolver",
     "GrantRevoked",
+    "PassivePresence",
     "PendingAuthorization",
+    "SharedCredential",
     "StaticApiKeyResolver",
     "ToolDescriptor",
     "ToolSpec",

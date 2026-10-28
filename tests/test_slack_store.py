@@ -72,7 +72,13 @@ async def test_erase_reaches_the_thread_through_its_index(db_conn):
     with db_conn.write_sync(SLACK.module_id, replicate=False) as txn:
         assert erase_conversation(txn, tenant, "never-mapped") == {THREADS.name: 0, THREADS_BY_CONVERSATION.name: 0}
         counts = erase_tenant(txn, tenant)
-    assert counts == {THREADS.name: 1, THREADS_BY_CONVERSATION.name: 1, "places": 0}
+    assert counts == {
+        THREADS.name: 1,
+        THREADS_BY_CONVERSATION.name: 1,
+        "places": 0,
+        "place_claims": 0,
+        "private_shares": 0,
+    }
     assert await store.get_thread(team, channel, "2.0") is None
 
 

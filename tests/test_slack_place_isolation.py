@@ -21,7 +21,7 @@ from rb2.auth.identity import LinkedIdentityDirectory
 from rb2.memory import FernetMemoryCipher, MemoryPolicy, explicit_request_extractor, memory
 from rb2.slack.client import Download
 from rb2.slack.events import SlackFile
-from rb2.slack.interactions import MEMORY_SAVED, NOT_THE_ASKER, REMEMBER
+from rb2.slack.interactions import MEMORY_SAVED, REMEMBER
 
 from tests.test_slack_places import (  # noqa: F401 — `world` is the fixture these tests build on
     _channel,
@@ -116,7 +116,7 @@ async def test_a_persons_memory_never_reaches_a_place_and_a_places_memory_is_the
     offered_to, token = _memory_button(world)
     assert offered_to == bob
     await _remember(world, carol, token)  # someone else in the place: not theirs
-    assert world["slack"].responses[-1]["text"] == NOT_THE_ASKER and await _stored(world, place_one) == []
+    assert world["slack"].responses[-1]["text"].startswith("Only <@") and await _stored(world, place_one) == []
     await _remember(world, bob, token)
     assert world["slack"].responses[-1]["text"].startswith(MEMORY_SAVED)
     assert any("standup" in content for content in await _stored(world, place_one))

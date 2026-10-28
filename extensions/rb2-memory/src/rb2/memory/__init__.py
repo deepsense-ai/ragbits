@@ -146,6 +146,34 @@ class MemoryExtension(Extension):
         accepted = [MemoryCandidate.from_payload(candidate) for candidate in candidates]
         return [saved.content for saved in await self.service_for(db).accept(turn, accepted)]
 
+    async def account_entries(
+        self, db: Any, *, tenant_id: str, user_id: str, offset: int = 0, limit: int = 25, search: str = ""
+    ) -> dict[str, Any]:
+        """One account's corpus, newest first, as an operator's console reads it (ADR 0209) — the seam
+        a channel reaches this extension through for a *place* it administers, having established
+        from its own records that ``(tenant_id, user_id)`` is that place's account. Never asked for a
+        person's: this extension cannot tell the two apart, and the caller is the one that can.
+        ``search`` matches the content case-insensitively; ``total`` is the filtered count."""
+        from .router import _payloads  # the web routes' own payload, so the two never drift
+
+        service = self.service_for(db)
+        entries = await service.store.alist(tenant_id, user_id)
+        needle = search.strip().lower()
+        if needle:
+            entries = [entry for entry in entries if needle in entry.content.lower()]
+        page = entries[offset : offset + limit]
+        return {
+            "entries": await _payloads(service, tenant_id, user_id, page),
+            "total": len(entries),
+            "offset": offset,
+            "limit": limit,
+        }
+
+    async def forget_account_entry(self, db: Any, *, tenant_id: str, user_id: str, memory_id: str) -> bool:
+        """Forget one entry of an account's corpus for an operator (ADR 0209) — the same write the
+        owner's own *Forget* makes; ``False`` when there is no such entry."""
+        return await self.service_for(db).store.adelete(tenant_id, user_id, memory_id)
+
 
 def _config(ext: MemoryExtension) -> dict:
     if not ext.enabled:

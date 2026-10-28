@@ -99,6 +99,8 @@ from .identity import (
     NoAuthProvider,
     PlaceAccount,
     PlaceAccounts,
+    PlaceCreated,
+    PlaceCreation,
     UserDirectory,
     resolve_linked_identity,
 )
@@ -112,7 +114,14 @@ from .persistence import (
 from .principal import Principal, Speaker
 from .registration import user_context_from
 from .schemas import installed_schemas, schema_owners
-from .scopes import DirectScopes, ScopeAdministration, ScopeSource, resolve_scopes
+from .scopes import (
+    DirectScopes,
+    ScopeAdministration,
+    ScopeExplanation,
+    ScopeProvenance,
+    ScopeSource,
+    resolve_scopes,
+)
 from .session_store import RedbSessionStore, delete_sessions
 from .store import UNSAVED_TURN_KEY, AguiStore, Permission, owned_by, redacted_events
 from .turn_events import TurnEvents, reset_turn_events, set_turn_events
@@ -896,6 +905,42 @@ class AgentRuntime:
             name=name,
         )
 
+    @property
+    def creates_places(self) -> bool:
+        """Whether the identity contributor offers create-only place provisioning (ADR 0207) — what
+        an automatic place policy needs; manual administration never does."""
+        chain = self.linked_identities
+        return bool(chain) and isinstance(chain[0], PlaceCreation)
+
+    async def create_place_if_absent(
+        self,
+        *,
+        provider: str,
+        subject: str,
+        tenant_key: str,
+        name: str | None,
+        roles: Sequence[str],
+        creation_key: str,
+    ) -> PlaceCreated:
+        """Make a place's account only when none exists, never changing one that does
+        (:class:`~rb2.core.identity.PlaceCreation`, ADR 0207). :class:`LinkRefused` when the
+        contributor does not offer it — the automatic policy then refuses, and manual enabling,
+        which goes through :meth:`provision_place`, is untouched."""
+        chain = self.linked_identities
+        if not chain or not isinstance(chain[0], PlaceCreation):
+            raise LinkRefused(
+                "The identity extension on this server cannot create a place without changing an existing one, "
+                "so places are enabled by an operator only."
+            )
+        return await chain[0].create_place_if_absent(
+            provider=provider,
+            subject=subject,
+            tenant_key=tenant_key,
+            name=name,
+            roles=list(roles),
+            creation_key=creation_key,
+        )
+
     async def place_account(self, provider: str, subject: str) -> PlaceAccount | None:
         """The place account ``(provider, subject)`` names, or ``None`` — never provisioned, or no
         contributor here keeps places."""
@@ -933,6 +978,17 @@ class AgentRuntime:
             granted=list(granted) if granted is not None else None,
             denied=list(denied) if denied is not None else None,
         )
+
+    async def explain_scopes(self, principal: Principal) -> list[ScopeProvenance] | None:
+        """Why ``principal`` holds each scope, as the scope source itself says
+        (:class:`~rb2.core.scopes.ScopeExplanation`, ADR 0209) — ``None`` when it does not say."""
+        if not self._scope_source_resolved:
+            self._scope_source = resolve_scopes(self.extensions)
+            self._scope_source_resolved = True
+        source = self._scope_source
+        if not isinstance(source, ScopeExplanation):
+            return None
+        return list(await source.explain_scopes(principal, self.db))
 
     async def role_names(self, tenant_key: str) -> frozenset[str] | None:
         """The roles the scope source knows in ``tenant_key`` — the ones that can confer anything;

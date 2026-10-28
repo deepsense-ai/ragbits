@@ -249,6 +249,10 @@ export const TOOLS_RUN = 'admin:tools:run'
 // changes which shared places a channel answers in, as whom and with what (ADR 0198).
 export const CHANNELS_READ = 'admin:channels:read'
 export const CHANNELS_MANAGE = 'admin:channels:manage'
+// A place's memory (ADR 0209): reading it and forgetting an entry are their own gates, never part of
+// managing the place.
+export const CHANNELS_MEMORY_READ = 'admin:channels:memory:read'
+export const CHANNELS_MEMORY_MANAGE = 'admin:channels:memory:manage'
 
 export const VECTOR_STORE_READ = 'admin:vector_store:read'
 export const VECTOR_STORE_MANAGE = 'admin:vector_store:manage'

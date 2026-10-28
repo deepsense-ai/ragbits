@@ -8,15 +8,15 @@ is what lets a signed-in person prove which Slack user they are: ``declare_conne
 (``account_link.py``). A main file that keeps its secrets in the environment reads them there and
 passes them on; the library reads none of them.
 
-Every URL a Slack app has to be told comes from ``BASE_URL``: the launcher exports it with the
-agent's own path (``https://ragbits.example.com/travel/``, ``contract/agent-image/v1.md``), and an
-agent must derive every callback from it and nothing else — never from a forwarded-prefix header.
-``BASE_URL`` is the server's public origin, not a channel setting (ADR 0168), so it stays read here.
+Slack delivery URLs default to ``BASE_URL``. An explicit ``public_url`` may name a tunnel for
+webhooks and the account-link callback while browser sign-in stays local (ADR 0206). Neither
+address comes from request headers.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from urllib.parse import urlsplit
 
 from rb2.config import base_url
 
@@ -66,14 +66,25 @@ class SlackSettings:
     #: own role vocabulary, mapped to scopes by the project like anyone's, never a builtin with
     #: privileges of its own. ``None`` starts a place with no role; an administrator assigns one.
     place_role: str | None = None
+    #: Whether the first message addressed to the bot in a public or private channel that is no place
+    #: yet creates it, with ``place_role`` alone, and is answered as it (ADR 0207). Off by default;
+    #: needs ``tenant`` and ``place_role``. Never a group DM, never a place that already has a row
+    #: (enabled, disabled or removed), and switching it off changes no place it made.
+    auto_enable_channels: bool = False
+    #: Whether a place's answer offers its asker *Ask privately, as you* — the question taken to their
+    #: own DM, run as them, with an exact text they may share back (ADR 0214). Off by default.
+    private_follow_ups: bool = False
     required_scope: str | None = field(default=None, compare=False)
     #: Whether files a person attaches are read into the turn — not configured here either: it is
     #: the application's upload policy (``RagbitsApp.set_uploads``), read when the app is built.
     uploads: bool = field(default=False, compare=False)
     #: What every Slack call takes its token from — ``bot_token``, as a provider.
     tokens: TokenProvider = field(init=False, compare=False, repr=False)
+    #: Optional public route to this server's Slack webhooks and connection callback.
+    public_url: str | None = None
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, "public_url", validate_public_url(self.public_url))
         missing = [
             name
             for name in ("signing_secret", "bot_token", "team_id")
@@ -103,6 +114,15 @@ class SlackSettings:
             value = getattr(self, name)
             if value is not None and (not _present(value) or value != value.strip()):
                 raise ValueError(f"{name}= must be a non-blank name without surrounding spaces, or None")
+        if not isinstance(self.private_follow_ups, bool):
+            raise ValueError("private_follow_ups= must be True or False")
+        if not isinstance(self.auto_enable_channels, bool):
+            raise ValueError("auto_enable_channels= must be True or False")
+        if self.auto_enable_channels and (self.tenant is None or self.place_role is None):
+            raise ValueError(
+                "auto_enable_channels=True needs tenant= (the organisation a new place belongs to) and "
+                "place_role= (the one role it starts with) — pass both to slack(...)"
+            )
         object.__setattr__(self, "tokens", as_provider(self.bot_token))
 
 
@@ -115,6 +135,28 @@ def project_url() -> str:
     return base_url().rstrip("/") + "/"
 
 
-def connections_callback_url() -> str:
+def validate_public_url(value: str | None) -> str | None:
+    """An explicitly supplied Slack URL must be an absolute HTTPS base, optionally with a path."""
+    if value is None:
+        return None
+    parsed = urlsplit(value)
+    if (
+        value != value.strip()
+        or any(char.isspace() for char in value)
+        or "\\" in value
+        or parsed.scheme != "https"
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or "?" in value
+        or "#" in value
+    ):
+        raise ValueError("public_url must be an absolute HTTPS URL without credentials, query or fragment")
+    # Accessing port also rejects malformed ports instead of advertising an unusable URL.
+    _ = parsed.port
+    return value.rstrip("/")
+
+
+def connections_callback_url(public_url: str | None = None) -> str:
     """The redirect URI the Slack app must allow: the connections extension's shared callback."""
-    return base_url().rstrip("/") + "/api/connections/callback"
+    return (public_url or base_url()).rstrip("/") + "/api/connections/callback"

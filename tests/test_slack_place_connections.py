@@ -340,15 +340,17 @@ async def test_the_listing_says_whose_credential_each_is_and_whether_it_is_in_re
 
     listed = {entry["connection"]: entry for entry in await _admin(world).bindings(place)}
     assert "slack" not in listed
-    assert listed["drive"] == {
+    assert {key: listed["drive"][key] for key in ("connection", "name", "credential", "bound", "authorized")} == {
         "connection": "drive",
         "name": "Drive",
         "credential": "shared",
         "bound": True,
         "authorized": True,
-        "available": True,
-        "effective": True,
     }
+    assert listed["drive"]["available"] and listed["drive"]["effective"]
+    # Present is not healthy: nothing here asked the provider (ADR 0210).
+    assert listed["drive"]["state"] == "connected" and listed["drive"]["provider_health"] == "unknown"
+    assert listed["drive"]["last_event"]["event"] == "bound" and listed["drive"]["last_call"] is None
     assert listed["weather"]["credential"] == "shared" and listed["weather"]["effective"]
     assert listed["calendar"]["credential"] == "account" and not listed["calendar"]["bound"]
     # Gmail is restricted on its scope, which this place does not hold: bound or not, not in reach.

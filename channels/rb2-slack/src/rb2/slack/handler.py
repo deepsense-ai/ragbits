@@ -38,8 +38,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
+from typing import Any
 
 from ag_ui.core import ResumeEntry, RunAgentInput, TextInputContent, UserMessage
 from rb2.core.config import turns_per_hour
@@ -48,6 +51,7 @@ from rb2.core.identity import Absent, Rejected, Resolved
 from rb2.core.limits import FixedWindowLimit
 from rb2.core.adapter import AppCut, MemoryStamp
 from rb2.core.runtime import AgentRuntime, ConversationBusy, RuntimeClosing
+from slack_sdk.errors import SlackApiError
 
 from .account_link import PROVIDER, slack_subject
 from .attachments import read_files, skipped_note
@@ -56,6 +60,16 @@ from .client import AgentClient, SlackClient
 from .config import SlackSettings, project_url
 from .delivery import deliver_files
 from .events import InboundMessage
+from .forms import (
+    FORM_ANSWERED,
+    FORM_EXPIRED,
+    FORM_PROMPT,
+    answer_form_control,
+    form_fields,
+    form_view,
+    read_submission,
+)
+from .home import memberships
 from .interactions import (
     ANSWERED,
     ASKED,
@@ -80,6 +94,7 @@ from .interactions import (
     MEMORY_SAVED,
     MEMORY_WITHHELD,
     NOT_THE_ASKER,
+    NOT_THE_ASKER_NAMED,
     UNRECOGNISED,
     answer_text,
     choice_control,
@@ -95,40 +110,82 @@ from .interactions import (
     is_approval,
     memory_control,
     memory_summary,
+    payload_team,
     picked,
     read_choice,
     respond,
 )
 from .memory import accept as accept_memories
+from .operator_requests import ask_blocks, ask_value
+from .places import NEVER_ENABLED, PlaceRefused, auto_enable, is_personal, place_principal, speaker_of
 from .places import UNAVAILABLE as PLACE_UNAVAILABLE
-from .places import PlaceRefused, is_personal, place_principal, speaker_of
-from .renderer import THINKING, Audience, NativeChunkStream, ReplyTarget, SlackRenderer
+from .private import (
+    DM_HEADER,
+    KEPT,
+    MAX_SHARE,
+    OFFER_DECLINED,
+    OFFER_EXPIRED,
+    OFFER_PROMPT,
+    PRIVATE_OFF,
+    PRIVATE_SHARE,
+    PRIVATE_START,
+    SHARE_EXPIRED,
+    SHARE_PROMPT,
+    SHARE_REFUSED,
+    SHARE_TOO_LONG,
+    SHARE_UNCONFIRMED,
+    SHARED,
+    STARTED,
+    offer_control,
+    share_control,
+    shared_blocks,
+)
+from .renderer import PLACE_CONTEXT, THINKING, Audience, NativeChunkStream, ReplyTarget, SlackRenderer
 from .sessions import ActiveTurn, current_turn
-from .store import EXTENSION_ID, Pending, ThreadStore
+from .store import EXTENSION_ID, Pending, Thread, ThreadStore
 from .store import NOT_YOURS as STORE_NOT_YOURS
 
 logger = logging.getLogger("serve")
 
 # --- what the bot says ------------------------------------------------------------------------------
 
+# Recovery copy (ADR 0208): what happened, what still works, and who can fix it — "a ragbits operator",
+# never a Slack admin, and never a person's private connections. Written here, never by the model.
 NOT_LINKED = (
-    "To talk to this agent from Slack, sign in at {project_url} and link your Slack account in the "
-    "connections panel — then write to me again."
+    "I can't help in a direct message until your Slack account is connected to ragbits. Here I use your own "
+    "ragbits access: your connections, history and memory. Sign in at {project_url} and connect Slack from your "
+    "account's connections panel, then write to me again. In channels where I'm enabled, you can use me "
+    "without connecting."
 )
-DEACTIVATED = "Your access to this project has been deactivated — contact your IT team."
-NOT_GRANTED = "An administrator has not granted you access to this agent from Slack."
+DEACTIVATED = "Your ragbits access has been deactivated, so I can't help you here. A ragbits operator can restore it."
+NOT_GRANTED = (
+    "Your Slack account is connected to ragbits, but your ragbits account doesn't have Slack access yet "
+    "({scope}). Ask a ragbits operator to add it."
+)
 UNAVAILABLE = "I can't check who you are right now — try again in a moment."
 TOO_MANY = "Too many messages in the last hour — try again later."
 OTHER_TENANT = "This thread belongs to a different organisation, so I can't continue it for you."
 NOT_YOURS = "Only the person who started this thread can continue it here."
 NOT_ENABLED = (
-    "I'm not enabled in this conversation yet — ask an administrator to enable it in the project's console, "
-    "or write to me in a direct message."
+    "I'm not turned on in {place} yet, so I can't help here. A ragbits operator has to enable it, and it's now "
+    "listed as a request for them. Slack channel managers can't turn me on — it's a ragbits permission."
+)
+DISABLED = (
+    "I'm turned off in {place} right now, so I can't help here. A ragbits operator can turn me back on; "
+    "earlier threads here are kept."
+)
+REMOVED = "{place} no longer has its own ragbits access, so I can't help here. A ragbits operator can enable it again."
+MISSING_SLACK_SCOPE = (
+    "I can't tell what kind of conversation this is, so I can't turn myself on here: this Slack app is "
+    "missing the {scope} permission. A ragbits operator can add it to the app's manifest and reinstall the "
+    "app, or enable this channel in the console."
 )
 STARTING_OVER = (
     "This thread was started as one person's private conversation, before this channel had its own access. "
     "I'm continuing it as a new conversation of the channel — earlier messages in it are not carried over."
 )
+FORM_NOT_RESUMED = "I couldn't go on with those answers just now — submit the form again in a moment."
+FORM_UNAVAILABLE = "I couldn't open the form just now — click it again, or decline."
 ATTACHMENTS_SKIPPED = "This agent doesn't read attachments — answering the text only."
 ATTACHMENTS_ONLY = "This agent doesn't read attachments — write your question as text."
 ATTACHMENTS_UNREADABLE = "I couldn't read any of the attached files — write your question as text."
@@ -171,7 +228,7 @@ class MessageHandler:
         if known is None and not is_personal(msg) and not msg.is_mention:
             return
 
-        principal = await _principal_for(runtime, store, settings, msg, reply)
+        principal = await _principal_for(runtime, store, settings, msg, reply, client=client)
         if principal is None:
             return
         speaker = None if is_personal(msg) else speaker_of(msg.team_id, msg.user_id)
@@ -262,7 +319,28 @@ class MessageHandler:
                 viewing=msg.viewing.as_forwarded() if msg.viewing is not None else None,
             ),
         )
-        await self._run(runtime, store, client, settings, msg, principal, run_input, speaker=speaker, notice=notice)
+        # A person's private thread from a place offers its answers back to that place (ADR 0214).
+        origin = thread.private_origin if is_personal(msg) and settings.private_follow_ups else None
+        # The first reply of a place's thread says whose access it uses — the place's, by name.
+        place = await _place_label(store, msg) if principal.is_place else None
+        # Owed until an answer of this conversation actually reached the thread — not merely until the
+        # thread row exists (a first message refused as busy, or one that failed, wrote that).
+        context = PLACE_CONTEXT.format(place=place) if principal.is_place and thread.answered_at is None else None
+        await self._run(
+            runtime,
+            store,
+            client,
+            settings,
+            msg,
+            principal,
+            run_input,
+            speaker=speaker,
+            notice=notice,
+            place=place,
+            context=context,
+            thread=thread,
+            private_origin=origin,
+        )
 
     def _charge(self, keys: tuple[str, ...]) -> bool:
         """Charge every window ``keys`` names, or none: a speaker over their own cap costs the place
@@ -338,6 +416,359 @@ class MessageHandler:
             entries = [ResumeEntry(interrupt_id=interrupt_ids[0], status="resolved", payload=value)]
         await self._resume(runtime, store, client, settings, pending, entries)
 
+    async def open_form(
+        self, store: ThreadStore, client: SlackClient, settings: SlackSettings, payload: dict, action: dict
+    ) -> None:
+        """The asker clicked *Answer in a form*: open the modal on the click's ``trigger_id`` (it lives
+        three seconds, so nothing slow runs first — one read of the row) and bind the row to the view
+        Slack opened, so only a submission of that very view answers it. Someone else's click opens
+        nothing (ADR 0212)."""
+        response_url = str(payload.get("response_url") or "")
+        token = str(action.get("value") or "")
+        offered = await store.peek_pending(token)
+        if offered is None or offered.kind != CHOICE or not offered.data.get("form"):
+            await respond(client, response_url, FORM_EXPIRED)
+            return
+        if offered.team_id != settings.team_id or offered.slack_user != clicker(payload):
+            await respond(client, response_url, await _not_yours(store, token), replace_original=False)
+            return
+        fields = form_fields(list(offered.data.get("schemas") or []))
+        trigger = payload.get("trigger_id")
+        if fields is None or not isinstance(trigger, str) or not trigger:
+            await respond(client, response_url, FORM_EXPIRED)
+            return
+        view = form_view(token, list(offered.data.get("questions") or []), fields)
+        try:
+            opened = await client.web.views_open(trigger_id=trigger, view=view)
+        except Exception:
+            logger.warning("Slack: opening the answer form failed", exc_info=True)
+            await respond(client, response_url, FORM_UNAVAILABLE, replace_original=False)
+            return
+        view_id = ((opened.get("view") if hasattr(opened, "get") else None) or {}).get("id")
+        if not view_id or not await store.note_pending(token, view_id=view_id, response_url=response_url):
+            await respond(client, response_url, FORM_EXPIRED)
+
+    def form_submission(self, store: ThreadStore, settings: SlackSettings, payload: dict) -> FormSubmission:
+        """The checks a ``view_submission`` of the answer form gets *before* it is acknowledged — the
+        answer goes back in that acknowledgement (ADR 0215): who submitted, from which workspace, which
+        view, against which kept schemas. Returns the acknowledgement and, for a valid submission, the
+        claimed row and the answers to resume with — the caller resumes after acknowledging."""
+        return FormSubmission(self, store, settings, payload)
+
+    async def answer_form(  # noqa: PLR0913 — one resume, field by field
+        self,
+        runtime: AgentRuntime,
+        store: ThreadStore,
+        client: SlackClient,
+        settings: SlackSettings,
+        pending: Pending,
+        answers: list,
+        *,
+        token: str,
+    ) -> None:
+        """Resume the turn a held form stood for, each interrupt with its validated answer. Spent once
+        the runtime admitted the turn; released for the asker to submit again when it never started
+        (refused, busy, restarting) — the form is answered at most once, and never silently dropped
+        short of a crash between the claim and the start (ADR 0215)."""
+        response_url = str(pending.data.get("response_url") or "")
+        interrupt_ids = [str(i) for i in pending.data.get("interrupts") or []]
+        entries = [
+            ResumeEntry(interrupt_id=interrupt_id, status="resolved", payload=answer)
+            for interrupt_id, answer in zip(interrupt_ids, answers, strict=True)
+        ]
+
+        admitted = False
+
+        async def started() -> None:
+            nonlocal admitted
+            admitted = True  # set before anything can fail: from here the row is never released
+            try:
+                await store.finish_pending(token)
+            except Exception:
+                # Still held, so never answered twice; it expires with its token.
+                logger.warning("Slack: spending a form's row failed — left held until it expires", exc_info=True)
+            # Best-effort and off the resume's path: a response_url that fails changes nothing.
+            asyncio.ensure_future(respond(client, response_url, FORM_ANSWERED))
+
+        try:
+            started_turn = await self._resume(runtime, store, client, settings, pending, entries, on_start=started)
+        except BaseException:
+            if not admitted:
+                await store.release_pending(token)
+            raise
+        if not started_turn and not admitted:
+            await store.release_pending(token)
+            asyncio.ensure_future(respond(client, response_url, FORM_NOT_RESUMED, replace_original=False))
+
+    # --- private personal work from a shared thread (ADR 0214) ----------------------------------------
+
+    async def _offer_private(
+        self,
+        runtime: AgentRuntime,
+        store: ThreadStore,
+        client: SlackClient,
+        settings: SlackSettings,
+        msg: InboundMessage,
+        turn: _Turn,
+    ) -> None:
+        """After a place's answer, the asker alone — and only a linked person — is offered to take
+        their own question to their DM, as themselves."""
+        outcome = await runtime.principal_for_identity(PROVIDER, slack_subject(msg.team_id, msg.user_id))
+        if not isinstance(outcome, Resolved) or outcome.principal.is_place:
+            return
+        data = {
+            "question": turn.user_text,
+            "place": await _place_label(store, msg),
+            # The place's own account the answer ran as: a start or a share later is refused if the
+            # place resolves to another account, or none, by then.
+            "place_account": [turn.principal.tenant_key, turn.principal.user_id],
+        }
+        token = await store.put_pending(
+            _pending(PRIVATE_START, msg, turn, data), ttl=timedelta(seconds=settings.pending_ttl_s)
+        )
+        await _ephemeral(client, msg, OFFER_PROMPT, offer_control(token))
+
+    async def prepare_private(
+        self,
+        runtime: AgentRuntime,
+        store: ThreadStore,
+        client: SlackClient,
+        settings: SlackSettings,
+        payload: dict,
+        action: dict,
+    ) -> tuple[Pending, InboundMessage, Principal] | None:
+        """The asker accepted: claim the offer once, open their DM, check them there as a DM is checked
+        — linked, the link's scope, not deactivated, *now* — and start a fresh conversation they own
+        in a DM thread of its own. ``None`` after saying why not."""
+        response_url = str(payload.get("response_url") or "")
+        pending = await _claim(store, client, payload, str(action.get("value") or ""), PRIVATE_START, OFFER_EXPIRED)
+        if pending is None:
+            return None
+        if not settings.private_follow_ups:
+            # Switched off since the offer was made: an outstanding offer starts nothing.
+            await respond(client, response_url, PRIVATE_OFF)
+            return None
+        if pending.team_id != settings.team_id:
+            await respond(client, response_url, OFFER_EXPIRED)
+            return None
+        if not await _same_place(
+            runtime, store, pending.team_id, pending.channel_id, pending.data.get("place_account")
+        ):
+            await respond(client, response_url, OFFER_EXPIRED)
+            return None
+        try:
+            opened = await client.web.conversations_open(users=pending.slack_user)
+            dm = ((opened.get("channel") if hasattr(opened, "get") else None) or {}).get("id")
+        except Exception as exc:
+            logger.info("Slack: opening a DM for private work failed: %s", exc)
+            dm = None
+        if not dm:
+            await respond(client, response_url, FORM_UNAVAILABLE.replace("the form", "our DM"), replace_original=False)
+            return None
+        question = str(pending.data.get("question") or pending.user_text)
+        place = str(pending.data.get("place") or "the channel")
+        header = DM_HEADER.format(place=escape_mrkdwn(place), question=escape_mrkdwn(question)[:2900])
+        root = await client.post_message(channel=dm, thread_ts=None, text=header)
+        if not root:
+            await respond(client, response_url, FORM_UNAVAILABLE.replace("the form", "our DM"), replace_original=False)
+            return None
+        dm_msg = InboundMessage(
+            team_id=pending.team_id,
+            channel_id=dm,
+            channel_type="im",
+            user_id=pending.slack_user,
+            ts=root,
+            thread_ts=root,
+            text=question,
+            is_mention=False,
+        )
+        principal = await _who(runtime, settings, dm_msg, _Replier(client, dm_msg))
+        if principal is None:
+            await respond(client, response_url, OFFER_DECLINED)
+            return None
+        await respond(client, response_url, STARTED)
+        return pending, dm_msg, principal
+
+    async def run_private(
+        self,
+        runtime: AgentRuntime,
+        store: ThreadStore,
+        client: SlackClient,
+        settings: SlackSettings,
+        pending: Pending,
+        dm_msg: InboundMessage,
+        principal: Principal,
+    ) -> None:
+        """The private turn: a new conversation the person owns, its first message their own question
+        — nothing of the place's — run as them in their DM thread. The person is resolved once more
+        right before the turn is admitted: setting up the DM took Slack round trips, and access that
+        changed in between (unlinked, ungranted, moved) runs nothing."""
+        reply = _Replier(client, dm_msg)
+        now = await _who(runtime, settings, dm_msg, reply)
+        if now is None:
+            return
+        if (now.tenant_key, now.user_id) != (principal.tenant_key, principal.user_id):
+            await reply(NOT_YOURS)
+            return
+        thread, _created = await store.get_or_create_thread(
+            dm_msg.team_id,
+            dm_msg.channel_id,
+            dm_msg.thread_ts,
+            tenant_id=now.tenant_key,
+            owner_user_id=now.user_id,
+        )
+        origin = {
+            "channel_id": pending.channel_id,
+            "channel_type": pending.channel_type,
+            "thread_ts": pending.thread_ts,
+            "place": str(pending.data.get("place") or "the channel"),
+            "place_account": pending.data.get("place_account"),
+        }
+        # Kept on the DM thread, so every later turn there — a shorter answer, a resumed question —
+        # can still offer its share to the same place.
+        await store.set_private_origin(thread, origin)
+        if not self._charge(_cap_keys(now, dm_msg.team_id, dm_msg.user_id)):
+            await reply(TOO_MANY)
+            return
+        run_input = RunAgentInput(
+            thread_id=thread.conversation_id,
+            run_id=new_id(),
+            state={},
+            messages=[UserMessage(id=new_id(), role="user", content=dm_msg.text)],
+            tools=[],
+            context=[],
+            forwarded_props=_forwarded(
+                settings,
+                team_id=dm_msg.team_id,
+                channel_id=dm_msg.channel_id,
+                channel_type="im",
+                user_id=dm_msg.user_id,
+                thread_ts=dm_msg.thread_ts,
+                ts=dm_msg.ts,
+            ),
+        )
+        await self._run(runtime, store, client, settings, dm_msg, now, run_input, thread=thread, private_origin=origin)
+
+    async def decline_private(self, store: ThreadStore, client: SlackClient, payload: dict, action: dict) -> None:
+        pending = await _claim(store, client, payload, str(action.get("value") or ""), PRIVATE_START, OFFER_EXPIRED)
+        if pending is not None:
+            await respond(client, str(payload.get("response_url") or ""), OFFER_DECLINED)
+
+    async def _offer_share(
+        self,
+        store: ThreadStore,
+        client: SlackClient,
+        settings: SlackSettings,
+        msg: InboundMessage,
+        turn: _Turn,
+        renderer: SlackRenderer,
+        origin: dict,
+    ) -> None:
+        """In the person's DM, under the private answer: the exact text a share would post."""
+        text = renderer.text
+        if not text:
+            return
+        place = str(origin.get("place") or "the channel")
+        if len(text) > MAX_SHARE:
+            await _Replier(client, msg)(SHARE_TOO_LONG)
+            return
+        token = await store.put_pending(
+            _pending(PRIVATE_SHARE, msg, turn, {"text": text, "origin": origin}),
+            ttl=timedelta(seconds=settings.pending_ttl_s),
+        )
+        try:
+            await client.post_message(
+                channel=msg.channel_id,
+                thread_ts=msg.thread_ts,
+                text=SHARE_PROMPT.format(place=place),
+                blocks=share_control(token, place, text),
+            )
+        except Exception:
+            logger.warning("Slack: offering to share a private answer failed", exc_info=True)
+
+    async def share_private(
+        self,
+        runtime: AgentRuntime,
+        store: ThreadStore,
+        client: SlackClient,
+        settings: SlackSettings,
+        payload: dict,
+        action: dict,
+        *,
+        keep: bool,
+    ) -> None:
+        """The person decided about their private answer: kept, or shared — exactly the text they
+        were shown, after the person and the place are checked again."""
+        response_url = str(payload.get("response_url") or "")
+        pending = await _claim(store, client, payload, str(action.get("value") or ""), PRIVATE_SHARE, SHARE_EXPIRED)
+        if pending is None:
+            return
+        origin = dict(pending.data.get("origin") or {})
+        place = str(origin.get("place") or "the channel")
+        if keep:
+            await respond(client, response_url, KEPT.format(place=place))
+            return
+        if not settings.private_follow_ups:
+            # Switched off since the answer: an outstanding Share posts nothing.
+            await respond(client, response_url, PRIVATE_OFF)
+            return
+        dm_msg = _message_of(pending)
+        principal = await _who(runtime, settings, dm_msg, _Replier(client, dm_msg))
+        if principal is None or (principal.tenant_key, principal.user_id) != (pending.tenant_id, pending.user_id):
+            await respond(client, response_url, SHARE_REFUSED.format(reason="your ragbits access changed."))
+            return
+        channel_id = str(origin.get("channel_id") or "")
+        if not await _same_place(runtime, store, pending.team_id, channel_id, origin.get("place_account")):
+            await respond(client, response_url, SHARE_REFUSED.format(reason=f"{place} is not on any more."))
+            return
+        member_of = await memberships(client, pending.slack_user)
+        if member_of is None or channel_id not in member_of:
+            await respond(client, response_url, SHARE_REFUSED.format(reason=f"I couldn't confirm you're in {place}."))
+            return
+        text = str(pending.data.get("text") or "")
+        try:
+            # Exactly the approved text: plain text in the block, and a fallback Slack shows as written —
+            # formatting off, nothing parsed into a mention or a link, nothing unfurled. The token is
+            # spent: whatever happens next, this click never posts twice.
+            answer = await client.web.chat_postMessage(
+                channel=channel_id,
+                thread_ts=str(origin["thread_ts"]),
+                text=escape_mrkdwn(text),
+                blocks=shared_blocks(text, pending.slack_user, place),
+                mrkdwn=False,
+                parse="none",
+                unfurl_links=False,
+                unfurl_media=False,
+                link_names=False,
+            )
+            ts = answer.get("ts") if hasattr(answer, "get") else None
+        except SlackApiError as refused:
+            # Slack answered, and the answer was no: nothing was posted.
+            logger.info("Slack: a shared private answer was refused: %s", refused.response.get("error"))
+            await respond(client, response_url, SHARE_REFUSED.format(reason="Slack refused the message."))
+            return
+        except Exception:
+            # No answer (a timeout, a dropped connection): Slack may have posted it. Never said to be
+            # safe, never replayed — the person looks at the thread.
+            logger.warning("Slack: posting a shared private answer could not be confirmed", exc_info=True)
+            await respond(client, response_url, SHARE_UNCONFIRMED.format(place=place))
+            return
+        if ts:
+            try:
+                await store.record_share(
+                    pending.team_id,
+                    channel_id,
+                    str(origin["thread_ts"]),
+                    ts,
+                    tenant_id=principal.tenant_key,
+                    account_id=principal.user_id,
+                    conversation_id=pending.conversation_id,
+                )
+            except Exception:
+                # Posted all the same: said as shared — never as something to try again.
+                logger.exception("Slack: recording a share in %s failed", channel_id)
+        await respond(client, response_url, SHARED.format(place=place))
+
     async def follow_up(
         self,
         runtime: AgentRuntime,
@@ -384,7 +815,9 @@ class MessageHandler:
         settings: SlackSettings,
         pending: Pending,
         entries: list[ResumeEntry],
-    ) -> None:
+        *,
+        on_start: Callable[[], Awaitable[None]] | None = None,
+    ) -> bool:
         """Resume the turn a claimed button stood for with ``entries`` — held to the checks a message
         is: who the turn runs as is asked again (a person unlinked or revoked, or a place disabled,
         since the turn stopped resumes nothing), only the principal the turn stopped under resumes it
@@ -393,13 +826,13 @@ class MessageHandler:
         reply = _Replier(client, msg)
         principal = await _principal_for(runtime, store, settings, msg, reply)
         if principal is None:
-            return
+            return False
         if (principal.tenant_key, principal.user_id) != (pending.tenant_id, pending.user_id):
             await reply(NOT_THE_ASKER)
-            return
+            return False
         if not self._charge(_cap_keys(principal, pending.team_id, pending.slack_user)):
             await reply(TOO_MANY)
-            return
+            return False
         run_input = RunAgentInput(
             thread_id=pending.conversation_id,
             run_id=new_id(),
@@ -421,8 +854,22 @@ class MessageHandler:
             resume=entries,
         )
         speaker = None if is_personal(msg) else speaker_of(pending.team_id, pending.slack_user)
-        await self._run(
-            runtime, store, client, settings, msg, principal, run_input, speaker=speaker, user_text=pending.user_text
+        origin = None
+        if is_personal(msg) and settings.private_follow_ups:
+            known = await store.get_thread(pending.team_id, pending.channel_id, pending.thread_ts)
+            origin = known.private_origin if known is not None else None
+        return await self._run(
+            runtime,
+            store,
+            client,
+            settings,
+            msg,
+            principal,
+            run_input,
+            speaker=speaker,
+            user_text=pending.user_text,
+            on_start=on_start,
+            private_origin=origin,
         )
 
     async def _run(
@@ -438,7 +885,12 @@ class MessageHandler:
         speaker: Speaker | None = None,
         notice: str = "",
         user_text: str | None = None,
-    ) -> None:
+        place: str | None = None,
+        context: str | None = None,
+        thread: Thread | None = None,
+        on_start: Callable[[], Awaitable[None]] | None = None,
+        private_origin: dict | None = None,
+    ) -> bool:
         """Start the turn (the caps already charged; given back when the runtime refuses it), render
         it, and offer what follows the answer."""
         reply = _Replier(client, msg)
@@ -446,7 +898,7 @@ class MessageHandler:
         active = current_turn()
         if active is not None and active.stopped:
             self._refund(cap_keys)  # stopped before the turn started: nothing runs, nothing is spent
-            return
+            return False
         try:
             handle = await runtime.run_turn(principal, run_input, channel=EXTENSION_ID, speaker=speaker)
         except asyncio.CancelledError:
@@ -456,17 +908,25 @@ class MessageHandler:
         except ConversationBusy:
             self._refund(cap_keys)
             await reply(BUSY)
-            return
+            return False
         except RuntimeClosing:
             # A shutdown refusing the turn, not a failure of it: nothing to log, a reason to resend.
             self._refund(cap_keys)
             await reply(RESTARTING)
-            return
+            return False
         except Exception:
             self._refund(cap_keys)
             logger.exception("Slack: the turn could not start (conversation=%s)", run_input.thread_id)
             await reply(INTERNAL)
-            return
+            return False
+        if on_start is not None:
+            # Admitted: what the caller does about it may fail or be cancelled, and must not leave an
+            # admitted turn running unrendered — the handle is cancelled (its prefix recorded) first.
+            try:
+                await on_start()
+            except BaseException:
+                handle.cancel()
+                raise
         renderer = SlackRenderer(
             client,
             ReplyTarget.of(msg),
@@ -479,6 +939,8 @@ class MessageHandler:
             project_url=project_url(),
             chunks=NativeChunkStream(client) if isinstance(client, AgentClient) else None,
             status=_session_status(active) if active is not None else None,
+            place=place if place is not None else (await _place_label(store, msg) if principal.is_place else None),
+            context=context,
         )
         if active is not None:
             # The thread's active turn (``sessions.py``): a native Stop now cancels this turn's
@@ -492,14 +954,20 @@ class MessageHandler:
             active.on_stop(lambda: renderer.stop(finalized=active.finalized))
             if not active.bind(handle):
                 await renderer.render(handle)  # cancelled already: drained, and ends as stopped
-                return
+                return True
         await renderer.render(handle)
+        if thread is not None and renderer.answer_ts is not None and not renderer.failed:
+            try:
+                await store.mark_answered(thread)
+            except Exception:
+                logger.warning("Slack: recording the first answer in %s failed", msg.channel_id, exc_info=True)
         if renderer.stopped or (active is not None and active.stopped):
-            return  # stopped: no confirmation to ask, nothing to offer after a reply cut short
+            return True  # stopped: no confirmation to ask, nothing to offer after a reply cut short
         turn = _Turn(principal, run_input.thread_id, msg.text if user_text is None else user_text)
-        await self._after_answer(runtime, store, client, settings, msg, turn, renderer)
+        await self._after_answer(runtime, store, client, settings, msg, turn, renderer, private_origin=private_origin)
         if active is not None:
             await active.session.settle("suspended" if renderer.interrupts else "active")
+        return True
 
     async def _after_answer(
         self,
@@ -510,6 +978,8 @@ class MessageHandler:
         msg: InboundMessage,
         turn: _Turn,
         renderer: SlackRenderer,
+        *,
+        private_origin: dict | None = None,
     ) -> None:
         """What follows the answer (ADR 0178). In the thread: the files the turn produced, read as the
         turn's own principal (``delivery.py``). For the asker alone: the question the turn stopped
@@ -541,6 +1011,12 @@ class MessageHandler:
             pending = _pending(FOLLOW_UPS, msg, turn, {"questions": renderer.follow_ups})
             token = await store.put_pending(pending, ttl=timedelta(seconds=settings.pending_ttl_s))
             await _ephemeral(client, msg, FOLLOW_UP_PROMPT, followup_control(token, renderer.follow_ups))
+        if renderer.failed:
+            return
+        if private_origin is not None:
+            await self._offer_share(store, client, settings, msg, turn, renderer, private_origin)
+        elif settings.private_follow_ups and turn.principal.is_place:
+            await self._offer_private(runtime, store, client, settings, msg, turn)
 
     async def _ask(
         self,
@@ -568,14 +1044,26 @@ class MessageHandler:
             return
         single = interrupts[0] if len(interrupts) == 1 else None
         choice = single is not None and choices_of(single) is not None
+        schemas = [getattr(interrupt, "response_schema", None) for interrupt in interrupts]
+        # Several questions, or one Slack can collect only as a form: answered together in a modal
+        # (ADR 0212) — the schemas stay here, behind the token.
+        fields = None if choice else form_fields(schemas)
         data = {
             "interrupts": [interrupt.id for interrupt in interrupts],
             "schema": single.response_schema if choice else None,
         }
+        if fields is not None:
+            data.update(
+                form=True,
+                schemas=schemas,
+                questions=[str(getattr(interrupt, "message", None) or "") for interrupt in interrupts],
+            )
         token = await store.put_pending(_pending(CHOICE, msg, turn, data), ttl=ttl)
         if choice:
             control = choice_control(token, single) or []
             await _ephemeral(client, msg, CHOICE_PROMPT, control)
+        elif fields is not None:
+            await _ephemeral(client, msg, FORM_PROMPT, answer_form_control(token))
         else:
             elsewhere = project_url() if not turn.principal.is_place else None
             await _ephemeral(client, msg, DECLINE_PROMPT, decline_control(token, project_url=elsewhere))
@@ -602,7 +1090,9 @@ class MessageHandler:
             await respond(client, response_url, MEMORY_EXPIRED)
             return
         if pending == STORE_NOT_YOURS:
-            await respond(client, response_url, NOT_THE_ASKER, replace_original=False)
+            await respond(
+                client, response_url, await _not_yours(store, str(action.get("value") or "")), replace_original=False
+            )
             return
         assert isinstance(pending, Pending)
         if not accepted:
@@ -700,10 +1190,17 @@ async def _claim(
         await respond(client, response_url, expired)
         return None
     if pending == STORE_NOT_YOURS:
-        await respond(client, response_url, NOT_THE_ASKER, replace_original=False)
+        await respond(client, response_url, await _not_yours(store, token), replace_original=False)
         return None
     assert isinstance(pending, Pending)
     return pending
+
+
+async def _not_yours(store: ThreadStore, token: str) -> str:
+    """Who a control belongs to, said to someone else who clicked it — the asker by mention, which
+    Slack renders as their name for the clicker alone."""
+    offered = await store.peek_pending(token)
+    return NOT_THE_ASKER_NAMED.format(user=offered.slack_user) if offered is not None else NOT_THE_ASKER
 
 
 async def _deliver(runtime: AgentRuntime, client: SlackClient, msg: InboundMessage, turn: _Turn, renderer) -> None:
@@ -754,19 +1251,40 @@ def _message_of(pending: Pending) -> InboundMessage:
 
 
 async def _principal_for(
-    runtime: AgentRuntime, store: ThreadStore, settings: SlackSettings, msg: InboundMessage, reply: _Replier
+    runtime: AgentRuntime,
+    store: ThreadStore,
+    settings: SlackSettings,
+    msg: InboundMessage,
+    reply: _Replier,
+    *,
+    client: SlackClient | None = None,
 ) -> Principal | None:
     """Whose turn a message is (ADR 0197): the person's in a 1:1 DM, the place's anywhere else —
-    ``None`` after saying in the thread why there is none."""
+    ``None`` after saying in the thread why there is none. A message — never a click — in a
+    conversation with no place row may create it, where the automatic policy is on (``client``
+    given, ADR 0207)."""
     if is_personal(msg):
         return await _who(runtime, settings, msg, reply)
     found = await place_principal(runtime, store, msg.team_id, msg.channel_id)
+    if found == NEVER_ENABLED and client is not None and settings.auto_enable_channels:
+        found = await auto_enable(runtime, store, settings, client, msg)
     if isinstance(found, PlaceRefused):
         if found == PLACE_UNAVAILABLE:
             await reply(UNAVAILABLE)
+        elif found.reason == "missing_slack_scope":
+            await store.note_request(msg.team_id, msg.channel_id, msg.channel_type)
+            await reply(MISSING_SLACK_SCOPE.format(scope=found.detail or "channels:read"))
+        elif found.reason == "disabled":
+            await reply(DISABLED.format(place=await _place_label(store, msg)))
+        elif found.reason == "removed":
+            await reply(REMOVED.format(place=_capital(await _place_label(store, msg))))
         else:
             await store.note_request(msg.team_id, msg.channel_id, msg.channel_type)
-            await reply(NOT_ENABLED)
+            refusal = NOT_ENABLED.format(place=await _place_label(store, msg))
+            # A message, not a click: the refusal carries *Ask an operator* (ADR 0213).
+            await reply(
+                refusal, blocks=ask_blocks(refusal, ask_value(settings.signing_secret, msg.team_id, msg.channel_id))
+            )
         return None
     return found
 
@@ -803,9 +1321,36 @@ async def _who(
     if settings.required_scope and not principal.anonymous:
         held = await runtime.held_scopes(principal)
         if held is None or settings.required_scope not in held:
-            await reply(NOT_GRANTED)
+            await reply(NOT_GRANTED.format(scope=settings.required_scope))
             return None
     return principal
+
+
+async def _place_label(store: ThreadStore, msg: InboundMessage) -> str:
+    """How the thread names the place it is in: ``#name`` when its row knows it, otherwise by kind —
+    never a guess at a name Slack did not give."""
+    place = await store.get_place(msg.team_id, msg.channel_id)
+    kind = (place.channel_type if place is not None else None) or msg.channel_type
+    if place is not None and place.name and kind != "mpim" and _SLACK_NAME.fullmatch(place.name):
+        return f"#{place.name}"
+    return "this group DM" if kind == "mpim" else "this channel"
+
+
+#: A Slack channel name as Slack allows one — lower-case letters, digits, ``-`` and ``_``. A stored name
+#: that is anything else (an operator typed it) is never put into mrkdwn: the thread says "this channel".
+_SLACK_NAME = re.compile(r"[a-z0-9][a-z0-9_\-]{0,79}")
+
+
+def _capital(text: str) -> str:
+    return text[:1].upper() + text[1:]
+
+
+async def _same_place(runtime: AgentRuntime, store: ThreadStore, team_id: str, channel_id: str, account: Any) -> bool:
+    """Whether ``channel_id`` still resolves to the very place account ``account`` named, enabled now."""
+    found = await place_principal(runtime, store, team_id, channel_id)
+    if isinstance(found, PlaceRefused) or not isinstance(account, (list, tuple)) or len(account) != 2:
+        return False
+    return [found.tenant_key, found.user_id] == list(account)
 
 
 async def _ephemeral(client: SlackClient, msg: InboundMessage, text: str, blocks: list[dict]) -> None:
@@ -823,9 +1368,11 @@ class _Replier:
     def __init__(self, client: SlackClient, msg: InboundMessage) -> None:
         self._client, self._msg = client, msg
 
-    async def __call__(self, text: str) -> None:
+    async def __call__(self, text: str, *, blocks: list[dict] | None = None) -> None:
         try:
-            await self._client.post_message(channel=self._msg.channel_id, thread_ts=self._msg.thread_ts, text=text)
+            await self._client.post_message(
+                channel=self._msg.channel_id, thread_ts=self._msg.thread_ts, text=text, blocks=blocks
+            )
         except Exception:
             logger.exception("Slack: could not post in %s", self._msg.channel_id)
 
@@ -843,3 +1390,67 @@ def _session_status(turn: ActiveTurn):
             await turn.session.progress(label)
 
     return status
+
+
+class FormSubmission:
+    """One ``view_submission`` of the answer form, checked on the request (ADR 0215): ``ack`` is what
+    Slack is answered with — errors by ``block_id``, or a closing view — and ``pending``/``answers`` are
+    set only for a submission that claimed its row."""
+
+    def __init__(self, handler: MessageHandler, store: ThreadStore, settings: SlackSettings, payload: dict) -> None:
+        self._store, self._settings, self._payload = store, settings, payload
+        self.ack: dict = {}
+        self.pending: Pending | None = None
+        self.answers: list = []
+        self.token = ""
+
+    async def check(self) -> FormSubmission:
+        payload, settings, store = self._payload, self._settings, self._store
+        view = payload.get("view") if isinstance(payload.get("view"), dict) else {}
+        token = str(view.get("private_metadata") or "")
+        user = clicker(payload) or ""
+        offered = await store.peek_pending(token) if token else None
+        if offered is None or offered.kind != CHOICE or not offered.data.get("form"):
+            self.ack = _closing(FORM_EXPIRED)
+            return self
+        if payload_team(payload) != settings.team_id or offered.team_id != settings.team_id:
+            # Another workspace's submission — the route refuses it before this, and so does this.
+            self.ack = _closing(FORM_EXPIRED)
+            return self
+        if offered.slack_user != user:
+            self.ack = _closing(NOT_THE_ASKER)
+            return self
+        if offered.data.get("view_id") != view.get("id"):
+            # Not the view this row was opened as: a forged or a stale one answers nothing.
+            self.ack = _closing(FORM_EXPIRED)
+            return self
+        schemas = list(offered.data.get("schemas") or [])
+        fields = form_fields(schemas)
+        if fields is None:
+            self.ack = _closing(FORM_EXPIRED)
+            return self
+        read = read_submission(fields, len(schemas), view.get("state"))
+        if read.errors:
+            self.ack = {"response_action": "errors", "errors": read.errors}
+            return self
+        # The view binding is part of the claim: an Open that replaced the view since is seen here.
+        claimed = await store.hold_pending(token, kind=CHOICE, slack_user=user, expect={"view_id": view.get("id")})
+        if not isinstance(claimed, Pending):
+            self.ack = _closing(FORM_EXPIRED if claimed is None else NOT_THE_ASKER)
+            return self
+        self.ack = {"response_action": "clear"}
+        self.pending, self.answers, self.token = claimed, read.answers, token
+        return self
+
+
+def _closing(text: str) -> dict:
+    """An acknowledgement that turns the modal into one line saying why nothing was answered."""
+    return {
+        "response_action": "update",
+        "view": {
+            "type": "modal",
+            "title": {"type": "plain_text", "text": "Answer"},
+            "close": {"type": "plain_text", "text": "Close"},
+            "blocks": [{"type": "section", "text": {"type": "mrkdwn", "text": text}}],
+        },
+    }

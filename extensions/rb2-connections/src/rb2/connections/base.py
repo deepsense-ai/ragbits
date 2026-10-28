@@ -206,6 +206,18 @@ class Validatable(Protocol):
         ...
 
 
+@runtime_checkable
+class PassivePresence(Protocol):
+    """A non-interactive resolver that can say whether its credential is *configured* without
+    resolving it — no network, no refresh, no provider (ADR 0211): ``StaticApiKeyResolver`` reads
+    whether its variable is set. What a console listing asks; a resolver without it is never called
+    by a listing, and its presence reads as unknown."""
+
+    def configured(self) -> bool:
+        """Whether the credential is configured here, read from local configuration only."""
+        ...
+
+
 def connection_scope(connection_id: str) -> str:
     """The scope gating one declared connection (ADR 0143): ``connections:{id}``.
 
@@ -218,6 +230,16 @@ def connection_scope(connection_id: str) -> str:
     id rule and deliberately not the namespaces.
     """
     return f"connections:{connection_id}"
+
+
+@dataclass(frozen=True)
+class SharedCredential:
+    """One named shared credential a place may be bound to (ADR 0211) — a project key an operator
+    chooses by its ``label`` ("Hotelbeds · sandbox"), never by its value. Its ``resolver`` is shared
+    and non-interactive: a static key the project configured, the same for every place that picks it."""
+
+    label: str
+    resolver: CredentialResolver
 
 
 @dataclass(frozen=True)
@@ -261,6 +283,9 @@ class ConnectionSpec:
     credential_only: bool = field(default=False)
     required_scope: str | None = field(default=None)
     prompt_to_connect: bool = field(default=True)
+    #: The named shared credentials a place chooses between (ADR 0211), by id; empty — the default —
+    #: is one shared credential, ``resolver``, as before. A person's turn always uses ``resolver``.
+    shared_credentials: Mapping[str, SharedCredential] = field(default_factory=dict)
 
 
 class ConnectionCatalog(Protocol):
@@ -311,3 +336,15 @@ def credential_scope(resolver: CredentialResolver) -> CredentialScope | None:
     except Exception:
         return None
     return declared if declared in ("account", "shared") else None
+
+
+def place_resolver(spec: ConnectionSpec, binding: Mapping[str, Any] | None) -> CredentialResolver | None:
+    """The resolver a place's turn uses for a shared connection it is bound to (ADR 0211): the named
+    credential its binding chose where the connection declares several — ``None``, fail closed, for a
+    binding that chose none or one no longer declared — and the connection's own resolver otherwise."""
+    if binding is None:
+        return None
+    if not spec.shared_credentials:
+        return spec.resolver
+    chosen = spec.shared_credentials.get(str(binding.get("choice") or ""))
+    return chosen.resolver if chosen is not None else None

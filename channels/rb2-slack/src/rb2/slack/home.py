@@ -1,0 +1,190 @@
+"""The app's Home tab: where the agent works for *this* person, and as whom (ADR 0213).
+
+Published with ``views.publish`` when a person opens the tab (``app_home_opened``, ``tab: home``),
+built fresh each time from what is true now — never cached, so a link revoked or a membership left
+since shows at once:
+
+- **You** — whether their Slack account is linked to a ragbits account (the identity seam's answer, not
+  the channel's), and whether that account may use the agent from Slack; their DMs run as them.
+- **Where I work** — the enabled places this person is in, and only those: membership is Slack's
+  answer to ``users.conversations`` for them (a private channel is listed only where the bot is in it
+  too), intersected with the enabled places here. A place they are not in — however public — is not
+  named, and when Slack cannot answer, no place is listed at all: the tab fails closed.
+- per place, its name and which of its connections its next turn reaches, by display name — never a
+  credential, a role, a grant, or anything of a person's own.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from rb2.core.identity import Absent, Rejected, Resolved
+from rb2.core.runtime import AgentRuntime
+
+from .account_link import PROVIDER, slack_subject
+from .blocks import escape_mrkdwn
+from .config import SlackSettings, project_url
+from .places import place_principal
+from .store import ThreadStore
+
+logger = logging.getLogger("serve")
+
+#: How many places, and pages of Slack's membership answer, the tab reads at most — 40 sections
+#: and the frame stay well under the Home tab's 100 blocks, and each section's names under 3,000
+#: characters (at most 12 names of at most 80).
+MAX_PLACES = 40
+_NAMES = 12
+_NAME = 80
+_MEMBERSHIP_PAGES = 10
+_TYPES = "public_channel,private_channel,mpim"
+
+
+async def memberships(client: Any, user_id: str) -> set[str] | None:
+    """The conversations Slack says ``user_id`` is in — ``None`` when it cannot say (a missing scope,
+    an error): the caller lists nothing then."""
+    found: set[str] = set()
+    cursor: str | None = None
+    try:
+        for _ in range(_MEMBERSHIP_PAGES):
+            answer = await client.web.users_conversations(
+                user=user_id, types=_TYPES, exclude_archived=True, limit=200, cursor=cursor
+            )
+            for channel in answer.get("channels") or []:
+                if isinstance(channel, dict) and isinstance(channel.get("id"), str):
+                    found.add(channel["id"])
+            cursor = ((answer.get("response_metadata") or {}).get("next_cursor")) or None
+            if not cursor:
+                return found
+    except Exception as exc:
+        logger.info("Slack: users.conversations for %s failed: %s", user_id, exc)
+        return None
+    return found  # more than the pages read: what was read, still only what Slack said
+
+
+async def home_view(
+    runtime: AgentRuntime, store: ThreadStore, settings: SlackSettings, client: Any, user_id: str
+) -> dict:
+    """The Home tab for ``user_id``, as of now."""
+    blocks: list[dict] = [{"type": "header", "text": {"type": "plain_text", "text": "Where I can help you"}}]
+    blocks.extend(await _you(runtime, settings, user_id))
+    blocks.append({"type": "divider"})
+    blocks.append({"type": "section", "text": {"type": "mrkdwn", "text": "*Channels where I'm on*"}})
+    blocks.extend(await _places(runtime, store, settings, client, user_id))
+    blocks.append(
+        {
+            "type": "context",
+            "elements": [
+                {
+                    "type": "mrkdwn",
+                    "text": "In a channel I use that channel's own access, never anyone's personal accounts. "
+                    "A ragbits operator decides what each channel may reach.",
+                }
+            ],
+        }
+    )
+    return {"type": "home", "blocks": blocks}
+
+
+async def _you(runtime: AgentRuntime, settings: SlackSettings, user_id: str) -> list[dict]:
+    url = project_url()
+    outcome = await runtime.principal_for_identity(PROVIDER, slack_subject(settings.team_id, user_id))
+    match outcome:
+        case Resolved(principal=principal) if not principal.is_place:
+            allowed = True
+            if settings.required_scope and not principal.anonymous:
+                held = await runtime.held_scopes(principal)
+                allowed = held is not None and settings.required_scope in held
+            text = (
+                "*You* — your Slack account is connected to ragbits. In our direct messages I use your own "
+                "ragbits access: your connections, history and memory."
+                if allowed
+                else "*You* — your Slack account is connected to ragbits, but your ragbits account doesn't have Slack "
+                f"access yet ({settings.required_scope}). A ragbits operator can add it."
+            )
+            return [_section(text), _link("Open ragbits", url)]
+        case Rejected(status_code=403):
+            return [_section("*You* — your ragbits access has been deactivated. A ragbits operator can restore it.")]
+        case Absent() | Resolved():
+            return [
+                _section(
+                    "*You* — your Slack account isn't connected to ragbits yet, so I can't help in a direct message. "
+                    "In channels where I'm on, you can use me without connecting."
+                ),
+                _link("Sign in to ragbits", url),
+            ]
+        case _:
+            return [_section("*You* — I can't check your ragbits account right now. Open this tab again in a moment.")]
+
+
+async def _places(
+    runtime: AgentRuntime, store: ThreadStore, settings: SlackSettings, client: Any, user_id: str
+) -> list[dict]:
+    enabled = await store.list_places(settings.team_id)
+    if not enabled:
+        return [_context("I'm not on in any channel yet.")]
+    member_of = await memberships(client, user_id)
+    if member_of is None:
+        return [_context("I couldn't check which channels you're in, so none are listed. Open this tab again later.")]
+    rows: list[dict] = []
+    for place in enabled:
+        if place.channel_id not in member_of:
+            continue  # never named to someone who is not in it
+        principal = await place_principal(runtime, store, place.team_id, place.channel_id)
+        if not hasattr(principal, "user_id"):
+            continue  # disabled, removed or unresolvable: not a place they can use now
+        reach = await _reach(runtime, principal)
+        label = f"<#{place.channel_id}>"
+        names = ", ".join(escape_mrkdwn(_clip(name, _NAME)) for name in reach[:_NAMES]) or "chat only, no connections"
+        if len(reach) > _NAMES:
+            names += f" and {len(reach) - _NAMES} more"
+        rows.append(_section(f"{label} — {names}"))
+        if len(rows) >= MAX_PLACES:
+            break
+    return rows or [_context("I'm not on in any channel you're in.")]
+
+
+async def _reach(runtime: AgentRuntime, principal: Any) -> list[str]:
+    """The display names of the connections a place's next turn reaches — nothing else about them."""
+    catalog = next(
+        (ext for ext in runtime.extensions.values() if callable(getattr(ext, "place_connections", None))), None
+    )
+    if catalog is None:
+        return []
+    try:
+        listed = await catalog.place_connections(
+            runtime.db,
+            tenant_id=principal.tenant_key,
+            account_id=principal.user_id,
+            scopes=await runtime.held_scopes(principal),
+            exclude=("slack",),
+        )
+    except Exception:
+        logger.warning("Slack: reading a place's connections for the Home tab failed", exc_info=True)
+        return []
+    return sorted(str(entry["name"]) for entry in listed if entry.get("effective"))
+
+
+def _clip(text: str, limit: int) -> str:
+    text = " ".join(str(text).split())
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _section(text: str) -> dict:
+    return {"type": "section", "text": {"type": "mrkdwn", "text": text}}
+
+
+def _context(text: str) -> dict:
+    return {"type": "context", "elements": [{"type": "mrkdwn", "text": text}]}
+
+
+def _link(label: str, url: str) -> dict:
+    button = {"type": "button", "text": {"type": "plain_text", "text": label}, "url": url, "action_id": HOME_LINK}
+    return {"type": "actions", "elements": [button]}
+
+
+#: A link button's ``action_id`` — Slack still posts its click, which nothing needs to act on.
+HOME_LINK = "ragbits_slack_home_link"
+
+
+__all__ = ["home_view", "memberships"]

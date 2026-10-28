@@ -65,6 +65,12 @@ bound to. Everyone in it talks to the agent *as the place*; nobody's own resourc
 _Avoid_: channel account, service account, bot user, room, shared identity (bare), channel principal
 (the ragbits channel is the extension; the place is a space inside its medium)
 
+**Create-only place provisioning**:
+The optional identity capability `PlaceCreation.create_place_if_absent` (ADR 0207): make a place's
+account when none exists, under a creation key, and answer an existing one exactly as it is. Apart
+from `PlaceAccounts`, whose `provision_place` is the administrator's re-enabling write.
+_Avoid_: idempotent provisioning (an existing account is not re-provisioned), upsert
+
 **Speaker**:
 Who spoke a turn when that is not the principal it runs as — the person behind a place's message —
 named as the channel names them (`provider`, `subject`, perhaps a display name) and recorded on the
@@ -166,8 +172,8 @@ _Avoid_: certs, public key (there are several, and which one signed a token is t
 **Disabled user**:
 An agent's end user whose `disabled` bit an administrator set; refused on every request, on
 every identity provider. Not a revocation. The chat says "deactivated" to the person it happened
-to — the one place the plainer word wins over the field name — and points them at the IT team,
-because the reason is not a thing this system records. Reversible, which is what separates it from a
+to — the one place the plainer word wins over the field name — and points them at a ragbits
+operator (ADR 0208), because the reason is not a thing this system records. Reversible, which is what separates it from a
 *removed account*.
 _Avoid_: revoked user, banned, locked out, deleted user
 
@@ -223,6 +229,12 @@ turn as `UserContext.scopes`; asked of a request through `rb2.core.scopes.held_s
 from an OAuth2 *scope* (the provider's, in a connection's grant) and from a *console permission*
 (which decides who may open a console page).
 _Avoid_: permission, role, capability, grant (a grant is one way a scope is held)
+
+**Scope provenance**:
+Why an account holds a scope, as the scope source itself explains it — `role <name>`, `direct
+grant`, and whether a deny withholds it (`ScopeExplanation`, ADR 0209). Optional: a source that
+does not explain leaves it unknown, and what is held stays `scopes_for`'s answer. For reading only.
+_Avoid_: permission source (bare), inherited scope
 
 **Group**:
 What the *identity provider* said about a user — an OIDC `groups` claim, a Google Groups lookup —

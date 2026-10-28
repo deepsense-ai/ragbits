@@ -147,6 +147,31 @@ unbind, a disabled place — bumps in the same transaction; a consent's state, a
 grant and a refresh each land only on the generation they read first (ADR 0202).
 _Avoid_: version (bare), epoch (the table's name), nonce
 
+**Named shared credential**:
+One of several shared credentials a connection declares for places — a production key, a sandbox —
+chosen by label per place and resolved for that place alone (`SharedCredential`, ADR 0211). A person's
+turn never uses one; it uses the connection's own resolver.
+_Avoid_: credential profile, account (a place's own grant is per account), environment
+
+**Passive presence**:
+Whether a credential is configured, told without resolving it — a stored grant, or a static key's
+variable (`PassivePresence`, ADR 0211). What a console listing reads; a resolver that cannot say is
+*unknown*, never called.
+_Avoid_: health check, ping, available (bare)
+
+**Grant revision**:
+Which credential a grant row is: kept by a refresh, new on any other write — a consent replacing a
+live grant, with or without a revocation first (ADR 0210). A refresh lands only on the revision it
+read, and a place's observation is read only while the revision it saw still holds.
+_Avoid_: version (bare), generation (that is the revocation counter)
+
+**Connection lifecycle** (a place's):
+The one state a place's connection is listed in — missing permission, not configured, unavailable,
+connected, pending, revoked, unbound — with the operator's last decision and what the place's own
+turns last observed beside it, fenced to the credential they observed (ADR 0210). *Connected* is a
+credential present; the provider's health is unknown, and a tool call's outcome is not it.
+_Avoid_: health (bare), status, available (that is presence)
+
 **Scope key**:
 Which identity a grant belongs to for a resolver — the user for a per-user connection, the tenant
 for a per-workspace one.

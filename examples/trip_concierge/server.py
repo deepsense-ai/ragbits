@@ -35,6 +35,7 @@ import rb2.permissions
 
 # Runnable as a script: examples/trip_concierge/ is sys.path[0], so the sibling agent imports as-is.
 from agent import GOOGLE_CONFIGURED, app, conns
+from env_flags import env_flag  # examples/_shared, on the path agent.py set
 from rb2.auth.config import embed_signing_secret
 from rb2.auth.embed_tokens import mint_embed_token
 from rb2.config import base_url, configured
@@ -80,6 +81,8 @@ app.add_channel(
 # vocabulary, offered in the console's role list and mapped to no scope at all — an enabled channel
 # reaches nothing gated until an operator maps scopes to `slack-place` (or gives the channel more).
 SLACK_PLACE_ROLE = "slack-place"
+
+
 SLACK = {
     name: configured(os.environ.get(name))
     for name in ("SLACK_SIGNING_SECRET", "SLACK_BOT_TOKEN", "SLACK_TEAM_ID", "SLACK_CLIENT_ID", "SLACK_CLIENT_SECRET")
@@ -90,10 +93,18 @@ app.add_channel(
         bot_token=SLACK["SLACK_BOT_TOKEN"],
         team_id=SLACK["SLACK_TEAM_ID"],
         app_name="Trip Concierge",
+        public_url=configured(os.environ.get("SLACK_PUBLIC_URL")),
         # The tenant the workspace's channels are bound to once an operator enables them in the
         # console (ADR 0197); unset, the bot answers 1:1 DMs only.
         tenant=configured(os.environ.get("SLACK_TENANT")),
         place_role=SLACK_PLACE_ROLE,
+        # Opt-in: a channel the bot is mentioned in becomes a place with `slack-place` alone on its
+        # first mention (ADR 0207). Needs SLACK_TENANT; off unless SLACK_AUTO_ENABLE_CHANNELS is
+        # exactly true/1/yes/on.
+        auto_enable_channels=env_flag("SLACK_AUTO_ENABLE_CHANNELS"),
+        # Opt-in: a channel's asker may take a question to their own DM, run as them, and share an
+        # exact text of the answer back (ADR 0214). Off unless SLACK_PRIVATE_FOLLOW_UPS is true/1/yes/on.
+        private_follow_ups=env_flag("SLACK_PRIVATE_FOLLOW_UPS"),
     )
 )
 if SLACK["SLACK_SIGNING_SECRET"] or SLACK["SLACK_BOT_TOKEN"] or SLACK["SLACK_TEAM_ID"]:

@@ -1,8 +1,8 @@
 """The Slack app manifest for this deployment (ADR 0182): what *Create New App → From a manifest*
 takes, with this server's URLs and the account link's user scopes filled in.
 
-Every URL comes from ``BASE_URL`` (``config.py``), so the manifest is right for the server that
-generates it and for no other.
+URLs come from the explicit Slack ``public_url`` or ``BASE_URL`` (``config.py``, ADR 0206),
+so the manifest describes the delivery address configured for this server.
 
 The app is declared an agent in Slack's **agent messaging experience** (``features.agent_view``) —
 the only one a new Slack app can choose — and subscribes to the agent-session events: the native
@@ -23,11 +23,13 @@ from urllib.parse import quote
 from rb2.config import base_url
 
 from .chunks import MAX_SUGGESTED_PROMPTS, SuggestedPrompt
-from .config import connections_callback_url
+from .config import connections_callback_url, validate_public_url
 
 #: Post replies; hear DMs and mentions; hear replies inside the bot's threads in public channels,
 #: private channels and group DMs without a second mention; the assistant status line; read files
-#: attached to a message and attach a long answer as one (ADR 0178).
+#: attached to a message and attach a long answer as one (ADR 0178); and tell what kind of
+#: conversation a message came from (``conversations.info`` needs the ``*:read`` scope of its type —
+#: an enabled place's name and type, the automatic policy's check that it is a channel, ADR 0207).
 BOT_SCOPES = (
     "app_mentions:read",
     "channels:history",
@@ -38,6 +40,12 @@ BOT_SCOPES = (
     "assistant:write",
     "files:read",
     "files:write",
+    "channels:read",
+    "groups:read",
+    "mpim:read",
+    "im:read",
+    # Open the DM that tells someone who asked an operator that a channel is on (ADR 0213).
+    "im:write",
 )
 
 #: DMs, mentions, thread replies in public and private channels, group DMs.
@@ -63,19 +71,20 @@ DEFAULT_APP_NAME = "Ragbits agent"
 SLACK_APPS_URL = "https://api.slack.com/apps"
 
 
-def events_url() -> str:
+def events_url(public_url: str | None = None) -> str:
     """The Events API Request URL: the webhook the channel mounts."""
-    return base_url().rstrip("/") + "/slack/events"
+    return (public_url or base_url()).rstrip("/") + "/slack/events"
 
 
-def interactions_url() -> str:
+def interactions_url(public_url: str | None = None) -> str:
     """The Interactivity Request URL: where Slack posts a button click (ADR 0178)."""
-    return base_url().rstrip("/") + "/slack/interactions"
+    return (public_url or base_url()).rstrip("/") + "/slack/interactions"
 
 
 def app_manifest(
     *,
     name: str,
+    public_url: str | None = None,
     user_scopes: Sequence[str],
     token_rotation: bool = False,
     bot_events: Sequence[str] = (),
@@ -94,6 +103,7 @@ def app_manifest(
     from the second to the first cannot be undone in Slack. ``suggested_prompts`` (at most four) are
     the app's static prompts; the channel also sets them when a person opens the Messages tab.
     """
+    public_url = validate_public_url(public_url)
     if experience not in MESSAGING_EXPERIENCES:
         raise ValueError(f"experience must be one of {MESSAGING_EXPERIENCES}, got {experience!r}")
     if len(suggested_prompts) > MAX_SUGGESTED_PROMPTS:
@@ -111,17 +121,21 @@ def app_manifest(
         "display_information": {"name": name, "description": "Talk to this project's agent from Slack."},
         "features": {
             "bot_user": {"display_name": name, "always_online": True},
-            "app_home": {"messages_tab_enabled": True, "messages_tab_read_only_enabled": False},
+            "app_home": {
+                "home_tab_enabled": True,
+                "messages_tab_enabled": True,
+                "messages_tab_read_only_enabled": False,
+            },
             **view,
         },
         "oauth_config": {
-            "redirect_urls": [connections_callback_url()],
+            "redirect_urls": [connections_callback_url(public_url)],
             "scopes": {"bot": list(dict.fromkeys([*BOT_SCOPES, *bot_scopes])), "user": list(user_scopes)},
         },
         "settings": {
-            "interactivity": {"is_enabled": True, "request_url": interactions_url()},
+            "interactivity": {"is_enabled": True, "request_url": interactions_url(public_url)},
             "event_subscriptions": {
-                "request_url": events_url(),
+                "request_url": events_url(public_url),
                 "bot_events": list(dict.fromkeys([*events, *bot_events])),
             },
             "org_deploy_enabled": False,

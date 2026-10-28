@@ -289,7 +289,17 @@ class MessagesTabOpened:
     event_id: str | None
 
 
-SessionEvent = SessionStopped | SessionTitleChanged | MessagesTabOpened
+@dataclass(frozen=True)
+class HomeTabOpened:
+    """A person opened the app's Home tab (``app_home_opened``, ``tab="home"``): where the channel
+    publishes what it can do for them (``home.py``, ADR 0213)."""
+
+    team_id: str
+    user: SlackUser
+    event_id: str | None
+
+
+SessionEvent = SessionStopped | SessionTitleChanged | MessagesTabOpened | HomeTabOpened
 
 
 def session_event(envelope: dict, *, team_id: str) -> SessionEvent | None:
@@ -311,6 +321,8 @@ def session_event(envelope: dict, *, team_id: str) -> SessionEvent | None:
     if not isinstance(channel, str) or not channel or not isinstance(user, str) or not user:
         return None
     by = SlackUser(team_id, user)
+    if kind == HOME_OPENED and event.get("tab") == "home":
+        return HomeTabOpened(team_id=team_id, user=by, event_id=event_id)
     if kind == HOME_OPENED:
         if event.get("tab") != "messages":
             return None

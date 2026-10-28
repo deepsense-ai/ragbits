@@ -69,6 +69,8 @@ __all__ = [
     "NoAuthProvider",
     "PlaceAccount",
     "PlaceAccounts",
+    "PlaceCreated",
+    "PlaceCreation",
     "Principal",
     "Rejected",
     "Resolved",
@@ -263,6 +265,47 @@ class PlaceAccounts(Protocol):
     ) -> PlaceAccount | None: ...
 
     async def place(self, provider: str, subject: str) -> PlaceAccount | None: ...
+
+
+@dataclass(frozen=True)
+class PlaceCreated:
+    """What :meth:`PlaceCreation.create_place_if_absent` answers: the place account ``(provider,
+    subject)`` names now, and whether it is *this* creation's — made by this call, or by an earlier
+    call that presented the same ``creation_key`` (a retry after a partial failure). ``created`` false
+    is an account that was already there for another reason — enabled, disabled or provisioned by an
+    administrator — which a caller must leave exactly as it is."""
+
+    account: PlaceAccount
+    created: bool
+
+
+@runtime_checkable
+class PlaceCreation(Protocol):
+    """The optional, create-only half of an identity contributor's place record (ADR 0207): make the
+    place's account when none exists, and never change one that does.
+
+    Kept apart from :class:`PlaceAccounts` on purpose. ``provision_place`` is an administrator's
+    write — it re-enables a place and applies the roles it is given — and a contributor that keeps
+    places but not this capability keeps every manual operation; only an automatic policy that must
+    not touch an existing place needs it, and fails closed without it.
+
+    ``create_place_if_absent`` runs in one transaction: no identity row for ``(provider, subject)``
+    → a new place account in ``tenant_key`` with ``roles``, enabled, stamped with ``creation_key``,
+    ``created=True``; an existing place account carrying the same ``creation_key`` → it as it is,
+    ``created=True``; any other existing place account (disabled, re-roled, provisioned by hand) →
+    it as it is, ``created=False``. Refuses (:class:`LinkRefused`) a subject proving a person, or a
+    place bound to another tenant."""
+
+    async def create_place_if_absent(
+        self,
+        *,
+        provider: str,
+        subject: str,
+        tenant_key: str,
+        name: str | None,
+        roles: Sequence[str],
+        creation_key: str,
+    ) -> PlaceCreated: ...
 
 
 async def resolve_linked_identity(

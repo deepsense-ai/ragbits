@@ -240,7 +240,7 @@ class SlackAccountLink:
             # User scopes only: the bot's scopes were granted when the app was installed, and asking
             # for them again here would make every person who connects reinstall the bot.
             "user_scope": ",".join(self._scopes),
-            "redirect_uri": connections_callback_url(),
+            "redirect_uri": connections_callback_url(settings.public_url),
             "state": state,
             # Pins the consent screen to the configured workspace; a person signed in to several
             # is not asked to pick, and the wrong one is refused at callback regardless.
@@ -267,7 +267,7 @@ class SlackAccountLink:
                 client_secret=self._client_secret,
                 code=code,
                 grant_type="authorization_code",
-                redirect_uri=connections_callback_url(),
+                redirect_uri=connections_callback_url(settings.public_url),
             )
         except SlackCallError as exc:
             logger.warning("Slack code exchange failed for %s: %s", scope_key, exc.code)
