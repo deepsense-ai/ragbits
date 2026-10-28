@@ -5,8 +5,9 @@
  * `ragbits-ui build` compiles it into the app bundle, and the server enables it by listing
  * `search` in `ui.plugins`.
  *
- * Titles come from the same listing the sidebar shows (`HistoryClient.list`) and are matched in
- * the browser; message content is matched by the server. Picking a result opens the conversation
+ * Titles come from the same listing the sidebar shows (`HistoryClient.listWithSections`: the flat
+ * list plus the rows of each section marked `searchable`, the set `/api/search` scans) and are
+ * matched in the browser; message content is matched by the server. Picking a result opens the conversation
  * through the widget's controller (`ctx.openConversation`), so the open is authorized exactly as a
  * history-list click is.
  */
@@ -53,12 +54,18 @@ function SearchUi({ ctx }: { ctx: ChatPluginUiContext }) {
         let cancelled = false
         setListFailed(false)
         history
-            .list()
-            .then((rows) => {
+            .listWithSections()
+            .then(({ conversations: rows, sections }) => {
                 if (cancelled) return
-                setConversations(
-                    rows.map((row) => ({ conversationId: row.conversationId, title: row.title, updatedAt: row.updatedAt }))
-                )
+                const searchable = sections.filter((section) => section.searchable).flatMap((section) => section.conversations)
+                // Keyed by id: a row a section copied rather than moved is offered once.
+                const byId = new Map<string, SearchConversation>()
+                for (const row of [...rows, ...searchable]) {
+                    if (!byId.has(row.conversationId)) {
+                        byId.set(row.conversationId, { conversationId: row.conversationId, title: row.title, updatedAt: row.updatedAt })
+                    }
+                }
+                setConversations([...byId.values()])
             })
             .catch((error: unknown) => {
                 if (cancelled) return

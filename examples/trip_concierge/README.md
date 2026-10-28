@@ -36,6 +36,7 @@ Every framework feature, and where it lives in this example:
 | Inline `text_message` events | `agent.py` — `booking_nudge` |
 | UI config from `GET /api/config` | `server.py` — the web channel's `set_welcome` / `set_conversation_starters` / `set_themes`; `agent.py` — the app's `set_uploads` |
 | Structured outputs | `agent.py` — `ResearchFindings`, classifier `Literal` labels |
+| Slack channel + account link (ADR 0175, ADR 0177) | `server.py` — `add_channel(slack(...))` + `declare_connection`, gated on `connections:slack` |
 
 And the features you get **without writing a line** just by serving: embedded-database-backed dual history
 with conversation list/replay/rename/delete (ADR 0002), message feedback + bug reports
@@ -96,8 +97,9 @@ uv run examples/trip_concierge/agent.py "10 days in Japan in October, two of us,
 
 ## `server.py`
 
-Imports the application from `agent.py`, adds the web channel — welcome, starter chips, themes and
-the built chat UI — prints the invitation link when Google is not configured, and serves it
+Imports the application from `agent.py`, adds its channels — the web channel (welcome, starter
+chips, themes and the built chat UI) and the Slack channel with its account link — prints the
+invitation link when Google is not configured, and serves it
 (run `uv sync` first — no database service needed; the server creates its embedded database file on first run):
 
 ```bash
@@ -108,3 +110,9 @@ uv run examples/trip_concierge/server.py             # API + chat UI on http://1
 For UI development with hot reload, `cd channels/web && npm run dev:chat` still works — the Vite dev
 server proxies `/agui`, `/api`, and `/blobs` to the backend — but Google sign-in redirects land on
 the backend origin, so use the consolidated server when exercising auth.
+
+Slack is on when `SLACK_SIGNING_SECRET`, `SLACK_BOT_TOKEN` and `SLACK_TEAM_ID` are set, with
+`SLACK_CLIENT_ID` / `SLACK_CLIENT_SECRET` for the account link; a partial set fails the boot. Without
+them the channel waits, and the launcher console's **Channels → Slack** page generates the Slack
+app. Nobody is answered until an administrator grants `connections:slack` in the console — see
+[Answer in Slack](../../docs/how-to/channels/answer_in_slack.md).

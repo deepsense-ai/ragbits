@@ -6,7 +6,8 @@
  * Every URL is server-relative and owner-only. In cookie mode a plain `<a download>` and `<img>`
  * work; in bearer (embedded) mode neither can carry `Authorization`, so the bytes are fetched with
  * the headers and shown or saved through an object URL — the same split the core artifact block
- * makes. A page image that fails to load says so rather than leaving a hole.
+ * makes. A page image that fails to load is retried a few times, then says so rather than leaving
+ * a hole.
  */
 import { useEffect, useState } from 'react'
 import { Icon } from '@ragbits/agui-react'
@@ -32,12 +33,32 @@ async function fetchObjectUrl(url: string, headers: Record<string, string>): Pro
     return URL.createObjectURL(await res.blob())
 }
 
+/** Waits before each retry of a page image: one fetched right as its file is stored can miss once. */
+export const PAGE_RETRY_DELAYS_MS = [500, 1500, 4000]
+
+/** The URL for one attempt: a retry differs by a query parameter, so the browser asks again. */
+function attemptUrl(url: string, attempt: number): string {
+    return attempt === 0 ? url : `${url}${url.includes('?') ? '&' : '?'}attempt=${attempt}`
+}
+
 /** An `<img>` for a private page image: a plain src in cookie mode, an object URL in bearer mode. */
 export function PageImage({ url, alt, access }: { url: string; alt: string; access: AssetAccess }) {
     const resolved = resolveUrl(url, access.baseUrl)
     const authFetch = access.headers !== undefined && !ABSOLUTE.test(url)
-    const [src, setSrc] = useState<string | null>(authFetch ? null : resolved)
+    const [attempt, setAttempt] = useState(0)
+    const [objectSrc, setObjectSrc] = useState<string | null>(null)
     const [failed, setFailed] = useState(false)
+
+    useEffect(() => {
+        setAttempt(0)
+        setFailed(false)
+    }, [resolved])
+
+    const retry = () => {
+        const delay = PAGE_RETRY_DELAYS_MS[attempt]
+        if (delay === undefined) setFailed(true)
+        else window.setTimeout(() => setAttempt((current) => current + 1), delay)
+    }
 
     useEffect(() => {
         if (!authFetch || !access.headers) return
@@ -48,18 +69,19 @@ export function PageImage({ url, alt, access }: { url: string; alt: string; acce
                 if (cancelled) URL.revokeObjectURL(created)
                 else {
                     objectUrl = created
-                    setSrc(created)
+                    setObjectSrc(created)
                 }
             },
             () => {
-                if (!cancelled) setFailed(true)
+                if (!cancelled) retry()
             }
         )
         return () => {
             cancelled = true
             if (objectUrl) URL.revokeObjectURL(objectUrl)
         }
-    }, [authFetch, resolved, access.headers])
+        // `attempt` reruns the fetch; `retry` reads the attempt this run is for.
+    }, [authFetch, resolved, access.headers, attempt])
 
     if (failed)
         return (
@@ -67,8 +89,9 @@ export function PageImage({ url, alt, access }: { url: string; alt: string; acce
                 preview failed to load
             </span>
         )
+    const src = authFetch ? objectSrc : attemptUrl(resolved, attempt)
     if (!src) return null
-    return <img src={src} alt={alt} className="agui-image agui-generated-page" onError={() => setFailed(true)} />
+    return <img src={src} alt={alt} className="agui-image agui-generated-page" onError={authFetch ? undefined : retry} />
 }
 
 export interface GeneratedFileCardProps {

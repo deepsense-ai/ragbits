@@ -39,6 +39,7 @@ from rb2.core.adapter import (
     ContextWindowExceededError,
     MemoryStamp,
     Rewritten,
+    RunFailure,
     TurnContext,
 )
 from rb2.core.artifacts import ArtifactSink, drain_artifacts, reset_artifact_sink, set_artifact_sink
@@ -106,7 +107,11 @@ class _ClassifyingEventStream(AGUIEventStream):
     async def on_error(self, error: Exception) -> AsyncIterator[BaseEvent]:
         self.run_error = error
         async for event in super().on_error(error):
-            yield event
+            # The SDK's RUN_ERROR has no code; an application's own failure keeps its code (ADR 0190).
+            if isinstance(event, RunErrorEvent) and isinstance(error, RunFailure):
+                yield event.model_copy(update={"code": error.code})
+            else:
+                yield event
 
 
 class _ClassifyingAGUIAdapter(AGUIAdapter):

@@ -1,6 +1,6 @@
 """The launcher-only project user directory and access administration.
 
-Browser sign-in, sign-out and password changes are served by the launcher (ADR 0188).
+Browser sign-in, sign-out and password changes are served by the launcher (ADR 0195).
 """
 
 from __future__ import annotations

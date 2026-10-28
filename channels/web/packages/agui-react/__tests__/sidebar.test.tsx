@@ -18,7 +18,7 @@ const clickAction = (name: string | RegExp, label?: string) => {
 }
 
 function fakeClient(overrides: Partial<HistoryClient> = {}): HistoryClient {
-    return {
+    const client = {
         list: async () => [
             {
                 conversationId: 'c1',
@@ -36,6 +36,9 @@ function fakeClient(overrides: Partial<HistoryClient> = {}): HistoryClient {
         rename: vi.fn(async (_id: string, title: string) => ({ title })),
         ...overrides,
     } as unknown as HistoryClient
+    // The sidebar reads `listWithSections()`; these rows are all flat, so it is `list()` with no sections.
+    client.listWithSections ??= async () => ({ conversations: await client.list(), sections: [] })
+    return client
 }
 
 describe('ConversationSidebar delete action', () => {

@@ -24,7 +24,7 @@ from pydantic_ai.messages import (
     UserPromptPart,
 )
 from pydantic_ai.models.function import FunctionModel
-from rb2.core.adapter import ContextWindowExceededError, TurnContext
+from rb2.core.adapter import ContextWindowExceededError, RunFailure, TurnContext
 from rb2.adapters.openai.compaction import compact_input_items
 from rb2.adapters.openai.compaction import is_context_limit_error as openai_is_context_limit
 from rb2.history.memory_journal import journal_delta
@@ -561,3 +561,9 @@ async def test_the_function_shape_reports_a_bare_stored_model_name_as_an_unavail
             pass
 
     assert memory_full(ctx) is None
+
+
+def test_an_applications_own_failure_is_never_an_overflow():
+    """A ``RunFailure`` is the application's verdict, even when its prose mentions the context (ADR 0190)."""
+    text = "You've reached the context limit for this document."
+    assert not is_context_limit(RunFailure(text, code="app.limit"), text)

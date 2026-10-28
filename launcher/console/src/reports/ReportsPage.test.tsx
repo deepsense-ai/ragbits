@@ -12,6 +12,8 @@ import {
   type ReportRow,
   ALL_KINDS,
   noLinkReason,
+  reportExcerptId,
+  reportLinkLabel,
   reportOpensConversation,
   reportsEndpoint,
   toggleKind,
@@ -148,6 +150,44 @@ describe("whether a report opens its conversation", () => {
     expect(noLinkReason(report({ selected_message_count: 1 }))).toBe(
       "1 message selected",
     );
+  });
+
+  it("opens the excerpt of a selection instead, until the filer takes it back", () => {
+    const shared = report({ selected_message_count: 2, excerpt_conversation_id: "x1" });
+
+    expect(reportExcerptId(shared)).toBe("x1");
+    expect(reportExcerptId({ ...shared, excerpt_conversation_id: null })).toBeNull();
+    expect(reportExcerptId(report({ selected_message_count: 2 }))).toBeNull();
+  });
+
+  it("still opens the excerpt after the source was erased and its selection scrubbed", () => {
+    // Erasing the source clears the selection and the consent; the excerpt outlives it (ADR 0185).
+    const scrubbed = report({
+      conversation_id: null,
+      include_conversation: false,
+      selected_message_count: 0,
+      excerpt_conversation_id: "x1",
+    });
+
+    expect(reportOpensConversation(scrubbed)).toBe(false);
+    expect(reportExcerptId(scrubbed)).toBe("x1");
+  });
+
+  it("says what its link opens: the conversation, the shared messages, or the excerpt left", () => {
+    const shared = { excerpt_conversation_id: "x1" };
+
+    expect(reportLinkLabel(report())).toBe("open the conversation →");
+    expect(reportLinkLabel(report({ ...shared, selected_message_count: 2 }))).toBe(
+      "open the 2 shared messages →",
+    );
+    expect(reportLinkLabel(report({ ...shared, selected_message_count: 1 }))).toBe(
+      "open the 1 shared message →",
+    );
+    expect(
+      reportLinkLabel(
+        report({ ...shared, conversation_id: null, include_conversation: false }),
+      ),
+    ).toBe("open the shared excerpt →");
   });
 
   it("treats a row from a project that sends no count as a whole share", () => {

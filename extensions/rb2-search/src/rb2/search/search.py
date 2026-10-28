@@ -7,9 +7,11 @@ make that the right shape rather than a stopgap:
 
 * **Access is the runtime's, not this module's.** The list of conversations to scan comes from
   ``AgentRuntime.list_conversations``: what the caller owns, plus whatever the installed sharing
-  extension appended through ``augment_conversation_list``. Search therefore reaches exactly
-  the conversations the sidebar shows, with the same access decision, and never a conversation
-  it would have to authorize itself. Uninstall sharing and shared rows simply stop appearing.
+  extension appended through ``augment_conversation_list``. Search therefore reaches the
+  conversations the sidebar lists, with the same access decision, and never a conversation it
+  would have to authorize itself. Uninstall sharing and shared rows simply stop appearing. Rows
+  an extension moved into a sidebar section are searched only when that section says
+  ``searchable: true`` (ADR 0183); the rest are on the sidebar but out of search's reach.
 * **Encryption is orthogonal.** A database whose records are codec-encrypted (ADR 0082) is
   decrypted by the same views a replay uses; this module never sees ciphertext.
 
@@ -119,6 +121,23 @@ def first_match(rows: list[tuple[tuple, dict]], needle: str) -> tuple[str, str, 
     return None
 
 
+def searchable_rows(listing: dict[str, Any]) -> list[dict[str, Any]]:
+    """The listing rows a search scans: the flat list, then the rows of every section that opted
+    in with ``searchable: true``, in listing order. All of them came out of the same listing, so
+    the access decision is the runtime's either way. A row a section copied rather than moved is
+    scanned once."""
+    rows = list(listing.get("conversations", ()))
+    seen = {row["conversation_id"] for row in rows}
+    for section in listing.get("sections", ()):
+        if section.get("searchable") is not True:
+            continue
+        for row in section.get("conversations", ()):
+            if row["conversation_id"] not in seen:
+                seen.add(row["conversation_id"])
+                rows.append(row)
+    return rows
+
+
 class ConversationSearch:
     def __init__(
         self,
@@ -173,4 +192,5 @@ __all__ = [
     "first_match",
     "make_snippet",
     "normalize",
+    "searchable_rows",
 ]

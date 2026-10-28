@@ -20,7 +20,7 @@ The application, top to bottom:
     registers a plain async-generator function that yields the *native* Pydantic AI event stream
     (``Agent.run_stream_events``). The ``rb2-adapters-pydantic`` package translates it to
     AG-UI events over SSE and captures memory + usage for persistence.
-2.  **Sign-in** (ADR 0167, ADR 0188) — ``auth(...)`` declares the developer sign-in the
+2.  **Sign-in** (ADR 0167, ADR 0195) — ``auth(...)`` declares the developer sign-in the
     launcher offers next to the installed issuers, and names the console role a developer gets.
 3.  **Connections** (ADR 0006) — the ``rb2.connections`` catalog declares an
     opt-in Google Calendar capability (``conns.add`` + ``OAuth2Resolver``); ``conns.tools`` registers
@@ -315,7 +315,7 @@ app = rb2.create_app()
 # variables are set) stay as installing rb2-auth alone would configure them.
 #
 # The developer page's roles are the application's; the hook automatically
-# names the launcher console role (ADR 0188), so a developer described as `admin` administers
+# names the launcher console role (ADR 0195), so a developer described as `admin` administers
 # the console too. Everyone else gets no opinion, and the role an operator set stands.
 app.use(
     auth(
@@ -348,6 +348,8 @@ if GOOGLE_CONFIGURED:
     )
     conns.tools("google-calendar")(GoogleCalendarTools)
     app.use(conns)
+else:
+    conns = None
 
 
 def _uploaded_files(agui_history: list[Any]) -> list[BinaryContent]:

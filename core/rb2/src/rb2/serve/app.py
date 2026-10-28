@@ -7,7 +7,15 @@ Endpoints this layer serves itself, reachable by any deployment:
     GET    /api/conversations/replay  turn-grouped AG-UI event replay of one conversation, plus the
                                       ratings already given on its messages (?conversation_id=…).
     PATCH  /api/conversations         rename one conversation (id and title in the JSON body).
-    DELETE /api/conversations         erase one conversation (?conversation_id=…).
+    GET    /api/conversations/dependents
+                                      what erasing one conversation could take along
+                                      (?conversation_id=…), with the fingerprint of that set;
+                                      owner only.
+    DELETE /api/conversations         erase one conversation (?conversation_id=…); with
+                                      ``&dependents=true&fingerprint=`` (the listing's) also the
+                                      conversations extensions derived from it, resolved
+                                      server-side in the same transaction; refused unless they
+                                      are what was listed. One without the other is a 422.
     POST /api/feedback                rate one assistant message (thumbs up/down); idempotent. Sending
                                       category/comment writes them; omitting them keeps any existing
                                       note.
@@ -38,6 +46,7 @@ default.
 
 from __future__ import annotations
 
+import dataclasses
 import importlib.metadata
 import logging
 import os
@@ -65,6 +74,7 @@ from rb2.core.persistence import PersistencePolicy
 from rb2.core.principal import Principal
 from rb2.core.runtime import AgentRuntime, InvalidConversationTitle
 from rb2.history.memory_journal import PayloadCipher
+from rb2.history.retention import ErasureRefused, dependents_fingerprint
 
 from .agui import agui_router
 from .channel_console import channel_console_router
@@ -473,14 +483,51 @@ def build_fastapi_app(
             headers={"Content-Disposition": "attachment", "X-Content-Type-Options": "nosniff"},
         )
 
+    @app.get("/api/conversations/dependents")
+    async def get_conversation_dependents(
+        conversation_id: Annotated[str, Query(min_length=1)],
+        request: Request,
+        principal: Principal = Depends(get_principal),
+    ) -> dict:
+        """The conversations derived from an owned one — see ``AgentRuntime.conversation_dependents``.
+        What the owner is asked about before an erase; empty when there are none, a 404 when the
+        caller does not own the conversation, a 409 — the erase's own refusal — when the erase
+        would refuse this set (a dependent of another owner, more than it would take along)."""
+        try:
+            found = await request.app.state.runtime.conversation_dependents(principal, conversation_id)
+        except ErasureRefused as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        if found is None:
+            raise HTTPException(status_code=404, detail="unknown conversation")
+        return {
+            "dependents": [dataclasses.asdict(dependent) for dependent in found],
+            "fingerprint": dependents_fingerprint(found),
+        }
+
     @app.delete("/api/conversations", status_code=204)
     async def delete_conversation(
         conversation_id: Annotated[str, Query(min_length=1)],
         request: Request,
+        dependents: bool = False,
+        fingerprint: Annotated[str | None, Query(min_length=1)] = None,
         principal: Principal = Depends(get_principal),
     ) -> Response:
-        """Erase an owned conversation — see ``AgentRuntime.erase_conversation``."""
-        erased = await request.app.state.runtime.erase_conversation(principal, conversation_id)
+        """Erase an owned conversation — see ``AgentRuntime.erase_conversation``. ``dependents=true``
+        with the listing's ``fingerprint`` is the owner's opt-in to erase what extensions derived
+        from it too; ids are never sent, the server finds them inside the erase transaction and
+        refuses (409) unless they are what the owner was shown (ADR 0184). The two come together
+        or not at all (422): an opt-in without a fingerprint would take along what nobody saw, and a
+        fingerprint without the opt-in would silently do a plain erase."""
+        if dependents != (fingerprint is not None):
+            raise HTTPException(
+                status_code=422, detail="dependents=true and the listing's fingerprint must be sent together"
+            )
+        try:
+            erased = await request.app.state.runtime.erase_conversation(
+                principal, conversation_id, dependents_fingerprint=fingerprint
+            )
+        except ErasureRefused as exc:
+            raise HTTPException(status_code=409, detail=f"{exc}; nothing was erased") from exc
         if not erased:
             raise HTTPException(status_code=404, detail="unknown conversation")
         return Response(status_code=204)

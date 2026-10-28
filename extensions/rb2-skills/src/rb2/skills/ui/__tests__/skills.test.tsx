@@ -332,7 +332,7 @@ describe('skills plugin', () => {
             featureConfig: { personal: true, format: 'claude-code-skills-2026-09', limits: { max_personal_skills: 10 } },
             readOnly: false,
             sharedWithMe: false,
-            slots: { headerActions: null, sidebar: rail, menu: null, composerAbove: null },
+            slots: { headerActions: null, sidebar: rail, menu: null, composerAbove: null, dock: null },
             setFeedback: () => {},
             setSlashCommands: vi.fn(),
             onAuthError: vi.fn(),

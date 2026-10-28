@@ -1,12 +1,13 @@
-"""Serve the trip concierge — the ``pydantic_ai`` application ``agent.py`` builds — on the web.
+"""Serve the trip concierge — the ``pydantic_ai`` application ``agent.py`` builds — on the web and Slack.
 
 Everything the agent does, and every framework feature it exercises, is in ``agent.py``. This file
-only adds the web channel (welcome, starter chips, themes, the built chat UI — all served from
-``GET /api/config``) and starts the server. Serving at all switches on the zero-code features:
-embedded-database-backed dual history + replay (ADR 0002), message feedback + bug reports
-(ADR 0016), Google SSO when ``GOOGLE_CLIENT_ID``/``GOOGLE_CLIENT_SECRET``/``BASE_URL`` are set,
-OpenTelemetry/Langfuse when ``rb2-otel`` is installed and ``OTEL_ENABLED`` is truthy (ADR 0012),
-reactive context-window compaction, and client-disconnect cancellation (ADR 0013).
+only adds the channels — the web channel (welcome, starter chips, themes, the built chat UI — all
+served from ``GET /api/config``) and the Slack channel with its account link — and starts the
+server. Serving at all switches on the zero-code features: embedded-database-backed dual history +
+replay (ADR 0002), message feedback + bug reports (ADR 0016), Google SSO when
+``GOOGLE_CLIENT_ID``/``GOOGLE_CLIENT_SECRET``/``BASE_URL`` are set, OpenTelemetry/Langfuse when
+``rb2-otel`` is installed and ``OTEL_ENABLED`` is truthy (ADR 0012), reactive context-window
+compaction, and client-disconnect cancellation (ADR 0013).
 
 Run (workspace venv — no database service needed; storage is an embedded file created on first
 run. Build the chat UI once via ``cd channels/web && npm run build --workspace=apps/chat``):
@@ -17,6 +18,8 @@ then chat at http://127.0.0.1:8100. Needs ``OPENAI_API_KEY`` (or ``PYDANTIC_AI_M
 + ``ANTHROPIC_API_KEY``). Without ``GOOGLE_CLIENT_ID``/``GOOGLE_CLIENT_SECRET`` the server still
 starts: it warns, and prints an **invitation link** (``/?invite=<token>``, a signed bearer token
 the chat UI sends on every request) that anyone can open to use the app without signing in.
+``SLACK_SIGNING_SECRET``/``SLACK_BOT_TOKEN``/``SLACK_TEAM_ID`` plus ``SLACK_CLIENT_ID``/
+``SLACK_CLIENT_SECRET`` turn Slack on (docs/how-to/channels/answer_in_slack.md).
 
 Or just run ``mise r examples:trip-concierge`` to build the UI and start the server in one go.
 """
@@ -28,12 +31,17 @@ import secrets
 import sys
 from pathlib import Path
 
+import rb2.permissions
+
 # Runnable as a script: examples/trip_concierge/ is sys.path[0], so the sibling agent imports as-is.
-from agent import GOOGLE_CONFIGURED, app
-from rb2.config import base_url
+from agent import GOOGLE_CONFIGURED, app, conns
+from rb2.auth.config import embed_signing_secret
 from rb2.auth.embed_tokens import mint_embed_token
 from rb2.config import base_url, configured
 from rb2.connections import connections
+from rb2.slack import declare_connection as declare_slack_link
+from rb2.slack import slack
+from rb2.web import WebChannel
 
 # Serve the built chat UI same-origin with the API: one host means the OAuth2 session cookie set
 # by the sign-in callback is first-party for every fetch — no cross-origin cookie caveats.
@@ -63,6 +71,35 @@ app.add_channel(
     .set_themes(["deepsense", "deepsense-dark", "default"], default="deepsense")
     .set_frontend(CHAT_DIST if (CHAT_DIST / "index.html").is_file() else os.environ.get("RAGBITS_FRONTEND_DIST"))
 )
+
+# The Slack channel (docs/how-to/channels/answer_in_slack.md): a DM to the bot, or an @mention, is a
+# turn of the concierge, and each Slack thread is one conversation — the same one the web UI lists.
+# With no credentials it waits for its Slack app: the console's Channels → Slack page generates the
+# app's manifest (ADR 0182). A partial set of the three is refused at boot, naming what is missing.
+SLACK = {
+    name: configured(os.environ.get(name))
+    for name in ("SLACK_SIGNING_SECRET", "SLACK_BOT_TOKEN", "SLACK_TEAM_ID", "SLACK_CLIENT_ID", "SLACK_CLIENT_SECRET")
+}
+app.add_channel(
+    slack(
+        signing_secret=SLACK["SLACK_SIGNING_SECRET"],
+        bot_token=SLACK["SLACK_BOT_TOKEN"],
+        team_id=SLACK["SLACK_TEAM_ID"],
+        app_name="Trip Concierge",
+    )
+)
+if SLACK["SLACK_SIGNING_SECRET"] or SLACK["SLACK_BOT_TOKEN"] or SLACK["SLACK_TEAM_ID"]:
+    # The account link — the "Slack" entry in the connections panel — tells the channel whom a
+    # message is from and gives the concierge read-only `slack__*` tools as that person (ADR 0175,
+    # ADR 0177). Restricted: one grant of `connections:slack` in the console decides who may link,
+    # be answered and be read as (ADR 0143), so the invitation link's shared guest reaches none of it.
+    slack_conns = conns if conns is not None else connections()
+    if conns is None:
+        app.use(slack_conns)
+    declare_slack_link(
+        slack_conns, client_id=SLACK["SLACK_CLIENT_ID"] or "", client_secret=SLACK["SLACK_CLIENT_SECRET"] or ""
+    )
+    rb2.permissions.register(app, scopes=[*slack_conns.scopes()])
 
 
 def _print_invitation_link() -> None:

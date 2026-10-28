@@ -18,8 +18,10 @@
  * all visuals in styles/base.css, overridable by themes.
  */
 import {
+    Fragment,
     useCallback,
     useEffect,
+    useId,
     useLayoutEffect,
     useRef,
     useState,
@@ -27,13 +29,92 @@ import {
 import { createPortal } from 'react-dom'
 import { HoverTip, useHoverTip } from './HoverTip'
 import { Icon } from './Icon'
+import { defaultDependentsCopy, type DependentsCopy } from './dependentsCopy'
 import type { ConversationTitleRenderer } from '../registry'
 import {
     HistoryApiError,
     MAX_TITLE_LENGTH,
+    SECTION_ACTIONS,
+    type ConversationListing,
+    type ConversationSection,
     type ConversationSummary,
+    type DependentConversation,
+    type DependentsListing,
     type HistoryClient,
+    type SectionAction,
 } from '@ragbits/agui'
+
+/** What a row's menu may offer, and what its delete confirmation says. The owned list may do all
+ *  three; a server-contributed section only what its `actions` name. */
+interface RowScope {
+    actions: ReadonlySet<SectionAction>
+    deleteHint: string | null
+}
+
+const OWNED_SCOPE: RowScope = { actions: new Set(SECTION_ACTIONS), deleteHint: null }
+
+/** How many dependents' titles the confirmation lists before saying "and N more". */
+const LISTED_DEPENDENTS = 3
+
+/** How long the armed delete waits for the server to say what it would take along before the plain
+ *  delete stands. An answer that arrives later still brings the question back. */
+const DEPENDENTS_PATIENCE_MS = 5000
+
+/** A refused erase whose reason the server did not give. Nothing was deleted. */
+const ERASE_REFUSED = 'Nothing was deleted: a related conversation cannot be deleted together with this one.'
+
+/** A refused erase because the dependents changed since the owner was shown them. Nothing was
+ *  deleted; the confirmation now lists the new set, unticked. */
+const DEPENDENTS_CHANGED = 'Nothing was deleted: the related conversations changed. Check the list and confirm again.'
+
+/** What the server said the armed delete would also take along. While `asking`, the confirmation
+ *  waits for the answer; `none` (no dependents, asking failed, or it took too long) leaves the plain
+ *  delete. */
+type DependentsAnswer =
+    | { id: string; status: 'asking' }
+    | { id: string; status: 'ready'; listing: DependentsListing }
+    | { id: string; status: 'none' }
+
+/** Which row to ask about, and, when asking again after a refused erase, the set that was refused. */
+interface DependentsQuestion {
+    id: string
+    refused?: DependentsListing
+}
+
+/** Where a reader's choice to fold a collapsible section is remembered, per section id. Every
+ *  access is guarded: storage can be absent or throw (a sandboxed iframe, a private window), and
+ *  the sidebar must then simply forget the choice when it unmounts. */
+const sectionKey = (id: string): string => `agui.sidebarSection.${id}.collapsed`
+
+function readSectionChoice(id: string): boolean | null {
+    try {
+        const stored = localStorage.getItem(sectionKey(id))
+        return stored === '1' ? true : stored === '0' ? false : null
+    } catch {
+        return null
+    }
+}
+
+function writeSectionChoice(id: string, collapsed: boolean): void {
+    try {
+        localStorage.setItem(sectionKey(id), collapsed ? '1' : '0')
+    } catch {
+        /* not persisted; the in-memory choice still holds for this mount */
+    }
+}
+
+/** What storage remembers for each collapsible section that has a remembered choice. */
+function storedFolds(sections: ConversationSection[]): Record<string, boolean> {
+    const stored: Record<string, boolean> = {}
+    for (const section of sections) {
+        if (!section.collapsible) continue
+        const choice = readSectionChoice(section.id)
+        if (choice !== null) stored[section.id] = choice
+    }
+    return stored
+}
+
+const NO_LISTING: ConversationListing = { conversations: [], sections: [] }
 
 /** A row still answering, in the same register as the shared mark: a mark, not a word. The label
  *  carries the fact for a reader who cannot see the animation. */
@@ -73,6 +154,13 @@ export interface ConversationSidebarProps {
      * lists them separately without any management affordance.
      */
     onShare?: (conversationId: string, title: string | null) => void
+    /**
+     * Words the "also delete the related conversations?" question shown when the conversation being
+     * deleted has dependents (conversations an extension derived from it, such as report excerpts).
+     * Defaults to `defaultDependentsCopy`, which words the kinds the lib ships and is generic
+     * otherwise; a product passes its own to say who it is shared with.
+     */
+    describeDependents?: (dependents: readonly DependentConversation[]) => DependentsCopy
     /** How a title reads (`AguiRenderers.conversationTitle`); plain text when absent. */
     Title?: ConversationTitleRenderer
 }
@@ -127,15 +215,50 @@ export function ConversationSidebar({
     onDeleted,
     onRenamed,
     onShare,
+    describeDependents = defaultDependentsCopy,
     Title,
 }: ConversationSidebarProps) {
-    const [conversations, setConversations] = useState<ConversationSummary[]>(
-        []
-    )
+    const [listing, setListing] = useState<ConversationListing>(NO_LISTING)
+    const { conversations, sections } = listing
+    // The reader's folds, ahead of the server's default: what storage remembers, read once when the
+    // listing loads rather than on every render, overlaid by what they choose in this mount
+    // (`writeSectionChoice` makes that outlive it).
+    const [folds, setFolds] = useState<Record<string, boolean>>({})
+    // Section and conversation ids are the server's and the client's strings, so DOM ids for
+    // `aria-controls`/`aria-describedby` are built from this instance's own prefix instead: a
+    // section's by its position, the delete confirmation's texts by being the only ones (one row is
+    // armed at a time).
+    const domId = useId()
+    const deleteHintId = `${domId}-delete-hint`
+    const deleteAskingId = `${domId}-delete-asking`
+    const deleteRelatedId = `${domId}-delete-related`
+    const deleteConsequenceId = `${domId}-delete-consequence`
+    // A row change applies to the owned list and to every section, so a section's rows are edited
+    // by the same code as any other row.
+    const mapRows = (
+        change: (rows: ConversationSummary[]) => ConversationSummary[]
+    ) =>
+        setListing((current) => ({
+            conversations: change(current.conversations),
+            sections: current.sections.map((section) => ({
+                ...section,
+                conversations: change(section.conversations),
+            })),
+        }))
     const [error, setError] = useState<string | null>(null)
     // Two-step confirm: the first click arms this id, the second deletes.
     // Closing the menu disarms, so a stray click never destroys anything.
     const [confirmingId, setConfirmingId] = useState<string | null>(null)
+    // Arming a delete asks the server what it would also take along (the effect below); a refused
+    // erase asks again. Keyed by id so an answer is never shown against another row.
+    const [question, setQuestion] = useState<DependentsQuestion | null>(null)
+    const [dependents, setDependents] = useState<DependentsAnswer | null>(null)
+    // The owner's answer to "also delete them?"; always starts unticked.
+    const [alsoDelete, setAlsoDelete] = useState(false)
+    // The delete in flight, so a second click cannot send it twice.
+    const [deletingId, setDeletingId] = useState<string | null>(null)
+    // Bumped to reload the listing through the effect that loads it, so every load shares its guard.
+    const [reloads, setReloads] = useState(0)
     // Rename has no confirm step (not destructive) — editingId just tracks which row's
     // title is currently an editable input, draftTitle its in-progress value.
     const [editingId, setEditingId] = useState<string | null>(null)
@@ -228,7 +351,7 @@ export function ConversationSidebar({
                 ? current
                 : pinned
         )
-    }, [conversations, menuId, closeMenu])
+    }, [listing, menuId, closeMenu])
 
     const startEditing = (conversation: ConversationSummary) => {
         closeMenu() // starting a rename closes the menu and abandons any pending delete
@@ -238,9 +361,10 @@ export function ConversationSidebar({
 
     const commitRename = async (conversationId: string) => {
         const trimmed = draftTitle.trim()
-        const current = conversations.find(
-            (row) => row.conversationId === conversationId
-        )?.title
+        const current = [
+            ...conversations,
+            ...sections.flatMap((section) => section.conversations),
+        ].find((row) => row.conversationId === conversationId)?.title
         // Blank or unchanged: drop silently, no round trip — nothing was optimistically
         // changed, so the row already shows the untouched title.
         if (!trimmed || trimmed === (current ?? '')) {
@@ -251,7 +375,7 @@ export function ConversationSidebar({
             const { title } = await client.rename(conversationId, trimmed)
             setEditingId(null)
             setError(null)
-            setConversations((rows) =>
+            mapRows((rows) =>
                 rows.map((row) =>
                     row.conversationId === conversationId
                         ? { ...row, title }
@@ -265,7 +389,7 @@ export function ConversationSidebar({
                 // delete does: it's gone, drop the row rather than erroring on a dead one.
                 setEditingId(null)
                 setError(null)
-                setConversations((rows) =>
+                mapRows((rows) =>
                     rows.filter((row) => row.conversationId !== conversationId)
                 )
                 return
@@ -276,35 +400,120 @@ export function ConversationSidebar({
         }
     }
 
+    // Closes the menu if it is still this row's: the owner may have opened another while the delete
+    // was in flight.
+    const disarm = (conversationId: string) => {
+        setMenu((current) => (current?.id === conversationId ? null : current))
+        setConfirmingId((current) => (current === conversationId ? null : current))
+    }
+
     const handleDelete = async (conversationId: string) => {
         if (confirmingId !== conversationId) {
             setConfirmingId(conversationId)
+            setAlsoDelete(false)
+            // Any owned row may have dependents, whichever list it sits in; for one that has none
+            // the server's answer is empty and the confirmation stays the plain one.
+            if (typeof client.dependentsListing === 'function') {
+                setDependents({ id: conversationId, status: 'asking' })
+                setQuestion({ id: conversationId })
+            } else {
+                setDependents(null)
+            }
             return
         }
-        setConfirmingId(null)
-        setMenu(null)
+        const answer = dependents?.id === conversationId ? dependents : null
+        // The owner sees the question before the delete can go, and one confirmation sends one delete.
+        if (answer?.status === 'asking' || deletingId !== null) return
+        // What the owner was shown is what the erase may take: the server refuses (409) if the set
+        // changed since.
+        const chosen = answer?.status === 'ready' && alsoDelete ? answer.listing : null
+        const alsoErased = chosen?.dependents ?? []
+        setDeletingId(conversationId)
         try {
-            await client.delete(conversationId)
+            if (chosen !== null) await client.delete(conversationId, { withDependents: chosen })
+            else await client.delete(conversationId)
+            disarm(conversationId)
             // A success must also retire any banner from an earlier failed attempt —
             // same contract as commitRename above.
             setError(null)
-            setConversations((rows) =>
-                rows.filter((row) => row.conversationId !== conversationId)
-            )
-            onDeleted?.(conversationId)
+            const gone = new Set([conversationId, ...alsoErased.map((d) => d.conversation_id)])
+            mapRows((rows) => rows.filter((row) => !gone.has(row.conversationId)))
+            for (const id of gone) onDeleted?.(id)
+            // Sections are the server's: after an erase that took dependents along, reload the
+            // listing rather than guess what each section now holds.
+            if (alsoErased.length > 0) setReloads((count) => count + 1)
         } catch (err: unknown) {
-            setError(err instanceof Error ? err.message : String(err))
+            if (chosen !== null && err instanceof HistoryApiError && err.status === 409) {
+                // Refused, and nothing was erased. The confirmation stays, unticked, and asks again:
+                // the new answer tells a changed set (listed anew) from one that cannot go along.
+                setAlsoDelete(false)
+                setDependents({ id: conversationId, status: 'asking' })
+                setQuestion({ id: conversationId, refused: chosen })
+            } else {
+                disarm(conversationId)
+                setError(err instanceof Error ? err.message : String(err))
+            }
+        } finally {
+            setDeletingId(null)
         }
     }
 
+    // Asks what the armed delete would also take along, once per arm and again after a refused
+    // erase. A new question cancels the last, so a slow answer about one row never lands on another.
+    useEffect(() => {
+        if (question === null) return
+        const { id, refused } = question
+        let cancelled = false
+        const settle = (answer: DependentsAnswer) => {
+            if (!cancelled) setDependents(answer)
+        }
+        // A server that never answers must not hold the confirmation: past this the plain delete
+        // stands, unless the answer still comes.
+        const patience = setTimeout(() => {
+            setDependents((current) =>
+                current?.id === id && current.status === 'asking' ? { id, status: 'none' } : current
+            )
+        }, DEPENDENTS_PATIENCE_MS)
+        client
+            .dependentsListing(id)
+            .then((listing) => {
+                if (cancelled) return
+                if (refused !== undefined) {
+                    setError(listing.fingerprint !== refused.fingerprint ? DEPENDENTS_CHANGED : ERASE_REFUSED)
+                }
+                settle(listing.dependents.length > 0 ? { id, status: 'ready', listing } : { id, status: 'none' })
+            })
+            .catch((err: unknown) => {
+                if (cancelled) return
+                // After a refused erase, a listing the server refuses as well says why: a dependent of
+                // another owner, or more than one erase takes along.
+                if (refused !== undefined) {
+                    setError(
+                        err instanceof HistoryApiError && err.status === 409
+                            ? `Nothing was deleted: ${err.message}.`
+                            : ERASE_REFUSED
+                    )
+                }
+                settle({ id, status: 'none' })
+            })
+        return () => {
+            cancelled = true
+            clearTimeout(patience)
+        }
+    }, [client, question])
+
     useEffect(() => {
         let cancelled = false
-        client
-            .list()
-            .then((rows) => {
+        client.listWithSections()
+            .then((loaded) => {
                 if (!cancelled) {
-                    setConversations(rows)
+                    setListing(loaded)
                     setError(null)
+                    // Stored folds under this mount's own, which already went to storage.
+                    setFolds((current) => ({
+                        ...storedFolds(loaded.sections),
+                        ...current,
+                    }))
                 }
             })
             .catch((err: unknown) => {
@@ -315,7 +524,7 @@ export function ConversationSidebar({
         return () => {
             cancelled = true
         }
-    }, [client, refreshKey])
+    }, [client, refreshKey, reloads])
 
     // Split what the caller owns from what's shared with them: the two get different affordances —
     // owned rows can be renamed/deleted/shared, shared rows cannot (any management action on them
@@ -345,15 +554,33 @@ export function ConversationSidebar({
 
     const busy = (id: string): boolean => busyIds?.includes(id) ?? false
 
-    const renderOwnedRow = (conversation: ConversationSummary) => {
+    const renderOwnedRow = (
+        conversation: ConversationSummary,
+        scope: RowScope = OWNED_SCOPE
+    ) => {
         const id = conversation.conversationId
         const label = conversation.title ?? id
         const shownTitle = conversation.title !== null && Title ? <Title title={conversation.title} /> : label
         const reach = reachOf(conversation)
         const menuOpen = menuId === id
         const editing = editingId === id
-        // No callback enabled means no actions to offer — and then no trigger either.
-        const hasActions = Boolean(onShare || onRenamed || onDeleted)
+        // No callback enabled means no actions to offer — and then no trigger either. A section
+        // narrows what the host enabled to what the server allows for its rows.
+        const share = scope.actions.has('share') ? onShare : undefined
+        const rename = scope.actions.has('rename') ? onRenamed : undefined
+        const remove = scope.actions.has('delete') ? onDeleted : undefined
+        const hasActions = Boolean(share || rename || remove)
+        const confirming = confirmingId === id
+        // Only a row that has dependents gets the question. While the server is asked the confirm
+        // waits; when it has none, or cannot say, the confirmation is the plain one.
+        const answer = confirming && dependents?.id === id ? dependents : null
+        const asking = answer?.status === 'asking'
+        const related = answer?.status === 'ready' ? answer.listing.dependents : null
+        const relatedCopy = related !== null ? describeDependents(related) : null
+        const describedBy = [
+            confirming && scope.deleteHint ? deleteHintId : null,
+            asking ? deleteAskingId : relatedCopy !== null ? deleteConsequenceId : null,
+        ].filter((part) => part !== null).join(' ') || undefined
         return (
             <li key={id} className="agui-sidebar-row">
                 {editing ? (
@@ -468,7 +695,7 @@ export function ConversationSidebar({
                                     right: menu.right,
                                 }}
                             >
-                                {onShare && (
+                                {share && (
                                     <button
                                         type="button"
                                         role="menuitem"
@@ -479,19 +706,19 @@ export function ConversationSidebar({
                                         aria-label={`Share ${label}`}
                                         onClick={() => {
                                             closeMenu()
-                                            onShare(id, conversation.title)
+                                            share(id, conversation.title)
                                         }}
                                     >
                                         <Icon name="share" />
                                         Share
                                     </button>
                                 )}
-                                {onRenamed && (
+                                {rename && (
                                     <button
                                         type="button"
                                         role="menuitem"
                                         className="agui-sidebar-menu-item"
-                                        autoFocus={!onShare}
+                                        autoFocus={!share}
                                         aria-label={`Rename ${label}`}
                                         onClick={() =>
                                             startEditing(conversation)
@@ -501,27 +728,89 @@ export function ConversationSidebar({
                                         Rename
                                     </button>
                                 )}
-                                {onDeleted && (
+                                {remove && (
+                                    <>
+                                    {/* A menu owns only its items, so the texts around them are
+                                        presentational and reach a screen reader through the
+                                        `aria-describedby` of the item they explain. */}
+                                    {confirming && scope.deleteHint && (
+                                        <p
+                                            id={deleteHintId}
+                                            role="none"
+                                            className="agui-sidebar-menu-hint"
+                                        >
+                                            {scope.deleteHint}
+                                        </p>
+                                    )}
+                                    {asking && (
+                                        <p
+                                            id={deleteAskingId}
+                                            role="none"
+                                            className="agui-sidebar-menu-hint"
+                                        >
+                                            Checking for related conversations…
+                                        </p>
+                                    )}
+                                    {related !== null && relatedCopy !== null && (
+                                        <>
+                                            <button
+                                                type="button"
+                                                role="menuitemcheckbox"
+                                                aria-checked={alsoDelete}
+                                                aria-describedby={deleteRelatedId}
+                                                className="agui-sidebar-menu-item agui-sidebar-menu-check"
+                                                onClick={() => setAlsoDelete(!alsoDelete)}
+                                            >
+                                                <span className="agui-sidebar-check" aria-hidden="true">
+                                                    {alsoDelete && <Icon name="check" />}
+                                                </span>
+                                                {relatedCopy.question}
+                                            </button>
+                                            <ul
+                                                id={deleteRelatedId}
+                                                role="none"
+                                                className="agui-sidebar-menu-hint agui-sidebar-menu-related"
+                                            >
+                                                {related.slice(0, LISTED_DEPENDENTS).map((item) => (
+                                                    <li key={item.conversation_id} role="none" title={item.title ?? undefined}>
+                                                        {item.title ?? item.conversation_id}
+                                                    </li>
+                                                ))}
+                                                {related.length > LISTED_DEPENDENTS && (
+                                                    <li role="none">and {related.length - LISTED_DEPENDENTS} more</li>
+                                                )}
+                                            </ul>
+                                            <p
+                                                id={deleteConsequenceId}
+                                                role="none"
+                                                className="agui-sidebar-menu-hint"
+                                            >
+                                                {alsoDelete ? relatedCopy.ifDeleted : relatedCopy.ifKept}
+                                            </p>
+                                        </>
+                                    )}
                                     <button
                                         type="button"
                                         role="menuitem"
                                         className="agui-sidebar-menu-item agui-sidebar-menu-danger"
-                                        autoFocus={!onShare && !onRenamed}
-                                        data-confirming={
-                                            confirmingId === id || undefined
-                                        }
+                                        autoFocus={!share && !rename}
+                                        aria-describedby={describedBy}
+                                        // Waiting for the question, or for the delete already sent.
+                                        aria-disabled={asking || deletingId === id || undefined}
+                                        data-confirming={confirming || undefined}
                                         aria-label={
-                                            confirmingId === id
+                                            confirming
                                                 ? `Confirm deleting ${label}`
                                                 : `Delete ${label}`
                                         }
                                         onClick={() => void handleDelete(id)}
                                     >
                                         <Icon name="trash" />
-                                        {confirmingId === id
+                                        {confirming
                                             ? 'Delete \u2014 sure?'
                                             : 'Delete'}
                                     </button>
+                                    </>
                                 )}
                             </div>,
                             document.body
@@ -590,6 +879,88 @@ export function ConversationSidebar({
         )
     }
 
+    // A section with no rows is not rendered — and neither is one whose last row was just deleted.
+    // Keyed by position, not by the server's id: two extensions may well both call theirs "reports".
+    const renderSection = (section: ConversationSection, index: number) => {
+        if (section.conversations.length === 0) return null
+        const scope: RowScope = {
+            actions: new Set(section.actions),
+            deleteHint: section.deleteHint,
+        }
+        // A section narrows the owner's actions; it never grants them. A row shared with the caller
+        // keeps the shared row's look and its lack of management actions, which would 404.
+        const rows = (
+            <ul className="agui-sidebar-list" aria-label={section.title}>
+                {section.conversations.map((row) =>
+                    row.owned ? renderOwnedRow(row, scope) : renderSharedRow(row)
+                )}
+            </ul>
+        )
+        if (!section.collapsible) {
+            return (
+                <Fragment key={index}>
+                    <span className="agui-eyebrow agui-sidebar-section">
+                        <span className="agui-sidebar-section-title">
+                            {section.title}
+                        </span>
+                    </span>
+                    {rows}
+                </Fragment>
+            )
+        }
+        const chosen = folds[section.id] ?? section.collapsed
+        // The open conversation is never hidden: its section opens for as long as it is open,
+        // without touching what the reader chose — and its heading does nothing meanwhile, so a
+        // click can never store a fold the reader does not see take effect.
+        const holdsActive = section.conversations.some(
+            (row) => row.conversationId === activeId
+        )
+        const collapsed = chosen && !holdsActive
+        const listId = `${domId}-section-${index}`
+        return (
+            <Fragment key={index}>
+                <button
+                    type="button"
+                    className="agui-eyebrow agui-sidebar-section agui-sidebar-section-toggle"
+                    aria-expanded={!collapsed}
+                    aria-controls={listId}
+                    aria-disabled={holdsActive || undefined}
+                    onClick={() => {
+                        if (holdsActive) return // held open by the conversation inside it
+                        setFolds((current) => ({
+                            ...current,
+                            [section.id]: !collapsed,
+                        }))
+                        writeSectionChoice(section.id, !collapsed)
+                    }}
+                >
+                    <Icon
+                        name={collapsed ? 'chevron-right' : 'chevron-down'}
+                    />
+                    <span className="agui-sidebar-section-title">
+                        {section.title}
+                    </span>
+                    <span className="agui-sidebar-section-count">
+                        {section.conversations.length}
+                    </span>
+                </button>
+                <div id={listId} className="agui-sidebar-section-rows">
+                    {!collapsed && rows}
+                </div>
+            </Fragment>
+        )
+    }
+    const sectionsAt = (placement: ConversationSection['placement']) =>
+        sections.map((section, index) =>
+            section.placement === placement
+                ? renderSection(section, index)
+                : null
+        )
+    const sectionRows = sections.reduce(
+        (count, section) => count + section.conversations.length,
+        0
+    )
+
     return (
         <nav className="agui-sidebar" aria-label="Conversations">
             <div className="agui-sidebar-header">
@@ -605,14 +976,15 @@ export function ConversationSidebar({
                 )}
             </div>
             {error !== null && <p className="agui-sidebar-error">{error}</p>}
-            {error === null && conversations.length === 0 && (
+            {error === null && conversations.length === 0 && sectionRows === 0 && (
                 <p className="agui-sidebar-empty">No conversations yet.</p>
             )}
             {owned.length > 0 && (
                 <ul className="agui-sidebar-list">
-                    {owned.map(renderOwnedRow)}
+                    {owned.map((row) => renderOwnedRow(row))}
                 </ul>
             )}
+            {sectionsAt('after_owned')}
             {shared.length > 0 && (
                 <>
                     <span className="agui-eyebrow agui-sidebar-section">
@@ -628,6 +1000,7 @@ export function ConversationSidebar({
                     </ul>
                 </>
             )}
+            {sectionsAt('after_shared')}
             <HoverTip tip={tip} />
         </nav>
     )

@@ -147,7 +147,7 @@ class WebChannel:
     attachments, and under which caps, is the application's (``RagbitsApp.set_uploads``, ADR 0102),
     because the request gate judges every turn against it; this channel publishes it. Neither is
     the admin console: it is the launcher's, a surface beside every channel, and where it lives is
-    the application's (``RagbitsApp.set_console_url``, ADR 0189); this channel publishes the link.
+    the application's (``RagbitsApp.set_console_url``, ADR 0196); this channel publishes the link.
     """
 
     frontend_dir: Path | None = None

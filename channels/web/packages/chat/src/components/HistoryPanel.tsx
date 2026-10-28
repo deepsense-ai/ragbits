@@ -8,7 +8,7 @@
  * error, so a selection can never strand the user on the previous chat. Deleting keeps the panel
  * open (clearing several chats in a row is the common case); starting a new chat closes it.
  */
-import { useState } from 'react'
+import { useState, type ComponentProps } from 'react'
 import type { HistoryClient } from '@ragbits/agui'
 import { ConversationSidebar, type ConversationTitleRenderer } from '@ragbits/agui-react'
 
@@ -23,6 +23,7 @@ export function HistoryPanel({
     onRenamed,
     onShare,
     onDone,
+    describeDependents,
     Title,
 }: {
     client: HistoryClient
@@ -40,6 +41,9 @@ export function HistoryPanel({
     /** Enables the per-row share action on owned conversations (opt-in). */
     onShare?: (conversationId: string, title: string | null) => void
     onDone: () => void
+    /** The words of the "also delete the related conversations?" question
+     *  (`AguiRenderers.describeDependents`). */
+    describeDependents?: ComponentProps<typeof ConversationSidebar>['describeDependents']
     /** How a conversation title reads (`AguiRenderers.conversationTitle`). */
     Title?: ConversationTitleRenderer
 }) {
@@ -83,6 +87,7 @@ export function HistoryPanel({
                 onDeleted={onDeleted}
                 onRenamed={onRenamed}
                 onShare={onShare}
+                describeDependents={describeDependents}
                 Title={Title}
             />
         </div>

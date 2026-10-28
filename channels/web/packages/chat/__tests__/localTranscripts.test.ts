@@ -656,6 +656,20 @@ describe('kept titles', () => {
         expect(await listed(widget(storage).client)).toEqual({ [id]: 'Draft a note about Roche' })
     })
 
+    it('retitle the rows of a server-contributed section too', async () => {
+        vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+            conversations: [{ conversation_id: 'a', title: 'Server A' }],
+            sections: [{ id: 's', title: 'S', conversations: [{ conversation_id: 'b', title: 'Server B' }] }],
+        }), { status: 200 })))
+        const source = { keptTitles: async () => new Map([['b', 'Kept B']]), keepTitle: () => true }
+        const client = new KeptTitlesHistoryClient({ baseUrl: '' }, () => source)
+
+        const listing = await client.listWithSections()
+
+        expect(listing.conversations.map((row) => row.title)).toEqual(['Server A'])
+        expect(listing.sections[0].conversations.map((row) => row.title)).toEqual(['Kept B'])
+    })
+
     it('keep a rename trimmed, as the server keeps it', async () => {
         titleServer(['Note on Roche Contract'])
         const { storage } = memoryStorage()

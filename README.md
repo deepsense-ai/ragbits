@@ -42,7 +42,7 @@ ragbits up
 
 Anything else — another `command`, a socket, console sign-in — goes in a checked-in `ragbits.toml`
 beside the code, found without `RAGBITS_CONFIG`
-([ADR 0187](docs/adr/0187-a-project-directory-runs-without-configuration.md)):
+([ADR 0194](docs/adr/0194-a-project-directory-runs-without-configuration.md)):
 
 ```toml
 [project]

@@ -14,9 +14,16 @@ from rb2.core.adapter import TurnContext
 from rb2.core.runtime import _persist_turn
 from rb2.core.session_store import RedbSessionStore
 from rb2.core.store import AguiStore
+from rb2.history import retention
 from rb2.history.blobs import RecordBlobStore
 from rb2.history.memory_journal import MemoryJournalStore
-from rb2.history.retention import erase_conversation
+from rb2.history.retention import (
+    MAX_ERASE_DEPENDENTS,
+    DependentConversation,
+    ErasureRefused,
+    dependents_fingerprint,
+    erase_conversation,
+)
 from rb2.history.stores import OpenAIAgentsStore
 from rb2.history.stores.base import ConversationErasedError
 from rb2.history.tables import (
@@ -34,6 +41,7 @@ from rb2.history.tables import (
 from rb2.bugreports import BugReportStore
 from rb2.bugreports import erase_conversation as bugreports_eraser
 from rb2.bugreports.store import REPORTS
+from rb2.db import Database, WriteView
 from rb2.feedback.store import FEEDBACK
 from rb2.feedback import erase_conversation as feedback_eraser
 from rb2.serve.app import build_fastapi_app
@@ -47,10 +55,10 @@ def _append_session(db_conn, tenant: str, key: dict, entries: list[dict], conver
         RedbSessionStore(db_conn, tenant, conversation_id)._append_in(txn, key, entries)
 
 
-def _seed(db_conn, tenant: str, cid: str, *, session_id: str | None = None) -> None:
+def _seed(db_conn, tenant: str, cid: str, *, session_id: str | None = None, owner: str = "user-1") -> None:
     """A full conversation: events, usage, llm_calls, journal memory, annotations, title, user."""
     store = AguiStore(db_conn, sdk="pydantic_ai")
-    with store.turn(tenant, cid, owner_user_id="user-1") as txn:
+    with store.turn(tenant, cid, owner_user_id=owner) as txn:
         store.append_events(tenant, cid, 0, "r-0", [{"type": "RUN_STARTED"}, {"type": "RUN_FINISHED"}])
         store.append_usage(tenant, cid, 0, "openai", "m", {"input_tokens": 10, "output_tokens": 5})
         store.append_llm_calls(tenant, cid, 0, [{"provider": "openai", "model": "m", "input_tokens": 10}])
@@ -588,3 +596,274 @@ def test_erase_sweeps_rotated_claude_sessions_by_conversation(db_conn, tenant):
 
     with db_conn.read() as view:
         assert view.prefix(CLAUDE_SESSIONS, tenant) == []
+
+
+# --- erase with dependents (ADR 0184) -------------------------------------------------------------
+#
+# The demo extension is test-only: a conversation "derives from" another when its registry row's
+# metadata says so, and the finder answers by reading that. Real extensions answer from their own
+# index; core only sees the hook.
+
+
+def _derived_from(view, tenant: str, source: str) -> list[DependentConversation]:
+    return [
+        DependentConversation(key[1], "demo", row["title"])
+        for key, row in view.prefix(CONVERSATIONS, tenant)
+        if (row["metadata"] or {}).get("derived_from") == source
+    ]
+
+
+FINDERS = {"demo": _derived_from}
+
+
+def _derive(db_conn, tenant: str, cid: str, source: str, *, owner: str = "user-1") -> None:
+    _seed(db_conn, tenant, cid, owner=owner)
+    with db_conn.write_sync(CORE.module_id) as txn:
+        row = txn.get(CONVERSATIONS, (tenant, cid))
+        row["metadata"] = {"derived_from": source}
+        txn.put(CONVERSATIONS, (tenant, cid), row)
+
+
+def _live(db_conn, tenant: str, cid: str) -> bool:
+    with db_conn.read() as view:
+        row = view.get(CONVERSATIONS, (tenant, cid))
+    return row is not None and row["status"] != "deleted"
+
+
+def _erase_envelopes(db_conn, tenant: str) -> list[dict]:
+    with db_conn.read() as view:
+        found = [(key, row) for key, row in view.prefix(REPLICATION_OUTBOX) if row["tenant"] == tenant]
+    with db_conn.write_sync(CORE.module_id) as txn:  # the outbox outlives a tenant: leave it clean
+        for key, _ in found:
+            txn.delete(REPLICATION_OUTBOX, key)
+    return [row for _, row in found if row["kind"] == "erase"]
+
+
+def test_erase_without_the_flag_leaves_the_dependents(db_conn: Database, tenant: str) -> None:
+    _seed(db_conn, tenant, "src")
+    _derive(db_conn, tenant, "dep", "src")
+
+    counts = erase_conversation(db_conn, tenant, "src")
+
+    assert counts["conversation"] == 1 and counts["dependent_conversations"] == 0
+    assert not _live(db_conn, tenant, "src")
+    assert _table_counts(db_conn, tenant, "dep")["events"] == 2
+    assert _live(db_conn, tenant, "dep")
+
+
+def test_erase_with_the_flag_takes_the_dependents_along_in_one_pass(db_conn: Database, tenant: str) -> None:
+    _seed(db_conn, tenant, "src")
+    _derive(db_conn, tenant, "dep", "src")
+    _derive(db_conn, tenant, "dep-2", "src")
+    _seed(db_conn, tenant, "unrelated")
+    FeedbackStore(db_conn).upsert_feedback(
+        tenant, "dep", "m1", user_id="user-1", rating="up", category=None, comment=None, apply_detail=True
+    )
+
+    counts = erase_conversation(db_conn, tenant, "src", extension_erasers=EXTENSION_ERASERS, dependent_finders=FINDERS)
+
+    assert counts["conversation"] == 1
+    assert counts["dependent_conversations"] == 2
+    assert counts["agui_events"] == 6 and counts["turns"] == 3 and counts["memory_journal"] == 3
+    assert counts["message_feedback"] == 1  # the dependent's own extension hook ran
+    for cid in ("src", "dep", "dep-2"):
+        assert not _live(db_conn, tenant, cid)
+        assert _table_counts(db_conn, tenant, cid) == {
+            "events": 0,
+            "turns": 0,
+            "llm_calls": 0,
+            "sessions": 0,
+            "journal": 0,
+            "conv": 1,
+        }
+    assert _table_counts(db_conn, tenant, "unrelated")["events"] == 2
+
+
+def test_erase_with_dependents_is_idempotent_and_ignores_gone_dependents(db_conn: Database, tenant: str) -> None:
+    _seed(db_conn, tenant, "src")
+    _derive(db_conn, tenant, "dep", "src")
+    _derive(db_conn, tenant, "dep-gone", "src")
+    erase_conversation(db_conn, tenant, "dep-gone")
+
+    first = erase_conversation(db_conn, tenant, "src", dependent_finders=FINDERS)
+    again = erase_conversation(db_conn, tenant, "src", dependent_finders=FINDERS)
+
+    assert first["dependent_conversations"] == 1
+    assert again["conversation"] == 0 and again["dependent_conversations"] == 0
+
+
+def test_a_cycle_between_source_and_dependent_terminates(db_conn: Database, tenant: str) -> None:
+    _derive(db_conn, tenant, "a", "b")
+    _derive(db_conn, tenant, "b", "a")
+
+    counts = erase_conversation(db_conn, tenant, "a", dependent_finders=FINDERS)
+
+    assert counts["conversation"] == 1 and counts["dependent_conversations"] == 1
+    assert not _live(db_conn, tenant, "a") and not _live(db_conn, tenant, "b")
+
+
+def test_a_dependents_own_dependents_are_not_followed(db_conn: Database, tenant: str) -> None:
+    _seed(db_conn, tenant, "src")
+    _derive(db_conn, tenant, "child", "src")
+    _derive(db_conn, tenant, "grandchild", "child")
+
+    counts = erase_conversation(db_conn, tenant, "src", dependent_finders=FINDERS)
+
+    assert counts["dependent_conversations"] == 1
+    assert not _live(db_conn, tenant, "child")
+    assert _live(db_conn, tenant, "grandchild")
+
+
+def test_too_many_dependents_refuse_the_whole_erase(db_conn: Database, tenant: str, monkeypatch) -> None:
+    monkeypatch.setattr(retention, "MAX_ERASE_DEPENDENTS", 2)
+    _seed(db_conn, tenant, "src")
+    for n in range(3):
+        _derive(db_conn, tenant, f"dep-{n}", "src")
+
+    with pytest.raises(ErasureRefused):
+        erase_conversation(db_conn, tenant, "src", dependent_finders=FINDERS)
+
+    assert _live(db_conn, tenant, "src") and _table_counts(db_conn, tenant, "src")["events"] == 2
+    assert all(_live(db_conn, tenant, f"dep-{n}") for n in range(3))
+
+
+def test_ids_a_hook_names_that_are_gone_do_not_count_toward_the_bound(db_conn: Database, tenant: str) -> None:
+    _seed(db_conn, tenant, "src")
+    _derive(db_conn, tenant, "dep", "src")
+    stale = [DependentConversation(f"gone-{n}", "demo") for n in range(MAX_ERASE_DEPENDENTS + 1)]
+
+    counts = erase_conversation(
+        db_conn, tenant, "src", dependent_finders={"stale": lambda *_: stale, "demo": _derived_from}
+    )
+
+    assert counts["dependent_conversations"] == 1
+    assert not _live(db_conn, tenant, "src") and not _live(db_conn, tenant, "dep")
+
+
+def test_a_dependents_hook_is_handed_a_view_that_cannot_write(db_conn: Database, tenant: str) -> None:
+    _seed(db_conn, tenant, "src")
+    seen: list[object] = []
+
+    def finder(view, tenant_id: str, cid: str) -> list[DependentConversation]:
+        seen.append(view)
+        return []
+
+    erase_conversation(db_conn, tenant, "src", dependent_finders={"demo": finder})
+
+    assert len(seen) == 1 and not isinstance(seen[0], WriteView)
+    assert not hasattr(seen[0], "put")
+
+
+def test_a_failing_hook_on_a_dependent_rolls_the_source_back_too(db_conn: Database, tenant: str) -> None:
+    _seed(db_conn, tenant, "src", session_id="s1")
+    _derive(db_conn, tenant, "dep", "src")
+    before = {cid: _table_counts(db_conn, tenant, cid) for cid in ("src", "dep")}
+    before["src"] = _table_counts(db_conn, tenant, "src", session_id="s1")
+
+    def explode_on_dependent(view, tenant_id: str, cid: str) -> dict[str, int]:
+        if cid == "dep":
+            raise RuntimeError("the extension's sweep failed")
+        return {}
+
+    with pytest.raises(RuntimeError, match="sweep failed"):
+        erase_conversation(
+            db_conn,
+            tenant,
+            "src",
+            extension_erasers={"demo": explode_on_dependent},
+            dependent_finders=FINDERS,
+        )
+
+    assert _table_counts(db_conn, tenant, "src", session_id="s1") == before["src"]
+    assert _table_counts(db_conn, tenant, "dep") == before["dep"]
+    assert _live(db_conn, tenant, "src") and _live(db_conn, tenant, "dep")
+
+
+def test_a_failing_hook_on_the_source_rolls_back_without_dependents_too(db_conn: Database, tenant: str) -> None:
+    _seed(db_conn, tenant, "src")
+
+    def explode(view, tenant_id: str, cid: str) -> dict[str, int]:
+        raise RuntimeError("the extension's sweep failed")
+
+    with pytest.raises(RuntimeError):
+        erase_conversation(db_conn, tenant, "src", extension_erasers={"demo": explode})
+
+    assert _live(db_conn, tenant, "src") and _table_counts(db_conn, tenant, "src")["events"] == 2
+
+
+def test_a_dependent_of_another_owner_refuses_the_whole_erase(db_conn: Database, tenant: str) -> None:
+    _seed(db_conn, tenant, "src")
+    _derive(db_conn, tenant, "mine", "src")
+    _derive(db_conn, tenant, "strangers", "src", owner="user-2")
+
+    with pytest.raises(ErasureRefused):
+        erase_conversation(db_conn, tenant, "src", dependent_finders=FINDERS)
+
+    for cid in ("src", "mine", "strangers"):
+        assert _live(db_conn, tenant, cid) and _table_counts(db_conn, tenant, cid)["events"] == 2
+
+
+def test_a_dependent_id_is_resolved_in_the_sources_tenant_only(db_conn: Database, tenant: str, tenant2: str) -> None:
+    _seed(db_conn, tenant, "src")
+    _seed(db_conn, tenant2, "dep")  # same id, someone else's tenant
+    named = [DependentConversation("dep", "demo")]
+
+    counts = erase_conversation(db_conn, tenant, "src", dependent_finders={"demo": lambda *_: named})
+
+    assert counts["dependent_conversations"] == 0
+    assert _live(db_conn, tenant2, "dep")
+
+
+def test_every_erased_conversation_gets_its_own_erase_envelope(db_conn: Database, tenant: str, monkeypatch) -> None:
+    monkeypatch.setattr(db_conn, "outbox_writer", lambda *a, **k: None)  # "an aggregate is configured"
+    _seed(db_conn, tenant, "src")
+    _derive(db_conn, tenant, "dep", "src")
+
+    erase_conversation(db_conn, tenant, "src", dependent_finders=FINDERS)
+
+    envelopes = _erase_envelopes(db_conn, tenant)
+    assert sorted(envelope["conversation_id"] for envelope in envelopes) == ["dep", "src"]
+    for envelope in envelopes:
+        gravestones = [row for row in envelope["rows"] if row["table"] == "core/conversations"]
+        assert [row["key"] for row in gravestones] == [[tenant, envelope["conversation_id"]]]
+
+
+def test_a_fingerprint_of_another_set_refuses_the_whole_erase(db_conn: Database, tenant: str) -> None:
+    _seed(db_conn, tenant, "src")
+    _derive(db_conn, tenant, "dep", "src")
+    shown = dependents_fingerprint([DependentConversation("dep", "demo")])
+    _derive(db_conn, tenant, "dep-late", "src")
+
+    with pytest.raises(ErasureRefused, match="changed since"):
+        erase_conversation(db_conn, tenant, "src", dependent_finders=FINDERS, dependents_fingerprint=shown)
+
+    assert all(_live(db_conn, tenant, cid) for cid in ("src", "dep", "dep-late"))
+
+
+def test_a_fingerprint_does_not_turn_a_gone_source_into_a_refusal(db_conn: Database, tenant: str) -> None:
+    _seed(db_conn, tenant, "src")
+    _derive(db_conn, tenant, "dep", "src")
+    shown = dependents_fingerprint([DependentConversation("dep", "demo")])
+    erase_conversation(db_conn, tenant, "src")
+
+    counts = erase_conversation(db_conn, tenant, "src", dependent_finders=FINDERS, dependents_fingerprint=shown)
+
+    assert counts["conversation"] == 0 and counts["dependent_conversations"] == 0
+
+
+def test_the_fingerprint_names_the_set_not_its_order(db_conn: Database, tenant: str) -> None:
+    a, b = DependentConversation("a", "x"), DependentConversation("b", "y", "a title")
+
+    assert dependents_fingerprint([a, b]) == dependents_fingerprint([b, a])
+    assert dependents_fingerprint([a]) != dependents_fingerprint([a, b])
+
+
+def test_an_ownership_rule_decides_whose_a_dependent_is(db_conn: Database, tenant: str) -> None:
+    _seed(db_conn, tenant, "src")
+    _derive(db_conn, tenant, "dep", "src", owner="user-2")
+
+    counts = erase_conversation(
+        db_conn, tenant, "src", dependent_finders=FINDERS, dependents_owned=lambda uid: uid in ("user-1", "user-2")
+    )
+
+    assert counts["dependent_conversations"] == 1

@@ -39,6 +39,11 @@ export interface Report {
    * absent is no selection. A project on an older revision does not send it.
    */
   selected_message_count?: number;
+  /**
+   * The conversation the reviewers were given in place of the source when messages were selected
+   * (ADR 0185); `null` or absent once it was taken back or when nothing was selected.
+   */
+  excerpt_conversation_id?: string | null;
   diagnostics: Record<string, unknown> | null;
   created_at: string | null;
   updated_at: string | null;
@@ -158,9 +163,30 @@ export function reportOpensConversation(report: ReportRow): boolean {
   return report.include_conversation === true;
 }
 
+/**
+ * The excerpt of a selection, as a link target: what the filer shared in place of the conversation.
+ * The id is only ever set when the filer consented to share a selection, and cleared when they take
+ * the excerpt back, so it is its own gate. It does not also ask for the selection and the consent:
+ * erasing the source clears both from the row (ADR 0180) while the excerpt, and the reviewers'
+ * access to it, outlive the source (ADR 0185).
+ */
+export function reportExcerptId(report: ReportRow): string | null {
+  if (!report.tenant_id) return null;
+  return report.excerpt_conversation_id ?? null;
+}
+
 /** How many messages the filer selected to share; 0 when they shared none in particular. */
 export function selectedMessages(report: ReportRow): number {
   return report.selected_message_count ?? 0;
+}
+
+/** What a row's link says, for a row that has one: the conversation, or the excerpt of a selection
+ *  — whose count is gone once erasing the source scrubbed it from the row (ADR 0185). */
+export function reportLinkLabel(report: ReportRow): string {
+  if (reportOpensConversation(report)) return "open the conversation →";
+  const selected = selectedMessages(report);
+  if (selected === 0) return "open the shared excerpt →";
+  return `open the ${selected} shared ${selected === 1 ? "message" : "messages"} →`;
 }
 
 /** Why a row offers no link: a refusal, a selection, a question never put, or nothing to link to. */

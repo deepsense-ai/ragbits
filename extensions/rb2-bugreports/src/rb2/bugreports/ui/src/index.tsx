@@ -1,6 +1,7 @@
 /**
  * The bugreports extension's frontend plugin: the header "report" button and
- * its drawer. Lives with the extension that owns the `/api/bug-reports` routes;
+ * its flow (select turns on the transcript, review the excerpt, send), or the all-or-nothing
+ * drawer against a server that cannot take a selection. Lives with the extension that owns the `/api/bug-reports` routes;
  * `ragbits-ui build` compiles it into the app bundle, and the server enables it
  * by listing `bugreports` in `ui.plugins`.
  */
@@ -8,6 +9,7 @@ import { useCallback, useMemo, useState } from 'react'
 import { HistoryClient } from '@ragbits/agui'
 import { HeaderAction, HeaderActionPortal, type ChatPlugin, type ChatPluginUiContext } from '@ragbits/chat'
 import { BugReportDrawer, type BugReportDraft } from './BugReportModal'
+import { ReportFlow } from './ReportFlow'
 
 /** `features.bugreports` — the server owns the report-kind vocabulary (it validates it), the
  *  description cap, and the consent line's wording and default (the application's terms). */
@@ -17,6 +19,13 @@ export interface BugReportsConfig {
     maxChars: number | undefined
     consentLabel: string | undefined
     defaultIncludeConversation: boolean
+    /** The server takes `message_ids`: the report may select the turns it shares. An older server
+     *  does not (and refuses the field), so without this the all-or-nothing drawer stays. */
+    selection: boolean
+    /** The server answers `POST /api/bug-reports/excerpt-preview`, which it does only where an
+     *  excerpt is shared (a `ReviewerShare`). Without it a selection goes to the deliveries as the
+     *  selected turns' text, and there is no server excerpt to preview. */
+    excerptPreview: boolean
 }
 
 export function parseConfig(featureConfig: unknown): BugReportsConfig {
@@ -26,6 +35,8 @@ export function parseConfig(featureConfig: unknown): BugReportsConfig {
         max_chars?: unknown
         consent_label?: unknown
         default_include_conversation?: unknown
+        selection?: unknown
+        excerpt_preview?: unknown
     }
     return {
         enabled: raw.enabled === true,
@@ -35,11 +46,13 @@ export function parseConfig(featureConfig: unknown): BugReportsConfig {
         maxChars: typeof raw.max_chars === 'number' && raw.max_chars > 0 ? raw.max_chars : undefined,
         consentLabel: typeof raw.consent_label === 'string' && raw.consent_label.trim() ? raw.consent_label : undefined,
         defaultIncludeConversation: raw.default_include_conversation !== false,
+        selection: raw.selection === true,
+        excerptPreview: raw.excerpt_preview === true,
     }
 }
 
-function BugReportsUi({ ctx }: { ctx: ChatPluginUiContext }) {
-    const config = useMemo(() => parseConfig(ctx.featureConfig), [ctx.featureConfig])
+/** The all-or-nothing drawer, for a server that cannot take a selection. */
+function LegacyBugReportsUi({ ctx, config }: { ctx: ChatPluginUiContext; config: BugReportsConfig }) {
     const client = useMemo(
         () => new HistoryClient({ baseUrl: ctx.apiUrl, headers: ctx.authHeaders }),
         [ctx.apiUrl, ctx.authHeaders]
@@ -83,7 +96,6 @@ function BugReportsUi({ ctx }: { ctx: ChatPluginUiContext }) {
 
     const close = useCallback(() => setDraft(null), [])
 
-    if (!config.enabled) return null
     return (
         <>
             {/* A conversation action (ADR 0142): the report is about this conversation. */}
@@ -104,9 +116,17 @@ function BugReportsUi({ ctx }: { ctx: ChatPluginUiContext }) {
     )
 }
 
+function BugReportsUi({ ctx }: { ctx: ChatPluginUiContext }) {
+    const config = useMemo(() => parseConfig(ctx.featureConfig), [ctx.featureConfig])
+    if (!config.enabled) return null
+    return config.selection ? <ReportFlow ctx={ctx} config={config} /> : <LegacyBugReportsUi ctx={ctx} config={config} />
+}
+
 const plugin: ChatPlugin = { name: 'bugreports', Ui: BugReportsUi }
 export default plugin
 
+export { ReportFlow, type ReportFlowProps } from './ReportFlow'
+export { historyExcerptPreview, type ExcerptPreviewSource } from './excerpt'
 export {
     BugReportDrawer,
     BugReportForm,

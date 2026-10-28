@@ -6,7 +6,7 @@ import { HistoryPanel } from '../src/components/HistoryPanel'
 afterEach(cleanup)
 
 function fakeClient(): HistoryClient {
-    return {
+    const client = {
         list: async () => [
             {
                 conversationId: 'c1',
@@ -21,7 +21,14 @@ function fakeClient(): HistoryClient {
         ],
         load: async () => [],
         delete: vi.fn(async () => undefined),
+        dependentsListing: vi.fn(async () => ({
+            dependents: [{ conversation_id: 'e1', kind: 'report_excerpt', title: 'Report' }],
+            fingerprint: 'f1',
+        })),
     } as unknown as HistoryClient
+    // The sidebar reads `listWithSections()`; these rows are all flat.
+    client.listWithSections = async () => ({ conversations: await client.list(), sections: [] })
+    return client
 }
 
 function deferred<T>() {
@@ -96,6 +103,35 @@ describe('HistoryPanel — the panel closes only after the conversation actually
         await waitFor(() => expect(props.onDone).toHaveBeenCalledTimes(1))
     })
 
+    it('lists a server-contributed section and opens its rows like any other', async () => {
+        const client = {
+            ...fakeClient(),
+            listWithSections: async () => ({
+                conversations: [],
+                sections: [
+                    {
+                        id: 'reports',
+                        title: 'Reports',
+                        conversations: [{ ...(await fakeClient().list())[0], conversationId: 'r1', title: 'Excerpt' }],
+                        actions: ['delete'],
+                        deleteHint: null,
+                        placement: 'after_owned',
+                        collapsible: true,
+                        collapsed: true,
+                        searchable: false,
+                    },
+                ],
+            }),
+        } as unknown as HistoryClient
+        const { props } = renderPanel({ client })
+
+        fireEvent.click(await screen.findByRole('button', { name: /^Reports/ }))
+        fireEvent.click(await screen.findByText('Excerpt'))
+
+        expect(screen.getByRole('list', { name: 'Reports' })).toBeInTheDocument()
+        expect(props.onOpen).toHaveBeenCalledWith('r1')
+    })
+
     it('starting a new conversation closes the panel synchronously', async () => {
         const { props } = renderPanel()
         await screen.findByText('Tokyo trip')
@@ -109,7 +145,10 @@ describe('HistoryPanel — the panel closes only after the conversation actually
         await screen.findByText('Tokyo trip')
         fireEvent.click(screen.getByRole('button', { name: 'Actions for Tokyo trip' }))
         fireEvent.click(screen.getByRole('menuitem', { name: 'Delete Tokyo trip' }))
-        fireEvent.click(screen.getByRole('menuitem', { name: /confirm deleting/i }))
+        // The confirmation waits for the server to say what the delete would take along.
+        const confirmButton = screen.getByRole('menuitem', { name: /confirm deleting/i })
+        await waitFor(() => expect(confirmButton).not.toHaveAttribute('aria-disabled'))
+        fireEvent.click(confirmButton)
         await waitFor(() => expect(props.onDeleted).toHaveBeenCalledWith('c1'))
         expect(props.onDone).not.toHaveBeenCalled()
     })
@@ -160,7 +199,7 @@ describe('HistoryPanel — the panel closes only after the conversation actually
             unseen: false,
         }
         const client = {
-            list: async () => [shared],
+            listWithSections: async () => ({ conversations: [shared], sections: [] }),
             load: async () => [],
             delete: vi.fn(async () => undefined),
         } as unknown as HistoryClient
@@ -172,5 +211,20 @@ describe('HistoryPanel — the panel closes only after the conversation actually
         ).toBeInTheDocument()
         // Nothing was hovered, and nothing needed to be.
         expect(screen.queryByRole('tooltip')).toBeNull()
+    })
+})
+
+describe('HistoryPanel — deleting a conversation that has dependents', () => {
+    it('asks whether to delete them too and passes the answer to the client', async () => {
+        const client = fakeClient()
+        const { props } = renderPanel({ client, describeDependents: () => ({ question: 'Also delete the copy', ifKept: 'kept', ifDeleted: 'gone' }) })
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Actions for Tokyo trip' }))
+        fireEvent.click(screen.getByRole('menuitem', { name: 'Delete Tokyo trip' }))
+        fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'Also delete the copy' }))
+        fireEvent.click(screen.getByRole('menuitem', { name: /confirm deleting/i }))
+
+        await waitFor(() => expect(client.delete).toHaveBeenCalledWith('c1', { withDependents: expect.objectContaining({ fingerprint: 'f1' }) }))
+        expect(props.onDeleted).toHaveBeenCalledWith('c1')
     })
 })

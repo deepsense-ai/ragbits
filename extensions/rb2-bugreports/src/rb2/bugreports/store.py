@@ -17,9 +17,19 @@ from collections.abc import Sequence
 from datetime import datetime, timedelta
 
 from rb2.core.store import owned_by
-from rb2.history.retention import Erased
+from rb2.history.retention import DependentConversation, Erased
 from rb2.history.tables import CONVERSATIONS, now_utc, to_us
-from rb2.db import Context, Database, KeyColumn, ModuleHandle, Schema, WriteView, pack_key, prefix_range
+from rb2.db import (
+    Context,
+    Database,
+    KeyColumn,
+    ModuleHandle,
+    ReadView,
+    Schema,
+    WriteView,
+    pack_key,
+    prefix_range,
+)
 
 #: The extension id — durable, spelled once (ADR 0020): the entry point, ``Extension.id``
 #: and the storage module handle all read it.
@@ -57,7 +67,20 @@ BY_CONV = BUGREPORTS_MODULE.table(
     replicate=False,
 )
 
-SCHEMA = Schema(version=1, tables=[REPORTS, BY_USER, BY_CONV])
+# (index) -> {report_id, created_at} — "which excerpts were made of this source conversation" (ADR 0185):
+# the discovery behind the delete-time question "also delete the excerpts?". Rows outlive the source's
+# erasure on purpose (an excerpt survives its source unless its owner chooses otherwise), and go when the
+# excerpt is erased. Neither index replicates: the report row carries `excerpt_conversation_id`, and the
+# excerpt conversation carries its provenance in its metadata, so both can be rebuilt from replicated rows.
+EXCERPTS = BUGREPORTS_MODULE.table(
+    "report_excerpts", key=("tenant_id", "source_conversation_id", "excerpt_id"), replicate=False
+)
+# (index) -> {source_conversation_id, report_id} — the reverse of EXCERPTS: what erasing an excerpt unlinks.
+EXCERPTS_BY_ID = BUGREPORTS_MODULE.table("report_excerpts_by_id", key=("tenant_id", "excerpt_id"), replicate=False)
+
+# Adding tables needs no version bump: the data format of the existing rows did not change, and a report
+# row filed before an excerpt existed has no `excerpt_conversation_id` key (read it with `.get`).
+SCHEMA = Schema(version=1, tables=[REPORTS, BY_USER, BY_CONV, EXCERPTS, EXCERPTS_BY_ID])
 
 
 class BugReportThrottled(Exception):
@@ -70,14 +93,28 @@ class BugReportThrottled(Exception):
 
 
 def erase_conversation(view: WriteView, tenant_id: str, conversation_id: str) -> Erased:
-    """The extension's ``on_erase`` hook: a bug report is an operational record with its own
+    """The extension's ``on_erase`` hook. The conversation may be the *source* of reports, an
+    *excerpt* made for one, or neither; the two roles are handled separately and their counts added.
+
+    **Source** (:func:`scrub_source_reports`): a bug report is an operational record with its own
     triage lifecycle, filed *to* the team, so it is SCRUBBED and kept — and, unlike a rating
-    (ADR 0064), it keeps the filer's own words. Every
-    conversation-linking/identifying field is cleared (``conversation_id``, ``message_id``,
-    ``message_ids``, ``include_conversation`` and ``user_id``), same as the old retention pass:
-    the reviewer's consent, whole or partial, dies with the transcript. The flood-guard index entry
-    moves to the ownerless bucket to match the nulled ``user_id``; the by-conversation index rows
-    are deleted outright (their key IS the link being erased)."""
+    (ADR 0064), it keeps the filer's own words. Every conversation-linking/identifying field is
+    cleared (``conversation_id``, ``message_id``, ``message_ids``, ``include_conversation`` and
+    ``user_id``), same as the old retention pass: the reviewer's consent, whole or partial, dies with
+    the transcript. The report keeps ``excerpt_conversation_id``: an excerpt is a separate conversation
+    that outlives its source unless its owner erases it too (ADR 0185).
+
+    **Excerpt** (:func:`unlink_excerpt`): the filer took the share back, so the index rows go and the
+    report forgets the conversation it pointed at."""
+    scrubbed = scrub_source_reports(view, tenant_id, conversation_id)
+    unlinked = unlink_excerpt(view, tenant_id, conversation_id)
+    return Erased(counts={**scrubbed.counts, **unlinked.counts}, survivors=[*scrubbed.survivors, *unlinked.survivors])
+
+
+def scrub_source_reports(view: WriteView, tenant_id: str, conversation_id: str) -> Erased:
+    """Scrub the reports filed about ``conversation_id``; the flood-guard index entry moves to the
+    ownerless bucket to match the nulled ``user_id``, and the by-conversation index rows are deleted
+    outright (their key IS the link being erased)."""
     index_rows = view.prefix(BY_CONV, tenant_id, conversation_id)
     now = now_utc()
     scrubbed = 0
@@ -106,6 +143,40 @@ def erase_conversation(view: WriteView, tenant_id: str, conversation_id: str) ->
             scrubbed += 1
         view.delete(BY_CONV, key)
     return Erased(counts={REPORTS.name: scrubbed, BY_CONV.name: len(index_rows)}, survivors=survivors)
+
+
+def unlink_excerpt(view: WriteView, tenant_id: str, conversation_id: str) -> Erased:
+    """When ``conversation_id`` is an excerpt of a report, drop its index rows and clear the report's
+    ``excerpt_conversation_id``; a conversation that is no excerpt changes nothing."""
+    link = view.get(EXCERPTS_BY_ID, (tenant_id, conversation_id))
+    if link is None:
+        return Erased(counts={}, survivors=[])
+    survivors: list[dict] = []
+    row = view.get(REPORTS, (tenant_id, link["report_id"]))
+    if row is not None and row.get("excerpt_conversation_id") == conversation_id:
+        row.update(excerpt_conversation_id=None, updated_at=now_utc())
+        view.put(REPORTS, (tenant_id, link["report_id"]), row)
+        survivors.append({"table": REPORTS.name, "key": [tenant_id, link["report_id"]], "value": row})
+    view.delete(EXCERPTS, (tenant_id, link["source_conversation_id"], conversation_id))
+    view.delete(EXCERPTS_BY_ID, (tenant_id, conversation_id))
+    return Erased(counts={EXCERPTS.name: 1, EXCERPTS_BY_ID.name: 1}, survivors=survivors)
+
+
+#: The ``kind`` an excerpt has in :class:`~rb2.history.retention.DependentConversation`.
+EXCERPT_KIND = "report_excerpt"
+
+
+def excerpt_dependents(view: ReadView, tenant_id: str, conversation_id: str) -> list[DependentConversation]:
+    """The extension's ``dependents`` hook (ADR 0184): the excerpts made of ``conversation_id`` that
+    still exist, oldest first. Answered from the index and writes nothing; core checks that each one
+    has the source's owner before it erases anything."""
+    found: list[tuple[object, DependentConversation]] = []
+    for key, link in view.prefix(EXCERPTS, tenant_id, conversation_id):
+        row = view.get(CONVERSATIONS, (tenant_id, key[2]))
+        if row is not None and row.get("status") != "deleted":
+            found.append((link["created_at"], DependentConversation(key[2], EXCERPT_KIND, row.get("title"))))
+    found.sort(key=lambda item: (item[0], item[1].conversation_id))
+    return [dependent for _, dependent in found]
 
 
 class BugReportStore:
@@ -329,3 +400,23 @@ class BugReportStore:
             BUGREPORTS_MODULE.module_id,
             replicate=Context(tenant_id),
         )
+
+    @staticmethod
+    def record_excerpt_in(
+        txn: WriteView, tenant_id: str, *, report_id: int, source_conversation_id: str, excerpt_id: str
+    ) -> None:
+        """Index an excerpt made for a report and point the report at it, in the caller's transaction.
+
+        ``txn`` is a view scoped to this extension. The excerpt is written in the same transaction, so
+        an excerpt exists if and only if it is indexed and its report names it."""
+        now = now_utc()
+        txn.put(EXCERPTS, (tenant_id, source_conversation_id, excerpt_id), {"report_id": report_id, "created_at": now})
+        txn.put(
+            EXCERPTS_BY_ID,
+            (tenant_id, excerpt_id),
+            {"source_conversation_id": source_conversation_id, "report_id": report_id},
+        )
+        row = txn.get(REPORTS, (tenant_id, report_id))
+        if row is not None:
+            row.update(excerpt_conversation_id=excerpt_id, updated_at=now)
+            txn.put(REPORTS, (tenant_id, report_id), row)

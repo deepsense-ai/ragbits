@@ -12,6 +12,11 @@ the turn hooks that inject and extract, the ``memory.saved`` marker event and th
 
     app.use(memory(cipher=FernetMemoryCipher(KEY), policy=MemoryPolicy(extractor=my_extractor)))
 
+A deployment that wants people to agree to each memory first declares its consent modes
+(ADR 0191)::
+
+    app.use(memory(cipher=..., consent_default=ConsentMode.ASK, consent_allowed=(ConsentMode.ASK, ConsentMode.AUTO)))
+
 or, zero-config, ``RAGBITS_MEMORY_KEY=<fernet key>`` in the environment. ``RAGBITS_MEMORY_ENABLED=1``
 with no key is a boot error: an entry is plaintext that lives indefinitely, so the framework
 refuses to run a configuration that would write it that way. A database whose every record is
@@ -25,6 +30,7 @@ from __future__ import annotations
 
 import logging
 import os
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -37,25 +43,48 @@ from .cipher import FernetMemoryCipher, MemoryCipher, MemoryCipherError, NoMemor
 from .hooks import (
     MEMORY_PROPOSED_EVENT,
     MEMORY_SAVED_EVENT,
+    MEMORY_WITHHELD_EVENT,
     MemoryCapability,
     MemoryHooks,
+    memory_proposal_event,
     memory_proposed_event,
     memory_saved_event,
+    memory_withheld_event,
 )
 from .model import (
     MAX_CONTENT_CHARS,
     MEMORY_TTL,
+    PANEL_TYPES,
     TYPE_DEFINITIONS,
+    ConsentMode,
     MemoryCandidate,
+    MemoryConsent,
     MemoryEntry,
     MemoryLayer,
+    MemoryProposal,
+    MemoryProposalBusy,
+    MemoryProposalGone,
     MemoryProvenance,
     MemoryRefused,
+    MemoryScreenUnavailable,
+    MemorySwitch,
     MemoryTurn,
     MemoryType,
+    MemoryWithheld,
     SavedMemory,
+    Screened,
+    TurnMemories,
+    Withheld,
+    WithheldReason,
 )
-from .policy import NOTES_BLOCK, REMEMBERED_BLOCK, MemoryExtractor, MemoryPolicy, explicit_request_extractor
+from .policy import (
+    GROUP_TURN_BLOCK,
+    NOTES_BLOCK,
+    REMEMBERED_BLOCK,
+    MemoryExtractor,
+    MemoryPolicy,
+    explicit_request_extractor,
+)
 from .service import MemoryService, PreparedMemory
 from .store import EXTENSION_ID, SCHEMA, MemoryStore, erase_conversation, erase_tenant
 
@@ -78,6 +107,7 @@ class MemoryExtension(Extension):
 
     cipher: MemoryCipher | None = None
     policy: MemoryPolicy = field(default_factory=MemoryPolicy)
+    consent: MemoryConsent = field(default_factory=MemoryConsent)
     _service: MemoryService | None = field(default=None, repr=False)
 
     @property
@@ -89,7 +119,7 @@ class MemoryExtension(Extension):
         if self.cipher is None:
             raise RuntimeError("memory is not enabled: no cipher configured")
         if self._service is None or self._service.store.db is not db:
-            self._service = MemoryService(MemoryStore(db, self.cipher), self.policy)
+            self._service = MemoryService(MemoryStore(db, self.cipher), self.policy, self.consent)
         return self._service
 
     async def accept_proposal(
@@ -124,11 +154,17 @@ def _config(ext: MemoryExtension) -> dict:
         "enabled": True,
         "max_content_chars": ext.policy.max_content_chars,
         "types": [t.value for t in MemoryType],
+        "panel_types": [t.value for t in PANEL_TYPES],
+        "type_lifetimes": {t.value: None if ttl is None else ttl.days for t, ttl in MEMORY_TTL.items()},
         "inactive_after_days": ext.policy.inactive_after_days,
+        "consent": {"default": ext.consent.default.value, "allowed": [mode.value for mode in ext.consent.allowed]},
+        "proposal_ttl_days": ext.policy.proposal_ttl_days,
     }
 
 
-def _build(*, cipher: MemoryCipher | None, policy: MemoryPolicy | None) -> MemoryExtension:
+def _build(
+    *, cipher: MemoryCipher | None, policy: MemoryPolicy | None, consent: MemoryConsent | None = None
+) -> MemoryExtension:
     from .router import router
 
     ext = MemoryExtension(
@@ -140,6 +176,7 @@ def _build(*, cipher: MemoryCipher | None, policy: MemoryPolicy | None) -> Memor
         surfaces={"web": WebSurface(ui_dir=Path(__file__).parent / "ui")},
         cipher=cipher,
         policy=policy or MemoryPolicy(),
+        consent=consent or MemoryConsent(),
     )
     ext.config = lambda: _config(ext)
     ext.configure = lambda app: _configure(ext)
@@ -154,11 +191,21 @@ def _configure(ext: MemoryExtension) -> None:
         logger.info("[memory] installed but off: no cipher configured (set %s or app.use(memory(cipher=...)))", KEY_ENV)
 
 
-def memory(*, cipher: MemoryCipher, policy: MemoryPolicy | None = None) -> MemoryExtension:
+def memory(
+    *,
+    cipher: MemoryCipher,
+    policy: MemoryPolicy | None = None,
+    consent_default: ConsentMode = ConsentMode.AUTO,
+    consent_allowed: Sequence[ConsentMode] | None = None,
+) -> MemoryExtension:
     """The app's declaration: ``app.use(memory(cipher=..., policy=...))``.
 
     The cipher is required by signature and checked by type: an application cannot enable
     memory and forget encryption, which is the guarantee the old startup assertion gave.
+
+    ``consent_default`` is the consent mode a user starts in and ``consent_allowed`` the modes
+    they may pick (just the default when omitted); the panel offers the choice only when there is
+    more than one (ADR 0191). Raises :class:`ValueError` when the default is not allowed.
     """
     if not isinstance(cipher, MemoryCipher):
         raise ValueError(
@@ -166,7 +213,8 @@ def memory(*, cipher: MemoryCipher, policy: MemoryPolicy | None = None) -> Memor
             "framework refuses to store them unencrypted. Pass FernetMemoryCipher(key), or "
             "NoMemoryCipher() only when the database itself encrypts every record (ADR 0082)."
         )
-    return _build(cipher=cipher, policy=policy)
+    allowed = tuple(consent_allowed) if consent_allowed is not None else (consent_default,)
+    return _build(cipher=cipher, policy=policy, consent=MemoryConsent(default=consent_default, allowed=allowed))
 
 
 def extension() -> MemoryExtension:
@@ -188,37 +236,54 @@ def extension() -> MemoryExtension:
 __all__ = [
     "ENABLED_ENV",
     "EXTENSION_ID",
+    "GROUP_TURN_BLOCK",
     "KEY_ENV",
     "MAX_CONTENT_CHARS",
     "MEMORY_PROPOSED_EVENT",
     "MEMORY_SAVED_EVENT",
+    "MEMORY_WITHHELD_EVENT",
     "MEMORY_TTL",
     "NOTES_BLOCK",
+    "PANEL_TYPES",
     "REMEMBERED_BLOCK",
     "TYPE_DEFINITIONS",
+    "ConsentMode",
     "FernetMemoryCipher",
     "MemoryCandidate",
     "MemoryCapability",
     "MemoryCipher",
     "MemoryCipherError",
+    "MemoryConsent",
     "MemoryEntry",
     "MemoryExtension",
     "MemoryExtractor",
     "MemoryHooks",
     "MemoryLayer",
     "MemoryPolicy",
+    "MemoryProposal",
+    "MemoryProposalBusy",
+    "MemoryProposalGone",
     "MemoryProvenance",
     "MemoryRefused",
+    "MemoryScreenUnavailable",
     "MemoryService",
     "MemoryStore",
+    "MemorySwitch",
     "MemoryTurn",
     "MemoryType",
+    "MemoryWithheld",
     "NoMemoryCipher",
     "PreparedMemory",
     "SavedMemory",
+    "Screened",
+    "TurnMemories",
+    "Withheld",
+    "WithheldReason",
     "explicit_request_extractor",
     "extension",
     "memory",
+    "memory_proposal_event",
     "memory_proposed_event",
     "memory_saved_event",
+    "memory_withheld_event",
 ]

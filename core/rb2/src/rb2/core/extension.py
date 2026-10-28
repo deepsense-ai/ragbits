@@ -62,7 +62,9 @@ from .hooks import TurnHooks
 
 if TYPE_CHECKING:
     from fastapi import APIRouter, FastAPI
-    from rb2.db import Schema, WriteView
+    from rb2.db import ReadView, Schema, WriteView
+
+    from rb2.history.retention import DependentConversation, Erased
 
     from .access import AccessPolicy
     from .identity import IdentityContribution
@@ -92,8 +94,24 @@ class Extension:
     #: Called inside the erase transaction when a conversation's content is erased, with a
     #: :class:`rb2.db.WriteView` scoped to this extension: delete/scrub every row the
     #: extension keeps about ``(tenant_id, conversation_id)``. Returns ``{table: rows}`` counts
-    #: for the erase report. This is how core erases data it is not allowed to touch directly.
-    on_erase: Callable[[WriteView, str, str], dict[str, int]] | None = None
+    #: for the erase report (or an :class:`~rb2.history.retention.Erased`, when it also *kept*
+    #: rows — ADR 0063). This is how core erases data it is not allowed to touch directly.
+    on_erase: Callable[[WriteView, str, str], dict[str, int] | Erased | None] | None = None
+    #: Names the conversations this extension derived from a source conversation, so a person
+    #: erasing the source can be asked whether to erase them too (ADR 0184). Called as
+    #: ``dependents(view, tenant_id, conversation_id)`` with a **read-only** :class:`rb2.db.ReadView`
+    #: (inside the erase too): answer from the extension's own index. Return only conversations of this tenant
+    #: that the same user owns; core drops the ones that are gone and refuses an erase naming a
+    #: stranger's. Runs in the listing route and again, under the exclusive writer, inside the erase
+    #: transaction the person opted in to, so the answer is never stale. ``None`` — the usual
+    #: case — means the extension derives no conversations.
+    dependents: Callable[[ReadView, str, str], list[DependentConversation]] | None = None
+    #: The ``sdk`` values this extension writes on conversations that no agent may continue — a
+    #: read-only copy such as a report excerpt (ADR 0185). The runtime refuses a turn on a
+    #: conversation pinned to one of them (``read_only``) before it looks up an adapter, and refuses
+    #: to open with an agent registered under one, so a reserved name can never become servable.
+    #: Spell them under ``ragbits.``, a namespace an application's own agents do not use.
+    reserved_sdks: tuple[str, ...] = ()
     #: Called inside the **tenant** erase transaction, with a :class:`rb2.db.WriteView` scoped to
     #: this extension: delete every row the extension keeps about ``tenant_id``. Returns
     #: ``{table: rows}`` for the erase report, like :attr:`on_erase`.

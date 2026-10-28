@@ -40,7 +40,7 @@ const json = (body: unknown, status = 200) =>
     })
 
 /** Routes just the endpoints the widget touches on this path; anything else is a test bug. */
-function stubFetch(resolve: ResolveOutcome = { ok: true, conversationId: 'c1' }) {
+function stubFetch(resolve: ResolveOutcome = { ok: true, conversationId: 'c1' }, replay: object = REPLAY) {
     const calls: string[] = []
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
         const url = typeof input === 'string' ? input : input.toString()
@@ -51,7 +51,7 @@ function stubFetch(resolve: ResolveOutcome = { ok: true, conversationId: 'c1' })
                 ? json({ conversation_id: resolve.conversationId })
                 : json({ detail: resolve.detail }, resolve.status)
         }
-        if (url.includes('/api/conversations/')) return json(REPLAY)
+        if (url.includes('/api/conversations/')) return json(replay)
         throw new Error(`unexpected fetch: ${url}`)
     })
     vi.stubGlobal('fetch', fetchMock)
@@ -93,6 +93,28 @@ describe('embedded widget: host-driven share opening', () => {
         await screen.findByText('a shared question')
         expect(readOnlyNote()).toBeInTheDocument()
         expect(composer()).not.toBeInTheDocument()
+    })
+
+    it('offers no composer on a conversation its owner holds read-only (a report excerpt)', async () => {
+        const net = stubFetch(
+            { ok: true, conversationId: 'c1' },
+            { ...REPLAY, owned: true, permission: 'read' }
+        )
+        render(
+            <ChatWidget
+                url={AGUI_URL}
+                token="embed-token"
+                variant="embedded"
+                shareToken="tok-abc"
+            />
+        )
+
+        await waitFor(() => expect(net.resolved()).toHaveLength(1))
+        await screen.findByText('a shared question')
+        expect(composer()).not.toBeInTheDocument()
+        // The owner's own read-only conversation is not "shared with you".
+        expect(readOnlyNote()).not.toBeInTheDocument()
+        expect(screen.getByRole('note')).toHaveTextContent('Read-only')
     })
 
     it('never reads the host page’s ?share= param', async () => {

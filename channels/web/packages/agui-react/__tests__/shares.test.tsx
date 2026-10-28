@@ -59,6 +59,7 @@ const ORG_LINKED: ConversationSummary = {
 function fakeClient(rows: ConversationSummary[]): HistoryClient {
     return {
         list: async () => rows,
+        listWithSections: async () => ({ conversations: rows, sections: [] }),
         delete: vi.fn(async () => undefined),
         rename: vi.fn(async (_id: string, title: string) => ({ title })),
     } as unknown as HistoryClient

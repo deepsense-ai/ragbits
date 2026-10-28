@@ -1,233 +1,91 @@
 /**
  * MemoryPanel — the shell panel behind the "Memory" workspace entry: what the assistant remembers
- * about this user across conversations, with the user's own switch, an add form, per-entry edit,
- * priority and delete, and a confirmed wipe.
+ * about this user across conversations, in the sections the app's other settings panels use.
+ * "Settings" holds the user's own switch and, when the deployment offers both, the choice between
+ * being asked first and saving at once (ADR 0191); "Waiting for your answer" lists the proposals;
+ * "Memories" lists the entries with their category, sharing, priority, edit and delete; the footer
+ * adds an entry and wipes them all after naming how many go.
  *
- * The panel owns the *state* (the listing, optimistic edits, the error line); the overlay, its
- * title, Escape and focus are `ShellSurface`'s (ADR 0105), so it draws nothing the widget's shared
- * shell, button and form classes do not already provide.
+ * The panel owns the *state* (the listing, the changes on their way, the error line); the overlay,
+ * its title, Escape and focus are `ShellSurface`'s (ADR 0105), and the sections draw themselves.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ShellSurface, type ShellSurfaces } from '@ragbits/chat'
-import type { Memory, MemoryClient } from './api'
-import { MAX_PRIORITY, byPriority, toConfidence, toPriority } from './priority'
+import {
+    switchConsent,
+    type Category,
+    type ConsentMode,
+    type Memory,
+    type MemoryClient,
+    type MemoryPatch,
+    type MemoryProposal,
+    type MemoryType,
+} from './api'
+import { DangerButton } from './controls'
+import { COPY } from './copy'
+import { MemoryList } from './MemoryList'
+import { MemorySettings } from './MemorySettings'
+import { ProposalStore } from './pending'
+import { byPriority } from './priority'
+import { WaitingList } from './WaitingList'
+
+/** What a hand-written entry is unless the person picks otherwise: kept until they delete it. */
+const DEFAULT_TYPE: MemoryType = 'fact'
 
 const message = (error: unknown, fallback: string): string =>
     error instanceof Error && error.message ? error.message : fallback
 
-function PriorityPicker({ confidence, onChange }: { confidence: number; onChange: (priority: number) => void }) {
-    const current = toPriority(confidence)
-    return (
-        <div className="flex items-center gap-1" role="group" aria-label="Priority" data-priority={current}>
-            <span className="mr-1 text-xs text-ink-muted">Priority</span>
-            {Array.from({ length: MAX_PRIORITY }, (_, index) => index + 1).map((level) => (
-                <button
-                    key={level}
-                    type="button"
-                    aria-label={`Set priority ${level}`}
-                    aria-pressed={level === current}
-                    onClick={() => onChange(level)}
-                    className="rounded-full p-0.5 focus-visible:outline-2 focus-visible:outline-accent"
-                >
-                    <span
-                        className={
-                            'block size-2 rounded-full transition-colors ' +
-                            (level <= current ? 'bg-accent' : 'bg-line')
-                        }
-                    />
-                </button>
-            ))}
-        </div>
-    )
-}
-
-function MemoryForm({
-    initial,
-    maxChars,
-    label,
-    onSubmit,
-    onCancel,
-}: {
-    initial: string
-    maxChars: number
-    label: string
-    onSubmit: (content: string) => Promise<boolean>
-    onCancel: () => void
-}) {
-    const [content, setContent] = useState(initial)
-    const [saving, setSaving] = useState(false)
-    const valid = content.trim().length > 0 && content.length <= maxChars
-    return (
-        <form
-            className="space-y-2 rounded-md border border-line bg-surface p-2"
-            onSubmit={(event) => {
-                event.preventDefault()
-                if (!valid) return
-                setSaving(true)
-                void onSubmit(content.trim()).finally(() => setSaving(false))
-            }}
-        >
-            <label className="block text-sm font-medium">
-                {label}
-                <textarea
-                    autoFocus
-                    rows={3}
-                    value={content}
-                    maxLength={maxChars}
-                    onChange={(event) => setContent(event.target.value)}
-                    className="mt-1 w-full rounded-md border border-line bg-paper px-2 py-1 text-sm"
-                />
-            </label>
-            <div className="flex items-center justify-between">
-                <span className="text-xs text-ink-muted">
-                    {content.length}/{maxChars}
-                </span>
-                <div className="flex gap-2">
-                    <button type="button" className="agui-button" data-variant="light" data-size="sm" onClick={onCancel}>
-                        Cancel
-                    </button>
-                    <button type="submit" className="agui-button" data-variant="solid" data-size="sm" disabled={!valid || saving}>
-                        Save
-                    </button>
-                </div>
-            </div>
-        </form>
-    )
-}
-
-function MemoryCard({
-    memory,
-    maxChars,
-    onEdit,
-    onDelete,
-    onPriority,
-}: {
-    memory: Memory
-    maxChars: number
-    onEdit: (memory: Memory, content: string) => Promise<boolean>
-    onDelete: (memory: Memory) => Promise<boolean>
-    onPriority: (memory: Memory, priority: number) => void
-}) {
-    const [editing, setEditing] = useState(false)
-    const [confirming, setConfirming] = useState(false)
-    const recorded = new Date(memory.valid_from).toLocaleDateString()
-    if (editing) {
-        return (
-            <MemoryForm
-                initial={memory.content}
-                maxChars={maxChars}
-                label="Edit memory"
-                onSubmit={async (content) => {
-                    const ok = await onEdit(memory, content)
-                    if (ok) setEditing(false)
-                    return ok
-                }}
-                onCancel={() => setEditing(false)}
-            />
-        )
+/** `null` once `work` succeeded, else the message to show for its failure. */
+async function failureOf(work: () => Promise<void>, fallback: string): Promise<string | null> {
+    try {
+        await work()
+        return null
+    } catch (failure) {
+        return message(failure, fallback)
     }
-    return (
-        <div
-            data-testid={`memory-card-${memory.id}`}
-            data-inactive={memory.inactive}
-            className={'rounded-md border border-line p-2 ' + (memory.inactive ? 'opacity-60' : '')}
-        >
-            <div className="flex items-start gap-2">
-                <p className="min-w-0 flex-1 break-words text-sm">{memory.content}</p>
-                <div className="flex shrink-0 items-center gap-1">
-                    <button
-                        type="button"
-                        className="agui-button"
-                        data-variant="light"
-                        data-size="sm"
-                        aria-label="Edit memory"
-                        onClick={() => setEditing(true)}
-                    >
-                        Edit
-                    </button>
-                    {/* Confirmed before it fires: unlike the inline notice next to a message, nothing
-                        here shows the entry in the context that produced it. */}
-                    {confirming ? (
-                        <span className="flex items-center gap-1 text-xs">
-                            <span>Forget this?</span>
-                            <button
-                                type="button"
-                                className="agui-button"
-                                data-variant="solid"
-                                data-tone="danger"
-                                data-size="sm"
-                                aria-label="Confirm delete"
-                                onClick={() => {
-                                    setConfirming(false)
-                                    void onDelete(memory)
-                                }}
-                            >
-                                Confirm
-                            </button>
-                            <button
-                                type="button"
-                                className="agui-button"
-                                data-variant="light"
-                                data-size="sm"
-                                onClick={() => setConfirming(false)}
-                            >
-                                Cancel
-                            </button>
-                        </span>
-                    ) : (
-                        <button
-                            type="button"
-                            className="agui-button"
-                            data-variant="light"
-                            data-tone="danger"
-                            data-size="sm"
-                            aria-label="Delete memory"
-                            onClick={() => setConfirming(true)}
-                        >
-                            Delete
-                        </button>
-                    )}
-                </div>
-            </div>
-            <PriorityPicker confidence={memory.confidence} onChange={(priority) => onPriority(memory, priority)} />
-            <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-ink-muted">
-                <span className="rounded-md border border-line px-1.5">{memory.layer}</span>
-                <span>{recorded}</span>
-                {memory.inactive && (
-                    <span className="rounded-md border border-line px-1.5">
-                        unused since {new Date(memory.last_reinforced_at ?? memory.created_at).toLocaleDateString()}
-                    </span>
-                )}
-                {memory.source_conversation_id && !memory.source_available && (
-                    <span className="rounded-md border border-line px-1.5">source deleted</span>
-                )}
-            </div>
-        </div>
-    )
 }
 
 export function MemoryPanel({
     client,
+    pending: suppliedPending,
     maxContentChars,
+    categories,
+    consentModes = ['auto'],
+    defaultConsent = consentModes[0] ?? 'auto',
     shell,
     open,
     onClose,
 }: {
     client: MemoryClient
+    /** The widget's pending-proposals store, so an answer here settles the same card elsewhere. */
+    pending?: ProposalStore
     maxContentChars: number
+    /** The categories a person picks, with their lifetimes, as the deployment announces them. */
+    categories: Category[]
+    /** The consent modes the deployment offers; the choice shows only when there are two. */
+    consentModes?: ConsentMode[]
+    /** The deployment's starting consent mode, for a server that does not report the user's own. */
+    defaultConsent?: ConsentMode
     /** The widget's surface registry (`ctx.shell`), which arbitrates this panel against others. */
     shell: ShellSurfaces
     open: boolean
     onClose: () => void
 }) {
     const [memories, setMemories] = useState<Memory[]>([])
+    const [proposals, setProposals] = useState<MemoryProposal[]>([])
     // Null until the listing answered: the switch renders disabled rather than asserting a state
     // nobody confirmed.
     const [enabled, setEnabled] = useState<boolean | null>(null)
+    const [consent, setConsent] = useState<ConsentMode | null>(null)
     const [loading, setLoading] = useState(true)
     const [error, setError] = useState<string | null>(null)
     const [adding, setAdding] = useState(false)
     const [confirmingWipe, setConfirmingWipe] = useState(false)
+    const changing = useRef(new Set<string>())
+    const [busy, setBusy] = useState<ReadonlySet<string>>(new Set())
+    const pending = useMemo(() => suppliedPending ?? new ProposalStore(client), [suppliedPending, client])
+    // Only a deployment that can ask first has proposals to list.
+    const asks = consentModes.includes('ask')
 
     // Listed afresh each time the panel opens — and never while it is shut, so a closed panel
     // costs no request. Closing also drops the transient forms, the last error and the stale
@@ -238,6 +96,7 @@ export function MemoryPanel({
             setConfirmingWipe(false)
             setError(null)
             setMemories([])
+            setProposals([])
             return
         }
         setLoading(true)
@@ -247,102 +106,152 @@ export function MemoryPanel({
             .then((listing) => {
                 setMemories(listing.memories)
                 setEnabled(listing.enabled)
+                setConsent(switchConsent(listing, defaultConsent))
                 setError(null)
             })
             .catch((failure: unknown) => {
-                if (!controller.signal.aborted) setError(message(failure, 'Failed to load memories'))
+                if (!controller.signal.aborted) setError(message(failure, COPY.panel.failed.load))
             })
             .finally(() => {
                 if (!controller.signal.aborted) setLoading(false)
             })
+        // Loaded on its own, so a failed list of proposals never hides the memories.
+        if (asks) {
+            client
+                .proposals(undefined, controller.signal)
+                .then(setProposals)
+                .catch(() => {
+                    // The cards under each reply and above the composer still offer the answer.
+                })
+        }
         return () => controller.abort()
-    }, [client, open])
+    }, [client, open, asks, defaultConsent])
 
     const attempt = useCallback(async (work: () => Promise<void>, fallback: string): Promise<boolean> => {
-        try {
-            await work()
-            setError(null)
-            return true
-        } catch (failure) {
-            setError(message(failure, fallback))
-            return false
-        }
+        const failure = await failureOf(work, fallback)
+        setError(failure)
+        return failure === null
     }, [])
 
     const ordered = useMemo(() => [...memories].sort(byPriority), [memories])
 
-    const add = (content: string) =>
-        attempt(async () => {
-            const created = await client.create(content)
+    const replace = (updated: Memory) =>
+        setMemories((current) => current.map((m) => (m.id === updated.id ? updated : m)))
+
+    // One change per entry at a time: a second change before the answer would act on what the row
+    // showed before the first one landed. The row disables its controls while one is on its way.
+    const change = async (memory: Memory, work: () => Promise<void>, fallback: string): Promise<string | null> => {
+        if (changing.current.has(memory.id)) return COPY.panel.busy
+        changing.current.add(memory.id)
+        setBusy(new Set(changing.current))
+        try {
+            return await failureOf(work, fallback)
+        } finally {
+            changing.current.delete(memory.id)
+            setBusy(new Set(changing.current))
+        }
+    }
+
+    const add = (content: string, type: MemoryType) =>
+        failureOf(async () => {
+            const created = await client.create(content, type)
             setMemories((current) => [created, ...current])
             setAdding(false)
-        }, 'Failed to save memory')
+        }, COPY.panel.failed.save)
 
     const edit = (memory: Memory, content: string) =>
-        attempt(async () => {
-            const updated = await client.update(memory.id, { content })
-            setMemories((current) => current.map((m) => (m.id === memory.id ? updated : m)))
-        }, 'Failed to update memory')
+        change(memory, async () => replace(await client.update(memory.id, { content })), COPY.panel.failed.update)
 
     const remove = (memory: Memory) =>
-        attempt(async () => {
-            await client.remove(memory.id)
-            setMemories((current) => current.filter((m) => m.id !== memory.id))
-        }, 'Failed to delete memory')
+        void change(
+            memory,
+            async () => {
+                await client.remove(memory.id)
+                setMemories((current) => current.filter((m) => m.id !== memory.id))
+            },
+            COPY.panel.failed.delete
+        ).then(setError)
 
-    const setPriority = (memory: Memory, priority: number) =>
-        void attempt(async () => {
-            const updated = await client.update(memory.id, { confidence: toConfidence(priority) })
-            setMemories((current) => current.map((m) => (m.id === memory.id ? updated : m)))
-        }, 'Failed to update memory')
+    const patch = (memory: Memory, fields: MemoryPatch) => {
+        if (changing.current.has(memory.id)) return
+        void change(memory, async () => replace(await client.update(memory.id, fields)), COPY.panel.failed.update).then(
+            setError
+        )
+    }
 
+    // Both switches show what the server answered, which is also the consent mode that applies
+    // once memory is back on — the user's own choice or the deployment default.
     const toggle = (next: boolean) => {
         const previous = enabled
         setEnabled(next)
-        void attempt(() => client.setEnabled(next), 'Failed to change the memory setting').then((ok) => {
+        void attempt(async () => {
+            const state = await client.setEnabled(next)
+            setEnabled(state.enabled)
+            setConsent(switchConsent(state, defaultConsent))
+        }, COPY.panel.failed.setting).then((ok) => {
             // Roll the switch back, so it never shows a state the server rejected.
             if (!ok) setEnabled(previous)
         })
+    }
+
+    const chooseConsent = (next: ConsentMode) => {
+        const previous = consent
+        setConsent(next)
+        void attempt(async () => {
+            setConsent(switchConsent(await client.setConsent(next), defaultConsent))
+        }, COPY.panel.failed.setting).then((ok) => {
+            if (!ok) setConsent(previous)
+        })
+    }
+
+    const answered = (saved: Memory | null) => {
+        if (saved) setMemories((current) => [saved, ...current.filter((m) => m.id !== saved.id)])
     }
 
     const wipe = () =>
         void attempt(async () => {
             await client.clear()
             setMemories([])
+            setProposals([])
             setConfirmingWipe(false)
-        }, 'Failed to clear memories')
+        }, COPY.panel.failed.clear)
 
-    const footer = (
-        <div className="flex items-center justify-between gap-2">
-            {/* Names the count rather than asking "delete everything?": the list scrolls, so the
-                footer may be the only place the size of what is about to go is visible. */}
-            {confirmingWipe ? (
-                <span className="flex items-center gap-2 text-sm">
-                    <span>
-                        Forget all {memories.length} {memories.length === 1 ? 'memory' : 'memories'}?
-                    </span>
-                    <button type="button" className="agui-button" data-variant="solid" data-tone="danger" data-size="sm" onClick={wipe}>
-                        Delete all
-                    </button>
-                    <button type="button" className="agui-button" data-variant="light" data-size="sm" onClick={() => setConfirmingWipe(false)}>
-                        Cancel
-                    </button>
-                </span>
-            ) : (
-                <button
-                    type="button"
-                    className="agui-button"
-                    data-variant="light"
-                    data-tone="danger"
-                    data-size="sm"
-                    disabled={memories.length === 0}
-                    onClick={() => setConfirmingWipe(true)}
-                >
-                    Delete all
-                </button>
+    // Names the count rather than asking "delete everything?": the list scrolls, so the footer may
+    // be the only place the size of what is about to go is visible.
+    const footer = confirmingWipe ? (
+        <div className="flex w-full items-center gap-2">
+            <span className="text-[13px] font-medium text-ink">{COPY.panel.forgetAll(memories.length)}</span>
+            <span className="flex-1" />
+            <DangerButton filled label={undefined} disabled={false} onClick={wipe}>
+                {COPY.panel.deleteAll}
+            </DangerButton>
+            <button
+                type="button"
+                className="agui-button"
+                data-variant="bordered"
+                data-size="sm"
+                onClick={() => setConfirmingWipe(false)}
+            >
+                {COPY.panel.cancel}
+            </button>
+        </div>
+    ) : (
+        <div className="flex w-full items-center gap-2">
+            {memories.length > 0 && (
+                <DangerButton filled={false} label={undefined} disabled={false} onClick={() => setConfirmingWipe(true)}>
+                    {COPY.panel.deleteAll}
+                </DangerButton>
             )}
-            <button type="button" className="agui-button" data-variant="solid" data-size="sm" disabled={adding} onClick={() => setAdding(true)}>
-                Add memory
+            <span className="flex-1" />
+            <button
+                type="button"
+                className="agui-button"
+                data-variant="solid"
+                data-size="sm"
+                disabled={adding}
+                onClick={() => setAdding(true)}
+            >
+                {COPY.panel.addMemory}
             </button>
         </div>
     )
@@ -354,55 +263,39 @@ export function MemoryPanel({
             id="memory.panel"
             open={open}
             onClose={onClose}
-            title="Memory"
-            subtitle="What the assistant remembers about you across conversations."
+            title={COPY.panel.title}
+            subtitle={COPY.panel.subtitle}
             footer={footer}
             testId="memory-panel"
         >
-            <div className="space-y-3">
-                <label className="flex items-center justify-between gap-3 rounded-md border border-line p-3 text-sm">
-                    <span>Use memory in conversations</span>
-                    <input
-                        type="checkbox"
-                        role="switch"
-                        aria-checked={enabled ?? true}
-                        checked={enabled ?? true}
-                        disabled={enabled === null}
-                        onChange={(event) => toggle(event.target.checked)}
-                        className="size-4 accent-accent"
-                    />
-                </label>
-
+            <div className="flex flex-col gap-7">
+                <MemorySettings
+                    enabled={enabled}
+                    consent={consent}
+                    consentModes={consentModes}
+                    onToggle={toggle}
+                    onConsent={chooseConsent}
+                />
                 {error && (
-                    <p role="alert" className="text-sm text-alert">
+                    <p role="alert" className="-mt-3 rounded-md border border-alert bg-alert-soft px-3 py-2 text-[13px] text-ink">
                         {error}
                     </p>
                 )}
-                {loading && <p className="text-sm text-ink-muted">Loading…</p>}
-                {!loading && memories.length === 0 && !adding && (
-                    <p className="text-sm text-ink-muted">Nothing remembered yet. Ask the assistant to remember something, or add it here.</p>
-                )}
-                {adding && (
-                    <MemoryForm
-                        initial=""
-                        maxChars={maxContentChars}
-                        label="What should the assistant remember about you?"
-                        onSubmit={add}
-                        onCancel={() => setAdding(false)}
-                    />
-                )}
-                <div className="space-y-2">
-                    {ordered.map((memory) => (
-                        <MemoryCard
-                            key={memory.id}
-                            memory={memory}
-                            maxChars={maxContentChars}
-                            onEdit={edit}
-                            onDelete={remove}
-                            onPriority={setPriority}
-                        />
-                    ))}
-                </div>
+                {proposals.length > 0 && <WaitingList pending={pending} proposals={proposals} onAnswered={answered} />}
+                <MemoryList
+                    memories={ordered}
+                    loading={loading}
+                    adding={adding}
+                    defaultCategory={DEFAULT_TYPE}
+                    maxChars={maxContentChars}
+                    categories={categories}
+                    busy={busy}
+                    onAdd={add}
+                    onCancelAdd={() => setAdding(false)}
+                    onEdit={edit}
+                    onDelete={remove}
+                    onPatch={patch}
+                />
             </div>
         </ShellSurface>
     )

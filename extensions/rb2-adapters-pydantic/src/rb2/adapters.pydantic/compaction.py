@@ -30,6 +30,7 @@ from pydantic_ai.messages import (
     ToolReturnPart,
     UserPromptPart,
 )
+from rb2.core.adapter import RunFailure
 
 logger = logging.getLogger("serve")
 
@@ -105,8 +106,11 @@ def is_context_limit(exc: BaseException | None, message: str) -> bool:
 
     ``exc`` is ``None`` for a failure the SDK flattened before the adapter could keep it, and is
     some other exception type when consumer code wrapped the provider's error in its own; both fall
-    back to the message text, which is all that is left to go on. See ADR 0065.
+    back to the message text, which is all that is left to go on. See ADR 0065. A ``RunFailure`` is
+    the application's own verdict, never an overflow, whatever its message says.
     """
+    if isinstance(exc, RunFailure):
+        return False
     if isinstance(exc, ModelHTTPError):
         return is_context_limit_error(exc)
     return is_context_limit_message(message)

@@ -71,6 +71,16 @@ describe('the two halves', () => {
         expect(merged?.conversationTitle).toBe(Title)
     })
 
+    it('renderersOf carries the dependents wording of the last plugin that brings one', () => {
+        const first = () => ({ question: 'a', ifKept: 'a', ifDeleted: 'a' })
+        const last = () => ({ question: 'b', ifKept: 'b', ifDeleted: 'b' })
+        const merged = renderersOf([
+            { name: 'a', renderers: { describeDependents: first } },
+            { name: 'b', renderers: { describeDependents: last } },
+        ])
+        expect(merged?.describeDependents).toBe(last)
+    })
+
     it('renderersOf is undefined when no plugin brings UI', () => {
         expect(renderersOf(activeChatPlugins([]))).toBeUndefined()
     })

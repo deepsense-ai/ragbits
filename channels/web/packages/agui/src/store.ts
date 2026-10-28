@@ -134,8 +134,10 @@ export interface ChatStoreConfig {
     /** AG-UI run endpoint, e.g. `http://localhost:8100/agui`. */
     url: string
     headers?: Record<string, string>
-    /** Client metadata evaluated before each send/resume; never trusted identity or authorization. */
-    getForwardedProps?: () => Record<string, unknown>
+    /** Client metadata evaluated before each send/resume; never trusted identity or authorization.
+     *  `resume` is true when the run answers a confirmation rather than carrying a new message, so
+     *  a host can keep what belongs with the user's next message (a selection) for that message. */
+    getForwardedProps?: (run: { resume: boolean }) => Record<string, unknown>
     /** Stream batch interval; 50 ms keeps renders at ~20/s during streaming. */
     flushIntervalMs?: number
     /** Application event plugins, folded in plugin-first order (see EventPlugin). */
@@ -346,7 +348,7 @@ export class ChatStore {
             if (!this.replyFinished) return
             this.closeFinishedRun()
         }
-        const forwardedProps = this.config.getForwardedProps?.() ?? {}
+        const forwardedProps = this.config.getForwardedProps?.({ resume: false }) ?? {}
         const id = newId()
         // Cleared so a previous refusal's draft cannot outlive the send that replaces it.
         this.refusedDraft = null
@@ -380,7 +382,7 @@ export class ChatStore {
      *  way — a resume entry addressing the interrupt on the next input. */
     respondToConfirmation(confirmationId: string, confirmed: boolean): void {
         if (this.connection === 'streaming') return
-        const forwardedProps = this.config.getForwardedProps?.() ?? {}
+        const forwardedProps = this.config.getForwardedProps?.({ resume: true }) ?? {}
         this.append([
             { type: 'CONFIRMATION_RESPONSE', confirmationId, confirmed },
         ])

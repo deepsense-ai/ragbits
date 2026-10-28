@@ -10,7 +10,8 @@ it('forwards fresh metadata on sends and resumes without changing the resume pay
     })
     vi.stubGlobal('fetch', fetcher)
     let timezone = 'Europe/Warsaw'
-    const store = new ChatStore({ url: '/agui', getForwardedProps: () => ({ timezone }) })
+    const getForwardedProps = vi.fn(() => ({ timezone }))
+    const store = new ChatStore({ url: '/agui', getForwardedProps })
     store.sendMessage('Hello')
     await vi.waitFor(() => expect(store.getState().connection).toBe('idle'))
     timezone = 'America/New_York'
@@ -21,6 +22,7 @@ it('forwards fresh metadata on sends and resumes without changing the resume pay
     expect(inputs[1].threadId).toBe(inputs[0].threadId)
     expect(inputs[1].resume).toEqual([{ interruptId: 'confirmation-1', status: 'resolved', payload: { approved: true } }])
     expect(inputs[1].messages).toEqual(inputs[0].messages)
+    expect(getForwardedProps.mock.calls).toEqual([[{ resume: false }], [{ resume: true }]])
     store.dispose()
 })
 

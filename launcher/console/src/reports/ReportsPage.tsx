@@ -28,6 +28,8 @@ import {
   type ReportRow,
   type ReportsListing,
   noLinkReason,
+  reportExcerptId,
+  reportLinkLabel,
   reportOpensConversation,
   reportsEndpoint,
   STATUSES,
@@ -270,11 +272,14 @@ const rowKey = (report: ReportRow) =>
 /** The conversation a row opens, or `null` — returning the target rather than a boolean is what
  *  keeps the caller from having to assert that the id it just checked is really there. */
 function conversationOf(report: ReportRow): ConversationTarget | null {
-  if (!reportOpensConversation(report) || !report.conversation_id) return null;
+  const conversationId = reportOpensConversation(report)
+    ? report.conversation_id
+    : reportExcerptId(report);
+  if (!conversationId) return null;
   return {
     agent: report.project,
     tenantId: report.tenant_id,
-    conversationId: report.conversation_id,
+    conversationId,
   };
 }
 
@@ -355,7 +360,7 @@ function ReportLine({
                       href={conversationHref(target)}
                       onClick={(e) => openConversation(e, target)}
                     >
-                      open the conversation →
+                      {reportLinkLabel(report)}
                     </a>
                   ) : (
                     noLinkReason(report)

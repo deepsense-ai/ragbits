@@ -81,3 +81,35 @@ it('refuses a file that would take the message over the combined cap', async () 
     expect(await ui.findByRole('alert')).toHaveTextContent('total at most')
     expect(ui.queryByText('second.txt')).toBeNull()
 })
+
+it.each([
+    ['readme.md', '', 'text/markdown'],
+    ['config.toml', '', 'application/toml'],
+    ['main.ts', 'video/mp2t', 'text/x-typescript'],
+    ['table.csv', 'application/vnd.ms-excel', 'text/csv'],
+])('declares %s (browser type %j) as %s, the spelling the server allows', async (name, browserType, declared) => {
+    const onSend = vi.fn()
+    const { container } = render(<Composer sendBlocked={false} onSend={onSend} onStop={() => {}} allowUploads
+        uploadLimits={{ maxSizeBytes: 1024, maxAttachments: 2, allowedMimeTypes: ['text/markdown', 'application/toml', 'text/x-typescript', 'text/csv'] }} />)
+    const ui = within(container)
+    fireEvent.change(container.querySelector('input[type=file]')!, { target: { files: [new File(['x'], name, { type: browserType })] } })
+    expect(await ui.findByText(name)).toBeInTheDocument()
+    fireEvent.click(ui.getByRole('button', { name: 'Send' }))
+    expect(onSend).toHaveBeenCalledWith('', [expect.objectContaining({ name, mimeType: declared, kind: 'document' })])
+})
+
+it('still refuses a file whose extension the server does not allow either', async () => {
+    const { container } = render(<Composer sendBlocked={false} onSend={() => {}} onStop={() => {}} allowUploads
+        uploadLimits={{ maxSizeBytes: 1024, maxAttachments: 2, allowedMimeTypes: ['text/markdown'] }} />)
+    const ui = within(container)
+    fireEvent.change(container.querySelector('input[type=file]')!, { target: { files: [new File(['x'], 'archive.zip', { type: '' })] } })
+    expect(await ui.findByRole('alert')).toHaveTextContent('archive.zip: this file type is not supported.')
+})
+
+it('lets the picker offer the extensions of the allowed types', () => {
+    const { container } = render(<Composer sendBlocked={false} onSend={() => {}} onStop={() => {}} allowUploads
+        uploadLimits={{ maxSizeBytes: 1024, maxAttachments: 2, allowedMimeTypes: ['text/markdown', 'application/pdf'] }} />)
+    const accept = container.querySelector('input[type=file]')!.getAttribute('accept')!.split(',')
+    expect(accept).toEqual(expect.arrayContaining(['text/markdown', 'application/pdf', '.md', '.markdown', '.pdf']))
+    expect(accept).not.toContain('.png')
+})

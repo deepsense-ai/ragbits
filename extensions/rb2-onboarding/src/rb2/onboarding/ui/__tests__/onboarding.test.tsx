@@ -134,7 +134,7 @@ function Harness({
         variant,
         featureConfig,
         shell,
-        slots: { headerActions: null, headerCenter: null, sidebar, menu: null, composerAbove: null },
+        slots: { headerActions: null, headerCenter: null, sidebar, menu: null, composerAbove: null, dock: null },
         onAuthError: vi.fn(),
     } as unknown as ChatPluginUiContext
     // The widget root is the positioned ancestor the plugin finds from its own mount.

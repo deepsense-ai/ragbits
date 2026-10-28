@@ -44,7 +44,7 @@ with a welcome screen explaining how to add one.
   `RAGBITS_FRONTEND_DIST` reaches it only when the main file passes it, as above.
 Uploads and the console link stay on the app — uploads because the server enforces them on every
 turn, whichever channel started it, and the console because it is the launcher's, a surface beside
-every channel (ADR 0189):
+every channel (ADR 0196):
 
 - `app.set_console_url(url)` — where the admin console lives; the web channel publishes it as the
   widget's *Admin console* link. Defaults to the launcher's `/admin/` on the same server; `None`

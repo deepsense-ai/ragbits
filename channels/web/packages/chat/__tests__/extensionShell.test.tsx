@@ -132,7 +132,7 @@ describe('feature availability', () => {
 
 describe('workspace entries', () => {
     const slots = (over: Partial<ChatPluginUiContext['slots']>): Pick<ChatPluginUiContext, 'slots'> => ({
-        slots: { headerActions: null, headerCenter: null, sidebar: null, menu: null, composerAbove: null, ...over },
+        slots: { headerActions: null, headerCenter: null, sidebar: null, menu: null, composerAbove: null, dock: null, ...over },
     })
 
     it('land in the rail while it is mounted, the overflow menu otherwise, nowhere when neither is', () => {

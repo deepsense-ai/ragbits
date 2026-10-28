@@ -440,6 +440,19 @@ def test_a_report_row_counts_the_messages_its_filer_selected(db) -> None:
     assert rating["selected_message_count"] == 0
 
 
+def test_a_report_row_names_the_excerpt_its_filer_shared(db) -> None:
+    _seed_reports(db)
+
+    def report() -> dict:
+        return next(row for row in reads.list_reports(db, reads.ReportQuery())["reports"] if row["source"] == "report")
+
+    assert report()["excerpt_conversation_id"] is None
+    with db.write_sync() as txn:
+        row = txn.get(reads.BUG_REPORTS_TABLE, (TENANT, 1))
+        txn.put(reads.BUG_REPORTS_TABLE, (TENANT, 1), {**row, "message_ids": ["m1"], "excerpt_conversation_id": "x1"})
+    assert report()["excerpt_conversation_id"] == "x1"
+
+
 def test_a_report_filed_before_selections_existed_counts_no_messages(db) -> None:
     _seed_reports(db)
     (report,) = [row for row in reads.list_reports(db, reads.ReportQuery())["reports"] if row["source"] == "report"]

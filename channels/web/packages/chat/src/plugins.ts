@@ -135,6 +135,16 @@ export interface ChatPluginUiContext {
         menu: HTMLElement | null
         /** Notices above the composer/read-only notice in both widget variants. */
         composerAbove: HTMLElement | null
+        /**
+         * A docked panel right of the transcript and below the header, in both variants: the transcript
+         * shrinks to make room, so the conversation stays usable beside it (a document canvas,
+         * an inspector). The slot has no width of its own — what a plugin portals in sets it —
+         * and takes no space while empty. One plugin at a time should use it; on a narrow
+         * viewport a plugin should prefer an overlay (`ShellSurface`) instead. While the history
+         * panel replaces the transcript the slot stays mounted but hidden, so a portalled panel
+         * keeps its state.
+         */
+        dock: HTMLElement | null
     }
     /** Thread a per-message feedback UI (thumbs) into the core timeline; `undefined` clears it.
      *  Single-slot by nature — the last plugin to set it wins. */
@@ -277,8 +287,13 @@ export function renderersOf(plugins: ChatPlugin[]): AguiRenderers | undefined {
         if (plugin.renderers?.conversationTitle) {
             merged.conversationTitle = plugin.renderers.conversationTitle
         }
+        if (plugin.renderers?.describeDependents) {
+            merged.describeDependents = plugin.renderers.describeDependents
+        }
     }
-    return merged.blocks || merged.custom || merged.conversationTitle ? merged : undefined
+    return merged.blocks || merged.custom || merged.conversationTitle || merged.describeDependents
+        ? merged
+        : undefined
 }
 
 /**

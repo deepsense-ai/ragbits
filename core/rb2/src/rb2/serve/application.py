@@ -68,7 +68,7 @@ _EXTENSION_ID = re.compile(r"[a-z][a-z0-9_]*")
 
 #: Where the admin console is unless the application says otherwise: the launcher's console path,
 #: relative, because the launcher serves the console and the app it proxies at its root on one
-#: server — a link resolved against the app's API origin lands on the console (ADR 0189).
+#: server — a link resolved against the app's API origin lands on the console (ADR 0196).
 DEFAULT_CONSOLE_URL = "/admin/"
 
 
@@ -431,7 +431,7 @@ class RagbitsApp:
         """The caps ``set_uploads`` named; ``None`` leaves core's defaults to the gate."""
         return self._upload_limits
 
-    # --- the admin console: the launcher's, linked from a channel (ADR 0142, ADR 0189) ---------
+    # --- the admin console: the launcher's, linked from a channel (ADR 0142, ADR 0196) ---------
 
     def set_console_url(self, url: str | None) -> RagbitsApp:
         """Where the deployment's admin console lives, for a channel to link to.

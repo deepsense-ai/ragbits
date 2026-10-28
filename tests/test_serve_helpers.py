@@ -292,7 +292,7 @@ def test_subagent_progress_mark_patches_the_right_row_index():
 def test_run_error_event_classifies_provider_failures():
     """_run_error_event names rate-limit/timeout failures (duck-typed, no SDK import) so the
     frontend can present them sensibly, and falls back to a scrubbed agent_error otherwise."""
-    from rb2.core.adapter import ContextWindowExceededError
+    from rb2.core.adapter import ContextWindowExceededError, RunFailure
     from rb2.core.runtime import _run_error_event
 
     class RateLimitError(Exception):
@@ -308,11 +308,22 @@ def test_run_error_event_classifies_provider_failures():
     assert _run_error_event(WeirdError()).code == "rate_limited"
     assert _run_error_event(APITimeoutError("deadline")).code == "timeout"
     assert _run_error_event(ContextWindowExceededError("too long")).code == "context_limit"
+    own = _run_error_event(RunFailure("**Down.**", code="app.down"))
+    assert (own.code, own.message) == ("app.down", "**Down.**")
 
     generic = _run_error_event(ValueError("boom"))
     assert generic.code == "agent_error"
     # rate-limit/timeout messages are user-facing, not the raw provider string
     assert "slow down" not in _run_error_event(RateLimitError("slow down")).message
+
+
+@pytest.mark.parametrize("code", ["turn_not_saved", "context_limit", ".x", "app."])
+def test_a_run_failure_code_must_be_namespaced(code):
+    """Core's own codes carry meaning in the widget, so an application's code cannot be one."""
+    from rb2.core.adapter import RunFailure
+
+    with pytest.raises(ValueError, match="namespaced"):
+        RunFailure("Down.", code=code)
 
 
 def test_cors_wildcard_is_rejected_at_build(monkeypatch):

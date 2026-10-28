@@ -539,6 +539,8 @@ export interface ConfirmationInterruptMetadata {
     tool_name?: string
     tool_description?: string
     arguments?: Record<string, unknown>
+    /** What a host's own card shows beyond the call (a preview of the change); the default card ignores it. */
+    details?: Record<string, unknown>
 }
 
 /** `metadata` of an interrupt with reason "escalation". */

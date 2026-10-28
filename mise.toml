@@ -27,7 +27,7 @@ uv run examples/_shared/dev_oidc_issuer.py &
 issuer_pid=$!
 
 # Everything else is the launcher's: run in the example's directory, it takes that directory as the
-# project with no configuration (ADR 0187), keeps its state in the example's own `.ragbits/`, echoes
+# project with no configuration (ADR 0194), keeps its state in the example's own `.ragbits/`, echoes
 # the app's log and prints the chat and console addresses.
 #
 # Not `exec`, and the launcher in the background: a foreground child outlives a signal aimed at

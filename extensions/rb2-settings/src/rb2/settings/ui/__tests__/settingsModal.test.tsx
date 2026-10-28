@@ -82,7 +82,7 @@ describe('settings plugin', () => {
             readOnly: false,
             sharedWithMe: false,
             openedConversation: null,
-            slots: { headerActions: null, headerCenter: null, sidebar: rail, menu: null, composerAbove: null },
+            slots: { headerActions: null, headerCenter: null, sidebar: rail, menu: null, composerAbove: null, dock: null },
             setFeedback: () => {},
             setSlashCommands: () => {},
             onAuthError: vi.fn(),

@@ -3671,7 +3671,7 @@ pub(crate) async fn establish_session(
             Err(_) => return Err("unavailable"),
         }
     }
-    // ADR 0188: an application's hook role is authoritative whenever it supplies one.
+    // ADR 0195: an application's hook role is authoritative whenever it supplies one.
     let hook_role = application.as_ref().and_then(|profile| profile.console_role.clone());
     let mut claim = admin_accounts::account_for_claim(
         &state.registry,

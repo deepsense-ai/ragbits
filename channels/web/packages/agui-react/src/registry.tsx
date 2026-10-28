@@ -20,7 +20,8 @@
  *   </AguiProvider>
  */
 import { createContext, useContext, type ComponentType, type ReactNode } from 'react'
-import type { CustomItem, TimelineItem } from '@ragbits/agui'
+import type { CustomItem, DependentConversation, TimelineItem } from '@ragbits/agui'
+import type { DependentsCopy } from './components/dependentsCopy'
 
 export interface BlockProps<Item extends TimelineItem = TimelineItem> {
     item: Item
@@ -40,6 +41,12 @@ export interface AguiRenderers {
      * them here; without one the title is plain text.
      */
     conversationTitle?: ConversationTitleRenderer
+    /**
+     * The words of the sidebar's "also delete the related conversations?" question, for an app that
+     * says more than the default (who a report excerpt is shared with, say). Called with the
+     * dependents of the conversation being deleted, never with none.
+     */
+    describeDependents?: (dependents: readonly DependentConversation[]) => DependentsCopy
 }
 
 /** Renders one conversation title, inline: it sits in a single truncated line. */

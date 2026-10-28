@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { formatSize, listGeneratedFiles, parseGeneratedFile } from '../src/api'
 import { GeneratedFileCard } from '../src/GeneratedFileCard'
@@ -75,6 +75,25 @@ describe('GeneratedFileCard', () => {
         expect(screen.getByRole('img')).toHaveAttribute('src', `http://api/api/files/${'a'.repeat(32)}/pages/1`)
         fireEvent.click(screen.getByRole('button', { name: 'Show all 2 pages' }))
         expect(screen.getAllByRole('img')).toHaveLength(2)
+    })
+
+    it('asks again for a page image that fails to load, then says so', () => {
+        vi.useFakeTimers()
+        const file = parseGeneratedFile(PAYLOAD)!
+        render(<GeneratedFileCard file={file} access={{}} />)
+        const page = `/api/files/${'a'.repeat(32)}/pages/1`
+
+        fireEvent.error(screen.getByRole('img'))
+        act(() => vi.advanceTimersByTime(500))
+        expect(screen.getByRole('img')).toHaveAttribute('src', `${page}?attempt=1`)
+
+        fireEvent.error(screen.getByRole('img'))
+        act(() => vi.advanceTimersByTime(1500))
+        fireEvent.error(screen.getByRole('img'))
+        act(() => vi.advanceTimersByTime(4000))
+        fireEvent.error(screen.getByRole('img'))
+        expect(screen.getByRole('alert')).toHaveTextContent('preview failed to load')
+        vi.useRealTimers()
     })
 
     it('fetches the bytes with the bearer headers in embedded mode instead of navigating', async () => {

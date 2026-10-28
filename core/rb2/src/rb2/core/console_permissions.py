@@ -1,6 +1,6 @@
 """Console permissions declared by extensions and carried by launcher-authenticated principals.
 
-A terminal wildcard includes descendants, never siblings. Denies always win (ADR 0188).
+A terminal wildcard includes descendants, never siblings. Denies always win (ADR 0195).
 """
 
 from __future__ import annotations

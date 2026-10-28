@@ -19,6 +19,7 @@ import {
     HistoryClient,
     replayEntries,
     type ConversationReplay,
+    type ConversationListing,
     type ConversationSummary,
     type HistoryClientConfig,
     type LogEntry,
@@ -513,16 +514,24 @@ export class KeptTitlesHistoryClient extends HistoryClient {
         super(config)
     }
 
-    override async list(): Promise<ConversationSummary[]> {
-        const [rows, titles] = await Promise.all([
-            super.list(),
+    override async listWithSections(): Promise<ConversationListing> {
+        const [listing, titles] = await Promise.all([
+            super.listWithSections(),
             this.source()?.keptTitles() ?? Promise.resolve(NO_TITLES),
         ])
-        if (titles.size === 0) return rows
-        return rows.map((row) => {
-            const title = titles.get(row.conversationId)
-            return title === undefined ? row : { ...row, title }
-        })
+        if (titles.size === 0) return listing
+        const retitled = (rows: ConversationSummary[]) =>
+            rows.map((row) => {
+                const title = titles.get(row.conversationId)
+                return title === undefined ? row : { ...row, title }
+            })
+        return {
+            conversations: retitled(listing.conversations),
+            sections: listing.sections.map((section) => ({
+                ...section,
+                conversations: retitled(section.conversations),
+            })),
+        }
     }
 
     override async rename(conversationId: string, title: string): Promise<{ title: string }> {

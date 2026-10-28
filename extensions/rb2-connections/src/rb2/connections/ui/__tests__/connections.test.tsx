@@ -35,7 +35,7 @@ const context = (over: Partial<ChatPluginUiContext> = {}): { ctx: ChatPluginUiCo
         readOnly: false,
         sharedWithMe: false,
         openedConversation: null,
-        slots: { headerActions: null, headerCenter: null, sidebar: home, menu: null, composerAbove: null },
+        slots: { headerActions: null, headerCenter: null, sidebar: home, menu: null, composerAbove: null, dock: null },
         setFeedback: () => {},
         setSlashCommands: () => {},
         onAuthError: vi.fn(),
@@ -81,7 +81,7 @@ describe('connections plugin', () => {
         vi.stubGlobal('fetch', vi.fn(async () => json({ connections: STATUS })))
         const menu = document.createElement('div')
         document.body.appendChild(menu)
-        const { ctx } = context({ slots: { headerActions: null, headerCenter: null, sidebar: null, menu, composerAbove: null } })
+        const { ctx } = context({ slots: { headerActions: null, headerCenter: null, sidebar: null, menu, composerAbove: null, dock: null } })
         render(<Ui ctx={ctx} />)
         expect(menu.contains(screen.getByTestId('connections-workspace-item'))).toBe(true)
     })

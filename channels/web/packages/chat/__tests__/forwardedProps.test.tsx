@@ -17,6 +17,6 @@ it('reads the latest host callback without replacing the current conversation', 
     act(() => result.current!.controller.newConversation())
     expect(result.current!.state.store).not.toBe(original)
     expect(() => result.current!.state.store.respondToConfirmation('id', true)).toThrow('new callback')
-    expect(second).toHaveBeenCalledTimes(2)
+    expect(second.mock.calls).toEqual([[{ resume: false }], [{ resume: true }]])
     unmount()
 })

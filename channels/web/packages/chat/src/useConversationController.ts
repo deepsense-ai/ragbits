@@ -17,7 +17,7 @@ export function useConversationController({
     variant: 'full' | 'embedded'
     hostPlugins: ChatPlugin[]
     onAuthError?: () => void
-    getForwardedProps?: () => Record<string, unknown>
+    getForwardedProps?: (run: { resume: boolean }) => Record<string, unknown>
     /** Keep this browser's own turns in IndexedDB (ADR 0159). */
     localTranscripts?: boolean
 }) {
@@ -40,7 +40,7 @@ export function useConversationController({
             plugins: latest.current.hostPlugins,
             shareAuth: variant === 'full' ? 'sign-in' : 'expire',
             onAuthError: () => latest.current.onAuthError?.(),
-            getForwardedProps: () => latest.current.getForwardedProps?.() ?? {},
+            getForwardedProps: (run) => latest.current.getForwardedProps?.(run) ?? {},
             transcripts: localTranscripts ? indexedDbTranscripts(baseUrl) : null,
         })
         setOwner({ controller, historyClient, headers })

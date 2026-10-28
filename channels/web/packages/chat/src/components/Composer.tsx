@@ -4,6 +4,7 @@ import { Icon } from '@ragbits/agui-react'
 import type { SlashCommand } from '../plugins'
 import { useHasScope } from '../scopes'
 import { ComposerPicker, ComposerToggle, type PickerOption } from './ComposerPicker'
+import { acceptList, declaredType } from './fileType'
 import { PREVIEW_SCOPE } from './Placeholders'
 import { useToast } from './Toast'
 
@@ -282,7 +283,8 @@ export function Composer({
                 setError(`Attach at most ${uploadLimits.maxAttachments} files per message.`)
                 break
             }
-            if (uploadLimits.allowedMimeTypes.length && !uploadLimits.allowedMimeTypes.includes(file.type)) {
+            const mimeType = declaredType(file, uploadLimits.allowedMimeTypes)
+            if (mimeType === null) {
                 setError(`${file.name}: this file type is not supported.`)
                 continue
             }
@@ -297,8 +299,8 @@ export function Composer({
             try {
                 next.push({
                     name: file.name,
-                    mimeType: file.type || 'application/octet-stream',
-                    kind: attachmentKind(file.type),
+                    mimeType,
+                    kind: attachmentKind(mimeType),
                     data: await readAsBase64(file),
                 })
                 totalBytes += file.size
@@ -449,7 +451,7 @@ export function Composer({
                                 ref={fileInputRef}
                                 type="file"
                                 multiple
-                                accept={uploadLimits.allowedMimeTypes.join(",")}
+                                accept={acceptList(uploadLimits.allowedMimeTypes)}
                                 disabled={reading || sendBlocked}
                                 className="hidden"
                                 onChange={(event) => void addFiles(event.target.files)}

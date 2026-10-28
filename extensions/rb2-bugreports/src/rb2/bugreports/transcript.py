@@ -29,9 +29,11 @@ DEFAULT_MAX_TURNS = 10
 DEFAULT_MAX_TRANSCRIPT_CHARS = 50_000
 
 
-def _read(
+def read_owned_log(
     view: ReadView, tenant_id: str, conversation_id: str, user_id: str | None, *, allow_null_owner: bool
 ) -> tuple[dict | None, list[dict[str, Any]]]:
+    """The conversation row and its log rows (the stored values: ``turn_index``, ``run_id``,
+    ``created_at``, ``event``) when ``user_id`` owns a live conversation; ``(None, [])`` otherwise."""
     row = view.get(CONVERSATIONS, (tenant_id, conversation_id))
     if row is None or row.get("status") == "deleted":
         return None, []
@@ -90,14 +92,18 @@ class TurnSelection:
         return sorted(index for index, turn in turn_of.items() if turn in chosen)
 
 
-def _fold(rows: list[dict[str, Any]], max_turns: int, message_ids: Sequence[str] = ()) -> tuple[TranscriptTurn, ...]:
+def _fold(
+    rows: list[dict[str, Any]], max_turns: int, message_ids: Sequence[str] = ()
+) -> tuple[tuple[TranscriptTurn, ...], tuple[int, ...]]:
     turns: dict[int, list[dict[str, Any]]] = {}
     for row in rows:
         turns.setdefault(row["turn_index"], []).append(row["event"])
+    selected: list[int] = []
     if message_ids:
         # The selection replaces the tail rule: no `max_turns` cut, and nothing selected means
         # nothing shared. Falling back to the tail here would widen a partial consent.
-        chosen = [turns[index] for index in TurnSelection.resolve(rows, message_ids)]
+        selected = TurnSelection.resolve(rows, message_ids)
+        chosen = [turns[index] for index in selected]
     else:
         chosen = list(turns.values())[-max_turns:]
     folded: list[TranscriptTurn] = []
@@ -111,7 +117,7 @@ def _fold(rows: list[dict[str, Any]], max_turns: int, message_ids: Sequence[str]
         assistant = assistant_text_from_events(events) or None
         if user or assistant:
             folded.append(TranscriptTurn(user=user, assistant=assistant))
-    return tuple(folded)
+    return tuple(folded), tuple(selected)
 
 
 async def load_transcript(
@@ -127,15 +133,17 @@ async def load_transcript(
     """The last ``max_turns`` turns of an owned, live conversation as text; ``None`` otherwise.
 
     With ``message_ids``, exactly the turns holding those messages instead — all of them, however
-    many, and an empty transcript when none resolves (never the tail).
+    many, and an empty transcript when none resolves (never the tail). Its ``turn_indices`` are the
+    log turns they resolved to in this read, which a share pins (ADR 0185).
     """
 
     def _in(view: ReadView) -> Transcript | None:
-        row, rows = _read(view, tenant_id, conversation_id, user_id, allow_null_owner=allow_null_owner)
+        row, rows = read_owned_log(view, tenant_id, conversation_id, user_id, allow_null_owner=allow_null_owner)
         if row is None:
             return None
+        turns, turn_indices = _fold(rows, max_turns, message_ids)
         return Transcript(
-            conversation_id=conversation_id, title=row.get("title"), turns=_fold(rows, max_turns, message_ids)
+            conversation_id=conversation_id, title=row.get("title"), turns=turns, turn_indices=turn_indices
         )
 
     return await db.aread(_in)

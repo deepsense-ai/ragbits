@@ -219,6 +219,11 @@ class WriteView(ReadView):
         ``in_commit`` hooks)."""
         return WriteView(self._txn, module_id, self.journal, codec=self._codec)
 
+    def read_only(self) -> ReadView:
+        """The same transaction as a plain :class:`ReadView` — what a hook that must only read
+        is handed inside a write transaction, so it sees uncommitted rows but can write none."""
+        return ReadView(self._txn, codec=self._codec)
+
     def _check(self, table: TableRef | str) -> str:
         owner = _owner(table)
         if self.module_id is not None and owner != self.module_id:

@@ -12,11 +12,16 @@ from collections.abc import Mapping, Sequence
 from rb2.db import Database
 
 from rb2.history.blobs import RecordBlobStore
-from rb2.history.retention import aerase_conversation
+from rb2.history.retention import (
+    DependentConversation,
+    DependentOwnership,
+    aerase_conversation,
+    find_dependents,
+)
 
 from .access import AccessPolicy
 from .artifacts import blob_ref
-from .events import USER_MESSAGE_EVENT
+from .events import USER_MESSAGE_EVENT, read_turn
 from .extension import Extension
 from .hooks import TurnHooks
 from .principal import Principal
@@ -43,7 +48,21 @@ class InvalidConversationTitle(ValueError):
     """A rename's stripped title is empty or exceeds the title cap; safe to show to a caller."""
 
 
-async def list_conversations(db: Database, principal: Principal, *, hooks: Sequence[tuple[str, TurnHooks]]) -> dict:
+def _hold_read_only(row: dict, read_only_sdks: frozenset[str]) -> None:
+    """Report a conversation pinned to a reserved sdk as ``read``, whoever holds it (ADR 0185): the
+    runtime refuses every turn there, so ``write`` would offer a composer the server refuses. Applied
+    after the extension hooks, so it holds for every row they add and whichever of them is switched off."""
+    if row.get("sdk") in read_only_sdks and row.get("permission") == Permission.WRITE.value:
+        row["permission"] = Permission.READ.value
+
+
+async def list_conversations(
+    db: Database,
+    principal: Principal,
+    *,
+    hooks: Sequence[tuple[str, TurnHooks]],
+    read_only_sdks: frozenset[str] = frozenset(),
+) -> dict:
     tenant_id = principal.tenant_key
     owned = await AguiStore(db).alist_conversations(tenant_id, principal.user_id, allow_null_owner=principal.anonymous)
 
@@ -67,6 +86,11 @@ async def list_conversations(db: Database, principal: Principal, *, hooks: Seque
     payload = {"conversations": [_summary(r) for r in owned]}
     for _ext_id, hook in hooks:
         payload = await hook.augment_conversation_list(principal, db, payload)
+    for row in payload.get("conversations", []):
+        _hold_read_only(row, read_only_sdks)
+    for section in payload.get("sections", []):
+        for row in section.get("conversations", []):
+            _hold_read_only(row, read_only_sdks)
     return payload
 
 
@@ -144,25 +168,17 @@ async def read_conversation(
     *,
     access: AccessPolicy,
     hooks: Sequence[tuple[str, TurnHooks]],
+    read_only_sdks: frozenset[str] = frozenset(),
 ) -> dict | None:
     if (readable := await _readable(db, principal, conversation_id, access=access)) is None:
         return None
     row, owned, permission = readable
     event_rows = await AguiStore(db).aload_events(principal.tenant_key, conversation_id)
 
-    turns: list[dict] = []
-    by_index: dict[int, dict] = {}
+    by_index: dict[int, list[dict]] = {}
     for event_row in event_rows:
-        turn = by_index.get(event_row["turn_index"])
-        if turn is None:
-            turn = {"turn_index": event_row["turn_index"], "user": None, "events": []}
-            by_index[event_row["turn_index"]] = turn
-            turns.append(turn)
-        event = event_row["event"]
-        if event.get("type") == "CUSTOM" and event.get("name") == USER_MESSAGE_EVENT:
-            turn["user"] = event.get("value")
-        else:
-            turn["events"].append(event)
+        by_index.setdefault(event_row["turn_index"], []).append(event_row["event"])
+    turns = [read_turn(index, events) for index, events in by_index.items()]
     payload = {
         "conversation_id": row["conversation_id"],
         "title": row["title"],
@@ -177,6 +193,7 @@ async def read_conversation(
     # replay shows the thumbs the user already gave.
     for _ext_id, hook in hooks:
         payload = await hook.augment_conversation(principal, db, payload)
+    _hold_read_only(payload, read_only_sdks)
     return payload
 
 
@@ -218,6 +235,7 @@ async def erase_conversation(
     *,
     usage: str,
     extensions: Mapping[str, Extension],
+    dependents_fingerprint: str | None = None,
 ) -> bool:
     # The owner is immutable after the first turn. This unlocked authorization pre-check is
     # therefore sufficient: only existence can change before the transaction's own check,
@@ -231,5 +249,35 @@ async def erase_conversation(
         conversation_id,
         usage=usage,
         extension_erasers={ext.id: ext.on_erase for ext in extensions.values() if ext.on_erase is not None},
+        # The fingerprint is the opt-in: only a set the owner was shown is ever taken along.
+        dependent_finders=_dependent_finders(extensions) if dependents_fingerprint is not None else None,
+        dependents_owned=_owned_by(principal),
+        dependents_fingerprint=dependents_fingerprint,
     )
     return bool(counts["conversation"])
+
+
+def _dependent_finders(extensions: Mapping[str, Extension]) -> dict:
+    return {ext.id: ext.dependents for ext in extensions.values() if ext.dependents is not None}
+
+
+def _owned_by(principal: Principal) -> DependentOwnership:
+    # A dependent is the caller's on exactly the terms the source is: the same ownership rule the
+    # owner-only routes use, so an anonymous caller's ownerless rows count as theirs too.
+    return lambda user_id: owned_by(user_id, principal.user_id, allow_null_owner=principal.anonymous)
+
+
+async def conversation_dependents(
+    db: Database, principal: Principal, conversation_id: str, *, extensions: Mapping[str, Extension]
+) -> list[DependentConversation] | None:
+    """What erasing this conversation could take along, for the owner to choose about. ``None``
+    for a conversation the caller does not own (a share never administers), like every owner-only
+    route; read-only, and the erase re-resolves the same hooks itself, in its own transaction.
+    Raises ``ErasureRefused`` exactly when the erase would, so the owner is told before choosing."""
+    row = await AguiStore(db).aget_conversation(principal.tenant_key, conversation_id)
+    if row is None or not owned_by(row["user_id"], principal.user_id, allow_null_owner=principal.anonymous):
+        return None
+    finders = _dependent_finders(extensions)
+    return await db.aread(
+        lambda view: find_dependents(view, principal.tenant_key, conversation_id, finders, owned=_owned_by(principal))
+    )

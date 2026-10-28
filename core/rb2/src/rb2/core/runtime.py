@@ -24,7 +24,8 @@ events but never corrupts prior turns.
 
 Which agent serves a conversation: the conversation's registered ``sdk`` wins (agent memory is
 not portable across SDKs); a new conversation takes ``forwardedProps.agent`` or the ``AGUI_AGENT``
-env default.
+env default. An ``sdk`` an extension reserves (``Extension.reserved_sdks``) is served by no agent:
+its conversations are read-only (ADR 0185).
 """
 
 from __future__ import annotations
@@ -59,6 +60,7 @@ from .adapter import (
     MemoryPolicy,
     NoMemory,
     NoMemoryReason,
+    RunFailure,
     SelfManaged,
     TurnContext,
     memory_outcome_of,
@@ -376,7 +378,8 @@ def _run_error_event(exc: Exception) -> RunErrorEvent:
     rate-limit/timeout exception is recognised by its HTTP status or class name, whichever SDK
     raised it (OpenAI ``RateLimitError``/``APITimeoutError``, an Anthropic/Claude status error,
     etc.). Rate-limit/timeout carry a short user-facing "retry" message rather than the raw provider
-    string. Anything unrecognised keeps ``agent_error`` + the scrubbed ``error_summary``.
+    string. A ``RunFailure`` keeps the application's own code and message (ADR 0190). Anything
+    unrecognised keeps ``agent_error`` + the scrubbed ``error_summary``.
 
     Adapters that report a failure by *yielding* a terminal RUN_ERROR (the Pydantic path, and the
     ragbits ChatInterface path for a v1 ``ErrorResponse``) never reach this function — their event
@@ -386,6 +389,8 @@ def _run_error_event(exc: Exception) -> RunErrorEvent:
         # The adapter already wrote the message for the end user (and may have left compacted memory
         # in the turn's MemoryOutcome — persisted below even on error).
         return RunErrorEvent(message=str(exc), code="context_limit")
+    if isinstance(exc, RunFailure):
+        return RunErrorEvent(message=str(exc), code=exc.code)
     status = getattr(exc, "status_code", None) or getattr(exc, "status", None)
     name = type(exc).__name__.lower()
     if status == 429 or "ratelimit" in name:  # noqa: PLR2004 - 429 Too Many Requests
@@ -499,6 +504,11 @@ class AgentRuntime:
                 )
             refuse_unflaggable(self.extensions[ext_id])
         self.feature_flags = FeatureFlags(feature_flags)
+        # The sdks no agent may serve (`Extension.reserved_sdks`, ADR 0185): a conversation pinned to
+        # one is read-only for everyone, and no adapter may ever be registered under one.
+        self._reserved_sdks: frozenset[str] = frozenset(
+            sdk for ext in self.extensions.values() for sdk in ext.reserved_sdks
+        )
         # Snapshotted at construction, not per call: the payload is public and an extension
         # config() that raises must fail the boot that can fix it, not every client's boot
         # config forever after (ADR 0020 — one payload, whichever channel serves it).
@@ -567,9 +577,12 @@ class AgentRuntime:
         """Attach the database (and the adapters) the runtime runs over — the app lifespan's
         call, once the server owns its database. ``adapters`` left ``None`` keeps whatever the
         constructor was given; a runtime with neither raises at the first turn, not silently.
-        ``user_names`` replaces the directory lookup when it, too, needs the database."""
+        ``user_names`` replaces the directory lookup when it, too, needs the database. An agent
+        registered under an extension's reserved sdk raises ``ValueError`` (ADR 0185)."""
         if self.is_open:
             raise RuntimeError("AgentRuntime is already open")
+        if adapters is not None:
+            self._refuse_reserved(adapters)
         self._closing = False
         self._db = db
         if adapters is not None:
@@ -578,6 +591,17 @@ class AgentRuntime:
             self._adapters = {}
         if user_names is not None:
             self._user_names = user_names
+
+    def _refuse_reserved(self, adapters: Mapping[str, AgentAdapter]) -> None:
+        reserved = sorted(
+            {name for name in adapters if name in self._reserved_sdks}
+            | {adapter.sdk for adapter in adapters.values() if adapter.sdk in self._reserved_sdks}
+        )
+        if reserved:
+            raise ValueError(
+                f"agent name {', '.join(map(repr, reserved))} is reserved by an installed extension for "
+                "conversations no agent may continue (ADR 0185)"
+            )
 
     def close(self) -> None:
         """Detach lifespan resources after the caller has stopped all runtime work.
@@ -948,7 +972,8 @@ class AgentRuntime:
 
         A trusted channel may supply a turn-local adapter (ADR 0138). It is never added to
         the public adapter registry; access checks, hooks, persistence and cancellation remain
-        the same. The registered agent name in forwarded properties still identifies the turn.
+        the same. The registered agent name in forwarded properties still identifies the turn, and
+        it may not be an extension's reserved sdk (ADR 0185).
 
         ``on_wait`` is called, once, when an authorized turn starts waiting for the previous turn
         of its conversation to finish committing (ADR 0164) — a channel may tell its writer so.
@@ -957,6 +982,7 @@ class AgentRuntime:
             forwarded = run_input.forwarded_props
             if not isinstance(forwarded, dict) or forwarded.get("agent") != adapter.sdk:
                 raise ValueError("A turn-local adapter must match the requested agent name")
+            self._refuse_reserved({adapter.sdk: adapter})
         if self._closing:
             raise RuntimeClosing
         self.db
@@ -1213,6 +1239,12 @@ class AgentRuntime:
             forwarded = payload.forwarded_props if isinstance(payload.forwarded_props, dict) else {}
             requested = forwarded.get("agent") or default_agent()
             sdk = row["sdk"] if row else str(requested)
+            if sdk in self._reserved_sdks:
+                # Before any adapter is looked up (ADR 0185): a reserved sdk marks a conversation no
+                # agent may continue, whatever is registered. The caller was already authorized to
+                # write here, so the code tells them nothing they could not read.
+                await emit(RunErrorEvent(message="this conversation is read-only", code="read_only"))
+                return
             if adapter is not None and adapter.sdk != sdk:
                 await emit(RunErrorEvent(message="conversation adapter mismatch", code="adapter_mismatch"))
                 return
@@ -1436,7 +1468,10 @@ class AgentRuntime:
                                 hooks.on_turn_error(ctx, exc)
                             except Exception:
                                 logger.exception("turn-error hook failed (conversation=%s)", conversation_id)
-                        logger.exception("agent run failed (conversation=%s)", conversation_id)
+                        if isinstance(exc, RunFailure):  # the application's own, expected failure
+                            logger.warning("agent run failed: %s (conversation=%s)", exc.code, conversation_id)
+                        else:
+                            logger.exception("agent run failed (conversation=%s)", conversation_id)
                         error_event = _run_error_event(exc)
                         buffered.append(event_to_wire(error_event))
                         await emit(error_event)
@@ -1799,9 +1834,12 @@ class AgentRuntime:
         reply, ``unseen`` badging one they have not opened yet) is appended by whichever extension
         contributes sharing, through ``augment_conversation_list`` — so the section is simply
         absent on a server without one. The row shape is identical either way; owned rows come
-        first, and neither half sorts the other's.
+        first, and neither half sorts the other's. A row pinned to a reserved sdk lists as ``read``
+        (ADR 0185).
         """
-        return await _conversations.list_conversations(self.db, principal, hooks=await self._read_hooks())
+        return await _conversations.list_conversations(
+            self.db, principal, hooks=await self._read_hooks(), read_only_sdks=self._reserved_sdks
+        )
 
     def _begin_save(self, tenant_id: str, conversation_id: str) -> asyncio.Future:
         """A future a replay of this conversation waits on, settled once its turn is written."""
@@ -1832,7 +1870,8 @@ class AgentRuntime:
         organization while a live org link exists (ADR 0017); anyone else reads ``None``, same
         as a wrong id. ``permission`` tells a channel how much to enable — ``write`` means the
         caller may reply, ``read`` transcript only — and ``owned`` still gates the owner-only
-        affordances (rename, delete, ratings).
+        affordances (rename, delete, ratings). A conversation pinned to a reserved sdk reads as
+        ``read`` for its owner too, since no turn may be posted there (ADR 0185).
 
         A turn of this conversation still being saved is waited for (up to
         ``REPLAY_PERSIST_WAIT_S``): its reply has already reached the browser, and a replay read
@@ -1843,7 +1882,12 @@ class AgentRuntime:
         if not await self._await_pending_save(principal, conversation_id):
             return None
         return await _conversations.read_conversation(
-            self.db, principal, conversation_id, access=self.access, hooks=await self._read_hooks()
+            self.db,
+            principal,
+            conversation_id,
+            access=self.access,
+            hooks=await self._read_hooks(),
+            read_only_sdks=self._reserved_sdks,
         )
 
     async def _await_pending_save(self, principal: Principal, conversation_id: str) -> bool:
@@ -1882,7 +1926,22 @@ class AgentRuntime:
         """
         return await _conversations.rename_conversation(self.db, principal, conversation_id, title)
 
-    async def erase_conversation(self, principal: Principal, conversation_id: str) -> bool:
+    async def conversation_dependents(self, principal: Principal, conversation_id: str) -> list | None:
+        """The conversations extensions derived from an owned one (``Extension.dependents``), for
+        the owner to decide whether erasing the source should take them along. ``None`` for a
+        missing, erased or non-owned conversation; read-only (ADR 0184). Raises ``ErasureRefused``
+        when the erase would refuse this set (a dependent of another owner, too many)."""
+        return await _conversations.conversation_dependents(
+            self.db, principal, conversation_id, extensions=self.extensions
+        )
+
+    async def erase_conversation(
+        self,
+        principal: Principal,
+        conversation_id: str,
+        *,
+        dependents_fingerprint: str | None = None,
+    ) -> bool:
         """Erase an owned conversation, leaving a gravestone that refuses late persistence.
 
         Return ``False`` for a missing, erased or non-owned conversation. Run every installed
@@ -1890,13 +1949,26 @@ class AgentRuntime:
         erasing both histories, unreferenced blobs, and pending replication envelopes. A hook
         failure aborts the transaction and propagates to the caller.
 
+        ``dependents_fingerprint`` — the one ``conversation_dependents`` handed out with what the
+        owner was shown — is the owner's opt-in to erase, in the same transaction, the
+        conversations extensions derived from this one (``Extension.dependents``, ADR 0184). The
+        server resolves them itself, so a caller never names them, and refuses unless it resolves
+        that very set: nothing the owner was not shown is ever taken along. A dependent of another
+        owner, too many, or a changed set raises ``ErasureRefused`` and nothing is erased. Left
+        out, dependents stay.
+
         The constructor's ``erase_usage`` policy decides whether to preserve anonymous billing
         (``"tombstone"``, the default) or remove it (``"delete"``). A share grants no administration,
         and only anonymous principals may erase ownerless rows. Tenant scope always comes from
         the principal.
         """
         return await _conversations.erase_conversation(
-            self.db, principal, conversation_id, usage=self._erase_usage, extensions=self.extensions
+            self.db,
+            principal,
+            conversation_id,
+            usage=self._erase_usage,
+            extensions=self.extensions,
+            dependents_fingerprint=dependents_fingerprint,
         )
 
     async def read_blob(self, principal: Principal, blob_id: str) -> tuple[bytes, str] | None:

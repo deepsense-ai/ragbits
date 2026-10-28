@@ -14,7 +14,7 @@ from ag_ui.core.types import UserMessage as AguiUserMessage
 from memory_helpers import memory_full
 from pydantic_ai import Agent, AgentRunResultEvent
 from pydantic_ai.models.test import TestModel
-from rb2.core.adapter import TurnContext
+from rb2.adapters.pydantic import PydanticFunctionAdapter
 from rb2.core.adapter import RunFailure, TurnContext
 from rb2.core.events import SubagentProgress
 
@@ -127,3 +127,17 @@ async def test_passthrough_activity_events_reach_the_wire_and_usage_still_accoun
     # Usage still accounts both the sub-run and the final run.
     assert len(ctx.llm_calls) == 2
     assert ctx.usage["requests"] == 2
+
+
+async def test_an_application_failure_keeps_its_code_on_the_run_error():
+    """A function that fails with ``RunFailure`` ends the run with that code (ADR 0190)."""
+
+    async def fn(user_input, agui_history, agent_history, user_context, settings):
+        raise RunFailure("**The service is down.** Try again later.", code="hostapp.model_unreachable")
+        yield
+
+    events = await _collect(PydanticFunctionAdapter(fn=fn), _ctx())
+
+    error = next(event for event in events if event.type == EventType.RUN_ERROR)
+    assert error.code == "hostapp.model_unreachable"
+    assert error.message == "**The service is down.** Try again later."

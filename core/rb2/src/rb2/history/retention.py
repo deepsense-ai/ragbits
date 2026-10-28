@@ -68,6 +68,7 @@ purpose, because what it removes must still be readable back from the aggregate:
 
 from __future__ import annotations
 
+import hashlib
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -131,6 +132,53 @@ class Erased:
 #: erase transaction re-scoped to the extension's own namespace (``WriteView.scoped``), so its
 #: deletions commit atomically with the core erase.
 ExtensionEraser = Callable[[WriteView, str, str], "dict[str, int] | Erased | None"]
+
+
+@dataclass(frozen=True)
+class DependentConversation:
+    """A conversation an extension derived from another one and can name on request.
+
+    ``kind`` is the extension's own word for the relation (core never interprets it) and ``title``
+    what a person should read when asked whether to erase it too. The id is bare: a dependent
+    lives in the source's tenant by construction.
+    """
+
+    conversation_id: str
+    kind: str
+    title: str | None = None
+
+
+#: An extension's discovery hook: ``hook(view, tenant_id, conversation_id)`` → the conversations it
+#: derived from that one. Read-only, answered from the extension's own index. Core owns the safety
+#: rules (same owner, bounds), so a hook only *names* ids (ADR 0184).
+DependentsFinder = Callable[[ReadView, str, str], list[DependentConversation]]
+
+#: Most dependents one erase will take along. Past it the whole erase is refused, never trimmed:
+#: leaving a copy behind silently is the one outcome the user asked to avoid.
+MAX_ERASE_DEPENDENTS = 256
+
+#: Who may be taken along: ``owned(user_id)`` of a dependent's registry row. The serve layer passes
+#: the caller's own ownership rule, so a dependent counts as the owner's exactly when the caller
+#: could erase it alone; left out, a dependent must carry the source's ``user_id``.
+DependentOwnership = Callable[[str | None], bool]
+
+
+class ErasureRefused(Exception):
+    """An erase with dependents that core will not carry out: a dependent owned by someone else,
+    more of them than :data:`MAX_ERASE_DEPENDENTS`, or a set that no longer matches the one the
+    owner was shown. Raised inside the erase transaction, so nothing — the source included — is
+    erased; the listing raises it too, for the same set, so the owner learns before choosing.
+    A conflict, not a bad value: deliberately not a ``ValueError``."""
+
+
+def dependents_fingerprint(dependents: list[DependentConversation]) -> str:
+    """What names one set of dependents without listing them: the listing hands it out, and an
+    erase given it refuses unless it resolves the very same set, so nobody's conversation is taken
+    along that the owner was not shown (ADR 0184)."""
+    ids = sorted({dependent.conversation_id for dependent in dependents})
+    return hashlib.sha256("\n".join(ids).encode()).hexdigest()
+
+
 #: The tenant-scoped counterpart: one extension's sweep of everything it holds for a tenant.
 TenantEraser = Callable[[WriteView, str], dict[str, int]]
 
@@ -438,6 +486,54 @@ def purge_conversation_data(
     return counts
 
 
+def find_dependents(
+    view: ReadView,
+    tenant_id: str,
+    conversation_id: str,
+    finders: dict[str, DependentsFinder],
+    *,
+    owned: DependentOwnership | None = None,
+    expect: str | None = None,
+) -> list[DependentConversation]:
+    """The live conversations that ``finders`` derive from ``conversation_id``, owned by its owner.
+
+    Deduplicated in discovery order; the source itself, a dependent that is gone or already
+    erased, and one this view cannot see are dropped. ``owned`` decides whose a dependent is
+    (by default: the source's ``user_id``, exactly). A dependent of another owner is the
+    extension's bug and refuses with :class:`ErasureRefused` — in the listing as in the erase, so
+    the owner is told before choosing rather than shown a clean list every erase then refuses, and
+    no stranger's title is ever listed. More than :data:`MAX_ERASE_DEPENDENTS` live ones refuses
+    alike; the ids a hook names that are
+    already gone do not count, so a stale index never blocks an erase. ``expect`` — the
+    :func:`dependents_fingerprint` of what the owner was shown — refuses unless the live set is
+    that one; a source that is gone resolves nothing and is not checked (its erase is a no-op).
+
+    ``view`` must not be able to write: the hooks are handed it as is, so the erase passes
+    ``WriteView.read_only()`` rather than its core-scoped transaction.
+    """
+    source = view.get(CONVERSATIONS, (tenant_id, conversation_id))
+    if source is None or source["status"] == "deleted":
+        return []
+    named: dict[str, DependentConversation] = {}
+    for finder in finders.values():
+        for dependent in finder(view, tenant_id, conversation_id):
+            named.setdefault(dependent.conversation_id, dependent)
+    named.pop(conversation_id, None)
+    found: list[DependentConversation] = []
+    for dependent in named.values():
+        row = view.get(CONVERSATIONS, (tenant_id, dependent.conversation_id))
+        if row is None or row["status"] == "deleted":
+            continue
+        if not (owned(row["user_id"]) if owned is not None else row["user_id"] == source["user_id"]):
+            raise ErasureRefused("a dependent conversation belongs to someone else")
+        found.append(dependent)
+    if len(found) > MAX_ERASE_DEPENDENTS:
+        raise ErasureRefused(f"a conversation may have at most {MAX_ERASE_DEPENDENTS} dependents, found {len(found)}")
+    if expect is not None and dependents_fingerprint(found) != expect:
+        raise ErasureRefused("the derived conversations changed since they were listed")
+    return found
+
+
 def _erase_in(
     txn: WriteView,
     tenant_id: str,
@@ -446,10 +542,70 @@ def _erase_in(
     usage: str,
     extension_erasers: dict[str, ExtensionEraser] | None,
     replicating: bool,
+    dependent_finders: dict[str, DependentsFinder] | None = None,
+    dependents_owned: DependentOwnership | None = None,
+    dependents_fingerprint: str | None = None,
 ) -> dict[str, int]:
-    """The erase body, inside the caller's core-scoped write transaction. ``replicating`` is
-    whether the database has an aggregate (its outbox writer is installed) — without one no
-    ``erase`` command is queued (ADR 0027)."""
+    """Erase one conversation and, when ``dependent_finders`` is given, the conversations the
+    extensions derived from it — all inside the caller's core-scoped write transaction.
+
+    The dependents are discovered here, under the exclusive writer and before the source's own
+    hooks remove the indexes they read, so what is erased is exactly what existed at that instant;
+    given the listing's ``dependents_fingerprint``, an instant whose set differs from the one the
+    owner was shown refuses instead. Depth is one: a dependent's own dependents are not followed.
+    The source goes first — its gravestone makes a hook naming it back a no-op — then each
+    dependent gets the full erase of its own (and its own ``erase`` command, ADR 0033). The report
+    is the source's plus the dependents' per-table sums, ``conversation`` aside;
+    ``dependent_conversations`` says how many went.
+    """
+    dependents = (
+        []
+        if dependent_finders is None
+        else find_dependents(
+            txn.read_only(),
+            tenant_id,
+            conversation_id,
+            dependent_finders,
+            owned=dependents_owned,
+            expect=dependents_fingerprint,
+        )
+    )
+    counts = _erase_one_in(
+        txn,
+        tenant_id,
+        conversation_id,
+        usage=usage,
+        extension_erasers=extension_erasers,
+        replicating=replicating,
+    )
+    counts["dependent_conversations"] = 0
+    for dependent in dependents:
+        erased = _erase_one_in(
+            txn,
+            tenant_id,
+            dependent.conversation_id,
+            usage=usage,
+            extension_erasers=extension_erasers,
+            replicating=replicating,
+        )
+        counts["dependent_conversations"] += erased.pop("conversation")
+        for name, count in erased.items():
+            counts[name] = counts.get(name, 0) + count
+    return counts
+
+
+def _erase_one_in(
+    txn: WriteView,
+    tenant_id: str,
+    conversation_id: str,
+    *,
+    usage: str,
+    extension_erasers: dict[str, ExtensionEraser] | None,
+    replicating: bool,
+) -> dict[str, int]:
+    """The erase body of one conversation, inside the caller's core-scoped write transaction.
+    ``replicating`` is whether the database has an aggregate (its outbox writer is installed) —
+    without one no ``erase`` command is queued (ADR 0027)."""
     counts = {
         "agui_events": 0,
         "messages": 0,
@@ -576,6 +732,9 @@ def erase_conversation(
     *,
     usage: str = "tombstone",
     extension_erasers: dict[str, ExtensionEraser] | None = None,
+    dependent_finders: dict[str, DependentsFinder] | None = None,
+    dependents_owned: DependentOwnership | None = None,
+    dependents_fingerprint: str | None = None,
 ) -> dict[str, int]:
     """Erase one conversation completely — the deliberate, user-initiated "delete this chat".
 
@@ -613,6 +772,14 @@ def erase_conversation(
     ``{ext_id: ext.on_erase}``); each runs inside the erase transaction, scoped to its own
     namespace, and its counts are merged into the returned report.
 
+    ``dependent_finders`` (extension id → its ``dependents`` hook) opts this erase into taking the
+    conversations the extensions derived from this one along, in the same transaction — the caller
+    passes it only when the person chose that (ADR 0184). Omitted, dependents are left alone. A
+    dependent of another owner (``dependents_owned``, by default the source's ``user_id``), too
+    many of them, or a set whose :func:`dependents_fingerprint` is not the given
+    ``dependents_fingerprint`` raises :class:`ErasureRefused` and nothing is erased. The runtime
+    always passes the fingerprint of what the owner was shown; this primitive leaves it optional.
+
     Returns per-table counts; ``counts["conversation"] == 0`` means the conversation did not
     exist or was already erased (callers translate that to 404) — a repeated erase is a clean
     no-op.
@@ -627,6 +794,9 @@ def erase_conversation(
             usage=usage,
             extension_erasers=extension_erasers,
             replicating=db.outbox_writer is not None,
+            dependent_finders=dependent_finders,
+            dependents_owned=dependents_owned,
+            dependents_fingerprint=dependents_fingerprint,
         )
 
 
@@ -637,6 +807,9 @@ async def aerase_conversation(
     *,
     usage: str = "tombstone",
     extension_erasers: dict[str, ExtensionEraser] | None = None,
+    dependent_finders: dict[str, DependentsFinder] | None = None,
+    dependents_owned: DependentOwnership | None = None,
+    dependents_fingerprint: str | None = None,
 ) -> dict[str, int]:
     """Async surface of :func:`erase_conversation` for event-loop callers — one write
     transaction on a worker thread, queued through the database's fair writer gate."""
@@ -650,6 +823,9 @@ async def aerase_conversation(
             usage=usage,
             extension_erasers=extension_erasers,
             replicating=db.outbox_writer is not None,
+            dependent_finders=dependent_finders,
+            dependents_owned=dependents_owned,
+            dependents_fingerprint=dependents_fingerprint,
         ),
         CORE.module_id,
         replicate=False,

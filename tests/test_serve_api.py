@@ -26,9 +26,13 @@ from ag_ui.core import (
 from fastapi import APIRouter
 from fastapi.testclient import TestClient
 from rb2.core.adapter import AppCut, MemoryStamp
+from rb2.core.extension import Extension
+from rb2.history import retention
+from rb2.history.retention import DependentConversation
 from rb2.history.tables import (
     AGUI_EVENTS,
     CONVERSATIONS,
+    CORE,
     LLM_CALLS,
     MEMORY_JOURNAL,
     TURNS,
@@ -1279,6 +1283,159 @@ def test_delete_is_scoped_to_the_callers_tenant(client, monkeypatch, tenant):
 
     monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
     assert _delete_conversation(client, "conv-mine").status_code == 204
+
+
+@pytest.fixture
+def dependents_client(db_conn, tenant, monkeypatch):
+    """An app whose demo extension names, as dependents of a conversation, the rows whose registry
+    metadata says ``derived_from`` it — the test-only stand-in for an extension's own index."""
+
+    def derived_from(view, tenant_id, conversation_id):
+        return [
+            DependentConversation(key[1], "demo", row["title"])
+            for key, row in view.prefix(CONVERSATIONS, tenant_id)
+            if (row["metadata"] or {}).get("derived_from") == conversation_id
+        ]
+
+    monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
+    monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
+    app = build_fastapi_app(
+        adapters={"stub": StubAdapter()},
+        db=db_conn,
+        extensions={"web": WebChannel().extension(), "demo": Extension(id="demo", dependents=derived_from)},
+    )
+    with TestClient(app) as http:
+        http.post("/agui", json=_run_payload("src", "the source"))
+        http.post("/agui", json=_run_payload("dep", "the excerpt"))
+        with db_conn.write_sync(CORE.module_id) as txn:
+            row = txn.get(CONVERSATIONS, (tenant, "dep"))
+            row["metadata"] = {"derived_from": "src"}
+            txn.put(CONVERSATIONS, (tenant, "dep"), row)
+        yield http
+
+
+def _dependents(client, conversation_id: str, **params):
+    return client.get("/api/conversations/dependents", params={"conversation_id": conversation_id, **params})
+
+
+def test_dependents_route_lists_what_an_erase_could_take_along(dependents_client):
+    listed = _dependents(dependents_client, "src").json()["dependents"]
+
+    assert [(d["conversation_id"], d["kind"]) for d in listed] == [("dep", "demo")]
+    assert set(listed[0]) == {"conversation_id", "kind", "title"}
+    assert _dependents(dependents_client, "dep").json()["dependents"] == []
+    assert _replay(dependents_client, "dep").status_code == 200  # reading erased nothing
+
+
+def test_dependents_route_is_owner_only(dependents_client, monkeypatch):
+    assert _dependents(dependents_client, "nope").status_code == 404
+
+    monkeypatch.setenv("RAGBITS_USER_ID", "someone-else")
+    assert _dependents(dependents_client, "src").status_code == 404
+
+
+def test_dependents_route_past_the_bound_answers_the_erases_refusal(dependents_client, monkeypatch):
+    monkeypatch.setattr(retention, "MAX_ERASE_DEPENDENTS", 0)
+
+    response = _dependents(dependents_client, "src")
+
+    assert response.status_code == 409
+    assert "at most 0 dependents" in response.json()["detail"]
+
+
+def test_delete_without_the_flag_leaves_the_dependents(dependents_client):
+    assert _delete_conversation(dependents_client, "src").status_code == 204
+
+    assert _replay(dependents_client, "dep").status_code == 200
+
+
+def _delete_with_dependents(client, conversation_id: str, **params):
+    fingerprint = _dependents(client, conversation_id).json()["fingerprint"]
+    return client.delete(
+        "/api/conversations",
+        params={"conversation_id": conversation_id, "dependents": "true", "fingerprint": fingerprint, **params},
+    )
+
+
+def test_delete_with_the_listings_fingerprint_erases_the_dependents_in_the_same_request(dependents_client):
+    response = _delete_with_dependents(dependents_client, "src")
+
+    assert response.status_code == 204
+    assert _replay(dependents_client, "src").status_code == 404
+    assert _replay(dependents_client, "dep").status_code == 404
+
+
+@pytest.mark.parametrize(
+    "params",
+    [{"dependents": "true"}, {"fingerprint": "f1"}, {"dependents": "false", "fingerprint": "f1"}],
+    ids=["opt-in-without-fingerprint", "fingerprint-without-opt-in", "fingerprint-with-opt-out"],
+)
+def test_delete_wants_the_opt_in_and_the_fingerprint_together(dependents_client, params):
+    response = dependents_client.delete("/api/conversations", params={"conversation_id": "src", **params})
+
+    assert response.status_code == 422
+    assert _replay(dependents_client, "src").status_code == 200
+    assert _replay(dependents_client, "dep").status_code == 200
+
+
+def test_delete_ignores_dependent_ids_the_client_names(dependents_client, db_conn, tenant):
+    dependents_client.post("/agui", json=_run_payload("bystander", "not a dependent"))
+
+    response = _delete_with_dependents(dependents_client, "src", dependent_ids="bystander")
+
+    assert response.status_code == 204
+    assert _replay(dependents_client, "bystander").status_code == 200
+
+
+def test_a_dependent_of_another_owner_refuses_the_listing_and_the_delete(dependents_client, db_conn, tenant):
+    fingerprint = _dependents(dependents_client, "src").json()["fingerprint"]
+    with db_conn.write_sync(CORE.module_id) as txn:
+        row = txn.get(CONVERSATIONS, (tenant, "dep"))
+        row["user_id"] = "someone-else"
+        txn.put(CONVERSATIONS, (tenant, "dep"), row)
+
+    listing = _dependents(dependents_client, "src")
+    response = dependents_client.delete(
+        "/api/conversations", params={"conversation_id": "src", "dependents": "true", "fingerprint": fingerprint}
+    )
+
+    assert listing.status_code == 409  # told before choosing, and a stranger's title never listed
+    assert "belongs to someone else" in listing.json()["detail"]
+    assert response.status_code == 409
+    assert response.json()["detail"].endswith("nothing was erased")
+    assert _replay(dependents_client, "src").status_code == 200
+    assert _delete_conversation(dependents_client, "src").status_code == 204  # a plain erase still works
+
+
+def test_delete_refuses_dependents_derived_after_the_listing(dependents_client, db_conn, tenant):
+    fingerprint = _dependents(dependents_client, "src").json()["fingerprint"]
+    dependents_client.post("/agui", json=_run_payload("dep-2", "derived after the owner was asked"))
+    with db_conn.write_sync(CORE.module_id) as txn:
+        row = txn.get(CONVERSATIONS, (tenant, "dep-2"))
+        row["metadata"] = {"derived_from": "src"}
+        txn.put(CONVERSATIONS, (tenant, "dep-2"), row)
+
+    response = dependents_client.delete(
+        "/api/conversations", params={"conversation_id": "src", "dependents": "true", "fingerprint": fingerprint}
+    )
+
+    assert response.status_code == 409
+    assert "changed since they were listed" in response.json()["detail"]
+    for cid in ("src", "dep", "dep-2"):
+        assert _replay(dependents_client, cid).status_code == 200
+
+
+def test_an_anonymous_caller_takes_its_ownerless_dependents_along(dependents_client, db_conn, tenant):
+    with db_conn.write_sync(CORE.module_id) as txn:  # the source predates owner stamping
+        row = txn.get(CONVERSATIONS, (tenant, "src"))
+        row["user_id"] = None
+        txn.put(CONVERSATIONS, (tenant, "src"), row)
+
+    assert [d["conversation_id"] for d in _dependents(dependents_client, "src").json()["dependents"]] == ["dep"]
+    response = _delete_with_dependents(dependents_client, "src")
+
+    assert response.status_code == 204
+    assert _replay(dependents_client, "dep").status_code == 404
 
 
 def test_rename_conversation_end_to_end(client):

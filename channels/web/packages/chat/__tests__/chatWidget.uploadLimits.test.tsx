@@ -44,7 +44,7 @@ describe('upload limits follow the server config', () => {
         render(<ChatWidget url="http://api.test/agui" token="embed-token" variant="full" />)
 
         await waitFor(() => expect(attach()).toBeInTheDocument())
-        expect(fileInput()).toHaveAttribute('accept', 'image/png,application/pdf')
+        expect(fileInput()).toHaveAttribute('accept', 'image/png,application/pdf,.pdf,.png')
     })
 
     it.each([
@@ -68,7 +68,7 @@ describe('upload limits follow the server config', () => {
                 uploadLimits={{ maxSizeBytes: 10, maxAttachments: 1, allowedMimeTypes: ['text/plain'] }}
             />
         )
-        await waitFor(() => expect(fileInput()).toHaveAttribute('accept', 'text/plain'))
+        await waitFor(() => expect(fileInput()).toHaveAttribute('accept', 'text/plain,.txt'))
 
         rerender(<ChatWidget url="http://api.test/agui" token="embed-token" variant="full" uploadLimits={null} />)
         expect(attach()).not.toBeInTheDocument()

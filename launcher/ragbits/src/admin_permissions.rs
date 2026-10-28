@@ -7,7 +7,7 @@
 //! reach what. Roles, by contrast, are rows an operator writes freely (`crate::admin_roles`): they
 //! are combinations of these names, and a combination is exactly the thing that has no fixed set.
 //!
-//! Built-in route gates below and signed extension declarations form one catalogue (ADR 0188).
+//! Built-in route gates below and signed extension declarations form one catalogue (ADR 0195).
 //! A terminal wildcard grants descendants. Each entry declares whether it can be narrowed to
 //! projects; a wildcard can be narrowed only if all of its declared descendants can be.
 //! `GET /api/permissions` publishes both actions and branches to the role and override editors.

@@ -28,7 +28,7 @@ function ctxWith(slots: Partial<ChatPluginUiContext['slots']>): ChatPluginUiCont
         readOnly: false,
         sharedWithMe: false,
         openedConversation: null,
-        slots: { headerActions: null, headerCenter: null, sidebar: null, menu: null, composerAbove: null, ...slots },
+        slots: { headerActions: null, headerCenter: null, sidebar: null, menu: null, composerAbove: null, dock: null, ...slots },
         setFeedback: () => {},
         setSlashCommands: () => {},
         onAuthError: () => {},
@@ -64,6 +64,30 @@ describe('search plugin placement', () => {
         render(<Ui ctx={ctxWith({})} />)
         fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
         expect(screen.getByTestId('conversation-search')).toBeInTheDocument()
+    })
+
+    it('offers the rows of a searchable section by title, and not those of any other section', async () => {
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async () =>
+                new Response(
+                    JSON.stringify({
+                        conversations: [{ conversation_id: 'c1', title: 'Plain chat' }],
+                        sections: [
+                            { id: 'reports', title: 'Reports', searchable: true, conversations: [{ conversation_id: 'r1', title: 'Report on Warsaw' }] },
+                            { id: 'hidden', title: 'Hidden', conversations: [{ conversation_id: 'h1', title: 'Hidden Warsaw' }] },
+                        ],
+                    }),
+                    { status: 200 }
+                )
+            )
+        )
+        render(<Ui ctx={ctxWith({})} />)
+        fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
+
+        expect(await screen.findByText('Report on Warsaw')).toBeInTheDocument()
+        expect(screen.getByText('Plain chat')).toBeInTheDocument()
+        expect(screen.queryByText('Hidden Warsaw')).toBeNull()
     })
 
     it('renders nothing while the feature is off', () => {

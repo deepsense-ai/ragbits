@@ -49,6 +49,22 @@ class TurnHooks:
     - ``augment_conversation_list`` / ``augment_conversation`` — awaited on the conversation read
       paths with the :class:`rb2.db.Database`; both return the (possibly modified) payload.
       A read has no agent, so these run for every installed extension in id order.
+      ``augment_conversation_list`` may also add ``payload["sections"]`` (ADR 0183): a list of
+      ``{"id", "title", "conversations", "actions"?, "delete_hint"?, "placement"?, "collapsible"?,
+      "collapsed"?, "searchable"?}`` — a named group the sidebar renders after the owned list (``placement:
+      "after_owned"``, the default) or after "shared with you" (``"after_shared"``). Its
+      ``conversations`` rows have core's row shape and are **moved**, not copied: remove them from
+      ``payload["conversations"]`` so no row shows twice. Whichever side of ``shares`` the hook runs
+      on, owned rows get their reach stamped, in the list and in sections alike. ``actions`` narrows
+      what the sidebar offers on the section's owned rows (any of ``"delete"``, ``"rename"``,
+      ``"share"``; default ``["delete"]``); a row shared with the caller stays a shared row, with no
+      management actions. ``delete_hint`` is extra text in the delete confirmation.
+      ``collapsible: true`` turns the heading into a disclosure; ``collapsed: true`` is its initial
+      state (both default false) — the reader's own choice is remembered per section ``id``, so pick
+      one no other extension would, and it wins; the section opens while the open conversation is
+      inside it. ``searchable: true`` lets conversation search reach the section's rows, by title
+      and by content; absent or false, they are on the sidebar but not searched. Append to an
+      existing ``payload.get("sections", [])`` rather than replacing it.
     """
 
     def turn_scope(self, ctx: TurnContext) -> AbstractContextManager[None]:

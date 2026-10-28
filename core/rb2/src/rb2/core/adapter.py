@@ -113,6 +113,23 @@ class ContextWindowExceededError(RuntimeError):
     runs against it."""
 
 
+class RunFailure(RuntimeError):
+    """A turn failure the application words itself, with its own error code.
+
+    The serve app maps it to a RUN_ERROR with the exception text verbatim and ``code`` (an adapter
+    that reports errors itself, such as the Pydantic AI one, carries the code too), so a host's
+    chat can tell its application's own messages apart by code and render them as it chooses.
+    Raise it with a message written for the end user. The code is namespaced (``hostapp.budget``),
+    so it can never be one of core's own codes, which the widget gives meaning to."""
+
+    def __init__(self, message: str, *, code: str) -> None:
+        namespace, _, name = code.partition(".")
+        if not namespace or not name:
+            raise ValueError(f"A RunFailure code is namespaced as '<application>.<name>', not {code!r}")
+        super().__init__(message)
+        self.code = code
+
+
 class MemoryPolicy(Enum):
     """Who persists a conversation's agent memory — the adapter's answer, declared up front.
 

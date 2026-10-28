@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { HistoryApiError, HistoryClient } from '../src/history'
+import { HistoryApiError, HistoryClient, replayEntries, type ReplayTurn } from '../src/history'
 
 function mockFetch(status: number, body?: unknown) {
     const fn = vi.fn(async () => new Response(body === undefined ? null : JSON.stringify(body), { status }))
@@ -39,6 +39,73 @@ describe('HistoryClient.delete', () => {
         await expect(
             new HistoryClient({ baseUrl: 'http://x' }).delete('c1')
         ).rejects.toThrow('HTTP 500')
+    })
+})
+
+describe('HistoryClient.delete with dependents', () => {
+    const listing = { dependents: [{ conversation_id: 'e1', kind: 'demo', title: 'An excerpt' }], fingerprint: 'f1' }
+
+    it('sends the opt-in with the listing fingerprint and never a dependent id', async () => {
+        const fetchMock = mockFetch(204)
+        await new HistoryClient({ baseUrl: 'http://x' }).delete('c1', { withDependents: listing })
+        expect(fetchMock).toHaveBeenCalledWith(
+            'http://x/api/conversations?conversation_id=c1&dependents=true&fingerprint=f1',
+            expect.anything()
+        )
+    })
+
+    it('sends no flag when the option is absent', async () => {
+        const fetchMock = mockFetch(204)
+        await new HistoryClient({ baseUrl: 'http://x' }).delete('c1', {})
+        expect(fetchMock).toHaveBeenCalledWith('http://x/api/conversations?conversation_id=c1', expect.anything())
+    })
+
+    it('surfaces a refused erase', async () => {
+        mockFetch(409)
+        await expect(
+            new HistoryClient({ baseUrl: 'http://x' }).delete('c1', { withDependents: listing })
+        ).rejects.toThrow('HTTP 409')
+    })
+
+    it('carries the server reason and status of a refused erase', async () => {
+        mockFetch(409, { detail: 'a dependent conversation belongs to someone else; nothing was erased' })
+        const refused = new HistoryClient({ baseUrl: 'http://x' }).delete('c1', { withDependents: listing })
+        await expect(refused).rejects.toBeInstanceOf(HistoryApiError)
+        await expect(refused).rejects.toMatchObject({
+            status: 409,
+            message: 'a dependent conversation belongs to someone else; nothing was erased',
+        })
+    })
+
+    it('throws on 404: a source already gone took no dependents along', async () => {
+        mockFetch(404, { detail: 'unknown conversation' })
+        await expect(
+            new HistoryClient({ baseUrl: 'http://x' }).delete('c1', { withDependents: listing })
+        ).rejects.toMatchObject({ status: 404 })
+    })
+})
+
+describe('HistoryClient.dependentsListing', () => {
+    it('returns the dependents with the fingerprint that names them', async () => {
+        const dependents = [{ conversation_id: 'e1', kind: 'demo', title: 'An excerpt' }]
+        const fetchMock = mockFetch(200, { dependents, fingerprint: 'f1' })
+        const listing = await new HistoryClient({ baseUrl: 'http://x' }).dependentsListing('conv/1')
+        expect(listing).toEqual({ dependents, fingerprint: 'f1' })
+        expect(fetchMock).toHaveBeenCalledWith('http://x/api/conversations/dependents?conversation_id=conv%2F1', expect.anything())
+    })
+
+    it('throws a HistoryApiError for a conversation the caller does not own', async () => {
+        mockFetch(404, { detail: 'unknown conversation' })
+        await expect(new HistoryClient({ baseUrl: 'http://x' }).dependentsListing('c1')).rejects.toMatchObject({
+            status: 404,
+        })
+    })
+
+    it('throws a HistoryApiError for a set the erase would refuse', async () => {
+        mockFetch(409, { detail: 'a dependent conversation belongs to someone else' })
+        await expect(new HistoryClient({ baseUrl: 'http://x' }).dependentsListing('c1')).rejects.toMatchObject({
+            status: 409,
+        })
     })
 })
 
@@ -124,6 +191,24 @@ describe('HistoryClient.reportBug', () => {
         expect(filed.shared_conversation_id).toBe('c-copy')
     })
 
+    it('fails with the status, the server\'s reason and how long to wait', async () => {
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(
+                async () =>
+                    new Response(JSON.stringify({ detail: 'too many bug reports' }), {
+                        status: 429,
+                        headers: { 'Retry-After': '3600' },
+                    })
+            )
+        )
+        const failure = await new HistoryClient({ baseUrl: 'http://x' })
+            .reportBug({ kind: 'bug', description: 'wrong' })
+            .catch((error: unknown) => error)
+        expect(failure).toBeInstanceOf(HistoryApiError)
+        expect(failure).toMatchObject({ status: 429, message: 'too many bug reports', retryAfterSeconds: 3600 })
+    })
+
     it('leaves message_ids out when nothing is selected, so an older server still takes the report', async () => {
         const fetchMock = mockFetch(201, { id: 4 })
         const client = new HistoryClient({ baseUrl: 'http://x' })
@@ -132,6 +217,31 @@ describe('HistoryClient.reportBug', () => {
         for (const call of fetchMock.mock.calls) {
             expect(JSON.parse(String((call as unknown as [string, RequestInit])[1].body))).not.toHaveProperty('message_ids')
         }
+    })
+})
+
+describe('HistoryClient.previewReportExcerpt', () => {
+    it('posts the selection and hands back turns the replay fold can render', async () => {
+        const turns = [
+            {
+                turn_index: 0,
+                user: { message_id: 'u1', content: 'hi' },
+                events: [{ type: 'TEXT_MESSAGE_CONTENT', messageId: 'a1', delta: 'hello' }],
+            },
+        ] as ReplayTurn[]
+        const fetchMock = mockFetch(200, { turns })
+        const preview = await new HistoryClient({ baseUrl: 'http://x' }).previewReportExcerpt('c1', ['u1'])
+        const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+        expect(url).toBe('http://x/api/bug-reports/excerpt-preview')
+        expect(JSON.parse(String(init.body))).toEqual({ conversation_id: 'c1', message_ids: ['u1'] })
+        expect(preview.turns).toEqual(turns)
+        expect(preview.entries).toEqual(replayEntries(turns))
+        expect(preview.entries.length).toBeGreaterThan(0)
+    })
+
+    it('throws on a refusal instead of previewing nothing', async () => {
+        mockFetch(404, { detail: 'unknown conversation' })
+        await expect(new HistoryClient({ baseUrl: 'http://x' }).previewReportExcerpt('c1', ['u1'])).rejects.toThrow()
     })
 })
 
@@ -392,4 +502,72 @@ it('keeps replay requests under the app prefix and refuses a cancelled load', as
     controller.abort()
     await expect(client.load('conv/two', controller.signal)).rejects.toMatchObject({ name: 'AbortError' })
     expect(fetchMock).not.toHaveBeenCalled()
+})
+
+describe('HistoryClient.listWithSections', () => {
+    const section = {
+        id: 'reports',
+        title: 'Reports',
+        conversations: [{ conversation_id: 'r1', title: 'Excerpt', owned: true }],
+        delete_hint: 'Reviewers lose access.',
+    }
+
+    it('parses sections beside the flat list, and list() stays the flat rows only', async () => {
+        mockFetch(200, { conversations: [{ conversation_id: 'c1' }], sections: [section] })
+        const listing = await new HistoryClient({ baseUrl: 'http://x' }).listWithSections()
+        expect(listing.conversations.map((r) => r.conversationId)).toEqual(['c1'])
+        expect(listing.sections).toMatchObject([
+            {
+                id: 'reports',
+                title: 'Reports',
+                actions: ['delete'],
+                deleteHint: 'Reviewers lose access.',
+                placement: 'after_owned',
+            },
+        ])
+        expect(listing.sections[0].conversations.map((r) => r.conversationId)).toEqual(['r1'])
+
+        mockFetch(200, { conversations: [{ conversation_id: 'c1' }], sections: [section] })
+        const rows = await new HistoryClient({ baseUrl: 'http://x' }).list()
+        expect(rows.map((r) => r.conversationId)).toEqual(['c1'])
+    })
+
+    it('keeps the known actions and ignores the unknown ones', async () => {
+        mockFetch(200, { conversations: [], sections: [{ ...section, actions: ['rename', 'explode', 'delete'] }] })
+        const { sections } = await new HistoryClient({ baseUrl: 'http://x' }).listWithSections()
+        expect(sections[0].actions).toEqual(['delete', 'rename'])
+    })
+
+    it.each([undefined, null, 'reports', 7, {}, [null, 3, { id: 'no-title' }, { title: 'no-id' }]])(
+        'ignores malformed sections without throwing (%j)',
+        async (sections) => {
+            mockFetch(200, { conversations: [{ conversation_id: 'c1' }], sections })
+            const listing = await new HistoryClient({ baseUrl: 'http://x' }).listWithSections()
+            expect(listing.conversations).toHaveLength(1)
+            expect(listing.sections).toEqual([])
+        },
+    )
+
+    it('treats a section whose rows are not a list as empty', async () => {
+        mockFetch(200, { conversations: [], sections: [{ id: 'a', title: 'A', conversations: 'nope' }] })
+        const { sections } = await new HistoryClient({ baseUrl: 'http://x' }).listWithSections()
+        expect(sections[0].conversations).toEqual([])
+    })
+
+    it('reads collapsible, collapsed and searchable, and falls back to false for anything else', async () => {
+        mockFetch(200, {
+            conversations: [],
+            sections: [
+                { ...section, collapsible: true, collapsed: true, searchable: true },
+                { ...section, id: 'b', collapsible: 'yes', collapsed: 1, searchable: 'true' },
+                { ...section, id: 'c' },
+            ],
+        })
+        const { sections } = await new HistoryClient({ baseUrl: 'http://x' }).listWithSections()
+        expect(sections.map((s) => [s.collapsible, s.collapsed, s.searchable])).toEqual([
+            [true, true, true],
+            [false, false, false],
+            [false, false, false],
+        ])
+    })
 })

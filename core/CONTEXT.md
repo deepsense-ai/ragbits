@@ -204,6 +204,13 @@ The registration name an adapter answers to — what `init_agent` registers, wha
 is pinned to, the roster unit. The launcher's *agent* is a different word (Serving & Ops).
 _Avoid_: `sdk` (the column name), project, model, bot
 
+**Reserved sdk**:
+An `sdk` an extension declares (`Extension.reserved_sdks`, spelled under `ragbits.`) for conversations
+no agent may continue, such as a report excerpt (ADR 0185). The runtime refuses a turn on one
+(`read_only`) before any adapter is looked up and refuses to open with an agent registered under
+one; every read reports such a conversation as `read`, its owner's included.
+_Avoid_: read-only agent, disabled agent, archived conversation
+
 **Model provider**:
 The LLM vendor behind an SDK for one call; it may change mid-conversation without changing the
 agent.
@@ -286,7 +293,9 @@ conversation's)
 The deliberate deletion of one conversation or one tenant scope — both histories, blobs,
 extension state and shares — leaving a gravestone behind. An extension's own rows are reached
 through its `on_erase` (conversation) or `on_tenant_erase` (tenant) hook, inside the same
-transaction; core never deletes another namespace's rows directly.
+transaction; core never deletes another namespace's rows directly. An extension may also name the
+conversations it **derived** from one (`Extension.dependents`); the owner chooses per delete
+whether the erase takes them along, in the same transaction (ADR 0184).
 _Avoid_: delete (soft), purge, wipe
 
 **Access policy**:

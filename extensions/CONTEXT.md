@@ -240,14 +240,22 @@ The text-only tail of an owned conversation a delivery sees only when the filer 
 "include this conversation"; `None` otherwise, and nothing is read. When the filer also
 selected messages it is exactly the turns holding them — never the tail, and empty when none
 resolves.
-_Avoid_: excerpt (bare), conversation dump, attachment
+_Avoid_: excerpt (that is a conversation, not a delivery's text), conversation dump, attachment
 
 **Message selection**:
 The `message_ids` a report names to share part of a conversation: user or assistant message ids
 the server resolves to turns, the turn being the unit shared. It is consent to those turns only;
 a delivery or console link that would reach the rest does not act on it.
-_Avoid_: excerpt (that is an application's copy of the turns), partial transcript, `message_id`
+_Avoid_: excerpt (that is the copy a selection is shared as), partial transcript, `message_id`
 (the single message a report is *about*)
+
+**Excerpt**:
+The conversation a selected report is shared as (ADR 0185): the selected turns copied, under an
+**excerpt policy** (an allowlist of events and fields), into a new conversation the filer owns and
+the reviewers are invited to, never the source. It is read-only for everyone, because its sdk is
+reserved; it is listed in the filer's "Reports by you" section, outlives its source unless the
+owner erases both, and erasing it takes the share back.
+_Avoid_: snippet, partial share, copy (bare), the source
 
 ### files
 
@@ -370,17 +378,48 @@ The seam a memory's text passes through on the way to and from the database; con
 what turns the feature on, and enabling without one refuses to boot.
 _Avoid_: encryption key (bare), codec (that is ADR 0082's whole-record seam)
 
-**Memory proposal**:
-What a turn on a channel the policy *proposes on* (Slack) would remember — validated and
-deduplicated, emitted as one live `memory.proposed` event instead of stored — and stored only when
-the person accepts it, validated again then (ADR 0179). The web channel stores and shows an undo;
-a channel with no memory panel asks first.
-_Avoid_: pending memory, suggestion, candidate (one entry of a proposal is a candidate)
-
 **Memory switch**:
-The user's own on/off, and a per-conversation opt-out beneath it; off stops injection and
-extraction together and deletes nothing.
+The user's own setting — on or off, with a consent mode kept beside it — and a per-conversation
+opt-out beneath it; off stops injection and extraction together and deletes nothing.
 _Avoid_: preference, toggle, disable (bare)
+
+**Consent mode**:
+What happens to a turn's candidates: `ask` stores them as memory proposals the user saves or
+dismisses, `auto` saves them at once. The deployment sets the default and the allowed modes; the
+user picks within them. Off is the memory switch, never a consent mode.
+_Avoid_: opt-in, opt-out (user-facing words for the two modes, not names in code), approval mode
+
+**Memory proposal**:
+A candidate waiting for the person's answer before it is stored. In `ask` mode it is stored itself:
+owner-keyed, its text encrypted, expiring after a week, dropped with the conversation that produced
+it (ADR 0191). On a channel the policy *proposes on* (Slack) it is live only: one `memory.proposed`
+event carries the turn's candidates, and what the person accepts is validated again and stored
+(ADR 0179).
+_Avoid_: pending memory, suggestion, draft, candidate (one entry of a proposal is a candidate)
+
+**Shareable memory**:
+A memory its owner lets group turns use. Every memory starts private, used only in its owner's own
+conversations.
+_Avoid_: public memory, team memory, visible
+
+**Group turn**:
+A turn people besides the user see: on a channel the memory policy shares, or a guest's turn in a
+conversation someone else owns. It renders only shareable memories, saves nothing, and carries a
+`memory.group_turn` marker block so an application's prompt can say so.
+_Avoid_: shared turn (bare), channel turn, public turn
+
+**Withheld text**:
+A text Ragbits's own checks keep out of memory: blank, a credential the core screen recognizes, a
+text that names a password, PIN or key, or the core's redaction placeholder (ADR 0192). The service
+drops a withheld candidate, and the store refuses every write of it.
+_Avoid_: secret (bare — blank text and placeholders are withheld too), blocked memory, filtered
+
+**Memory screen**:
+`MemoryPolicy.screen`, the application's redaction of one memory text before it is offered or
+written: a turn's candidate, text typed in the panel, or a proposal being saved. It returns a
+message naming the kinds of thing it found, quoting none of the text, or nothing to keep the text, and a text it cannot judge is kept
+nowhere (ADR 0192). It runs after Ragbits's withheld-text checks.
+_Avoid_: typed-text screen, withheld markers, content filter
 
 ### search
 

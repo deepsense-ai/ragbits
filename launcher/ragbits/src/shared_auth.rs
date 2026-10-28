@@ -28,7 +28,7 @@ pub struct ApplicationIdentity {
     #[serde(default)]
     pub email_verified: bool,
     pub full_name: String,
-    /// The console role the application asserts for this sign-in (ADR 0188).
+    /// The console role the application asserts for this sign-in (ADR 0195).
     /// Absent, the application has no opinion and the account's role stands;
     /// empty, the person holds no console role.
     #[serde(default, skip_serializing_if = "Option::is_none")]

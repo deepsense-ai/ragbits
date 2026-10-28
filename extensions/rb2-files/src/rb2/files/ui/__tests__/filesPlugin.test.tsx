@@ -46,7 +46,7 @@ const context = (over: Partial<ChatPluginUiContext> = {}): { ctx: ChatPluginUiCo
         readOnly: false,
         sharedWithMe: false,
         openedConversation: null,
-        slots: { headerActions: header, headerCenter: null, sidebar: null, menu: null, composerAbove: null },
+        slots: { headerActions: header, headerCenter: null, sidebar: null, menu: null, composerAbove: null, dock: null },
         setFeedback: () => {},
         setSlashCommands: () => {},
         onAuthError: vi.fn(),

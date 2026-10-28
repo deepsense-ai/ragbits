@@ -273,12 +273,19 @@ def test_a_selection_never_shows_a_turn_outside_it(selecting):
     assert all(f"question {n}" not in text for n in (1, 3, 4))
 
 
-def test_a_selection_that_resolves_to_nothing_shares_an_empty_transcript_never_the_tail(selecting):
+def test_a_selection_that_resolves_to_nothing_is_refused_never_shared_as_the_tail(selecting):
     client, recorder = selecting
-    _file(client, "conv-s", ["no-such-message", "answer to question 4"])
-    report, transcript, _ = recorder.calls[0]
-    assert report.message_ids == ("no-such-message", "answer to question 4")
-    assert transcript is not None and transcript.turns == () and transcript.as_text() == ""
+    response = client.post(
+        "/api/bug-reports",
+        json={
+            "description": "wrong",
+            "conversation_id": "conv-s",
+            "include_conversation": True,
+            "message_ids": ["no-such-message", "answer to question 4"],
+        },
+    )
+    assert response.status_code == 422
+    assert recorder.calls == []
 
 
 def test_a_selection_is_not_truncated_to_max_transcript_turns(selecting):
@@ -318,7 +325,9 @@ def test_a_selection_over_the_character_cap_is_refused_and_not_filed(db_conn, te
         assert len(view.prefix(REPORTS, tenant)) == 1
 
 
-def test_a_selection_is_refused_where_every_delivery_shares_the_whole_conversation(db_conn, tenant, anon_env):
+def test_a_selection_is_filed_where_every_delivery_is_a_reviewer_share(db_conn, tenant, anon_env):
+    # ADR 0180 refused this with a 422 while a ReviewerShare could only share the whole conversation;
+    # it now shares an excerpt of the selection (ADR 0185), so the report is filed.
     app = _app(db_conn, {"stub": TurnsAdapter()}, deliveries=[ReviewerShare(["a@example.com"])])
     with TestClient(app) as client:
         client.post("/agui", json=_turn("conv-r", "u1", "question 1"))
@@ -331,9 +340,9 @@ def test_a_selection_is_refused_where_every_delivery_shares_the_whole_conversati
                 "message_ids": ["u1"],
             },
         )
-    assert response.status_code == 422
+    assert response.status_code == 201
     with db_conn.read() as view:
-        assert view.prefix(REPORTS, tenant) == []
+        assert len(view.prefix(REPORTS, tenant)) == 1
 
 
 def test_without_a_selection_the_tail_rule_is_unchanged(selecting):
@@ -403,16 +412,26 @@ def test_the_default_extension_has_no_delivery_and_publishes_its_wording(db_conn
     assert config["max_chars"] == 10_000
     assert config["kinds"] == ["bug", "feedback"]
     assert config["selection"] is True
+    assert "excerpt_preview" not in config
 
 
-def test_selection_is_published_only_where_a_delivery_can_share_one(db_conn, tenant, anon_env):
+def test_the_excerpt_preview_is_published_only_where_a_reviewer_share_makes_excerpts(db_conn, tenant, anon_env):
+    app = _app(db_conn, {"stub": StubAdapter()}, deliveries=[ReviewerShare(["qa@acme.com"])])
+    with TestClient(app) as client:
+        config = client.get("/api/config").json()["features"]["bugreports"]
+    assert config["excerpt_preview"] is True
+
+
+def test_selection_is_published_whatever_the_deliveries_since_a_reviewer_share_makes_an_excerpt(
+    db_conn, tenant, anon_env
+):
     def published(deliveries) -> bool:
         app = _app(db_conn, {"stub": StubAdapter()}, deliveries=deliveries)
         with TestClient(app) as client:
             return client.get("/api/config").json()["features"]["bugreports"]["selection"]
 
     assert published([]) is True
-    assert published([ReviewerShare(["qa@acme.com"])]) is False
+    assert published([ReviewerShare(["qa@acme.com"])]) is True
     assert published([ReviewerShare(["qa@acme.com"]), SlackMessage("#feedback", token="t")]) is True
 
 
@@ -675,8 +694,9 @@ async def test_reviewer_share_never_shares_the_whole_conversation_for_a_selectio
     delivery = ReviewerShare(["qa@acme.com"]).bind(db_conn)
     with caplog.at_level(logging.WARNING, logger="serve"):
         result = await delivery(_filed(tenant, consent=True, message_ids=("m1",)), None, prior=())
-    assert result is None
-    assert "report 7" in caplog.text and "selected 1 message" in caplog.text
+    assert result.extra == {"shared": 0}
+    assert shared_conversation_id([result]) is None
+    assert "report 7" in caplog.text and "nothing was shared" in caplog.text
     with db_conn.read() as view:
         assert view.prefix(PENDING_SHARES, tenant, "conv-x") == []
 
@@ -740,7 +760,7 @@ def test_no_delivery_sharing_a_conversation_leaves_shared_conversation_id_null(r
     assert shared_conversation_id(results) is None
 
 
-def test_reviewer_share_answers_the_source_conversation_for_a_whole_share_and_null_for_a_declined_one(
+def test_reviewer_share_answers_the_source_for_a_whole_share_and_the_excerpt_for_a_selection(
     db_conn, tenant, monkeypatch
 ):
     monkeypatch.setenv("RAGBITS_TENANT_ID", tenant)
@@ -754,6 +774,16 @@ def test_reviewer_share_answers_the_source_conversation_for_a_whole_share_and_nu
             "/api/bug-reports",
             json={"description": "broken", "conversation_id": "conv-w", "include_conversation": True},
         )
+        partial = client.post(
+            "/api/bug-reports",
+            json={
+                "description": "broken",
+                "conversation_id": "conv-w",
+                "include_conversation": True,
+                "message_ids": ["u1"],
+            },
+        )
         declined = client.post("/api/bug-reports", json={"description": "broken", "conversation_id": "conv-w"})
     assert whole.json()["shared_conversation_id"] == "conv-w"
+    assert partial.json()["shared_conversation_id"] not in (None, "conv-w")
     assert declined.json()["shared_conversation_id"] is None

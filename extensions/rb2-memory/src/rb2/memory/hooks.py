@@ -5,18 +5,26 @@ Six moments, each doing the least it can while holding the least it can:
 - ``before_turn`` reads the corpus and renders it (one read snapshot), stashing the result on
   ``ctx.extras["memory"]``. A failure is logged and the turn runs without memory. When the turn
   has user text it also starts extraction as a task: the extractor needs only that text and the
-  corpus just read, so its model call overlaps the agent's reply instead of following it.
+  corpus just read, so its model call overlaps the agent's reply instead of following it. A group
+  turn — on a channel the policy shares, or by a guest in someone else's conversation — renders
+  only the user's shareable entries and starts no extraction (ADR 0193).
 - the capability's ``for_turn`` hands the model what ``before_turn`` rendered — no second read.
 - ``in_commit`` bumps injection telemetry for the rendered entries inside the turn transaction:
   cheap, own namespace, and atomic with the turn.
-- ``after_commit`` uses that extraction only if it read the text the turn was committed with. An
-  application's persistence policy may have redacted the user text since (ADR 0083), and memory
-  must not keep what the record does not: then the early result is dropped and extraction runs
-  again on the committed text. It then validates, deduplicates and persists the candidates —
-  after checking again that memory applies, since the user may have switched it off mid-turn —
-  and emits one ``memory.saved`` event per stored entry, so the user sees what landed and can
-  undo it. All of it runs under the epilogue budget, and the extraction's model calls are billed
-  however it ends (ADR 0163).
+- ``after_commit`` takes that extraction, which read the user's text as written. The policy's
+  screen then judges every candidate's own text before it is offered or written (ADR 0192), so
+  memory keeps nothing the application's redaction finds, whatever its persistence policy did to
+  the record (ADR 0083). It settles the candidates by the user's consent mode — after checking
+  again that memory applies, since the user may have switched it off mid-turn. In
+  ``auto`` it validates, deduplicates and stores them and emits one ``memory.saved`` event per
+  stored entry, so the user sees what landed and can undo it; in ``ask`` it stores them as
+  proposals and emits one ``memory.proposed`` event each, so the user can save or dismiss them
+  (ADR 0191). Whatever either screen kept nowhere is announced too, one ``memory.withheld`` event
+  per reason, so the person learns the memory was not saved. A channel the policy names as proposing
+  skips the consent mode: what the turn
+  would remember goes out as one ``memory.proposed`` event for the channel to ask about (ADR 0179).
+  All of it runs under the epilogue budget, and the extraction's model calls are billed however it
+  ends (ADR 0163).
 - ``on_turn_abandoned`` — a turn that will not reach ``after_commit`` — cancels the extraction
   and bills what it already spent. Extraction writes nothing, so such a turn stores nothing.
 
@@ -29,7 +37,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from ag_ui.core import CustomEvent
@@ -37,7 +45,7 @@ from rb2.core.capability import Capability
 from rb2.core.hooks import TurnHooks
 from rb2.core.usage import bind_llm_call_sink, record_llm_calls, reset_llm_call_sink
 
-from .model import MemoryCandidate, MemoryEntry, MemoryTurn
+from .model import MemoryCandidate, MemoryEntry, MemoryProposal, MemoryTurn
 from .service import MemoryService, PreparedMemory
 from .store import EXTENSION_ID
 
@@ -48,13 +56,39 @@ if TYPE_CHECKING:
 
 #: The CUSTOM event a turn emits per stored entry: ``{"memory_id", "summary", "action"}``.
 MEMORY_SAVED_EVENT = "memory.saved"
-#: The CUSTOM event a turn on a proposing channel emits instead (ADR 0179):
-#: ``{"candidates": [MemoryCandidate.to_payload(), ...]}``. Live only, like every after-commit event.
+#: The CUSTOM event for what waits on the person's answer. In ``ask`` mode a turn emits one per
+#: stored proposal, ``{"proposal_id", "summary", "action", "type", "expires_at", "previous"}``, where
+#: ``previous`` is the text an ``update`` would replace (ADR 0191). A turn on a proposing channel
+#: emits one in all, ``{"candidates": [MemoryCandidate.to_payload(), ...]}`` (ADR 0179). Live only,
+#: like every after-commit event.
 MEMORY_PROPOSED_EVENT = "memory.proposed"
+#: The CUSTOM event for what a turn kept nowhere because a screen refused it (ADR 0192):
+#: ``{"reason"}``, one per reason, written for the person. It names no text, since a widget that
+#: keeps its own transcripts stores it. Live only, like every after-commit event.
+MEMORY_WITHHELD_EVENT = "memory.withheld"
 
 
 def memory_saved_event(memory_id: str, summary: str, action: str = "create") -> CustomEvent:
     return CustomEvent(name=MEMORY_SAVED_EVENT, value={"memory_id": memory_id, "summary": summary, "action": action})
+
+
+def memory_proposal_event(proposal: MemoryProposal) -> CustomEvent:
+    candidate = proposal.candidate
+    return CustomEvent(
+        name=MEMORY_PROPOSED_EVENT,
+        value={
+            "proposal_id": proposal.id,
+            "summary": candidate.content,
+            "action": candidate.action,
+            "type": candidate.type.value,
+            "expires_at": proposal.expires_at.isoformat(),
+            "previous": proposal.previous,
+        },
+    )
+
+
+def memory_withheld_event(reason: str) -> CustomEvent:
+    return CustomEvent(name=MEMORY_WITHHELD_EVENT, value={"reason": reason})
 
 
 def memory_proposed_event(candidates: list[MemoryCandidate]) -> CustomEvent:
@@ -96,11 +130,12 @@ class MemoryHooks(TurnHooks):
         if scope is None or not self.extension.enabled or not self.extension.policy.allows_channel(ctx.channel_id):
             return
         service = self.extension.service_for(db)
-        prepared = await service.prepare(scope[0], scope[1], ctx.conversation_id)
+        group = self._group_turn(ctx, scope)
+        prepared = await service.prepare(scope[0], scope[1], ctx.conversation_id, group_turn=group)
         if prepared is None:
             return
-        ctx.extras[EXTENSION_ID] = {"prepared": prepared, "service": service}
-        if ctx.user_text and ctx.user_text.strip():
+        ctx.extras[EXTENSION_ID] = {"prepared": prepared, "service": service, "group": group}
+        if not group and ctx.user_text and ctx.user_text.strip():
             self._start_extraction(ctx, service, self._turn(ctx, scope), prepared)
 
     def in_commit(self, ctx: Any, txn: WriteView, turn_index: int) -> None:
@@ -116,23 +151,25 @@ class MemoryHooks(TurnHooks):
     async def after_commit(self, ctx: Any, turn_index: int, emit: Callable[[Any], Awaitable[None]]) -> None:
         stash = ctx.extras.get(EXTENSION_ID)
         scope = _scope(ctx)
-        if not stash or scope is None or not ctx.user_text:
+        if not stash or scope is None:
+            return
+        if not ctx.user_text or stash.get("group", False):
+            self.on_turn_abandoned(ctx)  # the committed text is gone, so its extraction is moot
             return
         prepared: PreparedMemory = stash["prepared"]
         service: MemoryService = stash["service"]
         extraction = self._extractions.pop(self._key(ctx), None)
+        turn = self._turn(ctx, scope)
         candidates = None
         if extraction is not None:
+            turn = replace(turn, user_text=extraction.text)
             # Billed through the commit's sink however the await ends — the extraction may finish
             # after the turn's own calls were written, or the epilogue budget may cancel it here.
             try:
-                if extraction.text == ctx.user_text and not extraction.task.cancelled():
+                if not extraction.task.cancelled():
                     candidates = await extraction.task
-                else:
-                    extraction.task.cancel()  # it read text the record no longer holds
             finally:
                 record_llm_calls(extraction.calls)
-        turn = self._turn(ctx, scope)
         if self.extension.policy.proposes_on(ctx.channel_id):
             # A channel with no panel to undo a write asks first (ADR 0179): the channel turns the
             # proposal into a question and accepts it through `MemoryService.accept`.
@@ -140,8 +177,13 @@ class MemoryHooks(TurnHooks):
             if proposals:
                 await emit(memory_proposed_event(proposals))
             return
-        for saved in await service.remember(turn, prepared.entries, candidates):
+        settled = await service.settle(turn, prepared.entries, candidates)
+        for saved in settled.saved:
             await emit(memory_saved_event(saved.memory_id, saved.content, saved.action))
+        for proposal in settled.proposed:
+            await emit(memory_proposal_event(proposal))
+        for reason in settled.withheld:
+            await emit(memory_withheld_event(reason))
 
     def on_turn_abandoned(self, ctx: Any) -> None:
         extraction = self._extractions.pop(self._key(ctx), None)
@@ -155,6 +197,12 @@ class MemoryHooks(TurnHooks):
         task = asyncio.create_task(self._extract_into(service, turn, prepared.entries, calls))
         task.add_done_callback(self._settle)
         self._extractions[self._key(ctx)] = _Extraction(task=task, calls=calls, text=turn.user_text)
+
+    def _group_turn(self, ctx: Any, scope: tuple[str, str]) -> bool:
+        """Whether people besides the user see this turn: a channel the policy shares, or a guest
+        writing in a conversation someone else owns (ADR 0017)."""
+        guest = ctx.owner_user_id is not None and ctx.owner_user_id != scope[1]
+        return guest or self.extension.policy.shares_channel(ctx.channel_id)
 
     @staticmethod
     def _key(ctx: Any) -> tuple[str, str]:
@@ -203,8 +251,11 @@ class MemoryCapability:
 __all__ = [
     "MEMORY_PROPOSED_EVENT",
     "MEMORY_SAVED_EVENT",
+    "MEMORY_WITHHELD_EVENT",
     "MemoryCapability",
     "MemoryHooks",
+    "memory_proposal_event",
     "memory_proposed_event",
     "memory_saved_event",
+    "memory_withheld_event",
 ]

@@ -752,6 +752,9 @@ def _report_row(tenant_id: str, key: tuple, value: dict) -> dict:
         # A count, not the ids: the console only has to say the share is partial, and a page holds
         # up to REPORTS_PAGE_MAX rows. A row filed before the field existed counts 0.
         "selected_message_count": len(value.get("message_ids") or []),
+        # The conversation the reviewers were given in place of the source when messages were selected
+        # (ADR 0185); None once the filer took it back, and for a report that never had one.
+        "excerpt_conversation_id": value.get("excerpt_conversation_id"),
         "diagnostics": jsonable(value.get("diagnostics")),
         "created_at": _iso(value.get("created_at")),
         "updated_at": _iso(value.get("updated_at")),

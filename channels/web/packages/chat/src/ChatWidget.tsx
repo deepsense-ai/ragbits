@@ -179,7 +179,7 @@ export interface ChatWidgetProps {
     uploadLimits?: UploadLimits | null
     /** Product mark for the sidebar rail's brand block (a square image URL). */
     logoUrl?: string
-    getForwardedProps?: () => Record<string, unknown>
+    getForwardedProps?: (run: { resume: boolean }) => Record<string, unknown>
     /**
      * Keep the turns this browser streams, as they streamed, in its IndexedDB, and show them in
      * place of the server's stored copy when a conversation is opened here again (ADR 0159) — for
@@ -808,6 +808,7 @@ function Chat({
     const [sidebarSlot, setSidebarSlot] = useState<HTMLElement | null>(null)
     const [menuSlot, setMenuSlot] = useState<HTMLElement | null>(null)
     const [composerSlot, setComposerSlot] = useState<HTMLElement | null>(null)
+    const [dockSlot, setDockSlot] = useState<HTMLElement | null>(null)
     // One surface registry per mounted widget: plugins' panels, drawers and modals arbitrate
     // through it, so two features never stack two panels (see extension/surfaces.tsx).
     const shell = useMemo(() => new ShellSurfaces(), [])
@@ -942,6 +943,7 @@ function Chat({
                 sidebar: sidebarSlot,
                 menu: menuSlot,
                 composerAbove: composerSlot,
+                dock: dockSlot,
             },
             setFeedback: onFeedbackContribution,
             contributeSelection,
@@ -967,6 +969,7 @@ function Chat({
             sidebarSlot,
             menuSlot,
             composerSlot,
+            dockSlot,
             onFeedbackContribution,
             contributeSelection,
             contributeMessageActions,
@@ -1056,7 +1059,19 @@ function Chat({
             setFollow(nearBottom)
         }
         el.addEventListener('scroll', onScroll, { passive: true })
-        return () => el.removeEventListener('scroll', onScroll)
+        // A docked panel (or a resize) narrows the transcript and reflows it taller without a
+        // scroll event: a reader following the stream stays at the bottom.
+        const resized =
+            typeof ResizeObserver === 'undefined'
+                ? null
+                : new ResizeObserver(() => {
+                      if (followRef.current) el.scrollTo({ top: el.scrollHeight })
+                  })
+        resized?.observe(el)
+        return () => {
+            el.removeEventListener('scroll', onScroll)
+            resized?.disconnect()
+        }
     }, [scrollEl])
 
     useEffect(() => {
@@ -1119,13 +1134,14 @@ function Chat({
         <div className="space-y-2.5">
             <div ref={setComposerSlot} data-chat-slot="composer-above" />
             {readOnly ? (
-                // Shared for viewing only: no composer at all. Sending would target
-                // someone else's conversation and be refused server-side.
+                // Held for viewing only: no composer at all. Sending would be refused
+                // server-side (someone else's conversation, or one the app made read-only
+                // for its owner). Only say "shared with you" when it is.
                 <p
                     role="note"
                     className="rounded-md border border-line bg-surface px-3 py-2 text-center text-xs text-ink-muted"
                 >
-                    Shared with you · read-only
+                    {sharedWithMe ? 'Shared with you · read-only' : 'Read-only'}
                 </p>
             ) : (
                 <div ref={composerInertRef} className="agui-recede space-y-2.5">
@@ -1227,6 +1243,7 @@ function Chat({
                             onDeleted={handleDeleted}
                             onRenamed={noopOnRenamed}
                             onShare={onShare}
+                            describeDependents={pluginRenderers?.describeDependents}
                             Title={pluginRenderers?.conversationTitle}
                         />
                     </div>
@@ -1297,141 +1314,159 @@ function Chat({
                     />
                 )}
 
-                {showHistory && historyAsPanel ? (
-                    <HistoryPanel
-                        client={historyClient}
-                        activeId={threadId}
-                        refreshKey={`${threadId ?? ''}:${streaming}:${refreshTick}`}
-                        busyIds={liveConversationIds}
-                        onOpen={onOpenConversation}
-                        onNew={onNewConversation}
-                        onDeleted={handleDeleted}
-                        onRenamed={noopOnRenamed}
-                        onShare={onShare}
-                        onDone={() => onToggleHistory?.()}
-                        Title={pluginRenderers?.conversationTitle}
-                    />
-                ) : (
-                    <>
-                <div className="relative min-h-0 flex-1">
-                    <div
-                        ref={attachScroll}
-                        className="h-full overflow-y-auto overscroll-contain"
-                    >
-                        <main
-                            className={`flex min-h-full flex-col ${column} ${
-                                compact ? 'pt-4 pb-4' : 'pt-8 pb-6'
-                            }`}
-                        >
-                            {items.length === 0 ? (
-                                <EmptyState
-                                    welcome={uiConfig.welcome}
-                                    starters={uiConfig.conversationStarters}
-                                    compact={compact}
-                                    onPick={sendMessage}
-                                >
-                                    {/* A fresh chat puts the composer between the greeting and
-                                        the starters — the page is the prompt. Once the first turn
-                                        lands it moves to the footer for good. */}
-                                    {composerBlock}
-                                </EmptyState>
-                            ) : (
-                                <ChatPluginContext.Provider value={pluginCtx}>
-                                    <AguiProvider
-                                        renderers={pluginRenderers}
-                                        assetBaseUrl={apiUrl}
-                                        assetHeaders={authHeaders}
-                                    >
-                                        <ConversationView
-                                            items={items}
-                                            onRespondToConfirmation={
-                                                // A read-only (shared) conversation must not offer live
-                                                // tool-confirmation buttons — clicking would POST /agui
-                                                // against the owner's conversation (refused server-side).
-                                                // While a reply streams the store drops a click, so the
-                                                // buttons must not look live then either.
-                                                // Absent callback => ConfirmationBlock renders disabled.
-                                                readOnly || streaming
-                                                    ? undefined
-                                                    : respondToConfirmation
-                                            }
-                                            // Contributed by the feedback plugin, which owns the gating
-                                            // (owner-only, feature config) — absent seam, no thumbs.
-                                            feedback={feedbackContribution?.api}
-                                            ratings={feedbackContribution?.ratings}
-                                            pendingRatings={
-                                                feedbackContribution?.pendingRatings
-                                            }
-                                            // Every plugin's message actions, merged and derived above.
-                                            messageActions={messageActions}
-                                            // Contributed by a plugin that owns the set; derived above
-                                            // so it is never live for another conversation.
-                                            selection={selection?.api}
-                                            selected={selection?.selected}
-                                            // Someone else's conversation is a transcript, not a
-                                            // turn in flight: a read-only render never waits.
-                                            phase={readOnly ? undefined : phase}
-                                            waitingReason={waitingReason}
-                                        />
-                                    </AguiProvider>
-                                </ChatPluginContext.Provider>
-                            )}
-                        </main>
-                    </div>
-
-                    {!follow && (
-                        <div className="absolute inset-x-0 bottom-3 flex justify-center">
-                            <button
-                                type="button"
-                                onClick={() => forceFollow('smooth')}
-                                className="agui-button"
-                                data-variant="bordered"
-                                data-size="sm"
-                                data-floating
-                                data-round
-                                data-icon-only={newBlocks > 0 ? undefined : true}
-                                aria-label={newBlocks > 0 ? `Scroll to bottom, ${newBlocks} new` : 'Scroll to bottom'}
+                {/* Below the header: the transcript, and beside it the dock slot a plugin portals a
+                    panel into (a document canvas). The header keeps the full width, the transcript
+                    shrinks to make room, and an empty slot takes no space at all. */}
+                <div className="flex min-h-0 flex-1">
+                    <div className="flex min-h-0 min-w-[min(20rem,100%)] flex-1 flex-col">
+                        {showHistory && historyAsPanel ? (
+                            <HistoryPanel
+                                client={historyClient}
+                                activeId={threadId}
+                                refreshKey={`${threadId ?? ''}:${streaming}:${refreshTick}`}
+                                busyIds={liveConversationIds}
+                                onOpen={onOpenConversation}
+                                onNew={onNewConversation}
+                                onDeleted={handleDeleted}
+                                onRenamed={noopOnRenamed}
+                                onShare={onShare}
+                                onDone={() => onToggleHistory?.()}
+                                describeDependents={pluginRenderers?.describeDependents}
+                                Title={pluginRenderers?.conversationTitle}
+                            />
+                        ) : (
+                            <>
+                        <div className="relative min-h-0 flex-1">
+                            <div
+                                ref={attachScroll}
+                                className="h-full overflow-y-auto overscroll-contain"
                             >
-                                <Icon name="arrow-down" />
-                                {newBlocks > 0 && <span aria-hidden="true">{newBlocks} new</span>}
-                            </button>
-                        </div>
-                    )}
-                </div>
-
-                <footer className="shrink-0 bg-paper pb-3">
-                    <div className={`space-y-2.5 ${column}`}>
-                        {/* Sits with the error it follows (the timeline's last item) rather than in
-                            a page-level toast: the divergence belongs to THIS conversation, and the
-                            action that fixes it reloads THIS conversation. */}
-                        <TurnNotice
-                            notice={notice}
-                            onReload={onReloadConversation}
-                            onRestore={() => setRestoreNonce((n) => n + 1)}
-                            onDismiss={dismissNotice}
-                            suppressed={authExpired}
-                        />
-                        {items.length > 0 && composerBlock}
-                        <div className="flex items-center justify-between gap-3">
-                            {/* Always shown once the server sent a reading, not only near the budget. */}
-                            <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-                                <ContextGauge
-                                    usage={contextUsage}
-                                    onCompact={canCompact ? () => sendMessage('/compact') : undefined}
-                                    compactDisabled={sendBlocked}
-                                />
-                                <UsageLine usage={usage} />
+                                <main
+                                    className={`flex min-h-full flex-col ${column} ${
+                                        compact ? 'pt-4 pb-4' : 'pt-8 pb-6'
+                                    }`}
+                                >
+                                    {items.length === 0 ? (
+                                        <EmptyState
+                                            welcome={uiConfig.welcome}
+                                            starters={uiConfig.conversationStarters}
+                                            compact={compact}
+                                            onPick={sendMessage}
+                                        >
+                                            {/* A fresh chat puts the composer between the greeting and
+                                                the starters — the page is the prompt. Once the first turn
+                                                lands it moves to the footer for good. */}
+                                            {composerBlock}
+                                        </EmptyState>
+                                    ) : (
+                                        <ChatPluginContext.Provider value={pluginCtx}>
+                                            <AguiProvider
+                                                renderers={pluginRenderers}
+                                                assetBaseUrl={apiUrl}
+                                                assetHeaders={authHeaders}
+                                            >
+                                                <ConversationView
+                                                    items={items}
+                                                    onRespondToConfirmation={
+                                                        // A read-only (shared) conversation must not offer live
+                                                        // tool-confirmation buttons — clicking would POST /agui
+                                                        // against the owner's conversation (refused server-side).
+                                                        // While a reply streams the store drops a click, so the
+                                                        // buttons must not look live then either.
+                                                        // Absent callback => ConfirmationBlock renders disabled.
+                                                        readOnly || streaming
+                                                            ? undefined
+                                                            : respondToConfirmation
+                                                    }
+                                                    // Contributed by the feedback plugin, which owns the gating
+                                                    // (owner-only, feature config) — absent seam, no thumbs.
+                                                    feedback={feedbackContribution?.api}
+                                                    ratings={feedbackContribution?.ratings}
+                                                    pendingRatings={
+                                                        feedbackContribution?.pendingRatings
+                                                    }
+                                                    // Every plugin's message actions, merged and derived above.
+                                                    messageActions={messageActions}
+                                                    // Contributed by a plugin that owns the set; derived above
+                                                    // so it is never live for another conversation.
+                                                    selection={selection?.api}
+                                                    selected={selection?.selected}
+                                                    // Someone else's conversation is a transcript, not a
+                                                    // turn in flight: a read-only render never waits.
+                                                    phase={readOnly ? undefined : phase}
+                                                    waitingReason={waitingReason}
+                                                />
+                                            </AguiProvider>
+                                        </ChatPluginContext.Provider>
+                                    )}
+                                </main>
                             </div>
-                            {!compact && showProtocol && (
-                                <p className="font-mono text-[11px] text-ink-faint">
-                                    POST {url}
-                                </p>
+
+                            {!follow && (
+                                <div className="absolute inset-x-0 bottom-3 flex justify-center">
+                                    <button
+                                        type="button"
+                                        onClick={() => forceFollow('smooth')}
+                                        className="agui-button"
+                                        data-variant="bordered"
+                                        data-size="sm"
+                                        data-floating
+                                        data-round
+                                        data-icon-only={newBlocks > 0 ? undefined : true}
+                                        aria-label={newBlocks > 0 ? `Scroll to bottom, ${newBlocks} new` : 'Scroll to bottom'}
+                                    >
+                                        <Icon name="arrow-down" />
+                                        {newBlocks > 0 && <span aria-hidden="true">{newBlocks} new</span>}
+                                    </button>
+                                </div>
                             )}
                         </div>
+
+                        <footer className="shrink-0 bg-paper pb-3">
+                            <div className={`space-y-2.5 ${column}`}>
+                                {/* Sits with the error it follows (the timeline's last item) rather than in
+                                    a page-level toast: the divergence belongs to THIS conversation, and the
+                                    action that fixes it reloads THIS conversation. */}
+                                <TurnNotice
+                                    notice={notice}
+                                    onReload={onReloadConversation}
+                                    onRestore={() => setRestoreNonce((n) => n + 1)}
+                                    onDismiss={dismissNotice}
+                                    suppressed={authExpired}
+                                />
+                                {items.length > 0 && composerBlock}
+                                <div className="flex items-center justify-between gap-3">
+                                    {/* Always shown once the server sent a reading, not only near the budget. */}
+                                    <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+                                        <ContextGauge
+                                            usage={contextUsage}
+                                            onCompact={canCompact ? () => sendMessage('/compact') : undefined}
+                                            compactDisabled={sendBlocked}
+                                        />
+                                        <UsageLine usage={usage} />
+                                    </div>
+                                    {!compact && showProtocol && (
+                                        <p className="font-mono text-[11px] text-ink-faint">
+                                            POST {url}
+                                        </p>
+                                    )}
+                                </div>
+                            </div>
+                        </footer>
+                            </>
+                        )}
                     </div>
-                </footer>
-                    </>
-                )}
+                    <div
+                        ref={setDockSlot}
+                        data-chat-slot="dock"
+                        className={
+                            // The history panel takes the transcript's place; a docked document would sit beside it.
+                            showHistory && historyAsPanel
+                                ? 'hidden'
+                                : 'flex min-h-0 max-w-[calc(100%-min(20rem,100%))] shrink-0 empty:hidden'
+                        }
+                    />
+                </div>
             </div>
             {/* Effects and overlays belong to the authenticated subtree, not just their portals. */}
             {activePlugins.map((plugin) =>

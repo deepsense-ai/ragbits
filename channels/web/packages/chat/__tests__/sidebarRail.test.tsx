@@ -283,4 +283,21 @@ describe('sidebar rail', () => {
         expect(container.querySelector('[data-chat-slot="composer-above"]')).toContainElement(rendered)
     })
 
+    it.each(['full', 'embedded'] as const)('docks a plugin panel beside the %s transcript', async (variant) => {
+        const panel: ChatPlugin = {
+            name: 'dock-probe',
+            Ui: ({ ctx }) => (ctx.slots.dock ? createPortal(<aside>Docked panel</aside>, ctx.slots.dock) : null),
+        }
+        const { container } = render(<ChatWidget url={AGUI_URL} variant={variant} plugins={[panel]} />)
+        const rendered = await screen.findByText('Docked panel')
+        const dock = container.querySelector('[data-chat-slot="dock"]')
+        expect(dock).toContainElement(rendered)
+        expect(dock?.previousElementSibling).toContainElement(container.querySelector('[data-chat-slot="composer-above"]'))
+    })
+
+    it('leaves the dock empty when no plugin uses it', async () => {
+        const { container } = render(<ChatWidget url={AGUI_URL} variant="full" plugins={[]} />)
+        await waitFor(() => expect(container.querySelector('[data-chat-slot="dock"]')).not.toBeNull())
+        expect(container.querySelector('[data-chat-slot="dock"]')?.childElementCount).toBe(0)
+    })
 })

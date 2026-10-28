@@ -265,6 +265,22 @@ const PATHS = {
             <path d="m15 9-6 6" />
         </>
     ),
+    /** Something kept to its owner. */
+    lock: (
+        <>
+            <rect x="4" y="11" width="16" height="10" rx="2" />
+            <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+        </>
+    ),
+    /** Something a group of people sees. */
+    users: (
+        <>
+            <circle cx="9" cy="8" r="3.5" />
+            <path d="M2.5 20a6.5 6.5 0 0 1 13 0" />
+            <path d="M16 4.5a3.5 3.5 0 0 1 0 7" />
+            <path d="M18 14.5a6.5 6.5 0 0 1 3.5 5.5" />
+        </>
+    ),
     paperclip: (
         <path d="M21.4 11.05 12.25 20.2a6 6 0 0 1-8.49-8.49l9.2-9.19a4 4 0 0 1 5.65 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
     ),

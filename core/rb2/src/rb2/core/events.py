@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -444,6 +445,21 @@ def newest_user_messages(run_input: RunAgentInput) -> list:
 def assistant_text_from_events(wire_events: list[dict]) -> str:
     """The turn's assistant-visible text, concatenated from the buffered wire events."""
     return "".join(e.get("delta") or "" for e in wire_events if e.get("type") == "TEXT_MESSAGE_CONTENT")
+
+
+def read_turn(turn_index: int, events: Iterable[dict]) -> dict:
+    """One log turn as a conversation read answers it: ``{turn_index, user, events}``, the turn's
+    log-only ``ragbits.user_message`` value set apart as ``user`` and every other wire event kept in
+    stream order. The one fold of the replay read, so a copy of turns (a report excerpt, ADR 0185)
+    reads back exactly as core would serve it."""
+    user: Any = None
+    others: list[dict] = []
+    for event in events:
+        if event.get("type") == "CUSTOM" and event.get("name") == USER_MESSAGE_EVENT:
+            user = event.get("value")
+        else:
+            others.append(event)
+    return {"turn_index": turn_index, "user": user, "events": others}
 
 
 def user_messages_from_log(events: list[dict]) -> str:

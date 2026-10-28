@@ -50,7 +50,9 @@ class FiledReport:
     context (never anything the client was not asked for); ``conversation_id`` is ``None`` for a
     report about the app itself. ``message_ids`` are the messages whose turns the filer chose to
     share (ADR 0180): empty means no selection, so consent covers the whole conversation; non-empty
-    means it covers *only* those turns, and a delivery must not reach beyond them."""
+    means it covers *only* those turns, and a delivery must not reach beyond them. ``turn_indices`` are
+    the log turns that selection resolved to when the report was filed (ADR 0185): a delivery that
+    reads the log again copies those, not whatever the ids resolve to by then."""
 
     tenant_id: str
     report_id: int
@@ -63,6 +65,7 @@ class FiledReport:
     filer: Principal
     created_at: datetime
     message_ids: tuple[str, ...] = ()
+    turn_indices: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -78,11 +81,13 @@ class Transcript:
     """The consented excerpt of a conversation — its last ``max_turns`` turns, or, when the report
     selected messages, exactly the selected turns (empty when none resolves), text only. Built
     from the authoritative event log, which is already redacted (ADR 0057), never from client
-    state. Tool calls, artifacts and agent memory are not in it."""
+    state. Tool calls, artifacts and agent memory are not in it. ``turn_indices`` are the log turns a
+    selection resolved to (empty without one, or when none resolves)."""
 
     conversation_id: str
     title: str | None
     turns: tuple[TranscriptTurn, ...]
+    turn_indices: tuple[int, ...] = ()
 
     @property
     def chars(self) -> int:

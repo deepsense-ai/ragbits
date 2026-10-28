@@ -36,7 +36,7 @@ describe('the plugin', () => {
             readOnly: false,
             sharedWithMe: false,
             openedConversation: null,
-            slots: { headerActions: null, headerCenter: null, sidebar: home, menu: null, composerAbove: null },
+            slots: { headerActions: null, headerCenter: null, sidebar: home, menu: null, composerAbove: null, dock: null },
             setFeedback: () => {},
             setSlashCommands: () => {},
             onAuthError: vi.fn(),

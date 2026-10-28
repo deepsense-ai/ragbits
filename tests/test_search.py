@@ -24,7 +24,7 @@ from rb2.core.store import Permission
 from rb2.serve.app import build_fastapi_app
 from rb2.web import WebChannel
 from rb2.search import search
-from rb2.search.search import first_match, make_snippet, normalize
+from rb2.search.search import first_match, make_snippet, normalize, searchable_rows
 from rb2.shares.store import ConversationShareStore
 
 _STAMP = MemoryStamp(sdk="stub", version="1")
@@ -73,6 +73,19 @@ def client(db_conn, tenant, monkeypatch):
 
 
 # --- the matcher -----------------------------------------------------------------------------------
+
+
+def test_searchable_rows_add_opted_in_sections_after_the_list_once_each():
+    listing = {
+        "conversations": [{"conversation_id": "a"}],
+        "sections": [
+            {"id": "hidden", "conversations": [{"conversation_id": "h"}]},
+            {"id": "off", "searchable": "yes", "conversations": [{"conversation_id": "o"}]},
+            {"id": "on", "searchable": True, "conversations": [{"conversation_id": "s"}, {"conversation_id": "a"}]},
+        ],
+    }
+    assert [row["conversation_id"] for row in searchable_rows(listing)] == ["a", "s"]
+    assert searchable_rows({}) == []
 
 
 def test_normalize_strips_inline_markdown_and_maps_back():

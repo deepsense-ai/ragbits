@@ -17,14 +17,14 @@ _Avoid_: server, orchestrator, control plane, daemon (bare)
 **Project directory**:
 The nearest ancestor of the working directory holding `ragbits.toml`, `pyproject.toml`, `server.py`,
 `.ragbits/`, `Cargo.toml` or `.git`. Its `ragbits.toml` is the configuration file when `RAGBITS_CONFIG`
-names none; one with a `server.py` is a project with no configuration at all (ADR 0187).
+names none; one with a `server.py` is a project with no configuration at all (ADR 0194).
 _Avoid_: project root, workspace
 
 **Project configuration**:
 The single `[project]` table in the launcher's configuration file. Read on every start, never
 consumed or copied into durable operator state. It names the project, its command, environment
 file and provider settings; every field has a default for a local project, and the table itself
-may be absent (ADR 0187). The project's stable name still scopes its history and permissions.
+may be absent (ADR 0194). The project's stable name still scopes its history and permissions.
 _Avoid_: registration, declaration, submission, project registry
 
 **Agent image**:

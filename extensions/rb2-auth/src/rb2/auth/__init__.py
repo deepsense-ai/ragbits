@@ -3,7 +3,7 @@
 The launcher signs every authenticated browser request. This extension resolves its assertion,
 checks an application session when a login hook created one, and supplies the user directory.
 Applications declare hook factories and callbacks with :func:`auth`; browser login, redirect,
-callback, logout and password changes are served by the launcher (ADR 0188).
+callback, logout and password changes are served by the launcher (ADR 0195).
 """
 
 from __future__ import annotations
@@ -353,7 +353,7 @@ def auth(
             credential_status_router(credential_status),
         ],
         lifespan=_lifespan,
-        # The launcher's assertion is the sole browser credential (ADR 0188).
+        # The launcher's assertion is the sole browser credential (ADR 0195).
         identity=(
             lambda: IdentityContribution(
                 providers=(LauncherSessionProvider(),),

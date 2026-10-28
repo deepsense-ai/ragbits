@@ -361,7 +361,7 @@ def sign_in_description(app: Any) -> dict[str, Any]:
     that an OAuth2 provider has a ``name`` — it used to read both, which was the last place core
     knew the Google package existed (ADR 0039).
 
-    Browser sign-in belongs to the launcher (ADR 0188). If an identity extension publishes no
+    Browser sign-in belongs to the launcher (ADR 0195). If an identity extension publishes no
     description, the default still names launcher authority; it does not invent application-owned
     browser flows. The launcher supplies the provider offers to the auth extension.
 

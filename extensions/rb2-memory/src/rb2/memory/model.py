@@ -7,10 +7,13 @@ rest of the extension works with; the store is the only module that sees ciphert
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+import unicodedata
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from enum import Enum
-from typing import Literal
+from typing import Final, Literal
+
+from .messages import MEMORY_WITHHELD_BLANK, MEMORY_WITHHELD_CREDENTIAL, MEMORY_WITHHELD_PLACEHOLDER
 
 #: The hard limit on one entry's text — a memory is a sentence, not a document.
 MAX_CONTENT_CHARS = 280
@@ -58,13 +61,84 @@ MEMORY_TTL: dict[MemoryType, timedelta | None] = {
     MemoryType.INSTRUCTION: None,
 }
 
+PANEL_TYPES: Final[tuple[MemoryType, ...]] = (
+    MemoryType.PREFERENCE,
+    MemoryType.FACT,
+    MemoryType.NOTE,
+    MemoryType.DECISION,
+)
+
 #: What a candidate asks the corpus to do.
 CandidateAction = Literal["create", "update", "reinforce"]
 
 
+class ConsentMode(str, Enum):
+    """What happens to a turn's candidates while memory is on (ADR 0191): ``ask`` holds them as
+    proposals the user saves or dismisses, ``auto`` saves them at once."""
+
+    ASK = "ask"
+    AUTO = "auto"
+
+
+@dataclass(frozen=True)
+class MemoryConsent:
+    """The deployment's consent modes: the one a user starts in, and the ones they may pick.
+
+    ``auto`` alone is the behaviour ADR 0112 shipped. Turning memory off is the user's switch,
+    available whatever the deployment allows.
+    """
+
+    default: ConsentMode = ConsentMode.AUTO
+    allowed: tuple[ConsentMode, ...] = (ConsentMode.AUTO,)
+
+    def __post_init__(self) -> None:
+        # Plain strings ("ask") are read as modes and a repeated mode counts once, so a
+        # declaration spelled either way means the same deployment.
+        object.__setattr__(self, "default", ConsentMode(self.default))
+        object.__setattr__(self, "allowed", tuple(dict.fromkeys(ConsentMode(mode) for mode in self.allowed)))
+        if not self.allowed:
+            raise ValueError("memory consent needs at least one allowed mode")
+        if self.default not in self.allowed:
+            raise ValueError(f"the default consent mode {self.default.value!r} must be one of the allowed modes")
+
+    @property
+    def choosable(self) -> bool:
+        """Whether a user has a consent mode to pick — the panel shows the choice only then."""
+        return len(self.allowed) > 1
+
+    def resolve(self, chosen: ConsentMode | None) -> ConsentMode:
+        """The consent mode a user is in: their own choice while the deployment still allows it,
+        the default otherwise."""
+        return chosen if chosen in self.allowed else self.default
+
+
+@dataclass(frozen=True)
+class MemorySwitch:
+    """One user's switch: whether memory is on, and the consent mode that applies while it is —
+    reported also while it is off, so a panel turning memory back on shows the right one."""
+
+    enabled: bool
+    consent: ConsentMode
+
+
+def normalized_content(content: str) -> str:
+    """The form two memory texts are compared in: punctuation dropped, whitespace collapsed and case
+    folded, so "Likes tea." restates "likes  tea"."""
+    unpunctuated = "".join(character for character in content if not unicodedata.category(character).startswith("P"))
+    return " ".join(unpunctuated.split()).casefold()
+
+
+def candidate_identity(action: str, target_id: str | None, content: str) -> tuple[str, str, str]:
+    """What makes two candidates, or two of one user's proposals, the same one: the action, its
+    target and the text as :func:`normalized_content` compares it."""
+    return action, target_id or "", normalized_content(content)
+
+
 @dataclass(frozen=True)
 class MemoryEntry:
-    """One remembered fact, decrypted, exactly as the policy and the routes see it."""
+    """One remembered fact, decrypted, exactly as the policy and the routes see it. A
+    ``shareable`` entry is also used in group turns; every other entry is private to its owner's
+    own conversations (ADR 0193)."""
 
     id: str
     tenant_id: str
@@ -83,6 +157,7 @@ class MemoryEntry:
     valid_until: datetime | None
     created_at: datetime
     updated_at: datetime
+    shareable: bool = False
 
     @property
     def expires_at(self) -> datetime | None:
@@ -164,6 +239,31 @@ class SavedMemory:
 
 
 @dataclass(frozen=True)
+class MemoryProposal:
+    """A candidate waiting for its owner's answer in ``ask`` mode, decrypted (ADR 0191)."""
+
+    id: str
+    tenant_id: str
+    user_id: str
+    conversation_id: str
+    candidate: MemoryCandidate
+    created_at: datetime
+    expires_at: datetime
+    #: For an ``update``, the text of the entry it would replace, read when the proposal is.
+    previous: str | None = None
+
+
+@dataclass(frozen=True)
+class TurnMemories:
+    """What one turn did to memory: the entries it stored, the proposals it left waiting, and why it
+    kept the rest nowhere, one message per reason, written for the person (ADR 0192)."""
+
+    saved: list[SavedMemory] = field(default_factory=list)
+    proposed: list[MemoryProposal] = field(default_factory=list)
+    withheld: list[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
 class MemoryTurn:
     """The one turn a policy extracts from: who, where, and the user's own words.
 
@@ -183,17 +283,94 @@ class MemoryRefused(Exception):
     """A candidate must not be stored. The message is written for the user."""
 
 
+class WithheldReason(str, Enum):
+    """Why memory never keeps a text (ADR 0192)."""
+
+    BLANK = "blank"
+    CREDENTIAL = "credential"
+    PLACEHOLDER = "placeholder"
+
+
+@dataclass(frozen=True)
+class Withheld:
+    """Why a text is never kept as a memory, with the credential patterns that fired: what a log
+    line may say about it, never the text itself."""
+
+    reason: WithheldReason
+    patterns: tuple[str, ...]
+
+    @property
+    def message(self) -> str:
+        """Why the text is kept nowhere, written for the person."""
+        return _WITHHELD_MESSAGES[self.reason]
+
+
+_WITHHELD_MESSAGES: Final[dict[WithheldReason, str]] = {
+    WithheldReason.BLANK: MEMORY_WITHHELD_BLANK,
+    WithheldReason.CREDENTIAL: MEMORY_WITHHELD_CREDENTIAL,
+    WithheldReason.PLACEHOLDER: MEMORY_WITHHELD_PLACEHOLDER,
+}
+
+
+class MemoryWithheld(MemoryRefused):
+    """A text memory never keeps (ADR 0192). The message is written for the user; ``withheld`` says
+    why, for a log line."""
+
+    def __init__(self, withheld: Withheld) -> None:
+        super().__init__(withheld.message)
+        self.withheld = withheld
+
+
+@dataclass(frozen=True)
+class Screened:
+    """What memory may keep of some candidates, and why it keeps the rest nowhere: one message per
+    reason, written for the person and naming no text, since a widget may store what it is shown."""
+
+    kept: list[MemoryCandidate]
+    refusals: list[str]
+
+
+class MemoryScreenUnavailable(Exception):
+    """The policy's screen could not judge a memory text, such as when its model timed out; the
+    text is then neither offered nor written (ADR 0192)."""
+
+
+class MemoryProposalBusy(Exception):
+    """A proposal is being saved right now, so it can be neither saved again nor dismissed until
+    that save ends."""
+
+
+class MemoryProposalGone(MemoryRefused):
+    """A proposal can never be saved — the entry it would change is gone, or the policy no longer
+    accepts it — so it was dropped rather than kept waiting. The message is written for the user."""
+
+
 __all__ = [
     "MAX_CONTENT_CHARS",
     "MEMORY_TTL",
+    "PANEL_TYPES",
     "TYPE_DEFINITIONS",
     "CandidateAction",
+    "ConsentMode",
     "MemoryCandidate",
     "MemoryEntry",
+    "MemoryConsent",
     "MemoryLayer",
+    "MemoryProposal",
+    "MemoryProposalBusy",
+    "MemoryProposalGone",
     "MemoryProvenance",
     "MemoryRefused",
+    "MemoryScreenUnavailable",
+    "MemorySwitch",
     "MemoryTurn",
     "MemoryType",
+    "MemoryWithheld",
     "SavedMemory",
+    "Screened",
+    "TurnMemories",
+    "Withheld",
+    "WithheldReason",
+    "candidate_identity",
+    "normalized_content",
 ]

@@ -14,11 +14,15 @@ it.each([413, 415, 422])('restores the text and files after HTTP %s rejects the 
     store.dispose()
 })
 
-it('restores an SSE attachment refusal before the run starts', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => new Response('data: {"type":"RUN_ERROR","code":"attachments_too_large","message":"Combined files too large"}\n\n', { headers: { 'Content-Type': 'text/event-stream' } })))
-    const store = new ChatStore({ url: '/agui' })
-    store.sendMessage('Read this')
-    await vi.waitFor(() => expect(store.getState().connection).toBe('idle'))
-    expect(store.getState().refusedDraft?.text).toBe('Read this')
-    store.dispose()
-})
+// Every code the server's request gate refuses an upload with (rb2.core.artifacts.reject_attachments).
+it.each(['too_many_attachments', 'attachment_too_large', 'attachments_too_large', 'attachment_type_not_allowed', 'attachment_invalid'])(
+    'restores the draft when the gate refuses it with %s before the run starts',
+    async code => {
+        vi.stubGlobal('fetch', vi.fn(async () => new Response(`data: {"type":"RUN_ERROR","code":"${code}","message":"Refused"}\n\n`, { headers: { 'Content-Type': 'text/event-stream' } })))
+        const store = new ChatStore({ url: '/agui' })
+        store.sendMessage('Read this')
+        await vi.waitFor(() => expect(store.getState().connection).toBe('idle'))
+        expect(store.getState().refusedDraft?.text).toBe('Read this')
+        store.dispose()
+    },
+)

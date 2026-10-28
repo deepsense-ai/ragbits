@@ -153,13 +153,18 @@ class SharesHooks(TurnHooks):
         # so far" is what keeps this a fact about the rows instead of a fact about where this
         # statement sits: whose reach a caller may see is not the sort of thing that should quietly
         # change when a block moves, or when another extension's hook runs before this one and
-        # appends rows of its own.
-        owned = [row["conversation_id"] for row in payload.get("conversations", ()) if row.get("owned")]
+        # appends rows of its own. For the same reason it covers the rows an earlier hook moved into
+        # a sidebar section (ADR 0183): they are still the owner's, and still reach whoever they reach.
+        rows = [
+            *payload.get("conversations", ()),
+            *(row for section in payload.get("sections", ()) for row in section.get("conversations", ())),
+        ]
+        owned = [row["conversation_id"] for row in rows if row.get("owned")]
         if owned:
             reach = await asyncio.to_thread(
                 ConversationShareStore.for_options(db, self.options).reach_of, principal.tenant_key, owned
             )
-            for row in payload["conversations"]:
+            for row in rows:
                 stamp = reach.get(row["conversation_id"]) if row.get("owned") else None
                 if stamp is not None:
                     row["shared_with"] = stamp["people"]

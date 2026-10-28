@@ -222,6 +222,8 @@ export interface ConfirmationItem {
     toolName: string
     description: string
     args: Record<string, unknown>
+    /** `metadata.details` as the server sent it, for a host's own card; the default card ignores it. */
+    details?: Record<string, unknown>
     decision: ConfirmationDecision
 }
 
@@ -325,7 +327,7 @@ export type TimelineItem =
 /** Input refusals emitted before RUN_STARTED; the writer can edit and resend the draft. */
 export const INPUT_REFUSAL_CODES: ReadonlySet<string> = new Set([
     'request_rejected', 'too_many_attachments', 'attachment_too_large',
-    'attachment_invalid', 'attachments_too_large',
+    'attachment_type_not_allowed', 'attachment_invalid', 'attachments_too_large',
 ])
 
 export const NOTICE_OWNED_ERROR_CODES: ReadonlySet<string> = new Set([
@@ -904,6 +906,10 @@ function interruptsOf(event: RunFinishedEvent): RunInterrupt[] {
     return event.outcome.interrupts ?? []
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
 function applyInterrupt(
     conv: Conversation,
     interrupt: RunInterrupt
@@ -930,7 +936,8 @@ function applyInterrupt(
         ...(interrupt.toolCallId && { toolCallId: interrupt.toolCallId }),
         toolName: String(meta.tool_name ?? 'unknown_tool'),
         description: String(meta.tool_description ?? interrupt.message ?? ''),
-        args: (meta.arguments as Record<string, unknown>) ?? {},
+        args: isRecord(meta.arguments) ? meta.arguments : {},
+        ...(isRecord(meta.details) && { details: meta.details }),
         decision: 'pending',
     }
     // Without an id there is nothing to match a later raise against: every such card is its own.

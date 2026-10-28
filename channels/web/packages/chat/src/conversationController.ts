@@ -44,7 +44,7 @@ const NO_KEPT_TITLES: ReadonlyMap<string, string> = new Map()
 interface ControllerConfig {
     url: string
     headers?: Record<string, string>
-    getForwardedProps?: () => Record<string, unknown>
+    getForwardedProps?: (run: { resume: boolean }) => Record<string, unknown>
     history: Pick<HistoryClient, 'load' | 'resolveShareLink'>
     plugins: ChatPlugin[]
     /** Only the full widget can preserve a share link across a sign-in redirect. */

@@ -240,6 +240,7 @@ describe('foldLog', () => {
                                 tool_name: 'delete_file',
                                 tool_description: 'Deletes a file.',
                                 arguments: { path: 'x.csv' },
+                                details: { size: '2 KB' },
                             },
                         },
                     ],
@@ -250,6 +251,7 @@ describe('foldLog', () => {
         const confirmation = conv.items[0] as ConfirmationItem
         expect(confirmation.confirmationId).toBe('int-1')
         expect(confirmation.args).toEqual({ path: 'x.csv' })
+        expect(confirmation.details).toEqual({ size: '2 KB' })
     })
 
     describe('several confirmations across runs', () => {

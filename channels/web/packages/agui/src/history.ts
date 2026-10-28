@@ -35,11 +35,14 @@ export const MAX_TITLE_LENGTH = 80
  *  (e.g. treating a 404 differently from a validation failure), not just see a message. */
 export class HistoryApiError extends Error {
     readonly status: number
+    /** Seconds the server asked the caller to wait (`Retry-After`), when it did. */
+    readonly retryAfterSeconds?: number
 
-    constructor(status: number, message: string) {
+    constructor(status: number, message: string, retryAfterSeconds?: number) {
         super(message)
         this.name = 'HistoryApiError'
         this.status = status
+        if (retryAfterSeconds !== undefined) this.retryAfterSeconds = retryAfterSeconds
     }
 }
 
@@ -70,6 +73,39 @@ export interface ConversationSummary {
     /** On the caller's OWN rows: whether the org link is open, which reaches everyone in the tenant
      *  who has the URL — a wider door than any count of people. */
     orgLink: boolean
+}
+
+/** A row action the sidebar can offer; each still needs the host to enable it (`onDeleted` etc.). */
+export const SECTION_ACTIONS = ['delete', 'rename', 'share'] as const
+export type SectionAction = (typeof SECTION_ACTIONS)[number]
+
+/** Where a section sits relative to the list of conversations shared with the caller. */
+export type SectionPlacement = 'after_owned' | 'after_shared'
+
+/** A named group of conversations a server extension lifted out of the owned list (the
+ *  `sections` of `GET /api/conversations`; see `TurnHooks.augment_conversation_list`). */
+export interface ConversationSection {
+    id: string
+    title: string
+    conversations: ConversationSummary[]
+    /** The row actions the sidebar may offer on these rows; the server's `actions`, default `['delete']`. */
+    actions: SectionAction[]
+    /** Extra text in the delete confirmation, e.g. what deleting takes away from other people. */
+    deleteHint: string | null
+    /** Defaults to `after_owned`, ahead of "shared with you". */
+    placement: SectionPlacement
+    /** Whether the heading folds the rows away. Absent or malformed means `false`. */
+    collapsible: boolean
+    /** The initial state of a collapsible section, until the reader chooses. Absent or malformed means `false`. */
+    collapsed: boolean
+    /** Whether conversation search reaches these rows (title and content). Absent or malformed means `false`. */
+    searchable: boolean
+}
+
+/** `GET /api/conversations`, whole: the flat list `list()` returns plus the sections beside it. */
+export interface ConversationListing {
+    conversations: ConversationSummary[]
+    sections: ConversationSection[]
 }
 
 /** One person a conversation is shared with, as the owner's share panel needs them. */
@@ -140,6 +176,13 @@ export interface BugReportFiled {
     shared_conversation_id?: string | null
 }
 
+/** What `POST /api/bug-reports/excerpt-preview` answers, ready for the replay fold: the turns an
+ *  excerpt of the selection would hold (ADR 0185) and the log entries `replayEntries` flattens them to. */
+export interface ReportExcerptPreview {
+    turns: readonly ReplayTurn[]
+    entries: LogEntry[]
+}
+
 export interface BugReport {
     /** `bug` or `feedback` (a feature idea) — the header report's fork. */
     kind: string
@@ -182,6 +225,18 @@ interface ConversationRow {
     org_link?: boolean
 }
 
+interface ConversationSectionRow {
+    id?: unknown
+    title?: unknown
+    conversations?: unknown
+    actions?: unknown
+    delete_hint?: unknown
+    placement?: unknown
+    collapsible?: unknown
+    collapsed?: unknown
+    searchable?: unknown
+}
+
 interface ReplayAttachment {
     name?: string
     mimeType?: string
@@ -216,6 +271,50 @@ interface FeedbackRow {
 function toPermission(raw: string | null | undefined, owned: boolean): SharePermission {
     if (raw === 'write' || raw === 'read') return raw
     return owned ? 'write' : 'read'
+}
+
+function toSummary(row: ConversationRow): ConversationSummary {
+    return {
+        conversationId: row.conversation_id ?? '',
+        title: row.title ?? null,
+        sdk: row.sdk ?? null,
+        status: row.status ?? null,
+        createdAt: row.created_at ?? null,
+        updatedAt: row.updated_at ?? null,
+        // A server that predates sharing omits these; default to owned so nothing regresses.
+        owned: row.owned ?? true,
+        sharedBy: row.shared_by ?? null,
+        permission: toPermission(row.permission, row.owned ?? true),
+        unseen: row.unseen ?? false,
+        // Absent on a private conversation, and on a server without the shares extension.
+        sharedWith: row.shared_with ?? 0,
+        orgLink: row.org_link ?? false,
+    }
+}
+
+/** A server-sent section, or `null` when it is malformed — a bad section is dropped, never fatal:
+ *  the rest of the list must still render. Unknown actions are ignored; no `actions` at all means
+ *  the default, delete only. */
+function toSection(raw: unknown): ConversationSection | null {
+    if (typeof raw !== 'object' || raw === null) return null
+    const row = raw as ConversationSectionRow
+    if (typeof row.id !== 'string' || typeof row.title !== 'string') return null
+    const actions = Array.isArray(row.actions)
+        ? SECTION_ACTIONS.filter((action) => (row.actions as unknown[]).includes(action))
+        : (['delete'] as SectionAction[])
+    return {
+        id: row.id,
+        title: row.title,
+        conversations: (Array.isArray(row.conversations) ? (row.conversations as ConversationRow[]) : []).map(
+            toSummary
+        ),
+        actions,
+        deleteHint: typeof row.delete_hint === 'string' && row.delete_hint ? row.delete_hint : null,
+        placement: row.placement === 'after_shared' ? 'after_shared' : 'after_owned',
+        collapsible: row.collapsible === true,
+        collapsed: row.collapsed === true,
+        searchable: row.searchable === true,
+    }
 }
 
 /** The multimodal part-kinds the composer/reducer understand; anything else is shown as a file. */
@@ -262,6 +361,21 @@ export function replayEntries(turns: readonly ReplayTurn[]): LogEntry[] {
     return entries
 }
 
+/** A conversation derived from another (e.g. an excerpt), as `HistoryClient.dependentsListing` lists it. */
+export interface DependentConversation {
+    conversation_id: string
+    /** The owning extension's word for the relation. */
+    kind: string
+    title: string | null
+}
+
+/** What `HistoryClient.dependentsListing` returns: the dependents, and what names that set. */
+export interface DependentsListing {
+    dependents: DependentConversation[]
+    /** Names this set; `delete(id, { withDependents: listing })` sends it back. */
+    fingerprint: string
+}
+
 export interface HistoryClientConfig {
     /** API origin, e.g. `http://localhost:8100` (no trailing `/api`). */
     baseUrl: string
@@ -279,27 +393,26 @@ export class HistoryClient {
         this.request = createApiTransport({ apiUrl: config.baseUrl, headers: config.headers })
     }
 
-    /** The caller's conversations, latest first: their own plus any shared with them (`owned:false`). */
+    /** The caller's conversations, latest first: their own plus any shared with them (`owned:false`).
+     *  Rows a server extension moved into a named section are not here; see `listWithSections()`. */
     async list(): Promise<ConversationSummary[]> {
+        return (await this.listWithSections()).conversations
+    }
+
+    /** `list()` plus the named sections the server contributed (empty against a server with none).
+     *  This is the method that fetches, and `list()` reads it, never the reverse: the sidebar and the
+     *  search palette call it directly, so a subclass that reshapes the listing overrides this one,
+     *  not `list()` (an override of `list()` alone would be bypassed by both). */
+    async listWithSections(): Promise<ConversationListing> {
         const payload = (await this.get('/api/conversations')) as {
             conversations?: ConversationRow[]
+            sections?: unknown
         }
-        return (payload.conversations ?? []).map((row) => ({
-            conversationId: row.conversation_id ?? '',
-            title: row.title ?? null,
-            sdk: row.sdk ?? null,
-            status: row.status ?? null,
-            createdAt: row.created_at ?? null,
-            updatedAt: row.updated_at ?? null,
-            // A server that predates sharing omits these; default to owned so nothing regresses.
-            owned: row.owned ?? true,
-            sharedBy: row.shared_by ?? null,
-            permission: toPermission(row.permission, row.owned ?? true),
-            unseen: row.unseen ?? false,
-            // Absent on a private conversation, and on a server without the shares extension.
-            sharedWith: row.shared_with ?? 0,
-            orgLink: row.org_link ?? false,
-        }))
+        const sections = Array.isArray(payload.sections) ? payload.sections.map(toSection) : []
+        return {
+            conversations: (payload.conversations ?? []).map(toSummary),
+            sections: sections.filter((section): section is ConversationSection => section !== null),
+        }
     }
 
     /** When one conversation last changed — a single row read, cheap enough to poll. */
@@ -403,8 +516,37 @@ export class HistoryClient {
             ...(report.messageIds?.length ? { message_ids: report.messageIds } : {}),
             diagnostics: report.diagnostics ?? null,
         })
-        await this.expectOk(response, 'POST /api/bug-reports')
+        if (!response.ok) {
+            // The filer is told why (not signed in, throttled, a message that cannot be shared),
+            // so the status travels with the error rather than being flattened into a message.
+            const wait = Number(response.headers.get('Retry-After'))
+            throw new HistoryApiError(
+                response.status,
+                (await apiErrorDetail(response)) ?? `POST /api/bug-reports failed: HTTP ${response.status}`,
+                Number.isFinite(wait) && wait > 0 ? wait : undefined
+            )
+        }
         return (await response.json()) as BugReportFiled
+    }
+
+    /**
+     * What reviewers would receive for a selection, computed by the server from the same code the
+     * share uses (ADR 0185). Writes nothing. Throws `HistoryApiError` (404) when the conversation is
+     * not the caller's or the server shares no excerpts; an id the log does not hold selects nothing.
+     * `signal` cancels the request, for a selection that changed while it was in flight.
+     */
+    async previewReportExcerpt(
+        conversationId: string,
+        messageIds: string[],
+        signal?: AbortSignal
+    ): Promise<ReportExcerptPreview> {
+        const payload = (await this.postJsonOrThrow(
+            '/api/bug-reports/excerpt-preview',
+            { conversation_id: conversationId, message_ids: messageIds },
+            signal
+        )) as { turns?: ReplayTurn[] }
+        const turns = payload.turns ?? []
+        return { turns, entries: replayEntries(turns) }
     }
 
     /**
@@ -437,15 +579,44 @@ export class HistoryClient {
      * Erase one conversation server-side (both histories, annotations, registry row —
      * see the erasure entry in the domain glossary). Resolves once it is gone; a 404
      * counts as gone (a repeated delete must not surface as an error).
+     *
+     * `withDependents` — the listing `dependentsListing` returned, i.e. what the owner was shown —
+     * is the owner's opt-in to erase, in the same server transaction, the conversations extensions
+     * derived from this one. The client never names them: the server resolves them itself and
+     * erases only if what it finds is exactly that listing's set.
+     *
+     * Any failure throws a `HistoryApiError` carrying the server's reason — a refused erase (409:
+     * a dependent the owner does not own, too many, or a set that changed since it was listed)
+     * erased nothing. With `withDependents`, a 404 throws too: the source is already gone, so the
+     * dependents the owner chose to erase were not, and can no longer be found through it.
      */
-    async delete(conversationId: string): Promise<void> {
-        const path = withQuery('/api/conversations', { conversation_id: conversationId })
+    async delete(conversationId: string, options: { withDependents?: DependentsListing } = {}): Promise<void> {
+        const path = withQuery('/api/conversations', {
+            conversation_id: conversationId,
+            ...(options.withDependents
+                ? { dependents: 'true', fingerprint: options.withDependents.fingerprint }
+                : {}),
+        })
         const response = await this.request(path, {
             method: 'DELETE',
         })
-        if (!response.ok && response.status !== 404) {
-            throw new Error(`DELETE ${path} failed: HTTP ${response.status}`)
-        }
+        if (response.ok || (response.status === 404 && !options.withDependents)) return
+        const detail = await apiErrorDetail(response)
+        throw new HistoryApiError(response.status, detail ?? `DELETE ${path} failed: HTTP ${response.status}`)
+    }
+
+    /**
+     * The conversations derived from this one that `delete(id, { withDependents: listing })` would
+     * erase too — what to ask the owner about before deleting — and the `fingerprint` of that set,
+     * so the delete erases nothing else. Owner only: a conversation the caller does not own (or
+     * that is gone) throws `HistoryApiError` (404); a set the erase would refuse (a dependent of
+     * another owner, more than one erase takes along), 409 — a plain `delete(id)` still works.
+     */
+    async dependentsListing(conversationId: string): Promise<DependentsListing> {
+        const path = withQuery('/api/conversations/dependents', {
+            conversation_id: conversationId,
+        })
+        return (await this.get(path)) as DependentsListing
     }
 
     // --- sharing (ADR 0017): owner management + opening a shared link ----------
@@ -625,12 +796,14 @@ export class HistoryClient {
     private send(
         method: 'POST' | 'PATCH' | 'DELETE',
         path: string,
-        body?: unknown
+        body?: unknown,
+        signal?: AbortSignal
     ): Promise<Response> {
         return this.request(path, {
             method,
             headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
             body: body === undefined ? undefined : JSON.stringify(body),
+            ...(signal ? { signal } : {}),
         })
     }
 
@@ -645,8 +818,8 @@ export class HistoryClient {
      * so the sharing flows can show the server's actual reason — the invited email, the wrong org,
      * an expired link — rather than a bare status code. Returns the parsed JSON body.
      */
-    private async postJsonOrThrow(path: string, body: unknown): Promise<unknown> {
-        const response = await this.send('POST', path, body)
+    private async postJsonOrThrow(path: string, body: unknown, signal?: AbortSignal): Promise<unknown> {
+        const response = await this.send('POST', path, body, signal)
         if (!response.ok) {
             const detail = await apiErrorDetail(response)
             throw new HistoryApiError(
