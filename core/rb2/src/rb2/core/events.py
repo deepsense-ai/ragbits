@@ -89,6 +89,7 @@ def user_message_event(
     content: str,
     attachments: list[dict[str, Any]] | None = None,
     author: tuple[str, str | None] | None = None,
+    speaker: dict[str, str] | None = None,
 ) -> CustomEvent:
     """Log-only record of the turn's user input (see module docstring).
 
@@ -101,8 +102,14 @@ def user_message_event(
     replay would attribute everyone's turns to whoever is reading. Written only when known, and
     absent on every row predating write sharing, where "the owner" is the only possible answer — so
     the frontend treats a missing author as the owner rather than as unknown.
+
+    ``speaker`` is who spoke a place's turn (ADR 0197) — ``{provider, subject, name?}``, the
+    channel's names for a person who need not be anybody's account. Distinct from ``author``, which
+    is always an account: a place's turns are all the place's, and the speaker says who said each.
     """
     value: dict[str, Any] = {"message_id": message_id, "content": content}
+    if speaker:
+        value["speaker"] = dict(speaker)
     if attachments:
         value["attachments"] = attachments
     if author is not None:
@@ -366,11 +373,23 @@ def resume_decisions_event(run_input: RunAgentInput) -> CustomEvent | None:
     The decision reaches the server only as the run's ``resume`` entries, which are not stored, so
     without this a replayed conversation shows every answered interrupt as still pending. ``approved``
     is :func:`resume_approved`, the reading the adapters execute on.
+
+    A ``resolved`` entry whose payload is an *answer* rather than an approval — a choice from the
+    interrupt's ``response_schema`` (the Slack channel's pick-list), anything without an ``approved``
+    key — is also ``answered``: its ``approved`` is ``False`` only because it approves nothing, and
+    without the marker the record would read as a decline. The answer itself is not recorded. An
+    approval's or a cancellation's record is unchanged.
     """
-    decisions = [
-        {"interrupt_id": entry.interrupt_id, "approved": resume_approved(entry)} for entry in run_input.resume or []
-    ]
+    decisions = [_decision(entry) for entry in run_input.resume or []]
     return CustomEvent(name=RESUME_DECISIONS_EVENT, value={"decisions": decisions}) if decisions else None
+
+
+def _decision(entry: ResumeEntry) -> dict[str, Any]:
+    decision: dict[str, Any] = {"interrupt_id": entry.interrupt_id, "approved": resume_approved(entry)}
+    approval = isinstance(entry.payload, dict) and "approved" in entry.payload
+    if entry.status == "resolved" and entry.payload is not None and not approval:
+        decision["answered"] = True
+    return decision
 
 
 def is_resume(run_input: RunAgentInput) -> bool:

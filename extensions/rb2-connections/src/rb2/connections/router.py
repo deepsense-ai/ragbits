@@ -47,7 +47,7 @@ from rb2.core.scopes import held_scopes
 from rb2.serve.identity import Principal, get_principal, no_auth_installed
 
 from .base import BundleConnectable, Connectable, ConnectionSpec, Disconnectable, GrantRefused
-from .store import ConnectionGrantStore, PendingAuthorization
+from .store import ConnectionGrantStore, GrantRevoked, PendingAuthorization
 from .tools import authorized_for
 
 logger = logging.getLogger(__name__)
@@ -185,7 +185,8 @@ async def list_connections(request: Request, principal: Principal = Depends(get_
     the latency is one round trip instead of N.
     """
     catalog = _catalog(request)
-    store = ConnectionGrantStore(request.app.state.db, tenant_id=principal.tenant_key)
+    # Refresh-only: a status read may rotate a token, never write back one revoked meanwhile (ADR 0202).
+    store = ConnectionGrantStore(request.app.state.db, tenant_id=principal.tenant_key, refresh_only=True)
     # Raised, not gathered: an unidentified caller is a 401 for the whole request, not a per-
     # connection degradation — and it must not be swallowed by the per-connection guard below.
     scope_keys = {spec.id: _scope_key(spec, principal) for spec in catalog.values()}
@@ -281,7 +282,11 @@ async def authorize_connection(
             detail=f"Connection {connection_id!r} requires the {spec.required_scope!r} scope — ask an administrator.",
         )
     scope_key = _scope_key(spec, principal)
-    store = ConnectionGrantStore(request.app.state.db, tenant_id=principal.tenant_key)
+    # Fenced on the generation read before the provider's URL is built (ADR 0202): a Disconnect landing
+    # while this authorize runs refuses the state instead of minting it at the new generation.
+    reader = ConnectionGrantStore(request.app.state.db, tenant_id=principal.tenant_key)
+    fence = {(scope_key, connection_id): await reader.generation(scope_key, connection_id)}
+    store = ConnectionGrantStore(request.app.state.db, tenant_id=principal.tenant_key, fence=fence)
     try:
         authorize_url, state = await spec.resolver.begin_authorize(
             scope_key=scope_key, connection_id=connection_id, store=store
@@ -292,9 +297,13 @@ async def authorize_connection(
         # 500 with an internal traceback.
         logger.error("Connection %s authorize failed: %s", connection_id, exc)
         raise HTTPException(status_code=503, detail=f"Connection {connection_id!r} is not available") from exc
-    await store.save_oauth_state(
-        state, scope_key=scope_key, connection_id=connection_id, return_to=validate_return_to(return_to)
-    )
+    try:
+        await store.save_oauth_state(
+            state, scope_key=scope_key, connection_id=connection_id, return_to=validate_return_to(return_to)
+        )
+    except GrantRevoked as revoked:
+        detail = "The connection was disconnected meanwhile — try again."
+        raise HTTPException(status_code=409, detail=detail) from revoked
     return ConnectionAuthorizeResponse(authorize_url=authorize_url, state=state)
 
 
@@ -324,18 +333,25 @@ async def authorize_all_connections(
     # `_bundle_of` admits nothing but BundleConnectable resolvers; the loop narrows the type it lost.
     resolvers = {id_: spec.resolver for id_, spec in members.items() if isinstance(spec.resolver, BundleConnectable)}
     leader = next(iter(resolvers.values()))
+    # Fenced like a single Connect: a Disconnect of any member during this authorize refuses the state.
+    fence = {(scope_key, id_): await store.generation(scope_key, id_) for id_ in members}
+    store = ConnectionGrantStore(request.app.state.db, tenant_id=principal.tenant_key, fence=fence)
     try:
         authorize_url, state = await leader.begin_bundle_authorize(members=resolvers, scope_key=scope_key, store=store)
     except Exception as exc:
         logger.error("Connect-all authorize failed for %s: %s", sorted(members), exc)
         raise HTTPException(status_code=503, detail="Connecting everything at once is not available") from exc
-    await store.save_oauth_state(
-        state,
-        scope_key=scope_key,
-        connection_id=first.id,
-        connection_ids=list(members),
-        return_to=validate_return_to(return_to),
-    )
+    try:
+        await store.save_oauth_state(
+            state,
+            scope_key=scope_key,
+            connection_id=first.id,
+            connection_ids=list(members),
+            return_to=validate_return_to(return_to),
+        )
+    except GrantRevoked as revoked:
+        detail = "A connection was disconnected meanwhile — try again."
+        raise HTTPException(status_code=409, detail=detail) from revoked
     return ConnectionAuthorizeResponse(authorize_url=authorize_url, state=state)
 
 
@@ -385,7 +401,9 @@ async def connection_callback(
             )
         scope_key, connection_id = consumed.scope_key, consumed.connection_id
         origin = _safe_post_origin(consumed.return_to)
-        store = ConnectionGrantStore(request.app.state.db, tenant_id=consumed.tenant_id)
+        # Fenced on the generation the state was minted at (ADR 0202): a Disconnect, or an operator
+        # unbinding a place, since then means this consent is not kept, whatever the provider says.
+        store = ConnectionGrantStore(request.app.state.db, tenant_id=consumed.tenant_id, fence=consumed.fence())
 
         if not scope_key:
             # Defence in depth on the one route that *writes* a grant. `_scope_key` refuses an
@@ -417,6 +435,9 @@ async def connection_callback(
         ok = await spec.resolver.handle_callback(
             code=code, error=error, scope_key=scope_key, connection_id=connection_id, store=store
         )
+    except GrantRevoked as revoked:
+        logger.info("Connection %s: a consent overtaken by a revocation was not kept", connection_id)
+        return _popup_result_response(connection_id=connection_id, ok=False, origin=origin, reason=str(revoked))
     except GrantRefused as refused:
         # The provider answered, and the answer is still not something to store — a consent screen
         # the user narrowed, most often. The resolver wrote this message for the user, so it is

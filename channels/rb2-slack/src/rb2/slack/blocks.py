@@ -365,4 +365,74 @@ class MarkdownConverter:
         ]
 
 
-__all__ = ["BLOCK_TRUNCATION_NOTE", "MarkdownConverter"]
+# --- small Block Kit pieces the renderer composes -------------------------------------------------
+
+#: Slack allows 50 blocks in one message; the answer is capped below that (``_MAX_BLOCKS``), and what
+#: follows it — the footer — fills what is left.
+MAX_MESSAGE_BLOCKS = 50
+_MAX_CONTEXT_ELEMENTS = 10  # a context block's element limit
+_BROADCAST_RE = re.compile(r"<!(here|channel|everyone)(?:\|[^>]*)?>|<!subteam\^[A-Z0-9]+(?:\|([^>]*))?>")
+
+
+def escape_mrkdwn(text: str) -> str:
+    """``text`` safe to put inside mrkdwn: Slack's three control characters escaped, so a name an
+    event carries (a file's, a connection's) cannot become a link or a mention."""
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def defuse_broadcasts(text: str) -> str:
+    """``text`` with Slack's broadcast mentions (``<!here>``, ``<!channel>``, ``<!everyone>``, a
+    user-group ``<!subteam^…>``) turned into plain words: what an agent writes — or what a prompt
+    talked it into writing — must not notify a whole channel."""
+
+    def plain(match: re.Match[str]) -> str:
+        if match.group(1):
+            return f"@{match.group(1)}"
+        return "@" + (match.group(2) or "group").lstrip("@")
+
+    return _BROADCAST_RE.sub(plain, text)
+
+
+def context_block(mrkdwn: str) -> dict[str, Any]:
+    """One line of small print under a message — where a note about the answer goes."""
+    return {"type": "context", "elements": [{"type": "mrkdwn", "text": mrkdwn[:_MAX_SECTION_CHARS]}]}
+
+
+def section_block(mrkdwn: str) -> dict[str, Any]:
+    return {"type": "section", "text": {"type": "mrkdwn", "text": mrkdwn[:_MAX_SECTION_CHARS]}}
+
+
+def with_footer(blocks: list[dict[str, Any]], footer: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """``blocks`` followed by ``footer``, within Slack's 50 blocks a message: a footer that does not
+    fit as it is is folded into one context block of its lines, and that block into what room is
+    left — the answer is never the part dropped."""
+    if not footer:
+        return blocks
+    room = MAX_MESSAGE_BLOCKS - len(blocks)
+    if len(footer) <= room:
+        return [*blocks, *footer]
+    if room <= 0:
+        return blocks
+    lines = [element for block in footer for element in _context_elements(block)]
+    return [*blocks, {"type": "context", "elements": lines[:_MAX_CONTEXT_ELEMENTS]}]
+
+
+def _context_elements(block: dict[str, Any]) -> list[dict[str, Any]]:
+    if block.get("type") == "context":
+        return list(block.get("elements") or [])
+    text = block.get("text")
+    if isinstance(text, dict) and text.get("text"):
+        return [{"type": "mrkdwn", "text": str(text["text"])[:_MAX_SECTION_CHARS]}]
+    return []
+
+
+__all__ = [
+    "BLOCK_TRUNCATION_NOTE",
+    "MAX_MESSAGE_BLOCKS",
+    "MarkdownConverter",
+    "context_block",
+    "defuse_broadcasts",
+    "escape_mrkdwn",
+    "section_block",
+    "with_footer",
+]

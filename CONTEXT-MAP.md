@@ -80,5 +80,11 @@ are distributions under `extensions/` and contexts by vocabulary. Adapters live 
   provider* is the LLM vendor behind an SDK for one call (Conversation). The launcher's
   administrator seam is the fifth thing that would be called one and is not: it is the
   `AdminAuthPlugin`, and the word for what it asserts is *subject*.
+- **Place** is Identity's: an account that is not a person — a shared space in a channel's medium,
+  such as a Slack channel, executing as itself (ADR 0197). It is not an extension *space* (core,
+  agent, channel — Extensions' word), and Channels calls the Slack side of it a *shared place*.
+- **Session** is never bare across the Channels / Identity / Conversation lines: an *application
+  session* is a sign-in's (Identity), an SDK session is an agent's own resume handle (Conversation),
+  and an *agent session* is a Slack thread's state in Slack's agent experience (Channels, ADR 0200).
 - **Gravestone** is Conversation's and is never bare: the `deleted` status an erase leaves on the
   conversation row so the erasure is visible rather than a silent absence.

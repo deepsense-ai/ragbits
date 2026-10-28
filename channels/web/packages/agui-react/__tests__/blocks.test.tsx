@@ -1,7 +1,8 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { ImageItem, ReasoningItem, ReferenceItem, UserItem } from '@ragbits/agui'
+import type { ConfirmationItem, ImageItem, ReasoningItem, ReferenceItem, UserItem } from '@ragbits/agui'
 import {
+    ConfirmationBlock,
     ImageBlock,
     ReasoningBlock,
     ReferenceBlock,
@@ -143,5 +144,33 @@ describe('plainText', () => {
         ['AT&amp;T &copy; x &lt; y, but `&amp;` in code', 'AT&T © x < y, but &amp; in code'],
     ])('strips %j to %j', (markdown, expected) => {
         expect(plainText(markdown)).toBe(expected)
+    })
+})
+
+describe('ConfirmationBlock says what became of the question', () => {
+    const card = (decision: ConfirmationItem['decision']): ConfirmationItem => ({
+        kind: 'confirmation',
+        key: 'k',
+        confirmationId: 'c1',
+        toolName: 'pick_flight',
+        description: 'Which flight?',
+        args: {},
+        decision,
+    })
+
+    it('shows an answered question as answered, never as declined', () => {
+        const { container } = render(<ConfirmationBlock item={card('answered')} />)
+        const verdict = container.querySelector('.agui-confirmation-verdict')
+        expect(verdict?.getAttribute('data-decision')).toBe('answered')
+        expect(verdict?.textContent).toContain('Answered')
+        expect(verdict?.textContent).not.toContain('Declined')
+    })
+
+    it('still shows a decline as declined and an approval as approved', () => {
+        const declined = render(<ConfirmationBlock item={card('declined')} />)
+        expect(declined.container.querySelector('.agui-confirmation-verdict')?.textContent).toContain('Declined')
+        cleanup()
+        const approved = render(<ConfirmationBlock item={card('confirmed')} />)
+        expect(approved.container.querySelector('.agui-confirmation-verdict')?.textContent).toContain('Approved')
     })
 })

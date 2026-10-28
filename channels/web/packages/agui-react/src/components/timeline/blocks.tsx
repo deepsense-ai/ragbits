@@ -854,7 +854,9 @@ export function ConfirmationBlock({ item, onRespond }: ConfirmationBlockProps) {
                 >
                     {item.decision === 'confirmed'
                         ? '✓ Approved — the agent continued with the tool.'
-                        : '✕ Declined — the tool was not run.'}
+                        : item.decision === 'answered'
+                          ? '✓ Answered — the agent continued with the answer given.'
+                          : '✕ Declined — the tool was not run.'}
                 </p>
             )}
         </div>

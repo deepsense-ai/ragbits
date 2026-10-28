@@ -355,6 +355,30 @@ def test_a_resume_records_what_it_answered_for_replay(client):
     }
 
 
+def test_a_resumed_answer_is_recorded_as_answered_not_declined(client):
+    """A resume that answers an interrupt's ``response_schema`` (a choice) approves nothing, so its
+    ``approved`` is ``False`` — the record marks it ``answered`` so a replay does not read a
+    decline. The answer itself is not stored; an approval's and a cancellation's record are as before."""
+    client.post("/agui", json=_run_payload("conv-resume-answered", "pick a seat"))
+    resumed = _run_payload("conv-resume-answered", "pick a seat", run_id="run-2")
+    resumed["resume"] = [
+        {"interruptId": "seat-1", "status": "resolved", "payload": {"seat": "window"}},
+        {"interruptId": "conf-1", "status": "resolved", "payload": {"approved": False}},
+        {"interruptId": "conf-2", "status": "cancelled"},
+    ]
+    client.post("/agui", json=resumed)
+
+    first = _replay(client, "conv-resume-answered").json()["turns"][1]["events"][0]
+    assert first["value"] == {
+        "decisions": [
+            {"interrupt_id": "seat-1", "approved": False, "answered": True},
+            {"interrupt_id": "conf-1", "approved": False},
+            {"interrupt_id": "conf-2", "approved": False},
+        ]
+    }
+    assert "window" not in str(first)
+
+
 def test_retry_after_cancelling_a_run_is_new_input(client):
     """Cancel-then-retry: the widget's stop() appends only a local RUN_CANCELLED entry (no
     message), so a retry re-posts with the user's message trailing and no `resume`. That is new

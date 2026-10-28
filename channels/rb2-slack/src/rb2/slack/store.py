@@ -1,5 +1,5 @@
-"""Storage of the Slack channel: which Slack thread is which conversation, and which messages were
-already seen.
+"""Storage of the Slack channel: which Slack thread is which conversation, which shared places an
+administrator enabled, and which messages were already seen.
 
 Its tables live under the ``slack/`` namespace (ADR 0020). ``threads`` is the channel's one durable fact
 — a Slack thread *is* a ragbits conversation, owned by whoever started it — and it replicates like a
@@ -11,6 +11,13 @@ too (ADR 0033). ``threads_by_conversation`` is the index the erase hooks reach a
 about within three seconds, and one ``@mention`` in a channel arrives as *two* events
 (``app_mention`` and ``message``), so the key is the message — ``(team, channel, ts)`` — never the
 event id. Neither index nor guard replicates; both are rebuilt or irrelevant on another instance.
+
+``places`` is the channel's administration (ADR 0197, ADR 0198): one row per Slack channel or group
+DM an administrator enabled, naming the place account the identity contributor provisioned for it
+and the one tenant it was bound to. Whether the place is admitted *now* is not this row's answer —
+the identity seam's is (a disabled place resolves as ``Rejected``); the row says the place was
+deliberately enabled here and by whom. ``place_requests`` is where the bot was asked and could not
+answer — what the console offers an administrator to enable — kept per instance and swept.
 """
 
 from __future__ import annotations
@@ -54,10 +61,51 @@ PENDING = SLACK.table("pending", key=("token",), replicate=False)
 # when the provider has a key. Per instance: a fresh instance seeds it from its configuration.
 BOT_TOKENS = SLACK.table("bot_tokens", key=("team_id",), replicate=False)
 
-SCHEMA = Schema(version=1, tables=[THREADS, THREADS_BY_CONVERSATION, MESSAGES_SEEN, EVENTS_SEEN, PENDING, BOT_TOKENS])
+# -> {account_id, tenant_id, channel_type, name, enabled_by, enabled_at, updated_by, updated_at}
+# One shared place an administrator enabled (ADR 0197). `account_id` is the place account the identity
+# seam resolves the place's identity to — checked against what it answers on every message, so a row
+# and an account that disagree admit nobody. Replicates under its tenant, like the account it names.
+PLACES = SLACK.table("places", key=("team_id", "channel_id"))
+# -> {channel_type, first_seen, last_seen, asks} — where someone asked and no place was enabled.
+PLACE_REQUESTS = SLACK.table("place_requests", key=("team_id", "channel_id"), replicate=False)
+
+# -> {requester_team, requester_user, started_at}
+# One turn running in a thread on some process, registered by that process under a fresh run token for
+# as long as it runs (ADR 0203) — only where several processes share the record store (PostgreSQL). A
+# Stop that finds nothing running where it landed is addressed to these runs and nothing else, so a
+# Stop never reaches a turn that began after it. Deleted by its own token when the turn ends; a row a
+# crashed process left is swept with the retry guard. Never replicates.
+ACTIVE_RUNS = SLACK.table("active_runs", key=("team_id", "channel_id", "thread_ts", "run"), replicate=False)
+# -> {by_team, by_user, streaming_ts, requested_at}
+# A Stop addressed to one registered run, for the process running it to claim, hold to its stop policy
+# and act on (ADR 0203). Keyed by the run's token and then by the request's own id — a queue per run, so
+# one Stop never overwrites another waiting to be claimed (a refused one cannot hide an allowed one),
+# and a late cleanup or a stale Stop only ever touches the run it named. Swept with the retry guard;
+# never replicates.
+STOP_REQUESTS = SLACK.table(
+    "stop_requests", key=("team_id", "channel_id", "thread_ts", "run", "request"), replicate=False
+)
+
+SCHEMA = Schema(
+    version=1,
+    tables=[
+        THREADS,
+        THREADS_BY_CONVERSATION,
+        MESSAGES_SEEN,
+        EVENTS_SEEN,
+        PENDING,
+        BOT_TOKENS,
+        PLACES,
+        PLACE_REQUESTS,
+        ACTIVE_RUNS,
+        STOP_REQUESTS,
+    ],
+)
 
 #: How long a seen-message row is kept. Slack retries within minutes; a day is generous.
 SEEN_TTL = timedelta(days=1)
+#: How long a place nobody enabled stays on the console's list after the last time someone asked there.
+REQUEST_TTL = timedelta(days=30)
 
 
 def now_utc() -> datetime:
@@ -93,6 +141,35 @@ class Pending:
     conversation_id: str
     user_text: str
     data: dict = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Place:
+    """One shared place an administrator enabled: where it is on Slack, the account it executes as,
+    and the tenant that account was bound to (ADR 0197)."""
+
+    team_id: str
+    channel_id: str
+    account_id: str
+    tenant_id: str
+    channel_type: str | None
+    name: str | None
+    enabled_by: str | None
+    enabled_at: datetime | None
+    updated_by: str | None = None
+    updated_at: datetime | None = None
+
+
+@dataclass(frozen=True)
+class PlaceRequest:
+    """Somewhere the bot was asked and no place was enabled — the console's suggestion."""
+
+    team_id: str
+    channel_id: str
+    channel_type: str | None
+    first_seen: datetime
+    last_seen: datetime
+    asks: int
 
 
 #: A claim on a button someone else was offered — nothing is spent.
@@ -185,12 +262,213 @@ class ThreadStore:
 
         return await self.db.awrite(body, SLACK.module_id, replicate=Context(tenant_id, new_conversation))
 
+    async def start_over(
+        self,
+        team_id: str,
+        channel_id: str,
+        thread_ts: str,
+        *,
+        previous: Thread,
+        tenant_id: str,
+        owner_user_id: str,
+    ) -> Thread:
+        """Point a Slack thread at a fresh conversation owned by ``owner_user_id`` — the transition of
+        a thread a person started in a place before the place had its own account (ADR 0199). The old
+        conversation is left exactly as it was, with its owner, its memory and its index row gone from
+        this thread only; compare-and-swap on ``previous`` so two messages arriving at once start over
+        once, and the second reads the thread the first made."""
+        key = (team_id, channel_id, thread_ts)
+        fresh = new_id()
+
+        def body(txn: WriteView) -> Thread:
+            current = txn.get(THREADS, key)
+            if current is not None and current["conversation_id"] != previous.conversation_id:
+                return _thread(key, current)
+            txn.delete(THREADS_BY_CONVERSATION, (previous.tenant_id, previous.conversation_id))
+            row = {
+                "conversation_id": fresh,
+                "tenant_id": tenant_id,
+                "owner_user_id": owner_user_id,
+                "created_at": now_utc(),
+            }
+            txn.put(THREADS, key, row)
+            txn.put(
+                THREADS_BY_CONVERSATION,
+                (tenant_id, fresh),
+                {"team_id": team_id, "channel_id": channel_id, "thread_ts": thread_ts},
+            )
+            return _thread(key, row)
+
+        return await self.db.awrite(body, SLACK.module_id, replicate=Context(tenant_id, fresh))
+
+    # --- places (ADR 0197) -----------------------------------------------------------------------
+
+    async def get_place(self, team_id: str, channel_id: str) -> Place | None:
+        key = (team_id, channel_id)
+        row = await self.db.aread(lambda view: view.get(PLACES, key))
+        return _place(key, row) if row is not None else None
+
+    async def list_places(self, team_id: str) -> list[Place]:
+        rows = await self.db.aread(lambda view: list(view.prefix(PLACES, team_id)))
+        return [_place(key, row) for key, row in rows]
+
+    async def put_place(  # noqa: PLR0913 — one place, field by field
+        self,
+        team_id: str,
+        channel_id: str,
+        *,
+        account_id: str,
+        tenant_id: str,
+        channel_type: str | None,
+        name: str | None,
+        by: str,
+    ) -> Place:
+        """Record that ``channel_id`` was enabled as a place executing as ``account_id``, and drop it
+        from the requests. Keeps who first enabled it across a re-enable."""
+        key = (team_id, channel_id)
+
+        def body(txn: WriteView) -> Place:
+            existing = txn.get(PLACES, key) or {}
+            now = now_utc()
+            row = {
+                "account_id": account_id,
+                "tenant_id": tenant_id,
+                "channel_type": channel_type or existing.get("channel_type"),
+                "name": name or existing.get("name"),
+                "enabled_by": existing.get("enabled_by") or by,
+                "enabled_at": existing.get("enabled_at") or now,
+                "updated_by": by,
+                "updated_at": now,
+            }
+            txn.put(PLACES, key, row)
+            txn.delete(PLACE_REQUESTS, key)
+            return _place(key, row)
+
+        return await self.db.awrite(body, SLACK.module_id, replicate=Context(tenant_id))
+
+    async def touch_place(self, place: Place, *, by: str) -> None:
+        """Stamp who changed a place last — its access, its connections, its disabled bit."""
+        key = (place.team_id, place.channel_id)
+
+        def body(txn: WriteView) -> None:
+            row = txn.get(PLACES, key)
+            if row is not None:
+                row.update(updated_by=by, updated_at=now_utc())
+                txn.put(PLACES, key, row)
+
+        await self.db.awrite(body, SLACK.module_id, replicate=Context(place.tenant_id))
+
+    async def note_request(self, team_id: str, channel_id: str, channel_type: str | None) -> None:
+        """Somebody asked in a place nobody enabled: count it for the console."""
+        key = (team_id, channel_id)
+
+        def body(txn: WriteView) -> None:
+            if txn.get(PLACES, key) is not None:
+                return
+            row = txn.get(PLACE_REQUESTS, key)
+            now = now_utc()
+            if row is None:
+                row = {"channel_type": channel_type, "first_seen": now, "asks": 0}
+            row.update(last_seen=now, asks=int(row.get("asks", 0)) + 1)
+            txn.put(PLACE_REQUESTS, key, row)
+
+        await self.db.awrite(body, SLACK.module_id, replicate=False)
+
+    async def list_requests(self, team_id: str) -> list[PlaceRequest]:
+        rows = await self.db.aread(lambda view: list(view.prefix(PLACE_REQUESTS, team_id)))
+        return [
+            PlaceRequest(
+                team_id=key[0],
+                channel_id=key[1],
+                channel_type=row.get("channel_type"),
+                first_seen=row["first_seen"],
+                last_seen=row["last_seen"],
+                asks=int(row.get("asks", 0)),
+            )
+            for key, row in rows
+        ]
+
+    # --- stops relayed between processes (ADR 0203) ----------------------------------------------
+
+    async def register_run(self, team_id: str, channel_id: str, thread_ts: str, *, requester: tuple[str, str]) -> str:
+        """Register a turn running in a thread; the run's token, which only its own cleanup and the
+        Stops addressed to it name."""
+        run = secrets.token_urlsafe(12)
+        row = {"requester_team": requester[0], "requester_user": requester[1], "started_at": now_utc()}
+        await self.db.awrite(
+            lambda txn: txn.put(ACTIVE_RUNS, (team_id, channel_id, thread_ts, run), row),
+            SLACK.module_id,
+            replicate=False,
+        )
+        return run
+
+    async def unregister_run(self, team_id: str, channel_id: str, thread_ts: str, run: str) -> None:
+        """The run ended: its registration and any Stop still addressed to it go — by its own token, so
+        nothing of a successor's is touched."""
+
+        def body(txn: WriteView) -> None:
+            txn.delete(ACTIVE_RUNS, (team_id, channel_id, thread_ts, run))
+            txn.delete_prefix(STOP_REQUESTS, team_id, channel_id, thread_ts, run)
+
+        await self.db.awrite(body, SLACK.module_id, replicate=False)
+
+    async def address_stop(
+        self, team_id: str, channel_id: str, thread_ts: str, *, by: tuple[str, str], streaming_ts: tuple
+    ) -> int:
+        """Address a Stop to every run registered in the thread now, in one transaction; how many. A
+        run registered after this commits is never addressed by it."""
+
+        def body(txn: WriteView) -> int:
+            runs = [key[3] for key, _row in txn.prefix(ACTIVE_RUNS, team_id, channel_id, thread_ts)]
+            now = now_utc()
+            row = {"by_team": by[0], "by_user": by[1], "streaming_ts": list(streaming_ts), "requested_at": now}
+            # Ordered by time, unique by a random tail: requests queue under their run, oldest first.
+            request = f"{int(now.timestamp() * 1_000_000):020d}-{secrets.token_hex(4)}"
+            for run in runs:
+                txn.put(STOP_REQUESTS, (team_id, channel_id, thread_ts, run, request), row)
+            return len(runs)
+
+        return await self.db.awrite(body, SLACK.module_id, replicate=False)
+
+    async def take_stops(self, team_id: str, channel_id: str, thread_ts: str, run: str) -> list[dict]:
+        """Every Stop addressed to ``run`` and not yet claimed, oldest first, claimed — deleted by the
+        read that acts on them."""
+
+        def body(txn: WriteView) -> list[dict]:
+            rows = list(txn.prefix(STOP_REQUESTS, team_id, channel_id, thread_ts, run))
+            for key, _row in rows:
+                txn.delete(STOP_REQUESTS, key)
+            return [row for _key, row in rows]
+
+        return await self.db.awrite(body, SLACK.module_id, replicate=False)
+
+    async def pending_stops(self, team_id: str, channel_id: str, thread_ts: str, run: str) -> int:
+        rows = await self.db.aread(lambda view: list(view.prefix(STOP_REQUESTS, team_id, channel_id, thread_ts, run)))
+        return len(rows)
+
+    async def runs_of(self, team_id: str, channel_id: str, thread_ts: str) -> list[str]:
+        rows = await self.db.aread(lambda view: list(view.prefix(ACTIVE_RUNS, team_id, channel_id, thread_ts)))
+        return [key[3] for key, _row in rows]
+
+    async def drop_request(self, team_id: str, channel_id: str) -> bool:
+        return await self.db.awrite(
+            lambda txn: txn.delete(PLACE_REQUESTS, (team_id, channel_id)), SLACK.module_id, replicate=False
+        )
+
     async def put_pending(self, pending: Pending, *, ttl: timedelta) -> str:
         """Keep what a button stands for; returns the opaque token its value carries."""
         token = secrets.token_urlsafe(24)
         row = {**asdict(pending), "expires_at": now_utc() + ttl}
         await self.db.awrite(lambda txn: txn.put(PENDING, (token,), row), SLACK.module_id, replicate=False)
         return token
+
+    async def peek_pending(self, token: str) -> Pending | None:
+        """Where a button was offered, read without claiming it — so a click on an ephemeral message
+        can be tracked in its thread before the handler claims it (expired rows read as ``None``)."""
+        row = await self.db.aread(lambda view: view.get(PENDING, (token,)))
+        if row is None or row["expires_at"] <= now_utc():
+            return None
+        return Pending(**{name: value for name, value in row.items() if name != "expires_at"})
 
     async def claim_pending(self, token: str, *, kind: str, slack_user: str) -> Pending | Literal["not_yours"] | None:
         """Claim the button ``token`` stands for, once: the :class:`Pending` the first time its own
@@ -229,6 +507,16 @@ class ThreadStore:
 
         def body(txn: WriteView) -> int:
             swept = 0
+            stale = now_utc() - REQUEST_TTL
+            doomed_requests = [key for key, row in txn.prefix(PLACE_REQUESTS) if row["last_seen"] < stale]
+            for key in doomed_requests:
+                txn.delete(PLACE_REQUESTS, key)
+            swept += len(doomed_requests)
+            for table, stamp in ((STOP_REQUESTS, "requested_at"), (ACTIVE_RUNS, "started_at")):
+                stale = [key for key, row in txn.prefix(table) if row[stamp] < cutoff]
+                for key in stale:
+                    txn.delete(table, key)
+                swept += len(stale)
             for table in (MESSAGES_SEEN, EVENTS_SEEN):
                 doomed = [
                     key for key, row in txn.prefix(table) if row.get("seen_at") is None or row["seen_at"] < cutoff
@@ -239,6 +527,21 @@ class ThreadStore:
             return swept
 
         return await self.db.awrite(body, SLACK.module_id, replicate=False)
+
+
+def _place(key: tuple, row: dict) -> Place:
+    return Place(
+        team_id=key[0],
+        channel_id=key[1],
+        account_id=row["account_id"],
+        tenant_id=row["tenant_id"],
+        channel_type=row.get("channel_type"),
+        name=row.get("name"),
+        enabled_by=row.get("enabled_by"),
+        enabled_at=row.get("enabled_at"),
+        updated_by=row.get("updated_by"),
+        updated_at=row.get("updated_at"),
+    )
 
 
 # --- the erase hooks (ADR 0041) -------------------------------------------------------------------
@@ -259,7 +562,8 @@ def erase_conversation(view: WriteView, tenant_id: str, conversation_id: str) ->
 
 
 def erase_tenant(view: WriteView, tenant_id: str) -> dict[str, int]:
-    """The extension's ``on_tenant_erase`` hook: every thread mapping of one tenant, reached through
+    """The extension's ``on_tenant_erase`` hook: every thread mapping and enabled place of one
+    tenant — the threads reached through
     the tenant-led index *before* that index is swept — ``threads`` itself is keyed by Slack's names
     and a tenant-prefix delete on it would miss every row."""
     counts = {THREADS.name: 0}
@@ -267,4 +571,10 @@ def erase_tenant(view: WriteView, tenant_id: str) -> dict[str, int]:
         if view.delete(THREADS, (index["team_id"], index["channel_id"], index["thread_ts"])):
             counts[THREADS.name] += 1
     counts[THREADS_BY_CONVERSATION.name] = view.delete_prefix(THREADS_BY_CONVERSATION, tenant_id)
+    # A place belongs to the tenant it was bound to; its row carries the tenant in its value, like a
+    # thread's, so it is found by scanning — bounded by the places one workspace enabled.
+    doomed = [key for key, row in view.prefix(PLACES) if row.get("tenant_id") == tenant_id]
+    for key in doomed:
+        view.delete(PLACES, key)
+    counts[PLACES.name] = len(doomed)
     return counts

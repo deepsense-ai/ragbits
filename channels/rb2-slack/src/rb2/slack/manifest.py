@@ -3,16 +3,26 @@ takes, with this server's URLs and the account link's user scopes filled in.
 
 Every URL comes from ``BASE_URL`` (``config.py``), so the manifest is right for the server that
 generates it and for no other.
+
+The app is declared an agent in Slack's **agent messaging experience** (``features.agent_view``) —
+the only one a new Slack app can choose — and subscribes to the agent-session events: the native
+Stop (``agent_session_stopped``), session renames, the Messages tab being opened, and what the person
+is viewing (``app_context_changed``, which also puts ``app_context`` on every DM message). The
+legacy assistant experience (``assistant_view``) is generated only when asked for, for an existing
+app that has not migrated: Slack does not let an app go back from ``agent_view``, so pasting the
+default manifest into such an app is a one-way migration (``docs.slack.dev/ai/migrating-to-agent-
+messaging``). Generating a manifest changes no Slack app; an operator applies it.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import quote
 
 from rb2.config import base_url
 
+from .chunks import MAX_SUGGESTED_PROMPTS, SuggestedPrompt
 from .config import connections_callback_url
 
 #: Post replies; hear DMs and mentions; hear replies inside the bot's threads in public channels,
@@ -32,6 +42,19 @@ BOT_SCOPES = (
 
 #: DMs, mentions, thread replies in public and private channels, group DMs.
 BOT_EVENTS = ("app_mention", "message.channels", "message.groups", "message.im", "message.mpim")
+
+#: The agent-session events (``events.py``): the native Stop and a person's rename work in either
+#: experience; the Messages tab and the viewed context belong to ``agent_view``.
+SESSION_EVENTS = ("agent_session_stopped", "agent_session_title_changed")
+AGENT_VIEW_EVENTS = ("app_home_opened", "app_context_changed")
+
+#: Which Slack messaging experience the manifest declares: ``agent`` (``agent_view``, the default and
+#: the only one for a new app) or ``assistant`` (``assistant_view``, legacy — irreversible to leave).
+MessagingExperience = Literal["agent", "assistant"]
+MESSAGING_EXPERIENCES: tuple[MessagingExperience, ...] = ("agent", "assistant")
+
+#: What the agent is, in the Slack app's agent settings (Slack allows 300 characters).
+AGENT_DESCRIPTION = "Ask the project's agent anything — each thread is one conversation."
 
 #: The app's name when the main file names none.
 DEFAULT_APP_NAME = "Ragbits agent"
@@ -57,6 +80,8 @@ def app_manifest(
     token_rotation: bool = False,
     bot_events: Sequence[str] = (),
     bot_scopes: Sequence[str] = (),
+    experience: MessagingExperience = "agent",
+    suggested_prompts: Sequence[SuggestedPrompt] = (),
 ) -> dict[str, Any]:
     """The manifest for an app named ``name`` whose user token carries ``user_scopes``, with the
     assistant's bot events and scopes plus ``bot_events`` and ``bot_scopes`` (the listeners').
@@ -64,15 +89,30 @@ def app_manifest(
     Token rotation is on only for a channel given a :class:`~rb2.slack.tokens.RotatingBotToken`: a
     static bot token expires twelve hours after rotation is turned on, and Slack does not let
     rotation be turned off again.
+
+    ``experience`` picks ``agent_view`` (default) or the legacy ``assistant_view``; moving an app
+    from the second to the first cannot be undone in Slack. ``suggested_prompts`` (at most four) are
+    the app's static prompts; the channel also sets them when a person opens the Messages tab.
     """
+    if experience not in MESSAGING_EXPERIENCES:
+        raise ValueError(f"experience must be one of {MESSAGING_EXPERIENCES}, got {experience!r}")
+    if len(suggested_prompts) > MAX_SUGGESTED_PROMPTS:
+        raise ValueError(f"Slack offers at most {MAX_SUGGESTED_PROMPTS} suggested prompts")
+    view: dict[str, Any]
+    if experience == "agent":
+        view = {"agent_view": {"agent_description": AGENT_DESCRIPTION}}
+        events = [*BOT_EVENTS, *SESSION_EVENTS, *AGENT_VIEW_EVENTS]
+    else:
+        view = {"assistant_view": {"assistant_description": AGENT_DESCRIPTION}}
+        events = [*BOT_EVENTS, *SESSION_EVENTS]
+    if suggested_prompts:
+        next(iter(view.values()))["suggested_prompts"] = [prompt.payload() for prompt in suggested_prompts]
     return {
         "display_information": {"name": name, "description": "Talk to this project's agent from Slack."},
         "features": {
             "bot_user": {"display_name": name, "always_online": True},
             "app_home": {"messages_tab_enabled": True, "messages_tab_read_only_enabled": False},
-            "assistant_view": {
-                "assistant_description": "Ask the project's agent anything — each thread is one conversation."
-            },
+            **view,
         },
         "oauth_config": {
             "redirect_urls": [connections_callback_url()],
@@ -82,7 +122,7 @@ def app_manifest(
             "interactivity": {"is_enabled": True, "request_url": interactions_url()},
             "event_subscriptions": {
                 "request_url": events_url(),
-                "bot_events": list(dict.fromkeys([*BOT_EVENTS, *bot_events])),
+                "bot_events": list(dict.fromkeys([*events, *bot_events])),
             },
             "org_deploy_enabled": False,
             "socket_mode_enabled": False,

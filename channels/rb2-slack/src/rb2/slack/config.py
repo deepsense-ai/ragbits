@@ -57,6 +57,15 @@ class SlackSettings:
     offer_delete: bool = True
     #: How long a button that stands for state (Confirm / Cancel, Remember / No thanks) stays valid.
     pending_ttl_s: float = 900.0
+    #: The one tenant this workspace's shared places are bound to (ADR 0197) — the organisation the
+    #: workspace *is*, in the tenant vocabulary the project's sign-in uses (a Workspace domain, an
+    #: OIDC issuer's membership). Every enabled channel or group DM gets its own account in it; none
+    #: gets a tenant of its own. ``None`` keeps the channel to 1:1 DMs: no place can be enabled.
+    tenant: str | None = None
+    #: The project role a newly enabled place starts with (ADR 0197) — a name from this project's
+    #: own role vocabulary, mapped to scopes by the project like anyone's, never a builtin with
+    #: privileges of its own. ``None`` starts a place with no role; an administrator assigns one.
+    place_role: str | None = None
     required_scope: str | None = field(default=None, compare=False)
     #: Whether files a person attaches are read into the turn — not configured here either: it is
     #: the application's upload policy (``RagbitsApp.set_uploads``), read when the app is built.
@@ -90,6 +99,10 @@ class SlackSettings:
             )
         if not isinstance(self.pending_ttl_s, (int, float)) or self.pending_ttl_s < 0:
             raise ValueError(f"pending_ttl_s must be a non-negative number of seconds, got {self.pending_ttl_s!r}")
+        for name in ("tenant", "place_role"):
+            value = getattr(self, name)
+            if value is not None and (not _present(value) or value != value.strip()):
+                raise ValueError(f"{name}= must be a non-blank name without surrounding spaces, or None")
         object.__setattr__(self, "tokens", as_provider(self.bot_token))
 
 

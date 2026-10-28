@@ -107,6 +107,8 @@ class AdminUserResponse(BaseModel):
     disabled: bool = False
     #: True while this row is a pre-created grant nobody has signed in against yet.
     pending: bool = False
+    #: ``person``, or ``place`` for a shared place's own account (ADR 0197) — nobody's sign-in.
+    kind: str = "person"
 
 
 # ------------------------------------------------------------------

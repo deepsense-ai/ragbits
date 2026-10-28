@@ -58,7 +58,7 @@ _Avoid_: the frontend, chat backend, HTTP channel, UI config (as the app's)
 **Slack channel**:
 The channel that carries a project's agent into one Slack workspace: a bot people DM or `@mention`,
 answering in the thread — refusals included — and vouching for nobody: who a message is for is the
-identity seam's answer to the Slack user behind it. Off until the main file adds it —
+identity seam's answer — the linked person in a 1:1 DM, the enabled place anywhere else (ADR 0197). Off until the main file adds it —
 `add_channel(slack(signing_secret=..., bot_token=..., team_id=...))` — and configured only by what
 the main file passes (ADR 0175). Its turns are stamped `slack`, so a channel handler can serve them.
 Replies stream as Markdown or post as Block Kit; clicks on its buttons arrive at its interactivity
@@ -72,17 +72,110 @@ channel is not)
 The agent's tools over Slack — `slack__search_messages`, `slack__channel_messages`,
 `slack__read_message_link` and the rest — built per turn from the user token the person's Slack
 connection holds, so they reach exactly what that person can see in Slack and are absent for anyone
-who has not connected it (ADR 0177). Read-only; independent of the channel — they serve a turn from
+who has not connected it (ADR 0177) — and for every place, which can never hold the Slack connection
+(ADR 0198). Read-only; independent of the channel — they serve a turn from
 the web as much as one from Slack.
 _Avoid_: Slack bot tools (they never use the bot token), channel history (the channel reads nothing
 for the agent), Slack MCP
 
 **Slack thread**:
-One conversation, owned by whoever started the thread — a DM's first message or a channel
-`@mention` — and continued by replies inside it. Another linked person replying joins it as a
-write grantee where the application allows reply grants, and is refused otherwise; a person outside
-the thread is not addressed. Never the channel: a channel has many speakers and never ends.
-_Avoid_: session, room, channel conversation
+One conversation, owned by whoever its turns run as — the person in a 1:1 DM, the place in a channel
+or group DM (ADR 0197) — started by a DM's first message or an `@mention` and continued by replies
+inside it. A thread a person started in a channel before it was a place starts over as a fresh
+conversation of the place, the old one staying theirs (ADR 0199). A person outside the thread is not
+addressed. Never the channel: a channel has many speakers and never ends.
+_Avoid_: session (that is the agent session), room, channel conversation
+
+**Shared place** (Slack):
+A Slack channel, private channel or group DM the agent answers in as the place it is — Identity's
+*place* — once an administrator enabled it in the console (ADR 0197, ADR 0198). A group DM is one,
+however small, and is asked by name like a channel. Where someone asked and nothing was enabled is a
+*place request*, listed for the console and swept after thirty days.
+_Avoid_: enabled channel (a Slack channel is only one kind), shared channel (Slack Connect's word),
+room
+
+**Place administration**:
+What an operator changes about a channel's places from the console — enable, disable, the place's
+roles, direct grants and direct denies (each edited only when named, a deny kept), binding a
+connection (the place's own grant by a consent the operator completes, or a *place binding* of a
+shared credential) and unbinding it — through `Channel.administer`, under `admin:channels:manage`
+and, for roles and scopes, the project's users or scopes permission too, stamped with the operator
+(ADR 0198, ADR 0202, ADR 0204). Never from inside Slack.
+_Avoid_: channel settings, Slack admin, slash commands
+
+**Holds** (a place's):
+What a place's account reaches in effect — its roles' scopes plus its direct grants, minus its direct
+denies — shown for reading beside the three parts an editor changes (ADR 0204); never rebuilt into
+those parts.
+_Avoid_: permissions (bare), access (bare), scopes (bare, for the parts)
+
+**Place role**:
+The project role a newly enabled place starts with (`slack(place_role=...)`): a name from the
+project's own role vocabulary, mapped to scopes like any role — the examples map `slack-place` to none
+— and never a builtin with privileges of its own (ADR 0197).
+_Avoid_: channel role, default permissions, bot role
+
+**Agent session**:
+A Slack thread's session in Slack's agent experience — `processing` while the agent works (Slack's
+loading state and its Stop button), `active`, `suspended` while a confirmation waits, `closed` —
+driven by the turn running in the thread, with the legacy assistant status line as its fallback
+(ADR 0200).
+_Avoid_: Slack thread (that is the conversation), conversation session, SDK session
+
+**Active turn**:
+One piece of work running in a Slack thread — a message's turn or a confirmation's resume — holding
+the thread, the *requester* (the Slack person whose message or click started it) and, apart from
+them, the principal it executes as; what a native Stop is matched to and cancels (ADR 0200).
+_Avoid_: running turn (bare), job, task (a task card is the renderer's)
+
+**Native Stop**:
+Slack's Stop on a working session (`agent_session_stopped`): allowed for the requester by default,
+it cancels the active turn's `TurnHandle` — the SDK run torn down, the delivered prefix recorded as a
+cancelled turn — and the reply ends as stopped (ADR 0200). Where several instances share the store, a
+Stop reaching one that runs nothing of the thread is *relayed* to the one that does (ADR 0203). A
+stream Slack closes on its own is not a Stop: the turn runs on (ADR 0205).
+_Avoid_: cancel button, abort, interrupt (that is a tool confirmation)
+
+**Delivered file**:
+A file a turn produced, read as the turn's principal through the runtime's own authorization and
+attached in the thread — at most five, ten megabytes each, documents, images and text only; one left
+out is named with its reason (ADR 0205). Never a link to the server's download.
+_Avoid_: artifact link, upload (bare — an upload is what a person sends), attachment
+
+**Pick-list** / **Decline**:
+How the Slack channel asks a question an interrupt carries: a one-choice `response_schema` gets a
+pick-list read back against the schema kept with its token; anything else, Decline only, which
+resumes the interrupts as cancelled (ADR 0205). A pending button like Confirm / Cancel.
+_Avoid_: form, modal, choice button
+
+**Follow-up question**:
+A next question the agent suggested (`ragbits.followup_messages`), offered to the asker as a button;
+picked, it is said in a shared thread and handled as the asker's own message (ADR 0205).
+_Avoid_: suggested prompt (that is the Messages tab's), quick reply
+
+**Messaging experience**:
+Which Slack experience the generated manifest declares — `agent` (`agent_view`, the default) or the
+legacy `assistant` (`assistant_view`); moving an app from the second to the first cannot be undone
+(ADR 0200).
+_Avoid_: app mode, assistant mode (bare)
+
+**Viewed context**:
+What the person had open in Slack when they wrote (`app_context`), this workspace's entities only,
+carried to the agent as `forwardedProps.slack.viewing` — data, never input to who the turn runs as
+(ADR 0200).
+_Avoid_: context (bare), selection, current channel
+
+**Audience** (Slack reply):
+Who can read a Slack reply, as the handler tells the renderer: *personal* — a person's own 1:1 DM,
+where the reply may name their connections and the project — or *shared*, a place, where it names
+nobody's personal resources (ADR 0201). Decides what the reply says, never what the turn reaches.
+_Avoid_: visibility, privacy mode, channel type
+
+**Task card**:
+A tool call's or a subagent's progress as Slack's own `task_update` in the reply's chunk stream —
+its label and status only, details only for a personal audience, arguments and results never
+(ADR 0201).
+_Avoid_: tool message, status line (the fallback without chunks), plan
 
 **Long answer**:
 A Slack reply past the channel's `long_answer_chars`: a lead in the thread — cut at a line, fences
@@ -101,7 +194,8 @@ channel handler serves turns)
 **Pending button**:
 A button the Slack channel posts that stands for state — Confirm / Cancel, Remember / No thanks —
 whose value is an opaque token for a row in `slack/pending`: offered to the asker alone, claimed
-once, expiring (ADR 0178). The delete button is not one: its value is signed and needs no state.
+once, expiring, and acted on only as the principal the turn ran as, resolved again — a place
+disabled or a link revoked since resumes nothing (ADR 0178, ADR 0197). The delete button is not one: its value is signed and needs no state.
 _Avoid_: action token, callback id, pending action
 
 **Bot token provider**:

@@ -2,17 +2,18 @@
 which is what ADR 0034 promises a channel can be tested with.
 
 What is pinned: who a message is for is the identity seam's answer and every refusal is said *in the
-thread*; the account link's connection scope gates every message (ADR 0143); a thread is one conversation owned by
-whoever started it, a second linked person joins it through a write share where the app allows reply
-grants (raising a ``read`` the owner had set); the reply streams and falls back to one message; a busy
-thread and a turn the runtime refuses are both told to the person; and the thread mapping is the
-turn's identity in the history the web UI reads.
+thread*; the account link's connection scope gates every message (ADR 0143); a DM thread is one
+conversation owned by whoever started it and nobody else continues it; the reply streams and falls back
+to one message; a busy thread and a turn the runtime refuses are both told to the person; and the
+thread mapping is the turn's identity in the history the web UI reads. Shared places — channels and
+group DMs, which run as their own account (ADR 0197) — are ``test_slack_places.py``.
 """
 
 from __future__ import annotations
 
 import asyncio
 import base64
+import json
 import uuid
 
 import pytest
@@ -34,10 +35,8 @@ from rb2.core.extension import Extension
 from rb2.core.identity import Absent, IdentityOutcome, Principal, Rejected, Resolved
 from rb2.core.limits import FixedWindowLimit
 from rb2.core.runtime import AgentRuntime
-from rb2.core.store import Permission
 from rb2.memory import FernetMemoryCipher, MemoryPolicy, explicit_request_extractor, memory
 from rb2.shares import shares
-from rb2.shares.store import ConversationShareStore
 from rb2.slack import InboundMessage, SlackApiUnsupported, SlackSettings, ThreadStore, slack
 from rb2.slack.account_link import slack_subject
 from rb2.slack.client import Download, DownloadTooLarge
@@ -48,7 +47,6 @@ from rb2.slack.handler import (
     ATTACHMENTS_UNREADABLE,
     BUSY,
     DEACTIVATED,
-    NOT_FOUND,
     NOT_GRANTED,
     NOT_LINKED,
     NOT_YOURS,
@@ -72,6 +70,7 @@ from rb2.slack.interactions import (
     delete_value,
     read_delete_value,
 )
+from rb2.slack.places import PLACE_PROVIDER, place_subject
 
 TEAM = "T-handler"
 GATE = "connections:slack"
@@ -139,9 +138,12 @@ class SlowAdapter(StubAdapter):
 class RecordingSlack:
     """Records everything the channel says; can refuse to stream."""
 
-    def __init__(self, *, streaming: bool = True, fail_append: bool = False, uploads: bool = True) -> None:
+    def __init__(
+        self, *, streaming: bool = True, fail_append: bool = False, uploads: bool = True, expired: bool = False
+    ) -> None:
         self.streaming = streaming
         self.fail_append = fail_append
+        self.expired = expired  # Slack finalised the stream on its own: closing it fails
         self.uploads_work = uploads
         self.posts: list[tuple[str, str, str]] = []  # (channel, thread_ts, text)
         self.blocks: list[list[dict] | None] = []  # the blocks of each post, in order
@@ -207,11 +209,19 @@ class RecordingSlack:
         return f"stream-{len(self.streams)}"
 
     async def append_stream(self, *, channel, ts, text) -> None:
+        if self.expired:
+            from rb2.slack.client import StreamNotOpen
+
+            raise StreamNotOpen("message_not_in_streaming_state")
         if self.fail_append:
             raise RuntimeError("msg_too_long")
         self.streams[int(ts.split("-")[1]) - 1]["chunks"].append(text)
 
     async def stop_stream(self, *, channel, ts, text) -> None:
+        if self.expired:
+            from rb2.slack.client import StreamNotOpen
+
+            raise StreamNotOpen("message_not_in_streaming_state")
         stream = self.streams[int(ts.split("-")[1]) - 1]
         stream["chunks"].append(text)
         stream["stopped"] = True
@@ -224,7 +234,8 @@ class RecordingSlack:
 
 
 class FakeLinked:
-    """The identity contributor's request-free resolver, as the channel sees it."""
+    """The identity contributor's request-free resolver, as the channel sees it — a place's account
+    is one more link, under the place provider."""
 
     def __init__(self) -> None:
         self.links: dict[tuple[str, str], Principal] = {}
@@ -298,6 +309,22 @@ def _person(world, name: str, *, roles=("slack",), tenant: str | None = None) ->
     )
     world["linked"].links[("slack", slack_subject(TEAM, slack_user))] = principal
     return slack_user, principal
+
+
+async def _enable_place(world, channel: str) -> Principal:
+    """An enabled place: its row in the channel's store and its account behind the seam."""
+    principal = Principal(user_id=f"acct-place-{channel}", tenant_key=world["tenant"], kind="place")
+    world["linked"].links[(PLACE_PROVIDER, place_subject(TEAM, channel))] = principal
+    await world["store"].put_place(
+        TEAM,
+        channel,
+        account_id=principal.user_id,
+        tenant_id=principal.tenant_key,
+        channel_type="channel",
+        name="general",
+        by="ops@example.com",
+    )
+    return principal
 
 
 def _msg(
@@ -423,55 +450,6 @@ async def test_a_first_message_opens_a_conversation_owned_by_its_author_and_stre
     assert any(e.get("type") == "TEXT_MESSAGE_CONTENT" for e in turn["events"])
 
 
-async def test_a_second_linked_person_joins_the_thread_through_a_write_share(world, db_conn):
-    alice, alice_p = _person(world, "alice")
-    bob, bob_p = _person(world, "bob")
-    channel = f"C-{world['tag']}"
-    await _handle(world, _msg(world, alice, "start", ts="1.0", channel=channel, channel_type="channel", mention=True))
-    await _handle(
-        world, _msg(world, bob, "and then?", ts="2.0", thread_ts="1.0", channel=channel, channel_type="channel")
-    )
-
-    thread = await world["store"].get_thread(TEAM, channel, "1.0")
-    assert thread is not None and thread.owner_user_id == alice_p.user_id
-    assert len(world["slack"].streams) == 2
-    shares = ConversationShareStore(db_conn, allow_reply_grants=True)
-    assert (
-        shares.effective_permission(thread.tenant_id, thread.conversation_id, bob_p.user_id, is_owner=False)
-        is Permission.WRITE
-    )
-
-    payload = await world["runtime"].read_conversation(bob_p, thread.conversation_id)
-    assert payload is not None and payload["permission"] == "write" and not payload["owned"]
-    turns = payload["turns"]
-    assert len(turns) == 2
-    assert "author_user_id" not in turns[0]["user"]
-    assert turns[1]["user"]["author_user_id"] == bob_p.user_id
-
-
-async def test_a_persons_earlier_read_is_raised_to_write_when_they_reply_in_the_thread(world, db_conn):
-    """Whoever replies in the thread writes as the starter does (the user's decision): a `read` the
-    owner had set — or an org link's read — is raised, not honoured as a refusal."""
-    alice, alice_p = _person(world, "alice")
-    bob, bob_p = _person(world, "bob")
-    await _handle(world, _msg(world, alice, "start", ts="1.0"))
-    thread = await world["store"].get_thread(TEAM, f"D-{world['tag']}", "1.0")
-    shares = ConversationShareStore(db_conn, allow_reply_grants=True)
-    assert shares.create_share(
-        thread.tenant_id, thread.conversation_id, bob_p.user_id, alice_p.user_id, Permission.READ
-    )
-
-    await _handle(world, _msg(world, bob, "let me in", ts="2.0", thread_ts="1.0"))
-    assert world["slack"].posts == []
-    assert len(world["slack"].streams) == 2
-    assert (
-        shares.effective_permission(thread.tenant_id, thread.conversation_id, bob_p.user_id, is_owner=False)
-        is Permission.WRITE
-    )
-    payload = await world["runtime"].read_conversation(bob_p, thread.conversation_id)
-    assert payload["turns"][1]["user"]["author_user_id"] == bob_p.user_id
-
-
 async def test_without_ragbits_shares_only_the_starter_may_continue(db_conn, world):
     world["runtime"] = AgentRuntime(
         db=db_conn, adapters={"stub": StubAdapter()}, extensions={"scopes": SCOPES}, linked_identities=[world["linked"]]
@@ -534,7 +512,8 @@ def test_run_errors_are_worded_for_the_person():
     """What the runtime says on the wire (`not_found`, `conversation_busy`) is a client code; what the
     person reads in the thread is a sentence."""
     from ag_ui.core import RunErrorEvent
-    from rb2.slack.handler import _error_text
+    from rb2.slack.renderer import NOT_FOUND
+    from rb2.slack.renderer import error_text as _error_text
 
     assert _error_text(RunErrorEvent(message="conversation not found", code="not_found")) == NOT_FOUND
     assert _error_text(RunErrorEvent(message="x", code="conversation_busy")) == BUSY
@@ -753,7 +732,8 @@ async def test_the_file_count_cap_is_the_applications(db_conn, world):
 
 async def test_an_answer_in_a_shared_channel_offers_the_asker_a_delete_button(world):
     user, _ = _person(world, "alice")
-    channel = f"C-{world['tag']}"
+    channel = f"C{world['tag'].upper()}"
+    await _enable_place(world, channel)
     await _handle(world, _msg(world, user, "hi", ts="1.0", channel=channel, channel_type="channel", mention=True))
     (control,) = world["slack"].ephemerals
     assert (control["channel"], control["user"], control["thread_ts"]) == (channel, user, "1.0")
@@ -870,6 +850,35 @@ async def test_a_turn_that_stops_for_a_tool_asks_the_asker_and_resumes_on_confir
     await _click(world, slack, user, buttons[CONFIRM_TOOL], approved=True)  # a second click spends nothing
     assert slack.responses[-1]["text"] == CONFIRMATION_EXPIRED
     assert len(slack.streams) == 2
+
+
+class LongConfirmingAdapter(ConfirmingAdapter):
+    """Talks for a while before it stops for the confirmation — long enough for Slack to close the
+    stream under it (its ten-minute limit)."""
+
+    async def _confirming(self, ctx):
+        async for event in super()._confirming(ctx):
+            yield event
+            if event.type == "TEXT_MESSAGE_CONTENT":
+                yield TextMessageContentEvent(message_id="m1", delta=" Checking the fare rules first.")
+
+
+async def test_a_confirmation_is_still_asked_when_slack_closed_the_stream_first(db_conn, world):
+    """A stream Slack finalised on its own is not a Stop: the rest of the answer is posted and the
+    question still comes, with its buttons."""
+    world["runtime"] = AgentRuntime(
+        db=db_conn,
+        adapters={"stub": LongConfirmingAdapter()},
+        extensions={"scopes": SCOPES},
+        linked_identities=[world["linked"]],
+    )
+    user, _ = _person(world, "alice")
+    slack = RecordingSlack(expired=True)
+    await _handle(world, _msg(world, user, "book it", ts="1.0"), slack=slack)
+    said = [text for _, _, text in slack.posts]
+    assert any("fare rules" in text for text in said)
+    assert any("book_flight" in text for text in said)
+    assert set(slack.buttons()) == {CONFIRM_TOOL, CANCEL_TOOL}
 
 
 async def test_a_turn_and_its_resume_are_told_where_in_slack_they_happened(world, confirming):
@@ -1017,24 +1026,173 @@ async def test_repeated_busy_refusals_leave_the_quota_available(db_conn, world):
     assert len(world["slack"].streams) == 2
 
 
-async def test_a_second_person_is_refused_when_reply_grants_are_off(db_conn, world):
-    world["runtime"] = AgentRuntime(
-        db=db_conn,
-        adapters={"stub": StubAdapter()},
-        extensions={"scopes": SCOPES, "shares": shares()},  # allow_reply_grants defaults to off (ADR 0152)
-        linked_identities=[world["linked"]],
-    )
-    alice, _ = _person(world, "alice")
-    bob, bob_p = _person(world, "bob")
-    channel = f"C-{world['tag']}"
-    await _handle(world, _msg(world, alice, "start", ts="1.0", channel=channel, channel_type="channel", mention=True))
-    await _handle(world, _msg(world, bob, "me too", ts="2.0", thread_ts="1.0", channel=channel, channel_type="channel"))
+# --- questions that are not approvals, follow-ups, withheld memory, produced files -------------------
 
-    assert [text for _, _, text in world["slack"].posts] == [NOT_YOURS]
-    assert len(world["slack"].streams) == 1
-    thread = await world["store"].get_thread(TEAM, channel, "1.0")
-    shares_store = ConversationShareStore(db_conn)
-    assert (
-        shares_store.effective_permission(thread.tenant_id, thread.conversation_id, bob_p.user_id, is_owner=False)
-        is not Permission.WRITE
+SEAT_SCHEMA = {"type": "object", "properties": {"seat": {"enum": ["aisle", "window"]}}}
+
+
+class AskingAdapter(StubAdapter):
+    """Stops on one interrupt with ``schema`` as its ``response_schema``; on a resume, says what it got."""
+
+    def __init__(self, schema: dict | None, *, events: tuple = ()) -> None:
+        super().__init__()
+        self.schema, self.events = schema, events
+        self.inputs: list = []
+
+    def stream(self, ctx):
+        self.inputs.append(ctx.run_input)
+        return self._asking(ctx)
+
+    async def _asking(self, ctx):
+        run_input = ctx.run_input
+        yield RunStartedEvent(thread_id=run_input.thread_id, run_id=run_input.run_id)
+        yield TextMessageStartEvent(message_id="m1", role="assistant")
+        outcome = None
+        if run_input.resume:
+            yield TextMessageContentEvent(message_id="m1", delta=f"Got {run_input.resume[0].status}.")
+        else:
+            yield TextMessageContentEvent(message_id="m1", delta="Which seat?")
+            if self.schema is not None:
+                outcome = RunFinishedInterruptOutcome(
+                    interrupts=[Interrupt(id="q-1", reason="seat", message="Pick a seat", response_schema=self.schema)]
+                )
+        for event in self.events:
+            yield event
+        yield TextMessageEndEvent(message_id="m1")
+        ctx.memory_outcome = AppCut(full=b"[]", stamp=MemoryStamp(sdk="stub", version="1"))
+        yield RunFinishedEvent(thread_id=run_input.thread_id, run_id=run_input.run_id, outcome=outcome)
+
+
+def _asking(db_conn, world, schema: dict | None, *, events: tuple = ()) -> AskingAdapter:
+    adapter = AskingAdapter(schema, events=events)
+    world["runtime"] = AgentRuntime(
+        db=db_conn, adapters={"stub": adapter}, extensions={"scopes": SCOPES}, linked_identities=[world["linked"]]
     )
+    return adapter
+
+
+def _elements(slack: RecordingSlack, index: int = -1) -> list[dict]:
+    return [e for block in slack.ephemerals[index]["blocks"] if block["type"] == "actions" for e in block["elements"]]
+
+
+async def _answer(world, slack: RecordingSlack, user: str, action: dict, *, decline: bool = False) -> None:
+    await world["handler"].answer(
+        world["runtime"], world["store"], slack, SETTINGS, _clicked(user), action, decline=decline
+    )
+
+
+async def test_a_choice_is_offered_as_a_pick_list_and_resumed_with_the_schemas_payload(db_conn, world):
+    from rb2.slack.interactions import ANSWER_CHOICE, CHOICE_EXPIRED, DECLINE_ANSWER
+
+    adapter = _asking(db_conn, world, SEAT_SCHEMA)
+    user, _ = _person(world, "alice")
+    slack = world["slack"]
+    await _handle(world, _msg(world, user, "book me a seat", ts="1.0"))
+    select, decline = _elements(slack)
+    assert (select["action_id"], decline["action_id"]) == (ANSWER_CHOICE, DECLINE_ANSWER)
+    assert CONFIRM_TOOL not in json.dumps(slack.ephemerals)  # never an approval it did not ask for
+
+    stranger, _ = _person(world, "mallory")
+    await _answer(world, slack, stranger, {"selected_option": select["options"][1]})
+    assert slack.responses[-1]["text"] == NOT_THE_ASKER and len(adapter.inputs) == 1
+
+    await _answer(world, slack, user, {"selected_option": select["options"][1]})
+    resumed = adapter.inputs[-1]
+    assert [(e.interrupt_id, e.status, e.payload) for e in resumed.resume] == [("q-1", "resolved", {"seat": "window"})]
+    assert "window" in slack.responses[-1]["text"]
+
+    await _answer(world, slack, user, {"selected_option": select["options"][0]})  # once only
+    assert slack.responses[-1]["text"] == CHOICE_EXPIRED and len(adapter.inputs) == 2
+
+
+async def test_an_edited_pick_resumes_nothing(db_conn, world):
+    from rb2.slack.interactions import UNRECOGNISED
+
+    adapter = _asking(db_conn, world, SEAT_SCHEMA)
+    user, _ = _person(world, "alice")
+    await _handle(world, _msg(world, user, "book me a seat", ts="1.0"))
+    token = _elements(world["slack"])[1]["value"]
+    await _answer(world, world["slack"], user, {"selected_option": {"value": f"{token}:9"}})
+    assert world["slack"].responses[-1]["text"] == UNRECOGNISED and len(adapter.inputs) == 1
+
+
+async def test_a_schema_slack_cannot_collect_offers_only_decline_which_cancels(db_conn, world):
+    from rb2.slack.interactions import DECLINE_ANSWER
+
+    adapter = _asking(db_conn, world, {"type": "string", "description": "your passport number"})
+    user, _ = _person(world, "alice")
+    slack = world["slack"]
+    await _handle(world, _msg(world, user, "book me a seat", ts="1.0"))
+    (decline,) = _elements(slack)
+    assert decline["action_id"] == DECLINE_ANSWER
+    assert "web app" in json.dumps(slack.ephemerals[-1]["blocks"])  # a person's own DM: answer it there
+    await _answer(world, slack, user, {"value": decline["value"]}, decline=True)
+    resumed = adapter.inputs[-1]
+    assert [(e.interrupt_id, e.status) for e in resumed.resume] == [("q-1", "cancelled")]
+    assert slack.streamed_text(1) == "Got cancelled."
+
+
+async def test_follow_ups_are_offered_to_the_asker_and_a_pick_is_asked_once_as_their_message(db_conn, world):
+    from ag_ui.core import CustomEvent
+    from rb2.slack.interactions import FOLLOW_UP_EXPIRED
+
+    suggestions = CustomEvent(
+        name="ragbits.followup_messages", value={"messages": ["And the return flight?", "<!channel> spam?"]}
+    )
+    adapter = _asking(db_conn, world, None, events=(suggestions,))
+    user, _ = _person(world, "alice")
+    slack = world["slack"]
+    await _handle(world, _msg(world, user, "book me a seat", ts="1.0"))
+    (control,) = slack.ephemerals
+    assert control["user"] == user
+    first, _second = _elements(slack)
+    assert first["text"]["text"] == "And the return flight?"
+
+    stranger, _ = _person(world, "mallory")
+    await world["handler"].follow_up(world["runtime"], world["store"], slack, SETTINGS, _clicked(stranger), first)
+    assert slack.responses[-1]["text"] == NOT_THE_ASKER and len(adapter.inputs) == 1
+
+    await world["handler"].follow_up(world["runtime"], world["store"], slack, SETTINGS, _clicked(user), first)
+    assert adapter.inputs[-1].messages[-1].content == "And the return flight?"
+    assert adapter.inputs[-1].thread_id == adapter.inputs[0].thread_id  # the same conversation
+
+    await world["handler"].follow_up(world["runtime"], world["store"], slack, SETTINGS, _clicked(user), first)
+    assert slack.responses[-1]["text"] == FOLLOW_UP_EXPIRED and len(adapter.inputs) == 2
+
+
+async def test_why_memory_kept_nothing_is_told_to_the_asker_alone(db_conn, world):
+    from ag_ui.core import CustomEvent
+    from rb2.slack.interactions import MEMORY_WITHHELD
+
+    withheld = CustomEvent(name="memory.withheld", value={"reason": "It looked like a password."})
+    _asking(db_conn, world, None, events=(withheld,))
+    user, _ = _person(world, "alice")
+    slack = world["slack"]
+    await _handle(world, _msg(world, user, "remember my password hunter2", ts="1.0"))
+    (note,) = [e for e in slack.ephemerals if e["text"] == MEMORY_WITHHELD]
+    assert note["user"] == user and "It looked like a password." in json.dumps(note["blocks"])
+    assert not any("password" in text for _, _, text in slack.posts)
+
+
+async def test_produced_files_are_delivered_as_the_turns_principal_and_misses_are_said(db_conn, world, monkeypatch):
+    from ag_ui.core import CustomEvent
+    from rb2.slack import handler as handler_module
+    from rb2.slack.delivery import Delivery, Undelivered
+
+    generated = CustomEvent(
+        name="files.generated", value={"file_id": "f" * 32, "name": "big.pdf", "mime_type": "application/pdf"}
+    )
+    _asking(db_conn, world, None, events=(generated,))
+    seen: list = []
+
+    async def fake_deliver(runtime, principal, client, target, files):
+        seen.append((principal, target, [f.name for f in files]))
+        return [Delivery(files[0], Undelivered.TOO_LARGE)]
+
+    monkeypatch.setattr(handler_module, "deliver_files", fake_deliver)
+    user, principal = _person(world, "alice")
+    await _handle(world, _msg(world, user, "make the pdf", ts="1.0"))
+    ((as_whom, target, names),) = seen
+    assert (as_whom.tenant_key, as_whom.user_id) == (principal.tenant_key, principal.user_id)
+    assert (target.thread_ts, names) == ("1.0", ["big.pdf"])
+    assert any("couldn't attach *big.pdf*" in text for _, _, text in world["slack"].posts)

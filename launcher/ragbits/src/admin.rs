@@ -1274,6 +1274,7 @@ async fn relay_to_project(
             | Scope::ToolsRead
             | Scope::ToolsRun
             | Scope::ChannelsRead
+            | Scope::ChannelsManage
     ) {
         response.headers_mut().insert(
             hyper::header::CACHE_CONTROL,
@@ -5030,6 +5031,161 @@ pub async fn project_channels(State(state): State<AppState>, Path(name): Path<St
         TOOLS_TIMEOUT,
     )
     .await
+}
+
+/// What the console sends for one channel action (ADR 0198): the action, the place it is about and
+/// its arguments. No `by` — the operator is the session's answer, stamped by [`channel_action_body`].
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChannelActionBody {
+    name: String,
+    #[serde(default)]
+    place: Option<String>,
+    #[serde(default)]
+    arguments: serde_json::Map<String, serde_json::Value>,
+}
+
+/// The body relayed to the project: the operator's action, stamped with the operator.
+fn channel_action_body(principal: &AdminPrincipal, body: ChannelActionBody) -> serde_json::Value {
+    serde_json::json!({
+        "name": body.name,
+        "place": body.place,
+        "arguments": body.arguments,
+        "by": principal.subject,
+    })
+}
+
+/// What a channel action needs beyond `channels.manage`, read off the fields it would change.
+///
+/// A shared place's own account holds roles and scopes like anyone's, so changing them is the same
+/// authority the project's Users page (`roles`) and Scopes page (`direct_scopes`, `denied_scopes`)
+/// need — `channels.manage` alone operates a channel's reach (enable, disable, connections) but
+/// never mints access. Keyed on the argument names, not on the action's, so no channel can grant
+/// either under another name; the retired `scopes` field counts as a scope change too.
+fn channel_action_needs(body: &ChannelActionBody) -> Vec<&'static str> {
+    let changes = |field: &str| body.arguments.contains_key(field);
+    let mut needs = Vec::new();
+    if changes("roles") {
+        needs.push(admin_permissions::PROJECT_USERS_MANAGE);
+    }
+    if changes("direct_scopes") || changes("denied_scopes") || changes("scopes") {
+        needs.push(admin_permissions::PROJECT_SCOPES_MANAGE);
+    }
+    needs
+}
+
+/// One operator action on a channel's administration, relayed (ADR 0198) — enable a shared place,
+/// change what it holds, bind a connection to it. The channel answers or refuses with a sentence.
+/// Changing a place's roles or scopes also needs the project's users or scopes permission
+/// ([`channel_action_needs`]).
+pub async fn project_channel_action(
+    State(state): State<AppState>,
+    Extension(principal): Extension<AdminPrincipal>,
+    Path((name, channel)): Path<(String, String)>,
+    Json(body): Json<ChannelActionBody>,
+) -> Response {
+    if !is_tool_name(&channel) || !is_tool_name(&body.name) {
+        return StatusCode::UNPROCESSABLE_ENTITY.into_response();
+    }
+    if let Some(missing) = channel_action_needs(&body)
+        .into_iter()
+        .find(|permission| !principal.permissions.allows(permission, Some(&name)))
+    {
+        return (
+            StatusCode::FORBIDDEN,
+            format!(
+                "this needs the {missing:?} permission for {name:?}, and {} does not hold it \
+                 there\n",
+                principal.subject
+            ),
+        )
+            .into_response();
+    }
+    relay_to_project(
+        &state,
+        RelayTarget { project: &name, instance: None },
+        Method::POST,
+        &format!("/api/console/channels/{channel}/actions"),
+        Some(channel_action_body(&principal, body)),
+        Scope::ChannelsManage,
+        TOOLS_TIMEOUT,
+    )
+    .await
+}
+
+#[cfg(test)]
+mod channel_action_tests {
+    use super::{channel_action_body, channel_action_needs, ChannelActionBody};
+    use crate::admin_auth::AdminPrincipal;
+    use crate::admin_permissions::{CHANNELS_MANAGE, PROJECT_SCOPES_MANAGE, PROJECT_USERS_MANAGE};
+    use crate::admin_roles::Permissions;
+
+    fn body(value: serde_json::Value) -> ChannelActionBody {
+        serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn changing_a_places_roles_or_scopes_needs_the_users_or_scopes_permission() {
+        let needs = |value| channel_action_needs(&body(value));
+        assert!(needs(serde_json::json!({"name": "enable", "place": "C1"})).is_empty());
+        assert!(needs(
+            serde_json::json!({"name": "bind_connection", "arguments": {"connection": "gmail"}})
+        )
+        .is_empty());
+        assert_eq!(
+            needs(serde_json::json!({"name": "set_access", "arguments": {"roles": []}})),
+            vec![PROJECT_USERS_MANAGE]
+        );
+        assert_eq!(
+            needs(
+                serde_json::json!({"name": "set_access", "arguments": {"denied_scopes": ["a:b"]}})
+            ),
+            vec![PROJECT_SCOPES_MANAGE]
+        );
+        assert_eq!(
+            needs(
+                serde_json::json!({"name": "anything", "arguments": {"roles": [], "direct_scopes": [], "scopes": []}})
+            ),
+            vec![PROJECT_USERS_MANAGE, PROJECT_SCOPES_MANAGE]
+        );
+    }
+
+    #[test]
+    fn a_custom_role_with_channels_manage_alone_cannot_mint_access() {
+        let holding = |permissions: &[&str]| -> Permissions {
+            let allow: Vec<_> = permissions
+                .iter()
+                .map(|permission| serde_json::json!({"permission": permission, "projects": ["travel"]}))
+                .collect();
+            serde_json::from_value(serde_json::json!({ "allow": allow })).unwrap()
+        };
+        let channels_only = holding(&[CHANNELS_MANAGE]);
+        let needs = channel_action_needs(&body(
+            serde_json::json!({"name": "set_access", "arguments": {"roles": ["admin"], "direct_scopes": []}}),
+        ));
+        assert!(channels_only.allows(CHANNELS_MANAGE, Some("travel")));
+        assert!(needs.iter().all(|permission| !channels_only.allows(permission, Some("travel"))));
+        let full = holding(&[CHANNELS_MANAGE, PROJECT_USERS_MANAGE, PROJECT_SCOPES_MANAGE]);
+        assert!(needs.iter().all(|permission| full.allows(permission, Some("travel"))));
+        assert!(needs.iter().all(|permission| !full.allows(permission, Some("other"))));
+    }
+
+    #[test]
+    fn the_action_is_stamped_with_the_operator_not_the_browser() {
+        let principal = AdminPrincipal {
+            subject: "ada@example.com".into(),
+            display_name: "Ada".into(),
+            role: "manager".into(),
+            permissions: crate::admin_roles::Permissions::all(),
+        };
+        let spoofed = serde_json::json!({"name": "enable", "place": "C1", "by": "mallory"});
+        assert!(serde_json::from_value::<ChannelActionBody>(spoofed).is_err());
+        let body: ChannelActionBody =
+            serde_json::from_value(serde_json::json!({"name": "enable", "place": "C1"})).unwrap();
+        let relayed = channel_action_body(&principal, body);
+        assert_eq!(relayed["by"], "ada@example.com");
+        assert_eq!(relayed["place"], "C1");
+    }
 }
 
 #[cfg(test)]

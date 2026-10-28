@@ -203,6 +203,9 @@ def _quiet_close(conn: psycopg.Connection) -> None:
 
 
 class PostgresBackend:
+    #: Several instances may run against one schema (``Database.shared_across_processes``).
+    shared_across_processes = True
+
     def __init__(
         self,
         dsn: str,

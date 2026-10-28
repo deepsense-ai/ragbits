@@ -379,6 +379,13 @@ class Database:
         self._claimed: set[tuple[str, str]] = set()
         self._claims_guard = threading.Lock()
 
+    @property
+    def shared_across_processes(self) -> bool:
+        """Whether other processes may be writing this same record store right now — a PostgreSQL
+        schema several instances share. A redb or SQLite file is owned by one process, so anything one
+        process keeps in memory about its own turns is the whole truth there and not here."""
+        return bool(getattr(self._native, "shared_across_processes", False))
+
     @classmethod
     def open(cls, path: str | Path, *, codec: ValueCodec | None = None) -> Database:
         path = Path(path)

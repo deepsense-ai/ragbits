@@ -128,6 +128,25 @@ persisting first if it must; a new credential shape is a new resolver, never an 
 router.
 _Avoid_: provider, strategy, client
 
+**Credential scope**:
+Whose credential a connection holds, as its resolver declares it (`credential_scope`, ADR 0202):
+*account* — every account a grant of its own under a key of its own (a per-user OAuth grant) — or
+*shared* — one credential for many accounts (a tenant-wide grant, a static project key). A resolver
+that declares neither is held by no place.
+_Avoid_: scope (bare — that is a gate's name), scope kind (OAuth2Resolver's own field), grant type
+
+**Place binding**:
+A shared place's deliberate use of a shared credential — a row of the place's own an operator wrote,
+deleted by an unbind without touching the credential (ADR 0202). A per-account credential needs
+none: the place's own grant is its binding.
+_Avoid_: shared grant, delegation, copy of a grant
+
+**Authorization generation**:
+A counter per grant (and per place, and per place binding) that every revocation — a Disconnect, an
+unbind, a disabled place — bumps in the same transaction; a consent's state, a binding, a callback's
+grant and a refresh each land only on the generation they read first (ADR 0202).
+_Avoid_: version (bare), epoch (the table's name), nonce
+
 **Scope key**:
 Which identity a grant belongs to for a resolver — the user for a per-user connection, the tenant
 for a per-workspace one.

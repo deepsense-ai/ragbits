@@ -25,10 +25,13 @@ each carrying its own copy of the rule — which is how the bearer path came to 
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from fastapi import Request
+from rb2.core.identity import PlaceAccount
+from rb2.core.principal import PLACE
 from rb2.serve.identity import (
     Absent,
     IdentityOutcome,
@@ -43,8 +46,8 @@ from .config import embed_signing_secret
 from .credentials import normalize_email
 from .embed_tokens import verify_embed_token
 from .providers import claim_is_true
-from .session_store import AuthSessionStore, session_store
-from .tables import AUTH, IDENTITIES, USERS
+from .session_store import PLACE_KIND, AuthSessionStore, account_kind, new_account_id, session_store
+from .tables import AUTH, IDENTITIES, USERS, now_utc
 
 if TYPE_CHECKING:
     from rb2.db import Database, ReadView, WriteView
@@ -89,7 +92,16 @@ async def _project_access(
     them, and the copy runs in the safe direction, since it cannot put an IdP's group name into
     ``roles``.
     """
-    roles, disabled = access if access is not None else await store.get_user_access(principal.user_id)
+    if access is not None:
+        roles, disabled = access
+        kind = principal.kind
+    else:
+        roles, disabled, kind = await store.get_account_access(principal.user_id)
+    if kind != principal.kind:
+        # A credential naming a place's account (ADR 0197): a launcher assertion mapped onto it, an
+        # embed token minted with its id. A place is resolved only through its own linked identity;
+        # over HTTP nobody is a place, and a person's credential cannot become one.
+        return Rejected("That account is a shared place, which nobody signs in as", status_code=403)
     if disabled:
         # A real, valid credential belonging to someone an administrator switched off. 403 rather
         # than 401: the credential is fine, the person is not, and a client that retries the login
@@ -230,6 +242,11 @@ async def _session_principal(request: Request, session_id: str) -> IdentityOutco
     )
 
 
+#: A provider name for a place's identity ends with this (``slack-place``): the one spelling rule that
+#: keeps a person's link and a place's provisioning from ever writing the same identity row.
+PLACE_PROVIDER_SUFFIX = "-" + PLACE
+
+
 class LinkedIdentityDirectory:
     """The request-free half of the identity seam (ADR 0186), over this project's own tables.
 
@@ -246,6 +263,12 @@ class LinkedIdentityDirectory:
     a live, same-tenant account, and an address the provider calls verified that the account already
     holds (ADR 0069's trust statement about an issuer's verified address, applied to a link). A
     refusal is :class:`~rb2.serve.identity.LinkRefused` with a reason the surface shows the person.
+
+    Places (ADR 0197) are kept here too — :class:`~rb2.core.identity.PlaceAccounts`: an account row
+    with ``kind: "place"``, no address and no credential, linked to the place's own identity
+    (``<channel>-place``, ``<workspace>:<place>``). It is resolved by the same read, so its roles and
+    disabled bit are the administrator's like anyone's, and every person path — a sign-in, a link, an
+    HTTP credential naming its id — refuses it.
     """
 
     def __init__(self, db: Database) -> None:
@@ -272,17 +295,24 @@ class LinkedIdentityDirectory:
             # A pending row is an operator's grant nobody has claimed yet; nothing can be linked to
             # it, so a link pointing there is stale, and "nobody" is the honest answer.
             return None
-        email = row.get("email")
+        kind = account_kind(row)
+        if (kind == PLACE_KIND) != provider.endswith(PLACE_PROVIDER_SUFFIX):
+            # A place is reached only under a place provider, and a person never is (ADR 0197): a
+            # mismatched row means a link written by something other than this module — nobody.
+            return None
+        email = row.get("email") if kind != PLACE_KIND else None
         principal = Principal(
             user_id=user_id,
             # The account's stored tenant, decided once at creation (ADR 0045) — the same fallback
-            # SessionCookieProvider applies to a row from before the column existed.
+            # SessionCookieProvider applies to a row from before the column existed. A place's is the
+            # trusted tenant it was provisioned into, never derived from whoever spoke there.
             tenant_key=str(row.get("tenant_key") or user_id),
             email=email,
             # From the address row, not a copy on the account: one place decides whether an address
             # is proven (the same read `list_users` makes).
-            email_verified=AuthSessionStore._address_verified_in(view, email),
+            email_verified=AuthSessionStore._address_verified_in(view, email) if email else False,
             groups=[],
+            kind=kind,
         )
         return principal, (list(row.get("roles", [])), bool(row.get("disabled")))
 
@@ -327,6 +357,10 @@ class LinkedIdentityDirectory:
         row = txn.get(USERS, (user_id,))
         if row is None or row.get("pending"):
             raise LinkRefused("Sign in to this project first, then connect your account.")
+        if account_kind(row) == PLACE_KIND or provider.endswith(PLACE_PROVIDER_SUFFIX):
+            # A person's link never lands on a place, and a place's identity is provisioned, never
+            # linked by somebody's consent (ADR 0197).
+            raise LinkRefused("A shared place's account cannot be linked to a person's sign-in.")
         if row.get("disabled"):
             raise LinkRefused("Your access to this project has been deactivated — contact your IT team.")
         if str(row.get("tenant_key") or user_id) != tenant_key:
@@ -362,3 +396,111 @@ class LinkedIdentityDirectory:
         for key in doomed:
             txn.delete(IDENTITIES, key)
         return len(doomed)
+
+    # --- places (ADR 0197) -----------------------------------------------------------------------
+
+    async def provision_place(
+        self, *, provider: str, subject: str, tenant_key: str, name: str | None, roles: Sequence[str]
+    ) -> PlaceAccount:
+        return await self._db.awrite(
+            lambda txn: self._provision_place_in(txn, provider, subject, tenant_key, name, list(roles)),
+            AUTH.module_id,
+        )
+
+    async def update_place(
+        self,
+        *,
+        provider: str,
+        subject: str,
+        roles: Sequence[str] | None = None,
+        disabled: bool | None = None,
+        name: str | None = None,
+    ) -> PlaceAccount | None:
+        wanted = list(roles) if roles is not None else None
+        return await self._db.awrite(
+            lambda txn: self._update_place_in(txn, provider, subject, wanted, disabled, name), AUTH.module_id
+        )
+
+    async def place(self, provider: str, subject: str) -> PlaceAccount | None:
+        return await self._db.aread(lambda view: self._place_in(view, provider, subject))
+
+    @staticmethod
+    def _place_in(view: ReadView, provider: str, subject: str) -> PlaceAccount | None:
+        user_id = AuthSessionStore._resolve_identity_in(view, provider, subject)
+        row = view.get(USERS, (user_id,)) if user_id is not None else None
+        if user_id is None or row is None or account_kind(row) != PLACE_KIND:
+            return None
+        return PlaceAccount(
+            user_id=user_id,
+            tenant_key=str(row["tenant_key"]),
+            provider=provider,
+            subject=subject,
+            name=row.get("name"),
+            roles=tuple(row.get("roles", [])),
+            disabled=bool(row.get("disabled")),
+        )
+
+    @staticmethod
+    def _provision_place_in(
+        txn: WriteView, provider: str, subject: str, tenant_key: str, name: str | None, roles: list[str]
+    ) -> PlaceAccount:
+        """Create the place's account and identity, or re-enable the one there — one transaction, so
+        two administrators enabling one place at once make one account."""
+        if not provider.endswith(PLACE_PROVIDER_SUFFIX) or not subject or not tenant_key:
+            raise LinkRefused("A place is provisioned under a place provider, with a subject and a tenant.")
+        linked = AuthSessionStore._resolve_identity_in(txn, provider, subject)
+        now = now_utc()
+        if linked is not None:
+            row = txn.get(USERS, (linked,))
+            if row is None or account_kind(row) != PLACE_KIND:
+                raise LinkRefused("That place's identity already proves somebody's account.")
+            if str(row.get("tenant_key")) != tenant_key:
+                # Never moved: its conversations, memory and grants are the old tenant's.
+                raise LinkRefused("That place is bound to a different organisation and cannot be moved.")
+            row.update(roles=sorted(set(roles)), disabled=False, updated_at=now)
+            if name:
+                row["name"] = name
+            txn.put(USERS, (linked,), row)
+            user_id = linked
+        else:
+            user_id = new_account_id()
+            row = {
+                "kind": PLACE_KIND,
+                "email": None,
+                "name": name,
+                "picture": None,
+                "hd": None,
+                "provider": provider,
+                "tenant_key": tenant_key,
+                "created_at": now,
+                "updated_at": now,
+                "roles": sorted(set(roles)),
+                "disabled": False,
+            }
+            txn.put(USERS, (user_id,), row)
+            AuthSessionStore._link_identity_in(txn, provider, subject, user_id)
+        return LinkedIdentityDirectory._place_in(txn, provider, subject)  # type: ignore[return-value]
+
+    @staticmethod
+    def _update_place_in(
+        txn: WriteView,
+        provider: str,
+        subject: str,
+        roles: list[str] | None,
+        disabled: bool | None,
+        name: str | None,
+    ) -> PlaceAccount | None:
+        place = LinkedIdentityDirectory._place_in(txn, provider, subject)
+        if place is None:
+            return None
+        row = txn.get(USERS, (place.user_id,))
+        assert row is not None
+        if roles is not None:
+            row["roles"] = sorted(set(roles))
+        if disabled is not None:
+            row["disabled"] = disabled
+        if name:
+            row["name"] = name
+        row["updated_at"] = now_utc()
+        txn.put(USERS, (place.user_id,), row)
+        return LinkedIdentityDirectory._place_in(txn, provider, subject)

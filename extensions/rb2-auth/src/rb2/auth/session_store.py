@@ -99,6 +99,22 @@ class UnverifiedIdentity(Exception):
     """
 
 
+class PlaceSignInRefused(UnverifiedIdentity):
+    """A sign-in resolved to a place's account (ADR 0197). A place is not a person and nobody signs
+    in as one; refused like an unverifiable sign-in, because the answer the person can act on is the
+    same — there is no account here this sign-in may reach."""
+
+
+#: ``users.kind`` — absent on every row written before places existed, which reads as a person.
+PERSON_KIND = "person"
+PLACE_KIND = "place"
+
+
+def account_kind(row: dict | None) -> str:
+    """The kind of account a ``users`` row is: ``place`` only when it says so."""
+    return PLACE_KIND if row is not None and row.get("kind") == PLACE_KIND else PERSON_KIND
+
+
 def new_account_id() -> str:
     """A fresh opaque account id.
 
@@ -138,6 +154,9 @@ def _directory_row(user_id: str, row: dict, *, email_verified: bool | None) -> d
         "disabled": bool(row.get("disabled")),
         "pending": bool(row.get("pending")),
         "email_verified": email_verified,
+        # A place's own account (ADR 0197) is listed with the people, marked, so an operator can see
+        # and change its roles where they change anyone's — and can tell it is nobody's sign-in.
+        "kind": account_kind(row),
     }
 
 
@@ -308,10 +327,16 @@ class AuthSessionStore(SessionStore):
         return row.get("tenant_key") if row is not None else None
 
     async def get_user_access(self, user_id: str) -> tuple[list[str], bool]:
+        roles, disabled, _kind = await self.get_account_access(user_id)
+        return roles, disabled
+
+    async def get_account_access(self, user_id: str) -> tuple[list[str], bool, str]:
+        """``(roles, disabled, kind)`` of one account — what admitting a caller reads; an unknown
+        account is a roleless, enabled person, as before kinds existed."""
         row = await self.db.aread(lambda view: view.get(USERS, (user_id,)))
         if row is None:
-            return ([], False)
-        return (list(row.get("roles", [])), bool(row.get("disabled")))
+            return ([], False, PERSON_KIND)
+        return (list(row.get("roles", [])), bool(row.get("disabled")), account_kind(row))
 
     async def list_users(self, *, limit: int = DIRECTORY_LIMIT) -> tuple[list[dict], bool]:
         """Project-local user directory for the launcher's admin console, and whether it was capped.
@@ -683,6 +708,10 @@ class AuthSessionStore(SessionStore):
             )
 
         existing = txn.get(USERS, (user_id,))
+        if account_kind(existing) == PLACE_KIND:
+            # A sign-in reaching a place's account by its identity row: whatever issuer is named like
+            # the place provider, nobody signs in as a place (ADR 0197).
+            raise PlaceSignInRefused("that identity belongs to a shared place, which nobody signs in as")
 
         # Who may write an address row, and why the two cases differ:
         #

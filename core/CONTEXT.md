@@ -83,8 +83,9 @@ _Avoid_: side event, notification, artifact (that carries bytes)
 
 **Log-only record**:
 A CUSTOM entry the runtime stores at the head of a turn and never streams: `ragbits.user_message`
-(what the user sent) and `ragbits.resume_decisions` (which interrupts a resume answered, and how —
-ADR 0150). Not a custom event: no adapter emits one, the runtime drops one an agent yields, and
+(what the user sent — with its `author` when a write grantee wrote it, and its `speaker` when the
+turn runs as a place, ADR 0197) and `ragbits.resume_decisions` (which interrupts a resume answered, and how —
+ADR 0150; an answered question is `answered`, never a decline, ADR 0205). Not a custom event: no adapter emits one, the runtime drops one an agent yields, and
 replay folds them by name. A cancelled turn keeps them ahead of its delivered prefix.
 _Avoid_: hidden event, metadata event
 

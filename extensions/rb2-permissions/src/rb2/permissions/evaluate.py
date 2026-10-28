@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Any
 from rb2.core.capability import Capability, CapabilityProvider
 from rb2.core.principal import Principal
 from rb2.core.runtime import AgentRuntime
+from rb2.core.scopes import DirectScopes
 from rb2.core.scopes import scopes_of as core_scopes_of
 from rb2.core.tools import ToolSpec
 from rb2.ext.identity import scopes_of as core_scopes_of
@@ -87,6 +88,32 @@ class DeclaredScopeSource:
         and with no deny left over — what the developer sign-in records (ADR 0167). An unknown
         scope is the store's :class:`~rb2.permissions.store.PermissionsError`."""
         await PermissionStore(db, self._declared()).aset_user_scopes(tenant_key, user_id, scopes, [])
+
+    async def direct_scopes(self, tenant_key: str, user_id: str, db: Database) -> DirectScopes:
+        """Core's :class:`rb2.core.scopes.ScopeAdministration`: one account's direct grants and
+        denies, as stored — never derived from what it holds in effect."""
+        grants, denies = await PermissionStore(db, self._declared()).auser_scopes(tenant_key, user_id)
+        return DirectScopes(granted=grants, denied=denies)
+
+    async def update_direct_scopes(
+        self,
+        tenant_key: str,
+        user_id: str,
+        db: Database,
+        *,
+        granted: Sequence[str] | None = None,
+        denied: Sequence[str] | None = None,
+    ) -> DirectScopes:
+        """Replace the halves given, keep the rest, in one transaction; an unknown scope or one both
+        granted and denied is the store's :class:`~rb2.permissions.store.PermissionsError` (a
+        ``ValueError``), with nothing written."""
+        grants, denies = await PermissionStore(db, self._declared()).aupdate_user_scopes(
+            tenant_key, user_id, grants=granted, denies=denied
+        )
+        return DirectScopes(granted=frozenset(grants), denied=frozenset(denies))
+
+    async def role_names(self, tenant_key: str, db: Database) -> frozenset[str]:
+        return await PermissionStore(db, self._declared()).aknown_roles(tenant_key)
 
     def _declared(self) -> Declarations:
         declared = getattr(self._hooks, "declared", None)

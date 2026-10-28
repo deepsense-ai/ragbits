@@ -259,6 +259,13 @@ def stored_roles_in(view: ReadView, tenant_id: str) -> set[str]:
     return {role for (_, role), _ in view.prefix(ROLE_SCOPES, tenant_id)}
 
 
+def known_roles_in(view: ReadView, declared: Declarations, tenant_id: str) -> frozenset[str]:
+    """Every role name this tenant knows: the declared ones (``admin`` among them, and whatever
+    ``register(app, role_names=...)`` listed) and every role the tenant mapped — the console's role
+    picker's list, as one set."""
+    return frozenset(declared.role_names) | frozenset(role_scopes_in(view, declared, tenant_id))
+
+
 def user_scopes_in(view: ReadView, tenant_id: str, user_id: str) -> tuple[frozenset[str], frozenset[str]]:
     """``(grants, denies)`` for one user — both empty when nothing was ever assigned."""
     row = view.get(USER_SCOPES, (tenant_id, user_id))
@@ -399,6 +406,31 @@ def set_user_scopes(
     return grant_ids, deny_ids
 
 
+def update_user_scopes(
+    txn: WriteView,
+    declared: Declarations,
+    tenant_id: str,
+    user_id: str,
+    *,
+    grants: Iterable[str] | None = None,
+    denies: Iterable[str] | None = None,
+    actor: Principal | None = None,
+) -> tuple[list[str], list[str]]:
+    """Replace one user's direct grants, denies, or both, keeping a half left ``None`` exactly as it
+    is stored — read and written in the one transaction, so an edit to the grants can never drop a
+    deny someone recorded meanwhile. The same refusals as :func:`set_user_scopes`."""
+    stored_grants, stored_denies = user_scopes_in(txn, tenant_id, user_id)
+    return set_user_scopes(
+        txn,
+        declared,
+        tenant_id,
+        user_id,
+        stored_grants if grants is None else grants,
+        stored_denies if denies is None else denies,
+        actor=actor,
+    )
+
+
 def erase_tenant(view: WriteView, tenant_id: str) -> dict[str, int]:
     """The extension's ``on_tenant_erase`` hook: every permissions row of one tenant."""
     return {
@@ -426,6 +458,9 @@ class PermissionStore:
     async def astored_roles(self, tenant_id: str) -> set[str]:
         return await self.db.aread(lambda view: stored_roles_in(view, tenant_id))
 
+    async def aknown_roles(self, tenant_id: str) -> frozenset[str]:
+        return await self.db.aread(lambda view: known_roles_in(view, self.declared, tenant_id))
+
     async def auser_scopes(self, tenant_id: str, user_id: str) -> tuple[frozenset[str], frozenset[str]]:
         return await self.db.aread(lambda view: user_scopes_in(view, tenant_id, user_id))
 
@@ -452,6 +487,24 @@ class PermissionStore:
     async def aclear_role_scopes(self, tenant_id: str, role: str, *, actor: Principal | None = None) -> bool:
         return await self._write(
             tenant_id, lambda txn: clear_role_scopes(txn, self.declared, tenant_id, role, actor=actor)
+        )
+
+    async def aupdate_user_scopes(
+        self,
+        tenant_id: str,
+        user_id: str,
+        *,
+        grants: Iterable[str] | None = None,
+        denies: Iterable[str] | None = None,
+        actor: Principal | None = None,
+    ) -> tuple[list[str], list[str]]:
+        grant_ids = list(grants) if grants is not None else None
+        deny_ids = list(denies) if denies is not None else None
+        return await self._write(
+            tenant_id,
+            lambda txn: update_user_scopes(
+                txn, self.declared, tenant_id, user_id, grants=grant_ids, denies=deny_ids, actor=actor
+            ),
         )
 
     async def aset_user_scopes(

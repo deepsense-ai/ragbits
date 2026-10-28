@@ -97,6 +97,8 @@ from .identity import (
     LinkedIdentities,
     LinkRefused,
     NoAuthProvider,
+    PlaceAccount,
+    PlaceAccounts,
     UserDirectory,
     resolve_linked_identity,
 )
@@ -107,10 +109,10 @@ from .persistence import (
     apply_record,
     journal_turn_memory,
 )
-from .principal import Principal
+from .principal import Principal, Speaker
 from .registration import user_context_from
 from .schemas import installed_schemas, schema_owners
-from .scopes import ScopeSource, resolve_scopes
+from .scopes import DirectScopes, ScopeAdministration, ScopeSource, resolve_scopes
 from .session_store import RedbSessionStore, delete_sessions
 from .store import UNSAVED_TURN_KEY, AguiStore, Permission, owned_by, redacted_events
 from .turn_events import TurnEvents, reset_turn_events, set_turn_events
@@ -864,6 +866,97 @@ class AgentRuntime:
         """Forget every ``provider`` subject that proves ``user_id``; returns how many were forgotten."""
         return await self._linker().unlink(user_id=user_id, provider=provider)
 
+    # --- places: accounts that are not people (ADR 0197) ------------------------------------------
+
+    async def provision_place(
+        self, *, provider: str, subject: str, tenant_key: str, name: str | None, roles: Sequence[str]
+    ) -> PlaceAccount:
+        """Make (or re-enable) the account a place executes as — the identity contributor's write, for
+        a channel's administration. :class:`~rb2.core.identity.LinkRefused` when nothing here keeps
+        place accounts, or the contributor will not provision this one."""
+        return await self._places().provision_place(
+            provider=provider, subject=subject, tenant_key=tenant_key, name=name, roles=list(roles)
+        )
+
+    async def update_place(
+        self,
+        *,
+        provider: str,
+        subject: str,
+        roles: Sequence[str] | None = None,
+        disabled: bool | None = None,
+        name: str | None = None,
+    ) -> PlaceAccount | None:
+        """Change a provisioned place's roles, disabled bit or name; ``None`` for an unknown place."""
+        return await self._places().update_place(
+            provider=provider,
+            subject=subject,
+            roles=list(roles) if roles is not None else None,
+            disabled=disabled,
+            name=name,
+        )
+
+    async def place_account(self, provider: str, subject: str) -> PlaceAccount | None:
+        """The place account ``(provider, subject)`` names, or ``None`` — never provisioned, or no
+        contributor here keeps places."""
+        chain = self.linked_identities
+        registry = chain[0] if chain and isinstance(chain[0], PlaceAccounts) else None
+        return await registry.place(provider, subject) if registry is not None else None
+
+    async def direct_scopes(self, principal: Principal) -> DirectScopes | None:
+        """What ``principal`` holds directly — its grants and its denies, apart from what its roles
+        confer — through the scope source (:class:`~rb2.core.scopes.ScopeAdministration`).
+        ``None`` when nothing here records direct scopes."""
+        source = self._scope_administration()
+        if source is None:
+            return None
+        return await source.direct_scopes(principal.tenant_key, principal.user_id, self.db)
+
+    async def update_direct_scopes(
+        self,
+        principal: Principal,
+        *,
+        granted: Sequence[str] | None = None,
+        denied: Sequence[str] | None = None,
+    ) -> DirectScopes | None:
+        """Replace ``principal``'s direct grants, denies, or both — a half left ``None`` is kept as
+        it is — in one transaction; ``None`` when nothing here records direct scopes. A scope the
+        source does not know, or one both granted and denied, is its ``ValueError``, and nothing is
+        written."""
+        source = self._scope_administration()
+        if source is None:
+            return None
+        return await source.update_direct_scopes(
+            principal.tenant_key,
+            principal.user_id,
+            self.db,
+            granted=list(granted) if granted is not None else None,
+            denied=list(denied) if denied is not None else None,
+        )
+
+    async def role_names(self, tenant_key: str) -> frozenset[str] | None:
+        """The roles the scope source knows in ``tenant_key`` — the ones that can confer anything;
+        ``None`` when nothing here can say."""
+        source = self._scope_administration()
+        return await source.role_names(tenant_key, self.db) if source is not None else None
+
+    def _scope_administration(self) -> ScopeAdministration | None:
+        if not self._scope_source_resolved:
+            self._scope_source = resolve_scopes(self.extensions)
+            self._scope_source_resolved = True
+        source = self._scope_source
+        return source if isinstance(source, ScopeAdministration) else None
+
+    def _places(self) -> PlaceAccounts:
+        # The contributor alone — the first resolver, as for links. The hatch tells nobody apart, so it
+        # keeps no places; with no contributor that keeps them, enabling one is an honest refusal.
+        chain = self.linked_identities
+        if not chain or not isinstance(chain[0], PlaceAccounts):
+            raise LinkRefused(
+                "No identity extension on this server keeps place accounts, so a shared place cannot be enabled."
+            )
+        return chain[0]
+
     def _linker(self) -> LinkedIdentities:
         # Links go to the contributor alone — the first resolver. The hatch, when installed, is last
         # and refuses to link on its own account, so with no contributor at all the answer is the
@@ -967,6 +1060,7 @@ class AgentRuntime:
         channel: str,
         adapter: AgentAdapter | None = None,
         on_wait: Callable[[], None] | None = None,
+        speaker: Speaker | None = None,
     ) -> TurnHandle:
         """Authorize and start a turn, retaining admission until its task finishes.
 
@@ -977,7 +1071,14 @@ class AgentRuntime:
 
         ``on_wait`` is called, once, when an authorized turn starts waiting for the previous turn
         of its conversation to finish committing (ADR 0164) — a channel may tell its writer so.
+
+        ``speaker`` is who spoke the turn when that is not the principal it runs as (ADR 0197): the
+        person behind a place's message. It is recorded on the turn's user message and handed to the
+        agent; nothing is authorized by it. A place principal's turn must name one — a turn nobody
+        spoke is not something a place does.
         """
+        if principal.is_place and speaker is None:
+            raise ValueError("a place's turn names the person who spoke it (speaker=...)")
         if adapter is not None:
             forwarded = run_input.forwarded_props
             if not isinstance(forwarded, dict) or forwarded.get("agent") != adapter.sdk:
@@ -989,7 +1090,7 @@ class AgentRuntime:
         if not run_input.thread_id:
             run_input = run_input.model_copy(update={"thread_id": new_id()})
         return await self._start_turn(
-            principal, run_input, channel=channel, claimed=False, adapter=adapter, on_wait=on_wait
+            principal, run_input, channel=channel, claimed=False, adapter=adapter, on_wait=on_wait, speaker=speaker
         )
 
     async def _start_turn(
@@ -1001,6 +1102,7 @@ class AgentRuntime:
         claimed: bool,
         adapter: AgentAdapter | None = None,
         on_wait: Callable[[], None] | None = None,
+        speaker: Speaker | None = None,
     ) -> TurnHandle:
         """Start one agent turn for ``principal`` and return its handle.
 
@@ -1066,7 +1168,13 @@ class AgentRuntime:
                 # committed between the initial access check and acquiring the claim.
                 with db.claim_scope(claim):
                     handle = await self._start_turn(
-                        principal, run_input, channel=channel, claimed=True, adapter=adapter, on_wait=on_wait
+                        principal,
+                        run_input,
+                        channel=channel,
+                        claimed=True,
+                        adapter=adapter,
+                        on_wait=on_wait,
+                        speaker=speaker,
                     )
             except BaseException:
                 claim.close()
@@ -1117,6 +1225,7 @@ class AgentRuntime:
                 queue,
                 delivery,
                 adapter,
+                speaker,
             )
         )
         handle._task = task
@@ -1182,6 +1291,7 @@ class AgentRuntime:
         queue: asyncio.Queue,
         delivery: _Delivery,
         adapter: AgentAdapter | None = None,
+        speaker: Speaker | None = None,
     ) -> None:
         """Run one agent turn to completion and record it, pushing typed events onto ``queue``.
 
@@ -1273,6 +1383,7 @@ class AgentRuntime:
                 blob_store=blobs,
                 channel_id=channel,
                 agent_name=sdk,
+                speaker=speaker,
             )
             policy = memory_policy_of(adapter)
             if row:
@@ -1314,7 +1425,14 @@ class AgentRuntime:
                 # The log-only record of the turn's input — never streamed back (the client
                 # already displays what it typed), but replay needs it.
                 buffered.append(
-                    event_to_wire(user_message_event(*user, attachments=attachments or None, author=author))
+                    event_to_wire(
+                        user_message_event(
+                            *user,
+                            attachments=attachments or None,
+                            author=author,
+                            speaker=speaker.as_record() if speaker is not None else None,
+                        )
+                    )
                 )
             elif is_resume(payload):
                 # A resume's file sits on the replayed user message, not the tail, and that message

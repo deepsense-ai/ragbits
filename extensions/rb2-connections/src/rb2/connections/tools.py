@@ -36,7 +36,7 @@ from rb2.core.tools import (
 )
 from rb2.core.turn_events import emit_event
 
-from .base import Connectable, ConnectionCatalog, ConnectionSpec
+from .base import Connectable, ConnectionCatalog, ConnectionSpec, credential_scope
 from .store import ConnectionGrantStore
 
 if TYPE_CHECKING:
@@ -132,8 +132,12 @@ def _placeholder(tool: ToolDescriptor, cls: type, spec: ConnectionSpec, prompted
 def _promptable(spec: ConnectionSpec, user_context: UserContext) -> bool:
     """Whether asking this user to connect ``spec`` could help: they are identified (a grant needs
     a key), the app did not opt out, and the resolver runs a consent flow. A static key that is
-    missing is the operator's to fix, and a Connect card would offer the user nothing."""
+    missing is the operator's to fix, and a Connect card would offer the user nothing. Nor can a
+    place connect anything — nobody signs in as it; its connections are bound by an operator
+    (ADR 0198) — so a place's turn simply has no tool for a connection it lacks."""
     if not spec.prompt_to_connect or not isinstance(spec.resolver, Connectable):
+        return False
+    if getattr(user_context, "principal_kind", "person") != "person":
         return False
     return bool(spec.resolver.scope_key_for(user_id=user_context.user_id or "", tenant_id=user_context.tenant_id))
 
@@ -184,7 +188,21 @@ async def _credential_for(
 
     Propagates whatever a resolver raises; the two callers want different handling, and neither wants
     a bug swallowed here.
+
+    **A place's turn holds only what was bound to it** (ADR 0202). A per-account credential is the
+    place's own grant, under its own key, so another place's or a person's is never in reach. A
+    shared credential — a tenant-wide grant, a static key — would be in reach of every place of the
+    tenant through the same key, so a place gets it only where an operator bound it, deliberately, in
+    a row of the place's own (``place_bindings``); unbinding takes that row and never the credential.
+    A resolver that gives no key for an account serves no place.
     """
+    if getattr(user_context, "principal_kind", "person") == "place":
+        scope = credential_scope(spec.resolver)
+        if scope is None:
+            return None
+        if scope == "shared" and not await store.shared_binding(user_context.user_id or "", connection_id):
+            logger.info("Connection %s holds a shared credential no operator bound to this place", connection_id)
+            return None
     scope_key = spec.resolver.scope_key_for(user_id=user_context.user_id or "", tenant_id=user_context.tenant_id)
     if not scope_key:
         # An unidentified caller is not a scope. Coercing a missing user_id to "" would make it a
@@ -247,7 +265,7 @@ async def connection_credential(
                 "Connection %s needs scope %r, which this identity does not hold", connection_id, spec.required_scope
             )
             return None
-        store = ConnectionGrantStore(catalog.database(), tenant_id=user_context.tenant_id)
+        store = ConnectionGrantStore(catalog.database(), tenant_id=user_context.tenant_id, refresh_only=True)
         return await _credential_for(spec, connection_id=connection_id, user_context=user_context, store=store)
     except Exception:
         logger.exception("Resolving the credential for connection %s failed", connection_id)
@@ -299,7 +317,8 @@ async def resolve_connected_tools(
     # transactions on a worker thread themselves. It carries this turn's tenant, so a refresh
     # written mid-turn names its scope (ADR 0033) — but never the conversation: a grant outlives
     # every conversation, and naming one would put it inside that conversation's erase.
-    store = ConnectionGrantStore(catalog.database(), tenant_id=user_context.tenant_id)
+    # Refresh-only: a refresh may rotate a token, never write back one revoked while it ran (ADR 0202).
+    store = ConnectionGrantStore(catalog.database(), tenant_id=user_context.tenant_id, refresh_only=True)
     prompted: set[str] = set()  # this turn's announced connections: one card per connection
     for connection_id, cls in classes.items():
         spec = declared.get(connection_id)

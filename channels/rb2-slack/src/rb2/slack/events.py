@@ -25,6 +25,82 @@ _MENTION = re.compile(r"<@([A-Z0-9]+)(?:\|[^>]*)?>")
 
 
 @dataclass(frozen=True)
+class ThreadKey:
+    """One Slack thread, workspace-qualified: the workspace, the channel and the thread's root
+    ``ts``. The key a running turn, a stop request and an agent session are matched by — the same
+    channel id and ``ts`` in another workspace is another thread."""
+
+    team_id: str
+    channel_id: str
+    thread_ts: str
+
+
+@dataclass(frozen=True)
+class SlackUser:
+    """A Slack person, workspace-qualified — who *triggered* something (a message, a click, a Stop),
+    kept apart from the principal a turn executes as."""
+
+    team_id: str
+    user_id: str
+
+
+@dataclass(frozen=True)
+class ContextEntity:
+    """One thing a person had open when they wrote (``slack#/types/channel_id``,
+    ``slack#/types/message_context`` …): Slack's ``type``, its ``value`` (a string, or an object such
+    as ``{"channel_id", "message_ts"}``) and the workspace it belongs to."""
+
+    type: str
+    value: str | dict
+    team_id: str | None
+
+    @property
+    def kind(self) -> str:
+        """The type without Slack's ``slack#/types/`` prefix — ``channel_id``, ``message_context``."""
+        return self.type.rsplit("/", 1)[-1]
+
+    def as_dict(self) -> dict:
+        return {"type": self.kind, "value": self.value, "team_id": self.team_id}
+
+
+@dataclass(frozen=True)
+class ViewedContext:
+    """What the person was viewing in Slack when the message was sent, most relevant first — read
+    off the message's ``app_context`` (Slack sends it once the app subscribes to
+    ``app_context_changed`` under ``agent_view``).
+
+    Only this workspace's entities are kept: the configured team is the trust boundary for the place
+    a turn is about as much as for the person speaking. It is information for the agent — the
+    channel never derives the execution principal, a channel identity or a resource grant from it.
+    """
+
+    entities: tuple[ContextEntity, ...]
+
+    @classmethod
+    def of(cls, raw: object, *, team_id: str) -> ViewedContext | None:
+        """The context in ``raw`` (Slack's ``{"entities": [...]}``), or ``None`` when it names nothing
+        of this workspace."""
+        if not isinstance(raw, dict):
+            return None
+        kept = []
+        for entity in raw.get("entities") or ():
+            if not isinstance(entity, dict) or not isinstance(entity.get("type"), str):
+                continue
+            value = entity.get("value")
+            if not isinstance(value, (str, dict)):
+                continue
+            entity_team = entity.get("team_id")
+            if entity_team is not None and entity_team != team_id:
+                continue
+            kept.append(ContextEntity(type=entity["type"], value=value, team_id=entity_team))
+        return cls(tuple(kept)) if kept else None
+
+    def as_forwarded(self) -> list[dict]:
+        """The entities as plain data, for a turn's ``forwardedProps.slack.viewing``."""
+        return [entity.as_dict() for entity in self.entities]
+
+
+@dataclass(frozen=True)
 class SlackFile:
     """One file a message carried, as Slack describes it — read only when the application takes
     uploads (``attachments.py``)."""
@@ -70,10 +146,31 @@ class InboundMessage:
     has_files: bool = False
     #: What Slack says about those files; read into the turn where the application takes uploads.
     files: tuple[SlackFile, ...] = ()
+    #: What the person was viewing when they wrote (``app_context``) — data, never authority.
+    viewing: ViewedContext | None = None
 
     @property
     def is_direct(self) -> bool:
+        """A DM — one-to-one or a group DM: the bot answers here without being named."""
         return self.channel_type in _DIRECT_CHANNEL_TYPES
+
+    @property
+    def is_one_to_one(self) -> bool:
+        """A DM between this person and the bot alone (``im``) — the only place a person's own
+        resources may serve the turn. A group DM (``mpim``) is a shared space, however small."""
+        return self.channel_type == "im"
+
+    @property
+    def is_group_dm(self) -> bool:
+        return self.channel_type == "mpim"
+
+    @property
+    def thread_key(self) -> ThreadKey:
+        return ThreadKey(self.team_id, self.channel_id, self.thread_ts)
+
+    @property
+    def sender(self) -> SlackUser:
+        return SlackUser(self.team_id, self.user_id)
 
     @property
     def starts_thread(self) -> bool:
@@ -140,4 +237,112 @@ def inbound_message(envelope: dict, *, team_id: str, bot_user_id: str | None) ->
         is_mention=is_mention,
         has_files=has_files,
         files=tuple(SlackFile.of(raw) for raw in event.get("files") or () if isinstance(raw, dict)),
+        viewing=ViewedContext.of(event.get("app_context") or event.get("context"), team_id=team_id),
     )
+
+
+# --- agent-session events ---------------------------------------------------------------------------
+
+#: The agent-session events the channel reads, beside the message events — what the manifest
+#: subscribes to for the native agent experience.
+SESSION_STOPPED = "agent_session_stopped"
+SESSION_TITLE_CHANGED = "agent_session_title_changed"
+HOME_OPENED = "app_home_opened"
+CONTEXT_CHANGED = "app_context_changed"
+
+
+@dataclass(frozen=True)
+class SessionStopped:
+    """A person clicked the native Stop on an agent session (``agent_session_stopped``).
+
+    ``streaming_ts`` are the bot's streams Slack already stopped in response — appending to one of
+    them now fails — and it is empty when no stream was open: the click still means stop the work.
+    ``event_id`` is the envelope's, the retry-guard key."""
+
+    thread: ThreadKey
+    by: SlackUser
+    streaming_ts: tuple[str, ...]
+    event_id: str | None
+
+
+@dataclass(frozen=True)
+class SessionTitleChanged:
+    """A person renamed an agent session (``agent_session_title_changed``); ``previous`` is ``None``
+    when it had no title."""
+
+    thread: ThreadKey
+    by: SlackUser
+    title: str
+    previous: str | None
+    event_id: str | None
+
+
+@dataclass(frozen=True)
+class MessagesTabOpened:
+    """A person opened the app's Messages tab — the agent DM (``app_home_opened``,
+    ``tab="messages"``): where suggested prompts are set, at the top of the tab."""
+
+    team_id: str
+    user: SlackUser
+    channel_id: str
+    viewing: ViewedContext | None
+    event_id: str | None
+
+
+SessionEvent = SessionStopped | SessionTitleChanged | MessagesTabOpened
+
+
+def session_event(envelope: dict, *, team_id: str) -> SessionEvent | None:
+    """The agent-session event in an ``event_callback`` envelope, or ``None`` — for anything else,
+    another workspace (the envelope's ``team_id`` is the boundary, as for a message), a Home tab
+    opened rather than the Messages tab, or an event missing the place it is about.
+
+    ``app_context_changed`` is not one: it names no person or thread, and the context it carries
+    arrives again on the next message (``InboundMessage.viewing``), which is where a turn reads it.
+    """
+    if envelope.get("type") != "event_callback" or envelope.get("team_id") != team_id:
+        return None
+    event = envelope.get("event") or {}
+    if not isinstance(event, dict):
+        return None
+    kind, event_id = event.get("type"), envelope.get("event_id")
+    event_id = str(event_id) if event_id else None
+    channel, user = event.get("channel"), event.get("user")
+    if not isinstance(channel, str) or not channel or not isinstance(user, str) or not user:
+        return None
+    by = SlackUser(team_id, user)
+    if kind == HOME_OPENED:
+        if event.get("tab") != "messages":
+            return None
+        return MessagesTabOpened(
+            team_id=team_id,
+            user=by,
+            channel_id=channel,
+            viewing=ViewedContext.of(event.get("context"), team_id=team_id),
+            event_id=event_id,
+        )
+    thread_ts = event.get("thread_ts")
+    if not isinstance(thread_ts, str) or not thread_ts:
+        return None
+    thread = ThreadKey(team_id, channel, thread_ts)
+    if kind == SESSION_STOPPED:
+        streams = event.get("streaming_message_ts") or ()
+        return SessionStopped(
+            thread=thread,
+            by=by,
+            streaming_ts=tuple(ts for ts in streams if isinstance(ts, str)) if isinstance(streams, list) else (),
+            event_id=event_id,
+        )
+    if kind == SESSION_TITLE_CHANGED:
+        title = event.get("title")
+        if not isinstance(title, str):
+            return None
+        previous = event.get("previous_title")
+        return SessionTitleChanged(
+            thread=thread,
+            by=by,
+            title=title,
+            previous=previous if isinstance(previous, str) else None,
+            event_id=event_id,
+        )
+    return None

@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from ag_ui.core import BaseEvent, RunAgentInput
 
-from .principal import Principal
+from .principal import Principal, Speaker
 
 if TYPE_CHECKING:
     from .capability import Capability
@@ -56,6 +56,9 @@ class TurnContext:
     # under the row lock, so a thread id that gets created and owned by a *different* user mid-run is
     # still refused; without it, every write grantee's turn would read as that violation.
     owner_user_id: str | None = None
+    # Who spoke this turn when that is not ``principal`` — the person behind a place's message
+    # (ADR 0197). Recorded and handed to the agent; never consulted for access.
+    speaker: Speaker | None = None
     # the tenant's blob store — where an adapter persists artifact bytes a tool produced this turn
     # (see ``rb2.core.artifacts.drain_artifacts``); the app wires it before streaming.
     blob_store: Any | None = None

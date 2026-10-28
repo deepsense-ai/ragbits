@@ -76,3 +76,32 @@ def test_the_stream_cut_and_fence_closing_helpers() -> None:
     assert cut_at_line("short", 10) == "short"
     assert closed("```py\nx") == "```py\nx\n```"
     assert closed("plain") == "plain"
+
+
+# --- the pieces the renderer composes -----------------------------------------------------------------
+
+
+def test_names_from_events_cannot_become_links_or_mentions() -> None:
+    from rb2.slack.blocks import escape_mrkdwn
+
+    assert escape_mrkdwn("Q&A <!here> <https://x|y>") == "Q&amp;A &lt;!here&gt; &lt;https://x|y&gt;"
+
+
+def test_broadcast_mentions_are_defused_and_user_mentions_kept() -> None:
+    from rb2.slack.blocks import defuse_broadcasts
+
+    text = "<!here> <!channel|channel> <!everyone> <!subteam^S1|@ops> <!subteam^S2> <@U123> <!date^1|x>"
+    assert defuse_broadcasts(text) == "@here @channel @everyone @ops @group <@U123> <!date^1|x>"
+
+
+def test_a_footer_never_pushes_a_message_past_fifty_blocks_or_drops_the_answer() -> None:
+    from rb2.slack.blocks import MAX_MESSAGE_BLOCKS, context_block, section_block, with_footer
+
+    answer = [section_block(f"part {i}") for i in range(48)]
+    footer = [context_block(f"note {i}") for i in range(5)]
+    blocks = with_footer(answer, footer)
+    assert len(blocks) <= MAX_MESSAGE_BLOCKS and blocks[:48] == answer
+    assert [e["text"] for e in blocks[-1]["elements"]] == [f"note {i}" for i in range(5)]
+    assert with_footer(answer[:2], footer) == [*answer[:2], *footer]
+    full = [section_block("x")] * MAX_MESSAGE_BLOCKS
+    assert with_footer(full, footer) == full

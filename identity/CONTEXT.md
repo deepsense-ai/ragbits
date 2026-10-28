@@ -13,7 +13,9 @@ Home of `extensions/rb2-auth`; also speaks for `rb2.core.identity`, `rb2.core.pr
 
 **Principal**:
 Who one request is *for*, resolved fresh on every request: a user id, the tenant it reads and
-writes under, an email and whether it was verified, and its groups.
+writes under, an email and whether it was verified, its groups, and its *kind* — a person's account
+or a place's (ADR 0197). Never who *spoke* a turn when that is someone else: that is the turn's
+speaker.
 _Avoid_: user (bare), caller, identity (bare), `tenant_key` / `tenant_id` (code names)
 
 **Identity provider**:
@@ -44,12 +46,31 @@ presented. Both flows end at one session row; only `Session.provider` records wh
 _Avoid_: login method, auth type (the wire name in `/api/config`), identity provider
 
 **Account**:
-One person, one row. On the agent plane it is keyed by an allocated opaque id (`acct_<hex>`); on
-the launcher plane by the subject an operator chose (ADR 0071). What a sign-in resolves to,
-whichever provider proved it; what roles, conversations and grants hang off. Never keyed by
-anything the identity provider can change.
+One row that roles, conversations and grants hang off, of one of two kinds (ADR 0197): a *person* —
+what a sign-in resolves to, whichever provider proved it, and what every account was before places —
+or a *place*. On the agent plane it is keyed by an allocated opaque id (`acct_<hex>`); on the
+launcher plane by the subject an operator chose (ADR 0071). Never keyed by anything the identity
+provider can change. "Account" in prose with no kind named still means a person's.
 _Avoid_: user record (bare), per-provider user, `google_<sub>` and the bare address (both retired
 key shapes)
+
+**Place**:
+A shared space in a channel's medium — a Slack channel, private channel or group DM — that an
+administrator enabled, and the account it executes as (ADR 0197, ADR 0198): no address, no
+credential, nobody's sign-in; roles and direct grants like anyone's; connections bound to it alone;
+its own memory and conversations. Kept by the identity contributor (`PlaceAccounts`) as a
+`kind: "place"` account linked under a `*-place` provider and the channel's workspace-qualified name
+for it (`slack-place`, `<team>:<channel>`), provisioned once into the one tenant its workspace is
+bound to. Everyone in it talks to the agent *as the place*; nobody's own resources reach it.
+_Avoid_: channel account, service account, bot user, room, shared identity (bare), channel principal
+(the ragbits channel is the extension; the place is a space inside its medium)
+
+**Speaker**:
+Who spoke a turn when that is not the principal it runs as — the person behind a place's message —
+named as the channel names them (`provider`, `subject`, perhaps a display name) and recorded on the
+turn, never consulted for access and never looked up as an account (ADR 0197). Distinct from a
+turn's *author*, which is always an account (a write grantee).
+_Avoid_: requester (the Slack channel's word for who may stop a turn), mentioner, sender (bare), user
 
 **Address**:
 An email an account is reachable by, recorded in `auth/addresses` / `admin/addresses` (ADR 0071).
@@ -175,8 +196,9 @@ _Avoid_: global logout, single logout / SLO (a different protocol), RP-initiated
 issuer's spelling of it)
 
 **Owner**:
-The user within a tenant a conversation belongs to, stamped once from the authorised principal on
-the first turn and never reassigned; only the owner administers — renames, deletes, grants.
+The account within a tenant a conversation belongs to — a person's, or a place's — stamped once from
+the authorised principal on the first turn and never reassigned; only the owner administers —
+renames, deletes, grants.
 _Avoid_: creator, author (a turn's author may be a grantee), admin
 
 **Role**:

@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 import rb2
 from fastapi.testclient import TestClient
-from rb2.core.channel import Channel, ChannelDescription, ChannelFact
+from rb2.core.channel import Channel, ChannelAction, ChannelActionRefused, ChannelDescription, ChannelFact
 from rb2.core.extension import Extension
 from rb2.core.registration import clear_registry
 from rb2.core.runtime import AgentRuntime
@@ -90,3 +90,50 @@ def test_only_a_launcher_call_for_channels_read_is_served(tmp_path: Path, launch
         assert client.get(CHANNELS).status_code == 401
         for scope in ("admin", "features-read", "tools-read"):
             assert client.get(CHANNELS, headers=launcher.headers(scope)).status_code == 401
+
+
+# --- channel actions (ADR 0198) -------------------------------------------------------------------
+
+
+async def administer_bot(runtime: AgentRuntime, action: ChannelAction) -> dict:
+    if action.name == "refuse":
+        raise ChannelActionRefused("A direct message is one person's, never a shared place.")
+    return {"name": action.name, "by": action.by, "place": action.place, "arguments": dict(action.arguments)}
+
+
+def test_an_action_reaches_the_channel_stamped_with_the_operator_and_only_under_manage(
+    tmp_path: Path, launcher
+) -> None:
+    bot = Extension(id="bot", channel=Channel(start=idle, describe=describe_bot, administer=administer_bot))
+    hook = Extension(id="hook", channel=Channel(mount=lambda runtime, app: None))
+    body = {"name": "enable", "by": "ada@example.com", "place": "C1", "arguments": {"channel_type": "channel"}}
+    with serve(tmp_path, bot, hook) as client:
+        answer = client.post(f"{CHANNELS}/bot/actions", json=body, headers=launcher.headers("channels-manage"))
+        assert answer.status_code == 200 and answer.headers["cache-control"] == "no-store"
+        assert answer.json() == {"result": body}
+        # Reading channels is not changing them; nor is an unsigned call.
+        assert client.post(
+            f"{CHANNELS}/bot/actions", json=body, headers=launcher.headers("channels-read")
+        ).status_code in (
+            401,
+            403,
+        )
+        assert client.post(f"{CHANNELS}/bot/actions", json=body).status_code in (401, 403)
+        # A channel that administers nothing, and one the app did not add.
+        for channel in ("hook", "nobody"):
+            missing = client.post(
+                f"{CHANNELS}/{channel}/actions", json=body, headers=launcher.headers("channels-manage")
+            )
+            assert missing.status_code == 404
+        refused = client.post(
+            f"{CHANNELS}/bot/actions", json={**body, "name": "refuse"}, headers=launcher.headers("channels-manage")
+        )
+        assert refused.status_code == 422 and "one person's" in refused.json()["detail"]
+        # The operator is the launcher's stamp: a body without it, or with fields the route does not take, is refused.
+        unstamped = {k: v for k, v in body.items() if k != "by"}
+        assert (
+            client.post(
+                f"{CHANNELS}/bot/actions", json=unstamped, headers=launcher.headers("channels-manage")
+            ).status_code
+            == 422
+        )

@@ -17,6 +17,10 @@ What lives here is the **shape** the extensions meet in, and nothing else:
 - :class:`ScopeGrants` and :func:`grant_user_scopes` — the one write a sign-in may ask of the
   source: "this person holds these scopes directly". The developer sign-in (ADR 0167) is the
   caller; it carries the scopes a developer picked without importing whoever stores them.
+- :class:`ScopeAdministration` and :class:`DirectScopes` — what an administrator's surface outside
+  the source's own pages reads and edits for one account: its direct grants and direct denies, each
+  kept apart from the other and from what the account's roles confer, and the role names the source
+  knows. A shared place's access in the console (ADR 0198) is the caller.
 
 It exists because ADR 0074 deferred exactly this and ADR 0103 built the half it was waiting for.
 A connection knows it is gated and a skill knows it is restricted, but neither may import the
@@ -35,6 +39,7 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 if TYPE_CHECKING:
@@ -47,6 +52,8 @@ logger = logging.getLogger("serve")
 __all__ = [
     "SCOPE_ID_MAX_CHARS",
     "SCOPE_ID_PATTERN",
+    "DirectScopes",
+    "ScopeAdministration",
     "ScopeGrants",
     "ScopeSource",
     "TURN_SLOT",
@@ -124,6 +131,48 @@ class ScopeGrants(Protocol):
         """Make ``scopes`` the scopes ``user_id`` holds directly in ``tenant_key``, replacing any
         direct grant or deny recorded before. Raises ``ValueError`` for a scope the source does not
         know."""
+        ...
+
+
+@dataclass(frozen=True)
+class DirectScopes:
+    """What one account holds *directly*, beside its roles: the scopes granted to it and the scopes
+    denied to it (a deny wins over a grant and over every role). Never what the account holds in
+    effect — that is :meth:`ScopeSource.scopes_for`, and it cannot be taken apart into these again."""
+
+    granted: frozenset[str] = frozenset()
+    denied: frozenset[str] = frozenset()
+
+
+@runtime_checkable
+class ScopeAdministration(Protocol):
+    """A scope source an administrator's surface can read and edit one account's direct scopes
+    through, outside the source's own pages — optional, like :class:`ScopeGrants`.
+
+    The two halves are separate on purpose: an editor that changes the grants must not touch the
+    denies, and none may rebuild either from what the account holds in effect."""
+
+    async def direct_scopes(self, tenant_key: str, user_id: str, db: Database) -> DirectScopes:
+        """The account's direct grants and denies — both empty when nothing was ever recorded."""
+        ...
+
+    async def update_direct_scopes(
+        self,
+        tenant_key: str,
+        user_id: str,
+        db: Database,
+        *,
+        granted: Sequence[str] | None = None,
+        denied: Sequence[str] | None = None,
+    ) -> DirectScopes:
+        """Replace the halves given and keep the halves left ``None``, in one transaction, and
+        answer what is recorded after. ``ValueError`` — and nothing written — for a scope the source
+        does not know or one both granted and denied."""
+        ...
+
+    async def role_names(self, tenant_key: str, db: Database) -> frozenset[str]:
+        """Every role this source knows in ``tenant_key`` — declared or mapped there: the roles that
+        can confer anything."""
         ...
 
 

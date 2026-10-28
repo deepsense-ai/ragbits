@@ -18,7 +18,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
 if TYPE_CHECKING:
     from rb2.db import Database
@@ -284,3 +284,30 @@ class ConnectionCatalog(Protocol):
     def database(self) -> Database:
         """The app's database, for the grant store. Raises if the app lifespan has not started."""
         ...
+
+
+# --- whose credential a connection holds (ADR 0202) ---------------------------------------------------
+
+#: ``account`` — every account (a person, a place) holds a grant of its own, under a key of its own;
+#: ``shared`` — one credential serves many accounts: a tenant-wide grant, a static project key;
+#: ``None`` — the resolver gives no key at all for an identified account, so nothing can be held.
+CredentialScope = Literal["account", "shared"]
+
+
+def credential_scope(resolver: CredentialResolver) -> CredentialScope | None:
+    """Whether a connection's credential is held per account or shared — what decides how a place can
+    be given it (ADR 0202). ``None`` — no place can hold it — unless that is known for certain.
+
+    A resolver says so itself with a ``credential_scope`` attribute (``"account"``: its key for an
+    account is that account's alone and the credential behind it is that grant; ``"shared"``: one
+    credential serves many accounts). The shipped resolvers declare it — ``OAuth2Resolver`` from its
+    ``scope_kind``, ``StaticApiKeyResolver`` shared, the Slack connection per account. A resolver that
+    declares nothing is held by no place: its behaviour cannot prove that a key is one account's — a
+    pool of service accounts keyed by a hash of the id looks per account to every probe — and
+    guessing wrong hands a place someone else's credential.
+    """
+    try:
+        declared = getattr(resolver, "credential_scope", None)
+    except Exception:
+        return None
+    return declared if declared in ("account", "shared") else None

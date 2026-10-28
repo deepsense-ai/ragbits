@@ -76,6 +76,10 @@ app.add_channel(
 # turn of the concierge, and each Slack thread is one conversation — the same one the web UI lists.
 # With no credentials it waits for its Slack app: the console's Channels → Slack page generates the
 # app's manifest (ADR 0182). A partial set of the three is refused at boot, naming what is missing.
+# The role a Slack channel starts with when an operator enables it (ADR 0197): this project's own
+# vocabulary, offered in the console's role list and mapped to no scope at all — an enabled channel
+# reaches nothing gated until an operator maps scopes to `slack-place` (or gives the channel more).
+SLACK_PLACE_ROLE = "slack-place"
 SLACK = {
     name: configured(os.environ.get(name))
     for name in ("SLACK_SIGNING_SECRET", "SLACK_BOT_TOKEN", "SLACK_TEAM_ID", "SLACK_CLIENT_ID", "SLACK_CLIENT_SECRET")
@@ -86,6 +90,10 @@ app.add_channel(
         bot_token=SLACK["SLACK_BOT_TOKEN"],
         team_id=SLACK["SLACK_TEAM_ID"],
         app_name="Trip Concierge",
+        # The tenant the workspace's channels are bound to once an operator enables them in the
+        # console (ADR 0197); unset, the bot answers 1:1 DMs only.
+        tenant=configured(os.environ.get("SLACK_TENANT")),
+        place_role=SLACK_PLACE_ROLE,
     )
 )
 if SLACK["SLACK_SIGNING_SECRET"] or SLACK["SLACK_BOT_TOKEN"] or SLACK["SLACK_TEAM_ID"]:
@@ -99,7 +107,7 @@ if SLACK["SLACK_SIGNING_SECRET"] or SLACK["SLACK_BOT_TOKEN"] or SLACK["SLACK_TEA
     declare_slack_link(
         slack_conns, client_id=SLACK["SLACK_CLIENT_ID"] or "", client_secret=SLACK["SLACK_CLIENT_SECRET"] or ""
     )
-    rb2.permissions.register(app, scopes=[*slack_conns.scopes()])
+    rb2.permissions.register(app, scopes=[*slack_conns.scopes()], role_names=[SLACK_PLACE_ROLE])
 
 
 def _print_invitation_link() -> None:

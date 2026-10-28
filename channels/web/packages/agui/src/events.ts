@@ -417,7 +417,12 @@ export const RAGBITS_CUSTOM_NAMES = Object.values(
 export const RESUME_DECISIONS_EVENT = 'ragbits.resume_decisions'
 
 export interface ResumeDecisionsPayload {
-    decisions?: { interrupt_id: string; approved: boolean }[]
+    /**
+     * `answered` marks a resolved interrupt whose payload answered its question rather than approved a
+     * tool — a choice from its `response_schema` (ADR 0205). Its `approved` is `false` only because
+     * it approves nothing; the fold reads it as answered, never as declined.
+     */
+    decisions?: { interrupt_id: string; approved: boolean; answered?: boolean }[]
 }
 
 /**

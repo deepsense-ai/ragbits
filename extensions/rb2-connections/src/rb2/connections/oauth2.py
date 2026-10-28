@@ -99,6 +99,16 @@ class OAuth2Resolver:
         #: :meth:`_warn_missing_once` for why the key is not the user.
         self._warned_missing: set[tuple[str, frozenset[str]]] = set()
 
+    @property
+    def scope_kind(self) -> Literal["user", "tenant"]:
+        """Whether a grant is one user's (``user``) or the whole tenant's (``tenant``)."""
+        return self._scope_kind
+
+    @property
+    def credential_scope(self) -> Literal["account", "shared"]:
+        """A per-user grant is one account's own; a tenant-wide one is shared (ADR 0202)."""
+        return "shared" if self._scope_kind == "tenant" else "account"
+
     def scope_key_for(self, *, user_id: str, tenant_id: str) -> str:
         """The grant key for this identity — **tenant-qualified** when the scope is per-user.
 

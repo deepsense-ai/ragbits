@@ -211,7 +211,8 @@ export interface AnnotationsItem {
     annotations: Record<string, string[]>
 }
 
-export type ConfirmationDecision = 'pending' | 'confirmed' | 'declined'
+/** `answered`: the interrupt asked a question and got an answer — not an approval, not a decline. */
+export type ConfirmationDecision = 'pending' | 'confirmed' | 'declined' | 'answered'
 
 export interface ConfirmationItem {
     kind: 'confirmation'
@@ -624,7 +625,7 @@ export function reduceEntry(
             )
 
         case 'CONFIRMATION_RESPONSE':
-            return decideConfirmation(conv, entry.confirmationId, entry.confirmed)
+            return decideConfirmation(conv, entry.confirmationId, entry.confirmed ? 'confirmed' : 'declined')
 
         case 'RUN_CANCELLED':
             return { ...finalizeStreaming(conv), status: 'idle', waitingReason: null }
@@ -968,12 +969,12 @@ function retireItem(conv: Conversation, index: number, key: string): Conversatio
 function decideConfirmation(
     conv: Conversation,
     confirmationId: string,
-    confirmed: boolean
+    decision: Exclude<ConfirmationDecision, 'pending'>
 ): Conversation {
     const next = patchItem<ConfirmationItem>(
         conv,
         confirmationKey(confirmationId),
-        (item) => ({ ...item, decision: confirmed ? 'confirmed' : 'declined' })
+        (item) => ({ ...item, decision })
     )
     return {
         ...next,
@@ -1193,7 +1194,13 @@ function applyCustom(conv: Conversation, event: CustomEvent): Conversation {
             return decisions.reduce(
                 (next, decision) =>
                     typeof decision?.interrupt_id === 'string' && typeof decision.approved === 'boolean'
-                        ? decideConfirmation(next, decision.interrupt_id, decision.approved)
+                        ? decideConfirmation(
+                              next,
+                              decision.interrupt_id,
+                              // An answered question approves nothing, so `approved` is false — and
+                              // it is not a decline (ADR 0205).
+                              decision.answered === true ? 'answered' : decision.approved ? 'confirmed' : 'declined'
+                          )
                         : next,
                 conv
             )

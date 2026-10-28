@@ -18,6 +18,9 @@ from .store import ConnectionGrantStore
 class StaticApiKeyResolver:
     """Reads one env var and hands it back as the credential — no grant, no store, no route."""
 
+    #: One project key for everyone: a place holds it only where an operator bound it (ADR 0202).
+    credential_scope = "shared"
+
     def __init__(self, *, env_var: str) -> None:
         self._env_var = env_var
 

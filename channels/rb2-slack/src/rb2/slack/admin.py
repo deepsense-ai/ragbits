@@ -1,0 +1,442 @@
+"""The Slack channel's administration: which shared places the agent answers in, as whom, with what
+(ADR 0197, ADR 0198).
+
+Reached only from the console — ``Channel.administer``, relayed by the launcher under
+``channels.manage`` with the operator it authenticated stamped on every action. Nobody writing *in*
+Slack can change any of it: a member of a channel cannot enable it, widen it or bind a connection to
+it, and no message or button the bot posts carries an administrative action.
+
+The actions:
+
+- ``enable`` — provision the place's own account through the identity seam (``runtime.provision_place``)
+  in the workspace's one trusted tenant, with the project's default place role, and record the place;
+  re-enabling a disabled place keeps what it held. A 1:1 DM is never a place: it is one person's.
+- ``disable`` — set the account's disabled bit, so the next message, and the next click on a button
+  posted before, is refused by the seam itself.
+- ``set_access`` — the place's roles (project vocabulary, mapped to scopes by the project), and the
+  scopes granted and denied to it directly, each changed only when named: ``roles``,
+  ``direct_scopes`` and ``denied_scopes`` are lists that replace what is stored, an empty list clears,
+  and a field left out stays as it is. A role the project's catalog does not know, a scope it does
+  not know, or a scope both granted and denied is refused before anything is written.
+- ``bind_connection`` — begin a connection's consent *for the place*: the answer is the provider's
+  authorize URL, bound by the connections extension's single-use state row to the place's grant key,
+  for the operator to complete with the account the place should use. Never the Slack connection: a
+  Slack user token is one person's view of Slack, and a place holding it would read Slack as them.
+- ``unbind_connection`` — forget the place's grant for one connection; the next turn has no credential.
+- ``dismiss`` — drop a place from the list of where someone asked.
+
+Every check that decides access happens on the turn, not here: what this module writes is read fresh
+by the identity seam, the scope source and the connection resolver on each message.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+from rb2.core.channel import ChannelAction, ChannelActionRefused, ChannelFact, ChannelPlace
+from rb2.core.identity import LinkRefused, PlaceAccount
+from rb2.core.principal import PLACE, Principal
+from rb2.ext.identity import SERVICE_ACCOUNT, LinkRefused, ServiceAccount
+
+from .account_link import CONNECTION_ID as SLACK_CONNECTION_ID
+from .client import SlackClient
+from .config import SlackSettings
+from .places import PLACE_PROVIDER, SHARED_CHANNEL_TYPES, place_subject
+from .store import Place, ThreadStore
+
+logger = logging.getLogger("serve")
+
+ENABLE = "enable"
+DISABLE = "disable"
+SET_ACCESS = "set_access"
+BIND_CONNECTION = "bind_connection"
+UNBIND_CONNECTION = "unbind_connection"
+DISMISS = "dismiss"
+ACTIONS = (ENABLE, DISABLE, SET_ACCESS, BIND_CONNECTION, UNBIND_CONNECTION, DISMISS)
+
+#: A Slack conversation id: a channel (``C…``), a private channel or older group DM (``G…``). A
+#: ``D…`` id is a 1:1 DM and never a place.
+_PLACE_ID = re.compile(r"^[CG][A-Z0-9]{2,40}$")
+_NAME_MAX = 120
+_KIND_LABELS = {"channel": "channel", "group": "private channel", "mpim": "group DM"}
+
+
+def place_principal_of(account: PlaceAccount) -> Principal:
+    """The principal an administrator's write about a place is made for — the place's own."""
+    return Principal(user_id=account.user_id, tenant_key=account.tenant_key, roles=list(account.roles), kind=PLACE)
+
+
+class PlaceAdministration:
+    """One administration request's worth of state: the runtime, the channel's store and settings,
+    and a Slack client for looking a channel up. Built per action; holds nothing between them."""
+
+    def __init__(self, runtime: Any, store: ThreadStore, settings: SlackSettings, client: SlackClient | None) -> None:
+        self.runtime, self.store, self.settings, self.client = runtime, store, settings, client
+
+    # --- the console's list ------------------------------------------------------------------------
+
+    async def places(self) -> list[ChannelPlace]:
+        """Every enabled (or since disabled) place, then every place where someone asked."""
+        team = self.settings.team_id
+        listed: list[ChannelPlace] = []
+        for place in await self.store.list_places(team):
+            account = await self.runtime.place_account(PLACE_PROVIDER, place_subject(team, place.channel_id))
+            listed.append(await self._listed(place, account))
+        for request in await self.store.list_requests(team):
+            listed.append(
+                ChannelPlace(
+                    id=request.channel_id,
+                    label=request.channel_id,
+                    kind=_KIND_LABELS.get(request.channel_type or "", "conversation"),
+                    status="requested",
+                    facts=(
+                        ChannelFact("Asked", f"{request.asks} time(s)", "Messages addressed to the bot here."),
+                        ChannelFact("Last asked", request.last_seen.isoformat()),
+                    ),
+                )
+            )
+        return listed
+
+    async def _listed(self, place: Place, account: PlaceAccount | None) -> ChannelPlace:
+        status = "disabled" if account is None or account.disabled else "enabled"
+        scopes: Sequence[str] = ()
+        connections: Sequence[str] = ()
+        direct = None
+        assignable: Sequence[str] = ()
+        bindings: list[dict[str, Any]] = []
+        if account is not None:
+            principal = place_principal_of(account)
+            held = await self.runtime.held_scopes(principal)
+            scopes = sorted(held or ())
+            # As stored, apart from what the roles confer: an editor saves these back, and what the
+            # place holds in effect cannot be taken apart into them again.
+            direct = await self.runtime.direct_scopes(principal)
+            assignable = sorted(await self._assignable_roles(account) or ())
+            bindings = await self.bindings(principal)
+            connections = sorted(entry["connection"] for entry in bindings if entry["bound"])
+        return ChannelPlace(
+            id=place.channel_id,
+            label=f"#{place.name}" if place.name else place.channel_id,
+            kind=_KIND_LABELS.get(place.channel_type or "", "conversation"),
+            status=status,
+            roles=tuple(account.roles) if account is not None else (),
+            scopes=tuple(scopes),
+            direct_scopes=tuple(sorted(direct.granted)) if direct is not None else None,
+            denied_scopes=tuple(sorted(direct.denied)) if direct is not None else None,
+            assignable_roles=tuple(assignable),
+            connections=tuple(connections),
+            bindings=tuple(bindings),
+            facts=(
+                ChannelFact("Tenant", place.tenant_id, "The organisation this place's account belongs to."),
+                ChannelFact("Enabled by", place.enabled_by),
+                ChannelFact("Enabled at", place.enabled_at.isoformat() if place.enabled_at else None),
+                ChannelFact("Last changed by", place.updated_by),
+            ),
+        )
+
+    def connection_ids(self) -> list[str]:
+        """The connections a place may be bound to: every declared one a place can hold (per account,
+        or shared by deliberate binding), never the Slack connection."""
+        return sorted(cid for cid, spec in _catalog(self.runtime).items() if _bindable(cid, spec))
+
+    async def bindings(self, principal: Principal) -> list[dict[str, Any]]:
+        """Every connection as the place holds it (ADR 0202): whose credential (``account`` — its
+        own grant — or ``shared`` — a tenant-wide grant or a project key it was bound to), whether it
+        is bound, whether the place holds its scope, whether a credential is there, and so whether the
+        next turn reaches it (``effective``). Read only; nothing is refreshed."""
+        catalog = _catalog_extension(self.runtime)
+        if catalog is None:
+            return []
+        return await catalog.place_connections(
+            self.runtime.db,
+            tenant_id=principal.tenant_key,
+            account_id=principal.user_id,
+            scopes=await self.runtime.held_scopes(principal),
+            exclude=(SLACK_CONNECTION_ID,),
+        )
+
+    async def _bound(self, principal: Principal) -> list[str]:
+        """The connections bound to the place — its own grants and its bindings of shared credentials;
+        whether each is in reach is :meth:`bindings`' ``effective``."""
+        return sorted(entry["connection"] for entry in await self.bindings(principal) if entry["bound"])
+
+    # --- the actions -------------------------------------------------------------------------------
+
+    async def act(self, action: ChannelAction) -> Mapping[str, Any]:
+        if action.name not in ACTIONS:
+            raise ChannelActionRefused(f"The Slack channel has no action {action.name!r}.")
+        channel_id = _place_id(action.place)
+        if action.name == DISMISS:
+            return {"dismissed": await self.store.drop_request(self.settings.team_id, channel_id)}
+        if action.name == ENABLE:
+            return await self._enable(channel_id, action)
+        place, account = await self._existing(channel_id)
+        if action.name == DISABLE:
+            await self.runtime.update_place(
+                provider=PLACE_PROVIDER, subject=place_subject(place.team_id, channel_id), disabled=True
+            )
+            # Every consent begun for it is dropped (ADR 0202): enabling it again restores what it
+            # held, and nothing an operator started before it was disabled completes afterwards.
+            catalog = _catalog_extension(self.runtime)
+            if catalog is not None:
+                await catalog.suspend_place(self.runtime.db, tenant_id=account.tenant_key, account_id=account.user_id)
+            await self.store.touch_place(place, by=action.by)
+            return {"status": "disabled"}
+        if action.name == SET_ACCESS:
+            return await self._set_access(place, account, action)
+        if action.name == BIND_CONNECTION:
+            return await self._bind(account, channel_id, _connection_id(action.arguments), by=action.by)
+        return await self._unbind(place, account, _connection_id(action.arguments), by=action.by)
+
+    async def _enable(self, channel_id: str, action: ChannelAction) -> Mapping[str, Any]:
+        tenant = self.settings.tenant
+        if tenant is None:
+            raise ChannelActionRefused(
+                "This Slack channel is not bound to a tenant, so no place can be enabled — pass tenant= to slack(...)."
+            )
+        team = self.settings.team_id
+        subject = place_subject(team, channel_id)
+        channel_type, name = await self._describe(channel_id, action.arguments)
+        existing = await self.runtime.place_account(PLACE_PROVIDER, subject)
+        try:
+            if existing is not None:
+                # Re-enabled as it was: its roles, grants and connections are an administrator's
+                # earlier decision, not reset to the default by switching it back on.
+                if existing.tenant_key != tenant:
+                    raise ChannelActionRefused("That place is bound to a different organisation and cannot be moved.")
+                account = await self.runtime.update_place(provider=PLACE_PROVIDER, subject=subject, disabled=False)
+            else:
+                roles = [self.settings.place_role] if self.settings.place_role else []
+                account = await self.runtime.provision_place(
+                    provider=PLACE_PROVIDER, subject=subject, tenant_key=tenant, name=name, roles=roles
+                )
+        except LinkRefused as refused:
+            raise ChannelActionRefused(str(refused)) from refused
+        assert account is not None
+        place = await self.store.put_place(
+            team,
+            channel_id,
+            account_id=account.user_id,
+            tenant_id=account.tenant_key,
+            channel_type=channel_type,
+            name=name,
+            by=action.by,
+        )
+        logger.info("Slack: place %s enabled by %s as %s", channel_id, action.by, account.user_id)
+        return {"status": "enabled", "place": place.channel_id}
+
+    async def _set_access(self, place: Place, account: PlaceAccount, action: ChannelAction) -> Mapping[str, Any]:
+        """Change what the place holds — only the fields the action names. Everything is checked
+        before anything is written: the roles against the project's catalog here, the scopes by the
+        scope source in the one transaction that writes them; the roles are written last, so a
+        refused scope leaves the roles as they were too."""
+        arguments = action.arguments
+        unknown = sorted(set(arguments) - set(_ACCESS_FIELDS))
+        if unknown:
+            raise ChannelActionRefused(f"set_access takes {', '.join(_ACCESS_FIELDS)} — not {', '.join(unknown)}.")
+        roles = _optional_names(arguments, "roles")
+        granted = _optional_names(arguments, "direct_scopes")
+        denied = _optional_names(arguments, "denied_scopes")
+        if roles is None and granted is None and denied is None:
+            raise ChannelActionRefused(f"Say what to change: {', '.join(_ACCESS_FIELDS)}.")
+        principal = place_principal_of(account)
+        if roles is not None:
+            roles = await self._checked_roles(account, roles)
+        direct = await self.runtime.direct_scopes(principal)
+        if granted is not None or denied is not None:
+            if direct is None:
+                raise ChannelActionRefused(
+                    "Nothing on this server records direct scopes — give the place a role instead."
+                )
+            try:
+                direct = await self.runtime.update_direct_scopes(principal, granted=granted, denied=denied)
+            except ValueError as refused:
+                raise ChannelActionRefused(str(refused)) from refused
+        if roles is not None:
+            updated = await self.runtime.update_place(
+                provider=PLACE_PROVIDER, subject=place_subject(place.team_id, place.channel_id), roles=roles
+            )
+            account = updated or account
+        await self.store.touch_place(place, by=action.by)
+        return {
+            "roles": sorted(account.roles),
+            "direct_scopes": sorted(direct.granted) if direct is not None else None,
+            "denied_scopes": sorted(direct.denied) if direct is not None else None,
+        }
+
+    async def _assignable_roles(self, account: PlaceAccount) -> frozenset[str] | None:
+        """The roles a place may be given: the project's catalog in the place's tenant, the default
+        place role the main file names, and whatever the place already holds (kept, never newly
+        added, so a role since dropped from the catalog does not make every save fail). ``None``
+        when nothing here can list the catalog."""
+        catalog = await self.runtime.role_names(account.tenant_key)
+        if catalog is None:
+            return None
+        default = {self.settings.place_role} if self.settings.place_role else set()
+        return frozenset(catalog) | default | frozenset(account.roles)
+
+    async def _checked_roles(self, account: PlaceAccount, roles: list[str]) -> list[str]:
+        if len(roles) > _MAX_ROLES or any(len(role) > _ROLE_MAX for role in roles):
+            raise ChannelActionRefused(f"A place holds at most {_MAX_ROLES} roles of at most {_ROLE_MAX} characters.")
+        allowed = await self._assignable_roles(account)
+        if allowed is None:
+            raise ChannelActionRefused("This server cannot list its roles, so a place's roles cannot be changed here.")
+        if unknown := sorted(set(roles) - allowed):
+            raise ChannelActionRefused(f"Unknown role(s) {', '.join(unknown)} — not in this project's roles.")
+        return sorted(set(roles))
+
+    async def _bind(self, account: PlaceAccount, channel_id: str, connection_id: str, *, by: str) -> Mapping[str, Any]:
+        """A per-account credential: the consent for the place's own grant, ``{"authorize_url"}``. A
+        shared one: the place's deliberate binding of it, ``{"bound": "shared"}`` (ADR 0202)."""
+        if account.disabled:
+            raise ChannelActionRefused("Enable the place before binding a connection to it.")
+        if connection_id == SLACK_CONNECTION_ID:
+            raise ChannelActionRefused(
+                "A place cannot hold the Slack connection: its token is one person's view of Slack."
+            )
+        catalog = _catalog_extension(self.runtime)
+        if catalog is None:
+            raise ChannelActionRefused("There are no connections on this server.")
+        principal = place_principal_of(account)
+        subject = place_subject(self.settings.team_id, channel_id)
+
+        async def admitted() -> bool:
+            # Re-read after the catalog has read every generation it fences the binding on (ADR 0202):
+            # a disable sets the bit before it bumps, so a disable in any gap is seen here or fenced.
+            current = await self.runtime.place_account(PLACE_PROVIDER, subject)
+            return current is not None and not current.disabled and current.user_id == account.user_id
+
+        try:
+            return await catalog.bind_place(
+                self.runtime.db,
+                tenant_id=principal.tenant_key,
+                account_id=principal.user_id,
+                connection_id=connection_id,
+                scopes=await self.runtime.held_scopes(principal),
+                by=by,
+                admitted=admitted,
+            )
+        except ValueError as refused:
+            raise ChannelActionRefused(str(refused)) from refused
+
+    async def _unbind(self, place: Place, account: PlaceAccount, connection_id: str, *, by: str) -> Mapping[str, Any]:
+        """The place's own grant revoked — with every consent still pending for it — or its binding of
+        a shared credential deleted, never the shared credential itself (ADR 0202)."""
+        catalog = _catalog_extension(self.runtime)
+        if catalog is None:
+            raise ChannelActionRefused("There are no connections on this server.")
+        try:
+            removed = await catalog.unbind_place(
+                self.runtime.db, tenant_id=account.tenant_key, account_id=account.user_id, connection_id=connection_id
+            )
+        except ValueError as refused:
+            raise ChannelActionRefused(str(refused)) from refused
+        await self.store.touch_place(place, by=by)
+        return {"removed": bool(removed)}
+
+    # --- helpers ---------------------------------------------------------------------------------
+
+    async def _existing(self, channel_id: str) -> tuple[Place, PlaceAccount]:
+        place = await self.store.get_place(self.settings.team_id, channel_id)
+        account = await self.runtime.place_account(PLACE_PROVIDER, place_subject(self.settings.team_id, channel_id))
+        if place is None or account is None:
+            raise ChannelActionRefused("That place was never enabled here.")
+        return place, account
+
+    async def _describe(self, channel_id: str, arguments: Mapping[str, Any]) -> tuple[str, str | None]:
+        """The place's channel type and name: what the operator said, else what Slack says, else what
+        the request recorded. A type that is not a shared place's is refused."""
+        channel_type = arguments.get("channel_type")
+        name = arguments.get("name")
+        if (channel_type is None or name is None) and self.client is not None:
+            try:
+                info = await self.client.web.conversations_info(channel=channel_id)
+                found = info.get("channel") or {}
+                if channel_type is None:
+                    channel_type = (
+                        "im"
+                        if found.get("is_im")
+                        else "mpim"
+                        if found.get("is_mpim")
+                        else "group"
+                        if found.get("is_private")
+                        else "channel"
+                    )
+                name = name or found.get("name")
+            except Exception as exc:
+                logger.info("Slack: conversations.info for %s failed: %s", channel_id, exc)
+        if channel_type is None:
+            requests = {r.channel_id: r for r in await self.store.list_requests(self.settings.team_id)}
+            if channel_id in requests:
+                channel_type = requests[channel_id].channel_type
+        if channel_type not in SHARED_CHANNEL_TYPES:
+            raise ChannelActionRefused(
+                "Only a channel, a private channel or a group DM can be a place — say which with channel_type."
+                if channel_type is None
+                else "A direct message is one person's, never a shared place."
+            )
+        if name is not None and (not isinstance(name, str) or len(name) > _NAME_MAX):
+            raise ChannelActionRefused("A place's name is a short text.")
+        return str(channel_type), name
+
+
+def _catalog_extension(runtime: Any) -> Any | None:
+    """The connections extension — the catalog — found in the runtime's extension set, never
+    imported: its package brings the web channel with it, which this channel's import contract keeps
+    out. It is the one object that keeps grants, so a place's are read and written through it."""
+    for extension in runtime.extensions.values():
+        if callable(getattr(extension, "connections", None)) and callable(getattr(extension, "bind_place", None)):
+            return extension
+    return None
+
+
+def _catalog(runtime: Any) -> dict[str, Any]:
+    """Every connection declared on this server."""
+    catalog = _catalog_extension(runtime)
+    return dict(catalog.connections()) if catalog is not None else {}
+
+
+def _bindable(connection_id: str, spec: Any) -> bool:
+    """A credential a place can hold: per account with a consent to complete, or shared."""
+    if connection_id == SLACK_CONNECTION_ID:
+        return False
+    scope = credential_scope(spec.resolver)
+    return scope == "shared" or (scope == "account" and isinstance(spec.resolver, Connectable))
+
+
+def _place_id(place: str | None) -> str:
+    if not place or not _PLACE_ID.fullmatch(place):
+        if place and place.startswith("D"):
+            raise ChannelActionRefused("A direct message is one person's, never a shared place.")
+        raise ChannelActionRefused("Name the place by its Slack channel id (C… or G…).")
+    return place
+
+
+def _connection_id(arguments: Mapping[str, Any]) -> str:
+    value = arguments.get("connection")
+    if not isinstance(value, str) or not value:
+        raise ChannelActionRefused("Name the connection to bind or unbind.")
+    return value
+
+
+#: What ``set_access`` may name; anything else — the retired whole-replace ``scopes`` among it — is
+#: refused rather than guessed at.
+_ACCESS_FIELDS = ("roles", "direct_scopes", "denied_scopes")
+_MAX_ROLES = 32
+_ROLE_MAX = 64
+
+
+def _optional_names(arguments: Mapping[str, Any], key: str) -> list[str] | None:
+    """A list of names when ``key`` is given — empty clears — and ``None`` when it is left out."""
+    if key not in arguments:
+        return None
+    value = arguments[key]
+    if not isinstance(value, list) or not all(isinstance(item, str) and item.strip() for item in value):
+        raise ChannelActionRefused(f"{key} is a list of names.")
+    return [item.strip() for item in value]
+
+
+__all__ = ["ACTIONS", "PlaceAdministration", "place_principal_of"]

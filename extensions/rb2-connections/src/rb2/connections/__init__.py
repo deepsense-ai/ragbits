@@ -50,7 +50,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import warnings
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable, Collection
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -66,6 +66,7 @@ if TYPE_CHECKING:
     from rb2.core.adapter import TurnContext
     from rb2.ext import TurnContext
 
+from . import places
 from .base import (
     BundleConnectable,
     Connectable,
@@ -80,7 +81,7 @@ from .base import (
 )
 from .oauth2 import GOOGLE, NormalizedToken, OAuth2ProviderConfig, OAuth2Resolver
 from .static_key import StaticApiKeyResolver
-from .store import EXTENSION_ID, SCHEMA, ConnectionGrantStore, PendingAuthorization
+from .store import EXTENSION_ID, SCHEMA, ConnectionGrantStore, GrantRevoked, PendingAuthorization
 from .tools import (
     CONNECTION_REQUIRED_EVENT,
     ConnectedTool,
@@ -288,6 +289,57 @@ class ConnectionsExtension(Extension):
     def connection_tool_classes(self) -> dict[str, type]:
         return dict(self._tool_classes)
 
+    # --- what a shared place holds (ADR 0202) — reached by a channel through the extension set ------
+
+    async def place_connections(
+        self,
+        db: Database,
+        *,
+        tenant_id: str,
+        account_id: str,
+        scopes: Collection[str] | None,
+        exclude: Collection[str] = (),
+    ) -> list[dict[str, Any]]:
+        """Every connection a place could hold, as it holds it now (:func:`places.connections_of`)."""
+        listed = await places.connections_of(
+            self._specs, db, tenant_id=tenant_id, account_id=account_id, scopes=scopes, exclude=exclude
+        )
+        return [entry.as_dict() for entry in listed]
+
+    async def bind_place(
+        self,
+        db: Database,
+        *,
+        tenant_id: str,
+        account_id: str,
+        connection_id: str,
+        scopes: Collection[str] | None,
+        by: str,
+        admitted: Callable[[], Awaitable[bool]],
+    ) -> dict[str, Any]:
+        """Bind a connection to a place (:func:`places.bind`); refusals are ``ValueError``s.
+        ``admitted`` re-reads whether the place is enabled, after the binding's generations are read."""
+        return await places.bind(
+            self._specs,
+            db,
+            tenant_id=tenant_id,
+            account_id=account_id,
+            connection_id=connection_id,
+            scopes=scopes,
+            by=by,
+            admitted=admitted,
+        )
+
+    async def unbind_place(self, db: Database, *, tenant_id: str, account_id: str, connection_id: str) -> bool:
+        """Take a connection from a place (:func:`places.unbind`)."""
+        return await places.unbind(
+            self._specs, db, tenant_id=tenant_id, account_id=account_id, connection_id=connection_id
+        )
+
+    async def suspend_place(self, db: Database, *, tenant_id: str, account_id: str) -> None:
+        """A place was disabled (:func:`places.suspend`)."""
+        await places.suspend(self._specs, db, tenant_id=tenant_id, account_id=account_id)
+
     def database(self) -> Database:
         """The app's :class:`rb2.db.Database`, available once the app lifespan has started —
         how the tool builder reaches the grant store from a turn (no request in scope there)."""
@@ -423,6 +475,7 @@ __all__ = [
     "NormalizedToken",
     "OAuth2ProviderConfig",
     "OAuth2Resolver",
+    "GrantRevoked",
     "PendingAuthorization",
     "StaticApiKeyResolver",
     "ToolDescriptor",

@@ -355,6 +355,27 @@ describe('foldLog', () => {
             expect(foldLog(log).status).toBe('awaiting-confirmation')
         })
 
+        it('replays an answered question as answered, not declined', () => {
+            // A choice resumes with a payload that approves nothing: approved is false, answered true
+            // (ADR 0205). Read as a decline, a replay would say the user refused what they answered.
+            const answered: LogEntry = {
+                type: 'CUSTOM',
+                name: 'ragbits.resume_decisions',
+                value: {
+                    decisions: [
+                        { interrupt_id: 'c1', approved: false, answered: true },
+                        { interrupt_id: 'c2', approved: false },
+                    ],
+                },
+            }
+            const log = [finished('c1', 'c2'), answered]
+            expect(cards(log)).toEqual([
+                ['c1', 'answered'],
+                ['c2', 'declined'],
+            ])
+            expect(pendingConfirmations(foldLog(log))).toEqual([])
+        })
+
         it('leaves awaiting-confirmation once stored decisions answer every card', () => {
             const conv = foldLog([finished('c1', 'c2'), decisions(['c1', true], ['c2', true])])
             expect(pendingConfirmations(conv)).toEqual([])

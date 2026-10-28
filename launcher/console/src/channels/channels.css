@@ -38,3 +38,43 @@
 .channelFileActions{display:flex;gap:8px;margin-bottom:10px}
 .channelJson{margin:0;max-height:480px;overflow:auto;padding:12px 14px;background:var(--wash);border:1px solid var(--line-soft);border-radius:8px;font:12px/1.5 var(--font-mono);color:var(--body);white-space:pre-wrap;overflow-wrap:anywhere}
 @media (max-width:900px){.channelsGrid{grid-template-columns:minmax(0,1fr)}.channelFacts>div{grid-template-columns:minmax(0,1fr);gap:4px}}
+
+.placeRow small {
+  display: block;
+}
+.placeForms {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 8px;
+}
+.placeForms label {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.placeAccess {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+}
+.placeAccess legend {
+  padding: 0 4px;
+  font-weight: 600;
+}
+.placeAccess label,
+.placeRoles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.placeAccess small {
+  flex-basis: 100%;
+}

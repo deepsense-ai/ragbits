@@ -45,6 +45,7 @@ pub const FEATURES_MANAGE: &str = "admin:features:manage";
 pub const TOOLS_READ: &str = "admin:tools:read";
 pub const TOOLS_RUN: &str = "admin:tools:run";
 pub const CHANNELS_READ: &str = "admin:channels:read";
+pub const CHANNELS_MANAGE: &str = "admin:channels:manage";
 pub const LOGS_READ: &str = "admin:logs:read";
 pub const CONVERSATIONS_READ: &str = "admin:conversations:read";
 pub const REPORTS_TRIAGE: &str = "admin:reports:triage";
@@ -147,6 +148,17 @@ pub const CATALOGUE: &[PermissionInfo] = &[
         label: "Read channels",
         help: "See the channels a project serves — web, Slack — how each is configured, the URLs \
                and files another system must be given, and what is wrong with it.",
+        scopable: true,
+    },
+    // Which shared places a channel answers in, as whom and with what (ADR 0198).
+    PermissionInfo {
+        id: CHANNELS_MANAGE,
+        group: "Channels",
+        label: "Manage channel places",
+        help: "Enable or disable the agent in a shared place — a Slack channel or group DM — and \
+               bind or unbind the connections it uses. Everyone in an enabled place talks to the \
+               agent as the place. Changing the place's roles also needs Manage project users, and \
+               its scopes Manage project scopes, for the same project.",
         scopable: true,
     },
     PermissionInfo {

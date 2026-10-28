@@ -93,6 +93,9 @@ pub enum Scope {
     ToolsRun,
     /// The channels a project added, as each describes itself (`/api/console/channels`, ADR 0181).
     ChannelsRead,
+    /// An operator's change to a channel's administration — enable a shared place, set its access,
+    /// bind a connection to it (`/api/console/channels/{id}/actions`, ADR 0198).
+    ChannelsManage,
     /// The launcher's per-project configuration, read *by* an instance — today the annotation
     /// dimensions an operator configured. Its audience is the launcher rather than an instance, and
     /// it is read-only: an instance asks what it was told to run, it never writes what it was told.
@@ -140,6 +143,7 @@ impl Scope {
             Self::ToolsRead => "tools-read",
             Self::ToolsRun => "tools-run",
             Self::ChannelsRead => "channels-read",
+            Self::ChannelsManage => "channels-manage",
             Self::Project => "project",
             Self::HostAnalytics => "host-analytics",
             Self::HostConversations => "host-conversations",

@@ -48,11 +48,11 @@ from __future__ import annotations
 import os
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from rb2.config import base_url, base_url_is_insecure, default_tenant, default_user, load_env
 
-from .principal import Principal
+from .principal import PLACE, Principal, Speaker
 
 if TYPE_CHECKING:
     from fastapi import Request
@@ -67,9 +67,12 @@ __all__ = [
     "LinkRefused",
     "LinkedIdentities",
     "NoAuthProvider",
+    "PlaceAccount",
+    "PlaceAccounts",
     "Principal",
     "Rejected",
     "Resolved",
+    "Speaker",
     "UserDirectory",
     "dev_principal",
     "linked_identities",
@@ -205,6 +208,61 @@ class LinkedIdentities(Protocol):
     ) -> None: ...
 
     async def unlink(self, *, user_id: str, provider: str) -> int: ...
+
+
+@dataclass(frozen=True)
+class PlaceAccount:
+    """A place's own account as the identity contributor keeps it (ADR 0197): an account that is not
+    a person. ``provider`` and ``subject`` are the identity the place is resolved by — a channel's
+    workspace-qualified name for it (``slack-place``, ``<team>:<channel>``) — ``tenant_key`` the one
+    trusted tenant it was bound to when it was provisioned, and ``roles`` / ``disabled`` the same
+    administrator-written fields a person's account carries. It has no address and no credential, so
+    nothing can sign in as it; it is reached only by :meth:`LinkedIdentities.principal_for`, which
+    answers a :data:`~rb2.core.principal.PLACE` principal for it."""
+
+    user_id: str
+    tenant_key: str
+    provider: str
+    subject: str
+    name: str | None
+    roles: tuple[str, ...] = ()
+    disabled: bool = False
+
+    @property
+    def kind(self) -> str:
+        return PLACE
+
+
+@runtime_checkable
+class PlaceAccounts(Protocol):
+    """The identity contributor's record of place accounts (ADR 0197) — the optional half of its
+    request-free resolver that a channel's administration writes through. Implemented by the same
+    object as :class:`LinkedIdentities`, because a place is resolved by the very read a linked person
+    is: an account and an identity row, in the tables that say who exists.
+
+    ``provision_place`` makes the place's account and links ``(provider, subject)`` to it, or returns
+    the account already there — re-enabled, with ``roles`` applied — so enabling twice is one account.
+    It refuses (:class:`LinkRefused`) a subject already proving a *person*, and an existing place
+    bound to a different tenant: a place is never moved between tenants, it is provisioned once.
+    ``update_place`` changes roles, the disabled bit or the display name of an existing place and
+    answers ``None`` for one never provisioned. ``place`` is the read the console lists with.
+    """
+
+    async def provision_place(
+        self, *, provider: str, subject: str, tenant_key: str, name: str | None, roles: Sequence[str]
+    ) -> PlaceAccount: ...
+
+    async def update_place(
+        self,
+        *,
+        provider: str,
+        subject: str,
+        roles: Sequence[str] | None = None,
+        disabled: bool | None = None,
+        name: str | None = None,
+    ) -> PlaceAccount | None: ...
+
+    async def place(self, provider: str, subject: str) -> PlaceAccount | None: ...
 
 
 async def resolve_linked_identity(

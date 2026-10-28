@@ -89,6 +89,12 @@ class UserContext:
     #: Which channel admitted this turn — the channel's extension id, ``"web"`` for a turn over
     #: ``/agui`` (``TurnContext.channel_id``, ADR 0171). ``None`` only on a context built by hand.
     channel_id: str | None = None
+    #: ``"person"``, or ``"place"`` when the turn runs as a shared place's own account (ADR 0197):
+    #: ``user_id`` is then the place, everyone there reads the reply, and ``speaker`` says who wrote.
+    principal_kind: str = "person"
+    #: Who spoke this turn when that is not ``user_id`` — ``{provider, subject, name?}`` (ADR 0197).
+    #: For addressing the person; never grounds for an access decision.
+    speaker: dict[str, str] | None = None
 
     #: Launcher console access, resolved for the current project and request.
     console_permissions: list[str] = field(default_factory=list)
@@ -365,6 +371,8 @@ def user_context_from(ctx: TurnContext) -> UserContext:
         # extension that owns the catalog, and core only carries the answer to whoever gates on it.
         scopes=sorted(scopes_of(ctx) or ()),
         forwarded_props=forwarded,
+        principal_kind=principal.kind if principal else "person",
+        speaker=ctx.speaker.as_record() if ctx.speaker is not None else None,
     )
 
 

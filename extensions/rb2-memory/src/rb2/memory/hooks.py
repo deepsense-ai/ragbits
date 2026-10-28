@@ -200,8 +200,15 @@ class MemoryHooks(TurnHooks):
 
     def _group_turn(self, ctx: Any, scope: tuple[str, str]) -> bool:
         """Whether people besides the user see this turn: a channel the policy shares, or a guest
-        writing in a conversation someone else owns (ADR 0017)."""
+        writing in a conversation someone else owns (ADR 0017).
+
+        A shared place's own turn is neither (ADR 0197): the corpus is the place's — every entry in
+        it was accepted into the place, by someone in it — and everyone who reads the turn is the
+        place. No person's memory is in that corpus to withhold, so the policy's shared channels do
+        not narrow it; a guest writing in another account's conversation still does."""
         guest = ctx.owner_user_id is not None and ctx.owner_user_id != scope[1]
+        if getattr(ctx.principal, "is_place", False):
+            return guest
         return guest or self.extension.policy.shares_channel(ctx.channel_id)
 
     @staticmethod

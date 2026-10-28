@@ -114,6 +114,10 @@ class SlackAccountLink:
     never added the channel refuses with a reason rather than recording a link nothing will read.
     """
 
+    #: One person's Slack token under one person's key (ADR 0202) — never bindable to a place all the
+    #: same: the Slack administration refuses it, because it is that person's view of Slack.
+    credential_scope = "account"
+
     def __init__(
         self,
         *,

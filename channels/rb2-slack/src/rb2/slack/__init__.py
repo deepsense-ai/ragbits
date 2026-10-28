@@ -22,6 +22,10 @@ It owns what assumes Slack:
   way and handled the same way, off the request (``interactions.py``, ADR 0178);
 - ``start`` — the channel's long-lived task: learns the bot's own user id, sweeps the retry guard,
   and on shutdown drains the handler tasks still in flight while the database is still open;
+- the **agent session** of every thread it answers in (``sessions.py``): each handled message and
+  confirmation runs as an :class:`ActiveTurn` of the thread, so the native Stop
+  (``agent_session_stopped``) cancels the work itself — the bound turn, or the handler — and the
+  session leaves ``processing``; a person opening the Messages tab is offered the suggested prompts;
 - the **account link** as a connection (``account_link.py``), by which a signed-in person proves
   which Slack user they are, so a message can be resolved to a principal through the identity seam
   (``runtime.principal_for_identity``, ADR 0186) — the channel vouches for nothing.
@@ -45,7 +49,16 @@ from typing import Any
 
 from fastapi import APIRouter, FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
-from rb2.core.channel import Channel, ChannelDescription, ChannelEndpoint, ChannelFact, ChannelFile, ChannelLink
+from rb2.core.channel import (
+    Channel,
+    ChannelAction,
+    ChannelActionRefused,
+    ChannelDescription,
+    ChannelEndpoint,
+    ChannelFact,
+    ChannelFile,
+    ChannelLink,
+)
 from rb2.core.config import max_request_bytes
 from rb2.core.extension import Extension
 from rb2.core.runtime import AgentRuntime
@@ -61,31 +74,87 @@ from .account_link import (
     declared_links,
     slack_subject,
 )
-from .client import RotatingWebClient, SdkSlackClient, SlackApiUnsupported, SlackClient
+from .admin import ACTIONS as ADMIN_ACTIONS
+from .admin import PlaceAdministration
+from .chunks import (
+    MAX_SUGGESTED_PROMPTS,
+    BlocksChunk,
+    Chunk,
+    MarkdownText,
+    PlanUpdate,
+    Source,
+    SuggestedPrompt,
+    TaskUpdate,
+)
+from .client import (
+    AgentClient,
+    RotatingWebClient,
+    SdkSlackClient,
+    SessionStatus,
+    SlackApiUnsupported,
+    SlackCallFailed,
+    SlackClient,
+    StreamNotOpen,
+)
 from .config import DEFAULT_LONG_ANSWER_CHARS, SlackSettings, connections_callback_url, project_url
-from .events import InboundMessage, inbound_message, verify_signature
+from .events import (
+    InboundMessage,
+    MessagesTabOpened,
+    SessionEvent,
+    SessionStopped,
+    SessionTitleChanged,
+    SlackUser,
+    ThreadKey,
+    ViewedContext,
+    inbound_message,
+    session_event,
+    verify_signature,
+)
 from .handler import MessageHandler
 from .interactions import (
+    ANSWER_CHOICE,
     CANCEL_TOOL,
     CONFIRM_TOOL,
+    DECLINE_ANSWER,
     DELETE_ANSWER,
     FORGET,
     REMEMBER,
+    choice_token,
+    clicker,
     delete_answer,
+    is_follow_up,
     parse_payload,
     payload_team,
+    picked,
 )
 from .listeners import ActionHandler, Listener, SlackListener, action_table, listener_needs
 from .manifest import (
     BOT_EVENTS,
     BOT_SCOPES,
     DEFAULT_APP_NAME,
+    MESSAGING_EXPERIENCES,
     SLACK_APPS_URL,
+    MessagingExperience,
     app_manifest,
     create_app_url,
     events_url,
     interactions_url,
 )
+from .sessions import (
+    STOP_NOT_YOURS,
+    STOPPED_NOTE,
+    ActiveTurn,
+    ActiveTurns,
+    AgentSession,
+    StopOutcome,
+    StopPolicy,
+    current_turn,
+    participants_in_shared_spaces,
+    requester_only,
+    run_cancellable,
+    session_title,
+)
+from .stops import StopRelay
 from .store import EXTENSION_ID, SCHEMA, Thread, ThreadStore, erase_conversation, erase_tenant
 from .tokens import BotTokenUnavailable, RotatingBotToken, StaticToken, TokenProvider
 from .user_tools import SlackUserTools
@@ -122,6 +191,14 @@ class SlackChannel:
     listeners: Sequence[SlackListener] = ()
     #: The Slack app's name in the generated manifest.
     app_name: str = DEFAULT_APP_NAME
+    #: The Slack messaging experience the manifest declares (``agent_view`` unless asked otherwise).
+    experience: MessagingExperience = "agent"
+    #: Offered at the top of the Messages tab when a person opens it, and in the manifest.
+    suggested_prompts: Sequence[SuggestedPrompt] = ()
+    suggested_prompts_title: str | None = None
+    #: Who may stop a running turn with the native Stop (``sessions.py``).
+    stop_policy: StopPolicy = requester_only
+    _turns: ActiveTurns = field(init=False, repr=False)
     _actions: dict[str, ActionHandler] = field(default_factory=dict, init=False, repr=False)
     _client: SlackClient | None = field(default=None, init=False, repr=False)
     _default_handler: MessageHandler | None = field(default=None, init=False, repr=False)
@@ -131,12 +208,19 @@ class SlackChannel:
     def __post_init__(self) -> None:
         self.listeners = tuple(self.listeners)
         self._actions = action_table(self.listeners)
+        self.suggested_prompts = tuple(self.suggested_prompts)
+        self._turns = ActiveTurns(policy=self.stop_policy)
+
+    @property
+    def turns(self) -> ActiveTurns:
+        """The turns running in this channel's threads — what a Stop finds."""
+        return self._turns
 
     def channel(self) -> Channel:
         # A channel waiting for its Slack app has nothing to run: a start part that returned at once
         # would read as a channel that stopped.
         start = self.start if self.settings is not None else None
-        return Channel(mount=self.mount, start=start, describe=self.describe)
+        return Channel(mount=self.mount, start=start, describe=self.describe, administer=self.administer)
 
     def extension(self) -> Extension:
         """The channel as the extension ``add_channel`` installs: its part, its tables, and the erase
@@ -220,6 +304,10 @@ class SlackChannel:
                 return JSONResponse({"challenge": envelope.get("challenge", "")})
             event = envelope.get("event") or {}
             claimed = await self._hand_to_listeners(runtime, envelope, event)
+            native = None if claimed else session_event(envelope, team_id=self._live.team_id)
+            if native is not None:
+                await self._on_session_event(runtime, native)
+                return Response(status_code=200, headers=_NO_RETRY)
             msg = (
                 None
                 if claimed
@@ -315,6 +403,8 @@ class SlackChannel:
                 token_rotation=rotating,
                 bot_events=bot_events,
                 bot_scopes=bot_scopes,
+                experience=self.experience,
+                suggested_prompts=self.suggested_prompts,
             ),
             indent=2,
         )
@@ -345,15 +435,50 @@ class SlackChannel:
                 (f"declared, gated on {gate}" if gate else "declared, open to anyone signed in") if links else None,
             ),
             ChannelFact("User scopes", ", ".join(user_scopes) or None, "The Slack connection's user token."),
+            ChannelFact(
+                "Messaging experience",
+                "agent (agent_view)" if self.experience == "agent" else "assistant (assistant_view, legacy)",
+                "Moving a Slack app from assistant_view to agent_view cannot be undone.",
+            ),
+            ChannelFact(
+                "Agent sessions",
+                self._turns.support.state if settings is not None else None,
+                "Native session status and Stop, or the legacy assistant status line.",
+            ),
         ]
         endpoints = (
             ChannelEndpoint("Events Request URL", events_url(), "Event Subscriptions → Request URL."),
             ChannelEndpoint("Interactivity Request URL", interactions_url(), "Interactivity → Request URL."),
             ChannelEndpoint("OAuth redirect URL", connections_callback_url(), "OAuth & Permissions → Redirect URLs."),
         )
+        places: list = []
+        options: dict[str, list[str]] = {}
+        if settings is not None and runtime.is_open:
+            administration = PlaceAdministration(runtime, ThreadStore(runtime.db), settings, None)
+            places = await administration.places()
+            options = {"connections": administration.connection_ids()}
+            if settings.tenant is None:
+                problems.append(
+                    "No tenant is bound, so no channel or group DM can be enabled — the bot answers 1:1 DMs only."
+                )
+        facts.append(
+            ChannelFact(
+                "Places bound to",
+                settings.tenant if settings else None,
+                "The tenant every enabled channel's own account belongs to.",
+            )
+        )
+        facts.append(
+            ChannelFact(
+                "Default place role", settings.place_role if settings else None, "What a new place starts with."
+            )
+        )
         return ChannelDescription(
             title="Slack",
             summary="A project's agent in Slack: mentions, DMs and threads, each thread one conversation.",
+            places=tuple(places),
+            actions=ADMIN_ACTIONS if settings is not None else (),
+            options=options,
             facts=tuple(facts),
             endpoints=endpoints,
             files=(
@@ -362,7 +487,13 @@ class SlackChannel:
                     "slack-app-manifest.json",
                     manifest,
                     "application/json",
-                    "Create New App → From a manifest, or Features → App Manifest of an existing app.",
+                    "Create New App → From a manifest, or Features → App Manifest of an existing app. "
+                    + (
+                        "It declares agent_view: applied to an existing assistant_view app it migrates the "
+                        "app for good — Slack has no way back."
+                        if self.experience == "agent"
+                        else "It keeps the legacy assistant_view."
+                    ),
                 ),
             ),
             links=(
@@ -373,6 +504,15 @@ class SlackChannel:
             ),
             problems=tuple(problems),
         )
+
+    async def administer(self, runtime: AgentRuntime, action: ChannelAction) -> dict:
+        """An operator's change to which places the agent answers in, relayed by the console
+        (ADR 0198, ``admin.py``). A channel with no Slack app has nothing to administer."""
+        if self.settings is None:
+            raise ChannelActionRefused("No Slack app is configured yet.")
+        self._bind_tokens(runtime)
+        administration = PlaceAdministration(runtime, ThreadStore(runtime.db), self.settings, self._client_for())
+        return dict(await administration.act(action))
 
     async def drain(self, *, grace_s: float = DRAIN_GRACE_S) -> None:
         """Wait for in-flight handlers up to ``grace_s``, then cancel what is left."""
@@ -401,14 +541,101 @@ class SlackChannel:
         return self._default_handler
 
     async def _handle(self, runtime: AgentRuntime, msg: InboundMessage) -> None:
+        """One message, handled as an active turn of its thread: a Stop pressed while it runs
+        cancels it (``sessions.py``), and its session never outlives it in ``processing``."""
         handler = self.handler or self._message_handler()
         try:
             self._bind_tokens(runtime)
-            await handler(runtime, ThreadStore(runtime.db), self._client_for(), self._live, msg)
+            client = self._client_for()
+            title = session_title(msg.text) if msg.starts_thread else None
+            async with self._turns.track(msg.thread_key, msg.sender, client, title=title) as turn:
+                turn.shared = not msg.is_one_to_one
+                await self._run_watched(
+                    runtime, turn, client, handler(runtime, ThreadStore(runtime.db), client, self._live, msg)
+                )
         except asyncio.CancelledError:
             raise
         except Exception:
             logger.exception("Slack channel: handling a message from %s in %s failed", msg.user_id, msg.channel_id)
+
+    async def _on_session_event(self, runtime: AgentRuntime, event: SessionEvent) -> None:
+        """An agent-session event, acknowledged once (a redelivery changes nothing). A Stop cancels
+        here, on the request — the work stops now, not after a task is scheduled — and what follows
+        it (the session's status, a word to someone not allowed to stop) runs off the request."""
+        if event.event_id and not await ThreadStore(runtime.db).first_event(
+            self._live.team_id, f"session:{event.event_id}"
+        ):
+            logger.info("Slack: duplicate %s — already handled", type(event).__name__)
+            return
+        if isinstance(event, SessionStopped):
+            outcome = self._turns.request_stop(event.thread, event.by, streaming_ts=event.streaming_ts)
+            running = self._turns.running(event.thread)
+            logger.info(
+                "Slack: stop by %s in %s thread=%s — %s",
+                event.by.user_id,
+                event.thread.channel_id,
+                event.thread.thread_ts,
+                outcome.value,
+            )
+            self._spawn(self._after_stop(runtime, event, outcome, running))
+        elif isinstance(event, SessionTitleChanged):
+            # The conversation's own title is the first message's and is not renamed from Slack.
+            logger.info(
+                "Slack: session in %s thread=%s retitled by %s",
+                event.thread.channel_id,
+                event.thread.thread_ts,
+                event.by.user_id,
+            )
+        elif isinstance(event, MessagesTabOpened) and self.suggested_prompts:
+            self._spawn(self._offer_prompts(runtime, event))
+
+    async def _after_stop(
+        self, runtime: AgentRuntime, event: SessionStopped, outcome: StopOutcome, running: tuple[ActiveTurn, ...]
+    ) -> None:
+        """Take the session out of ``processing`` — Slack leaves that to the app — or tell the person
+        why their Stop did nothing. A thread the channel never answered in (a listener's) is left
+        alone."""
+        self._bind_tokens(runtime)
+        client = self._client_for()
+        thread = event.thread
+        try:
+            if outcome is StopOutcome.STOPPED:
+                for turn in running:
+                    if turn.stopped:
+                        await turn.session.settle("active")
+            elif outcome is StopOutcome.NOTHING_RUNNING:
+                store = ThreadStore(runtime.db)
+                if await store.get_thread(thread.team_id, thread.channel_id, thread.thread_ts):
+                    # Where several instances share the store the turn may run on another one: the
+                    # Stop goes to it (ADR 0203), which settles the session when it stops. Otherwise
+                    # nothing runs anywhere, and the session leaves `processing` here.
+                    if not await StopRelay(store).publish(thread, event.by, streaming_ts=event.streaming_ts):
+                        await self._turns.session(client, thread).settle("active")
+            elif running:
+                await client.post_ephemeral(
+                    channel=thread.channel_id,
+                    user=event.by.user_id,
+                    thread_ts=thread.thread_ts,
+                    text=STOP_NOT_YOURS.format(user=running[0].requester.user_id),
+                )
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.warning("Slack: finishing a stop in %s failed", thread.channel_id, exc_info=True)
+
+    async def _offer_prompts(self, runtime: AgentRuntime, event: MessagesTabOpened) -> None:
+        self._bind_tokens(runtime)
+        client = self._client_for()
+        if not isinstance(client, AgentClient):
+            return
+        try:
+            await client.set_suggested_prompts(
+                channel=event.channel_id, prompts=self.suggested_prompts, title=self.suggested_prompts_title
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.info("Slack: suggested prompts not set for %s: %s", event.user.user_id, exc)
 
     async def _hand_to_listeners(self, runtime: AgentRuntime, envelope: dict, event: dict) -> bool:
         """Give the workspace's event to every listener — once per event id — and say whether one of
@@ -449,7 +676,7 @@ class SlackChannel:
             if action_id == DELETE_ANSWER:
                 await delete_answer(client, self._live.signing_secret, payload, action)
             elif action_id in (CONFIRM_TOOL, CANCEL_TOOL):
-                await self._message_handler().resume(
+                resume = self._message_handler().resume(
                     runtime,
                     ThreadStore(runtime.db),
                     client,
@@ -458,6 +685,24 @@ class SlackChannel:
                     action,
                     approved=action_id == CONFIRM_TOOL,
                 )
+                await self._tracked(runtime, payload, client, resume, token=str(action.get("value") or ""))
+            elif action_id in (ANSWER_CHOICE, DECLINE_ANSWER):
+                answer = self._message_handler().answer(
+                    runtime,
+                    ThreadStore(runtime.db),
+                    client,
+                    self._live,
+                    payload,
+                    action,
+                    decline=action_id == DECLINE_ANSWER,
+                )
+                token = str(action.get("value") or "") if action_id == DECLINE_ANSWER else choice_token(action)
+                await self._tracked(runtime, payload, client, answer, token=token)
+            elif is_follow_up(action_id):
+                follow_up = self._message_handler().follow_up(
+                    runtime, ThreadStore(runtime.db), client, self._live, payload, action
+                )
+                await self._tracked(runtime, payload, client, follow_up, token=(picked(action) or (None,))[0])
             elif action_id in (REMEMBER, FORGET):
                 await self._message_handler().remember(
                     runtime,
@@ -476,6 +721,78 @@ class SlackChannel:
             raise
         except Exception:
             logger.exception("Slack channel: handling action %s failed", action_id)
+
+    async def _run_watched(
+        self, runtime: AgentRuntime, turn: ActiveTurn, client: SlackClient, work: Awaitable[None]
+    ) -> None:
+        """Run a tracked turn's work as :func:`run_cancellable` does, and — where several instances
+        share the store — watch for a Stop another instance received for its thread (ADR 0203),
+        held to the stop policy here, where the turn runs."""
+        relay = StopRelay(ThreadStore(runtime.db))
+        watcher: asyncio.Task | None = None
+        # Registered before the work starts — before the session shows Slack's Stop button — and
+        # unregistered by its own token when it ends, so a Stop reaches this run and no successor.
+        run = await relay.register(turn.thread, turn.requester)
+        if run is not None:
+
+            async def deliver(by: SlackUser, streaming_ts: tuple[str, ...]) -> None:
+                outcome = self._turns.request_stop(turn.thread, by, streaming_ts=streaming_ts)
+                logger.info("Slack: relayed stop by %s in %s — %s", by.user_id, turn.thread.channel_id, outcome.value)
+                if outcome is StopOutcome.STOPPED:
+                    await turn.session.settle("active")
+                elif outcome is StopOutcome.NOT_ALLOWED:
+                    try:
+                        await client.post_ephemeral(
+                            channel=turn.thread.channel_id,
+                            user=by.user_id,
+                            thread_ts=turn.thread.thread_ts,
+                            text=STOP_NOT_YOURS.format(user=turn.requester.user_id),
+                        )
+                    except Exception:
+                        logger.warning("Slack: could not answer a relayed stop", exc_info=True)
+
+            watcher = asyncio.ensure_future(relay.watch(turn.thread, run, deliver))
+        try:
+            await run_cancellable(turn, work)
+        finally:
+            if watcher is not None:
+                watcher.cancel()
+                await asyncio.gather(watcher, return_exceptions=True)
+            try:
+                await relay.unregister(turn.thread, run)
+            except Exception:
+                logger.warning("Slack: unregistering a run in %s failed", turn.thread.channel_id, exc_info=True)
+
+    async def _tracked(
+        self, runtime: AgentRuntime, payload: dict, client: SlackClient, work: Awaitable[None], *, token: str | None
+    ) -> None:
+        """A click that runs a whole turn (a confirmation, an answer, a follow-up question) as the
+        thread's active turn — stoppable as a message's is, triggered by whoever clicked (the handler
+        holds them to the asker). The thread is the one the button's pending row was offered in —
+        written by this channel, so it wins over what the payload says — read without claiming it (the
+        handler still claims it, once, as the asker); the payload's own container only where there is
+        no row to read. Whether the thread is shared comes from the same row."""
+        place: tuple[ThreadKey, SlackUser] | None = None
+        shared: bool | None = None
+        clicker_id = clicker(payload)
+        if token and clicker_id:
+            offered = await ThreadStore(runtime.db).peek_pending(token)
+            if offered is not None and offered.team_id == self._live.team_id:
+                place = (
+                    ThreadKey(offered.team_id, offered.channel_id, offered.thread_ts),
+                    SlackUser(self._live.team_id, clicker_id),
+                )
+                shared = offered.channel_type != "im"
+        if place is None:
+            place = _clicked_thread(payload, self._live.team_id)
+            shared = _channel_type(payload) != "im"
+        if place is None:
+            await work
+            return
+        thread, clicked_by = place
+        async with self._turns.track(thread, clicked_by, client) as turn:
+            turn.shared = bool(shared)
+            await self._run_watched(runtime, turn, client, work)
 
     def _client_for(self) -> SlackClient:
         if self._client is None:
@@ -501,6 +818,24 @@ class SlackChannel:
                     "Slack channel: auth.test failed (attempt %d): %s — retrying in %.0fs", attempt + 1, exc, backoff
                 )
                 await asyncio.sleep(backoff)
+
+
+def _clicked_thread(payload: dict, team_id: str) -> tuple[ThreadKey, SlackUser] | None:
+    """The thread a button was clicked in, and who clicked — ``None`` when the payload does not say
+    (the click is then handled untracked: nothing to stop it by)."""
+    container = payload.get("container") or {}
+    message = payload.get("message") or {}
+    channel = (payload.get("channel") or {}).get("id") or container.get("channel_id")
+    thread_ts = container.get("thread_ts") or message.get("thread_ts")
+    user = clicker(payload)
+    if not (isinstance(channel, str) and channel and isinstance(thread_ts, str) and thread_ts and user):
+        return None
+    return ThreadKey(team_id, channel, thread_ts), SlackUser(team_id, user)
+
+
+def _channel_type(payload: dict) -> str | None:
+    channel = str((payload.get("channel") or {}).get("id") or (payload.get("container") or {}).get("channel_id") or "")
+    return "im" if channel.startswith("D") else None
 
 
 def _token_shown(bot_token: str | TokenProvider) -> str:
@@ -531,6 +866,12 @@ def slack(
     offer_delete: bool = True,
     listeners: Sequence[SlackListener] = (),
     pending_ttl_s: float = 900.0,
+    tenant: str | None = None,
+    place_role: str | None = None,
+    messaging_experience: MessagingExperience = "agent",
+    suggested_prompts: Sequence[SuggestedPrompt | tuple[str, str]] = (),
+    suggested_prompts_title: str | None = None,
+    stop_policy: StopPolicy = requester_only,
     client_factory: Callable[[TokenProvider], SlackClient] = SdkSlackClient,
     handler: Handler | None = None,
 ) -> Extension:
@@ -552,10 +893,27 @@ def slack(
     buttons (and the memory ones) stay valid for ``pending_ttl_s`` seconds.
     ``listeners`` are an application's own bots on the same Slack app (:class:`SlackListener`):
     each hears every event once, may claim one from the assistant, and handles its buttons' clicks.
+    ``tenant`` is the one tenant this workspace's shared places are bound to, and ``place_role`` the
+    project role a newly enabled place starts with (ADR 0197): a channel or group DM an administrator
+    enables in the console runs as its own account there, and nobody in it needs a linked account.
+    Without ``tenant`` the bot answers 1:1 DMs only.
+    ``messaging_experience`` is the Slack experience the generated manifest declares — ``"agent"``
+    (``agent_view``, the default and the only one a new Slack app can use) or ``"assistant"`` for an
+    existing app still on ``assistant_view``; Slack never lets an app move back.
+    ``suggested_prompts`` (at most four, ``SuggestedPrompt`` or ``(title, message)``) are set at the
+    top of the Messages tab when a person opens it, under ``suggested_prompts_title``.
+    ``stop_policy`` decides who may stop a running reply with Slack's Stop button — by default only
+    the person whose message started it (``participants_in_shared_spaces`` widens it to everyone of
+    the workspace in a channel or group DM).
     ``client_factory`` and ``handler`` are seams for tests.
 
     To let people link their Slack account — without which nobody is answered — declare the account
     link on the app's connections catalog as well (``declare_connection``)."""
+    if messaging_experience not in MESSAGING_EXPERIENCES:
+        raise ValueError(f"messaging_experience must be one of {MESSAGING_EXPERIENCES}, got {messaging_experience!r}")
+    prompts = tuple(p if isinstance(p, SuggestedPrompt) else SuggestedPrompt(*p) for p in suggested_prompts)
+    if len(prompts) > MAX_SUGGESTED_PROMPTS:
+        raise ValueError(f"Slack offers at most {MAX_SUGGESTED_PROMPTS} suggested prompts, got {len(prompts)}")
     settings = None
     if isinstance(bot_token, TokenProvider) or any(
         value and value.strip() for value in (signing_secret, bot_token, team_id)
@@ -568,14 +926,52 @@ def slack(
             long_answer_chars=long_answer_chars,
             offer_delete=offer_delete,
             pending_ttl_s=pending_ttl_s,
+            tenant=tenant,
+            place_role=place_role,
         )
     channel = SlackChannel(
-        settings, client_factory=client_factory, handler=handler, listeners=listeners, app_name=app_name
+        settings,
+        client_factory=client_factory,
+        handler=handler,
+        listeners=listeners,
+        app_name=app_name,
+        experience=messaging_experience,
+        suggested_prompts=prompts,
+        suggested_prompts_title=suggested_prompts_title,
+        stop_policy=stop_policy,
     )
     return channel.extension()
 
 
 __all__ = [
+    "STOPPED_NOTE",
+    "ActiveTurn",
+    "ActiveTurns",
+    "AgentClient",
+    "AgentSession",
+    "BlocksChunk",
+    "Chunk",
+    "MarkdownText",
+    "MessagesTabOpened",
+    "MessagingExperience",
+    "PlanUpdate",
+    "SessionEvent",
+    "SessionStatus",
+    "SessionStopped",
+    "SessionTitleChanged",
+    "SlackCallFailed",
+    "SlackUser",
+    "Source",
+    "StopOutcome",
+    "StopPolicy",
+    "StreamNotOpen",
+    "SuggestedPrompt",
+    "TaskUpdate",
+    "ThreadKey",
+    "ViewedContext",
+    "current_turn",
+    "participants_in_shared_spaces",
+    "requester_only",
     "BOT_EVENTS",
     "BOT_SCOPES",
     "CONNECTION_ID",

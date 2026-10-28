@@ -39,7 +39,7 @@ from rb2.connections import (
 )
 from rb2.core.principal import Principal
 from rb2.serve.app import _popup_result_response
-from rb2.connections.store import GRANTS, OAUTH_STATES, PendingAuthorization
+from rb2.connections.store import GRANTS, OAUTH_STATES, GrantRevoked, PendingAuthorization
 from rb2.connections.tools import _credential_for, describe_tools, resolve_connected_tools
 
 
@@ -184,6 +184,8 @@ async def test_oauth_state_consumed_exactly_once(db_conn, conn_user):
         connection_id="google-calendar",
         tenant_id="acme",
         return_to="http://localhost:5173/",
+        # The authorization generation it was minted at, which its callback is fenced on (ADR 0202).
+        epochs={"google-calendar": 0},
     )
     assert await store.consume_oauth_state(state) is None  # already consumed
     assert await store.consume_oauth_state("never-existed") is None
@@ -2575,3 +2577,48 @@ async def test_every_adapter_edge_survives_an_app_with_no_connections(conn_user)
 @pytest.fixture(autouse=True)
 def launcher_application_identity(application_launcher):
     return application_launcher
+
+
+# --- a revocation overtakes a consent in flight (ADR 0202) -----------------------------------------
+
+
+def test_a_consent_begun_before_a_disconnect_is_not_kept_after_it(conn_client, conn_user, db_conn):
+    """The Connect popup was opened, then the person disconnected (another tab, an operator), then the
+    provider redirected back: the old consent must not bring the connection back."""
+    _seed_grant(db_conn, conn_user)
+    with respx.mock(assert_all_called=False) as respx_mock:
+        respx_mock.post("https://oauth2.googleapis.com/token").mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "access_token": "late-access-token",
+                    "refresh_token": "late-refresh-token",
+                    "expires_in": 3600,
+                    "scope": _CONN_CLIENT_SCOPE,
+                    "token_type": "Bearer",
+                },
+            )
+        )
+        state = conn_client.get(
+            "/api/connections/google-calendar/authorize",
+            params={"return_to": "http://localhost:5173/"},
+            headers=_bearer(conn_user),
+        ).json()["state"]
+        disconnected = conn_client.delete("/api/connections/google-calendar", headers=_bearer(conn_user))
+        assert disconnected.json() == {"success": True}
+        callback = conn_client.get(f"/api/connections/callback?code=fake-code&state={state}")
+    assert "window.close()" not in callback.text  # a failure the person reads
+    store = ConnectionGrantStore(db_conn)
+    assert asyncio.run(store.get_grant(_scope_of(conn_user, conn_user), "google-calendar")) is None
+    listed = conn_client.get("/api/connections", headers=_bearer(conn_user)).json()["connections"]
+    assert listed[0]["connected"] is False
+
+
+async def test_a_state_whose_generation_moved_while_its_url_was_built_is_not_minted(db_conn, conn_user):
+    reader = ConnectionGrantStore(db_conn, tenant_id="t")
+    fence = {(conn_user, "google-calendar"): await reader.generation(conn_user, "google-calendar")}
+    await reader.delete_grant(conn_user, "google-calendar")  # a Disconnect lands mid-authorize
+    with pytest.raises(GrantRevoked):
+        await ConnectionGrantStore(db_conn, tenant_id="t", fence=fence).save_oauth_state(
+            "s-" + uuid.uuid4().hex, scope_key=conn_user, connection_id="google-calendar", return_to=None
+        )

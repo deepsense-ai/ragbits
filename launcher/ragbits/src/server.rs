@@ -695,6 +695,12 @@ pub(crate) fn admin_routes(state: &AppState) -> Router<AppState> {
             "/api/agents/{name}/channels",
             get(admin::project_channels.layer(need(perm::CHANNELS_READ))),
         )
+        // An operator's change to which shared places a channel answers in (ADR 0198).
+        .route(
+            "/api/agents/{name}/channels/{channel}/actions",
+            post(admin::project_channel_action.layer(need(perm::CHANNELS_MANAGE)))
+                .layer(axum::extract::DefaultBodyLimit::max(admin::TOOL_CALL_BODY_LIMIT)),
+        )
         // A project's scopes, relayed to `rb2-permissions` (ADR 0107): the catalog is read-only
         // here, the mappings and assignments are edited under the manage permission.
         .route(

@@ -128,3 +128,98 @@ def test_a_non_numeric_timestamp_is_an_unsigned_request_not_an_error():
     secret, body = "s3cret", b'{"type":"x"}'
     assert verify_signature(secret, body, "not-a-number", _sign(secret, body, "not-a-number")) is False
     assert verify_signature(secret, body, "", "v0=abc") is False
+
+
+# --- the native agent experience --------------------------------------------------------------------
+
+
+def test_what_the_person_is_viewing_is_data_and_never_changes_where_the_turn_is() -> None:
+    from rb2.slack.events import ContextEntity, ViewedContext
+
+    context = {
+        "entities": [
+            {
+                "type": "slack#/types/message_context",
+                "value": {"channel_id": "C9", "message_ts": "5.0"},
+                "team_id": TEAM,
+            },
+            {"type": "slack#/types/channel_id", "value": "C9", "team_id": TEAM},
+            {"type": "slack#/types/channel_id", "value": "C-theirs", "team_id": "T-elsewhere"},
+            {"type": "slack#/types/channel_id", "value": 7},
+            "junk",
+        ]
+    }
+    msg = inbound_message(_envelope(_message(app_context=context)), team_id=TEAM, bot_user_id=BOT)
+    assert msg is not None
+    # Still the DM it was written in, one-to-one, whatever channel was open beside it.
+    assert (msg.channel_id, msg.is_one_to_one) == ("D1", True)
+    assert msg.viewing == ViewedContext(
+        (
+            ContextEntity("slack#/types/message_context", {"channel_id": "C9", "message_ts": "5.0"}, TEAM),
+            ContextEntity("slack#/types/channel_id", "C9", TEAM),
+        )
+    )
+    assert msg.viewing.as_forwarded()[1] == {"type": "channel_id", "value": "C9", "team_id": TEAM}
+    # Nothing of this workspace in view: no context at all.
+    other = {"entities": [{"type": "slack#/types/channel_id", "value": "C-x", "team_id": "T-elsewhere"}]}
+    assert inbound_message(_envelope(_message(app_context=other)), team_id=TEAM, bot_user_id=BOT).viewing is None
+
+
+def test_a_group_dm_is_direct_but_not_one_to_one_and_every_place_is_workspace_qualified() -> None:
+    from rb2.slack.events import SlackUser, ThreadKey
+
+    group = inbound_message(_envelope(_message(channel="G1", channel_type="mpim")), team_id=TEAM, bot_user_id=BOT)
+    assert group.is_direct and group.is_group_dm and not group.is_one_to_one
+    assert group.thread_key == ThreadKey(TEAM, "G1", "1.000") and group.sender == SlackUser(TEAM, "U1")
+
+
+def _stop(**overrides) -> dict:
+    event = {
+        "type": "agent_session_stopped",
+        "channel": "D1",
+        "user": "U1",
+        "thread_ts": "1.000",
+        "event_ts": "3.000",
+        "streaming_message_ts": ["2.000"],
+    }
+    return {**event, **overrides}
+
+
+def test_a_stop_names_its_thread_its_person_and_the_streams_slack_already_stopped() -> None:
+    from rb2.slack.events import SessionStopped, SlackUser, ThreadKey, session_event
+
+    stop = session_event(_envelope(_stop()), team_id=TEAM)
+    assert stop == SessionStopped(
+        thread=ThreadKey(TEAM, "D1", "1.000"), by=SlackUser(TEAM, "U1"), streaming_ts=("2.000",), event_id="Ev1"
+    )
+    # No stream open: still a stop.
+    assert session_event(_envelope(_stop(streaming_message_ts=[])), team_id=TEAM).streaming_ts == ()
+
+
+def test_session_events_from_elsewhere_or_without_their_place_are_nothing() -> None:
+    from rb2.slack.events import session_event
+
+    assert session_event(_envelope(_stop(), team="T-elsewhere"), team_id=TEAM) is None
+    assert session_event(_envelope(_stop(thread_ts=None)), team_id=TEAM) is None
+    assert session_event(_envelope(_stop(user=None)), team_id=TEAM) is None
+    assert session_event(_envelope(_stop(), kind="url_verification"), team_id=TEAM) is None
+    assert session_event(_envelope(_message()), team_id=TEAM) is None  # a message is not one
+    assert session_event(_envelope({"type": "app_context_changed", "context": {}}), team_id=TEAM) is None
+
+
+def test_a_rename_and_the_messages_tab_opening_are_read() -> None:
+    from rb2.slack.events import MessagesTabOpened, SessionTitleChanged, session_event
+
+    renamed = session_event(
+        _envelope(
+            {"type": "agent_session_title_changed", "channel": "C1", "user": "U2", "thread_ts": "1.0", "title": "New"}
+        ),
+        team_id=TEAM,
+    )
+    assert isinstance(renamed, SessionTitleChanged) and (renamed.title, renamed.previous) == ("New", None)
+    opened = session_event(
+        _envelope({"type": "app_home_opened", "channel": "D1", "user": "U1", "tab": "messages"}), team_id=TEAM
+    )
+    assert isinstance(opened, MessagesTabOpened) and opened.channel_id == "D1"
+    home = {"type": "app_home_opened", "channel": "D1", "user": "U1", "tab": "home"}
+    assert session_event(_envelope(home), team_id=TEAM) is None

@@ -16,11 +16,18 @@ A channel may also ``describe`` itself to the launcher console's Channels page (
 is configured with, the URLs another system must be told, the files it generates for that system
 (a Slack app manifest) and what is wrong with it. A description never carries a credential —
 :meth:`ChannelFact.credential` says whether one is set, nothing more.
+
+A channel whose medium has shared places — a Slack channel, a group DM — may list them in its
+description and ``administer`` them (ADR 0198): the console relays an operator's
+:class:`ChannelAction` (enable a place, change its access, bind a connection to it), stamped with the
+operator the launcher authenticated, and the channel answers or refuses with a sentence
+(:class:`ChannelActionRefused`). Administration is the console's alone: nobody speaking *in* a place
+can change what it may reach.
 """
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -51,6 +58,9 @@ class Channel:
     app_dir: Path | None = None
     #: What the console shows about this channel (ADR 0181); a channel without one is listed by its id.
     describe: Callable[[AgentRuntime], Awaitable[ChannelDescription]] | None = None
+    #: What the console may ask this channel to change (ADR 0198) — an operator's action, answered
+    #: with a JSON-able result or refused with :class:`ChannelActionRefused`.
+    administer: Callable[[AgentRuntime, ChannelAction], Awaitable[Mapping[str, Any]]] | None = None
 
 
 @dataclass(frozen=True)
@@ -99,6 +109,56 @@ class ChannelLink:
 
 
 @dataclass(frozen=True)
+class ChannelPlace:
+    """One shared place in a channel's medium, as the console lists it (ADR 0198) — a Slack channel
+    or group DM. ``status`` is ``enabled``, ``disabled`` or ``requested`` (someone asked there and
+    nobody enabled it); ``connections`` are the connection ids bound to it. Never a member list,
+    never a credential.
+
+    What the place's own account may reach is told in four parts, because an editor needs each as
+    it is stored and none can be rebuilt from another: ``roles`` (its project roles), ``direct_scopes``
+    and ``denied_scopes`` (what was granted or denied to it directly, beside the roles — ``None`` when
+    nothing on the server records direct scopes) and ``scopes``, what all of that comes to in effect,
+    for reading only. ``assignable_roles`` are the role names an editor may offer it.
+
+    ``bindings`` say, connection by connection, how the place holds each (ADR 0202): ``credential`` —
+    ``account`` (a grant of its own) or ``shared`` (a tenant-wide grant or a project key it was bound
+    to) — and whether it is ``bound``, ``authorized`` (holds the connection's scope), ``available`` (a
+    credential is there) and so ``effective`` (its next turn reaches it). ``connections`` are the bound
+    ones' ids."""
+
+    id: str
+    label: str
+    kind: str
+    status: str
+    roles: Sequence[str] = field(default_factory=tuple)
+    scopes: Sequence[str] = field(default_factory=tuple)
+    connections: Sequence[str] = field(default_factory=tuple)
+    facts: Sequence[ChannelFact] = field(default_factory=tuple)
+    direct_scopes: Sequence[str] | None = None
+    denied_scopes: Sequence[str] | None = None
+    assignable_roles: Sequence[str] = field(default_factory=tuple)
+    bindings: Sequence[Mapping[str, Any]] = field(default_factory=tuple)
+
+
+@dataclass(frozen=True)
+class ChannelAction:
+    """An operator's request to change a channel's administration (ADR 0198): ``name`` is one of the
+    actions the channel's description lists, ``place`` the place it is about (when it is about one),
+    ``arguments`` the rest, and ``by`` the operator's subject as the launcher stamped it — never
+    something the browser said."""
+
+    name: str
+    by: str
+    place: str | None = None
+    arguments: Mapping[str, Any] = field(default_factory=dict)
+
+
+class ChannelActionRefused(Exception):
+    """A channel will not do what the operator asked; ``str(exc)`` is the sentence the console shows."""
+
+
+@dataclass(frozen=True)
 class ChannelDescription:
     """What the console's Channels page shows about one channel (ADR 0181).
 
@@ -113,3 +173,8 @@ class ChannelDescription:
     files: Sequence[ChannelFile] = field(default_factory=tuple)
     links: Sequence[ChannelLink] = field(default_factory=tuple)
     problems: Sequence[str] = field(default_factory=tuple)
+    #: The shared places the channel administers (ADR 0198), and the action names it answers.
+    places: Sequence[ChannelPlace] = field(default_factory=tuple)
+    actions: Sequence[str] = field(default_factory=tuple)
+    #: What an action may choose from — ``{"connections": [...], "roles": [...]}`` — as ids.
+    options: Mapping[str, Sequence[str]] = field(default_factory=dict)
