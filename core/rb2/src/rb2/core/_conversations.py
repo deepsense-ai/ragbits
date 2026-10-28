@@ -129,10 +129,12 @@ async def conversation_activity(
 async def read_conversation_usage(
     db: Database, principal: Principal, conversation_id: str, *, access: AccessPolicy
 ) -> dict | None:
-    """Every billed model call of one conversation, grouped by turn; ``None`` when ``principal``
-    may not read it. A legacy compaction row (no ``purpose``, ``agent_id == "compaction"``)
-    reports ``purpose: "compaction"``."""
-    if await _readable(db, principal, conversation_id, access=access) is None:
+    """Every billed model call of one conversation, grouped by turn; ``None`` unless ``principal``
+    owns it — what a conversation cost is its owner's, not part of what a share hands over
+    (ADR 0216). A legacy compaction row (no ``purpose``, ``agent_id == "compaction"``) reports
+    ``purpose: "compaction"``."""
+    readable = await _readable(db, principal, conversation_id, access=access)
+    if readable is None or not readable[1]:
         return None
     store = AguiStore(db)
     prompts: dict[int, str] = {}

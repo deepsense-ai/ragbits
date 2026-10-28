@@ -95,12 +95,14 @@ describe('delete with dependents', () => {
         await waitFor(() => expect(screen.queryByText(/checking for related conversations/i)).toBeNull())
         expect(client.dependentsListing).toHaveBeenCalled()
         expect(screen.queryByRole('menuitemcheckbox')).toBeNull()
-        const armed = document.body.innerHTML
+        // React's generated ids differ between two mounts; everything else must not.
+        const markup = () => document.body.innerHTML.replace(/_r_\w+_/g, '_r_')
+        const armed = markup()
         cleanup()
 
         renderSidebar(fakeServer([], { dependentsListing: undefined }))
         await arm()
-        expect(document.body.innerHTML).toBe(armed)
+        expect(markup()).toBe(armed)
     })
 
     it('deletes with the plain call when there is nothing to ask', async () => {

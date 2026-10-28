@@ -52,7 +52,8 @@ class TurnHooks:
       ``augment_conversation_list`` may also add ``payload["sections"]`` (ADR 0183): a list of
       ``{"id", "title", "conversations", "actions"?, "delete_hint"?, "placement"?, "collapsible"?,
       "collapsed"?, "searchable"?}`` — a named group the sidebar renders after the owned list (``placement:
-      "after_owned"``, the default) or after "shared with you" (``"after_shared"``). Its
+      "after_owned"``, the default) or after those (``"after_shared"``); "shared with you" is a block
+      of its own below the list (ADR 0216). Its
       ``conversations`` rows have core's row shape and are **moved**, not copied: remove them from
       ``payload["conversations"]`` so no row shows twice. Whichever side of ``shares`` the hook runs
       on, owned rows get their reach stamped, in the list and in sections alike. ``actions`` narrows

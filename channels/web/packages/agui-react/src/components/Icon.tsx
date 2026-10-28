@@ -272,6 +272,13 @@ const PATHS = {
             <path d="M8 11V7a4 4 0 0 1 8 0v4" />
         </>
     ),
+    /** A note that explains, not warns. */
+    info: (
+        <>
+            <circle cx="12" cy="12" r="9" />
+            <path d="M12 11v5M12 8h.01" />
+        </>
+    ),
     /** Something a group of people sees. */
     users: (
         <>

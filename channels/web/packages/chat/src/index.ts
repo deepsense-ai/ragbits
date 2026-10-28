@@ -6,6 +6,8 @@ export {
 export { ChatPopup, type ChatPopupProps } from './ChatPopup'
 export {
     registerChatPlugin,
+    SHARE_CONVERSATION_REQUEST,
+    type ShareConversationRequest,
     type ChatPlugin,
     type ChatPluginUiContext,
     type FeedbackContribution,

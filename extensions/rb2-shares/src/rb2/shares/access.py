@@ -191,6 +191,7 @@ class SharesHooks(TurnHooks):
                 "owned": False,
                 "shared_by": sharers.get(row["shared_by"], row["shared_by"]),
                 "permission": parse_permission(row["permission"]).value,
+                "shared_at": row["shared_at"].isoformat(),
                 # Only a personal grant is badgeable (`via_grant`): a conversation reachable purely
                 # because the org link is open has no grant row to stamp, and an org-wide door is a
                 # standing affordance rather than a notification addressed to anyone.
@@ -212,12 +213,15 @@ class SharesHooks(TurnHooks):
         # pending invite read-only, so convert it here — before the seen stamp, which needs the
         # grant row to exist.
         await asyncio.to_thread(_claim_pending, db, principal)
-        await asyncio.to_thread(
-            ConversationShareStore.for_options(db, self.options).mark_share_seen,
-            principal.tenant_key,
-            payload["conversation_id"],
-            principal.user_id,
+        store = ConversationShareStore.for_options(db, self.options)
+        # Who handed it over and when, for the recipient's banner. Absent for a link-only reader.
+        grant = await asyncio.to_thread(
+            store.mark_share_seen, principal.tenant_key, payload["conversation_id"], principal.user_id
         )
+        if grant is not None:
+            sharer = grant["granted_by"]
+            payload["shared_by"] = (await self._names([sharer])).get(sharer, sharer) if sharer else None
+            payload["shared_at"] = grant["created_at"].isoformat()
         return payload
 
 

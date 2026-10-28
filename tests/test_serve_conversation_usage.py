@@ -110,11 +110,11 @@ def test_calls_are_ordered_by_time_with_undated_last(client, seeded, tenant) -> 
     assert calls[1]["duration_ms"] == 900
 
 
-def test_read_only_grantee_reads_usage(client, seeded, db_conn, tenant) -> None:
+def test_a_grantee_does_not_read_the_owners_usage(client, seeded, db_conn, tenant) -> None:
     ConversationShareStore(db_conn, allow_reply_grants=True).create_share(
         tenant, seeded, "bob", granted_by="alice", permission=Permission.READ
     )
-    assert _usage(client, seeded, "bob", tenant).status_code == 200
+    assert _usage(client, seeded, "bob", tenant).status_code == 404
 
 
 def test_stranger_and_unknown_conversation_get_404(client, seeded, tenant) -> None:

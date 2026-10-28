@@ -60,7 +60,7 @@ function renderSidebar(client: HistoryClient, extra: Partial<Parameters<typeof C
 }
 
 describe('ConversationSidebar sections', () => {
-    it('renders a section with its title and rows, between the owned list and shared with you', async () => {
+    it('renders a section with its title and rows between the owned list and shared with you', async () => {
         const client = fakeClient({
             conversations: [row('mine'), row('theirs', { owned: false, sharedBy: 'alice' })],
             sections: [section()],
@@ -69,12 +69,12 @@ describe('ConversationSidebar sections', () => {
 
         await screen.findByText('Excerpt one')
         const headings = [...container.querySelectorAll('.agui-sidebar-section')].map((el) => el.textContent)
-        expect(headings).toEqual(['Reports', 'shared with you'])
+        expect(headings).toEqual(['conversations1', 'Reports', 'shared with you1'])
         expect(screen.getByRole('list', { name: 'Reports' })).toContainElement(screen.getByText('Excerpt one'))
         expect(screen.getByRole('list', { name: 'Reports' })).not.toContainElement(screen.getByText('mine'))
     })
 
-    it('can place a section after shared with you', async () => {
+    it('keeps a section placed after shared with you in the scrolling list, above the shared block', async () => {
         const client = fakeClient({
             conversations: [row('mine'), row('theirs', { owned: false, sharedBy: 'alice' })],
             sections: [section({ placement: 'after_shared' })],
@@ -83,7 +83,7 @@ describe('ConversationSidebar sections', () => {
 
         await screen.findByText('Excerpt one')
         const headings = [...container.querySelectorAll('.agui-sidebar-section')].map((el) => el.textContent)
-        expect(headings).toEqual(['shared with you', 'Reports'])
+        expect(headings).toEqual(['conversations1', 'Reports', 'shared with you1'])
     })
 
     it('renders only the owned list and "shared with you" when the server sends no sections', async () => {
@@ -92,7 +92,7 @@ describe('ConversationSidebar sections', () => {
         await screen.findByText('mine')
         expect(screen.getByText('theirs')).toBeTruthy()
         const headings = [...container.querySelectorAll('.agui-sidebar-section')].map((el) => el.textContent)
-        expect(headings).toEqual(['shared with you'])
+        expect(headings).toEqual(['conversations1', 'shared with you1'])
     })
 
     it('does not render a section without rows, and does not call the list empty because of one', async () => {
@@ -153,7 +153,7 @@ describe('ConversationSidebar sections', () => {
         expect(onDeleted).toHaveBeenCalledWith('excerpt-1')
         expect(screen.queryByText('Excerpt one')).toBeNull()
         expect(screen.getByText('mine')).toBeInTheDocument()
-        expect(container.querySelector('.agui-sidebar-section')).toBeNull()
+        expect(container.querySelectorAll('.agui-sidebar-section')).toHaveLength(1) // only the owned list's own
     })
 
     it('describes the armed delete by its hint even when the conversation id is no valid DOM id', async () => {
@@ -381,7 +381,7 @@ describe('a section holding shared, open or oddly named rows', () => {
         await screen.findByText('Their report')
 
         expect(screen.queryByRole('button', { name: 'Actions for Their report' })).toBeNull()
-        expect(screen.getByText('shared by alice')).toBeInTheDocument()
+        expect(screen.getByText('alice')).toBeInTheDocument()
         expect(screen.getByRole('img', { name: 'new share' })).toBeInTheDocument()
     })
 

@@ -136,6 +136,12 @@ export interface ChatPluginUiContext {
         /** Notices above the composer/read-only notice in both widget variants. */
         composerAbove: HTMLElement | null
         /**
+         * Above the transcript, below the header, in both variants: it does not scroll with the
+         * conversation, so what it holds stays in view (who shared a conversation with you). Takes
+         * no space while empty; keep it to one short line.
+         */
+        conversationTop?: HTMLElement | null
+        /**
          * A docked panel right of the transcript and below the header, in both variants: the transcript
          * shrinks to make room, so the conversation stays usable beside it (a document canvas,
          * an inspector). The slot has no width of its own — what a plugin portals in sets it —
@@ -196,6 +202,13 @@ export interface ChatPluginUiContext {
      * target). Resolves false when it could not be opened.
      */
     openConversation: (conversationId: string) => Promise<boolean>
+    /** Reload the conversation list, after a plugin changed something its rows show (a share). */
+    refreshConversations?: () => void
+    /** Leave the open conversation for a fresh one, as the header's compose button does. */
+    newConversation?: () => void
+    /** The host's address of a conversation (`ChatWidgetProps.conversationHref`); `null` when
+     *  conversations have none. */
+    conversationHref?: ((id: string) => string) | null
 }
 
 /**
@@ -213,6 +226,18 @@ export type SharedPluginContext = Omit<
         plugin: string,
         actions: readonly MessageActionItem[] | undefined
     ) => void
+}
+
+/**
+ * The `shell.requestOpen` id a sharing plugin answers with its share dialog for one conversation —
+ * how the conversation list's Share reaches the same dialog as the plugin's own header action.
+ * `detail` is a {@link ShareConversationRequest}.
+ */
+export const SHARE_CONVERSATION_REQUEST = 'shares.conversation'
+
+export interface ShareConversationRequest {
+    conversationId: string
+    title: string | null
 }
 
 export interface ChatPlugin {

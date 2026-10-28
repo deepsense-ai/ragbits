@@ -1,4 +1,4 @@
-import { useRef } from 'react'
+import { useRef, type ReactNode } from 'react'
 import type { ConversationStatus } from '@ragbits/agui'
 import { Icon } from '@ragbits/agui-react'
 import { HeaderPlaceholders, WorkspacePlaceholders } from './Placeholders'
@@ -24,6 +24,8 @@ export function Header({
     subtitle = '/ ag-ui console',
     compact = false,
     brandInRail = false,
+    conversationTitle,
+    viewOnly = false,
     threadId,
     status,
     streaming,
@@ -45,6 +47,10 @@ export function Header({
     compact?: boolean
     /** The sidebar rail is showing the brand, so the header names the conversation instead. */
     brandInRail?: boolean
+    /** The open conversation's name, shown in place of "Conversation" while the rail has the brand. */
+    conversationTitle?: ReactNode
+    /** The open conversation can be read but not replied to — said beside its name. */
+    viewOnly?: boolean
     threadId: string | null
     status: ConversationStatus
     streaming: boolean
@@ -92,9 +98,16 @@ export function Header({
                     whatever the title left over. With the slot empty they simply meet. */}
                 <div className="agui-header-title flex min-w-0 flex-1 basis-0 items-center">
                     {brandInRail ? (
-                        <p className="truncate text-sm text-ink-muted">
-                            {threadId ? 'Conversation' : 'New conversation'}
-                        </p>
+                        <>
+                            <p className="min-w-0 truncate text-sm text-ink-muted">
+                                {threadId ? (conversationTitle ?? 'Conversation') : 'New conversation'}
+                            </p>
+                            {threadId && viewOnly && (
+                                <span className="ml-2 shrink-0 rounded-full bg-accent-soft px-2 py-0.5 text-xs text-accent">
+                                    View only
+                                </span>
+                            )}
+                        </>
                     ) : (
                         <p className="truncate text-sm font-semibold tracking-tight">
                             {title}

@@ -452,7 +452,8 @@ def build_fastapi_app(
         principal: Principal = Depends(get_principal),
     ) -> dict:
         """Per-turn model usage of one conversation — see ``AgentRuntime.read_conversation_usage``.
-        Unreadable is a 404, same as ``replay``."""
+        Its owner's only: anyone else, a share recipient included, gets the 404 ``replay`` gives a
+        stranger."""
         payload = await request.app.state.runtime.read_conversation_usage(principal, conversation_id)
         if payload is None:
             raise HTTPException(status_code=404, detail="unknown conversation")

@@ -77,14 +77,13 @@ describe('ConversationSidebar sharing split', () => {
         // The shared one is listed under its own section.
         expect(screen.getByText('Alice’s plan')).toBeInTheDocument()
         expect(screen.getByText('shared with you')).toBeInTheDocument()
-        // Who shared it is written on the row — the rail hides it visually to give the width to the
-        // conversation's name, and the compact panel paints it, but it is in the DOM either way. A
-        // tooltip is the wrong place for the only copy of something a reader needs: the panel is
-        // rendered on touch devices, where there is no hover to reveal it with.
-        expect(screen.getByText(/^shared by alice/)).toBeInTheDocument()
+        // Who shared it is written on the row, as a second line under the title — in the rail and
+        // the compact panel alike. A tooltip is the wrong place for the only copy of something a
+        // reader needs: the panel is rendered on touch devices, where there is no hover.
+        expect(screen.getByText(/^alice/)).toBeInTheDocument()
         // The row's accessible name carries it too, whichever way it is painted.
         expect(
-            screen.getByRole('button', { name: /shared by alice/ })
+            screen.getByRole('button', { name: /alice/ })
         ).toBeInTheDocument()
 
         // And it is *also* one hover away, beside the row, for a reader in the narrow rail.
@@ -92,9 +91,7 @@ describe('ConversationSidebar sharing split', () => {
         fireEvent.mouseEnter(
             screen.getByRole('button', { name: /Alice’s plan/ })
         )
-        expect(await screen.findByRole('tooltip')).toHaveTextContent(
-            'shared by alice'
-        )
+        expect(await screen.findByRole('tooltip')).toHaveTextContent('alice')
     })
 
     it('offers the share button only on owned rows, and reports the id + title', async () => {
@@ -160,14 +157,14 @@ describe('ConversationSidebar sharing split', () => {
 
         fireEvent.mouseEnter(rowOf(/Cost model draft/))
         expect(await screen.findByRole('tooltip')).toHaveTextContent(
-            'shared by bob \u00b7 you can reply'
+            'bob \u00b7 you can reply'
         )
         fireEvent.mouseLeave(rowOf(/Cost model draft/))
 
         // A read-only share says nothing extra — the absence is the signal.
         fireEvent.mouseEnter(rowOf(/Alice’s plan/))
         const tip = await screen.findByRole('tooltip')
-        expect(tip).toHaveTextContent('shared by alice')
+        expect(tip).toHaveTextContent('alice')
         expect(tip).not.toHaveTextContent('you can reply')
     })
 
@@ -244,5 +241,34 @@ describe('the owner sees which of their conversations are shared', () => {
         expect(
             screen.getByLabelText('link open to your organisation')
         ).toBeInTheDocument()
+    })
+})
+
+describe('the two lists fold', () => {
+    afterEach(() => localStorage.clear())
+
+    it('lists your conversations first, then shared with you in a list that scrolls on its own', async () => {
+        const { container } = render(<ConversationSidebar client={fakeClient([SHARED, OWNED])} onSelect={() => {}} />)
+        await screen.findByText('My trip')
+        const headings = [...container.querySelectorAll('.agui-sidebar-section-toggle')].map((el) => el.textContent)
+        expect(headings).toEqual(['conversations1', 'shared with you1'])
+        expect(screen.getByRole('list', { name: 'Shared with you' }).parentElement).toHaveAttribute('data-scroll')
+    })
+
+    it('folds either list and remembers it, even with the open conversation inside', async () => {
+        const { unmount } = render(<ConversationSidebar client={fakeClient([OWNED, SHARED])} onSelect={() => {}} />)
+        await screen.findByText('My trip')
+        fireEvent.click(screen.getByRole('button', { name: /^conversations/ }))
+        fireEvent.click(screen.getByRole('button', { name: /^shared with you/ }))
+        expect(screen.queryByText('My trip')).toBeNull()
+        expect(screen.queryByText('Alice’s plan')).toBeNull()
+        unmount()
+
+        render(<ConversationSidebar client={fakeClient([OWNED, SHARED])} onSelect={() => {}} activeId="mine" />)
+        await screen.findByRole('button', { name: /^conversations/ })
+        expect(screen.queryByText('My trip')).toBeNull()
+        expect(screen.queryByText('Alice’s plan')).toBeNull()
+        fireEvent.click(screen.getByRole('button', { name: /^conversations/ }))
+        expect(screen.getByText('My trip')).toBeInTheDocument()
     })
 })

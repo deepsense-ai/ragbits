@@ -454,14 +454,16 @@ describe('HistoryClient sharing (ADR 0017)', () => {
         ).resolves.toEqual({ token: 'tok-3', permission: 'write' })
     })
 
-    it('listShares maps grantees, pending invites, and the org link', async () => {
+    it('listShares maps the owner, grantees, pending invites, and the org link', async () => {
         mockFetch(200, {
+            owner: { user_id: 'alice', name: 'Alice', email: 'alice@acme.com' },
             shares: [
                 {
                     grantee_user_id: 'bob',
                     name: 'Bob',
                     email: 'bob@acme.com',
                     permission: 'write',
+                    opened_at: '2026-10-27T09:00:00+00:00',
                 },
             ],
             pending: [{ email: 'new@acme.com', permission: 'read' }],
@@ -475,10 +477,12 @@ describe('HistoryClient sharing (ADR 0017)', () => {
                     name: 'Bob',
                     email: 'bob@acme.com',
                     permission: 'write',
+                    openedAt: '2026-10-27T09:00:00+00:00',
                 },
             ],
             pending: [{ email: 'new@acme.com', permission: 'read' }],
             link: { token: 'tok-3', permission: 'read' },
+            owner: { userId: 'alice', name: 'Alice', email: 'alice@acme.com' },
         })
     })
 

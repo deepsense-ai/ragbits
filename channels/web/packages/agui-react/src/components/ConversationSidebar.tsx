@@ -25,6 +25,7 @@ import {
     useLayoutEffect,
     useRef,
     useState,
+    type ReactNode,
 } from 'react'
 import { createPortal } from 'react-dom'
 import { HoverTip, useHoverTip } from './HoverTip'
@@ -115,6 +116,19 @@ function storedFolds(sections: ConversationSection[]): Record<string, boolean> {
 }
 
 const NO_LISTING: ConversationListing = { conversations: [], sections: [] }
+
+/** The two lists the sidebar always has, foldable like a server section and remembered the same
+ *  way; prefixed so a server section can never share their storage key. */
+const OWNED_FOLD = 'agui:owned'
+const SHARED_FOLD = 'agui:shared'
+const builtInFolds = (): Record<string, boolean> => {
+    const stored: Record<string, boolean> = {}
+    for (const id of [OWNED_FOLD, SHARED_FOLD]) {
+        const choice = readSectionChoice(id)
+        if (choice !== null) stored[id] = choice
+    }
+    return stored
+}
 
 /** A row still answering, in the same register as the shared mark: a mark, not a word. The label
  *  carries the fact for a reader who cannot see the animation. */
@@ -223,7 +237,7 @@ export function ConversationSidebar({
     // The reader's folds, ahead of the server's default: what storage remembers, read once when the
     // listing loads rather than on every render, overlaid by what they choose in this mount
     // (`writeSectionChoice` makes that outlive it).
-    const [folds, setFolds] = useState<Record<string, boolean>>({})
+    const [folds, setFolds] = useState<Record<string, boolean>>(builtInFolds)
     // Section and conversation ids are the server's and the client's strings, so DOM ids for
     // `aria-controls`/`aria-describedby` are built from this instance's own prefix instead: a
     // section's by its position, the delete confirmation's texts by being the only ones (one row is
@@ -276,7 +290,7 @@ export function ConversationSidebar({
     // Per-row trigger elements: closing a menu with Escape must put focus back on the button
     // that opened it, not drop it to the document.
     const triggerRefs = useRef(new Map<string, HTMLButtonElement>())
-    // "shared by Alice" opens beside the row on hover, the same way a connection's description
+    // "Alice · 27 Oct" opens beside the row on hover, the same way a connection's description
     // does in the panel below — see HoverTip for why it is a portal and not an in-row line.
     const { tip, bind: bindTip, close: closeTip } = useHoverTip()
 
@@ -635,7 +649,7 @@ export function ConversationSidebar({
                                     aria-label={reach}
                                     role="img"
                                 >
-                                    <Icon name="share" />
+                                    <Icon name="users" />
                                 </span>
                             )}
                             {shownTitle}
@@ -821,16 +835,24 @@ export function ConversationSidebar({
         )
     }
 
-    // "shared by Alice · you can reply" — both facts a recipient needs before opening: who gave it
-    // to them, and whether they can do more than read. On the row, and so in its accessible name;
-    // the stylesheet hides it *visually* inside the narrow rail, where the conversation's own name
-    // has the stronger claim on 16rem and the hover tip stands in. It is not the tip's to carry
-    // alone — the compact panel renders this same list on a device with no hover (see HoverTip).
+    // "Alice · 27 Oct · you can reply" — what a recipient needs before opening: who gave it to
+    // them, when, and whether they can do more than read. A second line under the title, in the
+    // rail too: the section header already says these are shares, and the sharer is the one fact
+    // that tells two of them apart.
     const sharedSubtitle = (conversation: ConversationSummary) => {
-        const by = conversation.sharedBy
-            ? `shared by ${conversation.sharedBy}`
-            : 'shared'
-        return conversation.permission === 'write' ? `${by} \u00b7 you can reply` : by
+        const parts = [conversation.sharedBy ?? 'shared']
+        if (conversation.sharedAt) {
+            const at = new Date(conversation.sharedAt)
+            parts.push(
+                at.toLocaleDateString(undefined, {
+                    day: 'numeric',
+                    month: 'short',
+                    ...(at.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }),
+                })
+            )
+        }
+        if (conversation.permission === 'write') parts.push('you can reply')
+        return parts.join(' \u00b7 ')
     }
 
     const renderSharedRow = (conversation: ConversationSummary) => {
@@ -840,6 +862,7 @@ export function ConversationSidebar({
                 <button
                     type="button"
                     className="agui-sidebar-item"
+                    data-shared=""
                     data-active={
                         conversation.conversationId === activeId || undefined
                     }
@@ -908,46 +931,83 @@ export function ConversationSidebar({
                 </Fragment>
             )
         }
-        const chosen = folds[section.id] ?? section.collapsed
-        // The open conversation is never hidden: its section opens for as long as it is open,
-        // without touching what the reader chose — and its heading does nothing meanwhile, so a
-        // click can never store a fold the reader does not see take effect.
-        const holdsActive = section.conversations.some(
-            (row) => row.conversationId === activeId
-        )
-        const collapsed = chosen && !holdsActive
-        const listId = `${domId}-section-${index}`
         return (
             <Fragment key={index}>
+                {renderFold({
+                    id: section.id,
+                    listId: `${domId}-section-${index}`,
+                    title: section.title,
+                    rows: section.conversations,
+                    defaultCollapsed: section.collapsed,
+                    list: rows,
+                })}
+            </Fragment>
+        )
+    }
+
+    // The open conversation is never hidden: its list opens for as long as it is open, without
+    // touching what the reader chose — and its heading does nothing meanwhile, so a click can never
+    // store a fold the reader does not see take effect.
+    const holdsActive = (rows: ConversationSummary[]) => rows.some((row) => row.conversationId === activeId)
+    // The two built-in lists fold at the reader's word even with the open conversation inside:
+    // folding them is a choice about the whole list, not a server section that could hide it.
+    const isFolded = (id: string, rows: ConversationSummary[], defaultCollapsed: boolean, holdOpen = true) =>
+        (folds[id] ?? defaultCollapsed) && !(holdOpen && holdsActive(rows))
+
+    // A foldable list: a disclosure heading with the count, and the rows under it (`list: null` when
+    // the caller places the rows itself, as the header's fold of the owned list does).
+    const renderFold = ({
+        id,
+        listId,
+        title,
+        rows,
+        defaultCollapsed,
+        list,
+        badge,
+        scroll = false,
+        holdOpen = true,
+    }: {
+        id: string
+        listId: string
+        title: string
+        rows: ConversationSummary[]
+        defaultCollapsed: boolean
+        list: ReactNode
+        badge?: ReactNode
+        scroll?: boolean
+        holdOpen?: boolean
+    }) => {
+        const held = holdOpen && holdsActive(rows)
+        const collapsed = isFolded(id, rows, defaultCollapsed, holdOpen)
+        return (
+            <>
                 <button
                     type="button"
                     className="agui-eyebrow agui-sidebar-section agui-sidebar-section-toggle"
                     aria-expanded={!collapsed}
                     aria-controls={listId}
-                    aria-disabled={holdsActive || undefined}
+                    aria-disabled={held || undefined}
                     onClick={() => {
-                        if (holdsActive) return // held open by the conversation inside it
-                        setFolds((current) => ({
-                            ...current,
-                            [section.id]: !collapsed,
-                        }))
-                        writeSectionChoice(section.id, !collapsed)
+                        if (held) return // held open by the conversation inside it
+                        setFolds((current) => ({ ...current, [id]: !collapsed }))
+                        writeSectionChoice(id, !collapsed)
                     }}
                 >
-                    <Icon
-                        name={collapsed ? 'chevron-right' : 'chevron-down'}
-                    />
-                    <span className="agui-sidebar-section-title">
-                        {section.title}
-                    </span>
-                    <span className="agui-sidebar-section-count">
-                        {section.conversations.length}
-                    </span>
+                    <Icon name={collapsed ? 'chevron-right' : 'chevron-down'} />
+                    <span className="agui-sidebar-section-title">{title}</span>
+                    <span className="agui-sidebar-section-count">{rows.length}</span>
+                    {badge}
                 </button>
-                <div id={listId} className="agui-sidebar-section-rows">
-                    {!collapsed && rows}
-                </div>
-            </Fragment>
+                {list !== null && (
+                    <div
+                        id={listId}
+                        className="agui-sidebar-section-rows"
+                        data-scroll={scroll || undefined}
+                    >
+                        {!collapsed && list}
+                    </div>
+                )}
+            </>
         )
     }
     const sectionsAt = (placement: ConversationSection['placement']) =>
@@ -963,8 +1023,23 @@ export function ConversationSidebar({
 
     return (
         <nav className="agui-sidebar" aria-label="Conversations">
+            {/* Two stacked blocks, never one over the other: everything else scrolls in the first,
+                and "Shared with you" stays below it, in reach however long the list is. */}
+            <div className="agui-sidebar-scroll">
             <div className="agui-sidebar-header">
-                <span className="agui-eyebrow">conversations</span>
+                {owned.length > 0 ? (
+                    renderFold({
+                        id: OWNED_FOLD,
+                        listId: `${domId}-owned`,
+                        title: 'conversations',
+                        rows: owned,
+                        defaultCollapsed: false,
+                        list: null,
+                        holdOpen: false,
+                    })
+                ) : (
+                    <span className="agui-eyebrow">conversations</span>
+                )}
                 {onNew && (
                     <button
                         type="button"
@@ -979,28 +1054,38 @@ export function ConversationSidebar({
             {error === null && conversations.length === 0 && sectionRows === 0 && (
                 <p className="agui-sidebar-empty">No conversations yet.</p>
             )}
-            {owned.length > 0 && (
-                <ul className="agui-sidebar-list">
+            {owned.length > 0 && !isFolded(OWNED_FOLD, owned, false, false) && (
+                <ul id={`${domId}-owned`} className="agui-sidebar-list">
                     {owned.map((row) => renderOwnedRow(row))}
                 </ul>
             )}
             {sectionsAt('after_owned')}
+            {sectionsAt('after_shared')}
+            </div>
             {shared.length > 0 && (
-                <>
-                    <span className="agui-eyebrow agui-sidebar-section">
-                        shared with you
-                        {unseenCount > 0 && (
-                            <span className="agui-sidebar-unseen-count">
+                <div className="agui-sidebar-shared">
+                {renderFold({
+                    id: SHARED_FOLD,
+                    listId: `${domId}-shared`,
+                    title: 'shared with you',
+                    rows: shared,
+                    defaultCollapsed: false,
+                    scroll: true,
+                    holdOpen: false,
+                    badge:
+                        unseenCount > 0 ? (
+                            <span className="agui-sidebar-unseen-count" aria-label={`${unseenCount} new`}>
                                 {unseenCount}
                             </span>
-                        )}
-                    </span>
-                    <ul className="agui-sidebar-list">
-                        {shared.map(renderSharedRow)}
-                    </ul>
-                </>
+                        ) : undefined,
+                    list: (
+                        <ul className="agui-sidebar-list" aria-label="Shared with you">
+                            {shared.map(renderSharedRow)}
+                        </ul>
+                    ),
+                })}
+                </div>
             )}
-            {sectionsAt('after_shared')}
             <HoverTip tip={tip} />
         </nav>
     )

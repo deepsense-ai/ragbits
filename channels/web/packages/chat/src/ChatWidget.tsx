@@ -56,10 +56,12 @@ import {
     mergeMessageActions,
     mergeSlashCommands,
     renderersOf,
+    SHARE_CONVERSATION_REQUEST,
     type ChatPlugin,
     type FeedbackContribution,
     type OpenedConversation,
     type SelectionContribution,
+    type ShareConversationRequest,
     type SharedPluginContext,
     type SlashCommand,
 } from './plugins'
@@ -150,6 +152,9 @@ export interface ChatWidgetProps {
     /** Reports successful selection, a new chat, or the first server-assigned thread ID.
      *  Failed loads retain the existing conversation and do not rewrite the host route. */
     onConversationChange?: (id: string | null) => void
+    /** The host's address of a conversation, for a plugin to hand out (a share dialog's "Copy
+     *  link"). Omit where conversations have no address of their own. */
+    conversationHref?: (id: string) => string
     /** Renders an ✕ in the header — for dismissible hosts like the popup. */
     onClose?: () => void
     className?: string
@@ -272,6 +277,7 @@ function ChatWidgetSession({
     shareToken,
     conversationId,
     onConversationChange,
+    conversationHref,
     onClose,
     className = '',
     onAuthError,
@@ -581,6 +587,7 @@ function ChatWidgetSession({
             onOpenConversation={controller.open}
             conversationId={conversationId}
             onConversationChange={onConversationChange}
+            conversationHref={conversationHref}
             onReloadConversation={controller.reload}
             onRefreshConversation={controller.refresh}
             showHistory={showHistory}
@@ -641,6 +648,7 @@ function Chat({
     onOpenConversation,
     conversationId,
     onConversationChange,
+    conversationHref,
     onReloadConversation,
     onRefreshConversation,
     showHistory,
@@ -690,6 +698,7 @@ function Chat({
     className: string
     conversationId?: string | null
     onConversationChange?: (id: string | null) => void
+    conversationHref?: (id: string) => string
     onNewConversation: () => void
     onResetSession: () => void
     /** The sign-in gate's verified user (null once nobody is admitted), for local transcripts. */
@@ -742,6 +751,7 @@ function Chat({
     const threadId = useChatSelector(store, (s) => s.conversation.threadId)
     const followups = useChatSelector(store, (s) => s.conversation.followups)
     const usage = useChatSelector(store, (s) => s.conversation.usage)
+    const liveTitle = useChatSelector(store, (s) => s.conversation.title)
     const contextUsage = useChatSelector(store, (s) => s.conversation.contextUsage)
     const connection = useChatSelector(store, (s) => s.connection)
     const phase = useChatSelector(store, (s) => s.phase)
@@ -797,8 +807,13 @@ function Chat({
 
     // The conversation whose share modal is open (its id + title for the heading), if any.
     const [sharing, setSharing] = useState<{ id: string; title: string | null } | null>(null)
+    // A plugin that owns sharing (the shares extension) answers the request with its own dialog, so
+    // the row's Share and the header's open the same one; the built-in modal is the fallback.
     const onShare = sharingEnabled
-        ? (id: string, title: string | null) => setSharing({ id, title })
+        ? (id: string, title: string | null) => {
+              const detail: ShareConversationRequest = { conversationId: id, title }
+              if (!shell.requestOpen(SHARE_CONVERSATION_REQUEST, detail)) setSharing({ id, title })
+          }
         : undefined
 
     // Slot targets for plugin shell UI. State (not refs), so plugins re-render with the element
@@ -809,6 +824,10 @@ function Chat({
     const [menuSlot, setMenuSlot] = useState<HTMLElement | null>(null)
     const [composerSlot, setComposerSlot] = useState<HTMLElement | null>(null)
     const [dockSlot, setDockSlot] = useState<HTMLElement | null>(null)
+    const [conversationTopSlot, setConversationTopSlot] = useState<HTMLElement | null>(null)
+    // Bumped by a plugin that changed what the conversation list shows (`refreshConversations`).
+    const [listNonce, setListNonce] = useState(0)
+    const refreshConversations = useCallback(() => setListNonce((n) => n + 1), [])
     // One surface registry per mounted widget: plugins' panels, drawers and modals arbitrate
     // through it, so two features never stack two panels (see extension/surfaces.tsx).
     const shell = useMemo(() => new ShellSurfaces(), [])
@@ -943,6 +962,7 @@ function Chat({
                 sidebar: sidebarSlot,
                 menu: menuSlot,
                 composerAbove: composerSlot,
+                conversationTop: conversationTopSlot,
                 dock: dockSlot,
             },
             setFeedback: onFeedbackContribution,
@@ -953,6 +973,9 @@ function Chat({
             onAuthError: onAuthErrorSignal,
             shell,
             openConversation: onOpenConversation,
+            refreshConversations,
+            newConversation: onNewConversation,
+            conversationHref: conversationHref ?? null,
         }),
         [
             apiUrl,
@@ -969,6 +992,7 @@ function Chat({
             sidebarSlot,
             menuSlot,
             composerSlot,
+            conversationTopSlot,
             dockSlot,
             onFeedbackContribution,
             contributeSelection,
@@ -978,6 +1002,9 @@ function Chat({
             onAuthErrorSignal,
             shell,
             onOpenConversation,
+            refreshConversations,
+            onNewConversation,
+            conversationHref,
         ]
     )
 
@@ -1116,6 +1143,16 @@ function Chat({
     // name is in force, because Header's own default is the console half, and a deployment with a
     // name of its own is not the protocol console.
     const headerTitle = title ?? serverTitle ?? undefined
+    // The open conversation's name for the header: the live one a first turn streams, else the
+    // stored one its replay carried. Shown through the host's title renderer (redaction chips).
+    const ConversationTitle = pluginRenderers?.conversationTitle
+    const conversationName = liveTitle ?? openedConversation?.replay.title ?? null
+    const headerConversationTitle =
+        conversationName === null ? undefined : ConversationTitle ? (
+            <ConversationTitle title={conversationName} />
+        ) : (
+            conversationName
+        )
     const headerSubtitle =
         title === undefined && serverTitle !== null ? (subtitle ?? '') : subtitle
 
@@ -1235,7 +1272,7 @@ function Chat({
                         <ConversationSidebar
                             client={historyClient}
                             activeId={threadId}
-                            refreshKey={`${threadId ?? ''}:${streaming}:${refreshTick}`}
+                            refreshKey={`${threadId ?? ''}:${streaming}:${refreshTick}:${listNonce}`}
                             busyIds={liveConversationIds}
                             onSelect={onOpenConversation}
                             // The rail carries the one "New conversation" button above the list;
@@ -1282,6 +1319,8 @@ function Chat({
                         subtitle={headerSubtitle}
                         compact={compact}
                         brandInRail={railOpen}
+                        conversationTitle={headerConversationTitle}
+                        viewOnly={readOnly}
                         threadId={threadId}
                         status={status}
                         streaming={streaming}
@@ -1323,7 +1362,7 @@ function Chat({
                             <HistoryPanel
                                 client={historyClient}
                                 activeId={threadId}
-                                refreshKey={`${threadId ?? ''}:${streaming}:${refreshTick}`}
+                                refreshKey={`${threadId ?? ''}:${streaming}:${refreshTick}:${listNonce}`}
                                 busyIds={liveConversationIds}
                                 onOpen={onOpenConversation}
                                 onNew={onNewConversation}
@@ -1336,6 +1375,7 @@ function Chat({
                             />
                         ) : (
                             <>
+                        <div ref={setConversationTopSlot} data-chat-slot="conversation-top" className="shrink-0" />
                         <div className="relative min-h-0 flex-1">
                             <div
                                 ref={attachScroll}
@@ -1437,14 +1477,17 @@ function Chat({
                                 {items.length > 0 && composerBlock}
                                 <div className="flex items-center justify-between gap-3">
                                     {/* Always shown once the server sent a reading, not only near the budget. */}
-                                    <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-                                        <ContextGauge
-                                            usage={contextUsage}
-                                            onCompact={canCompact ? () => sendMessage('/compact') : undefined}
-                                            compactDisabled={sendBlocked}
-                                        />
-                                        <UsageLine usage={usage} />
-                                    </div>
+                                    {/* The owner's spend and context are theirs: not part of what a share hands over. */}
+                                    {!sharedWithMe && (
+                                        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+                                            <ContextGauge
+                                                usage={contextUsage}
+                                                onCompact={canCompact ? () => sendMessage('/compact') : undefined}
+                                                compactDisabled={sendBlocked}
+                                            />
+                                            <UsageLine usage={usage} />
+                                        </div>
+                                    )}
                                     {!compact && showProtocol && (
                                         <p className="font-mono text-[11px] text-ink-faint">
                                             POST {url}

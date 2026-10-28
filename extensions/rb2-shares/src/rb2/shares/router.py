@@ -125,6 +125,10 @@ class InviteRequest(BaseModel):
     # but there's no reason to run it (or store a row) for input no real address can reach.
     email: str = Field(max_length=320)
     permission: PermissionName = "read"
+    # Whether the application's notifier announces this share, and what the owner wrote to go with
+    # it. Both are ignored when the host configured no notifier (`features.shares.notifies`).
+    notify: bool = True
+    note: str | None = Field(default=None, max_length=500)
 
 
 class SharePermissionRequest(BaseModel):
@@ -235,6 +239,8 @@ def shares_router(options: SharingOptions | None = None) -> APIRouter:
             raise HTTPException(status_code=422, detail="Recipient email domain is not allowed for this application")
         shares = ConversationShareStore.for_options(db, options)
         grantee = await directory.get_user_by_email(email)
+        note = (body.note or "").strip() or None
+        announce = options.notify is not None and body.notify
 
         async def _event(status: str, recipient_user_id: str | None) -> ShareEvent:
             # The principal carries no display name; the directory does. One lookup, only on the
@@ -251,6 +257,7 @@ def shares_router(options: SharingOptions | None = None) -> APIRouter:
                 recipient_user_id=recipient_user_id,
                 permission=permission.value,
                 status=status,  # type: ignore[arg-type]
+                note=note,
             )
 
         # A known user in a *different* tenant can never read this conversation (their reads are
@@ -269,7 +276,7 @@ def shares_router(options: SharingOptions | None = None) -> APIRouter:
                 raise HTTPException(status_code=404, detail="unknown conversation")
             # Told after the grant is stored, never before: the notifier is an outlet, and a
             # message announcing access that then failed to land would be worse than silence.
-            if options.notify is not None:
+            if announce:
                 notify_share(request.app, options.notify, await _event("granted", grantee.user_id))
             return {
                 "status": "granted",
@@ -283,7 +290,7 @@ def shares_router(options: SharingOptions | None = None) -> APIRouter:
         )
         if not parked:
             raise HTTPException(status_code=404, detail="unknown conversation")
-        if options.notify is not None:
+        if announce:
             notify_share(request.app, options.notify, await _event("pending", None))
         return {
             "status": "pending",
@@ -291,8 +298,10 @@ def shares_router(options: SharingOptions | None = None) -> APIRouter:
             "permission": permission.value,
             # A pending share is only ever claimed by someone whose derived tenant matches this one,
             # so an address that cannot land here waits forever and the owner would never learn why.
-            # Advisory only — see `_outside_org` on why this is not a refusal.
-            "outside_org": _outside_org(tenant_id, email),
+            # Advisory only — see `_outside_org` on why this is not a refusal. An application that
+            # names its recipient domains has already refused every other address above, and its
+            # tenant key need not be a domain at all, so the guess has nothing left to add.
+            "outside_org": options.recipient_domains is None and _outside_org(tenant_id, email),
         }
 
     @router.get("/api/conversations/shares")
@@ -302,9 +311,9 @@ def shares_router(options: SharingOptions | None = None) -> APIRouter:
         principal: Principal = Depends(get_principal),
         directory: UserDirectory = Depends(_require_named_principal),
     ) -> dict:
-        """Who and what can reach this conversation (owner only): current grantees with their permission
-        (and display name/email where known), addresses still waiting for a first sign-in, and the org
-        link if one is live."""
+        """Who and what can reach this conversation (owner only): the owner, current grantees with their
+        permission (and display name/email where known, and when they first opened it), addresses still
+        waiting for a first sign-in, and the org link if one is live."""
         tenant_id = principal.tenant_key
         db = request.app.state.db
         await _require_owner(db, tenant_id, conversation_id, principal)
@@ -316,7 +325,8 @@ def shares_router(options: SharingOptions | None = None) -> APIRouter:
             if options.org_links
             else None
         )
-        identities = await directory.get_users_by_ids([g["grantee_user_id"] for g in grants])
+        identities = await directory.get_users_by_ids([principal.user_id, *(g["grantee_user_id"] for g in grants)])
+        owner = identities.get(principal.user_id)
 
         def _grantee(g: dict) -> dict:
             who = identities.get(g["grantee_user_id"])
@@ -326,9 +336,15 @@ def shares_router(options: SharingOptions | None = None) -> APIRouter:
                 "email": who.email if who else None,
                 "permission": parse_permission(g["permission"]).value,
                 "created_at": g["created_at"].isoformat(),
+                "opened_at": g["seen_at"].isoformat() if g.get("seen_at") else None,
             }
 
         return {
+            "owner": {
+                "user_id": principal.user_id,
+                "name": owner.name if owner else None,
+                "email": principal.email or (owner.email if owner else None),
+            },
             "shares": [_grantee(g) for g in grants],
             "pending": [
                 {
@@ -474,7 +490,9 @@ def shares_router(options: SharingOptions | None = None) -> APIRouter:
 
     # --- naming people (the share dialog's autocomplete) ---------------------------------------------
 
-    @router.get("/api/users/suggest")
+    # Under the share routes, not `/api/users/...`: behind the launcher every `/api/users` path is
+    # the console's own user management and never reaches the project (ADR 0216).
+    @router.get("/api/conversations/share-suggestions")
     async def suggest_share_recipients(
         request: Request,
         q: Annotated[str, Query(max_length=320)] = "",

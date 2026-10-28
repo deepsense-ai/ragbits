@@ -1959,6 +1959,23 @@ def test_a_new_share_is_badged_until_the_recipient_opens_it(share_client, db_con
     assert row["unseen"] is False
 
 
+def test_the_owner_sees_themselves_and_when_each_recipient_first_opened_it(share_client, db_conn, tenant):
+    share_client.post("/agui", json=_run("c1"), headers=_bearer("alice", tenant))
+    _grant(db_conn, tenant)
+    listing = lambda: share_client.get(  # noqa: E731
+        "/api/conversations/shares", params={"conversation_id": "c1"}, headers=_bearer("alice", tenant)
+    ).json()
+
+    assert listing()["owner"]["user_id"] == "alice"
+    assert listing()["shares"][0]["opened_at"] is None
+    row = share_client.get("/api/conversations", headers=_bearer("bob", tenant)).json()["conversations"][0]
+    assert row["shared_at"] is not None
+
+    replay = _replay(share_client, "c1", headers=_bearer("bob", tenant)).json()
+    assert replay["shared_by"] == "alice" and replay["shared_at"] is not None
+    assert listing()["shares"][0]["opened_at"] is not None
+
+
 def test_an_org_linked_conversation_does_not_appear_in_another_members_sidebar(share_client, tenant):
     """An org-wide door is a standing affordance, not something addressed to anyone. Listing it
     would put the conversation in every tenant member's sidebar the moment any link is minted —

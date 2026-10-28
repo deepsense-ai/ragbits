@@ -207,7 +207,7 @@ describe('HistoryPanel — the panel closes only after the conversation actually
         renderPanel({ client })
 
         expect(
-            await screen.findByText('shared by alice · you can reply')
+            await screen.findByText('alice · you can reply')
         ).toBeInTheDocument()
         // Nothing was hovered, and nothing needed to be.
         expect(screen.queryByRole('tooltip')).toBeNull()

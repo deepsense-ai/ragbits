@@ -35,11 +35,21 @@ function mockSuggest(users: Array<{ email: string; name?: string | null; user_id
 describe('parseSharesConfig', () => {
     it('reads the capabilities and treats an absent feature as off', () => {
         expect(parseSharesConfig(undefined)).toBeNull()
-        expect(parseSharesConfig({})).toEqual({ orgLinks: true, userSuggest: false, allowReplyGrants: false })
-        expect(parseSharesConfig({ org_links: false, user_suggest: true })).toEqual({
+        expect(parseSharesConfig({})).toEqual({
+            orgLinks: true,
+            userSuggest: false,
+            allowReplyGrants: false,
+            notifies: false,
+            recipientNote: null,
+        })
+        expect(
+            parseSharesConfig({ org_links: false, user_suggest: true, notifies: true, recipient_note: 'They read.' })
+        ).toEqual({
             orgLinks: false,
             userSuggest: true,
             allowReplyGrants: false,
+            notifies: true,
+            recipientNote: 'They read.',
         })
     })
 
@@ -56,7 +66,7 @@ describe('suggestUsers', () => {
         const fetchMock = mockSuggest([{ email: 'bob@acme.com', name: 'Bob', user_id: 'bob' }, { email: 'x@acme.com' }])
         const users = await suggestUsers({ apiUrl: 'http://api/' }, 'bo')
         expect(fetchMock).toHaveBeenCalledWith(
-            'http://api/api/users/suggest?q=bo',
+            'http://api/api/conversations/share-suggestions?q=bo',
             expect.objectContaining({ credentials: 'include' })
         )
         expect(users).toEqual([
@@ -74,66 +84,121 @@ describe('suggestUsers', () => {
 })
 
 describe('ShareDialog', () => {
-    it('invites the typed address at the chosen permission and reports a pending share', async () => {
+    const BOB = { granteeUserId: 'bob', name: 'Bob', email: 'bob@acme.com', permission: 'read' as const, openedAt: null }
+
+    function addPerson(value: string) {
+        const input = screen.getByLabelText('Add people')
+        fireEvent.change(input, { target: { value } })
+        fireEvent.keyDown(input, { key: 'Enter' })
+    }
+
+    it('names the conversation and shares with every person picked, at the chosen permission', async () => {
         const client = fakeClient()
+        const onChanged = vi.fn()
         render(
-            <ShareDialog client={client} conversationId="c1" conversationTitle="Trip" onClose={vi.fn()} allowReplyGrants />
+            <ShareDialog
+                client={client}
+                conversationId="c1"
+                conversationTitle="Trip"
+                onClose={vi.fn()}
+                onChanged={onChanged}
+                allowReplyGrants
+            />
         )
-        expect(screen.getByRole('dialog')).toHaveAccessibleName(/Share “Trip”/)
+        expect(screen.getByRole('dialog')).toHaveAccessibleName('Share conversation')
+        expect(screen.getByText('Trip')).toBeInTheDocument()
 
-        fireEvent.change(screen.getByLabelText('Invite by email'), { target: { value: 'bob@acme.com' } })
-        fireEvent.change(screen.getByLabelText('Permission for the invite'), { target: { value: 'write' } })
-        fireEvent.click(screen.getByRole('button', { name: 'Invite' }))
+        addPerson('bob@acme.com')
+        addPerson('carol@acme.com')
+        expect(screen.getByRole('button', { name: 'Remove carol@acme.com' })).toBeInTheDocument()
+        fireEvent.change(screen.getByLabelText('Permission for the people you add'), { target: { value: 'write' } })
+        fireEvent.click(screen.getByRole('button', { name: 'Share' }))
 
-        await waitFor(() => expect(client.invite).toHaveBeenCalledWith('c1', 'bob@acme.com', 'write'))
-        expect(await screen.findByRole('status')).toHaveTextContent(/hasn’t signed in yet/)
+        await waitFor(() => expect(client.invite).toHaveBeenCalledTimes(2))
+        expect(client.invite).toHaveBeenCalledWith('c1', 'bob@acme.com', 'write', { notify: undefined, note: undefined })
+        expect(client.invite).toHaveBeenCalledWith('c1', 'carol@acme.com', 'write', { notify: undefined, note: undefined })
+        expect(await screen.findByRole('status')).toHaveTextContent(/get access on first sign-in/)
+        expect(onChanged).toHaveBeenCalled()
     })
 
-    it('offers no "Can reply" when reply grants are off and invites view-only', async () => {
+    it('sends the note with the message, or skips the message when asked', async () => {
+        const client = fakeClient()
+        render(<ShareDialog client={client} conversationId="c1" conversationTitle={null} onClose={vi.fn()} notifies />)
+        addPerson('bob@acme.com')
+        fireEvent.change(screen.getByLabelText('Note for the message'), { target: { value: 'Check the costs' } })
+        fireEvent.click(screen.getByRole('button', { name: 'Share' }))
+        await waitFor(() =>
+            expect(client.invite).toHaveBeenCalledWith('c1', 'bob@acme.com', 'read', {
+                notify: true,
+                note: 'Check the costs',
+            })
+        )
+
+        addPerson('carol@acme.com')
+        fireEvent.click(screen.getByLabelText('Send them a message with the link'))
+        expect(screen.queryByLabelText('Note for the message')).toBeNull()
+        fireEvent.click(screen.getByRole('button', { name: 'Share' }))
+        await waitFor(() =>
+            expect(client.invite).toHaveBeenCalledWith('c1', 'carol@acme.com', 'read', { notify: false, note: undefined })
+        )
+    })
+
+    it('offers no message options where the application tells nobody', () => {
+        render(<ShareDialog client={fakeClient()} conversationId="c1" conversationTitle={null} onClose={vi.fn()} />)
+        expect(screen.queryByLabelText('Send them a message with the link')).toBeNull()
+    })
+
+    it('lists the owner first, then who has access and who is still invited', async () => {
         const client = fakeClient({
             listShares: vi.fn().mockResolvedValue({
-                shares: [{ granteeUserId: 'bob', name: 'Bob', email: 'bob@acme.com', permission: 'read', createdAt: '' }],
-                pending: [],
-                link: { token: 'tok', permission: 'read', createdAt: '' },
+                owner: { userId: 'me', name: 'Szymon', email: 'szymon@acme.com' },
+                shares: [{ ...BOB, openedAt: new Date().toISOString() }],
+                pending: [{ email: 'carol@acme.com', permission: 'read' }],
+                link: null,
             }),
         })
-        render(<ShareDialog client={client} conversationId="c1" conversationTitle={null} onClose={vi.fn()} />)
-        await screen.findByRole('button', { name: 'Revoke access for Bob' })
-        expect(screen.queryByText('Can reply')).toBeNull()
+        render(
+            <ShareDialog
+                client={client}
+                conversationId="c1"
+                conversationTitle={null}
+                onClose={vi.fn()}
+                orgLinks={false}
+                recipientNote="They read, never reply."
+            />
+        )
+        const rows = within(await screen.findByRole('list')).getAllByRole('listitem')
+        expect(rows.map((row) => row.textContent)).toEqual([
+            expect.stringContaining('Owner'),
+            expect.stringContaining('opened today'),
+            expect.stringContaining('Invited'),
+        ])
+        expect(screen.getByText('They read, never reply.')).toBeInTheDocument()
         expect(screen.queryByRole('combobox')).toBeNull()
-        expect(screen.getAllByText('Can view')).toHaveLength(3) // invite, link, grantee
-
-        fireEvent.change(screen.getByLabelText('Invite by email'), { target: { value: 'bob@acme.com' } })
-        fireEvent.click(screen.getByRole('button', { name: 'Invite' }))
-        await waitFor(() => expect(client.invite).toHaveBeenCalledWith('c1', 'bob@acme.com', 'read'))
     })
 
     it('offers "Can reply" in every permission select when reply grants are on', async () => {
         const client = fakeClient({
             listShares: vi.fn().mockResolvedValue({
-                shares: [{ granteeUserId: 'bob', name: 'Bob', email: 'bob@acme.com', permission: 'read', createdAt: '' }],
+                shares: [BOB],
                 pending: [],
-                link: { token: 'tok', permission: 'read', createdAt: '' },
+                link: { token: 'tok', permission: 'read' },
             }),
         })
         render(
             <ShareDialog client={client} conversationId="c1" conversationTitle={null} onClose={vi.fn()} allowReplyGrants />
         )
-        await screen.findByRole('button', { name: 'Revoke access for Bob' })
-        for (const label of ['Permission for the invite', 'Permission for the link', 'Permission for Bob']) {
+        await screen.findByRole('button', { name: 'Options for Bob' })
+        for (const label of ['Permission for the people you add', 'Permission for the link', 'Permission for Bob']) {
             expect(within(screen.getByLabelText(label)).getByRole('option', { name: 'Can reply' })).toBeInTheDocument()
         }
     })
 
-    it('offers a plain email field without a suggester and a picker with one', async () => {
-        const client = fakeClient()
-        const { unmount } = render(
-            <ShareDialog client={client} conversationId="c1" conversationTitle={null} onClose={vi.fn()} />
-        )
-        expect(screen.getByLabelText('Invite by email')).not.toHaveAttribute('role', 'combobox')
-        unmount()
-
-        mockSuggest([{ email: 'bob@acme.com', name: 'Bob' }, { email: 'bobby@acme.com' }])
+    it('suggests people by name, picks without sharing, and marks who already has access', async () => {
+        const client = fakeClient({
+            listShares: vi.fn().mockResolvedValue({ shares: [BOB], pending: [], link: null }),
+        })
+        mockSuggest([{ email: 'bob@acme.com', name: 'Bob' }, { email: 'bobby@acme.com', name: 'Bobby' }])
         render(
             <ShareDialog
                 client={client}
@@ -143,18 +208,86 @@ describe('ShareDialog', () => {
                 suggestApi={{ apiUrl: 'http://api' }}
             />
         )
-        const input = screen.getByRole('combobox', { name: 'Invite by email' })
+        await screen.findByRole('button', { name: 'Options for Bob' })
+        const input = screen.getByRole('combobox', { name: 'Add people' })
         fireEvent.change(input, { target: { value: 'bo' } })
         const listbox = await screen.findByRole('listbox', { name: 'Suggested people' })
-        const options = within(listbox).getAllByRole('option')
-        expect(options.map((o) => o.textContent)).toEqual(['Bobbob@acme.com', 'bobby@acme.com'])
+        const [bob, bobby] = within(listbox).getAllByRole('option')
+        expect(bob).toHaveAttribute('aria-disabled', 'true')
+        expect(bob).toHaveTextContent('Has access')
 
-        // Arrow down + Enter picks the first suggestion and fills the field — it does not invite.
-        fireEvent.keyDown(input, { key: 'ArrowDown' })
-        fireEvent.keyDown(input, { key: 'Enter' })
-        expect(input).toHaveValue('bob@acme.com')
+        fireEvent.mouseDown(bobby)
+        expect(screen.getByRole('button', { name: 'Remove Bobby' })).toBeInTheDocument()
+        expect(input).toHaveValue('')
         expect(client.invite).not.toHaveBeenCalled()
-        expect(screen.queryByRole('listbox')).toBeNull()
+    })
+
+    it('holds a removal for Undo, so undoing leaves the grant untouched', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true })
+        const client = fakeClient({
+            listShares: vi.fn().mockResolvedValue({
+                shares: [BOB],
+                pending: [{ email: 'carol@acme.com', permission: 'read' }],
+                link: null,
+            }),
+        })
+        render(<ShareDialog client={client} conversationId="c1" conversationTitle={null} onClose={vi.fn()} />)
+        fireEvent.click(await screen.findByRole('button', { name: 'Options for Bob' }))
+        fireEvent.click(screen.getByRole('menuitem', { name: 'Remove access' }))
+        expect(screen.queryByRole('button', { name: 'Options for Bob' })).toBeNull()
+        fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+        expect(screen.getByRole('button', { name: 'Options for Bob' })).toBeInTheDocument()
+        await vi.advanceTimersByTimeAsync(10_000)
+        expect(client.revokeShare).not.toHaveBeenCalled()
+        expect(client.invite).not.toHaveBeenCalled()
+
+        fireEvent.click(screen.getByRole('button', { name: 'Options for carol@acme.com' }))
+        fireEvent.click(screen.getByRole('menuitem', { name: 'Cancel invite' }))
+        await vi.advanceTimersByTimeAsync(10_000)
+        await waitFor(() => expect(client.cancelPendingShare).toHaveBeenCalledWith('c1', 'carol@acme.com'))
+        vi.useRealTimers()
+    })
+
+    it('carries out a removal still waiting for Undo when the dialog closes', async () => {
+        const client = fakeClient({ listShares: vi.fn().mockResolvedValue({ shares: [BOB], pending: [], link: null }) })
+        const { unmount } = render(
+            <ShareDialog client={client} conversationId="c1" conversationTitle={null} onClose={vi.fn()} />
+        )
+        fireEvent.click(await screen.findByRole('button', { name: 'Options for Bob' }))
+        fireEvent.click(screen.getByRole('menuitem', { name: 'Remove access' }))
+        unmount()
+        await waitFor(() => expect(client.revokeShare).toHaveBeenCalledWith('c1', 'bob'))
+    })
+
+    it('never re-invites someone who already has access', async () => {
+        const client = fakeClient({ listShares: vi.fn().mockResolvedValue({ shares: [BOB], pending: [], link: null }) })
+        render(<ShareDialog client={client} conversationId="c1" conversationTitle={null} onClose={vi.fn()} />)
+        await screen.findByRole('button', { name: 'Options for Bob' })
+        fireEvent.change(screen.getByLabelText('Add people'), { target: { value: 'BOB@acme.com' } })
+        expect(screen.getByRole('button', { name: 'Share' })).toBeDisabled()
+    })
+
+    it('copies the conversation address only where the host gives one', async () => {
+        const writeText = vi.fn().mockResolvedValue(undefined)
+        vi.stubGlobal('navigator', { clipboard: { writeText } })
+        const { unmount } = render(
+            <ShareDialog client={fakeClient()} conversationId="c1" conversationTitle={null} onClose={vi.fn()} />
+        )
+        expect(screen.queryByRole('button', { name: 'Copy link' })).toBeNull()
+        unmount()
+
+        render(
+            <ShareDialog
+                client={fakeClient()}
+                conversationId="c1"
+                conversationTitle={null}
+                onClose={vi.fn()}
+                orgLinks={false}
+                conversationHref="https://app/conversation/c1"
+            />
+        )
+        fireEvent.click(screen.getByRole('button', { name: 'Copy link' }))
+        await waitFor(() => expect(writeText).toHaveBeenCalledWith('https://app/conversation/c1'))
     })
 
     it('hides the org link controls when the application disabled them', async () => {
@@ -166,25 +299,11 @@ describe('ShareDialog', () => {
         expect(screen.queryByRole('button', { name: /Create link/ })).toBeNull()
     })
 
-    it('lists current grantees and revokes one', async () => {
-        const client = fakeClient({
-            listShares: vi.fn().mockResolvedValue({
-                shares: [{ granteeUserId: 'bob', name: 'Bob', email: 'bob@acme.com', permission: 'read', createdAt: '' }],
-                pending: [{ email: 'carol@acme.com', permission: 'write', createdAt: '' }],
-                link: null,
-            }),
-        })
-        render(<ShareDialog client={client} conversationId="c1" conversationTitle={null} onClose={vi.fn()} />)
-        fireEvent.click(await screen.findByRole('button', { name: 'Revoke access for Bob' }))
-        await waitFor(() => expect(client.revokeShare).toHaveBeenCalledWith('c1', 'bob'))
-        fireEvent.click(screen.getByRole('button', { name: 'Cancel the invite for carol@acme.com' }))
-        await waitFor(() => expect(client.cancelPendingShare).toHaveBeenCalledWith('c1', 'carol@acme.com'))
-    })
-
-    it('closes on Escape', () => {
+    it('closes on Escape and on Done', () => {
         const onClose = vi.fn()
         render(<ShareDialog client={fakeClient()} conversationId="c1" conversationTitle={null} onClose={onClose} />)
         fireEvent.keyDown(document, { key: 'Escape' })
-        expect(onClose).toHaveBeenCalled()
+        fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+        expect(onClose).toHaveBeenCalledTimes(2)
     })
 })

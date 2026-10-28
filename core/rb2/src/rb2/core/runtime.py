@@ -2077,9 +2077,10 @@ class AgentRuntime:
         return True
 
     async def read_conversation_usage(self, principal: Principal, conversation_id: str) -> dict | None:
-        """Every billed model call of a conversation, grouped by turn, for a usage panel. Same
-        reach as :meth:`read_conversation`, and the same wait for a turn still being saved, so a
-        read fired on ``RUN_FINISHED`` includes that turn; anyone it would refuse reads ``None``."""
+        """Every billed model call of a conversation, grouped by turn, for a usage panel. Its
+        owner's only (a share recipient reads ``None``, ADR 0216), with the same wait as
+        :meth:`read_conversation` for a turn still being saved, so a read fired on
+        ``RUN_FINISHED`` includes that turn."""
         if not await self._await_pending_save(principal, conversation_id):
             return None
         return await _conversations.read_conversation_usage(self.db, principal, conversation_id, access=self.access)

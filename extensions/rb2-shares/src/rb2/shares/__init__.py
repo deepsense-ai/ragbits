@@ -39,6 +39,7 @@ def shares(
     suggest_users: UserSuggester | None = None,
     notify: ShareNotifier | None = None,
     recipient_domains: tuple[str, ...] | None = None,
+    recipient_note: str | None = None,
 ) -> Extension:
     """The sharing extension, configured — what a host hands to ``app.use()`` (ADR 0098)::
 
@@ -65,10 +66,15 @@ def shares(
     it is switched back). The owner is unaffected. Published as ``features.shares.allow_reply_grants``.
 
     ``suggest_users`` and ``notify`` are the two application seams (:mod:`rb2.shares.adapters`):
-    the address-book search behind ``GET /api/users/suggest`` (published as
+    the address-book search behind ``GET /api/conversations/share-suggestions`` (published as
     ``features.shares.user_suggest``), and the outlet told after a grant lands or an invite is
     parked. Both default to nothing — sharing works without them, the dialog just offers a plain
-    email field and nobody outside the app is told.
+    email field and nobody outside the app is told. With a notifier the owner chooses per invite
+    whether it runs and may add a note it carries (``features.shares.notifies``).
+
+    ``recipient_note`` is the application's one-line answer to "what will they see?", shown in the
+    share dialog (``features.shares.recipient_note``) — what a recipient can reach depends on what
+    the application keeps in a conversation, which this extension cannot know.
     """
     if not isinstance(org_links, bool):
         raise TypeError("org_links must be a boolean")
@@ -85,12 +91,15 @@ def shares(
         ):
             raise ValueError("recipient_domains must contain domain names without @ or paths")
         recipient_domains = tuple(domain.strip().lower() for domain in recipient_domains)
+    if recipient_note is not None and (not isinstance(recipient_note, str) or not recipient_note.strip()):
+        raise ValueError("recipient_note must be a non-empty string")
     options = SharingOptions(
         org_links=org_links,
         allow_reply_grants=allow_reply_grants,
         suggest_users=suggest_users,
         notify=notify,
         recipient_domains=recipient_domains,
+        recipient_note=recipient_note.strip() if recipient_note else None,
     )
     hooks = SharesHooks(options)
 
@@ -115,6 +124,8 @@ def shares(
             "org_links": options.org_links,
             "allow_reply_grants": options.allow_reply_grants,
             "user_suggest": options.user_suggest,
+            "notifies": options.notify is not None,
+            "recipient_note": options.recipient_note,
         },
         surfaces={"web": WebSurface(ui_dir=Path(__file__).parent / "ui")},
         hooks=hooks,

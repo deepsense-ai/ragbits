@@ -77,7 +77,9 @@ class ShareEvent:
     ``recipient_user_id`` is set for a granted share and ``None`` for a pending one; ``recipient_email``
     is always set — it is what the owner typed and what a notifier outside this server can reach the
     person by. ``owner_*`` name the sharer from their principal. ``conversation_title`` is the row's
-    title at share time, or ``None`` before the first turn named it.
+    title at share time, or ``None`` before the first turn named it. ``note`` is what the owner wrote
+    to go with the share, or ``None``: raw text (up to 500 characters, newlines included), so a
+    notifier escapes it for wherever it posts it, as it would any user input.
     """
 
     tenant_id: str
@@ -90,6 +92,7 @@ class ShareEvent:
     recipient_user_id: str | None
     permission: str
     status: ShareStatus
+    note: str | None = None
 
 
 class ShareNotifier(Protocol):

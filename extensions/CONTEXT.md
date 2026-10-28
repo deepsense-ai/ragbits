@@ -227,7 +227,7 @@ _Avoid_: feedback store, handler, webhook
 
 **User suggester**:
 The application's answer to "who could I mean" while an owner types into the share dialog —
-an async callable behind `GET /api/users/suggest`, handed the caller's principal; the identity
+an async callable behind `GET /api/conversations/share-suggestions`, handed the caller's principal; the identity
 seam's directory resolves exact addresses and never searches.
 _Avoid_: directory search, autocomplete (that is the picker), user lookup
 

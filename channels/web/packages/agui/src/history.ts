@@ -63,6 +63,8 @@ export interface ConversationSummary {
     sharedBy: string | null
     /** `write` => the caller may reply in it, not just read it. */
     permission: SharePermission
+    /** When the caller was given it, on a row shared with them; `null` on their own rows. */
+    sharedAt?: string | null
     /** A share addressed to this caller personally that they have never opened — badge it as new.
      *  Always `false` for their own conversations and for ones merely reachable via the org link. */
     unseen: boolean
@@ -79,7 +81,9 @@ export interface ConversationSummary {
 export const SECTION_ACTIONS = ['delete', 'rename', 'share'] as const
 export type SectionAction = (typeof SECTION_ACTIONS)[number]
 
-/** Where a section sits relative to the list of conversations shared with the caller. */
+/** Where a section sits in the scrolling list: right after the caller's own conversations
+ *  (`after_owned`) or after those sections (`after_shared`). "Shared with you" is a block of its own
+ *  below the list (ADR 0216). */
 export type SectionPlacement = 'after_owned' | 'after_shared'
 
 /** A named group of conversations a server extension lifted out of the owned list (the
@@ -92,7 +96,7 @@ export interface ConversationSection {
     actions: SectionAction[]
     /** Extra text in the delete confirmation, e.g. what deleting takes away from other people. */
     deleteHint: string | null
-    /** Defaults to `after_owned`, ahead of "shared with you". */
+    /** Defaults to `after_owned`. */
     placement: SectionPlacement
     /** Whether the heading folds the rows away. Absent or malformed means `false`. */
     collapsible: boolean
@@ -115,6 +119,15 @@ export interface ShareGrant {
     name: string | null
     email: string | null
     permission: SharePermission
+    /** When they first opened the conversation; `null` until they do. */
+    openedAt?: string | null
+}
+
+/** The owner of a conversation, as its share panel lists them. */
+export interface ShareOwner {
+    userId: string
+    name: string | null
+    email: string | null
 }
 
 /** A share addressed to an email that has not signed in yet — it converts to a real grant on that
@@ -133,10 +146,19 @@ export interface OrgShareLink {
 
 /** The owner's view of who and what can reach a conversation. */
 export interface ConversationShares {
+    /** The caller, who owns the conversation; `null` from a server that predates the field. */
+    owner?: ShareOwner | null
     shares: ShareGrant[]
     pending: PendingShare[]
     /** The live org link, or `null` if none has been minted. */
     link: OrgShareLink | null
+}
+
+/** What the owner chose to go with an invite, where the server notifies (`features.shares.notifies`):
+ *  whether to tell the recipient at all (default yes), and a note the message carries. */
+export interface InviteOptions {
+    notify?: boolean
+    note?: string
 }
 
 /** The result of inviting an email: granted now if they have an account, otherwise parked until
@@ -208,6 +230,11 @@ export interface ConversationReplay {
     feedback: Map<string, MessageFeedback>
     owned: boolean
     permission: SharePermission
+    /** The stored title; `null` before the first turn named it (and on a replay built by hand). */
+    title?: string | null
+    /** On a conversation shared with the caller by a personal grant: who shared it and when. */
+    sharedBy?: string | null
+    sharedAt?: string | null
 }
 
 interface ConversationRow {
@@ -220,6 +247,7 @@ interface ConversationRow {
     owned?: boolean
     shared_by?: string | null
     permission?: string | null
+    shared_at?: string | null
     unseen?: boolean
     shared_with?: number
     org_link?: boolean
@@ -285,6 +313,7 @@ function toSummary(row: ConversationRow): ConversationSummary {
         owned: row.owned ?? true,
         sharedBy: row.shared_by ?? null,
         permission: toPermission(row.permission, row.owned ?? true),
+        sharedAt: row.shared_at ?? null,
         unseen: row.unseen ?? false,
         // Absent on a private conversation, and on a server without the shares extension.
         sharedWith: row.shared_with ?? 0,
@@ -434,6 +463,9 @@ export class HistoryClient {
             feedback?: Record<string, FeedbackRow>
             owned?: boolean
             permission?: string | null
+            title?: string | null
+            shared_by?: string | null
+            shared_at?: string | null
         }
 
         const turns = payload.turns ?? []
@@ -450,7 +482,16 @@ export class HistoryClient {
             }
         }
         const owned = payload.owned ?? true
-        return { entries, turns, feedback, owned, permission: toPermission(payload.permission, owned) }
+        return {
+            entries,
+            turns,
+            feedback,
+            owned,
+            permission: toPermission(payload.permission, owned),
+            title: payload.title ?? null,
+            sharedBy: payload.shared_by ?? null,
+            sharedAt: payload.shared_at ?? null,
+        }
     }
 
     /**
@@ -628,21 +669,31 @@ export class HistoryClient {
             conversation_id: conversationId,
         })
         const payload = (await this.get(path)) as {
+            owner?: { user_id?: string; name?: string | null; email?: string | null } | null
             shares?: {
                 grantee_user_id?: string
                 name?: string | null
                 email?: string | null
                 permission?: string | null
+                opened_at?: string | null
             }[]
             pending?: { email?: string; permission?: string | null }[]
             link?: { token?: string; permission?: string | null } | null
         }
         return {
+            owner: payload.owner
+                ? {
+                      userId: payload.owner.user_id ?? '',
+                      name: payload.owner.name ?? null,
+                      email: payload.owner.email ?? null,
+                  }
+                : null,
             shares: (payload.shares ?? []).map((s) => ({
                 granteeUserId: s.grantee_user_id ?? '',
                 name: s.name ?? null,
                 email: s.email ?? null,
                 permission: toPermission(s.permission, false),
+                openedAt: s.opened_at ?? null,
             })),
             pending: (payload.pending ?? []).map((p) => ({
                 email: p.email ?? '',
@@ -667,13 +718,16 @@ export class HistoryClient {
     async invite(
         conversationId: string,
         email: string,
-        permission: SharePermission = 'read'
+        permission: SharePermission = 'read',
+        options: InviteOptions = {}
     ): Promise<InviteResult> {
         const path = '/api/conversations/invites'
         const payload = (await this.postJsonOrThrow(path, {
             conversation_id: conversationId,
             email,
             permission,
+            ...(options.notify === undefined ? {} : { notify: options.notify }),
+            ...(options.note ? { note: options.note } : {}),
         })) as {
             status?: string
             email?: string

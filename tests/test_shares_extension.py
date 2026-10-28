@@ -402,7 +402,13 @@ async def test_org_links_can_be_disabled_without_removing_individual_grants(shar
     assert app._resolve_extensions()["shares"] is configured
     policy = configured.access()
     reader = Principal(user_id="bob", tenant_key=tenant)
-    assert configured.config() == {"org_links": False, "allow_reply_grants": False, "user_suggest": False}
+    assert configured.config() == {
+        "org_links": False,
+        "allow_reply_grants": False,
+        "user_suggest": False,
+        "notifies": False,
+        "recipient_note": None,
+    }
     assert policy.permission(db_conn, reader, "configured", is_owner=False) == Permission.NONE
     assert not policy.blob_is_visible(db_conn, reader, ref)
     store.create_share(tenant, "configured", "bob", "alice", Permission.READ)
@@ -411,7 +417,13 @@ async def test_org_links_can_be_disabled_without_removing_individual_grants(shar
     listed = await configured.hooks.augment_conversation_list(reader, db_conn, {"conversations": []})
     assert listed["conversations"][0]["permission"] == "read"
     default = rb2.shares.extension()
-    assert default.config() == {"org_links": True, "allow_reply_grants": False, "user_suggest": False}
+    assert default.config() == {
+        "org_links": True,
+        "allow_reply_grants": False,
+        "user_suggest": False,
+        "notifies": False,
+        "recipient_note": None,
+    }
     # The org link says write, but reply grants are off by default: the link reaches, read-only.
     assert default.access().permission(db_conn, reader, "configured", is_owner=False) == Permission.READ
     enabled = rb2.shares.shares(allow_reply_grants=True)

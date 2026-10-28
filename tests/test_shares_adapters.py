@@ -1,4 +1,4 @@
-"""The two application seams around sharing — the user suggester behind ``GET /api/users/suggest``
+"""The two application seams around sharing — the user suggester behind ``GET /api/conversations/share-suggestions``
 and the notifier told after a grant — plus the recipient's ``DELETE /api/conversations/shared``.
 
 Driven with signed launcher identity, as ``test_serve_shares.py`` is: every share route 503s under
@@ -103,6 +103,8 @@ def make_client(db_conn, monkeypatch):
 
 # --- suggestions -------------------------------------------------------------------------------------
 
+SUGGEST = "/api/conversations/share-suggestions"
+
 
 def test_suggestions_come_from_the_application_and_leave_the_caller_out(make_client, tenant):
     suggester = Suggester(
@@ -114,7 +116,7 @@ def test_suggestions_come_from_the_application_and_leave_the_caller_out(make_cli
     )
     with make_client(suggest_users=suggester) as client:
         assert client.get("/api/config").json()["features"]["shares"]["user_suggest"] is True
-        response = client.get("/api/users/suggest", params={"q": " bo "}, headers=_bearer("alice", tenant))
+        response = client.get(SUGGEST, params={"q": " bo "}, headers=_bearer("alice", tenant))
     assert response.status_code == 200
     assert response.json() == {
         "users": [
@@ -128,27 +130,23 @@ def test_suggestions_come_from_the_application_and_leave_the_caller_out(make_cli
 def test_suggestions_are_capped_and_a_broken_suggester_answers_nothing(make_client, tenant):
     many = Suggester([SuggestedUser(email=f"u{i}@acme.com") for i in range(30)])
     with make_client(suggest_users=many) as client:
-        assert len(client.get("/api/users/suggest", headers=_bearer("alice", tenant)).json()["users"]) == 10
+        assert len(client.get(SUGGEST, headers=_bearer("alice", tenant)).json()["users"]) == 10
 
     async def broken(principal, query, *, limit):
         raise RuntimeError("directory offline")
 
     with make_client(suggest_users=broken) as client:
-        assert client.get("/api/users/suggest", params={"q": "x"}, headers=_bearer("alice", tenant)).json() == {
-            "users": []
-        }
+        assert client.get(SUGGEST, params={"q": "x"}, headers=_bearer("alice", tenant)).json() == {"users": []}
 
 
 def test_without_a_suggester_the_route_answers_an_empty_list_and_says_so_in_config(make_client, tenant, monkeypatch):
     with make_client() as client:
         assert client.get("/api/config").json()["features"]["shares"]["user_suggest"] is False
-        assert client.get("/api/users/suggest", params={"q": "b"}, headers=_bearer("alice", tenant)).json() == {
-            "users": []
-        }
+        assert client.get(SUGGEST, params={"q": "b"}, headers=_bearer("alice", tenant)).json() == {"users": []}
     # And, like every share route, it is configuration-refused under the dev escape hatch.
     monkeypatch.setenv("RAGBITS_AUTH_DISABLED", "1")
     with make_client() as client:
-        assert client.get("/api/users/suggest", params={"q": "b"}).status_code == 503
+        assert client.get(SUGGEST, params={"q": "b"}).status_code == 503
 
 
 def test_shares_refuses_a_non_callable_seam():
@@ -315,3 +313,47 @@ def test_recipient_domain_policy_blocks_invites_and_notifications(make_client, t
 @pytest.fixture(autouse=True)
 def launcher_application_identity(application_launcher):
     return application_launcher
+
+
+def test_the_owner_can_skip_the_notification_or_send_a_note_with_it(make_client, tenant):
+    notifier = Notifier()
+    with make_client(notify=notifier) as client:
+        client.post("/agui", json=_run("c6"), headers=_bearer("alice", tenant))
+        quiet = client.post(
+            "/api/conversations/invites",
+            json={"conversation_id": "c6", "email": "bob@acme.com", "notify": False, "note": "ignored"},
+            headers=_bearer("alice", tenant),
+        )
+        assert quiet.status_code == 200
+        _drain(client)
+        assert notifier.events == []
+        told = client.post(
+            "/api/conversations/invites",
+            json={"conversation_id": "c6", "email": "carol@acme.com", "note": "  Check the cost section  "},
+            headers=_bearer("alice", tenant),
+        )
+        assert told.status_code == 200
+        _drain(client)
+    assert [event.note for event in notifier.events] == ["Check the cost section"]
+
+
+def test_an_allowed_recipient_domain_is_never_called_outside_the_organization(make_client, tenant):
+    with make_client(recipient_domains=("acme.com",)) as client:
+        client.post("/agui", json=_run("c7"), headers=_bearer("alice", tenant))
+        response = client.post(
+            "/api/conversations/invites",
+            json={"conversation_id": "c7", "email": "bob@acme.com"},
+            headers=_bearer("alice", tenant),
+        )
+    assert response.json()["status"] == "pending" and response.json()["outside_org"] is False
+
+
+def test_the_dialog_learns_whether_shares_notify_and_what_recipients_see(make_client):
+    with make_client(notify=Notifier(), recipient_note="They read, never reply.") as client:
+        config = client.get("/api/config").json()["features"]["shares"]
+    assert config["notifies"] is True and config["recipient_note"] == "They read, never reply."
+
+
+def test_shares_refuses_an_empty_recipient_note():
+    with pytest.raises(ValueError):
+        shares(recipient_note="  ")

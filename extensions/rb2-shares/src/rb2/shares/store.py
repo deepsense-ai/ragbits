@@ -268,21 +268,24 @@ class ConversationShareStore:
             self._put_grant(txn, tenant_id, conversation_id, grantee_user_id, row)
             return True
 
-    def mark_share_seen(self, tenant_id: str, conversation_id: str, grantee_user_id: str) -> None:
+    def mark_share_seen(self, tenant_id: str, conversation_id: str, grantee_user_id: str) -> dict | None:
         """Stamp a grant as seen the first time its grantee opens the conversation — this is what
-        clears the "new share" badge. Only ever set once (``seen_at is None`` guard), so it
-        records *first* contact rather than last, and a no-op for the owner or a link-only
-        reader, neither of whom has a grant row.
+        clears the "new share" badge — and return who gave it and when (``granted_by``,
+        ``created_at``), or ``None`` for the owner or a link-only reader, neither of whom has a
+        grant row. Only ever stamped once (``seen_at is None`` guard), so it records *first*
+        contact rather than last.
 
         No owner check, deliberately: the *grantee* calls this about their own row, and the key
         already scopes it to them — the same reason :meth:`claim_pending_shares` has none. Every
         write an *owner* makes goes through :meth:`_owns`."""
         with self.db.write_sync(SHARES_MODULE.module_id, replicate=Context(tenant_id, conversation_id)) as txn:
             row = txn.get(CONVERSATION_SHARES, (tenant_id, conversation_id, grantee_user_id))
-            if row is None or row.get("seen_at") is not None:
-                return
-            row["seen_at"] = now_utc()
-            self._put_grant(txn, tenant_id, conversation_id, grantee_user_id, row)
+            if row is None:
+                return None
+            if row.get("seen_at") is None:
+                row["seen_at"] = now_utc()
+                self._put_grant(txn, tenant_id, conversation_id, grantee_user_id, row)
+            return {"granted_by": row.get("granted_by"), "created_at": row["created_at"]}
 
     def delete_share(self, tenant_id: str, conversation_id: str, grantee_user_id: str, owner_user_id: str) -> bool:
         """Revoke a grantee's access, owner-scoped. Returns ``True`` if a grant was removed. Hard
@@ -427,6 +430,7 @@ class ConversationShareStore:
                     "granted_by": row.get("granted_by"),
                     "permission": self._capped(parse_permission(row.get("permission"))).value,
                     "created_at": row["created_at"],
+                    "seen_at": row.get("seen_at"),
                 }
                 for key, row in view.prefix(CONVERSATION_SHARES, tenant_id, conversation_id)
             ]
@@ -475,6 +479,7 @@ class ConversationShareStore:
                         "permission": permission.value,
                         "via_grant": True,
                         "seen_at": grant.get("seen_at"),
+                        "shared_at": grant["created_at"],
                     }
                 )
         out.sort(key=lambda r: r["updated_at"], reverse=True)

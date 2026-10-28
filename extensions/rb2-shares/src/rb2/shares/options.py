@@ -15,9 +15,10 @@ class SharingOptions:
     is whether a recipient may continue a shared conversation at all — off (the default), every
     non-owner is capped at ``read`` wherever access is decided and ``write`` is refused on the
     share routes. ``suggest_users`` is
-    the address-book search behind ``GET /api/users/suggest`` (``None`` — the route answers an empty
+    the address-book search behind ``GET /api/conversations/share-suggestions`` (``None`` — the route answers an empty
     list and ``features.shares.user_suggest`` is ``false``, so the dialog offers a plain email
-    field). ``notify`` is told after every grant or parked invite (``None`` — nobody is told).
+    field). ``notify`` is told after every grant or parked invite the owner asked to announce
+    (``None`` — nobody is told). ``recipient_note`` is the dialog's line on what a recipient sees.
     """
 
     org_links: bool = True
@@ -25,6 +26,7 @@ class SharingOptions:
     suggest_users: UserSuggester | None = None
     notify: ShareNotifier | None = None
     recipient_domains: tuple[str, ...] | None = None
+    recipient_note: str | None = None
 
     @property
     def user_suggest(self) -> bool:
