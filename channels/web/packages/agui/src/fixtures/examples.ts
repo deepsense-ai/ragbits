@@ -302,6 +302,13 @@ export const CUSTOM_EXAMPLES: Record<string, AguiEvent[]> = {
             },
         },
     ],
+    [RAGBITS_CUSTOM.documentSource]: [
+        {
+            type: 'CUSTOM',
+            name: RAGBITS_CUSTOM.documentSource,
+            value: { id: 'handbook', messageId: 'answer-1', title: 'Employee handbook', metadata: { page: 12 } },
+        },
+    ],
     [RAGBITS_CUSTOM.contextUsage]: [
         {
             type: 'CUSTOM',

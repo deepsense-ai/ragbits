@@ -381,6 +381,8 @@ export type AguiEventType = (typeof AGUI_EVENT_TYPES)[number]
 export const RAGBITS_CUSTOM = {
     /** Source citation — AG-UI has no citations/sources concept. */
     reference: 'ragbits.reference',
+    /** A document used for one answer; its contents are loaded by the host on demand. */
+    documentSource: 'ragbits.document_source',
     /** Token usage & cost — AG-UI has no usage reporting. */
     usage: 'ragbits.usage',
     /** Suggested next user messages — no AG-UI equivalent. */
@@ -498,6 +500,15 @@ export interface ArtifactPayload {
     name?: string
     mimeType?: string
     url?: string
+}
+
+/** `ragbits.document_source` — an application-owned document cited by an assistant message. */
+export interface DocumentSourcePayload {
+    id: string
+    messageId: string
+    title: string
+    /** Application-defined locator details (for example, a revision or page number). */
+    metadata?: Record<string, unknown>
 }
 
 /** `ragbits.annotations` — the turn's write-time labels, keyed by dimension (topic, language, …). */

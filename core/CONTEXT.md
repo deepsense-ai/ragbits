@@ -67,7 +67,7 @@ _Avoid_: message, frame, packet
 **Custom event**:
 A `ragbits.*` CUSTOM wire event, reserved only where AG-UI has no native shape. The reserved
 names are `reference`, `usage`, `followup_messages`, `conversation_summary`, `image`,
-`artifact` and `annotations`; the namespace stays `ragbits` on the wire whatever the product
+`artifact`, `document_source` and `annotations`; the namespace stays `ragbits` on the wire whatever the product
 is called.
 _Avoid_: app event, signal
 
@@ -120,6 +120,11 @@ _Avoid_: message (for a block), component
 The timeline item that makes a multi-agent fan-out visible, one row per subagent, folded from
 the activity events an agent emits about its own sub-runs.
 _Avoid_: agent tree, task list
+
+**Document source**:
+A document used to produce a particular assistant answer, cited beneath that answer and opened
+for reading on demand. Distinct from an artifact, which the agent produced.
+_Avoid_: attachment, generated file
 
 **Scenario**:
 A pre-recorded event log replayable through the fold without a server; the executable examples

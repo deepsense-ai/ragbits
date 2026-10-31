@@ -82,6 +82,7 @@ _PUBLIC: dict[str, str] = {
     "SubagentProgress": "rb2.core.events",
     "SubagentRow": "rb2.core.events",
     "text_message": "rb2.core.events",
+    "document_source_event": "rb2.core.events",
 }
 
 __all__ = ["BRAND", "BRAND_DISPLAY", "EVENT_NAMESPACE", *sorted(_PUBLIC)]

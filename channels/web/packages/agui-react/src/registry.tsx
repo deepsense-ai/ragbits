@@ -20,7 +20,7 @@
  *   </AguiProvider>
  */
 import { createContext, useContext, type ComponentType, type ReactNode } from 'react'
-import type { CustomItem, DependentConversation, TimelineItem } from '@ragbits/agui'
+import type { CustomItem, DependentConversation, DocumentSourceItem, TimelineItem } from '@ragbits/agui'
 import type { DependentsCopy } from './components/dependentsCopy'
 
 export interface BlockProps<Item extends TimelineItem = TimelineItem> {
@@ -68,9 +68,12 @@ const AssetBaseUrlContext = createContext<string | undefined>(undefined)
  * these headers and render from an object URL. Undefined when the host relies on a session cookie.
  */
 const AssetHeadersContext = createContext<Record<string, string> | undefined>(undefined)
+const DocumentSourceContext = createContext<((source: DocumentSourceItem) => void) | undefined>(undefined)
 
 export interface AguiProviderProps {
     renderers?: AguiRenderers
+    /** Open a cited document in the host's viewer. Omit to show sources as plain labels. */
+    onOpenDocumentSource?: (source: DocumentSourceItem) => void
     /** Origin for server-relative asset URLs (see `AssetBaseUrlContext`). */
     assetBaseUrl?: string
     /** Auth headers for server asset fetches (see `AssetHeadersContext`). */
@@ -79,16 +82,22 @@ export interface AguiProviderProps {
 }
 
 /** Provides renderer overrides to every ConversationView/EventCard below it. */
-export function AguiProvider({ renderers, assetBaseUrl, assetHeaders, children }: AguiProviderProps) {
+export function AguiProvider({ renderers, onOpenDocumentSource, assetBaseUrl, assetHeaders, children }: AguiProviderProps) {
     return (
         <AssetBaseUrlContext.Provider value={assetBaseUrl}>
             <AssetHeadersContext.Provider value={assetHeaders}>
                 <AguiRenderersContext.Provider value={renderers ?? {}}>
-                    {children}
+                    <DocumentSourceContext.Provider value={onOpenDocumentSource}>
+                        {children}
+                    </DocumentSourceContext.Provider>
                 </AguiRenderersContext.Provider>
             </AssetHeadersContext.Provider>
         </AssetBaseUrlContext.Provider>
     )
+}
+
+export function useOpenDocumentSource(): ((source: DocumentSourceItem) => void) | undefined {
+    return useContext(DocumentSourceContext)
 }
 
 export function useAguiRenderers(): AguiRenderers {

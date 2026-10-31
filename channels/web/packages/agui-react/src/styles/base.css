@@ -1174,6 +1174,27 @@ summary.agui-tools-call-head {
     color: var(--agui-ink-muted);
 }
 
+/* Document citations belong directly beneath their assistant answer. */
+.agui-document-sources {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin: 0.75rem 0 0;
+    padding: 0;
+    list-style: none;
+}
+.agui-document-sources > li {
+    min-width: 0;
+    max-width: 100%;
+}
+.agui-document-source {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: left;
+    font-size: 0.8125rem;
+}
+
 .agui-tool-detail {
     margin: 0.25rem 0 0.25rem 0.25rem;
     border-left: 1px solid var(--agui-line);

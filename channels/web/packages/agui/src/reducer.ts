@@ -22,6 +22,7 @@ import type {
     CompactionReason,
     ContextUsagePayload,
     CustomEvent,
+    DocumentSourcePayload,
     EscalationPayload,
     FollowupMessagesPayload,
     ImagePayload,
@@ -204,6 +205,11 @@ export interface ReferenceItem {
     url: string | null
 }
 
+export interface DocumentSourceItem extends DocumentSourcePayload {
+    kind: 'document_source'
+    key: string
+}
+
 /** Write-time classification labels for the turn, folded from a `ragbits.annotations` event. */
 export interface AnnotationsItem {
     kind: 'annotations'
@@ -304,6 +310,7 @@ export type TimelineItem =
     | ImageItem
     | ArtifactItem
     | ReferenceItem
+    | DocumentSourceItem
     | AnnotationsItem
     | ConfirmationItem
     | EscalationItem
@@ -1158,6 +1165,27 @@ function itemsOfMessage(message: AguiMessage, seq: number): TimelineItem[] {
 function applyCustom(conv: Conversation, event: CustomEvent): Conversation {
     const value = (event.value ?? {}) as Record<string, unknown>
     switch (event.name) {
+        case RAGBITS_CUSTOM.documentSource: {
+            if (
+                typeof value.id !== 'string' || !value.id.trim() ||
+                typeof value.messageId !== 'string' || !value.messageId.trim() ||
+                typeof value.title !== 'string' || !value.title.trim() ||
+                (value.metadata !== undefined &&
+                    (value.metadata === null || typeof value.metadata !== 'object' || Array.isArray(value.metadata)))
+            ) {
+                // Keep malformed wire data visible to the event renderer.
+                return appendItem(conv, { kind: 'event', key: seqKey(conv, 'event'), event })
+            }
+            const source: DocumentSourceItem = {
+                kind: 'document_source',
+                key: `document-source:${JSON.stringify([value.messageId, value.id])}`,
+                id: value.id,
+                messageId: value.messageId,
+                title: value.title,
+                ...(value.metadata !== undefined && { metadata: value.metadata as Record<string, unknown> }),
+            }
+            return upsertItem(conv, source.key, () => source, () => source)
+        }
         case RAGBITS_CUSTOM.reference: {
             const payload = value as ReferencePayload
             return appendItem(conv, {

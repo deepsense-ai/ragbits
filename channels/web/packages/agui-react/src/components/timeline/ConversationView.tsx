@@ -22,6 +22,7 @@ import type {
     ConfirmationDecision,
     CustomEvent,
     CustomItem,
+    DocumentSourceItem,
     MessageFeedback,
     TimelineItem,
     ReferenceItem,
@@ -36,6 +37,7 @@ import type { TurnSelectionApi } from '../../selection'
 import { useAguiRenderers } from '../../registry'
 import { EventCard } from '../events/EventCard'
 import { MessageActions } from './MessageActions'
+import { DocumentSourceBlock } from './DocumentSourceBlock'
 import {
     ActivityBlock,
     AnnotationsBlock,
@@ -151,6 +153,7 @@ const KIND_CATEGORY: Partial<Record<TimelineItem['kind'], string>> = {
     image: 'custom',
     artifact: 'custom',
     reference: 'custom',
+    document_source: 'custom',
     confirmation: 'custom',
     escalation: 'custom',
     custom: 'custom',
@@ -241,6 +244,8 @@ function ItemBody({
             return <ImageBlock item={item} />
         case 'artifact':
             return <ArtifactBlock item={item} />
+        case 'document_source':
+            return <DocumentSourceBlock item={item} />
         case 'annotations':
             return <AnnotationsBlock item={item} />
         case 'confirmation':
@@ -353,6 +358,7 @@ const Row = memo(function Row({
     rating,
     ratingPending,
     actions,
+    documents,
     selection,
     selected,
 }: {
@@ -363,6 +369,7 @@ const Row = memo(function Row({
     ratingPending?: boolean
     /** The actions visible on this message, already filtered; absent when there are none. */
     actions?: readonly MessageActionItem[]
+    documents?: readonly DocumentSourceItem[]
     selection?: TurnSelectionApi
     selected?: boolean
 }) {
@@ -382,6 +389,13 @@ const Row = memo(function Row({
             selected={selected}
         >
             <ItemBody item={item} onRespondToConfirmation={onRespondToConfirmation} />
+            {documents && (
+                <ul className="agui-document-sources" aria-label="Document sources">
+                    {documents.map((source) => (
+                        <li key={source.key}><ItemBody item={source} /></li>
+                    ))}
+                </ul>
+            )}
             {showActions && item.kind === 'text' && (
                 <MessageActions
                     messageId={item.messageId}
@@ -438,6 +452,7 @@ const SourcesNode = memo(
 )
 
 interface RowProps {
+    documents: ReadonlyMap<string, readonly DocumentSourceItem[]>
     onRespondToConfirmation?: (confirmationId: string, confirmed: boolean) => void
     feedback?: FeedbackApi
     ratings?: ReadonlyMap<string, MessageFeedback>
@@ -473,6 +488,7 @@ function ItemRow({ item, rowProps }: { item: TimelineItem; rowProps: RowProps })
             ? rowProps.messageActions?.filter((action) => action.isVisible?.(item.messageId) ?? true)
             : undefined
     const actions = useSameList(visible?.length ? visible : undefined)
+    const documents = useSameList(messageId ? rowProps.documents.get(messageId) : undefined)
     return (
         <Row
             item={item}
@@ -481,6 +497,7 @@ function ItemRow({ item, rowProps }: { item: TimelineItem; rowProps: RowProps })
             rating={messageId ? rowProps.ratings?.get(messageId) : undefined}
             ratingPending={messageId ? rowProps.pendingRatings?.has(messageId) : false}
             actions={actions}
+            documents={documents}
             selection={selectable ? rowProps.selection : undefined}
             selected={selectable ? rowProps.selected?.has(selectable.id) === true : undefined}
         />
@@ -545,13 +562,26 @@ export function ConversationView({
     const renderers = useAguiRenderers()
     const groupTools = renderers.blocks?.tool === undefined
     const groupReferences = renderers.blocks?.reference === undefined
+    const { documents, timeline } = useMemo(() => {
+        const messageIds = new Set(items.filter((item) => item.kind === 'text').map((item) => item.messageId))
+        const documents = new Map<string, DocumentSourceItem[]>()
+        const timeline = items.filter((item) => {
+            if (item.kind !== 'document_source' || !messageIds.has(item.messageId)) return true
+            const sources = documents.get(item.messageId) ?? []
+            sources.push(item)
+            documents.set(item.messageId, sources)
+            return false
+        })
+        return { documents, timeline }
+    }, [items])
     const segments = useMemo(
-        () => segmentsOf(items, { groupTools, groupReferences }),
-        [items, groupTools, groupReferences]
+        () => segmentsOf(timeline, { groupTools, groupReferences }),
+        [timeline, groupTools, groupReferences]
     )
     // An inactive seam is an absent one: no prop below ever sees it, so rows stay as they were.
     const selecting = selection?.active ? selection : undefined
     const rowProps: RowProps = {
+        documents,
         onRespondToConfirmation,
         feedback,
         ratings,

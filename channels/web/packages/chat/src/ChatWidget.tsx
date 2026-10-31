@@ -31,6 +31,7 @@ import { ChatPluginContext, usePluginContextFor } from './pluginContext'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
     type ChatStore,
+    type DocumentSourceItem,
     EMPTY_UI_CONFIG,
     type HistoryClient,
     fetchUiConfig,
@@ -51,6 +52,7 @@ import {
     type MessageActionItem,
 } from '@ragbits/agui-react'
 import { ShareModal } from './components/ShareModal'
+import { DocumentSourcePanel, type DocumentSourceRenderer } from './components/DocumentSourcePanel'
 import {
     activeChatPlugins,
     mergeMessageActions,
@@ -89,6 +91,8 @@ import { ANONYMOUS_TRANSCRIPT_USER } from './localTranscripts'
 export type ChatWidgetVariant = 'full' | 'embedded'
 
 export interface ChatWidgetProps {
+    /** Load and display a cited document in the right-hand panel when its source is clicked. */
+    renderDocumentSource?: DocumentSourceRenderer
     /** The AG-UI run endpoint (POST, text/event-stream). */
     url: string
     /** Origin of the history/config API; defaults to `url` minus `/agui`. */
@@ -287,6 +291,7 @@ function ChatWidgetSession({
     showProtocol = true,
     logoUrl,
     localTranscripts = false,
+    renderDocumentSource,
 }: ChatWidgetProps) {
     // The history API lives on the same origin as the run endpoint.
     const baseUrl = apiUrl ?? url.replace(/\/agui\/?$/, '')
@@ -569,6 +574,7 @@ function ChatWidgetSession({
             uiConfig={uiConfig}
             activePlugins={activePlugins}
             pluginRenderers={pluginRenderers}
+            renderDocumentSource={renderDocumentSource}
             url={url}
             apiUrl={baseUrl}
             authHeaders={headers}
@@ -630,6 +636,7 @@ function Chat({
     logoUrl,
     activePlugins,
     pluginRenderers,
+    renderDocumentSource,
     url,
     apiUrl,
     authHeaders,
@@ -680,6 +687,7 @@ function Chat({
     activePlugins: ChatPlugin[]
     /** Renderers the active plugins bring (see plugins.ts); merged into the AguiProvider. */
     pluginRenderers?: AguiRenderers
+    renderDocumentSource?: DocumentSourceRenderer
     url: string
     /** Origin `SignInGate`/sign-out call `/api/auth/*` against. */
     apiUrl: string
@@ -831,6 +839,15 @@ function Chat({
     // One surface registry per mounted widget: plugins' panels, drawers and modals arbitrate
     // through it, so two features never stack two panels (see extension/surfaces.tsx).
     const shell = useMemo(() => new ShellSurfaces(), [])
+    const [documentSource, setDocumentSource] = useState<{
+        source: DocumentSourceItem
+        store: ChatStore
+        threadId: string | null
+    } | null>(null)
+    const openDocumentSource = useCallback((source: DocumentSourceItem) => {
+        setDocumentSource({ source, store, threadId })
+    }, [store, threadId])
+    useEffect(() => { setDocumentSource(null) }, [store, threadId, openedConversation])
 
     // Whether a plugin's contribution still counts: given by an active plugin for the conversation on
     // screen. Both seams below (selection, message actions) remember who gave theirs and for which
@@ -1402,6 +1419,7 @@ function Chat({
                                         <ChatPluginContext.Provider value={pluginCtx}>
                                             <AguiProvider
                                                 renderers={pluginRenderers}
+                                                onOpenDocumentSource={renderDocumentSource ? openDocumentSource : undefined}
                                                 assetBaseUrl={apiUrl}
                                                 assetHeaders={authHeaders}
                                             >
@@ -1512,6 +1530,17 @@ function Chat({
                 </div>
             </div>
             {/* Effects and overlays belong to the authenticated subtree, not just their portals. */}
+            {documentSource && documentSource.store === store && documentSource.threadId === threadId && renderDocumentSource && (
+                <DocumentSourcePanel
+                    key={documentSource.source.key}
+                    source={documentSource.source}
+                    renderDocumentSource={renderDocumentSource}
+                    shell={shell}
+                    apiUrl={apiUrl}
+                    authHeaders={authHeaders}
+                    onClose={() => setDocumentSource(null)}
+                />
+            )}
             {activePlugins.map((plugin) =>
                 plugin.Ui ? (
                     <PluginUiHost

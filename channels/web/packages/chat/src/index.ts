@@ -4,6 +4,7 @@ export {
     type ChatWidgetVariant,
 } from './ChatWidget'
 export { ChatPopup, type ChatPopupProps } from './ChatPopup'
+export type { DocumentSourceContext, DocumentSourceRenderer } from './components/DocumentSourcePanel'
 export {
     registerChatPlugin,
     SHARE_CONVERSATION_REQUEST,
