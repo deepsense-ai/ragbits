@@ -23,7 +23,6 @@ const ReportsPage = lazy(() => import('./reports/ReportsPage').then(module => ({
 const ConversationsPage = lazy(() => import('./conversation/ConversationsPage').then(module => ({ default: module.ConversationsPage })))
 const UsersPage = lazy(() => import('./users/UsersPage').then(module => ({ default: module.UsersPage })))
 const RolesPage = lazy(() => import('./roles/RolesPage').then(module => ({ default: module.RolesPage })))
-const ScopesPage = lazy(() => import('./scopes/ScopesPage').then(module => ({ default: module.ScopesPage })))
 const VectorStorePage = lazy(() => import('./vectorStore/VectorStorePage').then(module => ({ default: module.VectorStorePage })))
 const WorkflowsPage = lazy(() => import('./workflows/WorkflowsPage').then(module => ({ default: module.WorkflowsPage })))
 const SimulationsPage = lazy(() => import('./simulations/SimulationsPage').then(module => ({ default: module.SimulationsPage })))
@@ -39,9 +38,9 @@ const BASE = '/admin'
  * picked in the sidebar when several are. `/projects/{name}/...` paths still resolve, so an old
  * bookmark lands on the same page with that project selected; new links carry no project segment.
  */
-export type Route = 'overview' | 'analytics' | 'conversations' | 'conversation' | 'reports' | 'vector-store' | 'workflows' | 'simulations' | 'tools' | 'channels' | 'access' | 'annotations' | 'scopes' | 'plugins' | 'users' | 'roles'
-const ROUTE_PATHS: Record<Route, string> = { overview: '/', analytics: '/analytics', conversations: '/conversations', conversation: '/conversation', reports: '/reports', 'vector-store': '/vector-store', workflows: '/workflows', simulations: '/simulations', tools: '/tools', channels: '/channels', access: '/access', annotations: '/annotations', scopes: '/scopes', plugins: '/plugins', users: '/users', roles: '/roles' }
-const LEGACY: Record<string, Route> = { 'business-analytics': 'analytics', admins: 'users' }
+export type Route = 'overview' | 'analytics' | 'conversations' | 'conversation' | 'reports' | 'vector-store' | 'workflows' | 'simulations' | 'tools' | 'channels' | 'access' | 'annotations' | 'plugins' | 'users' | 'roles'
+const ROUTE_PATHS: Record<Route, string> = { overview: '/', analytics: '/analytics', conversations: '/conversations', conversation: '/conversation', reports: '/reports', 'vector-store': '/vector-store', workflows: '/workflows', simulations: '/simulations', tools: '/tools', channels: '/channels', access: '/access', annotations: '/annotations', plugins: '/plugins', users: '/users', roles: '/roles' }
+const LEGACY: Record<string, Route> = { 'business-analytics': 'analytics', admins: 'users', scopes: 'access' }
 
 /** The route and, for a legacy `/projects/{name}` path, the project it names. */
 export const parsePath = (pathname: string): { route: Route; project: string } => {
@@ -49,7 +48,7 @@ export const parsePath = (pathname: string): { route: Route; project: string } =
     if (segments[0] === 'projects') {
         const project = segments[1] ?? ''
         const tail = segments[2] ?? ''
-        const route: Route = tail === 'access' || tail === 'annotations' || tail === 'scopes' ? tail : 'overview'
+        const route: Route = tail === 'access' || tail === 'annotations' ? tail : tail === 'scopes' ? 'access' : 'overview'
         return { route, project }
     }
     const head = segments[0] ?? ''
@@ -80,7 +79,7 @@ const BaseChip = ({base}:{base:Base}) => base.kind==='stale' ? <span className="
 class HttpError extends Error { constructor(readonly status:number, message:string){ super(message) } }
 async function json<T>(url:string, init?:RequestInit):Promise<T> { const response=await fetch(url, init); if(!response.ok) throw new HttpError(response.status, (await response.text()).trim() || `${response.status}`); return response.json() }
 /** What the transcript's back button says, by the page it returns to. */
-const BACK_LABEL: Record<Route,string> = {overview:'Overview', analytics:'Analytics', conversations:'Conversations', conversation:'Back', reports:'Reports', 'vector-store':'Vector store', workflows:'Workflows', simulations:'Simulations', tools:'Tools', channels:'Channels', access:'User access', annotations:'Annotation dimensions', scopes:'Scopes & permissions', plugins:'Plugins', users:'Users', roles:'Roles'}
+const BACK_LABEL: Record<Route,string> = {overview:'Overview', analytics:'Analytics', conversations:'Conversations', conversation:'Back', reports:'Reports', 'vector-store':'Vector store', workflows:'Workflows', simulations:'Simulations', tools:'Tools', channels:'Channels', access:'User access', annotations:'Annotation dimensions', plugins:'Plugins', users:'Users', roles:'Roles'}
 const displayTime = (seconds?:number) => seconds ? new Date(seconds * 1000).toLocaleString([], { dateStyle:'medium', timeStyle:'short' }) : 'No launcher activity recorded'
 
 /** A local project has a process on this host: a port or a socket. A remote one has no local transport — the provider it runs on is the honest label. */
@@ -216,24 +215,25 @@ function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(
     const seeSimulations=perm.allows(held,perm.SIMULATIONS_READ,project)
     const seeTools=perm.allows(held,perm.TOOLS_READ,project)
     const seeChannels=perm.allows(held,perm.CHANNELS_READ,project)
-    const seeAnnotations=perm.allows(held,perm.ANNOTATIONS_READ,project), seeScopes=perm.allows(held,perm.PROJECT_SCOPES_READ,project)
+    const seeAnnotations=perm.allows(held,perm.ANNOTATIONS_READ,project)
     type Item = {route:Route;label:string;icon:IconName;show:boolean}
     const groups: {cap:string; items:Item[]}[] = [
         {cap:'Project', items:[
             {route:'overview',label:'Overview',icon:'home',show:true},
-            {route:'analytics',label:'Analytics',icon:'chart',show:true},
             {route:'conversations',label:'Conversations',icon:'chat',show:seeConversations},
             {route:'reports',label:'Reports',icon:'flag',show:seeConversations},
             {route:'vector-store',label:'Vector store',icon:'flow',show:perm.allowsAnywhere(held,perm.VECTOR_STORE_READ)},
             {route:'workflows',label:'Workflows',icon:'flow',show:seeWorkflows},
-            {route:'simulations',label:'Simulations',icon:'play',show:seeSimulations},
             {route:'tools',label:'Tools',icon:'tool',show:seeTools},
+        ]},
+        {cap:'Insights', items:[
+            {route:'analytics',label:'Analytics',icon:'chart',show:true},
+            {route:'simulations',label:'Simulations',icon:'play',show:seeSimulations},
         ]},
         {cap:'Configuration', items:[
             {route:'access',label:'User access',icon:'users',show:true},
             {route:'channels',label:'Channels',icon:'channel',show:seeChannels},
             {route:'annotations',label:'Annotation dimensions',icon:'tag',show:seeAnnotations},
-            {route:'scopes',label:'Scopes & permissions',icon:'shield',show:seeScopes},
             {route:'plugins',label:'Plugins',icon:'plug',show:true},
         ]},
         {cap:'Console', items:[
@@ -259,8 +259,7 @@ function App({session, signOut, onAuthLost}:{session:SessionInfo|null; signOut:(
         if (route==='tools') return <ToolsPage project={project} permissions={held}/>
         if (route==='channels') return <ChannelsPage project={project} permissions={held}/>
         if (route==='annotations') return seeAnnotations ? <AnnotationsPage project={project} held={held}/> : <main><p className="error">Annotation access is required to configure a project's dimensions.</p></main>
-        if (route==='scopes') return seeScopes ? <ScopesPage project={project} held={held}/> : <main><p className="error">Project scope access is required to read a project's scopes and permissions.</p></main>
-        if (route==='access') return <AccessPage project={project}/>
+        if (route==='access') return <AccessPage project={project} held={held}/>
         if (!selectedProject) return null
         return <ProjectHome project={selectedProject} pulse={pulses[project]} overview={overview} loadDetail={loadDetail} action={action} busy={busy} operate={canOperate} openConversation={openConversation}/>
     }

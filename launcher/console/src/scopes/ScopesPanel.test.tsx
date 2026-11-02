@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { PROJECT_SCOPES_MANAGE, PROJECT_SCOPES_READ, type Permissions } from '../permissions'
-import { ScopesPage } from './ScopesPage'
+import { ScopesPanel } from './ScopesPanel'
 import type { RoleMapping, Scope, UserAssignment } from './scopesState'
 
 const permissions = (...ids: string[]): Permissions => ({
@@ -75,14 +75,14 @@ afterEach(() => {
     vi.unstubAllGlobals()
 })
 
-const page = (held: Permissions) => render(<ScopesPage project="travel" held={held} />)
+const page = (held: Permissions) => render(<ScopesPanel project="travel" held={held} />)
 
-describe('ScopesPage', () => {
-    it('shows the catalog read-only and reaches the project only through the relay', async () => {
+describe('ScopesPanel', () => {
+    it('offers the catalog only to pick from and reaches the project only through the relay', async () => {
         page(permissions(PROJECT_SCOPES_READ, PROJECT_SCOPES_MANAGE))
-        const catalog = await screen.findByRole('list', { name: 'Scope catalog' })
-        expect(within(catalog).getByText('reports:read')).toBeInTheDocument()
-        expect(within(catalog).getAllByText('declared')).toHaveLength(2)
+        const form = await screen.findByRole('form', { name: 'Map a role' })
+        expect(within(form).getByLabelText(/reports:read/)).toBeInTheDocument()
+        expect(screen.queryByRole('list', { name: 'Scope catalog' })).toBeNull()
         // No way to add or remove a scope: the catalog is the application's code.
         expect(screen.queryByRole('button', { name: /add scope/i })).toBeNull()
         expect(screen.queryByRole('button', { name: /remove scope/i })).toBeNull()
@@ -148,7 +148,7 @@ describe('ScopesPage', () => {
 
     it('offers a tenant picker only when the application declared more than one', async () => {
         page(permissions(PROJECT_SCOPES_READ))
-        await screen.findByRole('list', { name: 'Scope catalog' })
+        await screen.findByRole('list', { name: 'Role mappings' })
         expect(screen.queryByLabelText('Tenant')).toBeNull()
         cleanup()
 

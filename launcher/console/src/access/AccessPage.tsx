@@ -1,10 +1,8 @@
 /**
- * Project user access: who can use this project, what they have used, and the controls that change it.
- *
- * One panel, two shells. `AccessPanel` owns the data and every control; `AccessPage` wraps it as a
- * linkable page at `/admin/projects/{name}/access`, and the console's card menu renders the
- * same panel in a right-hand drawer (`compact`), which is the common case: an operator adjusting one
- * user should not lose the project list's scroll position and search to a navigation.
+ * Project user access: who can use this project, what they have used, what they may reach, and the
+ * controls that change it. `AccessPanel` owns the people and `ScopesPanel` the project's role mappings
+ * and direct assignments; `AccessPage` is the one page that holds both (ADR 0219), the second only for
+ * someone who may read it.
  *
  * One request feeds everything, including the expanded per-user panel, so opening a row costs
  * nothing. Every write reaches ONE instance — the one that answered the listing — because a
@@ -16,6 +14,8 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import { compactNumber, formatCost, formatSpend, timeAgo } from '../console/format'
 import { Sparkline } from '../console/Sparkline'
+import { PROJECT_SCOPES_READ, allows, type Permissions } from '../permissions'
+import { ScopesPanel } from '../scopes/ScopesPanel'
 import {
     type AccessListing,
     type AccessUser,
@@ -134,7 +134,7 @@ const usersUrl = (project: string) => `/api/agents/${encodeURIComponent(project)
 const measure = (usage: UserUsage | null | undefined, read: (usage: UserUsage) => number): string =>
     usage ? compactNumber(read(usage)) : '—'
 
-export function AccessPanel({ project, compact = false }: { project: string; compact?: boolean }) {
+export function AccessPanel({ project }: { project: string }) {
     const [listing, setListing] = useState<AccessListing | null>(null)
     // Two channels, not one. `notice` is what this listing does not cover (an instance that never
     // answered, a project with no directory) and survives until the next load; `error` is what a
@@ -338,11 +338,8 @@ export function AccessPanel({ project, compact = false }: { project: string; com
     const availability: UsageAvailability = listing ? usageAvailability(listing) : 'none'
     // Every provider bar the local one — the issuers a person could arrive through instead.
     const otherProviders = (listing?.directory.providers ?? []).filter((name) => !isLocalProvider(name))
-    // `accessScreen` on the panel itself, not on the page shell: this panel is rendered in two
-    // places — the linkable page and the project list's drawer — and the one control scale has to
-    // reach both. Hanging it off the page would leave every control in the drawer off-scale.
     return (
-        <div className={compact ? 'accessScreen accessPanel compact' : 'accessScreen accessPanel'}>
+        <div className="accessScreen accessPanel">
             {error && (
                 <p className="error accessNotice" role="alert">
                     {error}
@@ -835,11 +832,8 @@ export function AccessPanel({ project, compact = false }: { project: string; com
     )
 }
 
-/**
- * The linkable page shell. Deep links and the browser's back button work here; the drawer opened from
- * the project list is the quicker path, and both render the same panel.
- */
-export function AccessPage({ project }: { project: string }) {
+/** The page shell. Everyone here may see who uses the project; what they may reach has its own gate. */
+export function AccessPage({ project, held }: { project: string; held?: Permissions }) {
     return (
         <main>
             <header>
@@ -850,6 +844,7 @@ export function AccessPage({ project }: { project: string }) {
                 </div>
             </header>
             <AccessPanel project={project} />
+            {allows(held, PROJECT_SCOPES_READ, project) && <ScopesPanel project={project} held={held} />}
         </main>
     )
 }

@@ -22,6 +22,6 @@ rb2.permissions.register(
 Routes gate on a scope with `Depends(require_scope("reports:read"))`; a capability provider gates
 its tools with `permitted_tools(scopes_of(ctx), tools, {"hubspot__search": "tools:hubspot"})`.
 The `permissions:admin` scope is always declared and is what the `/api/permissions` admin routes
-require. Role mappings and user assignments are edited from the launcher console's per-project
-**Scopes & permissions** page (ADR 0107); the chat plugin renders nothing. See
+require. Role mappings and user assignments are edited from the launcher console's **User access**
+page (ADR 0219); the chat plugin renders nothing. See
 `docs/how-to/auth/gate_routes_and_tools_on_scopes.md`.

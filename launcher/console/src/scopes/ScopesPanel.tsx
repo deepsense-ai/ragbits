@@ -1,6 +1,6 @@
 /**
- * One project's scopes and permissions: the catalog its application declared, what each project
- * role confers, and which users hold a scope directly (ADR 0107).
+ * One project's scopes and permissions: what each project role confers and which users hold a
+ * scope directly (ADR 0107). A section of the User access page, not a page of its own (ADR 0219).
  *
  * Moved here from the chat widget's header (the `permissions` plugin's panel). The page owns
  * wiring and state only. What a scope *means* is the application's; what the rule is (roles ∪
@@ -8,8 +8,9 @@
  * one line rather than re-deriving anything. Every write re-reads the list it changed, so what is
  * shown is what applies.
  *
- * The catalog is read-only: a scope is declared in the application's main file, and a console
- * that could add one would be telling operators about a permission no route checks. Reading needs
+ * The catalog has no panel: it is what the pickers offer, and it is read-only — a scope is declared
+ * in the application's main file, and a console that could add one would be telling operators about
+ * a permission no route checks. Reading needs
  * the launcher's `project_scopes.read` for this project; editing a mapping or an assignment needs
  * `project_scopes.manage`. Everything goes through the launcher's signed relay — the project's
  * `/api/permissions` is never called from here.
@@ -76,33 +77,6 @@ export function ScopePicker({ label, catalog, selected, disabled = [], readOnly 
                 </div>
             ))}
         </fieldset>
-    )
-}
-
-/** The catalog, read-only. */
-function Catalog({ catalog }: { catalog: Scope[] }) {
-    return (
-        <section className="panel">
-            <div className="panelHead"><div>
-                <h2>Scope catalog</h2>
-                <p>What this project&apos;s routes and tools gate on. Declared in the application&apos;s code — change it there, and redeploy.</p>
-            </div></div>
-            {catalog.length === 0
-                ? <div className="empty">No scopes are declared.</div>
-                : <ul className="scopeList" aria-label="Scope catalog">
-                    {catalog.map((scope) => (
-                        <li className="scopeRow" key={scope.id}>
-                            <div>
-                                <code>{scope.id}</code>
-                                {scope.description && <p>{scope.description}</p>}
-                            </div>
-                            <span className="accessState" title={scope.declared ? "Declared by the application's code" : 'Added by an administrator'}>
-                                {scope.declared ? 'declared' : 'custom'}
-                            </span>
-                        </li>
-                    ))}
-                </ul>}
-        </section>
     )
 }
 
@@ -328,7 +302,7 @@ function UserAssignments({ project, tenant, catalog, mayEdit }: {
     )
 }
 
-export function ScopesPage({ project, held }: {
+export function ScopesPanel({ project, held }: {
     project: string
     held: Permissions | undefined
 }) {
@@ -365,25 +339,23 @@ export function ScopesPage({ project, held }: {
     const several = useMemo(() => (tenants?.tenants.length ?? 0) > 1, [tenants])
 
     return (
-        <main className="accessScreen scopeScreen">
-            <header><div>
-                <p className="eyebrow">Project · {project}</p>
-                <h1>Scopes &amp; permissions</h1>
-                <p>What this project&apos;s users may reach: the scopes its application declares, what each of its roles confers, and the exceptions made for one person. {mayEdit ? '' : 'You can read these, not change them.'}</p>
+        <section className="accessScreen scopeScreen" aria-label="Scopes and permissions">
+            <div className="scopeHead"><div>
+                <h2>Scopes &amp; permissions</h2>
+                <p>What this project&apos;s users may reach: what each of its roles confers from the scopes its application declares, and the exceptions made for one person. {mayEdit ? '' : 'You can read these, not change them.'}</p>
             </div>{several && tenant && (
                 <label className="scopeTenant"><span>TENANT</span>
                     <select aria-label="Tenant" value={tenant} onChange={(event) => { setCatalog(null); setTenant(event.target.value) }}>
                         {tenants!.tenants.map((name) => <option key={name} value={name}>{name}</option>)}
                     </select>
                 </label>
-            )}</header>
+            )}</div>
             {error && <div className="error accessNotice" role="alert">{error}</div>}
             {!error && !catalog && <div className="empty">Loading…</div>}
             {catalog && tenant && <>
-                <Catalog catalog={catalog} />
                 <RoleMappings key={`roles-${tenant}`} project={project} tenant={tenant} catalog={catalog} mayEdit={mayEdit} />
                 <UserAssignments key={`users-${tenant}`} project={project} tenant={tenant} catalog={catalog} mayEdit={mayEdit} />
             </>}
-        </main>
+        </section>
     )
 }
